@@ -26,9 +26,20 @@ AUDITED_STATES = frozenset({
 })
 LEARNING_DISPOSITIONS = frozenset({"learner_update", "non_learning", "unverified"})
 GATE_STATUSES = frozenset({"PASS", "FAIL", "BLOCKED", "NOT_APPLICABLE"})
+# Whether a production entry point (app.main routes and lifespan schedulers) actually
+# executes the capability. This separates the three reasons an entry can block:
+# missing wiring, an intentional gate, or missing influence/outcome evidence.
+WIRING = {"runtime": "missing_evidence", "gated": "intentional_gate", "unwired": "missing_wiring"}
+WIRING_STATES = {  # audited_state values each wiring finding admits
+    "runtime": {"functional", "partial", "unverified", "broken"},
+    "gated": {"intentionally_gated", "partial", "unverified"},
+    "unwired": {"dormant", "unverified", "retired"},
+}
+_CITATION = re.compile(r"^(app/[\w/.-]+\.py):(\d+)$")
 REQUIRED_FIELDS = (
     "id", "registry", "declared_status", "source", "audited_state", "decision_adapter",
     "influence_evidence", "learning_disposition", "learner", "runtime_callers",
+    "wiring", "wiring_evidence",
     "gate", "owner_approval", "rationale",
 )
 
@@ -41,8 +52,8 @@ def live_registries() -> dict[str, dict[str, str | None]]:
     """Declared status per capability, read from the registries themselves."""
     from app.ai_architecture_registry import AI_ARCHITECTURE_REGISTRY
     from app.learning_layer_registry import LEARNING_LAYER_REGISTRY
-    from app.orchestration_registry import ORCHESTRATION_REGISTRY
     from app.ml.model_catalog import GRAVITRE_ML_CATALOG
+    from app.orchestration_registry import ORCHESTRATION_REGISTRY
     from app.services.intelligence_router import CAPABILITY_NAMES
 
     def plain(value: Any) -> str | None:
@@ -142,6 +153,25 @@ def validate(
         if state == "retired" and not entry["owner_approval"]:
             errors.append(f"{label}: retirement requires an owner-approved scope change reference")
 
+        wiring, cited = entry["wiring"], entry["wiring_evidence"]
+        if wiring not in WIRING:
+            errors.append(f"{label}: invalid wiring {wiring!r}")
+        elif state not in WIRING_STATES[wiring]:
+            errors.append(f"{label}: audited_state {state!r} contradicts wiring {wiring!r}")
+        if gate == "PASS" and wiring != "runtime":
+            errors.append(f"{label}: PASS requires runtime wiring")
+        if not isinstance(cited, list) or not cited:
+            errors.append(f"{label}: wiring_evidence must cite at least one app/<file>.py:<line>")
+            cited = []
+        for citation in cited:
+            found = _CITATION.match(citation) if isinstance(citation, str) else None
+            if not found:
+                errors.append(f"{label}: wiring citation {citation!r} is not app/<file>.py:<line>")
+            elif not _exists(found[1]):
+                errors.append(f"{label}: wiring citation {citation} file not found")
+            elif not 1 <= int(found[2]) <= len((BACKEND_ROOT / found[1]).read_text().splitlines()):
+                errors.append(f"{label}: wiring citation {citation} line out of range")
+
         callers = entry["runtime_callers"]
         if not isinstance(callers, list):
             errors.append(f"{label}: runtime_callers must be a list")
@@ -172,10 +202,12 @@ def summary(manifest: dict[str, Any]) -> dict[str, Any]:
     entries = manifest.get("capabilities") or []
     gates = Counter(e.get("gate") for e in entries)
     states = Counter(e.get("audited_state") for e in entries)
+    blockers = Counter(WIRING.get(e.get("wiring"), "unknown") for e in entries if e.get("gate") in {"FAIL", "BLOCKED"})
     return {
         "total": len(entries),
         "gates": dict(sorted(gates.items())),
         "audited_states": dict(sorted(states.items())),
+        "blockers": dict(sorted(blockers.items())),
         "gate_closed": bool(entries) and all(e.get("gate") in {"PASS", "NOT_APPLICABLE"} for e in entries),
         "blocking": sorted(f"{e['registry']}:{e['id']}" for e in entries if e.get("gate") in {"FAIL", "BLOCKED"}),
     }

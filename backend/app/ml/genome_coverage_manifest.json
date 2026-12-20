@@ -1,9 +1,9 @@
 {
-  "schema": "gravitre.nexus.genome_coverage/v1",
+  "schema": "gravitre.nexus.genome_coverage/v2",
   "gate": "NEXUS-DG-001 / NEXUS-LEARN-001 historical capability audit",
   "custodian": "Nexus",
-  "audited_at": "2026-12-13",
-  "source_tree": "claude/fervent-euler-u99jdn",
+  "audited_at": "2026-12-20",
+  "source_tree": "development@dbd679090",
   "gate_closed": false,
   "capabilities": [
     {
@@ -11,7 +11,7 @@
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.classifiers",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:contextual",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -27,16 +27,25 @@
         "app/services/training_signal_service.py",
         "app/workers/training_worker.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:568",
+        "app/services/task_classifier.py:225",
+        "app/services/task_classifier.py:230",
+        "app/services/task_classifier.py:140",
+        "app/operators/agent_intelligence.py:3456",
+        "app/services/company_intelligence_orchestrator.py:102"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. TaskClassifier.classify (chat turn POST /api/assistant/chat via agent_intelligence.py:3456, also /api/intelligence/ask) calls IntentClassifier.predict_text only when a consented, deployed org artifact is loaded; otherwise rule-based classify_query decides intent. Its prediction would set intent and thus requires_prediction/causal/graph routing flags; the router catalog path is separately unreachable. Gate: app/ml/model_catalog.py:568 — load_org_trained_catalog_model returns an untrained instance unless org training consent (training_is_approved) is approved — default not approved (explicit owner opt-in). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "workflow_anomaly_detector",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.anomaly",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -49,9 +58,18 @@
         "app/services/training_signal_service.py",
         "app/workers/training_worker.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/predictive_operations_engine.py:176",
+        "app/services/predictive_operations_engine.py:185",
+        "app/services/predictive_operations_engine.py:101",
+        "app/services/intelligence_router.py:630",
+        "app/routers/admin_intelligence.py:513",
+        "app/services/company_intelligence_orchestrator.py:120"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Scores observed workflow runs in the support/operations domain packs of PredictiveOperationsEngine (chat predictive slot when requires_prediction, GET /api/admin/intelligence/predictive-ops/domain/{domain}, business signals); without consent it returns dormant before reading features. Training in CompanyIntelligenceOrchestrator is also consent-gated (company_intelligence_orchestrator.py:120). Gate: app/services/predictive_operations_engine.py:176 — training_is_approved(org_id, 'workflow_anomaly_detector') — default not approved (explicit owner opt-in); also app/ml/model_catalog.py:680. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "workflow_duration_forecaster",
@@ -70,9 +88,14 @@
         "app/services/training_signal_service.py",
         "app/workers/training_worker.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/company_intelligence_orchestrator.py:134",
+        "app/services/company_intelligence_orchestrator.py:99"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Advisory evidence only. Matched control in tests/db/test_workflow_forecasts_signed_pg.py. The caller requires a measured duration and snapshot. No pre-run deadline decision, subsequent outcome attribution or learning proof."
+      "rationale": "Advisory evidence only. Matched control in tests/db/test_workflow_forecasts_signed_pg.py. The caller requires a measured duration and snapshot. No pre-run deadline decision, subsequent outcome attribution or learning proof. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Trained and used only when the org's training consent for this model is approved (training_is_approved). Blocker: intentional gate."
     },
     {
       "id": "workflow_success_predictor",
@@ -92,16 +115,21 @@
         "app/services/training_signal_service.py",
         "app/workers/training_worker.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/company_intelligence_orchestrator.py:416",
+        "app/services/company_intelligence_orchestrator.py:99"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Advisory evidence only. Matched control in tests/db/test_workflow_forecasts_signed_pg.py. The caller scores runs with observed duration and execution features. No prospective success decision, outcome attribution or learning proof."
+      "rationale": "Advisory evidence only. Matched control in tests/db/test_workflow_forecasts_signed_pg.py. The caller scores runs with observed duration and execution features. No prospective success decision, outcome attribution or learning proof. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Scores runs only when the org's training consent is approved. Blocker: intentional gate."
     },
     {
       "id": "retrieval_ranker",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.learning_to_rank",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:adaptive",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -115,9 +143,18 @@
         "app/services/response_evaluation_service.py",
         "app/services/training_signal_service.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/learning_to_rank.py:232",
+        "app/services/rag_service.py:159",
+        "app/services/rag_service.py:304",
+        "app/services/unified_turn_knowledge_context.py:397",
+        "app/services/unified_retrieval_service.py:161",
+        "app/services/company_intelligence_orchestrator.py:220"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. get_weight_for_org supplies the learned reliability weight used in apply_reliability_adjustment reranking of hybrid RAG rows (rag_service.py:304); without consent+deployed artifact the v5 fixed constant is used. Catalog/router adaptive path is unreachable. Gate: app/ml/learning_to_rank.py:232 — training_is_approved(org_id, 'retrieval_ranker') else fixed RELIABILITY_WEIGHT — default not approved (explicit owner opt-in); plus deployed artifact and federated artifact_permission (learning_to_rank.py:252). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "query_clusterer",
@@ -138,16 +175,21 @@
         "app/services/intelligence_semantics.py",
         "app/services/knowledge_intelligence_service.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/learning_strategy_keys.py:152",
+        "app/services/knowledge_intelligence_service.py:126"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Persisted org_query_clusters rows change ModelSelector segment choice (influence shown). The trained artifact is dormant. Consent-revocation bypass fixed in 75f758cf on claude/fervent-euler-u99jdn; blocked until an independent reviewer accepts it."
+      "rationale": "Persisted org_query_clusters rows change ModelSelector segment choice (influence shown). The trained artifact is dormant. Consent-revocation bypass fixed in 75f758cf on claude/fervent-euler-u99jdn; blocked until an independent reviewer accepts it. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Cluster segments reach ModelSelector only with the org's query_clusterer training consent. Blocker: intentional gate."
     },
     {
       "id": "memory_promotion_scorer",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.memory_promotion_scorer",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:adaptive",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -158,16 +200,23 @@
         "app/services/intelligence_semantics.py",
         "app/services/memory_promotion_service.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:680",
+        "app/services/memory_promotion_service.py:1254",
+        "app/routers/memory_promotion.py:45",
+        "app/services/company_intelligence_orchestrator.py:185"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. GET /api/admin/memory-promotion/candidates attaches advisory mlAdvice approval probabilities to review rows (never approves or reorders) only when inference status is ok. Router catalog adaptive path is unreachable. Gate: app/ml/model_catalog.py:680 — infer_catalog_capability returns dormant unless org training consent is approved — default not approved (explicit owner opt-in); also requires deployed artifact registry_ref (model_catalog.py:688). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "retrieval_memory_learner",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.retrieval_learning",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": "app.services.intelligence_router:adaptive",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -176,16 +225,20 @@
         "app/services/intelligence_router.py",
         "app/services/intelligence_semantics.py"
       ],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:482"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. app.ml.retrieval_learning is imported only by app/ml/model_catalog.py; no production code passes 'retrieval_memory_learner' to infer_catalog_capability except the unreachable router catalog path (intelligence_router._run_catalog_capabilities (app/services/intelligence_router.py:482-483) only runs when context['catalog_model_inputs'] is a dict, and no code in app/ sets that key (only read at intelligence_router.py:481 and intelligence_overview_policy.py:125)) and the admin diagnostic POST /api/admin/ml/models/{model_name}/verify-inference (ml_admin.py:108). Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "revenue_forecaster",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.revenue_forecasting",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -196,16 +249,24 @@
         "app/services/predictive_operations_engine.py",
         "app/services/training_signal_service.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:568",
+        "app/services/predictive_operations_engine.py:129",
+        "app/services/intelligence_router.py:630",
+        "app/routers/admin_intelligence.py:513",
+        "app/services/business_signals_engine.py:100"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. In sales/finance/marketing domain packs of PredictiveOperationsEngine; a forecast reaches the chat predictive slot/prompt or admin predictive-ops route only with a consented deployed artifact. business_digital_twin_engine.py:33 is a label string only. Gate: app/ml/model_catalog.py:568 — load_org_trained_catalog_model returns an untrained instance unless org training consent (training_is_approved) is approved — default not approved (explicit owner opt-in); untrained instance returns insufficient_data (revenue_forecasting.py:108) which becomes ModelNotTrainedError. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "churn_risk_scorer",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.churn_scoring",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -216,16 +277,24 @@
         "app/services/predictive_operations_engine.py",
         "app/services/training_signal_service.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:568",
+        "app/services/churn_advisory_service.py:170",
+        "app/services/churn_advisory_service.py:138",
+        "app/routers/intelligence_engine.py:377",
+        "app/services/recommendation_feed.py:626"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. GET /api/intelligence/churn-risk/advisory builds suggest-only risk cards from predict_structured; real risk scores require a consented deployed artifact. In PredictiveOperationsEngine it is a per-entity model that returns no_features without predicting (predictive_operations_engine.py:112). Gate: app/ml/model_catalog.py:568 — load_org_trained_catalog_model returns an untrained instance unless org training consent (training_is_approved) is approved — default not approved (explicit owner opt-in); untrained scorer returns not_trained (churn_scoring.py:146) and only a 'pending' card is emitted. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "cf_matrix_factorizer",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.cf_matrix_factorization",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:adaptive",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -236,16 +305,23 @@
         "app/services/intelligence_semantics.py",
         "app/services/training_signal_service.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:568",
+        "app/services/cf_rank_service.py:173",
+        "app/services/cf_rank_service.py:153",
+        "app/routers/intelligence_engine.py:191"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. GET /api/intelligence/recommendations/heuristics soft-ranks heuristic recommendation cards with score_items when a trained MF artifact loads; otherwise item-affinity ranking is used. Router catalog adaptive path is unreachable. Gate: app/ml/model_catalog.py:568 — load_org_trained_catalog_model returns an untrained instance unless org training consent (training_is_approved) is approved — default not approved (explicit owner opt-in) (cf_matrix_factorizer is in AUTOMATIC_MODELS, app/ml/automatic_training.py:21-29); untrained → item_affinity fallback (cf_rank_service.py:147). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "sla_breach_predictor",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.predictive_ops_models",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -256,16 +332,21 @@
         "app/services/predictive_operations_engine.py",
         "app/services/training_signal_service.py"
       ],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/predictive_operations_engine.py:112",
+        "app/services/predictive_operations_engine.py:118"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. Only production path is PredictiveOperationsEngine._predict_model, which for PER_ENTITY_FEATURE_MODELS returns 'no_features' without calling predict (predictive_operations_engine.py:112-121); no other app/ caller (business_digital_twin_engine.py:49 is a label). Training via automatic_training is consent-gated. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "deal_loss_scorer",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.predictive_ops_models",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -276,16 +357,21 @@
         "app/services/predictive_operations_engine.py",
         "app/services/training_signal_service.py"
       ],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/predictive_operations_engine.py:112",
+        "app/services/predictive_operations_engine.py:118"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. Only production path is PredictiveOperationsEngine._predict_model, which for PER_ENTITY_FEATURE_MODELS returns 'no_features' without calling predict (predictive_operations_engine.py:112-121); no other app/ caller (business_digital_twin_engine.py:55 is a label). Training via automatic_training is consent-gated. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "capacity_forecaster",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.predictive_ops_models",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -296,9 +382,17 @@
         "app/services/predictive_operations_engine.py",
         "app/services/training_signal_service.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:373",
+        "app/services/predictive_operations_engine.py:129",
+        "app/services/intelligence_router.py:630",
+        "app/routers/admin_intelligence.py:513",
+        "app/services/business_signals_engine.py:100"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Support/operations domain-pack ticket-volume forecast reaching the chat predictive slot or admin predictive-ops route only with consent and a fresh dated artifact (predictive_ops_models.py:302). Gate: app/ml/model_catalog.py:373-377 — get_org_model_status marks capacity_forecaster dormant unless training_is_approved — default not approved; then predictive_operations_engine.py:104 returns dormant. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "causal_impact_analyzer",
@@ -315,16 +409,24 @@
         "app/services/correlational_causal_context.py",
         "app/services/intelligence_router.py"
       ],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/correlational_causal_context.py:22",
+        "app/services/intelligence_router.py:681",
+        "app/services/intelligence_router.py:487",
+        "app/operators/agent_intelligence.py:3568",
+        "app/services/execution_intelligence_context.py:32"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Not via the catalog path: the router causal slot (POST /api/assistant/chat non-lite turns, /api/intelligence/ask, background agent intake) calls CausalImpactAnalyzer.predict_structured directly whenever the classifier sets requires_causal (data_analysis/analytics/relationship turns, task_classifier.py:36,64,167); its result is returned into the prompt evidence when status is ok. With fewer than 30 measured pairs it returns not_available and the outcome-attribution correlational fallback is used instead, so substantive output depends on data, not a flag. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "graph_neural_network",
       "registry": "ml_catalog",
       "declared_status": "planned",
       "source": "app.ml.graph_models",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": "app.services.intelligence_router:relational",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -332,16 +434,20 @@
       "runtime_callers": [
         "app/services/intelligence_router.py"
       ],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:482"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. app.ml.graph_models is imported only by model_catalog.py; inference is reachable only via the unreachable router catalog path (intelligence_router._run_catalog_capabilities (app/services/intelligence_router.py:482-483) only runs when context['catalog_model_inputs'] is a dict, and no code in app/ sets that key (only read at intelligence_router.py:481 and intelligence_overview_policy.py:125)) and the admin diagnostic verify-inference route (ml_admin.py:108). Training exists via automatic_training (consent-gated) but nothing reads its output for a decision. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "multimodal_router",
       "registry": "ml_catalog",
       "declared_status": "planned",
       "source": "app.ml.multimodal_models",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:contextual",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -352,16 +458,21 @@
         "app/services/intelligence_router.py",
         "app/services/tool_registry.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/tool_registry.py:1975",
+        "app/services/tool_registry.py:1978"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. assistant_analyze_media agent tool runs MultimodalRouter.predict_structured on an org media object for technical admins with purpose-specific consent; the catalog path explicitly returns dormant governed_media_tool_required (model_catalog.py:673). Gate: app/services/tool_registry.py:1975 — require_permission(org_id,'multimodal_router') (provider_execution.py:47 training_is_approved) plus owner/admin role (tool_registry.py:1972) and org processing policy/paid provider (multimodal_models.py:40) — default not approved. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "active_learning",
       "registry": "ml_catalog",
       "declared_status": "planned",
       "source": "app.ml.active_learning",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": "app.services.intelligence_router:adaptive",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -369,16 +480,20 @@
       "runtime_callers": [
         "app/services/intelligence_router.py"
       ],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:482"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. app.ml.active_learning is imported only by model_catalog.py and no production caller passes 'active_learning' to infer_catalog_capability; only the unreachable router catalog path (intelligence_router._run_catalog_capabilities (app/services/intelligence_router.py:482-483) only runs when context['catalog_model_inputs'] is a dict, and no code in app/ sets that key (only read at intelligence_router.py:481 and intelligence_overview_policy.py:125)) and the admin diagnostic verify-inference route (ml_admin.py:108) can run it. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "meta_learning",
       "registry": "ml_catalog",
       "declared_status": "planned",
       "source": "app.ml.meta_learning",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": "app.services.intelligence_router:adaptive",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -389,9 +504,13 @@
         "app/services/intelligence_router.py",
         "app/services/intelligence_visibility_service.py"
       ],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:481"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. app.ml.meta_learning is imported only by model_catalog.py; admin_intelligence.py:605 and intelligence_visibility_service.py:175 use the separate meta_learning_service, not this module. Inference only via the unreachable router catalog path and the admin diagnostic route (ml_admin.py:108). Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "neuro_symbolic",
@@ -407,9 +526,17 @@
         "app/services/decision_service.py",
         "app/services/intelligence_router.py"
       ],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/decision_service.py:178",
+        "app/services/decision_service.py:159",
+        "app/services/decision_service.py:78",
+        "app/services/execution_service.py:336",
+        "app/routers/decisions.py:42"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. DecisionService.evaluate (POST /api/decisions/evaluate and workflow decision nodes via execution_service.py:336) runs NeuroSymbolicReasoningEngine through infer_catalog_capability when the node has rules with supported operators; matched rules are fenced into the LLM decision prompt (decision_service.py:79-82) and returned as model_advice. It is not consent-managed and catalog PLANNED status does not block infer_catalog_capability; the router catalog path is unreachable. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "agentic_planning",
@@ -425,9 +552,15 @@
         "app/services/decision_service.py",
         "app/services/intelligence_router.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/decision_service.py:162",
+        "app/ml/model_catalog.py:680",
+        "app/ml/model_catalog.py:688"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run, with that receipt confirmed as the run's one committed receipt in Core's write ledger and an explicit metric identity; training uses one identity at a time and disabling admission pauses it (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured."
+      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run, with that receipt confirmed as the run's one committed receipt in Core's write ledger and an explicit metric identity; training uses one identity at a time and disabling admission pauses it (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Decision advice calls it only with training consent and a validated deployed org artifact; otherwise dormant. Blocker: intentional gate."
     },
     {
       "id": "world_model",
@@ -446,16 +579,22 @@
         "app/services/long_horizon_policy_service.py",
         "app/services/ml_upgrade_service.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/decision_service.py:166",
+        "app/ml/model_catalog.py:680",
+        "app/ml/model_catalog.py:688"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run, with that receipt confirmed as the run's one committed receipt in Core's write ledger and an explicit metric identity; training uses one identity at a time and disabling admission pauses it (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured."
+      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run, with that receipt confirmed as the run's one committed receipt in Core's write ledger and an explicit metric identity; training uses one identity at a time and disabling admission pauses it (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Decision advice loads it only with training consent and a validated deployed org artifact. Blocker: intentional gate."
     },
     {
       "id": "domain_specific_llm",
       "registry": "ml_catalog",
       "declared_status": "planned",
       "source": "app.ml.domain_llm",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:contextual",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -465,9 +604,15 @@
         "app/services/tool_registry.py",
         "app/workers/training_worker.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:568",
+        "app/services/tool_registry.py:1959",
+        "app/services/tool_registry.py:1955"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. assistant_classify_domain agent tool classifies a case with the org's deployed department model; catalog path returns dormant governed_media_tool_required (model_catalog.py:673). Training worker support exists (training_worker.py:25). Gate: app/ml/model_catalog.py:568 — load_org_trained_catalog_model returns an untrained instance unless org training consent (training_is_approved) is approved — default not approved (explicit owner opt-in) plus deployed registry_ref required (tool_registry.py:1956) and require_permission/processing_policy (app/ml/domain_llm.py:173-174). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "federated_learning",
@@ -489,16 +634,20 @@
         "app/services/rag_outcome_tracking.py",
         "app/services/rl_policy_gate.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:190"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Catalog DISABLED. Not retired; an owner disposition (keep gated, retire, or activate) is required."
+      "rationale": "Catalog DISABLED. Not retired; an owner disposition (keep gated, retire, or activate) is required. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Catalog status DISABLED. Blocker: intentional gate."
     },
     {
       "id": "diffusion_model",
       "registry": "ml_catalog",
       "declared_status": "planned",
       "source": "app.ml.generative_models",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:contextual",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -508,16 +657,22 @@
         "app/services/generated_image_tool.py",
         "app/services/intelligence_router.py"
       ],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/generative_models.py:38",
+        "app/services/generated_image_tool.py:25",
+        "app/services/tool_service.py:5179"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. platform_generate_image / assistant.generate_image produces a private draft image via DiffusionModelConnector.generate on an explicit request; predict_structured itself always returns dormant (generative_models.py:26) and the catalog path returns dormant (model_catalog.py:673). Gate: app/ml/generative_models.py:38 — require_permission(org_id,'diffusion_model') (consent, default not approved) plus processing_policy cost bounds (generative_models.py:39), paid OpenAI provider and explicit human write authority (generated_image_tool.py:17-19). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "self_supervised_embeddings",
       "registry": "ml_catalog",
       "declared_status": "planned",
       "source": "app.ml.self_supervised",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": "app.services.intelligence_router:contextual",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -525,9 +680,13 @@
       "runtime_callers": [
         "app/services/intelligence_router.py"
       ],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:482"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. app.ml.self_supervised is imported only by model_catalog.py; inference only via the unreachable router catalog path (intelligence_router._run_catalog_capabilities (app/services/intelligence_router.py:482-483) only runs when context['catalog_model_inputs'] is a dict, and no code in app/ sets that key (only read at intelligence_router.py:481 and intelligence_overview_policy.py:125)) and the admin diagnostic route (ml_admin.py:108). Consent-gated training via automatic_training has no decision consumer. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "contextual",
@@ -543,9 +702,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/contextual_understanding_service.py:49",
+        "app/operators/agent_intelligence.py:3400",
+        "app/services/intelligence_router.py:558",
+        "app/operators/agent_intelligence.py:5680",
+        "app/services/intelligence_router.py:231"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.2889 CI [0.0, 0.5556], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified. Live ablation v2 2026-12-13 (preregistered, synthetic, control no_value): net 0.2068 CI [0.038, 0.3713], verdict contributes. Model-judge evidence only; no customer-outcome lineage, so still BLOCKED."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Every chat/voice turn (POST /api/assistant/chat → execute_task_streaming, pipecat voice) runs perceive_turn → ContextualUnderstandingService.understand, which feeds TaskClassifier (department/intent) and the contextual slot injected into the system prompt via intelligence_context_block; it runs on the lite/deferred path too. The LLM goal-extraction sub-step is skipped in spoken mode (contextual_understanding_service.py:85). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "sentiment",
@@ -560,9 +727,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/sentiment_friction_service.py:48",
+        "app/services/execution_intelligence_context.py:31"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Founder decision 2026-12-13 (Phase B, no employee sentiment): the rule-based friction check runs only for a customer audience; every chat surface is a workspace surface, so it is not run in team chat (tests/services/test_no_employee_sentiment.py). Customer tone from connected systems is entity_observations (off by default, excludes employee/HR sources). Still BLOCKED: no ablation or outcome lineage."
+      "rationale": "Founder decision 2026-12-13 (Phase B, no employee sentiment): the rule-based friction check runs only for a customer audience; every chat surface is a workspace surface, so it is not run in team chat (tests/services/test_no_employee_sentiment.py). Customer tone from connected systems is entity_observations (off by default, excludes employee/HR sources). Still BLOCKED: no ablation or outcome lineage. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Runs only for a customer audience; every current chat surface passes the workspace audience, so it returns not_analyzed. Blocker: intentional gate."
     },
     {
       "id": "causal",
@@ -578,9 +750,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:487",
+        "app/services/intelligence_router.py:681",
+        "app/operators/agent_intelligence.py:3568",
+        "app/services/execution_intelligence_context.py:32",
+        "app/operators/agent_intelligence.py:5680"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.1017 CI [-0.1186, 0.322], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified. Live ablation v2 2026-12-13 (preregistered, synthetic, control no_value): net -0.0044 CI [-0.1378, 0.12], verdict inconclusive. Model-judge evidence only; no customer-outcome lineage, so still BLOCKED."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Runs in the chat turn only when the classifier sets requires_causal (data_analysis/analytics or relationship turns, task_classifier.py:36,64,167) and the turn is not on the spoken-lite/compiled-read deferred path (agent_intelligence.py:3571); output (CausalImpactAnalyzer or correlational fallback) goes into prompt evidence. The admin 'off' policy is loaded only on /api/intelligence/ask, not passed on the chat path. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "temporal",
@@ -596,9 +776,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/contextual_understanding_service.py:70",
+        "app/services/intelligence_router.py:553",
+        "app/services/intelligence_router.py:560",
+        "app/operators/agent_intelligence.py:3568",
+        "app/operators/agent_intelligence.py:5680"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.1528 CI [-0.0694, 0.375], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified. Live ablation v2 2026-12-13 (preregistered, synthetic, control no_value): net 0.4167 CI [0.2685, 0.5602], verdict contributes. Model-judge evidence only; no customer-outcome lineage, so still BLOCKED."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Rule-based _extract_temporal runs every turn; the temporal slot carries data only when temporal references are found (or a retrieval_plan freshness label, which the chat path does not pass), otherwise status not_requested. Feeds prompt evidence only. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "relational",
@@ -614,16 +802,24 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:494",
+        "app/services/intelligence_router.py:503",
+        "app/operators/agent_intelligence.py:3568",
+        "app/services/execution_intelligence_context.py:32",
+        "app/operators/agent_intelligence.py:5680"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.3378 CI [0.1351, 0.527], verdict contributes. The negative control was not no_value (instrument check unmet), so no verdict is certified. Live ablation v2 2026-12-13 (preregistered, synthetic, control no_value): net 0.2523 CI [0.0901, 0.4054], verdict contributes. Model-judge evidence only; no customer-outcome lineage, so still BLOCKED."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. KnowledgeGraphService.explain_entity runs when the classifier sets requires_graph (crm_lookup/CRM_PATTERN or RELATIONSHIP_PATTERN, task_classifier.py:57,165) on non-deferred turns; a graph result that agrees with the turn entity goes into prompt evidence, else status only. Relational cannot be turned off (intelligence_overview_policy.py:14). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "adaptive",
       "registry": "router_capability",
       "declared_status": "declared",
       "source": "app.services.adaptive_learning_service",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:adaptive",
       "influence_evidence": [
         "app/ml/ablation/intelligence_result.json",
@@ -632,16 +828,23 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/config.py:129",
+        "app/services/intelligence_router.py:506",
+        "app/services/intelligence_router.py:666",
+        "app/operators/agent_intelligence.py:3568"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.5932 CI [0.3898, 0.7797], verdict contributes. The negative control was not no_value (instrument check unmet), so no verdict is certified. Live ablation v2 2026-12-13 (preregistered, synthetic, control no_value): net 0.545 CI [0.3739, 0.6937], verdict contributes. Model-judge evidence only; no customer-outcome lineage, so still BLOCKED."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. The slot is invoked on non-deferred chat turns with a department or requires_* flag, but AdaptiveLearningService segment state/retrieval_weight is loaded only when adaptive learning is enabled for the org; otherwise only status 'disabled' reaches the prompt. Gate: app/config.py:129-130 — domain_adaptive_learning_enabled — default False (dev env forces True at config.py:1677-1678), or per-org profile opt-in (app/services/org_learning_profile_service.py:99-102); disabled → slot status 'disabled' (intelligence_router.py:667). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "predictive",
       "registry": "router_capability",
       "declared_status": "declared",
       "source": "app.services.predictive_operations_engine",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": "app.services.intelligence_router:predictive",
       "influence_evidence": [
         "app/ml/ablation/intelligence_result.json",
@@ -651,9 +854,18 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:568",
+        "app/services/intelligence_router.py:630",
+        "app/services/intelligence_router.py:485",
+        "app/operators/agent_intelligence.py:3568",
+        "app/routers/admin_intelligence.py:513",
+        "app/services/business_signals_engine.py:100"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.0984 CI [-0.1148, 0.3279], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified. Live ablation v2 2026-12-13 (preregistered, synthetic, control no_value): net -0.1956 CI [-0.3333, -0.0578], verdict regresses. Model-judge evidence only; no customer-outcome lineage, so still BLOCKED. Live ablation v3 2026-12-13 (preregistered, synthetic, framed forecast with current value, unit, horizon and is_fact=false): net -0.0638 CI [-0.2021, 0.0780], verdict inconclusive; stopped at the owner-approved $15 cap after 94 of 100 cases, and the control was not no_value (net -0.0106 CI [-0.1135, 0.0851]), so no verdict is certified. Still BLOCKED."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. PredictiveOperationsEngine.run_domain_predictions does run on non-deferred chat turns with requires_prediction and a supported department (intelligence_router.py:628-630), but without per-model training consent and deployed artifacts every row is dormant/insufficient_data and only status reaches the prompt. Per-entity models (churn/sla/deal_loss) never predict on this path (predictive_operations_engine.py:112). Gate: app/ml/model_catalog.py:568 / app/ml/model_catalog.py:373-377 / app/services/predictive_operations_engine.py:176 — every model in DOMAIN_PREDICTION_PACKS is consent-managed (app/ml/automatic_training.py:21-33) — default not approved. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "continuous_feedback_loops",
@@ -666,24 +878,40 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_outcome_coordinator.py:95",
+        "app/operators/agent_intelligence.py:6897",
+        "app/services/outcome_tracker.py:55",
+        "app/services/chat_connector_execution_service.py:5013",
+        "app/routers/intelligence_engine.py:333"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Entry points: POST /api/assistant/chat (AgentIntelligence.execute_task_streaming) via OutcomeTracker.track -> IntelligenceOutcomeCoordinator.record_response, and POST /api/assistant/conversation/{id}/execute via chat_connector_execution_service._record_outcomes; LearningFeedbackLoop.process_feedback runs fire-and-forget and returns None. It writes learning signals (learning_signal_aggregator.ingest_feedback), memory-promotion candidates (human-reviewed) and rag_chunk_outcomes upserts (learning_feedback_loop.py:82, read by optimization_suggestion_service.py:211); no direct decision consumes its return. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "meta_learning",
       "registry": "architecture_registry",
       "declared_status": "partial",
       "source": "app.services.meta_learning_service",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/config.py:129",
+        "app/services/model_selector.py:273",
+        "app/services/unified_retrieval_service.py:99",
+        "app/services/intelligence_outcome_coordinator.py:165",
+        "app/routers/admin_intelligence.py:478"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Soft priors for model/agent/tool/retrieval selection apply only when the setting is on; record_strategy_outcome (meta_learning_service.py:76) and get_meta_learning_summary (:245) return status=disabled otherwise. The retrieval path also accepts a per-org opt-in (org_learning_profile_service.py:98-102), but the meta state it reads is only written under the global flag. Gate: app/config.py:129-130 — domain_adaptive_learning_enabled (MetaLearningService.is_enabled, meta_learning_service.py:41-42) — default False (app/config.py:1677-1678 auto-enables only when app_env is dev/development/local). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "causal_inference",
@@ -696,9 +924,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/correlational_causal_context.py:22",
+        "app/services/intelligence_router.py:487",
+        "app/operators/agent_intelligence.py:3568",
+        "app/services/intelligence_router.py:347"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Entry points: POST /api/assistant/chat (AgentIntelligence.execute_task_streaming) (chat_intelligence_facade.run_router_enrichments -> IntelligenceRouter._run_enrichments) and admin POST /api/intelligence/ask, only when the classifier sets requires_causal and optional work is not deferred (intelligence_overview_policy.py:122,128); CausalImpactAnalyzer returns status ok only with >=30 measured before/after pairs (causal_analysis.py:57-59), else the correlational fallback is used. The result enters the prompt via intelligence_context_block (agent_intelligence.py:5680; causal slot at intelligence_router.py:166-167). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "external_knowledge_bases",
@@ -711,9 +946,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/research_service.py:78",
+        "app/services/context_assembler.py:97",
+        "app/services/research_service.py:191",
+        "app/services/research_monitor_scheduler.py:53",
+        "app/routers/admin_intelligence.py:948"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. gather_external_knowledge (Wikipedia/PubMed/SEC EDGAR) runs inside AutonomousResearchService.research only when is_external_or_general_question(topic) is true; the used path is admin POST /api/intelligence/ask when the classifier sets requires_web_search (context_assembler.py:96-97), where findings become enrichments['web'] (intelligence_router.py:350). The detect_trends paths (company_intelligence scheduler main.py:439 in non-Temporal mode, GET /api/admin/intelligence/research-monitors) iterate research_monitors rows, but the only writer, monitor_topic (research_service.py:147), has no caller in app/. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "reinforcement_learning",
@@ -731,24 +974,33 @@
       "runtime_callers": [
         "app/services/objective_capability_composer.py"
       ],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/objective_capability_composer.py:1234"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Preregistered matched ablation NEXUS-DG-001/plan-ranking/strategy-ledger/v1 on a frozen synthetic cohort (200 cases, sha256 a5d882f7…): removing the ledger's verified-outcome evidence changes the first Play in 60% of cases and lowers top-1 accuracy from 0.65 to 0.375 (verdict contributes; negative control no_value). Synthetic, branch-level, single decision. Still BLOCKED: no exact-head integrated run, no customer evidence, production learning off, learning disposition not independently verified."
+      "rationale": "Preregistered matched ablation NEXUS-DG-001/plan-ranking/strategy-ledger/v1 on a frozen synthetic cohort (200 cases, sha256 a5d882f7…): removing the ledger's verified-outcome evidence changes the first Play in 60% of cases and lowers top-1 accuracy from 0.65 to 0.375 (verdict contributes; negative control no_value). Synthetic, branch-level, single decision. Still BLOCKED: no exact-head integrated run, no customer evidence, production learning off, learning disposition not independently verified. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Objective planning reads the ledger's verified-outcome evidence to rank Plays. Blocker: missing evidence."
     },
     {
       "id": "multimodal_capabilities",
       "registry": "architecture_registry",
       "declared_status": "partial",
       "source": "app.ml.multimodal_models",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/tool_registry.py:1975",
+        "app/services/tool_registry.py:1978"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Only production caller is the assistant tool assistant_analyze_media (tool_registry.py:854, always offered per :1072), which raises unless the org has granted multimodal_router permission and the caller is owner/admin. When permitted it runs paid Deepgram STT and model calls and returns the analysis to the tool result. Gate: app/services/tool_registry.py:1975 — require_permission(org_id, 'multimodal_router') (purpose-specific provider permission; also re-checked at app/ml/multimodal_models.py:27 and :60) plus owner/admin role at tool_registry.py:1973-1974 — denied unless the org has approved it; catalog_status PLANNED at app/ml/multimodal_models.py:14. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "enterprise_knowledge_graph",
@@ -761,9 +1013,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/unified_retrieval_service.py:313",
+        "app/services/intelligence_router.py:494",
+        "app/services/intelligence_router.py:617",
+        "app/routers/intelligence_engine.py:96",
+        "app/services/decision_intelligence_service.py:68"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. answer_business_question feeds graph_context in UnifiedRetrievalService.retrieve (chat context via context_assembler.py:46 / intelligence_orchestrator) and explain_entity feeds the relational enrichment slot of POST /api/assistant/chat (AgentIntelligence.execute_task_streaming) when requires_graph is set; also admin POST /api/intelligence/explain and GET /api/admin/intelligence/knowledge-graph[/traverse]. Output goes into prompt context and responses. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "event_driven_intelligence",
@@ -776,9 +1036,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/tool_service.py:6133",
+        "app/services/event_intelligence_service.py:116",
+        "app/services/event_intelligence_service.py:149",
+        "app/services/business_signals_engine.py:401"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. tool_service.invoke_tool schedules schedule_connector_event after a successful write action whose connector/action maps to a handler (hubspot deal stage, stripe subscription, zendesk ticket, salesforce opportunity, github/jira issue); hubspot and zendesk handlers run optimization detect_suggestions_for_org, which persists optimization_suggestions. Every handler ends in _record_advisor_signal -> BusinessSignalsEngine.record_connector_signal, which only calls handle_connector_event again (business_signals_engine.py:393-401 -> event_intelligence_service.py:81), so a matched event re-schedules its own handler with no stop condition and no signal is persisted. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "operational_intelligence_layer",
@@ -791,9 +1058,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/operators/agent_intelligence.py:6527",
+        "app/services/intelligence_orchestrator.py:554",
+        "app/services/intelligence_orchestrator.py:234",
+        "app/services/intelligence_orchestrator.py:518"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. In POST /api/assistant/chat (AgentIntelligence.execute_task_streaming), oil.reflect can replace the delivered answer when should_revise is set (agent_intelligence.py:6533-6534) and heal/envelope metadata is attached to the turn; IntelligenceOrchestrator uses predict_context_plan, build_working_memory and distill_sources while assembling context. The layer is thin wrappers over reflection_loop/self-heal/distillation helpers. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "digital_twin",
@@ -806,9 +1080,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/ai_architecture_registry.py:100"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.services.digital_twin_service; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.services.digital_twin_service; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. Nothing reachable from app.main imports the source. Blocker: missing wiring."
     },
     {
       "id": "business_digital_twin",
@@ -821,9 +1099,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/ai_architecture_registry.py:108"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase B disposition 2026-12-13: retained as dormant. The module has no importer in app/ (referenced only as a registry string). Retirement needs a per-item owner-approved scope change; nothing removed."
+      "rationale": "Phase B disposition 2026-12-13: retained as dormant. The module has no importer in app/ (referenced only as a registry string). Retirement needs a per-item owner-approved scope change; nothing removed. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. Nothing reachable from app.main imports the source. Blocker: missing wiring."
     },
     {
       "id": "process_mining",
@@ -836,9 +1118,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/standing_investigator_service.py:130",
+        "app/services/optimization_suggestion_service.py:97",
+        "app/routers/admin_intelligence.py:871",
+        "app/routers/admin_intelligence.py:883",
+        "app/routers/optimization_suggestions.py:183"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. The standing investigator scheduler (main.py:451, interval default 28800 s at config.py:677) records process-bottleneck findings; optimization detect_suggestions_for_org (POST /api/admin/optimization-suggestions/detect) persists suggest-only process_sequence/bottleneck suggestions; admin GET/POST /api/admin/intelligence/process-mining* return summaries. Nothing is auto-adopted; adoption is an admin accept route. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "consensus_engine",
@@ -851,9 +1141,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:407"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Only caller is IntelligenceRouter.route, reached in production only from admin POST /api/intelligence/ask (intelligence_engine.py:80), and only when confidence < 0.55 and complexity is high/critical (model_router.py:1343). When the debate is verified it replaces result['answer'] (intelligence_router.py:415) and persists the deliberation; the main chat path does not call it. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "multi_agent_swarms",
@@ -866,9 +1160,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/ai_architecture_registry.py:139"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.operators.swarm_orchestrator; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.operators.swarm_orchestrator; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. Nothing reachable from app.main imports the source. Blocker: missing wiring."
     },
     {
       "id": "model_routing",
@@ -884,9 +1182,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/model_selector.py:300"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Scoped LLM learner (nexus_scoped_llm_reader -> ModelSelector) issues a PlannerDecision that changes the tier for objective_review/low risk on exact scope. State is read-only: no writer until the durable Nexus credit record exists, so learning is unverified."
+      "rationale": "Scoped LLM learner (nexus_scoped_llm_reader -> ModelSelector) issues a PlannerDecision that changes the tier for objective_review/low risk on exact scope. State is read-only: no writer until the durable Nexus credit record exists, so learning is unverified. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. ModelSelector routes the LLM by sensitivity on every selection. Blocker: missing evidence."
     },
     {
       "id": "synthetic_workforce",
@@ -899,9 +1201,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/operators/agent_intelligence.py:807",
+        "app/operators/agent_intelligence.py:814",
+        "app/operators/agent_jobs.py:808",
+        "app/services/agent_selector.py:8"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. build_agent_system_prompt builds the system prompt for agent chats in POST /api/assistant/chat (AgentIntelligence.execute_task_streaming), and build_synthetic_agent_for_task supplies the persona for operator_task jobs run by the agent job worker (main.py:528, agent_jobs.py:1143). It is persona/prompt configuration, not a learned capability. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "decision_intelligence",
@@ -914,9 +1223,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/intelligence_engine.py:128",
+        "app/routers/intelligence_engine.py:293",
+        "app/services/intelligence_router.py:698",
+        "app/services/advisor_mode_engine.py:63",
+        "app/services/research_service.py:268"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. recommend_next_action returns recommendations for admin POST /api/intelligence/recommend and /api/intelligence/ask, and for GET /api/assistant/advisor-brief when a query parameter is given; scaffold_decision_plan backs POST /api/intelligence/plan. Output is advisory and returned to callers. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "autonomous_optimization",
@@ -929,9 +1246,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/optimization_suggestions.py:63",
+        "app/routers/optimization_suggestions.py:132",
+        "app/services/intelligence_router.py:968",
+        "app/services/event_intelligence_service.py:116",
+        "app/services/decision_intelligence_service.py:69"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Admin routes under /api/admin/optimization-suggestions detect, list and apply suggestions; apply_suggestion is admin-initiated with a preview token and one-click apply is limited to slow_step (optimization_suggestion_service.py:26). Suggestions are read by DecisionIntelligenceService.recommend_next_action; there is no autonomous apply loop. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "ai_trust_layer",
@@ -944,9 +1269,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/chat_intelligence_facade.py:114",
+        "app/operators/agent_intelligence.py:6643",
+        "app/services/intelligence_router.py:276",
+        "app/routers/intelligence_engine.py:146"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. wrap_response_calibrated/wrap_response build the trust metadata (confidence band, sources, pending approvals) returned with POST /api/assistant/chat (AgentIntelligence.execute_task_streaming) turns via chat_intelligence_facade.build_trust_metadata, and wrap admin /api/intelligence/* responses. It shapes response metadata, not routing. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "hybrid_memory",
@@ -959,9 +1291,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/unified_retrieval_service.py:348",
+        "app/services/unified_retrieval_service.py:356",
+        "app/services/cognitive_turn_kernel.py:781",
+        "app/services/ml_upgrade_service.py:60"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. UnifiedRetrievalService.retrieve (chat context via context_assembler.py:46 and IntelligenceOrchestrator) fuses hybrid memory rows into rag_sources when the knowledge scope is active and the graph pass was not confidence-sufficient (unified_retrieval_service.py:344); CognitiveTurnKernel also queries it for episodic/graph recall. Results feed prompt context. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "predictive_operations",
@@ -974,9 +1313,15 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:630",
+        "app/routers/admin_intelligence.py:513",
+        "app/services/business_signals_engine.py:106"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. run_domain_predictions feeds the predictive enrichment slot of POST /api/assistant/chat (AgentIntelligence.execute_task_streaming) when requires_prediction is set (or proactive policy with department+metric) and the domain has a pack; per-model results are insufficient_data/planned unless the org has trained models. Also GET /api/admin/intelligence/predictive-ops/domain/{domain}; the registry's endpoint /api/admin/intelligence/predictive-ops is served by ai_architecture_admin.py:43 via AIArchitectureStatusService, which reads a snapshot and does not call this engine. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "organizational_memory",
@@ -989,9 +1334,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/assistant.py:644",
+        "app/services/cognitive_turn_kernel.py:805",
+        "app/services/learning_feedback_loop.py:61",
+        "app/routers/agent_memories.py:85"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Module functions (build_task_retrieval_context, search_agent_memories) supply agent memory to prompts in POST /api/assistant/chat agent turns and the cognitive turn kernel; CRUD at /api/agents/{id}/memories. The registry's named service AgentMemoryIntelligenceService (agent_memory_service.py:819; get_memory_lineage, calculate_memory_freshness, explain_why_gravitre_knows_this) and its getter (:968) have no caller in app/. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "tabular_bandit_v2",
@@ -1004,24 +1356,39 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/model_selector.py:242",
+        "app/services/model_selector.py:249",
+        "app/services/model_selector.py:209",
+        "app/services/chat_intelligence_facade.py:210",
+        "app/services/intelligence_router.py:345"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. uncertain: choose_preferred_strategy runs on every POST /api/assistant/chat (AgentIntelligence.execute_task_streaming) turn (resolve_chat_model -> ModelSelector.select), but its tier/provider choice edits llm_tier/preferred_provider (model_selector.py:259-266) after llm_model was already fixed at :300-311, and chat uses llm_model (chat_intelligence_facade.py:211-213); no reader of preferred_provider exists in app/. It can change a decision only via _ledger_preferred_ml (model_selector.py:137) when the org has 2+ deployed ML models for the task, and its keys/stats are otherwise recorded as metadata. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "tabular_bandit_v3",
       "registry": "architecture_registry",
       "declared_status": "live",
       "source": "app.services.strategy_performance_ledger",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/learning_strategy_keys.py:152",
+        "app/services/model_selector.py:242",
+        "app/services/model_selector.py:249",
+        "app/services/model_selector.py:209"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. The v3 branch (strategy_performance_ledger.py:427-438) runs only when segment_key is cluster:*, which enforce_query_cluster_consent strips without query_clusterer consent; otherwise v2 runs. Even when active, the same caveat as v2 applies: the chosen LLM tier does not change the chat model (model_selector.py:259 vs :300; chat_intelligence_facade.py:211). Gate: app/services/learning_strategy_keys.py:152 — cluster segment (cluster:*) survives only if training_is_approved(org,'query_clusterer'); query_clusterer is consent-managed (app/ml/automatic_training.py:29-31) — denied unless the org approves. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "federated_learning",
@@ -1034,39 +1401,56 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ai_architecture_registry.py:231",
+        "app/ml/model_catalog.py:190"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Registry disabled. Not retired; an owner disposition is required."
+      "rationale": "Registry disabled. Not retired; an owner disposition is required. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Registry and catalog both disabled. Blocker: intentional gate."
     },
     {
       "id": "world_models",
       "registry": "architecture_registry",
       "declared_status": "planned",
       "source": "app.ml.world_models",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/ml/model_catalog.py:180",
+        "app/services/decision_service.py:166",
+        "app/routers/admin_intelligence.py:919",
+        "app/services/long_horizon_policy_service.py:31"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Its only decision use is DecisionService._catalog_advice (decision_service.py:166-172), which adds world_model inference only when a trained org artifact with a registry_ref and matching action features is loaded; the admin and long-horizon callers only report activation status. The registry's activation condition WORLD_MODEL_ENABLED does not exist in app/config.py. Gate: app/ml/model_catalog.py:180 — world_model catalog status PLANNED; trained artifact requires consent-managed training (app/ml/automatic_training.py:23,29) with >=500 measured transitions (app/ml/world_models.py:40-41); check_activation_status requires training_is_approved (app/ml/world_models.py:84) — dormant by default. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "generative_agents",
       "registry": "architecture_registry",
       "declared_status": "live",
       "source": "app.operators.generative_agent_coordinator",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/config.py:926",
+        "app/services/ml_upgrade_service.py:214"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Only caller is MLUpgradeService.upgrade_generative_review_gate, run from the admin diagnostic POST /api/admin/intelligence/ml-upgrades/run, which keeps only requiresHumanReview and discards the draft. With the setting at its default, execute_generative_task returns a static outline string and makes no model call. Gate: app/config.py:926 — generative_review_draft_model_enabled (checked at app/operators/generative_agent_coordinator.py:71) — default False. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "agent_protocols",
@@ -1079,24 +1463,32 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/ai_architecture_registry.py:259"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.operators.agent_protocol; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.operators.agent_protocol; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. Nothing reachable from app.main imports the source. Blocker: missing wiring."
     },
     {
       "id": "ai_os_layer",
       "registry": "architecture_registry",
       "declared_status": "live",
       "source": "app.services.ai_architecture_status_service",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/ai_architecture_status_service.py:25"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. The source module only aggregates row counts and registry status counts for the admin dashboard GET /api/admin/ai-os/status (ai_architecture_admin.py:25-31 -> ai_architecture_status_service.py:25-88); no decision, routing, prompt or ranking consumes its output. It is a status echo, not a caller that uses a capability. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "autonomous_research",
@@ -1109,24 +1501,35 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/context_assembler.py:97",
+        "app/services/advisor_mode_engine.py:171",
+        "app/services/research_monitor_scheduler.py:53",
+        "app/routers/admin_intelligence.py:948"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. research() feeds external_context into IntelligenceRouter enrichments only for admin POST /api/intelligence/ask when requires_web_search is set (context_assembler.py:96-97; intelligence_router.py:350). GET /api/assistant/advisor-brief/executive calls generate_executive_brief but reads research_brief.get('summary')/('headline') (advisor_mode_engine.py:197), keys that generate_executive_brief never returns, so that result is dropped; monitor paths depend on research_monitors rows that no code in app/ creates (monitor_topic, research_service.py:147, has no caller). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "continuous_learning",
       "registry": "architecture_registry",
       "declared_status": "live",
       "source": "app.services.ai_architecture_status_service",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/ai_architecture_status_service.py:90"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. The source module's get_learning_status (ai_architecture_status_service.py:90-150) only counts feedback, promotion, intelligence-run and ranker-example rows for GET /api/admin/learning/status and the executive-summary display (intelligence_visibility_service.py:271,298-299); nothing consumes it for a decision. The learning work the registry points to ('v1-v11 ML roadmap + company intelligence orchestrator') lives in other modules not named by this entry. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "rads",
@@ -1139,9 +1542,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/ai_architecture_registry.py:291"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase B disposition 2026-12-13: retained as dormant. The module has no importer in app/ (referenced only as a registry string). Retirement needs a per-item owner-approved scope change; nothing removed."
+      "rationale": "Phase B disposition 2026-12-13: retained as dormant. The module has no importer in app/ (referenced only as a registry string). Retirement needs a per-item owner-approved scope change; nothing removed. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. Nothing reachable from app.main imports the source. Blocker: missing wiring."
     },
     {
       "id": "cognitive_architecture",
@@ -1154,9 +1561,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/ai_architecture_registry.py:298"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Registry entry names no module; capability cannot be traced to code. Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. The registry entry (ai_architecture_registry.py:298-304) names no module or service: it claims status live, documentation backend/app/ai_architecture_registry.py and endpoint /api/admin/ai-architecture/registry, which exists (ai_architecture_admin.py:16-22) but only returns the registry dict merged with manifest audited states (ai_architecture_status_service.py:186-218). No code implements a 'cognitive architecture' as such; the four layers in the registry docstring (ai_architecture_registry.py:2-8) are a grouping of other entries, and the similarly named CognitiveTurnKernel (app/services/cognitive_turn_kernel.py) is not referenced by this entry. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "outcome_learning_service",
@@ -1169,9 +1580,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/recommendation_quality_engine.py:50",
+        "app/routers/admin_intelligence.py:327",
+        "app/routers/assistant.py:1955",
+        "app/services/chat_connector_execution_service.py:5002",
+        "app/services/intelligence_outcome_coordinator.py:117"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Production writes intelligence_outcome_events: POST /api/assistant/recommendation-feedback (assistant.py:1955 -> recommendation_quality_engine.py:139), every POST /api/assistant/chat turn via OutcomeTracker (agent_intelligence.py:6897 -> intelligence_outcome_coordinator.py:117, 'recommendation_created'), and confirmed connector executions (POST /api/assistant/conversation/{id}/execute -> chat_connector_execution_service.py:5002); a production decision reads it: prepare_assistant_turn ranks business_signals with the department outcome score (intelligence_orchestrator.py:743 -> recommendation_quality_engine.py:50), and GET /api/admin/intelligence/outcomes returns the summary (admin_intelligence.py:327). That read is not consent-gated (no consent/opt-in check in outcome_learning_service.py or rank_recommendations; the only flag, outcome_learning_handler_enabled default False at config.py:775, gates only the Play-key branch at recommendation_quality_engine.py:339). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "intelligence_evaluation_service",
@@ -1184,9 +1603,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/admin_intelligence.py:382"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Only production call is GET /api/admin/intelligence/evaluations/intelligence (admin) returning load_admin_evaluations_summary, a read-only readout over intelligence_outcome_events/response_evaluations; it writes no learned state. Its decision-shaped method recommend_best_model_for_task is only called from ModelRouter.route_with_historical_performance (model_router.py:1258), which has no caller, so no production decision reads it and no consent gate applies. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "simulation_service",
@@ -1199,9 +1622,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/chat_intelligence_facade.py:74",
+        "app/operators/agent_intelligence.py:5521",
+        "app/services/intelligence_router.py:849",
+        "app/routers/admin_intelligence.py:621"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. POST /api/assistant/chat (execute_task_streaming, assistant.py:941) calls simulate_action when the classification has requires_action (agent_intelligence.py:5521 -> chat_intelligence_facade.py:74); the result is passed through as simulation_summary in the stream-complete payload (agent_intelligence.py:6820) and RiskApprovalEvaluator only echoes it (risk_approval_evaluator.py:59), so it does not change approval. State is an in-process list (simulation_service.py:28-32) read back only by GET /api/admin/intelligence/simulations (admin_intelligence.py:621); it is not a learner, has no consent gate, and persists nothing. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "training_signal_service",
@@ -1214,9 +1644,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/admin_intelligence.py:693",
+        "app/routers/admin_intelligence.py:576",
+        "app/ml/training_consent.py:152",
+        "app/routers/intelligence_engine.py:366",
+        "app/services/ml_upgrade_service.py:140"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. get_training_readiness is a read-only readiness count returned by GET /api/admin/intelligence/training-readiness and /learning/live-dashboard, and fed into the training-permission inventory (GET /api/admin/ml/... -> ml_admin.py:124 -> training_consent.py:152); it writes no learned state. The one decision-capable use is admin POST /api/admin/intelligence/ml-upgrades/run, which trains every 'ready' model (ml_upgrade_service.py:140-147, consent then enforced inside train_catalog_model, not verified here); queue_training_if_threshold_met (training_signal_service.py:245) has no caller. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "learning_signal_aggregator",
@@ -1229,9 +1667,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/outcome_learning_service.py:170",
+        "app/services/response_evaluation_service.py:167",
+        "app/services/learning_feedback_loop.py:29",
+        "app/routers/admin_intelligence.py:443",
+        "app/routers/admin_intelligence.py:430"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Production writes intelligence_learning_signals: every outcome event inserted by OutcomeLearningService fans out to ingest_outcome_event (outcome_learning_service.py:170; e.g. recommendation-feedback approve/reject), and POST /api/assistant/feedback -> consolidate_evaluation (assistant.py:1857) -> ingest_feedback (response_evaluation_service.py:167). A production decision reads that table: ConfidenceCalibrator multiplies chat confidence from it (confidence_calibrator.py:38, used on POST /api/assistant/chat via ai_trust_layer.py:234), with no consent check; the production writers seen pass no strategy_key, so the ledger/org-profile side effects (learning_signal_aggregator.py:87-110) are uncertain to fire by default. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "strategy_performance_ledger",
@@ -1244,9 +1690,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/model_selector.py:242",
+        "app/services/model_selector.py:249",
+        "app/services/model_selector.py:209",
+        "app/routers/admin_intelligence.py:454",
+        "app/services/intelligence_outcome_coordinator.py:134"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. A production decision reads it every chat turn: POST /api/assistant/chat -> resolve_chat_model (agent_intelligence.py:5864 -> chat_intelligence_facade.py:210) -> ModelSelector.select -> choose_preferred_strategy can change llm_tier and preferred_provider (model_selector.py:242-265); this generic read has no consent gate (only cluster segments pass enforce_query_cluster_consent at model_selector.py:105). uncertain: whether production writes win/loss rows by default — the coordinator writes only 'neutral' consensus rows (intelligence_outcome_coordinator.py:134), meta_learning writes are behind domain_adaptive_learning_enabled default False (config.py:129-130), and aggregator writes need a strategy_key that the identified production writers do not pass, so selection likely stays at default_insufficient_evidence. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "confidence_calibrator",
@@ -1259,9 +1713,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/ai_trust_layer.py:234",
+        "app/services/chat_intelligence_facade.py:114",
+        "app/operators/agent_intelligence.py:6643",
+        "app/services/confidence_scorer.py:54",
+        "app/services/ml_upgrade_service.py:157"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. POST /api/assistant/chat builds trust metadata (agent_intelligence.py:6643 -> chat_intelligence_facade.py:114 -> ai_trust_layer.py:234), multiplying confidence by 0.85-1.15 from 30 days of intelligence_learning_signals; the calibrated_confidence is returned in the trust envelope and confidence_scorer.py:54 applies it in IntelligenceRouter (POST /api/intelligence/ask). It writes nothing itself (cache only); it reads learned signals written in production, and that read is not consent-gated (confidence_calibrator.py:33-55 has no consent check). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "org_learning_profile_service",
@@ -1274,9 +1736,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/strategy_performance_ledger.py:475",
+        "app/services/learning_signal_aggregator.py:104",
+        "app/services/ml_upgrade_service.py:71",
+        "app/services/meta_learning_service.py:47",
+        "app/services/adaptive_learning_service.py:42"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. A production decision reads it: load_profile supplies segment strategy_weights to every chat model-selection bandit call (strategy_performance_ledger.py:475, reached from POST /api/assistant/chat via model_selector.py:242), with no consent gate. uncertain: whether production writes weights — update_segment_weight is only called from aggregator.ingest when a strategy_key with non-neutral polarity arrives (learning_signal_aggregator.py:104), which no identified production writer supplies; separately, admin POST /api/admin/intelligence/ml-upgrades/run auto-sets domain_adaptive_learning_enabled in the org profile once outcome counts pass a threshold (ml_upgrade_service.py:87-90), without an org consent check. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "intelligence_outcome_coordinator",
@@ -1289,9 +1759,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/outcome_tracker.py:55",
+        "app/operators/agent_intelligence.py:6897",
+        "app/services/chat_connector_execution_service.py:5013",
+        "app/services/conversational_execution_service.py:1691"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Every POST /api/assistant/chat turn calls OutcomeTracker.track (agent_intelligence.py:6897 -> outcome_tracker.py:55 -> record_response), and connector executions call record_response_async (chat_connector_execution_service.py:5013); it writes an intelligence_outcome_events 'recommendation_created' row (intelligence_outcome_coordinator.py:117) and feedback-loop signals (line 95), while adaptive/meta learning writes are behind domain_adaptive_learning_enabled default False (config.py:129-130; checked at intelligence_outcome_coordinator.py:149 and :165). It is a write-side fan-out, so no decision reads it directly; none of its writes are consent-gated. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "correlational_causal_context",
@@ -1304,9 +1781,15 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:681",
+        "app/services/intelligence_router.py:487",
+        "app/operators/agent_intelligence.py:3568"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. IntelligenceRouter._run_enrichments calls it when the classification has requires_causal (intelligence_router.py:487; eligibility at intelligence_overview_policy.py:128) on POST /api/assistant/chat (agent_intelligence.py:3568 via chat_intelligence_facade.py:48) and POST /api/intelligence/ask (intelligence_engine.py:80); it returns CausalImpactAnalyzer output or the v8 correlational outcome-attribution win rates as the 'causal' enrichment. It writes nothing; the attribution read has no consent check in this module. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "source_reliability_resolver",
@@ -1319,9 +1802,15 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:725",
+        "app/services/research_service.py:246",
+        "app/services/decision_intelligence_service.py:155"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Averages learned rag_chunk_outcomes helpfulness per document (fetch_source_reliability_scores, app/ml/source_reliability.py:38-44) into the source_reliability input of the calibrated confidence on POST /api/intelligence/ask (intelligence_router.py:725 -> 735), and into research finding credibility (research_service.py:246); POST /api/intelligence/recommend passes only graph rows, so it gets the constant 0.75 (decision_intelligence_service.py:154-155). The module writes nothing, and the read is not consent-gated (the training_is_approved check at rag_outcome_tracking.py:51 gates only feature freezing, not the reads). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "predictive_operations_engine",
@@ -1334,24 +1823,37 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/admin_intelligence.py:513",
+        "app/services/business_signals_engine.py:100",
+        "app/services/intelligence_router.py:630",
+        "app/routers/admin_intelligence.py:525",
+        "app/services/business_signals_engine.py:106"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Domain prediction packs are returned by GET /api/admin/intelligence/predictive-ops/domain/{domain} and feed business signals on GET /api/assistant/business-signals (assistant.py:1882 -> business_signals_engine.py:100) and router predictive enrichment (intelligence_router.py:630). Reads of trained-model state are consent-gated: workflow models check training_is_approved (predictive_operations_engine.py:176-177), others return dormant on runtime_status (line 104), and PLANNED/DISABLED catalog entries return planned (lines 85-88); the resource plan (line 226) is deterministic telemetry. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "research_monitor_scheduler",
       "registry": "learning_layer",
       "declared_status": "active",
       "source": "app.services.research_monitor_scheduler",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/research_monitor_scheduler.py:19",
+        "app/services/research_service.py:147"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. uncertain: run_due_research_monitors is invoked each company-intelligence tick (company_intelligence_scheduler.py:42, started at main.py:439 when TEMPORAL_HOST is unset), but it only iterates research_monitors rows with enabled=true (research_monitor_scheduler.py:19-24), and the only app writer, ResearchService.monitor_topic (research_service.py:147), has no caller, so in practice it processes nothing unless rows are inserted out-of-band. Its result is only logged (company_intelligence_scheduler.py:43-47). Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "external_knowledge_service",
@@ -1364,9 +1866,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/research_service.py:78",
+        "app/services/research_service.py:115",
+        "app/services/context_assembler.py:97",
+        "app/routers/admin_intelligence.py:948"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. ResearchService.research calls gather_external_knowledge (Wikipedia/PubMed/SEC EDGAR public fetches) for external/general topics (research_service.py:77-78) and detect_source_contradictions on every run (line 115); research is reached from POST /api/intelligence/ask when the classification has requires_web_search (intelligence_router.py:294 -> context_assembler.py:96-97) and from GET /api/admin/intelligence/research-monitors via detect_trends (admin_intelligence.py:948). Findings go into the external context and answer sources; there is no settings or consent gate (settings are unused at external_knowledge_service.py:196), and it is not a learner. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "platform_intelligence_dedup",
@@ -1379,9 +1888,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_outcome_coordinator.py:64"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. should_skip_duplicate_event gates every IntelligenceOutcomeCoordinator.record_response (intelligence_outcome_coordinator.py:58-65) with a 300 s in-process cache, so it decides whether chat turns and connector executions get recorded. Connector executions pass message_id=None and a response without an id (chat_connector_execution_service.py:5013-5025), so their key falls back to entity 'unknown' plus intent, and repeats within 300 s are skipped; dedupe_intelligence_records (platform_intelligence_dedup.py:34) has no caller. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "rl_policy_gate",
@@ -1394,9 +1907,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/admin_intelligence.py:541",
+        "app/routers/admin_intelligence.py:591",
+        "app/services/long_horizon_policy_service.py:68",
+        "app/services/ml_upgrade_service.py:192"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. get_rl_policy_status is a hard-coded status dict ('neural_rl_enabled': False) returned by admin GET /api/admin/intelligence/learning/bandit-status and /learning/live-dashboard. neural_rl_signoff_granted (env GRAVITRE_NEURAL_RL_SIGNOFF, rl_policy_gate.py:14-15) is only echoed in status payloads and gates no code path, because no neural RL implementation consults it. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "long_horizon_policy_service",
@@ -1409,9 +1929,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/admin_intelligence.py:539",
+        "app/routers/admin_intelligence.py:580"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. get_long_horizon_status returns a mostly static Phase E manifest plus WorldModelScaffold.check_activation_status (long_horizon_policy_service.py:27-35) to admin GET /api/admin/intelligence/learning/bandit-status and /learning/live-dashboard. It is a readout only: it feeds no decision and writes nothing. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "agent_memory_conflict_detection",
@@ -1424,9 +1949,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/agent_memory_service.py:603",
+        "app/services/unified_retrieval_service.py:129",
+        "app/routers/admin_intelligence.py:557",
+        "app/routers/admin_intelligence.py:579",
+        "app/services/intelligence_orchestrator.py:483"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. During POST /api/assistant/chat context assembly (prepare_assistant_turn -> unified_retrieval_service.py:129 -> build_task_retrieval_context), detect_agent_memory_conflicts runs on retrieved memories (agent_memory_service.py:603); conflicts go into a <memory_conflicts> prompt block (intelligence_orchestrator.py:956-970) and trust claims. It runs only when the agent's config has use_memory/include_agent_memory or a request parameter sets it (agent_memory_service.py:551-558, default False when unset); the admin scan is GET /api/admin/intelligence/learning/memory-conflicts (admin_intelligence.py:557). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "intelligence_router",
@@ -1439,9 +1972,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/operators/agent_intelligence.py:3568",
+        "app/services/chat_intelligence_facade.py:48",
+        "app/operators/agent_intelligence.py:5680",
+        "app/routers/intelligence_engine.py:80",
+        "app/routers/intelligence_engine.py:269"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Chat: POST /api/assistant/chat (app/routers/assistant.py:941 -> AgentIntelligence.execute_task_streaming) calls IntelligenceRouter._run_enrichments via the facade (agent_intelligence.py:3568) and intelligence_context_block appends the result to the system prompt (agent_intelligence.py:5680-5682). Full IntelligenceRouter.route() runs only on admin POST /api/intelligence/ask (intelligence_engine.py:80), plus /forecast and /optimize. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "task_classifier",
@@ -1454,9 +1995,15 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/operators/agent_intelligence.py:3456",
+        "app/services/intelligence_router.py:237",
+        "app/routers/intelligence_engine.py:306"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Chat turn classifies the message (agent_intelligence.py:3456); pipeline_classification drives capability routing, risk evaluation, dialogue policy and model selection. Skipped on spoken-lite / compiled-read turns, which use a fixed informational classification (agent_intelligence.py:3404-3422). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "context_assembler",
@@ -1469,9 +2016,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:294"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Called only inside IntelligenceRouter.route (intelligence_router.py:294), reached in production by the admin route POST /api/intelligence/ask (intelligence_engine.py:80); the assembled context provides the sources, retrieval plan and freshness in that response. The chat turn path does not call it. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "model_selector",
@@ -1484,9 +2035,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:345",
+        "app/services/chat_intelligence_facade.py:210",
+        "app/operators/agent_intelligence.py:5864",
+        "app/services/model_router.py:1281"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. On POST /api/intelligence/ask, model_selection feeds ml_confidence and strategy_key in the response (intelligence_router.py:345, 727-730). In chat, resolve_chat_model calls it (chat_intelligence_facade.py:210), but its llm_model is always overridden by routing_control.model, which is always set (agent_intelligence.py:5874-5880; assistant_routing_tier.py:304). Only its metadata reaches route_metadata and the outcome tracker (agent_intelligence.py:5882, 6908). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "agent_selector",
@@ -1499,9 +2057,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:833"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Only called in IntelligenceRouter._route_to_execution (intelligence_router.py:833), when classification.requires_action is true on admin POST /api/intelligence/ask. Its persona feeds the risk evaluation and agent_selection is returned in the response; the chat turn path does not call it (app/workflows/sales_growth_recipe.py:486 also imports AgentSelector, reachability not verified). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "tool_connector_selector",
@@ -1514,9 +2076,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:834"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Only called in IntelligenceRouter._route_to_execution (intelligence_router.py:834) for requires_action requests on admin POST /api/intelligence/ask; tool_selection is returned in that response (intelligence_router.py:897). The chat turn path does not call it. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "risk_approval_evaluator",
@@ -1529,9 +2095,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/operators/agent_intelligence.py:5527",
+        "app/routers/intelligence_engine.py:311",
+        "app/services/chat_connector_execution_service.py:4163",
+        "app/services/intelligence_router.py:303",
+        "app/services/intelligence_router.py:854"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Chat: for requires_action classifications, risk_evaluation feeds dialogue_policy.select_mode (agent_intelligence.py:5527-5545). POST /api/intelligence/execute returns 403 when it says approval is required and none was given (intelligence_engine.py:311-322); chat connector execution also calls it (chat_connector_execution_service.py:4163). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "explanation_generator",
@@ -1544,9 +2118,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/explainability_engine.py:23",
+        "app/routers/intelligence_engine.py:102",
+        "app/services/intelligence_router.py:743",
+        "app/services/intelligence_router.py:862"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Chat: explainability_engine.explain_turn calls it (explainability_engine.py:23), from prepare_assistant_turn on text and deep-spoken turns (intelligence_orchestrator.py:595); the summary becomes context_explanation and is streamed in SSE metadata (agent_intelligence.py:6822). It also produces the explanation for admin POST /api/intelligence/explain and /ask. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "confidence_scorer",
@@ -1559,9 +2140,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_router.py:735",
+        "app/services/intelligence_router.py:869",
+        "app/services/intelligence_router.py:943",
+        "app/services/execution_confidence_engine.py:89"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. compute_with_calibration sets the response confidence on admin POST /api/intelligence/ask and /forecast (intelligence_router.py:735, 869, 943). uncertain: the chat path's use through execution_confidence_engine.assess_with_trust_signals (execution_confidence_engine.py:89) has no verified production caller. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "outcome_tracker",
@@ -1574,24 +2162,35 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/operators/agent_intelligence.py:6897",
+        "app/routers/intelligence_engine.py:333",
+        "app/services/intelligence_router.py:809"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Every classical chat turn calls track() (agent_intelligence.py:6897), which runs IntelligenceOutcomeCoordinator.record_response in the background and persists recommendation outcome, strategy and adaptive-learning records (intelligence_outcome_coordinator.py:45-160). The call is fire-and-forget: nothing returns to the turn. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "learning_feedback_loop",
       "registry": "orchestration",
       "declared_status": "live",
       "source": "app.services.learning_feedback_loop",
-      "audited_state": "unverified",
+      "audited_state": "intentionally_gated",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "gated",
+      "wiring_evidence": [
+        "app/services/memory_promotion_service.py:632",
+        "app/services/intelligence_outcome_coordinator.py:95"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. Runs on every tracked outcome, but on chat turns (feedback_type response_quality) the payload has no 'helpful' or 'sources' keys (intelligence_outcome_coordinator.py:98-109), so the aggregator ingest and rag_chunk_outcomes update do nothing (learning_signal_aggregator.py:146-170; learning_feedback_loop.py:71-73). Its only effect, on message-less outcomes from admin /api/intelligence/ask and /execute, is memory-promotion candidates saved as pending_approval, which need owner approval. Gate: app/services/memory_promotion_service.py:632 — outcome-pattern candidates are created with status PENDING_APPROVAL and need owner approval before use — default pending. Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "intelligence_orchestrator",
@@ -1604,9 +2203,15 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/operators/agent_intelligence.py:5306",
+        "app/operators/agent_intelligence.py:3879",
+        "app/operators/agent_intelligence.py:1338"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. prepare_assistant_turn builds AssistantTurnContext for every classical chat turn (agent_intelligence.py:5306 via context_compiler; prefetch at 3879); its ranked knowledge, memory, plan and specialist blocks go into the system prompt (agent_intelligence.py:5590-5616). finalize_confidence sets the turn's reported confidence (agent_intelligence.py:1338). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "chat_intelligence_facade",
@@ -1619,9 +2224,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/operators/agent_intelligence.py:3463",
+        "app/operators/agent_intelligence.py:3568",
+        "app/operators/agent_intelligence.py:5864",
+        "app/operators/agent_intelligence.py:6643",
+        "app/operators/agent_intelligence.py:5521"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. On the chat turn, the facade enriches the classification (3463), runs the router enrichments that go into the prompt (3568), resolves the model (5864; the result is overridden by the routing tier) and builds the trust envelope streamed to the client (6643). It also runs simulate_action for requires_action turns (5521). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "context_prioritization_engine",
@@ -1634,9 +2247,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:555",
+        "app/services/intelligence_orchestrator.py:562"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. build_context_profile ranks the turn's sources under the token budget; profile.prompt_sections and ranked_knowledge_block become the rag/memory/org sections of the chat system prompt (intelligence_orchestrator.py:555-581, 724-731; agent_intelligence.py:5590-5604). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "conversation_memory_engine",
@@ -1649,9 +2267,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:246"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. build_context_profile output (memory_ctx) supplies the conversation-memory prompt section and suggestion-suppression keys for every classical chat turn (intelligence_orchestrator.py:246-252, 503, 530); memory_block goes into the prompt (agent_intelligence.py:5603). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "execution_confidence_engine",
@@ -1664,9 +2286,15 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:582",
+        "app/services/intelligence_orchestrator.py:662",
+        "app/services/intelligence_orchestrator.py:777"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. assess_response produces the chat turn's final confidence (agent_intelligence.py:1338 -> intelligence_orchestrator.py:777). The execution_gate sets advisory_only in the trust envelope (agent_intelligence.py:6650), and pre-execution confidence supplies the risk_level. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "conversational_planning_engine",
@@ -1679,9 +2307,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:627",
+        "app/services/intelligence_orchestrator.py:630",
+        "app/operators/agent_intelligence.py:5611",
+        "app/operators/agent_intelligence.py:3008"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. When should_plan matches (strategic phrases, or workflow_execution/optimization intents), create_plan's strategic_plan is put into the chat system prompt and task_state.current_plan (agent_intelligence.py:5608-5615). is_direct_connector_write_intent also gates write routing (agent_intelligence.py:2755). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "specialist_reasoning_engine",
@@ -1694,9 +2329,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:286",
+        "app/services/intelligence_orchestrator.py:510"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. enrich_classification adjusts the classification, and build_modifier's specialist_modifier becomes the persona modifier in the chat prompt (agent_intelligence.py:5616-5619). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "recommendation_quality_engine",
@@ -1709,9 +2349,17 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:743",
+        "app/services/intelligence_orchestrator.py:504",
+        "app/routers/intelligence_engine.py:212",
+        "app/operators/agent_intelligence.py:6574",
+        "app/routers/assistant.py:1955"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Filters suppressed business signals and ranks turn_ctx.business_signals, which are streamed to the client and passed to proactive guidance (agent_intelligence.py:6568, 6823). It also reorders GET /api/intelligence/recommendations/heuristics (intelligence_engine.py:212) and records feedback (POST /api/assistant/recommendation-feedback). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "business_signals_engine",
@@ -1724,9 +2372,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:445",
+        "app/routers/assistant.py:1882"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. collect_signals runs on chat turns when the context registry enables the 'signals' slice (intelligence_orchestrator.py:445-451); the signals feed the specialist modifier, raw context sources and SSE business_signals. They are also served by GET /api/assistant/business-signals (assistant.py:1882). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "agent_knowledge_assignment_service",
@@ -1739,9 +2392,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:292",
+        "app/services/intelligence_orchestrator.py:300",
+        "app/routers/agent_knowledge_assignments.py:90",
+        "app/operators/agent_intelligence.py:1412"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Assignments scope RAG retrieval and produce the knowledge_section and knowledge-gap message for the chat turn (intelligence_orchestrator.py:292-301, 422); the /api/agents/{agent_id}/knowledge-assignments CRUD routes also use it. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "agent_knowledge_provenance_service",
@@ -1754,9 +2414,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/agent_knowledge_assignments.py:195",
+        "app/routers/agent_knowledge_assignments.py:206"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Serves GET /api/agents/{agent_id}/knowledge-assignments/{assignment_id}/provenance and /memory-lineage (agent_knowledge_assignments.py:188-206); the results are returned to the client. Also imported by agent_knowledge_sync_service and intelligence pack install; it is not on the chat turn path. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "agent_knowledge_sync_service",
@@ -1769,9 +2434,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/agent_knowledge_assignments.py:170"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Admin POST /api/agents/{agent_id}/knowledge-assignments/{assignment_id}/sync runs sync_assignment and returns its result (agent_knowledge_assignments.py:161-176). It is not on the chat turn path. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "agent_capability_profile_service",
@@ -1784,9 +2453,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/routers/agent_knowledge_assignments.py:185"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. GET /api/agents/{agent_id}/capabilities returns build_profile (agent_knowledge_assignments.py:179-185). It is display-only: the chat turn path does not use it. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "advisor_mode_engine",
@@ -1799,9 +2472,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:615",
+        "app/routers/assistant.py:1979"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. generate_brief runs on text and deep-spoken chat turns when requires_graph, requires_action or should_plan is true (intelligence_orchestrator.py:605-623); advisor_brief is streamed in SSE metadata (agent_intelligence.py:6830). It also serves GET /api/assistant/advisor-brief and /advisor-brief/executive. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "explainability_engine",
@@ -1814,9 +2492,13 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:595"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. explain_turn runs on text and deep-spoken chat turns (skipped for light/medium spoken, intelligence_orchestrator.py:592-594); its summary becomes context_explanation, which is appended to the answer explanation (agent_intelligence.py:1355-1356), and explainability is streamed in SSE (6831). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "operational_intelligence_layer",
@@ -1829,9 +2511,16 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/intelligence_orchestrator.py:234",
+        "app/services/intelligence_orchestrator.py:518",
+        "app/services/intelligence_orchestrator.py:554",
+        "app/operators/agent_intelligence.py:6527"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. On every classical chat turn, predict_context_plan changes the context-registry plan, build_working_memory adds a prompt section and distill_sources trims sources before ranking (intelligence_orchestrator.py:234, 518-531, 554). build_operational_envelope output is stored in turn_ctx.operational_envelope, which no production code reads (only assignments at intelligence_orchestrator.py:673 and agent_intelligence.py:6540). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "predictive_context_loader",
@@ -1844,9 +2533,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/operational_intelligence_layer.py:35",
+        "app/services/intelligence_orchestrator.py:234"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. adjust_registry_plan_for_prediction returns the adjusted registry plan used to enable context slices and set the RAG top_k and token budget for the chat turn (intelligence_orchestrator.py:234-238, 421, 437-451, 560). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "working_memory_profile",
@@ -1859,9 +2553,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/operational_intelligence_layer.py:50",
+        "app/services/intelligence_orchestrator.py:518"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. build_working_memory_profile().prompt_section() is merged into memory_for_ranking, which feeds the ranked context sources of the chat prompt (intelligence_orchestrator.py:518-531). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "context_distiller",
@@ -1874,9 +2573,14 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/operational_intelligence_layer.py:63",
+        "app/services/intelligence_orchestrator.py:554"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. distill_context_sources trims oversized raw context sources before context ranking on every classical chat turn (intelligence_orchestrator.py:554-555); the trimmed sources reach the prompt. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "tool_result_summarizer",
@@ -1889,39 +2593,56 @@
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "runtime",
+      "wiring_evidence": [
+        "app/services/chat_connector_execution_service.py:4825",
+        "app/services/chat_connector_execution_service.py:4858",
+        "app/services/chat_connector_execution_service.py:2676",
+        "app/services/plain_english_formatter.py:74"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. summarize_tool_payload produces the user-facing summary text for HubSpot/Salesforce/large-list connector reads in chat connector execution (_summarize_result, chat_connector_execution_service.py:2676, 4825-4866). plain_english_formatter uses it to humanize tool envelopes. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "reflection_loop_service",
       "registry": "orchestration",
       "declared_status": "live",
       "source": "app.services.reflection_loop_service",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/operational_intelligence_layer.py:77",
+        "app/operators/agent_intelligence.py:6546"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. It runs on chat turns (operational_intelligence_layer.py:77 via agent_intelligence.py:6527), but its output has no effect. revised_answer is the critic's own revised_answer, which equals the delivered answer whenever the critic passed and was already applied when it failed (verification_critic_service.py:133-146; agent_intelligence.py:6509-6510, 6533-6534); the rest goes only into the never-read operational_envelope. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "self_healing_advisor",
       "registry": "orchestration",
       "declared_status": "live",
       "source": "app.services.self_healing_advisor",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
+      "wiring": "unwired",
+      "wiring_evidence": [
+        "app/services/operational_intelligence_layer.py:95",
+        "app/operators/agent_intelligence.py:6547"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory (2026-12-13): registry added to the audit. No controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. advise_self_heal runs on chat turns (operational_intelligence_layer.py:95 via agent_intelligence.py:6535), but heal_meta is only written into turn_ctx.operational_envelope (agent_intelligence.py:6547), which no production code reads, so the result is discarded. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
     }
   ]
 }

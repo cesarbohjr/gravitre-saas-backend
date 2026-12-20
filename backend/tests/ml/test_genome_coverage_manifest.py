@@ -87,6 +87,16 @@ def test_registry_drift_fails(manifest):
     ({"source": "app.services.no_such_module"}, "source module app.services.no_such_module not found"),
     ({"rationale": " "}, "rationale required"),
     ({"audited_state": "certified"}, "invalid audited_state"),
+    ({"wiring": "maybe"}, "invalid wiring"),
+    ({"wiring": "runtime", "audited_state": "dormant"}, "contradicts wiring"),
+    ({"wiring": "unwired", "audited_state": "intentionally_gated"}, "contradicts wiring"),
+    ({"wiring": "gated", "gate": "PASS", "audited_state": "functional",
+      "influence_evidence": ["tests/ml/test_genome_coverage_manifest.py"], "learning_disposition": "non_learning"},
+     "PASS requires runtime wiring"),
+    ({"wiring_evidence": []}, "must cite at least one"),
+    ({"wiring_evidence": ["tests/ml/test_genome_coverage_manifest.py:1"]}, "is not app/<file>.py:<line>"),
+    ({"wiring_evidence": ["app/no_such_file.py:1"]}, "file not found"),
+    ({"wiring_evidence": ["app/config.py:999999"]}, "line out of range"),
 ])
 def test_each_rule_rejects_its_violation(manifest, patch, message):
     errors = mutate(manifest, lambda m: entry(m, "ml_catalog", "intent_classifier").update(patch))
@@ -97,6 +107,13 @@ def test_stale_runtime_caller_fails(manifest):
     errors = mutate(manifest, lambda m: entry(m, "ml_catalog", "intent_classifier").update(
         runtime_callers=["app/config.py"]))
     assert any("no longer references it" in e for e in errors)
+
+
+def test_every_blocking_entry_names_one_blocker_class(manifest):
+    # Missing wiring, an intentional gate and missing evidence are reported separately.
+    result = summary(manifest)
+    assert sum(result["blockers"].values()) == len(result["blocking"])
+    assert set(result["blockers"]) <= {"missing_wiring", "intentional_gate", "missing_evidence"}
 
 
 def test_false_gate_closed_claim_fails(manifest):
@@ -209,16 +226,20 @@ def _app_importers(module: str) -> set[str]:
     return {f for f in _import_index().get(module, set()) if f != own}
 
 def test_audited_state_agrees_with_whether_app_imports_the_source(manifest):
-    # Dormant means nothing in app/ imports the source module; a capability whose
-    # source nothing imports cannot be reported as unverified, partial or functional.
+    # A capability whose source nothing in app/ imports cannot be reported as wired,
+    # unverified, partial or functional.
     for e in manifest["capabilities"]:
         if e["source"] is None:
             continue
         importers = _app_importers(e["source"])
         label = f"{e['registry']}:{e['id']}"
         if e["audited_state"] == "dormant":
-            assert not importers, f"{label} is dormant but imported by {sorted(importers)}"
-        elif not importers:
+            # Imported is not executed: a callerless function or a discarded result is
+            # dormant too. Dormant must still agree with the wiring finding.
+            assert e["wiring"] == "unwired", f"{label} is dormant but wiring is {e['wiring']!r}"
+        if not importers:
+            assert e["wiring"] == "unwired" or e["audited_state"] == "intentionally_gated", label
+        if not importers and e["audited_state"] != "dormant":
             assert e["audited_state"] in {"retired", "intentionally_gated"}, (
                 f"{label}: nothing in app/ imports {e['source']}, audited_state {e['audited_state']!r}"
             )

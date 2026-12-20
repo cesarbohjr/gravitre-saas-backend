@@ -7044,3 +7044,63 @@ This was the only open code-health row with Core as owner. Core's closeout row n
   - **Pre-existing defect, recorded by Voice's strict xfail and confirmed here: the approved enrichment reseed fails on the real schema.** `seed_service._update_approved_enrichment` inserts a pending `marketplace_asset_versions` row with an explicit `published_at: None`. The column is `NOT NULL DEFAULT now()` (`20260617130000_marketplace_unified_assets_schema.sql:122`), and an explicit NULL does not fall back to the default. So an operator reseed that reaches an enriched slug (agency, paid-media, operations or software role) with a new version raises `APIError`. Only `scripts/seed_marketplace.py` reaches it; no request path does. Not introduced by this batch. Owner to decide.
   - **Operator note on the new guard:** `seed_marketplace_catalog` calls `upsert_catalog_asset` per asset. A changed entry raises `CatalogVersionChangeRequired` mid-loop, so assets before it are already written and pack items are not synced. `--dry-run` does not compare against stored versions, so it cannot predict this. Suggestion, not a defect: compare all assets before the first write.
   - In progress at time of writing: M1 complete backend regression ([run 50593762167](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50593762167), on `e9a46df6e`), M1 registered journeys and CH-67 (on `c03410ba4`). M1 remains NOT CERTIFIED: the broader qualification, capability audit and code-health gate are open, and the evidence still has to be brought together on one exact development build for independent sign-off. Live phase-2 probe and production acceptance: NOT RUN. No paid run, managed migration or production setting.
+
+#### Nexus: NEXUS-LEARN-001 capability reconciliation — all 117 entries now name their wiring and blocker class; gate stays BLOCKED; one production defect sent to Core (2026-12-20, Nexus)
+
+- **What changed** (`backend/app/ml/genome_coverage.py`, `genome_coverage_manifest.json` schema v2, `tests/ml/test_genome_coverage_manifest.py`):
+  - Every entry now records `wiring` and `wiring_evidence`:
+    - `wiring` is `runtime`, `gated` or `unwired`: whether a production entry point actually executes the capability. The only process is `uvicorn app.main:app` (Dockerfile, railway.toml), so entry points are its routes and lifespan schedulers.
+    - `wiring_evidence` holds `app/<file>.py:<line>` citations, checked to exist and be in range.
+  - The blocker class follows from `wiring`: missing evidence, intentional gate or missing wiring. `summary()` reports it per entry.
+  - Consistency rules:
+    - `dormant` must be unwired;
+    - `intentionally_gated` must be gated;
+    - `functional` must be runtime;
+    - PASS requires runtime wiring.
+  - The old test "dormant ⇔ nothing imports it" now reads "dormant ⇒ unwired". Being imported doesn't mean being executed: the reflection loop and self-healing advisor run on chat turns, but their output lands in `turn_ctx.operational_envelope`, which no production code reads.
+  - A source that nothing in `app/` imports still can't claim any wired state.
+- **Method.**
+  - **Reachability:** an AST import walk from `app/main.py`, counting lazy imports. 1,461 of 1,579 files are reachable, so reachability alone is weak. It did confirm the 5 existing dormant entries.
+  - **Reading:** four read-only reviewers each read the call sites for one registry group, under one rubric, with `file:line` citations required.
+  - **Nexus checks:**
+    - all 102 reviewer findings are present, and every citation resolves;
+    - a random hand sample of 8 citations shows the claimed call;
+    - the 15 previously audited entries, the serious claims and the 9 uncited unwired entries were decided by Nexus directly.
+- **Result: 117 entries, all BLOCKED, `gate_closed` false.**
+  - **Missing wiring (18):** 17 `dormant`, plus `cognitive_architecture`, which has no module.
+    - Catalog models imported only by the catalog: retrieval_memory_learner, graph_neural_network, active_learning, meta_learning, self_supervised_embeddings.
+    - sla_breach_predictor and deal_loss_scorer: their only path returns `no_features`.
+    - Status echoes: ai_os_layer and continuous_learning.
+    - research_monitor_scheduler: nothing ever creates a monitor.
+    - reflection_loop_service and self_healing_advisor: their results are discarded.
+    - The 5 earlier unreachable modules.
+  - **Intentional gate (27):** org training consent (most trained catalog models); consent plus a paid provider (multimodal_router, domain_specific_llm, diffusion_model); `domain_adaptive_learning_enabled` defaulting to False (adaptive slot, meta_learning); PLANNED or DISABLED catalog status; `generative_review_draft_model_enabled`; customer-audience-only sentiment.
+  - **Missing evidence (72):** wired and ungated, but influence or outcome lineage is unproven. This is mainly the chat-turn orchestration engines, the router slots and the learning services.
+- **Findings (no code changed in other lanes):**
+  - **F1, HIGH, production, sent to Core:** the event-intelligence loop never terminates.
+    - Each handler's `_record_advisor_signal` → `BusinessSignalsEngine.record_connector_signal` → `handle_connector_event` with the same key → a new task for the same handler. Every matched connector write from `tool_service.py:6133` reschedules forever and saves no signal.
+    - Deal-stage and ticket events also re-run `detect_suggestions_for_org` on every pass.
+    - Local repro: one event gives 200 handler runs in 200 loop turns, unbounded.
+  - **F2, status drift:** `neuro_symbolic` is PLANNED but runs in production in `decision_service.py:178` (`POST /api/decisions/evaluate`, workflow decision nodes). It is a fixed rule engine with no org learning, so this is not a consent breach.
+  - **F3, consent scope:** chat reads learned state with no consent check:
+    - `ConfidenceCalibrator` (0.85–1.15× confidence);
+    - ModelSelector's ledger and org-profile reads (only cluster segments are checked);
+    - source reliability on `/api/intelligence/ask`.
+
+    These are aggregate outcome signals, not trained artifacts. The founder decides whether NEXUS-LEARN-001's consent rule covers them.
+  - **F4, low:** org-admin `POST /api/admin/intelligence/ml-upgrades/run` switches on org adaptive learning as a side effect (`ml_upgrade_service.py:87`), with no explicit opt-in recorded.
+  - **F5, no effect:** `choose_preferred_strategy` (tabular bandits v2 and v3) changes `llm_tier` and `preferred_provider` after `llm_model` is fixed. Chat uses `llm_model`, and nothing reads `preferred_provider`.
+  - **F6, dropped output:** the advisor executive brief reads `summary`/`headline` keys that `generate_executive_brief` never returns (`advisor_mode_engine.py:197`).
+  - **F7, registry claims:** `world_models` names a `WORLD_MODEL_ENABLED` setting that doesn't exist. The `predictive_operations` endpoint reads a snapshot and never calls the engine.
+- **Local, no network:** `tests/ml` 325 passed, 4 skipped (optional packages). The manifest and provenance tests gave 33 passed, including 8 new rule cases, each of which rejects its violation.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `2dd281aab` / `c051ed9a1`; this entry is the next commit |
+| track / milestone | Nexus / M1 Gate 4 NEXUS-LEARN-001 |
+| requirement_ids | NEXUS-LEARN-001 capability audit; NEXUS-DG-001 non-duplication (separate missing wiring, missing evidence and intentional gates) |
+| changed_paths | the three files above, this ledger |
+| passed / failed / not_run | tests/ml 325 / none / hosted provenance workflow on this head; paid model-judge ablations (owner authorization) |
+| status_by_requirement | capability entries RECONCILED to runtime with cited dispositions; NEXUS-LEARN-001 gate BLOCKED (117); M1 NOT CERTIFIED |
+| remaining_blockers | Core: F1 fix (Nexus reviews). Founder: F3 consent scope, dispositions for the 18 missing-wiring entries (retire or wire), the 27 gates (keep or authorize). Evidence for the 72 needs matched ablations; router and LLM-mediated ones need the paid judge |
+| next_action / owner | Core: F1. Integration: hosted provenance readback. Founder: F3 and the dispositions |
