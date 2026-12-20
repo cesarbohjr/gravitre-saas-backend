@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 from uuid import UUID
 
@@ -19,6 +19,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from app.config import Settings
+from app.plays import outcomes
 from app.routers import goals
 from app.services import business_metrics_service as metrics
 from app.services import objective_capability_composer as composer
@@ -162,8 +163,19 @@ def measure_claimed(world, index, revision):
         db.execute("INSERT INTO run_approvals(run_id,org_id,approver_id,status,created_at) "
                    "VALUES (%s,%s,%s,'approved','2026-12-08T09:59:00Z')", (run, ORG, APPROVER))
 
-    with patch.object(chain, "PLAN", revision), patch.object(world, "register_attestation", bind):
+    # The bridge stamps insertion time independently of occurred_at. Pin the
+    # writer to the historical event clock so SQL and the recipe agree on age.
+    acted_at = datetime.fromisoformat("2026-12-08T10:00:01+00:00")
+
+    class BridgeClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return acted_at.astimezone(tz) if tz else acted_at.replace(tzinfo=None)
+
+    with patch.object(chain, "PLAN", revision), patch.object(world, "register_attestation", bind), \
+            patch.object(outcomes, "datetime", BridgeClock):
         action = world.act(index, attest=True)
+    assert datetime.fromisoformat(action["created_at"]) == acted_at
     assert composer._acted_revision(world.client, ORG, action) == revision
     # The historical ticket needs first response as well as resolution.
     # Otherwise the registered recipe leaves MTTA pending despite SLA credit.
@@ -181,6 +193,9 @@ def measure_claimed(world, index, revision):
             record["measurement_source"] = chain._source(ticket)
         return record
 
+    early = chain.measurement.measure_actioned_row(world.client, ORG, action, reader=read_ticket,
+                                                   now=acted_at + timedelta(minutes=59))
+    assert (early.pending, early.verified, early.errors) == (5, 0, 0)
     summary = chain.measurement.measure_actioned_row(world.client, ORG, action, reader=read_ticket, now=NOW)
     assert summary.verified == 5, summary.as_dict()
     settled = composer.revision_results(world.client, ORG, composer.load_objective(world.client, ORG, GOAL))
