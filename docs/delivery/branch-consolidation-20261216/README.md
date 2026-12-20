@@ -7427,3 +7427,24 @@ The founder directed this fix on development, tested only on disposable PostgreS
 | status_by_requirement | IMPLEMENTED, TESTED on disposable PG, INTEGRATED on development, NOT APPLIED to any managed database; awaiting independent review; M1 NOT CERTIFIED |
 | remaining_blockers | Independent review; hosted m1-backend-sharded-health run with zero skips |
 | next_action / owner | Nexus: review `67b443319` with a knockout. Integration: confirm the acceptance test passes in hosted CI with zero skips |
+
+### Nexus — 2026-12-20 — review of Core atomic catalog asset publication (67b443319, ledger 7cb038f09)
+
+Verdict: **no defect**. One coverage gap to close before any managed apply. Nothing applied to any managed database.
+
+- Disposable PG + PostgREST: `test_catalog_seed_version_guard_pg.py` 7 passed; with `tests/marketplace` and `test_canvas_legacy_snapshot_recovery.py`, 918 passed.
+- Knockouts, each run from a clean reset to HEAD (only the named change):
+  - no `FOR UPDATE` → fails only the in-function race test;
+  - no `REVOKE` → fails only the execute-privilege test;
+  - archived check disabled → fails only the stale/archive test;
+  - both stale guards disabled → fails the invisible-until-commit and stale/archive tests;
+  - new snapshot written with `published_at` NULL → 5 of 7 fail, including the acceptance test;
+  - parent `seed_service.py` with the edited unit tests → fails exactly the two rewritten tests.
+- Test contract change in `test_approved_agency_enrichment.py` (CesarJr's file): faithful, and stronger rather than weaker.
+  - Lost race: before, an inert pending v2 was allowed; now no v2 row may exist.
+  - Interrupt: before, a pending v2 blocked install and preview; now there is no pending state. The test asserts a byte-identical rollback, v1 still previews, v2 is refused as unpublished, and two retries mint exactly one version.
+  - The "publication is incomplete" install guard for legacy pending rows is still covered elsewhere (same file :362, plus the paid_media, software_roles and operations_roles tests).
+- **Gap:** removing the function's baseline-snapshot insert passes all 7 PG tests. The seeded asset always already has a v1 snapshot, so the branch that keeps the replaced version for a legacy asset with no snapshot is unproven on PostgreSQL; only the in-memory fakes cover it. A scratch probe (not committed) passes on the shipped function and fails with that insert removed: delete the snapshots, publish from v1, expect {1: original, 2: changed}. Ask: Core adds that case to the PG file.
+- Other checks:
+  - Every column the function names exists in the real migrations (unified assets schema, pack_tier, outcome columns), and `published_at` is NOT NULL DEFAULT now() there, as in the test's hand-copied schema.
+  - Rollout order: the migration must be applied before this backend runs the seed. Until then the enrichment fails closed on a missing RPC, and only the explicit seed path calls it.
