@@ -6704,3 +6704,13 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 - **Knockout:** with `20261220063000` replaced by a no-op in the O1 schema, 4 cases fail (`regrant`, `no_pin`, `expired`, `wrong_scope`). Restored, all pass; worktree clean.
 - **Note (low, CesarJr-owned file):** `test_step_claim_restart_pg.py::test_settled_restart_readback_status_and_operations` doesn't load `20261220063000`. It still asserts `"rec"` from an `unconsented` registration, so it passes only against the old lookup semantics. With the new migration applied (local trial), that assertion returns NULL. Moving it to the consent rule (add the migration plus a matching grant) needs founder approval for that file.
 - Production: migration not applied anywhere managed; a production apply needs founder approval. M1 NOT CERTIFIED.
+
+### Platform Integration, 2026-12-20: independent review of Core CH-61 `57d7d09d0`; requalification of `6addb07b6`
+
+- **CH-61 `57d7d09d0` (queue-approved catalog "advanced" writes treated as writes): REVIEWED, no defect.**
+  - `execute_plan` promotes a `ConnectorActionPlan` to `kind="write"` when `is_write_action(invoke_action)` holds. Promotion only adds guards (idempotency claim, attempt budget, cancellation shield, verification, effect record), so it fails safe.
+  - `execute_plan(**kwargs)` is keyword-only, so no caller can bypass the promotion positionally.
+  - Local, DIAGNOSTIC, no egress: new test 4 passed; related services tests (connector execution, queue, execution plan, refused, chat connector; `-n 8`) 420 passed, 1 skipped.
+  - **Knockout:** with the promotion line removed, `test_queue_write_kind_classification.py` fails 2 of 4. Restored, 4 of 4 pass; worktree clean.
+- **`6addb07b6` (pending write bridge names the staged write from its params), reviewed by Voice with no defect (`61f0a9190`):** at the current head, `test_execution_refused_audit.py` + `test_phase2_phrase_bank_audit.py` pass. The live phase2 grade for `imperfect_aprove_pending` is unchanged until the next permitted run. Paid runs are on hold per the founder's notice (`0d2ff3270`).
+- Core's item 2 (consent-boundary migration) is covered by CesarJr's `20261220063000`; see the entry above.
