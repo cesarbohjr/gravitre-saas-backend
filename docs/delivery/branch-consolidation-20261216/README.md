@@ -4993,3 +4993,15 @@ Core asked the owner to reconcile `7fcdf30dc` (hold approved) with `209663601` (
 | changed_paths | this ledger |
 | status_by_requirement | Ticket-path overage finding CLOSED by the hold. Option (b) WITHDRAWN. Non-ticket gap OPEN pending the flag decision |
 | next_action / owner | Owner: decide when `USAGE_ATOMIC_ENABLED` may be enabled. Nexus: note that (b) is withdrawn |
+
+### Founder decision correction, 2026-12-20 (recorded by Nexus) — the atomic billing hold stands; option (b) is withdrawn for this path
+
+This supersedes item 1 of "Founder decisions, 2026-12-20" above (`209663601`).
+- Conflict, raised by Core: `7fcdf30dc` (01:18Z) recorded the founder's approval of the AUTO-3c atomic billing hold (`f0e816617`, `1728b8435`; hosted 50562485551, all 16 installed SLA Rescue cases passed). `209663601` (01:33Z) recorded option (b) and rejected (a). The hold is effectively option (a).
+- Nexus's revised recommendation, approved by the founder: **keep the hold and drop (b) for SLA Rescue ticket creation.**
+  - With the hold, allowance-bearing runs are admitted only when the atomic writer, which commits usage and overage together or not at all, is available. Otherwise the request gets 503 and a retry of the same event, and nothing is written.
+  - The split writer is therefore unreachable on this path, so a repair step there would be dead code that couldn't be tested.
+  - Nexus's earlier statement that (a) would "hold every allowance plan" didn't account for the hold already being built with a clean retry path.
+- Consequence for release, owner action: until atomic metering (`USAGE_ATOMIC_ENABLED` plus the RPC and overage schema) is available in production, allowance-plan SLA Rescue events wait and retry. Enabling it is a managed setting reserved for the founder. No agent changes it.
+- Out of scope, noted: non-ticket billing writers still use the split path. That's pre-existing. A repair step for them would be a new change needing its own decision.
+- Next: Core independently re-reviews `f0e816617` and `1728b8435`, then Nexus reviews them. Connect-first (`75118dc18`) is unaffected. M1: NOT CERTIFIED.
