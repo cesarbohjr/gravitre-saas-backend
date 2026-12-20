@@ -1,0 +1,59 @@
+name: M1 signed Goal read baseline
+
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m1-goal-read-baseline.yml'
+      - 'scripts/ci/measure_goal_reads.py'
+
+permissions:
+  contents: read
+
+jobs:
+  paired-reads:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Pin the push and install existing test requirements
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          mkdir goal-evidence
+          git rev-parse HEAD HEAD^{tree} | tee goal-evidence/source.txt
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+          python -m pip list --format=freeze --disable-pip-version-check > goal-evidence/packages.txt
+          /usr/lib/postgresql/16/bin/postgres --version | tee goal-evidence/postgres.txt
+      - name: Repeat the same registered read journey in two fresh processes
+        run: |
+          set -euo pipefail
+          for arm in A B; do
+            sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" \
+              APP_ENV=test PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 DISABLE_AI=true \
+              HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-only-signed-goal-baseline-key \
+              "$(command -v python)" -m pytest -q -rs --tb=short --show-capture=no \
+                -p tests.offline_network_guard --junitxml="goal-evidence/$arm.xml" \
+                ../scripts/ci/measure_goal_reads.py::test_signed_goal_reads
+          done
+          PYTHONPATH=. python ../scripts/ci/measure_goal_reads.py | tee goal-evidence/summary.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: goal-reads-${{ github.sha }}
+          path: backend/goal-evidence/
+          if-no-files-found: error
