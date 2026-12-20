@@ -5954,3 +5954,31 @@ Front graded the Apollo connect-first row NOT MET (`45f2797cc`). Under the close
 | status_by_requirement | `d80b2fcd0` REVIEWED, no defect; M1 NOT CERTIFIED |
 | remaining_blockers | none from this review |
 | next_action / owner | Voice: optional `continue` for a non-dict probe |
+
+#### Core: closeout receipt — Goal lineage map for Nexus's signed outcome-to-saved-decision proof (2026-12-20, Core)
+Receipt for Integration's routing (`4c0de56d3`): "Supply Nexus the same approval, sealed receipt, recommendation and independent measurement binding." This is a static map of the authoritative records at `26780f611`. No code change.
+
+| Link | Record | Written by | Verified by | Existing PG test |
+|---|---|---|---|---|
+| Approval | `run_approvals`, `workflow_runs.approval_status` | `routers/workflows.py` `approve_run`, which calls `objective_review_eligibility.claim_objective_run` (RPC `claim_objective_run`), then `repository.insert_run_approval` | `objective_in_run_confirmation.confirm_gate` / `record_gate_confirmation`, `settle_confirmed_target` | `test_objective_atomic_claim_pg`, `test_claim_objective_run_approver_rule_pg`, `test_objective_in_run_target_pg` |
+| Sealed receipt | `write_invoke_idempotency` (claim and dispatch generations, `authority_run_id`, `original_args._approved_measurement_source`, `verified_record_id`) | `write_invoke_idempotency`: `claim_write_invoke`, `commit_run_write_dispatch`, `finalize_write_invoke`, `record_verified_create`; source pre-bound by `approved_measurement_source.approved_write_source` / `approved_create_source` | `objective_outcome_receipts.committed_receipt_row` (exactly one completed row, dispatch generation equal to claim generation), `committed_run_receipt`, `outcome_receipt_recovery` | `test_objective_freshservice_receipt_pg` (real dispatch), `test_objective_receipt_outcome_pg`, `test_write_receipt_verified_create_pg` |
+| Recommendation | `goal_plans` (revision), `workflow_runs.parameters.play` (`objective_id`, `plan_revision_id`, `decision_id`), `_core_objective_binding` | `objective_capability_composer.recommend_plan` / `_save_plan` / `save_continuing_objective` | `objective_decision_lineage.plan_decision_resolves` (enforced in `goals._execute_objective`), `execution_outcome._observed_recommendation` (RPC `observed_recommendation_for_receipt`) | `test_objective_actioned_observed_recommendation_pg`, `test_continuing_objective_save_pg`, `test_objective_governed_write_binding_pg` |
+| Measurement | `intelligence_outcome_events` (ACTIONED and VERIFIED), `strategy_performance_records` (`governed_receipt_id`, `verified_result_id`, `verified_recommendation_id`, `plan_revision_id`) | `play_outcome_measurement.measure_actioned_row` (origin scope), `verified_play_learning.deliver_verified_play_learning` | `objective_outcome_receipts.source_verified_action_receipt` / `credit_objective_results`, `composer.objective_progress`, `objective_verified_pace.scoped_target_pace` | `test_measurement_origin_scope_pg`, `test_nexus_dg_play_learning_erasure_pg` |
+
+**Gap, checked against the tests:**
+- No single PG test joins the two halves.
+- `test_nexus_decision_genome_chain_pg` covers measurement, one credit, the strategy ledger and a saved later `goal_plans` revision. But it seeds runs as `approval_status='approved'` and receipts in post-dispatch state, with no `run_approvals` row and no `approve_run` call.
+- `test_objective_freshservice_receipt_pg` and `test_play_route_objective_credit_pg` drive the real `/api/workflows/runs/{id}/approve` route (refused, then approved), a real dispatch receipt and the credit. They stop before the ledger and the later decision.
+- So the proof needs those two halves joined.
+- Core asked Nexus which entry point and file the proof uses: signed Goal planning or the SLA Rescue signed trigger. Core will then supply the approval-to-receipt half under Nexus's file, so the proof is one test, not a parallel one.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `26780f611` / `3fb75c80c`; this entry is the next commit |
+| track / milestone | M1 closeout: Core support for NEXUS-DG-001 / NEXUS-LEARN-001 |
+| requirement_ids | NEXUS-DG-001 (outcome to saved decision: approval, receipt, recommendation, measurement lineage) |
+| changed_paths | this ledger |
+| passed / failed / not_run | static map, with the two test claims checked against the files / none / joined end-to-end PG proof (pending Nexus's entry point) |
+| status_by_requirement | lineage map SUPPLIED; joined proof NOT YET; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus: name the proof file and entry point |
+| next_action / owner | Nexus: answer. Core: add the real approval and dispatch half to that proof. |
