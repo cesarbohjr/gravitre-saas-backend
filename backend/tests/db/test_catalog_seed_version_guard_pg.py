@@ -278,6 +278,19 @@ def test_enrichment_path_runs_on_the_real_snapshot_schema(monkeypatch):
 
 
 @requires_pg
+def test_a_legacy_asset_without_a_snapshot_keeps_its_installed_version(monkeypatch):
+    """An asset installed at v1 before snapshots existed: publishing preserves v1 first."""
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
+    with _postgrest() as (pg, client):
+        asset_id = _seed(client, ORIGINAL)["id"]
+        pg.psql(f"DELETE FROM marketplace_asset_versions WHERE asset_id='{asset_id}';")
+        _enrich(client)
+        assert _current(pg, asset_id) == "2"
+        assert _snapshots(pg, asset_id) == {1: ORIGINAL_INPUTS, 2: CHANGED_INPUTS}
+        assert pg.value("SELECT count(*) FROM marketplace_asset_versions WHERE published_at IS NULL") == "0"
+
+
+@requires_pg
 def test_the_new_version_is_invisible_until_commit_and_a_concurrent_publish_fails_closed(monkeypatch):
     import psycopg
 
