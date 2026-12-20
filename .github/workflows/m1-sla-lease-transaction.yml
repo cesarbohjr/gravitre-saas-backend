@@ -55,7 +55,7 @@ jobs:
           assert len(cases) == len(expected) and {c.get("name") for c in cases} == expected
           for case in cases:
               for p in case.iter("property"):
-                  if p.get("name") == "ticket_control":
+                  if p.get("name") in ("ticket_control", "adapter"):
                       print("lease:", case.get("name"), p.get("value"))
           for case in cases:
               assert all(case.find(t) is None for t in ("failure", "error", "skipped"))

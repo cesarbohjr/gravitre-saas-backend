@@ -9,6 +9,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
+import psycopg
+from tests.db.test_goal_environment_handoff_pg import Query
 from psycopg.types.json import Jsonb
 
 import qualify_ticket_workflow_takeover as red
@@ -72,13 +74,37 @@ def lock_scope(client, trigger, claim, expected):
     demand(guard(db, delivery))
 
 
-def install(patch, mode, seen, inserted, proceed):
+def install(patch, mode, seen, inserted, proceed, notes):
     local = threading.local()
     relay = fx.domain_events.DomainEventRelay
     dispatch = relay._dispatch
     cls = fx.admission.TicketTrigger
     require, create, record = cls.require_reservation, fx.workflows.create_execute_run, cls.record_creation
     rpc = fx.InstalledClient.rpc
+    read = Query.execute
+
+    def isolated_read(query):
+        # The installed adapter normally uses autocommit. Preserve the
+        # caller's optional-read error boundary within the outer transaction.
+        # All errors propagate. No reservation, accounting or other DML is retried.
+        if query.operation != "select" or query.db is not getattr(local, "db", None):
+            return read(query)
+        try:
+            with query.db.transaction():
+                return read(query)
+        except psycopg.Error as exc:
+            name = query.table.string
+            if name not in {"organizations", "organization_members", "workflows", "workflow_runs",
+                            "workflow_versions", "goals", "play_runs", "connectors", "agents",
+                            "goal_plans", "play_installations", "operators", "environments"}:
+                name = "other"
+            code = exc.sqlstate if exc.sqlstate in {"42703", "42P01", "42883", "22P02", "25P02"} else "other"
+            client_notes = getattr(local, "notes", None)
+            if client_notes is not None:
+                client_notes.add(f"read {name} {code}")
+            raise
+
+    patch.setattr(Query, "execute", isolated_read)
 
     def reservation(trigger, client, claim, expected):
         require(trigger, client, claim, expected)
@@ -126,6 +152,7 @@ def install(patch, mode, seen, inserted, proceed):
         client = self._client
         db = client.db
         local.binding = None
+        local.db, local.notes = db, set()
         client.fixture_delivery = delivery
         try:
             with db.transaction():
@@ -150,6 +177,10 @@ def install(patch, mode, seen, inserted, proceed):
                 demand(guard(db, delivery))
         except Refused:
             return [], "lease or admission not confirmed"
+        finally:
+            if local.notes:
+                notes.update(local.notes)
+            local.db = None
         if mode == "lost" and delivery["attempts"] == 1:
             raise LostAck
         return done, None
@@ -220,7 +251,8 @@ def checkpoint(patch, pg, settings, replay, record, mode, inserted, proceed):
             record("uncommitted insert invisible, competing claim skipped lock, expiry before charge rolled back")
         else:
             with pytest.raises(LostAck):
-                old.result(timeout=20)
+                result = old.result(timeout=20)
+                pytest.fail(f"lost ack not reached, retry count {result.retried}")
             assert db.execute("""SELECT status,attempts,delivered_handlers FROM domain_event_outbox
                 WHERE event_id=%s""", (event,)).fetchone() == ("processing", 1, [])
             earlier = fx.read_creation(db, original[1], original[3], legacy=False, metered=True)
@@ -245,7 +277,8 @@ def checkpoint(patch, pg, settings, replay, record, mode, inserted, proceed):
 def test_lease_transaction(monkeypatch, record_property, mode):
     seen = []
     inserted, proceed = threading.Event(), threading.Event()
-    install(monkeypatch, mode, seen, inserted, proceed)
+    notes = set()
+    install(monkeypatch, mode, seen, inserted, proceed, notes)
     if mode != "resumed":
         def run(patch, pg, settings, replay, abandon, record):
             checkpoint(patch, pg, settings, replay, record, mode, inserted, proceed)
@@ -253,6 +286,9 @@ def test_lease_transaction(monkeypatch, record_property, mode):
 
     # Reuse the untouched regression. In resumed mode the original barrier
     # and assertions are identical, only the transactional adapter changes.
-    red.test_registered_takeover(monkeypatch, record_property, "resumed")
+    try:
+        red.test_registered_takeover(monkeypatch, record_property, "resumed")
+    finally:
+        record_property("adapter", ",".join(sorted(notes)) or "clean")
     assert seen == {"resumed": ["stale-before-insert"], "between": ["expired-before-charge"],
                     "lost": []}[mode]
