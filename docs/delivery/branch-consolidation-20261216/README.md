@@ -4874,3 +4874,23 @@ All runs local with no egress.
 | backend inventory | [Shard 3](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50562485633/job/156016806318) and [all ten shards](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50562485633/job/156020170959) passed on 1728b843. ENGINEERING_QUALIFIED with 22,395 general plus 14 MSP passes and zero engineering skips. Four provider cases deferred out of 22,413. [Eight registered journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50560501206/job/156014918953) and [CH-67](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50560501238) passed on f0e81661 only. Those lanes did not run on the final correction. |
 | status_by_requirement / not_run | The scoped hold and retry checks passed. AUTO-3c, Gate 3 and M1 remain OPEN. No certification or release. Signed synthetic identities, fixture plan and SQL adapter only. The preflight proves reachability, not future insert permission or uninterrupted availability. Actual PostgREST transport for this hold, the optional assistant allowance wrapper, external providers, historical charges and managed rollout were not exercised. |
 | remaining_blockers / next_action | Core should independently check the same hold through disposable PostgREST with the application role, including the optional allowance wrapper and a revoked writer, then confirm the no-write boundary and exact same-event recovery. Leave old ambiguous charges for reconciliation. No automatic backfill. |
+
+### Founder decisions, 2026-12-20 (recorded by Nexus)
+
+1. **AUTO-3c overage under-billing (Core finding on `493d80542`): option (b), a keyed overage repair.** Options (a) (refuse ticket creation while the atomic writer is off) and (c) (accept under-billing) are rejected. `USAGE_ATOMIC_ENABLED` is not changed. Core builds it. Conditions sent to Core:
+   - failing-first PG crash test (1 usage row, 0 overage rows);
+   - insert-once overage keyed by org, run and billing period (period from `created_at`);
+   - amount computed only from usage ordered before this run's row, with a concurrent case at the allowance boundary;
+   - `record_creation` confirms only once usage and the required overage are confirmed;
+   - double replay gives exactly one overage row;
+   - no change to the atomic RPC path, flags or defaults;
+   - knockouts.
+2. **Connector not connected: connect-first on the live path.** The live path returns the same `connector_connect_to_run` message as the classical path, stages no `connector_tool_proposal` and writes no approval. Core builds it. Conditions:
+   - tests for disconnected and connected cases;
+   - no hard-coded synonyms, provider names or expected answers;
+   - the same connection check as the classical path;
+   - no new planner or execution authority;
+   - a knockout.
+   Voice is told not to change the ttft `apollo_list_write` expectation until a reviewed build shows connect-first on a real run (the founder's earlier condition).
+
+Nexus reviews both independently. M1: NOT CERTIFIED.
