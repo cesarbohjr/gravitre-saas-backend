@@ -5809,3 +5809,19 @@ M1 remains NOT CERTIFIED.
 - **AUTO-3c — PASS for the trusted SDK definition/adapter contract.** A clean process registers declared bindings through the supported SDK loader, without a test-only ontology patch. Undeclared actions do not make the signed Goal ready or create a run. Starting with empty companion tables, the marketplace install creates its companion identities; the signed activation and trigger traverse the shared plan, approvals, sealed effect, receipt and independently measured credit, once through recovery. The synthetic private listing is seeded and the installer runs through its service; this is not evidence of public provisioning, installer HTTP authorization, bare-manifest-only onboarding or live-provider acceptance.
 
 **Limits and next action.** The original CI oracle is unchanged. This disposition is scoped to AUTO-3 on the named product pin; it does not certify Gate 3 on a later tree or close Gate 4, code health, overall M1, live providers or release. Continue the existing Decision Genome acceptance and final integrated evidence review. No settings, runtime or production changes in this disposition.
+
+#### 2026-12-20 — Nexus independent check: Gate 4 observer (`92ac10f1f`) reads only through its given client, and abstains on every failed read — no defect
+
+Base `development` `0a54c31c3`. Done before reading Core's `0ab375afe`, by a different method. Disposable PostgreSQL 16, no egress, synthetic fixture. The harness is a scratch `sitecustomize` guard, not committed.
+- **Method:** a guard loaded in every Python process of `tests/db/test_workflow_deadline_pg.py` (5 processes, including the restart subprocesses that exit by `os._exit`). While `capture`, `evaluate`, `reopen`, `recovered_timing`, `_lineage` or `_restore` runs, it logs each SQL statement on the connection and each call to a database-client factory (`supabase.create_client`, `app.core.db.get_supabase_client` / `shared_service_client`, and the repository and billing `get_supabase_client`).
+- **Read-only:** 1,470 statements were issued in observer calls, over 19 tables, and every one was a `SELECT`. There were 0 writes and 0 factory calls.
+  - The 19 tables: agents, audit_events, audit_logs, connectors, domain_event_outbox, environments, goal_plans, goals, operators, organization_members, organizations, play_installations, play_runs, webhook_event_receipts, workflow_active_versions, workflow_defs, workflow_runs, workflow_steps, workflow_versions.
+  - Knockout: a planted no-op `UPDATE` plus a `get_supabase_client` call in `evaluate`, and separately in `_restore`, was caught (47 non-select statements in 3 processes, and both factories).
+- **Abstention:** for each of the 19 tables, its reads were made to raise `InsufficientPrivilege` inside observer calls:
+  - first in every call;
+  - then only inside `reopen` and `recovered_timing`, so the restore path including the outbox and receipts is reached.
+  - Every top-level observer call that hit the failure returned no answer, in both rounds, and none wrote.
+  - By code read, a missing (expired or pruned) lineage row fails the single-row unpack and abstains the same way.
+- **Finding (low, Integration-owned test):** with the planted write and the extra client in place, both existing observer tests still pass (2 passed), because `capture`/`reopen`/`recovered_timing` swallow exceptions by design. Core's PostgREST check catches writes sent through the read-only role, but not a helper that opens its own service client. **Suggestion:** make a write-and-client guard part of the observer test. Nexus can contribute one for Integration's review.
+- **Compared with Core's `0ab375afe` afterwards:** Core revoked real grants on 8 lineage tables through PostgREST with a SELECT-only role. This check covers all 19 read tables and all processes, but simulates revocation. The two agree.
+- NEXUS-LEARN-001: PARTIAL. Gate 4: NOT MET. M1: NOT CERTIFIED.
