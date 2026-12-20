@@ -516,7 +516,7 @@ def _write_decision(
     if success and decision.metric_key in TARGET_GRADED_METRICS:
         # Frozen with the result, so replayed learning never reads a later-edited target.
         grade = objective_target_grade(client, org_id, candidate.get("objective_id"),
-                                       decision.metric_key, decision.value)
+                                       decision.metric_key, decision.value, actioned=actioned)
         if grade:
             extra["objective_target_grade"] = grade
     # The vote becomes available at this measurement tick's own instant, not at wall-clock replay time.
@@ -658,6 +658,11 @@ def measure_actioned_row(
                     semantics=semantics_cache[metric],
                     authority_action=receipt.get("action") if isinstance(receipt, dict) and candidate.get("measurement_source") else None,
                 )
+            # A reversed or zero Freshservice interval must not lower the Goal mean.
+            # Leave it open for corrected evidence, then use the normal inconclusive deadline.
+            if (recipe.key == "freshservice-ticket-resolution" and metric == "mttr"
+                    and decision.decision == "success" and (decision.value is None or decision.value <= 0)):
+                decision = ContributionDecision(metric, "undecided", reason="no positive ticket resolution interval")
             if decision.effective_date and decision.effective_date > now.astimezone(UTC).date().isoformat():
                 decision = ContributionDecision(metric, "undecided", reason="source business date is after readback")
             if metric in {"cash_collected", "invoices_collected"} and decision.decision == "success":

@@ -29,6 +29,8 @@ def test_only_a_resolution_faster_than_the_goal_target_beats_it(minutes, beats):
 
 
 @pytest.mark.parametrize("contract", [
+    {"metricKey": "mttr", "target": ["invalid"]},
+    _mttr(relative=True, requested=20, value=240),
     _mttr(relative=True, requested=20),                                   # relative, no absolute target
     _mttr(),                                                              # no target
     _mttr(value=True),                                                    # boolean is not a number
@@ -36,7 +38,7 @@ def test_only_a_resolution_faster_than_the_goal_target_beats_it(minutes, beats):
     {**_mttr(value=240), "metricKey": "tickets_rescued"},                 # another metric's Goal
     {**_mttr(value=240), "unit": "hours"},                                # another unit
     {**_mttr(value=240), "direction": "increase"},                        # contradicts the metric
-], ids=["relative", "missing", "bool", "nan", "other-metric", "other-unit", "other-direction"])
+], ids=["malformed-target", "relative-with-value", "relative", "missing", "bool", "nan", "other-metric", "other-unit", "other-direction"])
 def test_no_usable_absolute_target_grades_nothing(contract):
     assert objective_target_grade(_client(contract), ORG, GOAL, "mttr", 60) is None
 
@@ -57,7 +59,7 @@ def _stored(minutes, goal_target=240, **changes):
 
 def test_learning_reads_the_stored_grade_and_rechecks_its_numbers():
     assert _stored_grade_event(*_stored(60), "mttr") == "business_metric_improved"
-    assert _stored_grade_event(*_stored(240), "mttr") == "business_metric_declined"
+    assert _stored_grade_event(*_stored(240), "mttr") is None
     assert _stored_grade_event(*_stored(300), "mttr") == "business_metric_declined"
 
 
@@ -79,7 +81,7 @@ def test_a_result_without_a_stored_grade_teaches_nothing():
     assert _stored_grade_event({"objective_id": GOAL}, {"after_value": 60}, "mttr") is None
 
 
-@pytest.mark.parametrize(("minutes", "event"), [(60, "business_metric_improved"), (120, "business_metric_declined"),
+@pytest.mark.parametrize(("minutes", "event"), [(60, "business_metric_improved"), (120, None),
                                                 (180, "business_metric_declined")],
                          ids=["improvement", "unchanged", "worse"])
 def test_predeclared_controls_against_a_120_minute_reference(minutes, event):

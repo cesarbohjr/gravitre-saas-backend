@@ -374,8 +374,57 @@ def _target_beaten(direction: str, value: float, target: float) -> bool:
     return value < target if direction == "decrease" else value > target
 
 
+def _matches_dispatch_contract(client: Any, org_id: str, actioned: dict[str, Any],
+                               contract: dict[str, Any]) -> bool:
+    """An edit after dispatch cannot turn a loss into a win (or vice versa)."""
+    from app.services.objective_capability_composer import _acted_revision
+    from app.services.objective_outcome_receipts import objective_receipt_metadata
+    from app.services.objective_performance_identity import performance_contract_identity
+
+    meta = safe_normalize_stored_dict(actioned, key="metadata")
+    receipt = safe_normalize_stored_dict(meta, key="governed_receipt")
+    source = safe_normalize_stored_dict(receipt, key="source")
+    workspace = meta.get("objective_environment_id")
+    objective = meta.get("objective_id")
+    identity = performance_contract_identity(contract)
+    if (not identity or not objective or not workspace or contract.get("environmentId") != workspace
+            or actioned.get("org_id") != org_id or not source.get("environment") or not receipt.get("runId")
+            or receipt.get("runId") != actioned.get("workflow_run_id")):
+        return False
+    revision = _acted_revision(client, org_id, actioned)
+    if not revision:
+        # Prepared v1 executions predate canonical Play claims. Only their server-sealed
+        # snapshot can identify the reference. Never infer one from Play parameters.
+        runs = (client.table("workflow_runs").select("definition_snapshot,parameters")
+                .eq("run_type", "execute").eq("approval_status", "approved")
+                .eq("org_id", org_id).eq("id", receipt["runId"]).eq("environment_id", workspace)
+                .eq("environment", source["environment"]).limit(2).execute().data or [])
+        if len(runs) != 1:
+            return False
+        params = safe_normalize_stored_dict(runs[0], key="parameters")
+        play = safe_normalize_stored_dict(params, key="play")
+        snapshot = safe_normalize_stored_dict(runs[0], key="definition_snapshot")
+        binding = safe_normalize_stored_dict(snapshot, key="_core_objective_binding")
+        scope = safe_normalize_stored_dict(binding, key="scope")
+        revision = scope.get("revision_id")
+        if (play.get("execution_authority") or play.get("run_id") or binding.get("version") != 1
+                or not revision or play.get("plan_revision_id") != revision or play.get("objective_id") != objective
+                or params.get("_core_objective_environment") != workspace or play.get("key") != meta.get("play_key")
+                or binding.get("action") != receipt.get("action") or scope.get("org_id") != org_id
+                or scope.get("objective_id") != objective or scope.get("environment_name") != source["environment"]):
+            return False
+        original = objective_receipt_metadata(client, org_id, receipt["runId"], receipt["action"],
+                                              meta.get("source_record_candidates"), snapshot, params)
+        if original.get("governed_receipt") != receipt:
+            return False
+    plans = (client.table("goal_plans").select("estimated_impact").eq("org_id", org_id)
+             .eq("id", revision).eq("goal_id", objective).limit(2).execute().data or [])
+    impact = safe_normalize_stored_dict(plans[0], key="estimated_impact") if len(plans) == 1 else {}
+    return impact.get("environmentId") == workspace and impact.get("performanceContractId") == identity
+
+
 def objective_target_grade(client: Any, org_id: str, objective_id: Any, metric: str,
-                           value: Any) -> dict[str, Any] | None:
+                           value: Any, *, actioned: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Compare one measured value with the bound Goal's absolute target; ``None`` when unusable.
 
     Only a Goal on this exact metric, in the metric's own unit and direction, with a finite
@@ -396,12 +445,18 @@ def objective_target_grade(client: Any, org_id: str, objective_id: Any, metric: 
         return None
     if len(rows) != 1 or not isinstance(rows[0], dict):
         return None
-    contract = (rows[0].get("success_metrics") or {}).get("contract") if isinstance(rows[0].get("success_metrics"), dict) else None
-    target = ((contract or {}).get("target") or {}).get("value") if isinstance((contract or {}).get("target"), dict) else None
-    if (not isinstance(contract, dict) or contract.get("metricKey") != metric
+    metrics = safe_normalize_stored_dict(rows[0], key="success_metrics")
+    contract = safe_normalize_stored_dict(metrics, key="contract")
+    target = safe_normalize_stored_dict(contract, key="target").get("value")
+    if (contract.get("metricKey") != metric or safe_normalize_stored_dict(contract, key="target").get("relative")
             or contract.get("direction") not in (None, direction) or contract.get("unit") not in (None, unit)
             or not _positive_duration(target)):
         return None
+    if actioned is not None:
+        if safe_normalize_stored_dict(actioned, key="metadata").get("objective_id") != objective_id:
+            return None
+        if not _matches_dispatch_contract(client, org_id, actioned, contract):
+            return None
     return {"objective_id": str(objective_id), "metric_key": metric, "direction": direction,
             "target": float(target), "value": float(value),
             "beats_target": _target_beaten(direction, float(value), float(target))}
@@ -422,6 +477,9 @@ def _stored_grade_event(meta: dict[str, Any], verified: dict[str, Any], metric: 
             or not all(_positive_duration(v) for v in (target, value, after))
             or float(value) != float(after)
             or grade.get("beats_target") is not _target_beaten(direction, float(value), float(target))):
+        return None
+    # Meeting the target is a real measurement but supplies no directional evidence.
+    if float(value) == float(target):
         return None
     return (learning_signals().get(metric) or {}).get(
         "improved_event" if grade["beats_target"] else "declined_event")

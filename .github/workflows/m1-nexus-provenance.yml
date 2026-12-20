@@ -305,7 +305,7 @@ jobs:
             runner="$1" tmp="$2" failed=0
             run_case core tests/services/test_mttr_target_grade.py tests/db/test_mttr_target_grading_chain_pg.py \
               tests/db/test_nexus_signed_goal_decision_proof_pg.py::test_signed_freshservice_trigger_measures_and_replans_once || failed=1
-            for scenario in improved unchanged worse reversed zero; do
+            for scenario in improved unchanged worse reversed zero edited-target; do
               run_case "$scenario" "../scripts/ci/qualify_mttr_grading.py::test_signed_mttr_grading[$scenario]" || failed=1
             done
             exit "$failed"
@@ -314,9 +314,12 @@ jobs:
           import sys
           from xml.etree import ElementTree
           cases = [case for path in sys.argv[1:] for case in ElementTree.parse(path).iter("testcase")]
-          expected = {"test_signed_mttr_grading[" + k + "]" for k in ("improved", "unchanged", "worse", "reversed", "zero")}
+          expected = {"test_signed_mttr_grading[" + k + "]" for k in ("improved", "unchanged", "worse", "reversed", "zero", "edited-target")}
           expected.add("test_signed_freshservice_trigger_measures_and_replans_once")
-          assert expected <= {c.get("name") for c in cases} and len(cases) >= 43
+          names = [c.get("name") for c in cases]
+          assert all(names.count(name) == 1 for name in expected)
+          assert sum(c.get("classname").endswith("test_mttr_target_grade") for c in cases) >= 33
+          assert sum(c.get("classname").endswith("test_mttr_target_grading_chain_pg") for c in cases) >= 9
           assert not any(c.find(tag) is not None for c in cases for tag in ("error", "failure", "skipped"))
           print("MTTR passed with zero skips", len(cases), sorted(expected))
           PY

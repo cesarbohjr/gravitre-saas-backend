@@ -16,7 +16,7 @@ from app.services import play_outcome_measurement as measurement
 from app.services.approved_measurement_source import READ_EXPECTED_SOURCE
 from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
 from tests.db.pg_harness import pg_cluster, requires_pg
-from tests.db.test_goal_environment_handoff_pg import DDL, ENV, GOAL, ORG
+from tests.db.test_goal_environment_handoff_pg import DDL, ENV, GOAL, ORG, PLAN
 from tests.db.test_measurement_origin_scope_pg import CONNECTORS
 from tests.db.test_nexus_decision_genome_chain_pg import (
     ACCOUNT,
@@ -38,7 +38,9 @@ MTTR_PLAYS = (FAST, AT_TARGET, SLOW, SLOWEST)
 
 def _contract(**target) -> dict:
     return {"contract": {"environmentId": ENV, "metricKey": "mttr", "unit": "minutes",
-                         "direction": "decrease", "target": target}}
+                         "direction": "decrease", "definitionConfirmed": True,
+                         "sourceSystem": "freshservice", "verificationRecipe": "freshservice-ticket-resolution",
+                         "target": target}}
 
 
 class MttrWorld(World):
@@ -48,6 +50,18 @@ class MttrWorld(World):
 
     def set_goal(self, metrics: dict) -> None:
         self.db.execute("UPDATE goals SET success_metrics=%s WHERE id=%s", (Jsonb(metrics), GOAL))
+
+    def act(self, *args, **kwargs):
+        # This prepared v1 fixture seeds its plan. Freeze its contract before the first dispatch only.
+        from app.services.objective_performance_identity import performance_contract_identity
+
+        contract, = self.db.execute("SELECT success_metrics->'contract' FROM goals WHERE id=%s", (GOAL,)).fetchone()
+        identity = performance_contract_identity(contract)
+        if identity:
+            self.db.execute("""UPDATE goal_plans SET estimated_impact=estimated_impact || %s
+                              WHERE id=%s AND NOT estimated_impact ? 'performanceContractId'""",
+                            (Jsonb({"performanceContractId": identity}), PLAN))
+        return super().act(*args, **kwargs)
 
     def resolve(self, row, minutes: float):
         resolved = (CREATED + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
@@ -85,7 +99,7 @@ def world(monkeypatch):
 
 
 @requires_pg
-def test_faster_than_target_wins_and_worse_or_unchanged_loses_through_the_real_chain(world):
+def test_faster_wins_equal_abstains_and_worse_loses_through_the_real_chain(world):
     minutes = {FAST: 60, AT_TARGET: TARGET, SLOW: 300, SLOWEST: 1200}
     i = 0
     for play in MTTR_PLAYS:
@@ -94,13 +108,15 @@ def test_faster_than_target_wins_and_worse_or_unchanged_loses_through_the_real_c
             summary = world.resolve(world.act(i, play=play), minutes[play])
             assert summary.verified >= 1 and summary.errors == 0, summary.as_dict()
 
-    # Genuine improvement wins; unchanged (equal to target) and worse lose.
+    # Meeting the target contributes elapsed time but no decided sample.
     assert world.votes(FAST) == ["win"] * MIN_SAMPLES_FOR_UCB
-    for play in (AT_TARGET, SLOW, SLOWEST):
+    assert world.votes(AT_TARGET) == []
+    for play in (SLOW, SLOWEST):
         assert world.votes(play) == ["loss"] * MIN_SAMPLES_FOR_UCB, play
     evidence = world.evidence()
     assert evidence[FAST]["winRate"] == 1.0 and evidence[FAST]["decidedSamples"] == MIN_SAMPLES_FOR_UCB
-    assert {evidence[p]["winRate"] for p in (AT_TARGET, SLOW, SLOWEST)} == {0.0}
+    assert evidence[AT_TARGET]["decidedSamples"] == 0 and evidence[AT_TARGET]["winRate"] is None
+    assert {evidence[p]["winRate"] for p in (SLOW, SLOWEST)} == {0.0}
 
     # The measurement itself stays honest: every ticket's real time is one counted MTTR value,
     # so the Goal's average is not flattered by dropping slow tickets.
@@ -162,8 +178,27 @@ def test_predeclared_120_minute_reference_controls_and_a_reversed_observation(wo
         summary = world.resolve(world.act(i, play=play), minutes[play])
         assert summary.errors == 0, summary.as_dict()
     assert world.votes(FAST) == ["win"]
-    assert world.votes(AT_TARGET) == ["loss"] and world.votes(SLOW) == ["loss"]
+    assert world.votes(AT_TARGET) == [] and world.votes(SLOW) == ["loss"]
     assert world.votes(SLOWEST) == []  # reversed: inconclusive, no positive credit
     grades = {r["after_value"]: r["metadata"].get("objective_target_grade") for r in world.results("mttr")}
     assert {v: g["beats_target"] for v, g in grades.items() if g} == {60.0: True, 120.0: False, 180.0: False}
-    assert grades.get(-60.0) is None
+    assert set(grades) == {60.0, 120.0, 180.0}
+    counted = [r["after_value"] for r in world.results("mttr") if r["metadata"]["counted_in_total"]]
+    assert len(counted) == 3 and sum(counted) / len(counted) == 120.0
+
+
+@requires_pg
+@pytest.mark.parametrize("change", ["edited-target", "missing-identity", "foreign-receipt"])
+def test_prepared_run_requires_its_own_reference_and_receipt(world, change):
+    row = world.act(1, play=FAST)
+    if change == "edited-target":
+        world.set_goal(_contract(value=600, period="week"))
+    elif change == "missing-identity":
+        world.db.execute("UPDATE goal_plans SET estimated_impact=estimated_impact-'performanceContractId'")
+    else:
+        other = world.act(2, play=SLOW)
+        row["metadata"]["governed_receipt"]["receiptId"] = other["metadata"]["governed_receipt"]["receiptId"]
+    summary = world.resolve(row, 60)
+    assert summary.errors == 0 and not world.votes(FAST)
+    result, = world.results("mttr")
+    assert result["after_value"] == 60 and "objective_target_grade" not in result["metadata"]

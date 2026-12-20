@@ -76,13 +76,20 @@ class GradingProbe(signed.FreshserviceTriggerProbe):
                                AND writes=1 AND resolved_at IS NULL""", (self.minutes, installed.CONNECTOR)).rowcount == 1
         with patch.dict(self.provider.connection["connection_config"], subdomain="other-msp"):
             assert tick()["pending"] == 5 and readback() == ([], [])
+        drift = self.drift
+        if drift:
+            # Negative fixture only. Change the Goal after dispatch, never the approved
+            # revision, the receipt, the observed minutes or any learning record.
+            assert db.execute("""UPDATE goals SET success_metrics=jsonb_set(
+                    success_metrics, '{contract,target,value}', '240'::jsonb)
+                    WHERE id=%s AND org_id=%s""", (self.goal, ORG)).rowcount == 1
         outcome = tick()
         rows, votes = readback()
         with patch.object(composer, "_now", return_value=now):
             response = http.get(f"/api/goals/objectives/{self.goal}/progress", headers=headers)
         assert response.status_code == 200
         view = response.json()
-        assert view["revisionId"] == self.revision and view["target"] == REFERENCE
+        assert view["revisionId"] == self.revision and view["target"] == (240 if drift else REFERENCE)
         if self.minutes <= 0:
             assert not votes
             assert not rows and outcome["pending"] >= 1, [(r[1], r[2]["verification_state"]) for r in rows]
@@ -92,6 +99,11 @@ class GradingProbe(signed.FreshserviceTriggerProbe):
             assert not votes and len(rows) == 1
             assert rows[0][2]["verification_state"] == "INCONCLUSIVE"
             assert rows[0][2]["counted_in_total"] is False
+        elif drift:
+            (result, actual, metadata), = rows
+            assert actual == view["current"] == self.minutes and metadata["counted_in_total"] is True
+            assert "objective_target_grade" not in metadata and not votes
+            assert deliver_verified_play_learning(client, ORG, result) == "ineligible"
         else:
             (result, actual, metadata), = rows
             assert metadata["verification_state"] == "VERIFIED SUCCESS" and metadata["counted_in_total"] is True
@@ -118,12 +130,18 @@ class GradingProbe(signed.FreshserviceTriggerProbe):
         self.checked = True
 
 
-@pytest.mark.parametrize(("minutes", "polarity"), [(60, "win"), (120, None), (180, "loss"), (-60, None), (0, None)],
-                         ids=["improved", "unchanged", "worse", "reversed", "zero"])
-def test_signed_mttr_grading(monkeypatch, minutes, polarity):
+@pytest.mark.parametrize(("minutes", "polarity", "drift"), [
+    pytest.param(60, "win", False, id="improved"),
+    pytest.param(120, None, False, id="unchanged"),
+    pytest.param(180, "loss", False, id="worse"),
+    pytest.param(-60, None, False, id="reversed"),
+    pytest.param(0, None, False, id="zero"),
+    pytest.param(180, None, True, id="edited-target"),
+])
+def test_signed_mttr_grading(monkeypatch, minutes, polarity, drift):
     monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
     probe = GradingProbe(True)
-    probe.minutes, probe.polarity = minutes, polarity
+    probe.minutes, probe.polarity, probe.drift = minutes, polarity, drift
     installed.run_installed_sla_rescue(
         monkeypatch, interrupt=True, triggered=True, restart=False, review_probe=probe,
         dated_goal={"statement": "Resolve tickets faster", "metricKey": "mttr",
