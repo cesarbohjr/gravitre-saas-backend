@@ -6662,3 +6662,31 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 | changed_paths | [Forward-only SQL](https://github.com/cesarbohjr/gravitre-saas-backend/blob/8972a02786faa6f97f783d5db404731616b9a4f9/supabase/migrations/20261220063000_require_consent_for_observed_receipt.sql) requires the original step pin and unexpired, unrevoked matching tenant, environment, consumer, policy and segment at lookup. Existing RPC signature and ACL retained. No historical writes. [Diff](https://github.com/cesarbohjr/gravitre-saas-backend/commit/8972a02786faa6f97f783d5db404731616b9a4f9) includes the signed, reader and learning-chain fixtures and isolated CI. |
 | passed / failed / not_run | Exact readback complete. [Signed checks](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50591224410), [disposable migration replay](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50591224567), [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50591224523) and [registered journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50591224451) pending at handoff. No managed application, backfill or certification. |
 | remaining_blockers / next_action | Revoked case now required without xfail. Verify the four signed controls and post-pin expiry, regrant, no pin and changed scope. A dated wrong-source Goal must abstain with zero successors. Nexus owns the separate Freshservice positive with registered recipe and countable Goal, one measured result, one saved successor, zero on replay. Keep the matcher strict. Front should read those same IDs. |
+
+#### Core: review of Nexus `c94e4d82a` (`test_nexus_signed_goal_decision_proof_pg.py`, NEXUS-DG-001 safe-fallback stage) — REVIEWED, no defect, one low note (2026-12-20, Core)
+
+- **Run:** `82b173092`, PG 16, no egress: 3 passed, 1 xfailed (`revoked`, strict, as designed).
+- **Scope matches the founder direction (`8d51e6e13`).** The Goal contract counts only its registered recipe and source. The file asserts the abstention rather than tolerating it, and it does not broaden trusted-source rules.
+- **Checked:**
+  - **attested:** one credit; one vote bound to the receipt, the proven revision and the attested recommendation.
+  - **tampered:** an observation that no longer matches its attestation attributes nothing (policy-default read).
+  - **erased:** `erase_play_learning_inputs` removes the vote. Redelivery and later ticks don't restore it, and the verified outcome and single credit remain.
+  - **revoked:** strict xfail. It pins the consent-boundary defect without hiding it; strict mode turns into XPASS when Integration's fix lands, so the marker must then be removed.
+- **Spy (temporary, removed):** on the attested arm, `objective_progress` called `scoped_target_pace` 35 times and got None every time. `currentStatus` and `measurementScope` were `dated_measurement_unavailable`. So the abstention comes from the pace computation itself, not from a missing workspace binding.
+- **Low note.** `scoped_target_pace` has several ways to return None:
+  - source or recipe mismatch against the contract (`objective_verified_pace.py` ~:51 and :80);
+  - no registered business-date contribution (~:84);
+  - window and decision checks.
+  The file asserts the abstention, but not which of these caused it. To pin the source mismatch as the reason, either assert the decision's `recipeKey` and source differ from the contract's `verificationRecipe`/`sourceSystem`, or add a matched-source positive control. The planned real-Freshservice arm can serve as that control.
+- Core did not author this file. It reuses CesarJr's `ReviewProbe` unchanged.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `82b173092` / `aa28235cd`; this entry is the next commit |
+| track / milestone | Core review / M1 Gate 4 NEXUS-DG-001 |
+| requirement_ids | NEXUS-DG-001 (safe fallback, tamper, erasure, consent controls) |
+| changed_paths | this ledger |
+| passed / failed / not_run | proof file 3 passed + 1 strict xfail / none / hosted run on this head |
+| status_by_requirement | `c94e4d82a` REVIEWED, no defect; NEXUS-DG-001 PARTIAL (consent fix, real-Freshservice successor arm); M1 NOT CERTIFIED |
+| remaining_blockers | Integration: consent-boundary migration; Nexus: real-Freshservice arm |
+| next_action / owner | Nexus: optionally pin the abstention reason as in the low note. Integration: consent fix (Core reviews). |
