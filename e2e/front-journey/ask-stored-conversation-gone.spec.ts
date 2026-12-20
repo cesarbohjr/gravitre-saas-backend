@@ -4,13 +4,9 @@ import { ORG, calls, installOverrides, persona, type Overrides } from "./fixture
 /**
  * Ask remembers the open conversation per workspace. When that conversation is not in the list,
  * Ask asks Core for it directly, and only Core's 403/404 clears it; an answer that isn't a refusal
- * (503) keeps it. Here the list itself can't be read, so every render rebuilds it. These cases pin
- * the rendered behaviour: Core's 404 lets the conversation go, a 503 keeps it, and the page's reads
- * of that conversation stop once it has loaded rather than repeating on each render.
- * ISOLATED LOCAL FIXTURES.
- *
- * Known and not fixed here: while the page starts, it reads the conversation and its messages
- * several times before settling (conversation 4-5, messages 3-4) (recorded in FRONT_MASTER_PLAN_STATUS.md).
+ * (503) keeps it. Here the list itself can't be read. These cases pin the rendered behaviour: Core's
+ * 404 lets the conversation go, a 503 keeps it, and the page reads that conversation a bounded number
+ * of times rather than once per render. ISOLATED LOCAL FIXTURES.
  */
 const PAGE = "/e2e/shots/ai"
 const GONE = "11111111-2222-4333-8444-555555555555"
@@ -39,13 +35,23 @@ async function open(page: Page, overrides: Overrides) {
 
 const stored = (page: Page) => page.evaluate((key) => localStorage.getItem(key), STORED_KEY)
 
-/** The reads of this conversation once the page has settled must not grow over a further 5 s. */
+/**
+ * Startup reads, then no read loop. On load Ask reads the remembered conversation at most 3 times and
+ * its messages at most 2 times (before the fix, an empty list rebuilt on every render made it 4-5 and
+ * 3-4). After that, a new read of the conversation only follows a new read of the list (SWR retries
+ * the failed list; Ask then checks the conversation once more), never one per render.
+ */
 async function expectReadsSettle(page: Page) {
   await page.waitForTimeout(3_000)
-  const before = [await calls(page, ONE), await calls(page, `${ONE}/messages`)]
-  await page.waitForTimeout(5_000)
-  expect([await calls(page, ONE), await calls(page, `${ONE}/messages`)]).toEqual(before)
-  console.log(`settled reads: conversation ${before[0]}, messages ${before[1]}`)
+  const conv = () => calls(page, ONE)
+  const list = () => calls(page, LIST)
+  const startup = [await conv(), await calls(page, `${ONE}/messages`)]
+  expect(startup[0], "conversation reads on load").toBeLessThanOrEqual(3)
+  expect(startup[1], "messages reads on load").toBeLessThanOrEqual(2)
+  const listBefore = await list()
+  await page.waitForTimeout(8_000)
+  expect(await conv() - startup[0], "conversation reads without a new list read").toBeLessThanOrEqual(await list() - listBefore)
+  expect(await calls(page, `${ONE}/messages`)).toBe(startup[1])
 }
 
 test.describe("Ask: the remembered conversation is gone (fixtures)", () => {

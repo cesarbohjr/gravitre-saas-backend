@@ -238,6 +238,9 @@ function isAiWorkspacePath(pathname: string): boolean {
   return captureAllowed && path === "/e2e/shots/ai"
 }
 
+type ConversationRow = NonNullable<Awaited<ReturnType<typeof conversationsApi.list>>>["conversations"][number]
+const NO_CONVERSATIONS: ConversationRow[] = []
+
 export function AiWorkspace({
   initialMode = "auto",
   initialPrompt = "",
@@ -576,7 +579,9 @@ export function AiWorkspace({
     },
     { revalidateOnFocus: false, dedupingInterval: 15_000 },
   )
-  const conversations = conversationsData?.conversations ?? []
+  // One empty list across renders: a fresh [] while the list can't be read re-ran every effect and
+  // callback that depends on it, so a remembered conversation was fetched several times on load.
+  const conversations = conversationsData?.conversations ?? NO_CONVERSATIONS
 
   const transport = useMemo(
     () =>
