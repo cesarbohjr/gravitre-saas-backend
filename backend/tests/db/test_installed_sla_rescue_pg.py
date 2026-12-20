@@ -1294,7 +1294,11 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
         graph = parameters_now()["_graph_execution"]
         shown, = graph["approval_context"]["proposed_writes"]
         assert shown["arguments"] == {"ticket_id": "42", "status": "resolved", "connector_id": CONNECTOR}
-        assert shown["invoke_action"] == "capability.support.ticket.update"
+        # Only the scoped reviewer fixture compiles the concrete write before
+        # approval. The ordinary installed Play still presents the capability.
+        assert shown["invoke_action"] == (WRITE if review_probe else "capability.support.ticket.update")
+        if review_probe:
+            assert shown["invoke_action"] == review_probe.targets[0].action_key
         assert http.post(resume, json={"decision": "approved"}, headers=auth(REQUESTER)).status_code == 403
         client.interrupt = interrupt
         if interrupt:
