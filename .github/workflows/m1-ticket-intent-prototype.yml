@@ -53,6 +53,10 @@ jobs:
           case, = ET.parse("../reservation-evidence/signed.xml").iter("testcase")
           assert case.get("name") == "test_signed_ticket_election"
           assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
+          checks = [p.get("value") for p in case.iter("property") if p.get("name") == "ticket_control"]
+          assert len(checks) == 3
+          for check in checks:
+              print("ticket:", check)
           print("Ticket intent checks passed with zero skips")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
