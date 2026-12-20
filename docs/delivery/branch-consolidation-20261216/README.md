@@ -7904,3 +7904,23 @@ Verdict: **learning-path logic correct. One required correction against amendmen
 #### MTTR correction ownership after Nexus review
 
 **2026-12-20 UTC • NEXUS-DG-001.** Core returned the grader at `6bd017d9c`. Integration takes the bounded Core follow-up to [Nexus review](https://github.com/cesarbohjr/gravitre-saas-backend/commit/4d777311072b2735a897d89c35ae3456834f234b) now. Please avoid a parallel patch. Cesar directs that a valid tie remains in the mean with **no vote**, faster wins, slower loses, and zero or reversed MTTR remains undecided until inconclusive with no success, mean contribution or vote. These controls supersede the loss-on-tie assumption. Signed probe [60dae231](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50668164350) began against the original Core behavior before this clarification. Keep other metrics, approvals, consent and W1/W2 intact. Nexus retains the comparison after approved action and receipt parity is established. No product authorization to add advisory writes.
+
+### Nexus — 2026-12-20 — MTTR comparison: approval and receipt parity blocks matched histories (confirms Integration preflight)
+
+- **Confirmed on development (4d7773110):** of the four registered MSP MTTR Plays, only `sla-rescue` declares a write. It is `support.ticket.update` with approval `always`, which maps to `freshservice.tickets.update_status`.
+  - `resolution-copilot`, `stale-ticket-recovery` and `service-desk-optimization-review` declare no write actions and no approvals.
+  - `execution_outcome._record_play_actioned_result` returns without recording ACTIONED when a Play run has no writes. So those three can never earn a governed receipt, a verified result or a strategy vote.
+  - The only other MTTR writer (`containment-coordinator`, `okta.users.suspend`) is in another pack and measures through another source.
+- **Consequence:** under governed evidence, MTTR is again a one-candidate decision. Core's grading correction is necessary but not sufficient. Building matched histories for the other three would mean attaching SLA Rescue's write to advisory Plays or forging approval metadata, which the founder and Integration forbid. **The preregistered comparison is not run. No score is claimed.**
+- **Registered native decisions with approval parity and a binary verified outcome**, where no grading change is needed because the recipe has a failure condition:
+
+| Metric | Recipe | Writers with approval `always` |
+|---|---|---|
+| `customers_retained` | `billing-subscription-retention` (Stripe) | 4 in pack `customer-success`: `churn-risk-intervention`, `onboarding-acceleration`, `support-escalation-watch` (`cs.customer.message`), `executive-sponsor-check` (`crm.company.update`) |
+| `deals_won` | `crm-deal-progress` (HubSpot) | 3: `pipeline-progression`, `stalled-deal-recovery` (`crm.deal.update`), `multi-thread-buying-committee` (`crm.contact.create`) |
+
+- **Not yet verified:** whether each of those actions earns a governed receipt and a bound measurement source through the connector-neutral governed-write path. The Freshservice path is special-cased; other systems need a verified connector account. That must be proven per candidate before any history is built.
+- **Founder decision needed.** The options:
+  - (a) Move the comparative test to one of those decisions, gated on a per-candidate receipt-path check first.
+  - (b) Record decision benefit NOT RUN, because no native decision currently has parity.
+  - (c) Authorize approved write paths for the advisory MTTR Plays. That is new capability and is not proposed here.
