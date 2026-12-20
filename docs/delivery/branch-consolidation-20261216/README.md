@@ -5767,3 +5767,14 @@ M1 remains NOT CERTIFIED.
 - **Pass condition, turn by turn:** turns 15–20 and 25–30 are each `expected_path: unified_turn`, `ok: true`, `failures: []`. On the earlier run 50554850245, exactly these 12 turns failed with `missing_unified_turn_audit`. The other 18 turns are all ok (12 shortcut and 6 unified), so nothing regressed. Battery: 30/30 passed, unified 18/18 (18 required), `reported_verdict: PASS`, `exit_code: 0`, `timed_out: false`, 404.6 s.
 - **Spend rule** (unpriced calls above 0, or the cap reached, means incomplete): `unpriced_calls: 0` and `cap_reached: false`. Recorded spend USD 0.509031 of the USD 5 cap. USD 4.49 returns to the reserve under the founder's split.
 - **Limits:** the meter counts only priced `model_calls` rows for the isolated org; provider-side billing was not reconciled independently. This is one live run, and it confirms Core's cache fix on the persona battery only. It does not meet Gate 4 and does not certify M1, M2, M3 or a release.
+
+#### Voice: paid runs for the phase2, mapper and Apollo connect-first rows — pre-run record (2026-12-20, Claude Voice)
+
+- **Approval:** the founder approved one run each of phase2, mapper and ttft (Apollo connect-first), each capped at USD 5, in the Voice session on 2026-12-20, answering Voice's question naming all three. Rows from `080bb1078`.
+- **Build:** the `development` head at each dispatch. The code at this entry is `d361a1716`, which contains `1f5d77b01`, `f142bbaa2` and `75118dc18` (live-path connect-first). Each run's `head_sha` is recorded after it runs.
+- **Dispatch, one at a time** (so no run waits on another): workflow 401241132 on `development` with `run_paid_voice_acceptance=true`, `voice_onset_hold=true`, `standing_cap_usd=5`, and `standing_batteries` set to `mapper`, then `ttft`, then `phase2`. The paired voice and live-provider jobs are skipped.
+- **Pass conditions:**
+  - **mapper:** the phase4 battery reports PASS with exit 0.
+  - **Apollo connect-first** (in `ttft`): `apollo_list_write` shows `outcome_kind` `connector_connect_to_run`, no `pending_status` (nothing staged) and HTTP 200. The founder's condition is met only if this shows on the real run. The ttft case's expectation is unchanged until then, so the ttft battery may still report FAIL on that case while the row's condition is met. Other ttft cases are reported but are outside this row's condition.
+  - **phase2:** the battery reports PASS with exit 0, meaning all 21 targeted cases and its nested batteries pass. The two cases Integration owns under ruling 3 are expected to fail. That is reported as it stands, not excused.
+- **For every run:** unpriced calls above 0, or the cap reached, means incomplete (Front's rule). **Runs them:** Voice. **Grades them:** Front or Nexus. A failed run is not re-dispatched.
