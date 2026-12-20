@@ -10,7 +10,9 @@ Reuses CesarJr's ReviewProbe and the signed installed SLA Rescue fixture unchang
   its attestation, and erasure of the receipt's learning. Each keeps the single credit and never
   attributes a recommendation or a vote it can't prove.
 
-and the registered-source decision: Core's signed Freshservice receipt fixture (real approve route,
+The signed native Freshservice trigger separately checks the unbound source refusal.
+
+Downstream control only: Core's seeded Freshservice receipt fixture (real approve route,
 worker dispatch, receipt, independent re-read) under a Goal whose contract is the registered
 ``tickets_resolved_within_sla`` metric with a rolling target. Production's own ``objective_claims``
 seeds the Play claim and the run is approved, so the real scheduled tick proves the receipt ran
@@ -142,6 +144,116 @@ def test_signed_goal_outcome_reaches_decision_or_safe_fallback(monkeypatch, arm)
     probe = DecisionProbe(arm)
     installed.run_installed_sla_rescue(monkeypatch, interrupt=True, triggered=True, restart=False,
                                        review_probe=probe, dated_goal=DATED_GOAL)
+    assert probe.checked
+
+
+class FreshserviceTriggerProbe(ReviewProbe):
+    """Registered native actions with a disposable managed transport and no prepared v1 binding."""
+
+    freshservice = True
+    read_action = "freshservice.tickets.get"
+    write_action = "freshservice.tickets.update_status"
+    actions = {"support.ticket.read": read_action, "support.ticket.activities": "freshservice.tickets.activities",
+               "support.ticket.update": write_action}
+
+    def transport(self, monkeypatch, db, calls):
+        from psycopg.types.json import Jsonb
+
+        from app.services import managed_service_desk_tools as tools
+        from tests.services.test_freshservice_write_binding import Provider
+
+        provider = Provider()
+        connector = installed.CONNECTOR
+        config = provider.connector["config"]
+        provider.connection["tags"].update(organization_id=ORG, connector_id=connector)
+        assert db.execute("UPDATE connectors SET config=%s,updated_at=now() WHERE org_id=%s AND id=%s "
+                          "AND environment=%s AND vendor='freshservice'",
+                          (Jsonb(config), ORG, connector, installed.ENVIRONMENT)).rowcount == 1
+        # Only the managed connection and transport are synthetic. Resolve the
+        # connector, check its scope and invoke the built-in tools normally.
+        def proxy(settings, *, method, endpoint, connection_id, integration_id, params=None, json_body=None):
+            import httpx
+
+            assert (connection_id, integration_id) == (config["managed_connection_id"], "freshservice")
+            assert endpoint in {"/api/v2/tickets/42", "/api/v2/tickets/42/activities"}
+            request = httpx.Request(method, "http://127.0.0.1:1" + endpoint)
+            if endpoint.endswith("/activities"):
+                assert method == "GET"
+                calls.append(self.actions["support.ticket.activities"])
+                return httpx.Response(200, json={"activities": []}, request=request)
+            if method == "PUT":
+                assert json_body == {"status": 4}
+                calls.append(self.write_action)
+                assert db.execute("UPDATE fixture_source SET state='resolved',writes=writes+1 "
+                                  "WHERE connector=%s AND ticket='42'", (connector,)).rowcount == 1
+            else:
+                assert method == "GET"
+                calls.append(self.read_action)
+            state, due = db.execute("SELECT state,due_by FROM fixture_source WHERE connector=%s AND ticket='42'",
+                                    (connector,)).fetchone()
+            ticket = {**provider.ticket["ticket"], "id": 42, "status": 4 if state == "resolved" else 2,
+                      "due_by": due.isoformat(), "stats": {"resolved_at": None}}
+            return httpx.Response(200, json={"ticket": ticket}, request=request)
+
+        monkeypatch.setattr(tools, "scoped_connection", provider._scoped)
+        monkeypatch.setattr(tools, "proxy_request", proxy)
+        monkeypatch.setattr(tools, "enforce_rate_limit", lambda *_: None)
+
+    def pending(self, db, run, goal, revision, snapshot):
+        super().pending(db, run, goal, revision, snapshot)
+        assert "_core_objective_binding" not in snapshot
+        contract, = db.execute("SELECT success_metrics->'contract' FROM goals WHERE id=%s AND org_id=%s",
+                               (goal, ORG)).fetchone()
+        assert contract["environmentId"] == installed.ENV_ID
+        assert contract["metricKey"] == "tickets_rescued"
+        assert contract["target"]["value"] == 3 and contract["target"]["period"] == "week"
+        assert contract["sourceSystem"] == "freshservice"
+        assert contract["verificationRecipe"] == "freshservice-ticket-resolution"
+        assert _plans(db) == [(revision,)] and not _votes(db)
+
+    def written(self, db, run):
+        assert db.execute("SELECT status,dispatch_committed_at IS NOT NULL,dispatch_claim_generation=claim_generation "
+                          "FROM write_invoke_idempotency WHERE authority_run_id=%s AND org_id=%s AND invoke_action=%s",
+                          (run, ORG, self.write_action)).fetchall() == [("completed", True, True)]
+
+    def check_unbound(self, client, run, receipt, http, headers, calls):
+        from app.services import play_outcome_measurement as measurement
+
+        db = client.db
+        assert db.execute("SELECT connector::text,ticket,state,writes FROM fixture_source WHERE writes<>0 "
+                          "OR state<>'open'").fetchall() == [(installed.CONNECTOR, "42", "resolved", 1)]
+        assert db.execute("SELECT approver_id::text FROM run_approvals WHERE run_id=%s AND status='approved'",
+                          (run,)).fetchall() == [(installed.REVIEWER,)]
+        assert installed.REVIEWER != installed.REQUESTER
+        action, = db.execute("""SELECT to_jsonb(e.*) FROM intelligence_outcome_events e
+            WHERE org_id=%s AND workflow_run_id=%s AND metadata->>'verification_state'='ACTIONED'""",
+                             (ORG, run)).fetchone()
+        governed = action["metadata"]["governed_receipt"]
+        assert governed["receiptId"] == receipt and governed["action"] == self.write_action
+        assert "source" not in governed
+        assert action["recommendation_id"] == self.expected
+        before = list(calls)
+        for _ in range(2):
+            with pytest.raises(measurement.MeasurementScopeUnavailable, match="originating receipt scope"):
+                measurement.originating_read_scope(client, ORG, action)
+            progress = http.get(f"/api/goals/objectives/{self.goal}/progress", headers=headers)
+            assert progress.status_code == 200
+            assert not progress.json()["attributedToObjective"]
+            assert progress.json()["revisionId"] == self.revision
+        assert calls == before and not _votes(db) and _plans(db) == [(self.revision,)]
+        assert db.execute("SELECT count(*) FROM intelligence_outcome_events "
+                          "WHERE metadata->>'verification_state'='VERIFIED SUCCESS'").fetchone() == (0,)
+        self.checked = True
+
+
+def test_signed_freshservice_trigger_without_source_cannot_credit(monkeypatch):
+    """The installed ticket trigger cannot borrow the prepared-ticket source or earn progress from a PUT."""
+    monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
+    probe = FreshserviceTriggerProbe(True)
+    installed.run_installed_sla_rescue(
+        monkeypatch, interrupt=True, triggered=True, restart=False, review_probe=probe,
+        dated_goal={"statement": "Rescue 3 tickets per week", "metricKey": "tickets_rescued",
+                    "definitionConfirmed": True, "target": 3, "period": "week"})
     assert probe.checked
 
 

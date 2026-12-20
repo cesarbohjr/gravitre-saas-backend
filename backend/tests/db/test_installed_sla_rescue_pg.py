@@ -715,6 +715,13 @@ def test_undeclared_sdk_actions_cannot_plan_ticket(monkeypatch):
 
 def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, metering=None,
                              dated_goal=None, after_recovery=None, undeclared=False, review_probe=None):
+    desk = review_probe if getattr(review_probe, "freshservice", False) else None
+    if desk:
+        assert triggered and dated_goal and not restart and not undeclared
+    vendor = "freshservice" if desk else VENDOR
+    actions = desk.actions if desk else ACTIONS
+    ticket_read, history, write = (actions["support.ticket." + key] for key in ("read", "activities", "update"))
+    proposed_status = 4 if desk else "resolved"
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
                 "20261116160849_atomic_workflow_run_parameters.sql",
@@ -754,7 +761,7 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
         # The definition's connector rows: this workspace's, and another tenant's with the same vendor.
         for connector, org in ((SECOND, ORG), (CONNECTOR, ORG), (OTHER_CONNECTOR, OTHER_ORG)):
             db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status) "
-                       "VALUES (%s,%s,%s,%s,%s,'active')", (connector, org, ENVIRONMENT, VENDOR, VENDOR))
+                       "VALUES (%s,%s,%s,%s,%s,'active')", (connector, org, ENVIRONMENT, vendor, vendor))
         db.execute("SET request.jwt.claim.role='service_role'")
 
         settings = Settings(app_env="dev", supabase_url="http://127.0.0.1:1",
@@ -771,6 +778,12 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                 "objective_verified_reuse_qualification_org_id": ORG,
                 "objective_verified_reuse_qualification_environment_id": ENV_ID,
             })
+
+        if desk:
+            settings = settings.model_copy(update={"nango_secret_key": "fixture-only",
+                                                    "nango_webhook_signing_key": "fixture-only",
+                                                    "nango_api_base_url": "http://127.0.0.1:1"})
+            monkeypatch.setattr("app.config.get_settings", lambda: settings)
 
         def noop(*_a, **_k):
             return None
@@ -879,12 +892,15 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                        (params["status"], ctx.connector_id, params["ticket_id"]))
             return NormalizedResult(True, WRITE, {"id": "42"}, connector_id=ctx.connector_id)
 
-        register_from_manifest(
-            manifest(), {"tickets.get": read, "tickets.activities": activities, "tickets.update": update},
-            planner_bindings=None if undeclared else BINDINGS,
-            readiness=lambda _client, org, row, *_a, **_k: org == ORG and str(row["id"]) in {CONNECTOR, SECOND},
-            measurement_identity=lambda _client, org, row: ACCOUNT if (
-                org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
+        if desk:
+            desk.transport(monkeypatch, db, calls)
+        else:
+            register_from_manifest(
+                manifest(), {"tickets.get": read, "tickets.activities": activities, "tickets.update": update},
+                planner_bindings=None if undeclared else BINDINGS,
+                readiness=lambda _client, org, row, *_a, **_k: org == ORG and str(row["id"]) in {CONNECTOR, SECOND},
+                measurement_identity=lambda _client, org, row: ACCOUNT if (
+                    org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
 
         body = dated_goal or {"statement": "Improve SLA compliance", "definitionConfirmed": True}
         if dated_goal is not None:
@@ -912,7 +928,7 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
         assert PLAY in planned, revision["proposed_steps"]
         step = planned[PLAY]
         assert step["status"] == "ready", step
-        assert step["capabilityActions"] == ACTIONS
+        assert step["capabilityActions"] == actions
         assert {"approval": "always", "capability": "support.ticket.update"} in step["approvals"]
         assert composer.org_context(client, OTHER_ORG, environment_name=ENVIRONMENT, settings=settings)["connected"] == []
         if triggered:
@@ -924,7 +940,7 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                 (id,org_id,slug,title,asset_type,status,visibility,config,required_connectors)
                 VALUES (%s,%s,%s,%s,'play','published','private',%s,%s)""",
                 (asset_id, ORG, PLAY, recipe["name"], Jsonb(recipe),
-                 Jsonb([{"connectorType": VENDOR, "required": True}])))
+                 Jsonb([{"connectorType": vendor, "required": True}])))
             assert db.execute("SELECT count(*) FROM agents").fetchone() == (0,)
             assert db.execute("SELECT count(*) FROM operators").fetchone() == (0,)
             result = install_asset(client, ORG, asset_id, actor_id=REQUESTER, environment_name=ENVIRONMENT)
@@ -1218,7 +1234,10 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             try:
                 assert_hidden()
             finally:
-                app.dependency_overrides[workflows.get_environment_context] = lambda: ENVIRONMENT
+                if dated_goal is not None:
+                    app.dependency_overrides.pop(workflows.get_environment_context, None)
+                else:
+                    app.dependency_overrides[workflows.get_environment_context] = lambda: ENVIRONMENT
 
             assert db.execute("SELECT id::text,org_id::text,approval_status FROM runs").fetchall() == [
                 (run_id, ORG, "pending")]
@@ -1263,7 +1282,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                               (run_id, "sla-approved-status-update")).rowcount == 1
 
         async def analysis(*args, **kwargs):
-            return {"source_output": {"answer": '{"status":"resolved"}', "summary": "analysis", "tool_calls": []},
+            return {"source_output": {"answer": json.dumps({"status": proposed_status}, separators=(",", ":")),
+                                      "summary": "analysis", "tool_calls": []},
                     "summary": "analysis"}
 
         monkeypatch.setattr(handlers, "execute_agent_step_with_handoff", analysis)
@@ -1288,15 +1308,15 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                               "FROM write_invoke_idempotency WHERE org_id=%s AND authority_run_id=%s",
                               (ORG, run_id)).fetchall()
 
-        assert not receipts() and WRITE not in calls
-        assert calls == [READ, ACTIVITY], (calls, started.text)
+        assert not receipts() and write not in calls
+        assert calls == [ticket_read, history], (calls, started.text)
         assert started.json()["status"] == "awaiting_approval", started.text
         graph = parameters_now()["_graph_execution"]
         shown, = graph["approval_context"]["proposed_writes"]
-        assert shown["arguments"] == {"ticket_id": "42", "status": "resolved", "connector_id": CONNECTOR}
+        assert shown["arguments"] == {"ticket_id": "42", "status": proposed_status, "connector_id": CONNECTOR}
         # Only the scoped reviewer fixture compiles the concrete write before
         # approval. The ordinary installed Play still presents the capability.
-        assert shown["invoke_action"] == (WRITE if review_probe else "capability.support.ticket.update")
+        assert shown["invoke_action"] == (write if review_probe else "capability.support.ticket.update")
         if review_probe:
             assert shown["invoke_action"] == review_probe.targets[0].action_key
         assert http.post(resume, json={"decision": "approved"}, headers=auth(REQUESTER)).status_code == 403
@@ -1310,8 +1330,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             assert result.status_code == 200 and result.json()["status"] == "completed", result.text
         if review_probe:
             review_probe.written(db, run_id)
-        assert calls == [READ, ACTIVITY, WRITE, READ], calls
-        assert receipts() == [("completed", CONNECTOR, WRITE, True)]
+        assert calls == [ticket_read, history, write, ticket_read], calls
+        assert receipts() == [("completed", CONNECTOR, write, True)]
         approved, = parameters_now()[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY]
         assert approved["arguments"] == shown["arguments"]
         assert approved["invoke_action"] == shown["invoke_action"]
@@ -1358,6 +1378,11 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             (receipt_id, source), = fresh.execute("""
                 SELECT id::text, original_args->'_approved_measurement_source' FROM write_invoke_idempotency
                 WHERE authority_run_id=%s AND dispatch_claim_generation=claim_generation""", (run_id,)).fetchall()
+            if desk:
+                assert source is None, "Requalify the registered source and successor when native binding is available"
+                assert read_creation(fresh, run_id, workflow_id, legacy=False, metered=False) == identities
+                desk.check_unbound(restored, run_id, receipt_id, http, auth(REQUESTER), calls)
+                return
             assert source == {"connector_id": CONNECTOR, "environment": ENVIRONMENT,
                               "account": ACCOUNT, "record_id": "42"}
 

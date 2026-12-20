@@ -23,6 +23,8 @@ ATTEST = "attest_nexus_moderated_model_call"
 
 
 class ReviewProbe:
+    write_action = WRITE
+    read_action = installed.READ
     service_reads_and_registration = {REGISTER, OBSERVED, DEFAULT}
 
     def __init__(self, observed):
@@ -74,8 +76,8 @@ class ReviewProbe:
             return PlannerDecision(self.decision, target.environment_id, scope, model)
 
         async def options(target):
-            selected = ScopedRecommendationOption(ORG, self.expected, WRITE, "Resolve pending ticket")
-            other = ScopedRecommendationOption(ORG, "alternative", installed.READ, "Read ticket status")
+            selected = ScopedRecommendationOption(ORG, self.expected, self.write_action, "Resolve pending ticket")
+            other = ScopedRecommendationOption(ORG, "alternative", self.read_action, "Read ticket status")
             return (selected, other), selected
 
         async def complete(*args, **kwargs):
@@ -103,7 +105,7 @@ class ReviewProbe:
         target, = self.targets
         assert (target.org_id, target.environment_id, target.actor_id, target.run_id,
                 target.objective_id, target.plan_revision, target.action_key) == (
-                    ORG, ENV_ID, REQUESTER, run, goal, revision, WRITE)
+                    ORG, ENV_ID, REQUESTER, run, goal, revision, self.write_action)
         assert self.executed == ([(ATTEST, True), (REGISTER, "pinned")] if self.observed else [])
         rows = db.execute("""SELECT h.step_row_id::text,h.decision_id::text,h.observed_model_call_id::text,
                 h.observed_recommendation_id,p.grant_id::text FROM core_planner_step_handoffs h

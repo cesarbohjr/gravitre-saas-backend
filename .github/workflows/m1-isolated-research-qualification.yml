@@ -64,6 +64,7 @@ jobs:
                                  for arm in ("attested", "revoked", "tampered", "erased")]
           required += [f"test_registered_freshservice_outcome_saves_one_later_decision[{arm}]"
                        for arm in ("decision", "replay_tick")]
+          required.append("test_signed_freshservice_trigger_without_source_cannot_credit")
           names = [case.get("name") for case in cases]
           assert all(names.count(name) == 1 for name in required), names
           # JUnit emits an expected failure as a skip. Neither is a replay pass.
