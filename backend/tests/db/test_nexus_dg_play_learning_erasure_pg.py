@@ -14,6 +14,7 @@ No migration is added or needed: the marker is a row of the existing outcome led
 """
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -140,3 +141,72 @@ def test_erasure_removes_only_this_organizations_inputs_and_they_stay_removed(er
     assert second["removed"] == {table: 0 for table in LEARNING_TABLES}
     assert world.rows(EVENT_TABLE, "outcome_event=%s", (ERASURE_EVENT,)) == [marker]
     assert _delivered(world, ORG) == after and _delivered(world, OTHER_ORG) == foreign and kept() == before
+
+
+@requires_pg
+@pytest.mark.parametrize("scope", ["org", "receipt"])
+@pytest.mark.parametrize("interrupted", [False, True], ids=["ack", "crash"])
+def test_erasure_overtakes_delivery_before_strategy_commit(erasing, scope, interrupted):
+    """Interleave real autocommit sessions at SQL boundaries, without timing sleeps."""
+    w = erasing
+    actions = [w.act(i) for i in range(MIN_SAMPLES_FOR_UCB)]
+    for action in actions:
+        assert w.measure(action, in_sla=True).verified >= 1
+    neutral = sorted([PLAY, RIVAL_BEFORE])
+    assert w.plan(rivals=(RIVAL_BEFORE,))[:2] == (neutral[::-1], True)
+    credit = w.credit()["attributedToObjective"]
+    assert credit[METRIC] == MIN_SAMPLES_FOR_UCB
+    receipt = actions[-1]["metadata"]["governed_receipt"]["receiptId"]
+    target, = [r for r in w.ledger() if r["metadata"]["governed_receipt_id"] == receipt]
+    result_id = target["metadata"]["verified_result_id"]
+    # Reopen the real verified result at the last missing channel.
+    w.db.execute(sql.SQL("DELETE FROM {} WHERE org_id=%s AND id=%s").format(
+        sql.Identifier(STRATEGY_TABLE)), (ORG, target["id"]))
+    assert w.plan(rivals=(RIVAL_BEFORE,))[:2] == (neutral, False)
+    snapshots = []
+
+    class WorkerStopped(BaseException):
+        pass
+
+    class InFlight(_ErasingQuery):
+        def execute(self):
+            if self.table != STRATEGY_TABLE or self.row is None:
+                return super().execute()
+            # The writer already checked eligibility. Erasure commits first.
+            erased = erase_play_learning_inputs(w.client, ORG, now=NOW,
+                                                 receipt_id=receipt if scope == "receipt" else None)
+            assert erased["marker_created"]
+            response = super().execute()
+            # A separate reader can see the stale commit before any acknowledgement.
+            assert any(r["id"] == target["id"] for r in w.ledger())
+            snapshots.append(w.plan(rivals=(RIVAL_BEFORE,)))
+            if interrupted:
+                raise WorkerStopped
+            return response
+
+    with psycopg.connect(host=w.db.info.host, port=w.db.info.port, dbname="postgres",
+                         user="postgres", autocommit=True) as writer:
+        client = SimpleNamespace(table=lambda name: InFlight(writer, name))
+        if interrupted:
+            with pytest.raises(WorkerStopped):
+                deliver_verified_play_learning(client, ORG, result_id, delivered_at=NOW)
+        else:
+            status = deliver_verified_play_learning(client, ORG, result_id, delivered_at=NOW)
+
+    remaining = 0 if scope == "org" else MIN_SAMPLES_FOR_UCB - 1
+    (order, used, evidence), = snapshots
+    assert (order, used, evidence[PLAY]["decidedSamples"]) == (neutral, False, remaining)
+    assert w.plan(rivals=(RIVAL_BEFORE,))[:2] == (neutral, False)
+    if not interrupted:
+        assert status == "ineligible"
+        assert len(w.ledger()) == remaining
+    for _ in range(2):
+        assert deliver_verified_play_learning(w.client, ORG, result_id, delivered_at=NOW) == "ineligible"
+        assert len(w.ledger()) == remaining
+        assert all(r["metadata"]["verified_result_id"] != result_id
+                   for rows in _delivered(w, ORG).values() for r in rows)
+        assert w.measure(actions[-1], in_sla=True).verified == 0
+        assert w.credit()["attributedToObjective"] == credit
+    if scope == "receipt":
+        assert w.measure(w.act(len(actions)), in_sla=True).verified >= 1
+        assert w.plan(rivals=(RIVAL_BEFORE,))[:2] == (neutral[::-1], True)
