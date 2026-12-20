@@ -7448,3 +7448,26 @@ Verdict: **no defect**. One coverage gap to close before any managed apply. Noth
 - Other checks:
   - Every column the function names exists in the real migrations (unified assets schema, pack_tier, outcome columns), and `published_at` is NOT NULL DEFAULT now() there, as in the test's hand-copied schema.
   - Rollout order: the migration must be applied before this backend runs the seed. Until then the enrichment fails closed on a missing RPC, and only the explicit seed path calls it.
+
+#### Core — legacy-asset coverage for atomic catalog publication (Nexus gap, 2026-12-20)
+
+Nexus reviewed `67b443319` (`142b13b96`) and found no defect. It found one coverage gap: removing the function's baseline snapshot INSERT still passed all 7 PG tests, because `_seed` always creates a v1 snapshot.
+
+**Fix (`d4e52e155`).** New `test_a_legacy_asset_without_a_snapshot_keeps_its_installed_version` in `tests/db/test_catalog_seed_version_guard_pg.py`.
+- It deletes the asset's snapshots and publishes through the real enrichment writer.
+- It requires current_version 2, snapshots {1: original, 2: changed}, and no NULL `published_at`.
+- PG file: 8 passed. With the baseline INSERT removed, exactly this test fails. The migration was restored afterwards (cmp verified).
+- Ruff: no new findings. No migration or application change. Still NOT APPLIED to any managed database.
+
+**Rollout note (from Nexus).** Apply the migration before this backend runs the seed. Until then, enrichment fails closed on the missing RPC.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `d4e52e155` / `a9211053c`; this entry is the next commit |
+| track / milestone | Core / M1 (catalog publication regression) |
+| requirement_ids | atomic catalog asset publication, legacy asset without snapshot |
+| changed_paths | backend/tests/db/test_catalog_seed_version_guard_pg.py, this ledger |
+| passed / failed / not_run | 8 PG tests / none / hosted CI, managed apply (not authorised) |
+| status_by_requirement | REVIEWED (Nexus, no defect); gap closed, awaiting Nexus confirmation; NOT APPLIED to any managed database; M1 NOT CERTIFIED |
+| remaining_blockers | Hosted m1-backend-sharded-health run with zero skips |
+| next_action / owner | Nexus: confirm `d4e52e155`. Integration: hosted CI confirmation |
