@@ -5,17 +5,25 @@ has bound the actual workflow. No caller-supplied snapshot or outcome input.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, time, timedelta
 
+from app.core.durable_insert import outcome_delivery_id
 from app.ml.training_consent import SETTINGS_KEY, consent_is_approved
+from app.services.domain_events import OUTBOX_TABLE
+from app.services.event_triggered_runs import WEBHOOK_EVENT_RECEIPTS_TABLE
+from app.services.objective_continuation import current_execution_role
 from app.services.objective_capability_composer import execution_requests, load_objective
 from app.services.objective_completion import agreed_dated_target
 from app.services.objective_decision_lineage import plan_decision_resolves
 from app.services.objective_execution_scope import (
-    ObjectivePlayClaim, existing_objective_claim, objective_claims, objective_environment_id,
+    ObjectivePlayClaim, active_environment_id, existing_objective_claim, objective_claims, objective_environment_id,
 )
-from app.services.objective_ticket_trigger import PLAY, TicketTrigger, visible_approval_runs
+from app.services.objective_ticket_trigger import (
+    ADMISSION, PLAY, RescueScope, ThresholdEvent, TicketTrigger, visible_approval_runs,
+)
 from app.workflows.repository import get_active_workflow_version, get_run_with_steps
 
 MODEL = "workflow_duration_forecaster"
@@ -40,6 +48,7 @@ class WorkflowOption:
     decision_at: datetime
     deadline_exclusive: datetime
     step_count: int
+    input_digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +68,10 @@ class ObservedTiming:
     completed_at: datetime
     elapsed: timedelta  # Includes approval wait, like the collector's timestamp fallback.
     completed_in_window: bool
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def _utc(raw: str) -> datetime:
@@ -134,7 +147,8 @@ def _option(client, trigger: TicketTrigger, claim: ObjectivePlayClaim, at: datet
     deadline = datetime.combine(dates[1] + timedelta(days=1), time.min, tzinfo=UTC)
     return WorkflowOption(org, claim.environment_id, env, trigger.actor, claim.objective_id, claim.revision,
                           meta["decision_id"], claim.run_id, installation["id"], workflow, active["id"], run,
-                          permission["scope_digest"], approved, at, deadline, len(active["definition"]["steps"]))
+                          permission["scope_digest"], approved, at, deadline, len(active["definition"]["steps"]),
+                          _digest([contract, permission, trigger.admission(claim), active["definition"]]))
 
 
 def capture(client, trigger: TicketTrigger, claim: ObjectivePlayClaim) -> DeadlineEvidence:
@@ -169,5 +183,116 @@ def evaluate(client, trigger: TicketTrigger, claim: ObjectivePlayClaim, evidence
         if not option.decision_at <= start < end <= datetime.now(UTC):
             return None
         return ObservedTiming(option.run, start, end, end - start, end < option.deadline_exclusive)
+    except Exception:
+        return None
+
+
+# Internal, provider-free qualification only. No live subscription or model call.
+OBSERVED = "workflow.deadline_input_observed"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class ObserverScope:
+    org: str
+    actor: str
+    environment: str
+    workspace: str
+    play_run: str
+
+    @property
+    def delivery_id(self) -> str:
+        return outcome_delivery_id(self.org, self.play_run, "prestart", OBSERVED)
+
+
+def _lineage(client, scope: ObserverScope):
+    """Resolve the signed admission again. Never re-enter dispatch or acquire a claim."""
+    org, actor = scope.org, scope.actor
+    if (current_execution_role(client, org, actor) not in {"owner", "admin"}
+            or active_environment_id(client, org, scope.environment) != scope.workspace):
+        raise ValueError("Inactive observer scope")
+    play, = (client.table("play_runs").select("metadata,installation_id").eq("org_id", org).eq("created_by", actor)
+             .eq("play_key", PLAY).eq("trigger_type", "webhook").eq("id", scope.play_run)
+             .eq("metadata->objective_execution->>environment_id", scope.workspace).limit(2).execute().data)
+    meta = play["metadata"]
+    marker = meta["objective_execution"]
+    claim = ObjectivePlayClaim(org, scope.workspace, actor, meta["objective_id"], marker["revision"],
+                               marker["key_digest"], marker["request_digest"], marker["index"],
+                               marker.get("intervention_slot"))
+    if claim.run_id != scope.play_run or marker != claim.marker():
+        raise ValueError("Changed Play reservation")
+    row, = (client.table(OUTBOX_TABLE).select("*").eq("org_id", org).eq("event_type", ADMISSION)
+            .eq("payload->>play_run_id", scope.play_run).limit(2).execute().data)
+    payload = row["payload"]
+    event = ThresholdEvent.model_validate(payload["event"])
+    workflow, = (client.table("workflow_defs").select("webhook_config").eq("org_id", org)
+                 .eq("id", event.workflow_id).eq("status", "active").limit(2).execute().data)
+    config = workflow["webhook_config"]
+    rescue = RescueScope.model_validate(config["sla_rescue"])
+    trigger = TicketTrigger(rescue, event, actor, org, payload["config_digest"])
+    if (config.get("enabled") is not True or config.get("configured_by") != actor
+            or play["installation_id"] != str(rescue.installation_id)
+            or rescue.environment != scope.environment or str(rescue.environment_id) != scope.workspace
+            or row["schema_version"] != 1 or any(row.get(k) != v for k, v in trigger.admission(claim).items())):
+        raise ValueError("Unmatched admission")
+    receipt, = (client.table(WEBHOOK_EVENT_RECEIPTS_TABLE).select("received_at")
+                .eq("org_id", org).eq("provider", "webhook")
+                .eq("event_id", f"{event.event_id}:{event.workflow_id}").limit(2).execute().data)
+    if _utc(receipt["received_at"]) != _utc(row["created_at"]):
+        raise ValueError("Unmatched receipt")
+    return trigger, claim, row["event_id"], _utc(row["created_at"])
+
+
+def observation_stamp(option: WorkflowOption, event_id: str, admitted: datetime) -> dict:
+    """The only extra audit fields. No ticket, secret, target, steps or model payload."""
+    if admitted > option.decision_at:
+        raise ValueError("Decision predates admission")
+    fields = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in asdict(option).items()}
+    return {"version": 1, "observed_us": (option.decision_at - _EPOCH) // timedelta(microseconds=1),
+            "binding": _digest([OBSERVED, 1, event_id, admitted.isoformat(), fields])}
+
+
+def _restore(client, scope: ObserverScope, *, pending: bool):
+    trigger, claim, event_id, admitted = _lineage(client, scope)
+    copies = []
+    for table, field in (("audit_events", "metadata"), ("audit_logs", "details")):
+        row, = (client.table(table).select(f"id,created_at,{field}").eq("org_id", scope.org)
+                .eq("actor_id", scope.actor).eq("resource_type", "play_run").eq("resource_id", scope.play_run)
+                .eq("action", OBSERVED).limit(2).execute().data)
+        if row["id"] != scope.delivery_id:
+            raise ValueError("Wrong observation")
+        copies.append((row[field], _utc(row["created_at"])))
+    micros = copies[0][0]["observed_us"]
+    if type(micros) is not int:
+        raise ValueError("Invalid decision clock")
+    at = _EPOCH + timedelta(microseconds=micros)
+    option = _option(client, trigger, claim, at, pending=pending)
+    if option is None:
+        raise ValueError("Option no longer eligible")
+    expected = observation_stamp(option, event_id, admitted)
+    if any(_digest(stamp) != _digest(expected) or not at <= written <= datetime.now(UTC)
+           for stamp, written in copies):
+        raise ValueError("Incomplete or stale observation")
+    if not pending:
+        run, = (client.table("workflow_runs").select("created_at").eq("org_id", scope.org)
+                .eq("environment_id", scope.workspace).eq("id", option.run).eq("triggered_by", scope.actor)
+                .eq("workflow_version_id", option.version).limit(2).execute().data)
+        if max(written for _, written in copies) > _utc(run["created_at"]):
+            raise ValueError("Observation recorded after insertion")
+    return trigger, claim, DeadlineEvidence(option)
+
+
+def reopen(client, scope: ObserverScope, *, pending: bool) -> DeadlineEvidence:
+    try:
+        return _restore(client, scope, pending=pending)[2]
+    except Exception:
+        return DeadlineEvidence()
+
+
+def recovered_timing(client, scope: ObserverScope) -> ObservedTiming | None:
+    """Only a matching pre-insert pair can qualify a later timing. Missing history stays unknown."""
+    try:
+        trigger, claim, evidence = _restore(client, scope, pending=False)
+        return evaluate(client, trigger, claim, evidence)
     except Exception:
         return None

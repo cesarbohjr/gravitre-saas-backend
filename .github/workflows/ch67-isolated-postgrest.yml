@@ -136,10 +136,12 @@ jobs:
             --junitxml=qualification-evidence/workflow-deadline.xml
           python - <<'PY'
           from xml.etree import ElementTree
-          case, = ElementTree.parse("qualification-evidence/workflow-deadline.xml").iter("testcase")
-          assert case.get("name") == "test_signed_goal_prestart_abstention_and_terminal_timing"
-          assert all(case.find(tag) is None for tag in ("failure", "error", "skipped"))
-          print("Signed Goal pre-start option, abstention, withdrawal and independent terminal timing passed with zero skips")
+          cases = list(ElementTree.parse("qualification-evidence/workflow-deadline.xml").iter("testcase"))
+          expected = {"test_signed_goal_prestart_abstention_and_terminal_timing",
+                      "test_signed_goal_observer_process_restart"}
+          assert len(cases) == len(expected) and {case.get("name") for case in cases} == expected
+          assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
+          print("Signed Goal timing and independent observer restart passed with zero skips", sorted(expected))
           PY
           ISOLATED
       - uses: actions/upload-artifact@v4
