@@ -101,7 +101,9 @@ def _postgrest(stack: ExitStack, pg) -> str:
 
 
 @requires_pg
-def test_created_workflow_has_a_contract_row_and_accepts_its_first_run(caplog):
+def test_created_workflow_has_a_contract_row_and_accepts_its_first_run(caplog, monkeypatch):
+    # PostgREST connects to this disposable cluster over 127.0.0.1, not a Unix socket.
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
     with pg_cluster(SCHEMA) as pg, ExitStack() as stack:
         url = _postgrest(stack, pg)
         http = stack.enter_context(httpx.Client(trust_env=False))

@@ -174,7 +174,9 @@ def _install(client, pg, org, workflow, asset_id):
 
 
 @requires_pg
-def test_seed_guard_keeps_installed_versions_on_postgres():
+def test_seed_guard_keeps_installed_versions_on_postgres(monkeypatch):
+    # PostgREST connects to this disposable cluster over 127.0.0.1, not a Unix socket.
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
     with _postgrest() as (pg, client):
         # 1. New asset setup.
         asset_id = _seed(client, ORIGINAL)["id"]
@@ -233,8 +235,10 @@ def test_seed_guard_keeps_installed_versions_on_postgres():
 @requires_pg
 @pytest.mark.xfail(strict=True, raises=APIError,
                    reason="enrichment inserts a pending snapshot with published_at NULL; the column is NOT NULL")
-def test_enrichment_path_runs_on_the_real_snapshot_schema():
+def test_enrichment_path_runs_on_the_real_snapshot_schema(monkeypatch):
     """Observation outside the guard: the approved enrichment path on the migration's constraints."""
+    # PostgREST connects to this disposable cluster over 127.0.0.1, not a Unix socket.
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
     with _postgrest() as (_pg, client):
         _seed(client, ORIGINAL)
         with patch("app.capabilities.agency_enrichment.enrichment_for_slug",
