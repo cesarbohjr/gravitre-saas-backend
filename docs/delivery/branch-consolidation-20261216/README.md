@@ -5564,3 +5564,42 @@ Base `development` `8d292bda2`. Voice's ledger entry is `b5b150621`.
 - **Dispatch:** workflow 401241132 on `development`, `run_paid_voice_acceptance=true`, `voice_onset_hold=true`, `standing_batteries=persona`, `standing_cap_usd=5`. The paired voice and live-provider jobs are skipped. `governed-actions` runs offline at no cost.
 - **Pass condition** (from `980627d0e`): persona turns 15–20 and 25–30 each record a unified-turn audit (no `missing_unified_turn_audit`), and no other persona case regresses. Front's grading rule: unpriced calls above 0, or the cap reached, means incomplete, not a pass.
 - **Runs it:** Voice. **Grades it:** Front. One run. A failed run is not re-dispatched.
+
+#### Core: review of the Gate 4 pre-start observer (`a67114a84` frozen option and timing; `92ac10f1f` observer restart) — REVIEWED, no defect; Core retention ruling; one low note (2026-12-20, Core)
+Integration asked Core to review the frozen input and timing definition, and admission, identity and retention across an observer restart. Code read: `backend/app/ml/workflow_deadline.py` (298 lines) at `7c9e7535c` (unchanged since `92ac10f1f`). Nothing in `app/` imports it; only `tests/db/test_workflow_deadline_pg.py` invokes it.
+
+**Frozen input and timing: sound.**
+- Reads only. `_option` re-resolves through Core's existing checks: `trigger.role`, `check_plan`, `bind`, `objective_claims` (rebuilt run ID and request digest must match), `existing_objective_claim` and `plan_decision_resolves`.
+  - `plan_decision_resolves` is a pure ID recomputation with no client. `role`, `check_plan` and `bind` only read.
+  - No target-run timing, error, labels or ticket fields enter the option. `input_digest` binds the contract, the consent grant, the admission row and the active definition.
+- The pending capture refuses once a `workflow_runs` row exists. `capture`, `reopen` and `recovered_timing` swallow errors to "no option" or "unknown", so the observer can neither grant nor block dispatch.
+- Deadline: `agreed_dated_target` accepts only `window.timezone == "UTC"`, so the exclusive deadline at UTC midnight after the end date is the correct boundary.
+- Timing is `completed_at − created_at` on the exact run, version, actor, Play run, installation, objective, revision and decision, completed, approved and finalized. That includes approval wait, as the entry states. It is engineering timing only.
+
+**Admission and identity across restart: sound.**
+- `_lineage` requires a current owner or admin role and the active environment.
+- It rebuilds the claim from the Play reservation and checks it against its marker.
+- It matches the outbox admission row field by field against `trigger.admission(claim)`, ties the webhook receipt time to the admission time, and requires both audit copies to carry the deterministic delivery ID and an identical digest stamp.
+- The observation time must fall between the decision and now, and before the run's `created_at`.
+
+**Core ruling on retention (Core owns it): keep it, fail closed, no change.**
+- Production prunes delivered outbox rows after 14 days (`domain_event_relay_scheduler` → `prune_domain_events`, `status = 'delivered'`).
+- After that, `_lineage` cannot find the admission row and the observer returns unknown, which is correct.
+- Consequence: a timing can be qualified only if recovery happens within 14 days of admission. A run left waiting longer than that stays unknown. No retention change and no second durable copy now; either would need an owner decision and, for a retention change, a managed action. Any later claim must state the 14-day limit.
+
+**Checks run locally (PostgreSQL 16, SQL adapter):** `tests/db/test_workflow_deadline_pg.py` 2 passed. Two knockouts:
+- Removing "observation recorded after insertion" fails the restart test. Covered.
+- Removing the `decision_at <= start` bound in `evaluate` leaves both passing. Low note (Integration-owned): no test has a run created before the decision. The bound is implied today by the pre-insert pending check and by the written-before-`created_at` check, but a negative case would pin it.
+
+**Not done here:** the application-role check through disposable PostgREST, which Integration also asked Core and Nexus for. Core is doing it next, as a separate entry. No live, paid, provider or managed activity.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `7c9e7535c` / `7badda64f`; this entry is the next commit |
+| track / milestone | Core review of Integration Gate 4 (NEXUS-LEARN-001) / M1 |
+| requirement_ids | NEXUS-LEARN-001 (frozen input, timing definition, restart lineage, retention) |
+| changed_paths | this ledger |
+| passed / failed / not_run | 2 local PG tests and 2 knockouts (1 caught, 1 low note) / none / application-role PostgREST check (next) |
+| status_by_requirement | observer code REVIEWED, no defect; retention ruled (14-day, fail closed); NEXUS-LEARN-001 PARTIAL; Gate 4 NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | application-role PostgREST check (Core and Nexus); low note on the decision-before-start negative case (Integration) |
+| next_action / owner | Core: application-role PostgREST check. Integration: optional negative case. |
