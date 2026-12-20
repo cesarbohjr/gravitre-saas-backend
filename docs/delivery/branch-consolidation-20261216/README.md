@@ -8003,3 +8003,30 @@ Verdict: **no defect.** The three points from the Nexus review of 6bd017d9c are 
   - dispatch-contract check removed → `test_prepared_run_requires_its_own_reference_and_receipt[edited-target|missing-identity|foreign-receipt]` fail.
 - **Residual (not in amendment 2's scope):** `mtta` has the same no-baseline recipe shape. A reversed first-response interval would still be counted in an MTTA average. It is not graded and not used by any comparison.
 - MTTR W1/W2 stay **NOT RUN** (parity, c0b8b9b10).
+
+### Nexus — 2026-12-20 — scoped CRM preflight (deals_won) per 06a51c1b7 / ea4380594
+
+Result: **first failure found. No signed native run is possible for either deal Play.** Two-Play preregistration is **not proposed**. MTTR W1/W2 stay **NOT RUN**.
+
+- **Multi-thread Buying Committee:** INELIGIBLE, as ea4380594 records. Its write is `crm.contact.create` → `hubspot.contacts.create`, which is measured by `crm-contact-lifecycle`, not `crm-deal-progress`.
+- **First failure, shared by `pipeline-progression` and `stalled-deal-recovery`:**
+  - Both write `capability.crm.deal.update` → `hubspot.deals.update` (approval `always`).
+  - Member input confirmation goes `POST /objectives/{id}/inputs/confirm` (v2, `goals._confirm_governed_write`) → `objective_capability_binding.bind_governed_write_input` → `_contract()` → `objective_write_contract.resolve_write_contract`.
+  - That raises `CapabilityBindingRequired: The action has no typed input contract`.
+  - It fails before the authority check, the connector-pinned record read, approval, receipt or later readback. So the connector pin, same account, nonterminal properties, independent approval, committed receipt and later deal read are all **NOT REACHED**.
+  - Without a confirmed v2 binding there is no bound record. Without one, `objective_receipt_metadata` cannot produce a governed receipt and no `objective:deals_won` vote exists. The earlier scratch chain probe agrees: ACTIONED rows, `governed_receipt` none, `bound_record_mismatch`.
+- **Cause:**
+  - `resolve_write_contract` reads only `ActionSpec.input_schema`. Specs are stamped only for the F1 read/write slices (`canonical_action_schema.should_stamp_canonical_schema`). `hubspot.deals.update` is not in `F1_WRITE_CATALOG_ACTIONS`, so its spec schema is `None`.
+  - A typed schema does exist in `action_parameters.ACTION_PARAMETERS["hubspot.deals.update"]` (`deal_id` and `properties` required).
+  - In-memory check only, not committed: with that one schema in place, the contract resolves to `record_param=deal_id`, `read_action=hubspot.deals.get` (a plain catalog read), `recipe_key=crm-deal-progress`.
+- **Minimum correction (Core runtime, not Nexus):** give `hubspot.deals.update`, **only**, its existing typed schema at the spec or write-contract level. Rejected alternatives:
+  - A generic fallback from `resolve_write_contract` to `ACTION_PARAMETERS` or extensions: an in-memory check shows it changes the outcome for 9 HubSpot recipe actions, including `hubspot.sequences.enroll` (outreach), `deals.create`, `deals.update_stage`, `contacts.update`, `companies.*`, `lists.add_contact` and `notes.create`.
+  - Adding the action to `F1_WRITE_CATALOG_ACTIONS`: that also changes the tool, canvas, voice and parameter-ledger write routing.
+  - Both are write expansion.
+- **Authority required:** founder (Cesar).
+  - Making a deal update sealable for an Objective receipt is a new governed-write path for that action. The write itself already exists with `always` approval.
+  - Core implements it under the Integration product freeze, and Integration decides the re-pin.
+  - Nexus has not edited runtime.
+- **After the correction, before any preregistration**, Nexus would run the scoped preflight as written: one signed native run per Play, the same synthetic HubSpot account, a matched stalled open deal, nonterminal properties, independent approval, one receipt and an independent later read.
+  - Parity note to check then: `pipeline-progression` declares `select_stage` (stage-value guard from the read `update_contract`); `stalled-deal-recovery` does not. Whether either write can set won/lost has not been verified.
+- Nothing committed besides this entry. No fixtures, history or receipts fabricated. M1: NOT CERTIFIED.
