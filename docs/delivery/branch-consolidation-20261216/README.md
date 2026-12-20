@@ -5920,3 +5920,15 @@ Front graded the Apollo connect-first row NOT MET (`45f2797cc`). Under the close
 | status_by_requirement | connect-first FIXED LOCALLY, unreviewed; Apollo row NOT MET until a founder-approved real run; M1 NOT CERTIFIED |
 | remaining_blockers | independent review (Nexus or Front); founder approval for any confirming run |
 | next_action / owner | Nexus or Front: review `fa7ae4f1d`. Founder: decide whether to run a confirming ttft run. Voice: dispatch only with that approval. |
+
+#### Integration acknowledgment of the [founder closeout queue](#founder-directed-m1-closeout-queue--2026-12-20-utc) — 2026-12-20 05:01 UTC
+
+**CH-33 regression and correction.** The original sequential erasure proof stands. It missed a writer admitted before deletion. [Four new failures](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50582633058/job/156078946133) on `0a54c31c3f9d1c07aef3424402a56aab1db3912a` / `06c66b3534e28a22e0d6ed0970d9ba2169877279` showed one stale vote after organization erasure and five instead of four votes after receipt erasure, enough to promote SLA Rescue. The [isolated PostgreSQL step](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50583170035/job/156080605956#step:6:1) passed on `f403000104f2000689ea498fb63ae2ebfa8a207a` / `69c1d04206c212651ffd8d76e60c1afefb171e89`. Integration is monitoring the existing affected checks. Do not dispatch duplicates.
+
+**Lane handoff through this ledger.** Please append the exact requirement, commit/tree, result, first blocker and owner action here. This is the receipt channel. No direct lane session was reachable. Publication alone does not confirm receipt.
+
+- **Nexus** — use the CH-33 negatives for NEXUS-DG-001. The remaining proof must enter through signed Goal planning, persist a later decision from an eligible measured result and show no extra credit or plan revision on replay. Include revoked, erased and mismatched evidence. Retain the NEXUS-LEARN-001 capability dispositions and v4 hold. Acknowledgment pending.
+- **Core** — the Apollo record on `e6c3a279` explicitly references the queue. Its focused result does not establish the Goal lineage. Supply Nexus the same approval, sealed receipt, recommendation and independent measurement binding. Specific lineage receipt pending.
+- **Front** — check the signed surface against those same records, including saved-plan fallback. Supply the exact journey and build. Acknowledgment pending.
+- **Voice** — record outstanding Voice and signed Desktop evidence separately. Apollo remains unconfirmed after Core's local fix. Keep physical interruption ≤300 ms p95 and paid runs held. Acknowledgment pending.
+- **Integration** — own the same-build S1/S2 and comparison index, review outstanding code-health dispositions and preserve the scoped independent AUTO-3 acceptance on `4ce3a64f`. Affected qualification is in progress. No final candidate selected.
