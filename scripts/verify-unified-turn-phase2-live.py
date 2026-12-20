@@ -525,6 +525,18 @@ def _shadow_meta(shadow: dict | None) -> dict[str, Any]:
     return meta if isinstance(meta, dict) else {}
 
 
+_ERROR_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,79}")
+
+
+def _error_code(value: Any) -> str | None:
+    """Keep an audit error only as one identifier; some sites store exception text."""
+    if value is None:
+        return None
+    if isinstance(value, str) and _ERROR_CODE.fullmatch(value):
+        return value
+    return "unredacted_text_dropped"
+
+
 def _assistant_has_catalog_key_leak(text: str) -> bool:
     return contains_raw_catalog_action_key(text or "")
 
@@ -678,7 +690,7 @@ def judge_case(
         "shadow_first_token_proxy_ms": meta.get("first_token_proxy_ms"),
         "live_served": meta.get("live_served"),
         # Model-error code and fallthrough reason from the audit: identifiers only.
-        "shadow_error": meta.get("error") if shadow else None,
+        "shadow_error": _error_code(meta.get("error")) if shadow else None,
         "fallthrough_reason": meta.get("fallthrough_reason") if shadow else None,
         "shadow_audit_missing": shadow is None and not kb_without_audit and not classical_refusal,
         "knowledge_boundary_assistant_fallback": kb_without_audit,

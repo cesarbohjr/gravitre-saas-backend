@@ -503,3 +503,14 @@ def test_failed_model_call_exports_its_error_code_not_its_text():
     assert (verdict["shadow_outcome"], verdict["shadow_error"], verdict["fallthrough_reason"]) == (
         "error", "RateLimitError", "outcome_error")
     assert probe["judge_case"](case, {"http": 200, "assistant": "Sure."}, None)["shadow_error"] is None
+
+
+def test_exception_text_in_the_audit_error_is_dropped():
+    case = next(c for c in probe["CASES"] if c["id"] == "imperfect_creaet_list")
+    row = {"action": "unified_turn.live.fallthrough",
+           "metadata": {"outcome_kind": "error", "error": "provider said: key sk-private-never-export",
+                        "fallthrough_reason": "outcome_error", "live_served": False}}
+    verdict = probe["judge_case"](case, {"http": 200, "assistant": "Sure."}, row)
+    assert verdict["shadow_error"] == "unredacted_text_dropped"
+    assert "private" not in repr({k: v for k, v in verdict.items() if k != "shadow"})
+
