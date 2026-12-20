@@ -61,7 +61,7 @@ jobs:
           cases = list(ElementTree.parse("qualification-evidence/installed-lineage.xml").iter("testcase"))
           expected = [f"test_installed_recommendation_lineage[{arm}]" for arm in ("observed", "advisory")]
           required = expected + [f"test_signed_goal_outcome_reaches_decision_or_safe_fallback[{arm}]"
-                                 for arm in ("attested", "revoked", "tampered", "erased")]
+                                 for arm in ("attested", "revoked", "tampered", "erased", "scheduled")]
           required += [f"test_registered_freshservice_outcome_saves_one_later_decision[{arm}]"
                        for arm in ("decision", "replay_tick")]
           required.append("test_signed_freshservice_trigger_without_source_cannot_credit")

@@ -1418,16 +1418,28 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
 
             assert not credit() and not events("VERIFIED SUCCESS")
             now = datetime.now(UTC) + timedelta(hours=3)
-            reader = measurement.tool_reader(restored, ORG, settings=settings, environment_name=ENVIRONMENT,
-                                             connector_id=CONNECTOR)
+            scheduled = getattr(review_probe, "scheduled_measurement", False)
+            if not scheduled:
+                reader = measurement.tool_reader(restored, ORG, settings=settings, environment_name=ENVIRONMENT,
+                                                 connector_id=CONNECTOR)
 
             def measure():
-                return measurement.measure_actioned_row(restored, ORG, action, reader=reader, now=now)
+                if scheduled:
+                    # The worker must recover the row, original workspace and
+                    # connector itself. Do not inject a reader or an event.
+                    tick = measurement.measure_pending_play_results(restored, org_id=ORG, settings=settings, now=now)
+                    assert not tick["measurement_scan_failed"] and tick["scanned"] == 1
+                    assert tick["errors"] == tick["learning_pending"] == 0
+                    assert tick["failed"] == tick["assisted"] == tick["inconclusive"] == 0
+                    delivery = tick["learning_delivery"]
+                    assert not delivery["errors"] and delivery["complete"] == delivery["scanned"]
+                    return tick
+                return measurement.measure_actioned_row(restored, ORG, action, reader=reader, now=now).as_dict()
 
             # A status write alone is not proof of timely resolution.
             before = len(calls)
             pending = measure()
-            assert pending.verified == 0 and calls[before:] == [READ] and not credit(), pending.as_dict()
+            assert pending["verified"] == 0 and calls[before:] == [READ] and not credit(), pending
             fresh.execute("UPDATE fixture_source SET resolved_at=due_by-interval '1 minute' "
                           "WHERE connector=%s AND ticket='42'", (CONNECTOR,))
             # The expected receipt stays fixed. A read observing the same
@@ -1435,14 +1447,22 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             fresh.execute("UPDATE fixture_source SET account='second' WHERE connector=%s AND ticket='42'", (CONNECTOR,))
             before = len(calls)
             mismatch = measure()
-            assert mismatch.verified == 0 and calls[before:] == [READ] and not credit(), mismatch.as_dict()
+            assert mismatch["verified"] == 0 and calls[before:] == [READ] and not credit(), mismatch
             fresh.execute("UPDATE fixture_source SET account=%s WHERE connector=%s AND ticket='42'", (ACCOUNT, CONNECTOR))
             before = len(calls)
             measured = measure()
-            assert measured.verified == 1 and calls[before:] == [READ], measured.as_dict()
+            assert measured["verified"] == 1 and calls[before:] == [READ], measured
             assert credit().get(METRIC) == 1.0, credit()
             verified, = events("VERIFIED SUCCESS")
-            assert measure().verified == 0 and events("VERIFIED SUCCESS") == [verified]
+            before = len(calls)
+            replay = measure()
+            assert replay["verified"] == 0 and events("VERIFIED SUCCESS") == [verified]
+            if scheduled:
+                assert pending["pending"] == mismatch["pending"] == 1
+                assert measured["learning_delivery"]["complete"] == replay["learning_delivery"]["complete"] == 1
+                assert len(calls) == before
+                assert verified["metadata"]["measurement_source"] == source
+                assert verified["metadata"]["verified_from_actioned_outcome_id"] == action["id"]
             assert events("ACTIONED") == [action] and credit()[METRIC] == 1.0
             if review_probe:
                 review_probe.measured(restored, action, verified, receipt_id, http, auth(REQUESTER), settings)

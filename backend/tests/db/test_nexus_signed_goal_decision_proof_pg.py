@@ -10,7 +10,9 @@ Reuses CesarJr's ReviewProbe and the signed installed SLA Rescue fixture unchang
   its attestation, and erasure of the receipt's learning. Each keeps the single credit and never
   attributes a recommendation or a vote it can't prove.
 
-The signed native Freshservice trigger separately checks the unbound source refusal.
+The scheduled arm uses the worker's own source selection for the SDK control.
+The native Freshservice trigger separately checks the dispatch fence and the
+worker's unbound-source refusal even after the provider reports a resolution.
 
 Downstream control only: Core's seeded Freshservice receipt fixture (real approve route,
 worker dispatch, receipt, independent re-read) under a Goal whose contract is the registered
@@ -57,6 +59,7 @@ class DecisionProbe(ReviewProbe):
     def __init__(self, arm):
         super().__init__(True)
         self.arm = arm
+        self.scheduled_measurement = arm == "scheduled"
 
     def install(self, app, db):
         super().install(app, db)
@@ -138,7 +141,7 @@ class DecisionProbe(ReviewProbe):
         self.checked = True
 
 
-@pytest.mark.parametrize("arm", ["attested", "revoked", "tampered", "erased"])
+@pytest.mark.parametrize("arm", ["attested", "revoked", "tampered", "erased", "scheduled"])
 def test_signed_goal_outcome_reaches_decision_or_safe_fallback(monkeypatch, arm):
     monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
     probe = DecisionProbe(arm)
@@ -160,6 +163,7 @@ class FreshserviceTriggerProbe(ReviewProbe):
         import json
 
         import httpx
+        import psycopg
         from psycopg.types.json import Jsonb
 
         from app.connectors import managed_health, nango_client
@@ -195,16 +199,32 @@ class FreshserviceTriggerProbe(ReviewProbe):
                 return httpx.Response(200, json={"activities": []}, request=request)
             if method == "PUT":
                 assert json.loads(request.content) == {"status": 4}
+                # Observe the committed fence from a different connection before
+                # the provider changes any state. Never synthesize receipt fields.
+                with psycopg.connect(db.info.dsn, autocommit=True) as observer:
+                    [dispatch] = observer.execute("""
+                        SELECT i.id::text, i.dispatch_claim_generation, i.original_args->>'ticket_id',
+                               i.original_args ? '_approved_measurement_source'
+                        FROM write_invoke_idempotency i JOIN workflow_runs r
+                          ON r.id::text=i.authority_run_id::text AND r.org_id=i.org_id
+                        WHERE r.org_id=%s AND r.id=%s AND r.environment_id=%s AND r.environment=%s
+                          AND i.connector_id=%s AND i.invoke_action=%s
+                          AND i.dispatch_committed_at IS NOT NULL
+                          AND i.dispatch_claim_generation=i.claim_generation
+                    """, (ORG, self.run, installed.ENV_ID, installed.ENVIRONMENT,
+                          connector, self.write_action)).fetchall()
+                    self.dispatch = dispatch
                 calls.append(self.write_action)
                 assert db.execute("UPDATE fixture_source SET state='resolved',writes=writes+1 "
                                   "WHERE connector=%s AND ticket='42'", (connector,)).rowcount == 1
             else:
                 assert method == "GET"
                 calls.append(self.read_action)
-            state, due = db.execute("SELECT state,due_by FROM fixture_source WHERE connector=%s AND ticket='42'",
-                                    (connector,)).fetchone()
+            state, due, resolved = db.execute(
+                "SELECT state,due_by,resolved_at FROM fixture_source WHERE connector=%s AND ticket='42'",
+                (connector,)).fetchone()
             ticket = {**provider.ticket["ticket"], "id": 42, "status": 4 if state == "resolved" else 2,
-                      "due_by": due.isoformat(), "stats": {"resolved_at": None}}
+                      "due_by": due.isoformat(), "stats": {"resolved_at": resolved.isoformat() if resolved else None}}
             return httpx.Response(200, json={"ticket": ticket}, request=request)
 
         def health(request):
@@ -223,6 +243,7 @@ class FreshserviceTriggerProbe(ReviewProbe):
 
     def pending(self, db, run, goal, revision, snapshot):
         super().pending(db, run, goal, revision, snapshot)
+        self.run = run
         assert "_core_objective_binding" not in snapshot
         contract, = db.execute("SELECT success_metrics->'contract' FROM goals WHERE id=%s AND org_id=%s",
                                (goal, ORG)).fetchone()
@@ -241,6 +262,7 @@ class FreshserviceTriggerProbe(ReviewProbe):
 
     def check_unbound(self, client, run, receipt, http, headers, calls, settings):
         from datetime import datetime, timedelta
+        from unittest.mock import patch
 
         from app.services import play_outcome_measurement as measurement
         from app.services.objective_capability_composer import replan_due_objectives
@@ -257,6 +279,10 @@ class FreshserviceTriggerProbe(ReviewProbe):
         governed = action["metadata"]["governed_receipt"]
         assert governed["receiptId"] == receipt and governed["action"] == self.write_action
         assert "source" not in governed
+        assert self.dispatch == (receipt, governed["dispatchGeneration"], "42", False)
+        candidate, = action["metadata"]["source_record_candidates"]
+        assert (candidate["recipe_key"], candidate["system"], candidate["record_type"], candidate["record_id"]) == (
+            "freshservice-ticket-resolution", "freshservice", "ticket", "42")
         assert action["recommendation_id"] == self.expected
         assert action["metadata"]["objective_credit_basis"] == "durable_receipt"
         before = list(calls)
@@ -264,10 +290,30 @@ class FreshserviceTriggerProbe(ReviewProbe):
         def refuse_default(*args):
             pytest.fail("Unscoped ticket read attempted")
 
+        # Independently resolve the disposable ticket after the effect readback.
+        # Even an on-time result cannot supply missing pre-dispatch authority.
+        assert db.execute("""UPDATE fixture_source SET resolved_at=due_by-interval '1 minute'
+                             WHERE connector=%s AND ticket='42' AND state='resolved'
+                               AND writes=1 AND resolved_at IS NULL""", (installed.CONNECTOR,)).rowcount == 1
         now = datetime.now(UTC) + timedelta(hours=3)
+        foreign = measurement.measure_pending_play_results(client, org_id=installed.OTHER_ORG, settings=settings, now=now)
+        assert not foreign["measurement_scan_failed"] and foreign["scanned"] == foreign["errors"] == 0
         for _ in range(2):
             with pytest.raises(measurement.MeasurementScopeUnavailable, match="originating receipt scope"):
                 measurement.originating_read_scope(client, ORG, action)
+            # The scheduler must actually find the persisted event and refuse
+            # during scope resolution. A failed query or an empty scan is no proof.
+            with patch.object(measurement, "logger", wraps=measurement.logger) as log:
+                scheduled = measurement.measure_pending_play_results(client, org_id=ORG, settings=settings, now=now)
+            failures = [call.args[1:] for call in log.warning.call_args_list
+                        if call.args and call.args[0] == "play_measurement_row_failed outcome_id=%s err=%s"]
+            [(failed_id, error)] = failures
+            assert failed_id == action["id"] and isinstance(error, measurement.MeasurementScopeUnavailable)
+            assert "originating receipt scope" in str(error)
+            assert not scheduled["measurement_scan_failed"] and scheduled["scanned"] == 1
+            assert scheduled["errors"] == 1 and scheduled["learning_delivery"]["scanned"] == 0
+            assert not scheduled["learning_delivery"]["errors"]
+            assert all(scheduled[k] == 0 for k in ("verified", "failed", "assisted", "inconclusive"))
             result = measurement.measure_actioned_row(client, ORG, action, reader=refuse_default, now=now)
             assert result.pending >= 1 and not result.errors
             assert (result.verified, result.assisted, result.failed, result.inconclusive) == (0, 0, 0, 0)
