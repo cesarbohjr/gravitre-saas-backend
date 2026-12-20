@@ -2148,6 +2148,15 @@ class ChatConnectorExecutionService:
         """
         from app.services.write_authority import current_write_authority, write_authority
 
+        plan = kwargs.get("plan")
+        if isinstance(plan, ConnectorActionPlan) and plan.kind != "write" and plan.invoke_action:
+            from app.services.outcome_verification import is_write_action
+
+            # The catalog labels some mutating actions "advanced". Every write
+            # guard below (idempotency claim, attempt budget, cancellation
+            # shield, verification, effect record) keys on kind == "write".
+            if is_write_action(plan.invoke_action):
+                kwargs["plan"] = replace(plan, kind="write")
         if current_write_authority() is not None:
             return await self._execute_plan_shielded(**kwargs)
         kind = "human" if kwargs.get("approved_params") is not None else "policy"
