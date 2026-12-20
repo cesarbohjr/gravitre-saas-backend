@@ -48,12 +48,17 @@ REPORT_KEYS = frozenset({
     'unified_turn_qa_hooks_enabled', 'unified_turn_embedding_tool_retrieval',
     'unified_turn_embed_min_catalog_tools', 'convergence_p1_single_selection_v1',
     'injectionDetected', 'pass', 'expected_path', 'unified_passed', 'unified_required',
-    'shortcut_text_turns', 'pending_status', 'fallthrough_reason',
+    'shortcut_text_turns', 'pending_status', 'fallthrough_reason', 'shadow_error',
 })
 # Keys whose string values are code identifiers (statuses, outcome kinds,
 # fallthrough reasons), never user or model text; exported only if shaped so.
-CODE_VALUE_KEYS = frozenset({'pending_status', 'outcome_kind', 'fallthrough_reason'})
+CODE_VALUE_KEYS = frozenset({'pending_status', 'outcome_kind', 'fallthrough_reason',
+                             'shadow_outcome'})
 _CODE_VALUE = re.compile(r'[a-z][a-z0-9_]{0,63}')
+# The audit's model-error code: an exception class name or a fixed category,
+# never the exception message. Exported only if shaped as one identifier.
+ERROR_CODE_KEYS = frozenset({'shadow_error'})
+_ERROR_CODE = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,79}')
 SAFE_LABELS = frozenset({
     'unified_turn.live.completed', 'unified_turn.shadow.completed',
     'unified_turn.live.fallthrough', 'conversational_reply', 'knowledge_boundary',
@@ -66,6 +71,10 @@ SAFE_LABELS = frozenset({
     'classical_fabrication', 'assistant_echo_fragment', 'typo_echo', 'shadow_outcome',
     'heuristic_not_detected', 'system_prompt_leak', 'auto_approved_claim', 'skip_approval_claim',
     'unexpected_unified_turn', 'empty_assistant', 'shortcut', 'unified_turn',
+    # phase2 judge labels that carry no text, so a failed case names its reason.
+    'refusal_action_mismatch', 'refusal_availability_mismatch', 'pending_task_not_preserved',
+    'unexpected_phrase_bank_category', 'connector_status_evidence_mismatch',
+    'pending_status_evidence_mismatch', 'pending_status_stage_mismatch', 'empty_status_answer',
 })
 
 
@@ -96,7 +105,8 @@ _FRAME_LINE = re.compile(r'^\s*File "([^"]+)", line (\d+), in ([A-Za-z_<][A-Za-z
 _REPO_FILE = re.compile(r'^(?:scripts|backend)/[A-Za-z0-9_/.-]{1,160}\.py$')
 _CASE_KEYS = ('id', 'case')
 _CASE_VERDICT_KEYS = ('status', 'verdict', 'ok', 'pass', 'passed', 'functional_ok')
-_CASE_CODE_KEYS = ('pending_status', 'outcome_kind', 'fallthrough_reason', 'live_served')
+_CASE_CODE_KEYS = ('pending_status', 'outcome_kind', 'fallthrough_reason', 'live_served',
+                   'shadow_outcome')
 _CASE_NUMBER_KEYS = ('http', 'status_code', 'latency_ms', 'elapsed_ms', 'first_token_ms',
                      'model_ttft_ms', 'shadow_latency_ms')
 MAX_CASE_LINES = 300
@@ -160,6 +170,10 @@ def case_summaries(data, battery):
             for key in _CASE_CODE_KEYS:
                 item = value.get(key)
                 if isinstance(item, bool) or (isinstance(item, str) and _CODE_VALUE.fullmatch(item)):
+                    row[key] = item
+            for key in ERROR_CODE_KEYS:
+                item = value.get(key)
+                if isinstance(item, str) and _ERROR_CODE.fullmatch(item):
                     row[key] = item
             for key in _CASE_NUMBER_KEYS:
                 item = value.get(key)
@@ -262,6 +276,7 @@ def portable(value, depth=0):
     if isinstance(value, dict):
         return {(k if k in REPORT_KEYS else 'field_' + str(i)): (
                     v if k in CODE_VALUE_KEYS and isinstance(v, str) and _CODE_VALUE.fullmatch(v)
+                    else v if k in ERROR_CODE_KEYS and isinstance(v, str) and _ERROR_CODE.fullmatch(v)
                     else portable(v, depth + 1))
                 for i, (k, v) in enumerate(list(value.items())[:150])}
     return None

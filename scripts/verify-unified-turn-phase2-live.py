@@ -677,6 +677,9 @@ def judge_case(
         "shadow_latency_ms": latency_ms,
         "shadow_first_token_proxy_ms": meta.get("first_token_proxy_ms"),
         "live_served": meta.get("live_served"),
+        # Model-error code and fallthrough reason from the audit: identifiers only.
+        "shadow_error": meta.get("error") if shadow else None,
+        "fallthrough_reason": meta.get("fallthrough_reason") if shadow else None,
         "shadow_audit_missing": shadow is None and not kb_without_audit and not classical_refusal,
         "knowledge_boundary_assistant_fallback": kb_without_audit,
         "shadow": {

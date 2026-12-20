@@ -491,3 +491,15 @@ async def test_outbound_guard_is_scoped_to_the_calling_test(monkeypatch):
     with pytest.raises(httpx.ConnectError):
         await asyncio.to_thread(fetch)
     assert outbound == ["test.supabase.co", "test.supabase.co"]
+
+
+def test_failed_model_call_exports_its_error_code_not_its_text():
+    case = next(c for c in probe["CASES"] if c["id"] == "imperfect_creaet_list")
+    row = {"action": "unified_turn.live.fallthrough",
+           "metadata": {"outcome_kind": "error", "error": "RateLimitError",
+                        "fallthrough_reason": "outcome_error", "live_served": False}}
+    verdict = probe["judge_case"](case, {"http": 200, "assistant": "Sure."}, row)
+    assert "shadow_outcome:error" in verdict["failures"]
+    assert (verdict["shadow_outcome"], verdict["shadow_error"], verdict["fallthrough_reason"]) == (
+        "error", "RateLimitError", "outcome_error")
+    assert probe["judge_case"](case, {"http": 200, "assistant": "Sure."}, None)["shadow_error"] is None

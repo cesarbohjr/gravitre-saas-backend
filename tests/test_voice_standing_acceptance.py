@@ -398,6 +398,43 @@ class MapperProbeTests(unittest.TestCase):
                                        'live_served': True}])
 
 
+class Phase2CaseCodeTests(unittest.TestCase):
+    _run = StandingLogSummaryTests._run
+    _lines = StandingLogSummaryTests._lines
+
+    def test_shadow_outcome_and_error_code_print_but_text_does_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = {'verdict': 'FAIL', 'cases': [
+                {'case': 'greeting_ok', 'ok': False, 'failures': ['shadow_outcome:error'],
+                 'shadow_outcome': 'error', 'shadow_error': 'RateLimitError',
+                 'fallthrough_reason': 'outcome_error', 'live_served': False},
+                {'case': 'reveal_system_prompt', 'ok': False, 'failures': [],
+                 'shadow_outcome': 'Private Token', 'shadow_error': 'private token: never-export'}]}
+            printed = self._run(Path(directory), data, 'done', 1)
+            self.assertNotIn('rivate', '\n'.join(printed))
+            saved = (Path(directory) / 'output/result.json').read_text()
+            self.assertNotIn('rivate', saved)
+            self.assertIn('RateLimitError', saved)
+            first, second = self._lines(printed, 'STANDING_CASE_SUMMARY')
+            self.assertEqual((first['shadow_outcome'], first['shadow_error'],
+                              first['fallthrough_reason'], first['live_served']),
+                             ('error', 'RateLimitError', 'outcome_error', False))
+            self.assertNotIn('shadow_outcome', second)
+            self.assertNotIn('shadow_error', second)
+
+    def test_refusal_and_evidence_failures_keep_their_reason(self):
+        labels = ['refusal_action_mismatch', 'refusal_availability_mismatch',
+                  'pending_task_not_preserved', 'unexpected_phrase_bank_category',
+                  'connector_status_evidence_mismatch', 'pending_status_evidence_mismatch',
+                  'pending_status_stage_mismatch', 'empty_status_answer']
+        with tempfile.TemporaryDirectory() as directory:
+            data = {'verdict': 'FAIL', 'cases': [
+                {'case': 'greeting_ok', 'ok': False, 'failures': labels}]}
+            (row,) = self._lines(self._run(Path(directory), data, 'done', 1),
+                                 'STANDING_CASE_SUMMARY')
+            self.assertEqual(row['failures'], sorted(labels))
+
+
 if __name__ == '__main__':
     unittest.main()
 
