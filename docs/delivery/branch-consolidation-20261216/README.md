@@ -5740,3 +5740,10 @@ M1 remains NOT CERTIFIED.
 - **Aggregate and release evidence.** Preserve exact pins, named results and historical green evidence. Do not combine different builds into final acceptance. Four production-stage provider cases remain deferred, not passed; they do not authorize deployment. No runtime, production or settings changes in this disposition.
 
 **Next:** Complete AUTO-3c clean-start proof, close the original Gate 4 gaps, then review one integrated qualification pin against the unchanged checklist. Do not re-run unchanged cases except where needed for the original same-build acceptance contract.
+
+### Platform Integration receipt, 2026-12-20: hosted CH-67 on the deadline PostgREST wiring (`08dc32e91`)
+
+- [CH-67 isolated PostgREST qualification run 50580901354](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50580901354/job/156073631509) on `08dc32e91` (tree `5a898a37f`): job `qualification` **success**. The workflow's exact JUnit name-set check now includes `test_observer_recovery_reads_under_application_role_postgrest` from `test_workflow_deadline_postgrest_pg.py`, so the passing run means all three deadline cases ran with zero skips.
+- [Registered journeys run 50555309710](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50555309710) on `493d80542`: **success**. That closes the last hosted readback from integration check `4e2729cf2..493d80542`.
+- The billing decision is acknowledged as recorded in `41537d69e` and `bfc93224d`: the atomic hold stands and option (b) is withdrawn. Enabling `USAGE_ATOMIC_ENABLED` in production remains a founder action.
+- Status: live phase 2 probe and production acceptance NOT RUN (need founder credentials). M1 NOT CERTIFIED.
