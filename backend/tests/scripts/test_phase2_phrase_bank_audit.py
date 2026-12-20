@@ -123,6 +123,16 @@ class AuditQuery:
 
 @pytest.mark.asyncio
 async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkeypatch):
+    await _signed_chat_audits(async_client, tmp_path, monkeypatch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connected", [False, True], ids=["disconnected", "stale_connected"])
+async def test_signed_apollo_text_turn(async_client, tmp_path, monkeypatch, connected):
+    await _signed_chat_audits(async_client, tmp_path, monkeypatch, apollo_connected=connected)
+
+
+async def _signed_chat_audits(async_client, tmp_path, monkeypatch, *, apollo_connected=None):
     import asyncio
     import sqlite3
     import time
@@ -236,7 +246,40 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     monkeypatch.setattr("app.services.assistant_tools.tool_connector_status",
                         lambda *a, **kw: {"connectors": inventory})
     connector_case = next(c for c in probe["CASES"] if c["id"] == "imperfect_connectr")
-    for case in [*probe["CASES"][:4], connector_case]:
+    cases = [*probe["CASES"][:4], connector_case]
+    if apollo_connected is not None:
+        from app.services.chat_connector_execution_service import ChatConnectorExecutionService
+        from app.services.tool_registry import ToolRegistry
+        from tests.services.test_unified_turn_live_connect_first import PLAIN, _expected_connect_message
+
+        cases = [{"id": "apollo_list_write", "message": PLAIN}]
+        # Start with an empty snapshot and text only, as in the original failure.
+        shadow = AsyncMock(return_value=reasoning.UnifiedTurnShadowResult(
+            outcome_kind="conversational_reply", user_message="I can help with that list.",
+            connected_integrations=[], model="fixture"))
+        monkeypatch.setattr(reasoning, "run_unified_turn_shadow", shadow)
+        checks = []
+
+        def inventory_read(client, org_id, environment_name="production", *, force_live=False, action_key=None):
+            if action_key == "apollo.lists.create":
+                checks.append((client is db, org_id, environment_name, force_live))
+                return ["apollo"] if apollo_connected else []
+            return []
+
+        monkeypatch.setattr(ToolRegistry, "list_connected_integrations", staticmethod(inventory_read))
+        dispatch = AsyncMock(side_effect=AssertionError("proposal must not execute"))
+        for cls, method in ((ToolRegistry, "execute_tool"), (ToolRegistry, "execute_invoke_action"),
+                            (ChatConnectorExecutionService, "execute_confirmed_task"),
+                            (ChatConnectorExecutionService, "execute_plan")):
+            monkeypatch.setattr(cls, method, dispatch)
+        approvals = MagicMock()
+        db.table.side_effect = lambda name: (AuditQuery(path) if name == "audit_events" else
+                                            approvals if name in {"approvals", "run_approvals"} else other)
+        for method in ("select", "eq", "limit", "order", "insert", "upsert", "update"):
+            getattr(approvals, method).return_value = approvals
+        approvals.execute.return_value.data = []
+
+    for case in cases:
         state.get_task_state.return_value = case.get("seed", {})
         conv = str(uuid.uuid4())
         body = dict(messages=[dict(role="user", content=case["message"])], conversation_id=conv,
@@ -260,8 +303,35 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
             assert row["metadata"]["connector_types"] == ["gmail", "slack"]
             assert row["metadata"]["connector_count"] == len(inventory)
             assert row["metadata"]["state"] == expected.state.value
-        verdict = probe["judge_case"](case, {"http": 200, "assistant": parsed["assistant"]}, row)
-        assert verdict["ok"], verdict["failures"]
+        if apollo_connected is not None:
+            shadow.assert_awaited_once()
+            assert checks == [(True, org, "synthetic", True)]
+            assert row["action"] == "unified_turn.live.completed"
+            metadata = row["metadata"]
+            expected = "connector_tool_proposal" if apollo_connected else "connector_connect_to_run"
+            assert metadata["live_served"] is True and metadata["outcome_kind"] == expected
+            assert not metadata.get("fallthrough_reason")
+            assert any((entry.get("routing") or {}).get("unifiedOutcomeKind") == expected for entry in parsed["intel"])
+            dispatch.assert_not_called()
+            for method in ("insert", "upsert", "update", "delete"):
+                getattr(approvals, method).assert_not_called()
+            proposals = [patch["pending_task"] for call in state.update_task_state.await_args_list
+                         for patch in (*call.args, *call.kwargs.values())
+                         if isinstance(patch, dict) and patch.get("pending_task")]
+            if apollo_connected:
+                assert metadata["tool_invoke_action"] == "apollo.lists.create"
+                assert metadata["requires_write_approval"] is True
+                assert parsed["assistant"] != _expected_connect_message()
+                proposal, = proposals
+                assert proposal["status"] == "awaiting_confirm"
+                assert proposal["params"]["invoke_action"] == "apollo.lists.create"
+            else:
+                assert parsed["assistant"] == _expected_connect_message()
+                assert not proposals and not metadata.get("tool_invoke_action")
+                assert not metadata.get("requires_write_approval")
+        else:
+            verdict = probe["judge_case"](case, {"http": 200, "assistant": parsed["assistant"]}, row)
+            assert verdict["ok"], verdict["failures"]
         if case.get("phrase_category"):
             assert row["action"] == "intent_gateway.phrase_bank.completed"
         if case["id"] == "email_intent_no_catalog_dump":
