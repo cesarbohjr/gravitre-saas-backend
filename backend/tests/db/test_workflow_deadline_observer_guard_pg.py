@@ -49,3 +49,21 @@ def test_restarted_observer_only_reads(monkeypatch, tmp_path):
     log = _guarded(monkeypatch, tmp_path)
     base.test_signed_goal_observer_process_restart(monkeypatch)
     _assert_read_only(log, processes=4)
+
+
+def test_select_shaped_writes_are_not_reads():
+    from tests.db.deadline_observer_guard import is_read
+
+    assert is_read('SELECT "id", "settings" FROM "organizations" WHERE "id" = %s')
+    assert is_read("SELECT to_jsonb(e.*) FROM audit_events e WHERE action=%s")
+    for text in (
+        'SELECT to_jsonb(e) FROM public."claim_objective_run"(p_run_id => %s) e',
+        'SELECT public."commit_run_write_dispatch"(p_id => %s)',
+        "SELECT set_config('request.jwt.claim.role', 'service_role', true)",
+        "SELECT nextval('audit_seq')",
+        "SELECT pg_advisory_xact_lock(1)",
+        'SELECT "id" FROM "workflow_runs" WHERE "id" = %s FOR UPDATE',
+        "WITH x AS (DELETE FROM goals RETURNING id) SELECT * FROM x",
+        "UPDATE organizations SET name=name",
+    ):
+        assert not is_read(text), text

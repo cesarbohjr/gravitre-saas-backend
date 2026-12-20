@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import sys
 import threading
 
@@ -24,6 +25,14 @@ FACTORIES = (
     ("app.billing.service", "get_supabase_client"),
 )
 ENV = "GRAVITRE_DEADLINE_OBSERVER_GUARD_LOG"
+# A SELECT can still write: the SQL adapter sends client.rpc() as
+# "SELECT ... FROM public.<fn>(...)" or "SELECT public.<fn>(...)". Any call to a public
+# function, set_config, a sequence or a row lock counts as a write. No observer read
+# needs one today; add a reviewed read-only function here if that changes.
+READ_ONLY_FUNCTIONS: frozenset[str] = frozenset()
+_FUNCTION_CALL = re.compile(r'\bpublic\s*\.\s*"?(\w+)"?\s*\(', re.IGNORECASE)
+_SIDE_EFFECT = re.compile(r"\b(set_config|nextval|setval|pg_advisory\w*)\s*\(|\bFOR\s+(UPDATE|NO\s+KEY\s+UPDATE|SHARE|KEY\s+SHARE)\b",
+                          re.IGNORECASE)
 
 _state = threading.local()
 
@@ -85,7 +94,7 @@ def install(log: str, setattr_=setattr) -> None:
     def execute(self, query, *args, **kwargs):
         if _depth():
             text = sql_text(self, query)
-            read = text.upper().startswith("SELECT ")
+            read = is_read(text)
             _emit(log, "select" if read else "write", text[:300])
         return original_execute(self, query, *args, **kwargs)
 
@@ -113,6 +122,15 @@ def install(log: str, setattr_=setattr) -> None:
             return factory
 
         _replace_everywhere(setattr_, original, make_factory(original, f"{module_name}.{attr}"))
+
+
+def is_read(text: str) -> bool:
+    """A plain SELECT that calls no public function and has no side-effecting call or lock."""
+    if not text.upper().startswith("SELECT "):
+        return False
+    if any(name not in READ_ONLY_FUNCTIONS for name in _FUNCTION_CALL.findall(text)):
+        return False
+    return _SIDE_EFFECT.search(text) is None
 
 
 def child_prelude(log: str) -> str:

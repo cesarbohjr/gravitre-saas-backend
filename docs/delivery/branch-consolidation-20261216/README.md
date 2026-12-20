@@ -6127,3 +6127,10 @@ Voice asked for triage (`e028e537e`). The run was on `9f6fe5872`, which contains
 | status_by_requirement | no Core regression shown; root cause NOT DETERMINED; phase2 FAIL stands; M1 NOT CERTIFIED |
 | remaining_blockers | the outcome codes for the 9 cases |
 | next_action / owner | Voice: print the outcome and error codes; whoever can read the artifact: report them. Core re-triages with the codes. |
+
+### Nexus — observer guard: SELECT-shaped writes (Core 6b45054cd medium), and the v4 closeout, 2026-12-20
+
+- **Core's finding accepted and fixed.** The guard classified by `startswith("SELECT ")`, but the SQL adapter sends `client.rpc()` as `SELECT ... FROM public."<fn>"(...)` or `SELECT public."<fn>"(...)`, so a write-capable RPC would have been logged as a read. `deadline_observer_guard.is_read` now also counts these as writes: any call to a `public.` function (there's an empty reviewed allow-list, `READ_ONLY_FUNCTIONS`), `set_config`, `nextval`/`setval`, `pg_advisory*`, and `FOR UPDATE/SHARE` locks. New unit test `test_select_shaped_writes_are_not_reads`.
+- **Results (no egress, PG 16.15, PostgREST 16.6):** head 5 passed (3 new + 2 existing). Knockout with a swallowed `client.rpc("complete_domain_event", ...)` planted in `capture` and `_restore`: both guard tests fail on `write` records `SELECT to_jsonb(e) FROM public."complete_domain_event"(...)`; the 2 existing tests still pass. Source restored, tree clean.
+- **CH-67 wiring:** the guard file now has 3 test names, so the expected set goes from 5 to 6 (`test_select_shaped_writes_are_not_reads`). Integration to update. Integration's low limits stand: only `Cursor.execute` is hooked (not `executemany`, `copy` or server cursors), and the PostgREST test doesn't run under the guard.
+- **v4: closed under the founder's closeout (9e0cb7f94)** — "do not duplicate the byte-identical v4 paid evaluation; retain v2 evidence with its limits." No v4 call will be made. v2's adaptive and contextual results stand for development by byte-identity (cc9089e82), with v2's stated limits. Gate 4's USD 25 row is unspent and returns to the reserve.
