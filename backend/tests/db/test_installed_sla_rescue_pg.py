@@ -1274,6 +1274,7 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
         graph = parameters_now()["_graph_execution"]
         shown, = graph["approval_context"]["proposed_writes"]
         assert shown["arguments"] == {"ticket_id": "42", "status": "resolved", "connector_id": CONNECTOR}
+        assert shown["invoke_action"] == "capability.support.ticket.update"
         assert http.post(resume, json={"decision": "approved"}, headers=auth(REQUESTER)).status_code == 403
         client.interrupt = interrupt
         if interrupt:
@@ -1285,7 +1286,10 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             assert result.status_code == 200 and result.json()["status"] == "completed", result.text
         assert calls == [READ, ACTIVITY, WRITE, READ], calls
         assert receipts() == [("completed", CONNECTOR, WRITE, True)]
-        assert parameters_now()[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY][0]["arguments"] == shown["arguments"]
+        approved, = parameters_now()[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY]
+        assert approved["arguments"] == shown["arguments"]
+        assert approved["invoke_action"] == shown["invoke_action"]
+        assert approved["fingerprint"] == shown["fingerprint"]
         assert http.post(resume, json={"decision": "approved"}, headers=auth(REVIEWER)).status_code == 400
         assert db.execute("SELECT status FROM workflow_runs").fetchall() == [("completed",)]
         assert parameters_now()["terminal_outcome_version"] == 2

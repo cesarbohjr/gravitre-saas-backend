@@ -177,20 +177,22 @@ def seal_for_node(parameters: dict[str, Any] | None, node_id: str) -> dict[str, 
 def _sealed_actions(invoke_action: str, params: dict[str, Any]) -> set[str]:
     """The sealed action names this dispatch may match: itself, and its capability when the
     concrete action is a registered binding of that capability."""
-    from app.capability_ontology.registry import CAPABILITY_REGISTRY
+    from app.capability_ontology.registry import get_capability
 
     names = {invoke_action}
     capability = str(params.get("_capability_resolved_from") or "")
-    definition = CAPABILITY_REGISTRY.get(capability)
-    if definition is not None:
+    # Resolve the same live, trusted bindings used by the planner. Keep the
+    # exact canonical ID constraint even though lookup also normalizes input.
+    definition = get_capability(capability)
+    if definition is not None and definition.capability_id == capability:
         from app.connectors.action_catalog.tool_aliases import resolve_registry_action
         from app.services.tool_service import list_registered_actions
 
         registered = set(list_registered_actions())
         bound = {b.action_key for b in definition.bindings}
         bound |= {resolve_registry_action(key, registered) for key in bound}
-    if definition is not None and invoke_action in bound:
-        names.add(f"capability.{capability}")
+        if invoke_action in bound:
+            names.add(f"capability.{capability}")
     return names
 
 

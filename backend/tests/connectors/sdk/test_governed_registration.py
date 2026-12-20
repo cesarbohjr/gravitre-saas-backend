@@ -275,3 +275,35 @@ def test_legacy_or_unready_package_cannot_bind_planner():
             register_partner_connector(manifest(), handlers(), planner_bindings={
                 "support.ticket.list": "tickets.list"}, **options)
         assert get_partner_manifest(VENDOR) is None
+
+
+def test_sdk_gate_seal_tracks_only_current_binding_and_original_arguments():
+    from app.services.gate_write_seal import GATE_SEALS_KEY, _fingerprint, matching_gate_seal
+    from tests.connectors.sdk import test_partner_outcome_verification as proof
+
+    key = "support.ticket.update"
+    action = "capability." + key
+    arguments = {**proof.ARGS, "connector_id": "source"}
+    seal = {"node_id": "apply", "invoke_action": action, "arguments": arguments,
+            "fingerprint": _fingerprint(action, arguments)}
+    scope = {GATE_SEALS_KEY: [seal]}
+
+    def match(**changes):
+        params = {**arguments, "_capability_resolved_from": key, **changes}
+        return matching_gate_seal(scope, proof.WRITE, params, "apply")
+
+    assert match() is None
+    package = proof.manifest()
+    register_partner_connector(package, proof.handler_map(), readiness=lambda *_: True,
+                               measurement_identity=lambda *_: "account",
+                               planner_bindings={key: "records.change"})
+    assert match() == seal
+    assert match(status="different") is None
+    assert match(record="43") is None
+    assert match(connector_id="other") is None
+    assert match(_capability_resolved_from=key.upper()) is None
+    clear_partner_registry()
+    assert match() is None
+    register_partner_connector(package, proof.handler_map(), readiness=lambda *_: True,
+                               measurement_identity=lambda *_: "account")
+    assert match() is None
