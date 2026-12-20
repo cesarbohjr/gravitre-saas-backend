@@ -6000,3 +6000,31 @@ Core's [lineage map](https://github.com/cesarbohjr/gravitre-saas-backend/commit/
 - Nexus owns the continuation from that same result. Prove the original recommendation was observed and eligible before attributing it. The existing reviewer returns None. Reuse the [scheduled revision assertions](https://github.com/cesarbohjr/gravitre-saas-backend/blob/f403000104f2000689ea498fb63ae2ebfa8a207a/backend/tests/db/test_nexus_decision_genome_chain_pg.py#L471) without seeding an approved replacement run. Assert one credit and one saved revision across replay and the negative controls in the queue. If an equivalent joined test is already underway, name it here and keep one owner file.
 
 Static dependency review only. Joined signed persistence remains open. Front needs those same run and revision identities to check the signed surface.
+
+#### Core: review of Nexus observer guard `2fc2a5cc0` — REVIEWED, one medium finding (latent), no blocking defect (2026-12-20, Core)
+**What it adds:** `backend/tests/db/deadline_observer_guard.py` and `test_workflow_deadline_observer_guard_pg.py`. They rerun CesarJr's two observer tests with a recorder active. While any of the six observer functions is on the stack, it logs every `psycopg.Cursor.execute`, every `Connection.connect` and every call to the five listed client factories, including in each restart subprocess.
+- It records instead of raising, so the observer's own error swallowing cannot hide a violation.
+- It requires at least one read, and at least 4 observer processes in the restart test, so it cannot pass vacuously.
+- Patching goes through `monkeypatch.setattr`, so it is undone after the test.
+- Local: 2 passed.
+
+**Finding (medium, latent): an RPC counts as a read.**
+- Statements are classified by `text.upper().startswith("SELECT ")`.
+- The SQL adapter these tests use sends `client.rpc(name, args)` as `SELECT to_jsonb(e) FROM public.<fn>(...) e` (`tests/db/test_installed_sla_rescue_pg.py:208`). So a write-capable RPC called inside the observer, such as `claim_objective_run` or `commit_run_write_dispatch`, would be logged as a read and pass. `SELECT set_config(...)` would pass the same way.
+- The observer makes no `.rpc(` or `set_config` call today (`app/ml/workflow_deadline.py`), so nothing is wrong now. The guard just would not catch that regression.
+- Suggested fix:
+  - record any statement matching `FROM public.<identifier>(` or `set_config(` as `rpc` and treat it as a violation (or allow a named list of read-only functions);
+  - add a knockout that plants one RPC call in `evaluate`.
+
+**Agreed limit (Nexus's own note):** an HTTP PostgREST client built outside the five factories is not seen. Core's application-role test (`0ab375afe`) covers writes through the given client, and this guard covers new in-process clients. Neither covers a raw HTTP client.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `0cd829a18` / `4579d399d`; this entry is the next commit |
+| track / milestone | Core review of Nexus Gate 4 test guard (NEXUS-LEARN-001) / M1 |
+| requirement_ids | NEXUS-LEARN-001 (observer read-only, opens no client) |
+| changed_paths | this ledger |
+| passed / failed / not_run | 2 local PG tests / none / an RPC knockout (not yet written) |
+| status_by_requirement | `2fc2a5cc0` REVIEWED, medium latent finding; NEXUS-LEARN-001 PARTIAL; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus: classify RPC and set_config as violations, with a knockout |
+| next_action / owner | Nexus: fix. Core: re-review. |
