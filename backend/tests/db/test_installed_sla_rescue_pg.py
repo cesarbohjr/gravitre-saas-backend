@@ -190,6 +190,8 @@ class InstalledClient(_Client):
             query = ScanQuery(self.db, name, lambda: None)
             query.scans = self.scans
             return query
+        if getattr(self.pg, "review_probe", None) and name in {"intelligence_learning_signals", "strategy_performance_records"}:
+            return EventClient(self.db).table(name)
         if name == "intelligence_outcome_events":
             return EventClient(self.db).table(name)
         return super().table(name)
@@ -198,6 +200,9 @@ class InstalledClient(_Client):
         meter = getattr(self.pg, "meter", None)
         if meter and name in {"record_usage_with_overage_atomic", "record_usage_with_allowance_contract"}:
             return meter.client.rpc(name, args)
+        probe = getattr(self.pg, "review_probe", None)
+        if probe and name in probe.service_reads_and_registration:
+            return probe.request(self.db, name, args)
         if name == "increment_marketplace_asset_counter":
             assert args["p_counter"] == "install_count"
             return SimpleNamespace(execute=lambda: SimpleNamespace(data=self.db.execute(
@@ -709,7 +714,7 @@ def test_undeclared_sdk_actions_cannot_plan_ticket(monkeypatch):
 
 
 def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, metering=None,
-                             dated_goal=None, after_recovery=None, undeclared=False):
+                             dated_goal=None, after_recovery=None, undeclared=False, review_probe=None):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
                 "20261116160849_atomic_workflow_run_parameters.sql",
@@ -717,10 +722,12 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                 "20261206202000_bind_workflow_run_environment_at_insert.sql",
                 "20261012024141_domain_event_outbox.sql",
                 "20261013020000_domain_event_claim_handled_types.sql",
-            )), *(projection_schema() if triggered else ())) as pg, psycopg.connect(
+            )), *(projection_schema() if triggered else ()),
+            *(review_probe.schema() if review_probe else ())) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db, (
                 metering(pg, db) if metering else nullcontext()) as meter:
         pg.meter = meter
+        pg.review_probe = review_probe
         client = InstalledClient(db, pg)
         from app.services import approval_record_service, notification_emitter
         sync_approval = approval_record_service.sync_workflow_pending_approval
@@ -783,6 +790,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                        (cid, account, ticket))
         app = FastAPI()
         app.state.goal_recommendation_reviewer = advisory_only
+        if review_probe:
+            review_probe.install(app, db)
         app.include_router(goals.router)
         app.include_router(workflows.router)
         app.include_router(workflows.approvals_router)
@@ -1176,6 +1185,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             "SELECT id::text,parameters,definition_snapshot,workflow_version_id::text,status FROM workflow_runs"
         ).fetchall()
         assert (installed, state) == (version, "pending_approval")
+        if review_probe:
+            review_probe.pending(db, run_id, objective["id"], revision["id"], snapshot)
         if triggered:
             assert run_id == duplicate.json()["run_id"]
             # Reopen the registered queue with the distinct signed reviewer.
@@ -1391,6 +1402,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             verified, = events("VERIFIED SUCCESS")
             assert measure().verified == 0 and events("VERIFIED SUCCESS") == [verified]
             assert events("ACTIONED") == [action] and credit()[METRIC] == 1.0
+            if review_probe:
+                review_probe.measured(restored, action, verified, receipt_id, http, auth(REQUESTER))
             assert calls.count(WRITE) == 1 and len(receipts()) == 1
             if triggered:
                 assert read_creation(fresh, run_id, workflow_id, legacy=restart == "legacy_first",
