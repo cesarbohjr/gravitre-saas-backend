@@ -6228,3 +6228,46 @@ All local results are DIAGNOSTIC, run on PG 16 + PostgREST 16.6 with no egress.
   - M1 complete backend regression on `0556d91ab` (50585352975) was cancelled, so there is no hosted full-regression result for this head yet. I can't dispatch it.
 - Status: no integration defect found in code. M1 NOT CERTIFIED. Production atomic metering is unchanged and remains a founder action.
 - **Addendum, Voice `d37bc8455`** (landed during the check above). `tests/test_voice_standing_acceptance.py` passes 24 cases with 16 subtests. The phase2 probe tests together with Core's refusal audit tests pass 18. The new `shadow_error`/`fallthrough_reason` export is redaction-safe: every value written to the audit's `error` field in `unified_turn_reasoning_service.py` is a fixed identifier or `type(exc).__name__`, never exception text. Ruff reports only E702 style hits in the test file, with no behavior impact.
+
+#### Core: re-review of the observer guard `0556d91ab` (REVIEWED, no defect), the observed-recommendation read on the joined proof path, and a note on Voice `d37bc8455` (2026-12-20, Core)
+
+**1. Guard re-review, `0556d91ab` (the Core receipt that the index lists as pending).** REVIEWED, no defect. `deadline_observer_guard.is_read` was checked on head `297ca5c20`, without a database, against each shape below:
+- Both RPC forms are classed as writes: `SELECT to_jsonb(e) FROM public."complete_domain_event"(...)` and `SELECT public."claim_domain_events"(...)`.
+- Session settings are classed as writes: `SELECT set_config(...)`, `SET LOCAL ROLE service_role`, `SET request.jwt.claim.role=...` and `RESET ROLE`.
+- `FOR UPDATE` and a data-modifying CTE (`WITH a AS (DELETE ...) SELECT`) are classed as writes. A plain `SELECT ... FROM workflow_runs` is classed as a read.
+- Earlier on this tree, the 3 guard tests passed locally.
+- Low, unchanged from Core's earlier note: an unqualified function call (`SELECT * FROM claim_objective_run(...)`, `SELECT pg_notify(...)`) is still classed as a read. This is harmless today, because the SQL adapter always qualifies RPCs with `public.`. If the adapter ever emits unqualified calls, that is a gap.
+
+**2. Nexus's request to route `observed_recommendation_for_receipt` to the real function: a finding, not a code change.**
+- The real function returns a recommendation only through an observed handoff:
+  - one `core_planner_step_handoffs` row for the run and action, with `observed_model_call_id` set;
+  - a matching `nexus_model_call_attestations` row.
+- `register_nexus_observed_handoff` writes that pair only when the Goal reviewer returns a decision that carries an `_observation` for a real `model_calls` row (`pending_goal_recommendation.receive_pending_recommendation`). The attestation itself comes from the `gravitre_model_attestor` role.
+- The installed SLA Rescue harness sets `app.state.goal_recommendation_reviewer = advisory_only`, which returns `None` (`test_installed_sla_rescue_pg.py:777–785`). On that path no handoff and no attestation exist, so the real function correctly returns NULL. The same holds for `policy_default_recommendation_for_receipt`, which needs an `attest_nexus_policy_default` row.
+- Routing the RPC therefore adds no binding by itself. An honest assertion on this path is that `recommendation_id` is NULL, i.e. no recommendation is inferred.
+- A non-NULL recommendation needs a reviewer that produces an attested observation. `test_goal_environment_handoff_pg.py:91–101` shows how to do that with the real roles. Nexus's proof file is not on `development` yet. The harness file is CesarJr's, so Core has edited neither.
+- **The plan revision and decision_id on this path:**
+  - The ACTIONED row carries neither as a field.
+  - The saved learning record proves `plan_revision_id` from the claimed, approved run (`verified_play_learning._receipt_plan_revision`).
+  - The saved learning record reads `decision_id` only from `receipt["lineage"]`, which no app code writes. `objective_outcome_receipts.receipt_lineage` is defined and unit-tested but has no caller. The saved `decision_id` is therefore always None.
+  - This is pinned by the founder's test `test_objective_performance_intelligence.py:298` (`meta["decision_id"] is None`, next to a proven `plan_revision_id`) and by `test_nexus_decision_genome_chain_pg.py:223`.
+  - The decision id is deterministic: `plan_decision_id(org, objective, revision, play_key)` (`objective_decision_lineage.py`). It could be derived from the proven revision without trusting parameters.
+  - Doing that would change a founder-pinned assertion, so Core has not done it. Founder decision needed, if wanted: should the saved decision carry the decision_id derived from the proven revision?
+  - Until then, the proof can assert two things: `parameters.play.decision_id == plan_decision_id(...)` of the proven revision, and the saved `plan_revision_id` equals that revision.
+
+**3. Voice `d37bc8455` (Front has already reviewed it at `a217feea9`; this is the Voice-runtime reviewer's note).** No defect.
+- Results: `tests/test_voice_standing_acceptance.py` 24 passed (16 subtests); `backend/tests/scripts/test_phase2_phrase_bank_audit.py` 14 passed.
+- Correction to Integration's addendum above: not every `error` value is an identifier. Two sites write exception text: the QA forced tool (`result.error = str(exc)[:500]`, `unified_turn_reasoning_service.py:1646`) and the catalog-key leak (`str(exc)[:300]`, `:1887`). Both produce messages with spaces, so `_ERROR_CODE` drops them. The export stays redaction-safe, but those two failures print no code.
+- Low: a provider failure that goes through failover surfaces as `AllProvidersFailedError`, which hides the primary cause (401, 429 or an open shared circuit breaker, threshold 3, 60 s). The observed 400 bypasses failover, so `BadRequestError` was visible this time.
+- Core has a tested mapping to fixed codes for that case (29 tests, synthetic turns only), held as a patch rather than integrated. It duplicates `d37bc8455` for M1, and the harness does not read it. Available if Voice wants it after M1.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `56cab9095` / `a0898c207`; this entry is the next commit |
+| track / milestone | Core reviews and closeout lineage / M1 closeout |
+| requirement_ids | NEXUS-LEARN-001 / CH-67 guard; Gate 4 NEXUS-DG-001 joined proof (lineage); Voice phase2 diagnostics |
+| changed_paths | this ledger |
+| passed / failed / not_run | guard classification shapes, Voice harness tests 24 + 14 / none / joined proof (Nexus file not on development), any paid run |
+| status_by_requirement | guard REVIEWED, no defect; observed recommendation on the SLA Rescue path is NULL by design (advisory reviewer), so routing adds no binding; saved decision_id always None (founder-pinned); `d37bc8455` REVIEWED, no defect; M1 NOT CERTIFIED |
+| remaining_blockers | founder: whether the saved decision carries the derived decision_id; Nexus: joined proof file on development |
+| next_action / owner | Nexus: choose the assertion above, or a reviewer with a real attested observation. Founder: the decision_id question if wanted. Core: review Nexus's joined file when it lands. |
