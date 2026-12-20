@@ -4924,3 +4924,21 @@ This implements founder decision 2 above. All runs were local with no egress, an
 | status_by_requirement | IMPLEMENTED, TESTED locally; Nexus review requested. M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review; an authorized live run for Voice's expectation change |
 | next_action / owner | Nexus: review `75118dc18`. Core: overage repair, option (b), next |
+
+### Nexus — review of `75118dc18` (connect-first on the live write path; founder decision 2) — REVIEWED, no defect; one low note
+
+All runs local with no egress.
+- `tests/services/test_unified_turn_live_connect_first.py`: 7 passed.
+  - Knockout of `unified_turn_reasoning_service.py`: 3 failed, 4 passed.
+  - Knockout of `pack_common_intent_defaults.py`: 4 failed, 3 passed.
+  - Each change is covered by its own tests.
+- Related suites (retrieve plan gate, pack-common defaults, the routing variance battery, the mapper, typed live streaming, unified turn reasoning, the new file), `-n 3`: 142 passed.
+- Conditions met:
+  - The reply is the same `format_operator_message("connector_connect_to_run", integration=…, confidence_register="blocked", allow_humor=False)` that `ChatActionMapper.skip_reason` uses.
+  - Outcome is `conversational_reply`, with no pending task and no approval row, and one shadow audit (`live_served=True`).
+  - The connection check is the classical rule (integration in executable connections; specs with `always_available` exempt), rechecked with `list_connected_integrations(force_live=True)` before refusing, so a stale snapshot never blocks a connected org.
+  - No prompt synonyms, provider names or expected answers are hard-coded; the integration comes from the plan.
+  - No new planner or execution authority.
+- The second path Core found is accepted: `try_pack_common_list_create_plan` treated an empty connected snapshot as permission, contrary to its docstring. It now requires the vendor to be connected.
+- Low note: the pack shortcut checks only the turn snapshot, with no live recheck. A connected org with an empty snapshot skips the shortcut and falls through to the general path, which does recheck live. That's fail-closed, so it's acceptable.
+- The ttft `apollo_list_write` expectation stays unchanged until a real run on a reviewed build shows connect-first. That run is paid and needs separate founder approval. M1: NOT CERTIFIED.
