@@ -6985,3 +6985,33 @@ This fixes the defect Nexus recorded at `32b1c3df5` (strict xfail `[replay_tick]
   - pg (PG 16 and disposable PostgREST on loopback): 2 passed, 1 strict xfail. The xfail, `test_enrichment_path_runs_on_the_real_snapshot_schema`, records a known gap: enrichment inserts a pending snapshot with `published_at` NULL, but the column is NOT NULL. It is carried as-is and not fixed here.
 - **Lint:** ruff shows no new findings on the changed app files (play_declared_inputs 0; seed_service 4→4; routers/workflows 56→56, all pre-existing).
 - **Next:** Core review of the six Core-lane commits. No migration, production, provider or paid action. Not REVIEWED or CERTIFIED.
+
+#### Core — review of Voice's residual branch commits (e19efa5af..759ee4f68): no defect (2026-12-20)
+
+Voice wrote these six commits on 2026-12-12 (session trailers are Voice's), and cherry-picked them onto development at `c03410ba4`. Core did not write them, so this is an independent review.
+
+**Design check.** The canvas fix (`e19efa5af`, `6bc4921f1`) is the design the Core lane chose on 2026-12-13. Core's alternative `34548f12f` was reverted in `075b86d6e` in favour of this stricter rule: the installed version's snapshot governs, and the install row must name this workflow. Development had no other canvas-save fix for this 400, so there is no duplicate route behaviour.
+
+**Code.**
+- `play_declared_inputs.bound_play_runtime_inputs` reads stored state only: the org-scoped `workflow_defs` binding and `marketplaceAssetId`, a Play asset, exactly one active org install naming this workflow, and that version's snapshot with a matching Play key. Any other case declares nothing, so `$NAME` is still refused. No request field reaches it.
+- The `seed_service` guard refuses to redefine an existing version in place. For unchanged content it only creates a missing snapshot and never rewrites one. The seed runs only from `scripts/seed_marketplace.py` and the smoke script, never at startup.
+
+**Tests (local, no egress).**
+- The 6 commits' test files: 42 passed, 3 skipped. The skipped tests need PostgREST, which isn't available here, so Voice's PG result (2 passed, 1 known strict xfail on NULL `published_at`) is not reproduced.
+- Knockout A (the route declares nothing): 7 fail.
+- Knockout B (the seed guard is off): exactly the refusal test fails.
+
+**Low notes (no change now; after M1).**
+1. One changed catalog entry stops `seed_marketplace_catalog` partway through. Assets before it are written; later assets and pack items are not. Validating every entry before any write would keep the refusal all-or-nothing.
+2. The ordinary seed has no path to publish a new version of a changed catalog Play. Publishing goes through the versioned publish or approved enrichment path, so the operator runbook should say so.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `c03410ba4`; this entry is the next commit |
+| track / milestone | Core review / M1 |
+| requirement_ids | canvas re-save of an installed Play; catalog version guard |
+| changed_paths | this ledger |
+| passed / failed / not_run | 42 passed, 3 skipped; knockouts A (7 fail) and B (1 fail) / none / PG with PostgREST |
+| status_by_requirement | `e19efa5af`, `6bc4921f1`, `045e09793`, `5e54f2eae`, `cc65ca574`, `759ee4f68` REVIEWED (Core), no defect |
+| remaining_blockers | none from this review |
+| next_action / owner | Voice: none. After M1: low notes 1–2 (owner to be assigned). |
