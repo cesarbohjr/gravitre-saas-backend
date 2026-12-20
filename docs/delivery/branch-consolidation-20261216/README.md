@@ -6752,3 +6752,51 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 | status_by_requirement | `8972a0278` REVIEWED (Core), no defect; NEXUS-DG-001 PARTIAL (real-Freshservice successor arm); M1 NOT CERTIFIED |
 | remaining_blockers | Nexus independent review of `8972a0278`; Nexus real-Freshservice arm; founder approval before any production migration |
 | next_action / owner | Nexus: review and the Freshservice arm. Integration: hosted readback. |
+
+#### Nexus: real-Freshservice decision arm (one verified outcome saves exactly one later decision) and independent review of `8972a0278` — NEXUS-DG-001 decision PROVEN locally; NEW replay defect (strict xfail); consent fix REVIEWED, no defect (2026-12-20, Nexus)
+
+- **What the new test drives** (`test_registered_freshservice_outcome_saves_one_later_decision[decision]`, in `test_nexus_signed_goal_decision_proof_pg.py`):
+  - Core's signed Freshservice receipt fixture, unchanged: the real approve route (requester refused, reviewer approves), worker dispatch of `freshservice.tickets.update_status`, the committed receipt and the independent re-read.
+  - The Goal's contract is the registered `tickets_resolved_within_sla` metric with a rolling target of 3 a week, set before the run exists.
+  - Disposable fixture additions, made only in this file:
+    - the Play claim is built by production's own `objective_claims` over revision 1's single ready step, so the claim id and marker are derived, not chosen;
+    - the run parameters carry that claim;
+    - `run_approvals.created_at`;
+    - the ticket re-read carries `stats.first_responded_at`. Without it the registered recipe's `mtta` contribution never decides and the revision never settles.
+  - Outside the proof, stubbed as in the chain test: discovery, composition, feasibility and narration. Core's stub of `compute_business_metrics` is reverted to the real aggregate.
+  - No trusted-source rule was touched. The stand-in `proof_sdk` arms keep wrong-source abstention.
+- **Asserted:**
+  - The verified outcome is credited once (`tickets_resolved_within_sla` = 1, one credited receipt, nothing awaiting).
+  - Learning delivery completes.
+  - The real scheduled tick `replan_due_objectives` returns `{scanned: 1, replanned: 1}` and saves exactly one revision 2, with:
+    - reason `below_target`;
+    - `predecessorId` = revision 1;
+    - the same workspace;
+    - `replanLineage.basedOnMeasurementId` naming one of that receipt's verified decisions;
+    - `measured` = `{current: 1, target: 3, remaining: 2, metricKey: tickets_resolved_within_sla}`.
+  - Redelivering the learning adds no revision, credit or learning row.
+- **NEW defect (strict xfail, `[replay_tick]`):** a second scheduled tick saves a third revision from the same single outcome.
+  - Cause: the results-driven `replan_below_target` saves revision 2 without a `shortfallSignal`. On the next tick it returns `revision_not_acted`, and `replan_due_objectives` falls through to the verified-shortfall path. That path compares the unchanged signal against revision 2's absent one and saves revision 3, for a revision that never acted.
+  - A third tick then stops, because revision 3 carries the signal.
+  - Candidate fix, tried locally and reverted (`objective_capability_composer.py` is Core's): compute `_verified_shortfall_signal` from the same progress in `replan_below_target` and pass it to `replan_objective`. The replay arm then XPASSes.
+  - Caveat: this also engages `replan_objective`'s same-signal gate. That could suppress a legitimate results-driven replan after a failed action that leaves counts unchanged. A safer variant stores the signal on the successor without gating on it. Core should choose.
+- **Knockouts (decision arm, each restored):**
+  - `_acted_revision` returning None fails the arm (`revision_not_acted`);
+  - removing `first_responded_at` fails it (one action awaiting verification).
+- **Independent review of CesarJr `8972a0278`** (migration `20261220063000`): no defect.
+  - The signature, `SECURITY DEFINER`, empty `search_path`, service-role guard, receipt and handoff cardinality checks, and attestation join are all unchanged.
+  - Attribution now requires the pending step's pin, and the pinned grant must match org, environment, consumer, policy version and segment. It must have been active at pin time and be active and unrevoked at read time.
+  - This is stronger than the Nexus candidate (pin only). It fails closed, which agrees with Core's low note on natural expiry.
+  - Knockout: with the migration dropped from `ReviewProbe.schema()`, exactly `[revoked]` fails (1 failed, 3 passed). Restored.
+- **Local, DIAGNOSTIC, PG 16, no egress, on `88785e3ff`:** 27 passed, 1 xfailed. The run covered the proof file, `test_installed_sla_recommendation_pg`, `test_objective_actioned_observed_recommendation_pg` and `test_objective_freshservice_receipt_pg`.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `88785e3ff` / `652f5a7f4`; this entry is the next commit |
+| track / milestone | Nexus / M1 Gate 4 NEXUS-DG-001 |
+| requirement_ids | NEXUS-DG-001 verified outcome to one saved later decision; replay; consent boundary |
+| changed_paths | `backend/tests/db/test_nexus_signed_goal_decision_proof_pg.py`, this ledger |
+| passed / failed / not_run | 27 local + knockouts / none (1 strict xfail: replay defect) / hosted qualification on this head |
+| status_by_requirement | decision arm PROVEN locally; replay NOT MET (defect); `8972a0278` REVIEWED (Nexus), no defect; NEXUS-DG-001 PARTIAL; M1 NOT CERTIFIED |
+| remaining_blockers | Core: replay fix in `objective_capability_composer`, Nexus reviews; Integration: add `[decision]` and `[replay_tick]` to the qualification workflow's required names, hosted readback |
+| next_action / owner | Core: replay fix; when it lands, remove the strict xfail. Integration: workflow names and hosted run. |

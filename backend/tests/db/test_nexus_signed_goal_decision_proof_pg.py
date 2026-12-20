@@ -10,17 +10,31 @@ Reuses CesarJr's ReviewProbe and the signed installed SLA Rescue fixture unchang
   its attestation, and erasure of the receipt's learning. Each keeps the single credit and never
   attributes a recommendation or a vote it can't prove.
 
-A real-Freshservice arm that must save a successor is the next step (ledger, NEXUS-DG-001).
+and the registered-source decision: Core's signed Freshservice receipt fixture (real approve route,
+worker dispatch, receipt, independent re-read) under a Goal whose contract is the registered
+``tickets_resolved_within_sla`` metric with a rolling target. Production's own ``objective_claims``
+seeds the Play claim and the run is approved, so the real scheduled tick proves the receipt ran
+under revision 1, sees its measurements settle, reads verified progress 1 of 3, and saves exactly
+one ``below_target`` successor whose lineage names the measurement. Trusted-source rules are not
+broadened; the stand-in arms above keep wrong-source abstention.
+
+Two defects are recorded as strict xfails: consent revoked before registration still attributes
+the recommendation; a second scheduled tick saves a third revision from the same single outcome.
 """
+from datetime import UTC
 from types import SimpleNamespace
 
 import pytest
+from psycopg import sql
 
 from tests.db import test_installed_sla_rescue_pg as installed
 from tests.db.pg_harness import requires_pg
 from tests.db.test_installed_sla_recommendation_pg import REGISTER, ReviewProbe
 from tests.db.test_installed_sla_rescue_pg import ORG, pack_definition  # noqa: F401  (autouse fixture)
-from tests.db.test_nexus_dg_play_learning_erasure_pg import LEARNING_TABLES, _ErasingQuery
+from tests.db.test_nexus_dg_play_learning_erasure_pg import (
+    LEARNING_TABLES,
+    _ErasingQuery,
+)
 
 pytestmark = requires_pg
 DATED_GOAL = {"statement": "Rescue 10 tickets this year", "metricKey": "tickets_rescued",
@@ -129,3 +143,202 @@ def test_signed_goal_outcome_reaches_decision_or_safe_fallback(monkeypatch, arm)
     installed.run_installed_sla_rescue(monkeypatch, interrupt=True, triggered=True, restart=False,
                                        review_probe=probe, dated_goal=DATED_GOAL)
     assert probe.checked
+
+
+class _Reads(_ErasingQuery):
+    """The shared test query plus ``in_`` (PostgREST ``in.(...)``), for bounded reads by id."""
+
+    def in_(self, col, values):
+        self.anys = [*getattr(self, "anys", []), (col, [str(v) for v in values])]
+        return self
+
+    def execute(self):
+        anys = getattr(self, "anys", [])
+        if not anys or self.row is not None or self.deleting:
+            return super().execute()
+        clauses = [(sql.Identifier(c) + sql.SQL(f" {op} %s::timestamptz") if c == "created_at" and op in {">=", "<="}
+                    else self._col(c) + sql.SQL(f" {op} %s")) for c, op, _ in self.filters]
+        clauses += [self._col(c) + sql.SQL(" = ANY(%s)") for c, _ in anys]
+        params = [str(v).lower() if isinstance(v, bool) else str(v) for *_, v in self.filters]
+        params += [values for _, values in anys]
+        stmt = sql.SQL("SELECT to_jsonb(t.*) FROM {} t WHERE ").format(sql.Identifier(self.table))
+        stmt += sql.SQL(" AND ").join(clauses)
+        if self.ordering:
+            stmt += sql.SQL(" ORDER BY {} {}").format(sql.Identifier(self.ordering[0]),
+                                                      sql.SQL("DESC" if self.ordering[1] else "ASC"))
+        if self.cap:
+            stmt += sql.SQL(" LIMIT {}").format(sql.Literal(int(self.cap)))
+        return SimpleNamespace(data=[r[0] for r in self.db.execute(stmt, params).fetchall()], count=None)
+
+
+class _ReadClient:
+    def __init__(self, db):
+        self.db = db
+
+    def table(self, name):
+        return _Reads(self.db, name)
+
+
+# --- Registered Freshservice source: one verified outcome must save exactly one later decision ---
+
+ROLLING_CONTRACT = {"metricKey": "tickets_resolved_within_sla", "unit": "count", "direction": "increase",
+                    "definitionConfirmed": True, "definitionSource": "platform",
+                    "target": {"value": 3, "period": "week"}}
+
+
+REPLAY_DEFECT = pytest.mark.xfail(strict=True, reason=(
+    "Replay defect: the results-driven below_target revision does not record the shortfall identity, "
+    "so the next scheduled tick's verified-shortfall path saves a third revision from the same single "
+    "outcome, for a revision that never acted."))
+
+
+@pytest.mark.parametrize("replay", [False, pytest.param(True, marks=REPLAY_DEFECT)], ids=["decision", "replay_tick"])
+def test_registered_freshservice_outcome_saves_one_later_decision(monkeypatch, replay):
+    from contextlib import contextmanager
+    from datetime import datetime
+    from uuid import uuid4
+
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    from app.services import business_metrics_service as business_metrics
+    from tests.db import test_objective_freshservice_receipt_pg as fresh
+    from tests.db.test_goal_environment_handoff_pg import ENV, GOAL, PLAN
+    from tests.db.test_nexus_decision_genome_chain_pg import _learning_sql
+
+    real_business_metrics = business_metrics.compute_business_metrics
+    NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)  # the fixture measured at 2026-12-09
+    INSTALLATION, claims = str(uuid4()), []
+    continued = []
+    original_cluster, original_seed = fresh.pg_cluster, fresh._seed
+
+    def seed(db, **kwargs):
+        step = original_seed(db, **kwargs)
+        # The Goal's registered metric and Freshservice source, with a countable rolling target,
+        # set before the run exists. Nothing about the measurement source is broadened.
+        db.execute("UPDATE goals SET success_metrics=%s WHERE id=%s",
+                   (Jsonb({"contract": {"environmentId": ENV, **ROLLING_CONTRACT}}), GOAL))
+        # The canonical Play claim production writes before dispatch, built by production's own
+        # objective_claims over revision 1's ready step, so the receipt is provably executed
+        # under that revision. The claim's id and marker are derived, not chosen.
+        from app.services.objective_execution_scope import objective_claims
+
+        steps = [{"playKey": "sla-rescue", "status": "ready", "capabilityVendors": {}}]
+        db.execute("UPDATE goal_plans SET proposed_steps=%s WHERE id=%s", (Jsonb(steps), PLAN))
+        [claim] = objective_claims(org_id=fresh.ORG, environment_id=ENV, actor_id=fresh.REQUESTER, objective_id=GOAL,
+                                   plan={"id": PLAN, "proposed_steps": steps},
+                                   requests=[{"playKey": "sla-rescue"}], key=None)
+        claims.append(claim.run_id)
+        db.execute("INSERT INTO play_runs(id,org_id,installation_id,play_key,workflow_run_ids,created_by,metadata) "
+                   "VALUES (%s,%s,%s,'sla-rescue',%s,%s,%s)",
+                   (claim.run_id, fresh.ORG, INSTALLATION, Jsonb([fresh.RUN]), fresh.REQUESTER,
+                    Jsonb({"objective_id": GOAL, "execution_authority": "canonical_workflow_runtime",
+                           "objective_execution": claim.marker()})))
+        db.execute("UPDATE workflow_runs SET parameters=jsonb_set(parameters,'{play}',parameters->'play' || %s) "
+                   "WHERE id=%s", (Jsonb({"run_id": claim.run_id, "installation_id": INSTALLATION,
+                                          "execution_authority": "canonical_workflow_runtime"}), fresh.RUN))
+        return step
+
+    def continuation(db):
+        from app.plays.outcomes import list_play_business_results
+        from app.services import capability_availability
+        from app.services import objective_capability_composer as composer
+        from app.services.objective_outcome_receipts import credit_objective_results
+        from app.services.verified_play_learning import deliver_verified_play_learning
+        from tests.db.test_nexus_decision_genome_chain_pg import _resource
+
+        # Core's fixture stubs the metric aggregate; the decision must read the real one.
+        monkeypatch.setattr(business_metrics, "compute_business_metrics", real_business_metrics)
+        # Discovery, composition and narration are outside this proof; measurement, the
+        # settled-revision gate, progress and the save are the real code.
+        monkeypatch.setattr(capability_availability, "load_blocks", lambda *_a, **_k: [])
+        monkeypatch.setattr(composer, "_now", lambda: NOW)
+        monkeypatch.setattr(composer, "build_objective_contract",
+                            lambda *_a, metric_key=None, **_k: {"metricKey": metric_key})
+
+        def context(_client, org, *, environment_name, settings):
+            assert org == fresh.ORG and environment_name == "acceptance"
+            return {"connected": [], "blocks": [], "webResearch": {}, "plan": {}}
+
+        monkeypatch.setattr(composer, "org_context", context)
+        monkeypatch.setattr(composer, "discover_resources",
+                            lambda *_a, **_k: [_resource("sla-rescue"), _resource("aaa-rival")])
+        monkeypatch.setattr(composer, "compose", lambda *_a, **_k: {})
+        monkeypatch.setattr(composer, "assess_feasibility", lambda *_a, **_k: {})
+        monkeypatch.setattr(composer, "summarize", lambda *_a, **_k: "")
+
+        db.execute("SET request.jwt.claim.role='service_role'")
+        client = _ReadClient(db)
+
+        def credit():
+            rows = list_play_business_results(client, fresh.ORG, limit=5000, max_limit=5000)
+            return credit_objective_results(rows, GOAL)
+
+        def plans():
+            return db.execute("SELECT id::text, estimated_impact FROM goal_plans WHERE goal_id=%s "
+                              "ORDER BY (estimated_impact->>'revision')::int", (GOAL,)).fetchall()
+
+        def votes():
+            return [db.execute(f"SELECT to_jsonb(t.*)::text FROM {table} t ORDER BY 1").fetchall()
+                    for table in LEARNING_TABLES]
+
+        [(verified,)] = db.execute("""SELECT id::text FROM intelligence_outcome_events
+            WHERE metadata->>'verification_state'='VERIFIED SUCCESS'
+              AND metadata->>'metric_key'='tickets_resolved_within_sla'""").fetchall()
+        decisions = {r for (r,) in db.execute("""SELECT id::text FROM intelligence_outcome_events
+            WHERE metadata->>'verification_state'='VERIFIED SUCCESS'""").fetchall()}
+        assert deliver_verified_play_learning(client, fresh.ORG, verified) == "complete"
+        before = credit()
+        assert before["attributedToObjective"]["tickets_resolved_within_sla"] == 1.0
+        assert before["creditedReceipts"] == 1 and before["actionsAwaitingVerification"] == 0
+        assert len(plans()) == 1
+        ledger = votes()
+
+        # The real scheduled tick: results-driven replanning runs first.
+        assert composer.replan_due_objectives(client, org_id=fresh.ORG, now=NOW) == {"scanned": 1, "replanned": 1}
+        [(first, _), (successor, impact)] = plans()
+        lineage = impact["replanLineage"]
+        assert first == PLAN != successor
+        assert impact["revision"] == 2 and impact["environmentId"] == ENV
+        assert impact["reason"] == "below_target" and impact["predecessorId"] == PLAN
+        assert lineage["basedOnMeasurementId"] in decisions and lineage["trigger"] == "schedule"
+        assert lineage["measured"] == {"current": 1.0, "target": 3, "remaining": 2.0,
+                                       "metricKey": "tickets_resolved_within_sla"}
+
+        # Replay: another tick and another learning delivery add no revision, credit or vote.
+        if replay:
+            assert composer.replan_due_objectives(client, org_id=fresh.ORG, now=NOW) == {"scanned": 1, "replanned": 0}
+        assert deliver_verified_play_learning(client, fresh.ORG, verified) == "complete"
+        assert len(plans()) == 2 and votes() == ledger
+        assert credit()["attributedToObjective"] == before["attributedToObjective"]
+        continued.append(True)
+
+    @contextmanager
+    def cluster(*schema):
+        # Production's run_approvals (20250204000006) records when each approval was made.
+        with original_cluster(*schema, *_learning_sql(),
+                              "ALTER TABLE run_approvals ADD COLUMN created_at timestamptz NOT NULL DEFAULT now()",
+                              "CREATE TABLE org_metric_definitions(org_id uuid, metric_key text)",
+                              "ALTER TABLE goals ADD COLUMN updated_at timestamptz DEFAULT now()",
+                              "ALTER TABLE goal_plans ALTER COLUMN id SET DEFAULT gen_random_uuid(), "
+                              "ADD COLUMN required_connectors jsonb, ADD COLUMN approval_gates jsonb") as pg:
+            yield pg
+            with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres",
+                                 autocommit=True) as db:
+                continuation(db)
+
+    from tests.db import test_objective_receipt_outcome_pg as receipt_fixture
+    original_ticket = receipt_fixture._resolved_ticket
+
+    def acknowledged_ticket(recipe, record_id, windows):
+        # A real Freshservice ticket carries its first-response time; without it the registered
+        # recipe's mtta contribution stays undecided and the revision never settles.
+        record = original_ticket(recipe, record_id, windows)
+        record["current"]["ticket"]["stats"]["first_responded_at"] = "2026-12-08T09:00:00Z"
+        return record
+
+    monkeypatch.setattr(receipt_fixture, "_resolved_ticket", acknowledged_ticket)
+    monkeypatch.setattr(fresh, "pg_cluster", cluster)
+    monkeypatch.setattr(fresh, "_seed", seed)
+    fresh.test_freshservice_objective_receipt_then_independent_credit("committed", monkeypatch)
+    assert continued == [True]
