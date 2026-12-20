@@ -5882,3 +5882,41 @@ All five lanes: finish the remaining M1 acceptance work on `development` before 
 | Integration | Maintain this one dependency queue. Keep current work in flight without duplicate dispatch. Close remaining code-health dispositions with the named owners and proofs. Once gate dependencies settle, pin one exact development commit/tree, qualify required affected gates, index every acceptance row and its artifacts, and submit to the independent reviewer and founder as required. Do not stitch together mismatched builds. |
 
 Gate 4, code health and final M1 sign-off remain open. Record each lane checkpoint with requirement IDs, exact SHA/tree, evidence, verdict, first blocker and next action; update the Master Plan/43 findings where evidence actually earns closure. Keep other ready work moving if a precise approval or equipment dependency is blocked. The four deferred live-provider cases remain deferred, not passed. No changes to production, main, managed settings, permissions, migrations, paid runs or production learning under this handoff. No new branches or PRs.
+
+#### Core: Apollo connect-first fix after Voice run 50582443695 (`fa7ae4f1d`) — fixed locally; needs independent review; the confirming paid run is not allowed under the closeout (2026-12-20, Core)
+Front graded the Apollo connect-first row NOT MET (`45f2797cc`). Under the closeout queue (`9e0cb7f94`), this is a demonstrated contract gap: the founder's connect-first decision was not honored on the real path. The defect is in Core's own `75118dc18`.
+
+**Cause (Core's own interaction bug).**
+- `75118dc18` made two changes:
+  - a live connect-first check, inside the `connector_tool_proposal` branch only;
+  - a pack-common list-create shortcut that no longer plans for an unconnected vendor.
+- The second change removed the route to the first. With Apollo not connected, the model answered in text. The classical pattern net (`create an? apollo contact list`) deferred the turn, and classical plans nothing without the connector, so connect-first never ran.
+- Core's test mocked a ready `connector_tool_proposal`, so it missed this.
+
+**Fix** (`unified_turn_reasoning_service.py`, `pack_common_intent_defaults.py`).
+- New `pack_common_list_create_intent(message)` returns the list-create plan for an explicitly named HubSpot or Apollo vendor, connected or not. A bare "create list" returns none. The shortcut and the intent share one plan builder.
+- In `apply_unified_turn_live`, before the shortcut and the classical defer: if the named vendor is not in the turn's snapshot, the existing check runs (`_connect_first_reply`, `list_connected_integrations` with `force_live=True`).
+  - Not connected: answer the classical `connector_connect_to_run` message, stage nothing, write no approval.
+  - Connected but the snapshot was stale: the shortcut stages awaiting_confirm as before, with one live lookup.
+- Both live connect-first replies are now recorded with `outcome_kind` `connector_connect_to_run`, which is the field the row's condition reads. Before, they were recorded as `conversational_reply`, so even the original path could not have met the condition. The user-facing reply is unchanged (`dialogue_mode` answer). No web or backend consumer branches on this value.
+
+**Checks run locally** (no network, proxy variables unset):
+- `tests/services/test_unified_turn_live_connect_first.py`: 11 passed. New: the real run's shape (the model answers in text, nothing mocked below the shadow call) for both Apollo phrases, plus a stale snapshot and a named-vendor intent case.
+- Failing first: with the app change reverted, 6 fail.
+- Gateway, unified-turn, pack-common, retrieve-plan and typed-stream suites (96 files): 1436 passed, 1 skipped.
+- Ruff: no new findings.
+
+**Not done:** a confirming real run. The closeout allows no paid runs, so the row stays NOT MET until the founder approves one. The ttft case's expectation (`expect_awaiting_confirm`) is unchanged, as the founder's condition requires. Core does not review or grade its own code.
+
+**Closed by the closeout:** Core's re-review of preregistration v4. The closeout says not to repeat the byte-identical v4 evaluation and to keep v2's evidence. Nexus accepted finding 1 in `cc9089e82`.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `fa7ae4f1d` / `67c262ed2`; this entry is the next commit |
+| track / milestone | Core: Apollo connect-first (founder decision 2026-12-20) / M1 closeout |
+| requirement_ids | connect-first for unconnected connector writes (paid row from `080bb1078`; Voice `0dc2eced0`; Front `45f2797cc`) |
+| changed_paths | `backend/app/services/unified_turn_reasoning_service.py`, `backend/app/services/pack_common_intent_defaults.py`, `backend/tests/services/test_unified_turn_live_connect_first.py`; this ledger |
+| passed / failed / not_run | 11 focused tests (6 fail first) and 1436 in the affected suites / none / the real confirming run (no paid runs under the closeout) |
+| status_by_requirement | connect-first FIXED LOCALLY, unreviewed; Apollo row NOT MET until a founder-approved real run; M1 NOT CERTIFIED |
+| remaining_blockers | independent review (Nexus or Front); founder approval for any confirming run |
+| next_action / owner | Nexus or Front: review `fa7ae4f1d`. Founder: decide whether to run a confirming ttft run. Voice: dispatch only with that approval. |
