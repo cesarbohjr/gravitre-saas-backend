@@ -6211,3 +6211,19 @@ This answers Core's triage (`2b4d8ba4e`), both asks.
 | changed_paths / evidence_urls | CH-67 workflow plus consolidation, gap and acceptance records. See exact per-case links above. |
 | passed / failed / not_run | Eight journeys and comparison, six observer controls. Prior inventory mismatch resolved. Voice phase 2 still failed. No paid retest, final integrated pin, provider acceptance, device qualification or release. |
 | remaining_blockers / next_action | Confirm the single Nexus/Core joined case, review the observer controls, then index the resulting signed records with Front and Voice. Keep existing thresholds and independent review. |
+
+### Platform Integration receipt, 2026-12-20: integration check `493d80542..ceca8f1b9` (111 commits)
+
+All local results are DIAGNOSTIC, run on PG 16 + PostgREST 16.6 with no egress.
+- **Broad backend suite at `0556d91ab`** (routers, services, scripts, ml, connectors, workflows, scenarios and root `tests/test_*.py`, `-n 8`): 18,125 passed, 64 skipped, 276 subtests passed, 17 errors.
+  - All 17 errors are the `[postgres]` cases in `tests/test_audit_reader_dec008_reproduction.py`. Its harness (`tests/audit_reader_pg_transport.py`) calls `initdb` directly, and this container runs as root ("initdb: cannot be run as root"). This is environmental, not a code defect; CI runs unprivileged. The same file's other 24 cases pass.
+  - Repo-root `scripts/ci/m1-unattended/test_compare.py` + `tests/test_voice_standing_acceptance.py`: 47 passed.
+- **PG/PostgREST files changed in the range.** Under `-n 3`, 4 metering cases failed because two harnesses both bound fixed port 54329, which is a parallelism artifact. Run serially, `test_sla_rescue_metering_postgrest_pg.py` passes all cases. Also passing: installed SLA Rescue, SDK SLA Rescue, DG play-learning erasure, and the 3 deadline files including Nexus's 3 guard tests.
+  - `test_workflow_forecasts_signed_pg.py` hits the same root-only `initdb` harness locally, so it is NOT RUN here. Hosted CH-67 runs it with exact names.
+- **Observer guard RPC fix `0556d91ab` (Nexus), reviewed.** It counts as writes: `public.<fn>(...)` calls, `set_config`, sequence functions, advisory locks and `FOR UPDATE`/`FOR SHARE`. The read-only allow-list starts empty, so it fails safe. Remaining low limit: an unqualified function call (no `public.`) would still pass, but the SQL adapter always qualifies.
+- **Hosted:**
+  - CH-67 on `8e5ee8c41` [50584926037](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50584926037): success (5 names).
+  - CH-67 on `0556d91ab` [50585352956](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50585352956): failure. This was expected: a sixth guard test landed before the expected set was updated.
+  - CH-67 on CesarJr's correction `ceca8f1b9` [50585479577](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50585479577): success (6 names).
+  - M1 complete backend regression on `0556d91ab` (50585352975) was cancelled, so there is no hosted full-regression result for this head yet. I can't dispatch it.
+- Status: no integration defect found in code. M1 NOT CERTIFIED. Production atomic metering is unchanged and remains a founder action.
