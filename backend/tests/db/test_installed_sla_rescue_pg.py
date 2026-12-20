@@ -30,14 +30,12 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from app.capability_ontology.registry import CAPABILITY_REGISTRY, VendorCapabilityBinding
 from app.config import Settings
 from app.connectors.sdk import clear_partner_registry
 from app.connectors.sdk.loader import register_from_manifest
 from app.connectors.sdk.registry import get_public_partner_action
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
-from app.marketplace.schemas import PlayAssetConfig
-from app.marketplace.service import _install_play_asset, marketplace_entity_id
+from app.marketplace.service import install_asset, marketplace_entity_id
 from app.outcome_packs import registry
 from app.outcome_packs.manifests import msp_service_desk
 from app.outcome_packs.registry import get_pack
@@ -63,7 +61,7 @@ from tests.db.test_sdk_definition_plan_and_gate_pg import (
     ACCOUNT, CONNECTOR, ENV_ID, ENVIRONMENT, ORG, OTHER_CONNECTOR, OTHER_ORG,
     REQUESTER, REVIEWER, SCHEMA_ADDITIONS, VENDOR, WF, _Client, _PgQuery,
 )
-from tests.db.test_sdk_sla_rescue_pg import ACTIONS, ACTIVITY, PLAY, READ, WRITE, manifest
+from tests.db.test_sdk_sla_rescue_pg import ACTIONS, ACTIVITY, BINDINGS, PLAY, READ, WRITE, manifest
 
 pytestmark = requires_pg
 METRIC = "tickets_resolved_within_sla"
@@ -82,8 +80,18 @@ ALTER TABLE workflow_defs ADD COLUMN webhook_config jsonb, ADD COLUMN status tex
 ALTER TABLE workflow_defs ADD COLUMN description text, ADD COLUMN schema_version text;
 CREATE TABLE workflows(id uuid PRIMARY KEY, org_id uuid, name text, description text, status text,
                        environment text, nodes jsonb, edges jsonb, config jsonb, version text, created_by uuid);
-ALTER TABLE agents ADD COLUMN org_id uuid, ADD COLUMN status text, ADD COLUMN config jsonb;
-CREATE TABLE operators(id uuid PRIMARY KEY, org_id uuid, status text, config jsonb, allowed_environments jsonb);
+ALTER TABLE agents ADD COLUMN org_id uuid, ADD COLUMN status text, ADD COLUMN config jsonb,
+    ADD COLUMN name text, ADD COLUMN purpose text, ADD COLUMN description text, ADD COLUMN role text,
+    ADD COLUMN department text, ADD COLUMN model text, ADD COLUMN capabilities jsonb, ADD COLUMN systems jsonb,
+    ADD COLUMN guardrails jsonb;
+CREATE TABLE operators(id uuid PRIMARY KEY, org_id uuid, status text, config jsonb, allowed_environments jsonb,
+    name text, description text, system_prompt text, role text, capabilities jsonb, requires_admin boolean,
+    requires_approval boolean, approval_roles jsonb, created_by uuid);
+CREATE TABLE marketplace_assets(id uuid PRIMARY KEY, org_id uuid, slug text, title text, asset_type text,
+    status text, visibility text, config jsonb, required_connectors jsonb, install_count integer DEFAULT 0);
+CREATE TABLE marketplace_installs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, asset_id uuid,
+    asset_version integer, installed_entity_type text, installed_entity_id uuid, install_variables jsonb,
+    status text, installed_by uuid, installed_at timestamptz, updated_at timestamptz, metadata jsonb);
 CREATE TABLE workflow_active_versions(org_id uuid, workflow_id uuid, environment text, active_version_id uuid);
 CREATE TABLE workflow_versions(id uuid PRIMARY KEY, org_id uuid, workflow_id uuid, environment text, definition jsonb);
 ALTER TABLE play_installations ALTER COLUMN id SET DEFAULT gen_random_uuid(), ADD COLUMN play_version text,
@@ -175,7 +183,7 @@ class InstalledClient(_Client):
         meter = getattr(self.pg, "meter", None)
         if meter and name in {"usage_tracking", "overage_usage", "billing_period_allowances"}:
             return meter.client.table(name)
-        if name in {"play_installations", "workflow_active_versions", "webhook_event_receipts",
+        if name in {"agents", "play_installations", "workflow_active_versions", "webhook_event_receipts",
                     "workflows", "workflow_defs", "domain_event_outbox", "play_runs", "usage_tracking", "overage_usage"}:
             return SetupQuery(self.db, name, lambda: None)
         if name == "workflow_runs" and hasattr(self, "scans"):
@@ -190,6 +198,11 @@ class InstalledClient(_Client):
         meter = getattr(self.pg, "meter", None)
         if meter and name in {"record_usage_with_overage_atomic", "record_usage_with_allowance_contract"}:
             return meter.client.rpc(name, args)
+        if name == "increment_marketplace_asset_counter":
+            assert args["p_counter"] == "install_count"
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data=self.db.execute(
+                "UPDATE marketplace_assets SET install_count=install_count+1 WHERE id=%s RETURNING install_count",
+                (args["p_asset_id"],)).fetchone()[0]))
         if name in {"claim_domain_events", "complete_domain_event", "fail_domain_event"}:
             def invoke():
                 query = sql.SQL("SELECT to_jsonb(e) FROM public.{}({}) e").format(
@@ -676,6 +689,21 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
     run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart)
 
 
+def test_planner_write_requires_readback_and_identity():
+    from app.connectors.sdk.registry import get_partner_manifest, register_partner_connector
+
+    handlers = {action.id: lambda *_: None for action in manifest().actions}
+    package = manifest()
+    with pytest.raises(ValueError, match="measurement identity"):
+        register_partner_connector(package, handlers, readiness=lambda *_: True, planner_bindings=BINDINGS)
+    assert get_partner_manifest(VENDOR) is None
+    next(item for item in package.actions if item.kind == "write").write_verification = None
+    with pytest.raises(ValueError, match="verified readback"):
+        register_partner_connector(package, handlers, readiness=lambda *_: True, planner_bindings=BINDINGS,
+                                   measurement_identity=lambda *_: ACCOUNT)
+    assert get_partner_manifest(VENDOR) is None
+
+
 def test_undeclared_sdk_actions_cannot_plan_ticket(monkeypatch):
     run_installed_sla_rescue(monkeypatch, False, True, False, undeclared=True)
 
@@ -736,6 +764,7 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
         plan = {"workflow_runs_included": 1 if metered else 0}
         monkeypatch.setattr(workflows, "get_plan_for_org", lambda *_: plan)
         monkeypatch.setattr("app.billing.service.get_plan_for_org", lambda *_: plan)
+        monkeypatch.setattr("app.marketplace.service.get_plan_for_org", lambda *_: plan)
         for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
                      "emit_execute_rejected", "require_feature"):
             monkeypatch.setattr(workflows, name, noop)
@@ -834,14 +863,10 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
 
         register_from_manifest(
             manifest(), {"tickets.get": read, "tickets.activities": activities, "tickets.update": update},
+            planner_bindings=None if undeclared else BINDINGS,
             readiness=lambda _client, org, row, *_a, **_k: org == ORG and str(row["id"]) in {CONNECTOR, SECOND},
             measurement_identity=lambda _client, org, row: ACCOUNT if (
                 org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
-        if not undeclared:
-            for key, action in ACTIONS.items():
-                capability = CAPABILITY_REGISTRY[key]
-                binding = VendorCapabilityBinding(VENDOR, action, "SDK ticket", kind=capability.kind)
-                monkeypatch.setitem(CAPABILITY_REGISTRY, key, replace(capability, bindings=(*capability.bindings, binding)))
 
         body = dated_goal or {"statement": "Improve SLA compliance", "definitionConfirmed": True}
         if dated_goal is not None:
@@ -874,16 +899,27 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
         assert composer.org_context(client, OTHER_ORG, environment_name=ENVIRONMENT, settings=settings)["connected"] == []
         if triggered:
             recipe = next(p for p in get_pack("msp-service-desk").raw_config["plays"] if p["key"] == PLAY)
-            asset = {"asset_type": "play", "slug": PLAY, "config": deepcopy(recipe), "id": str(uuid4())}
-            seed = "agent:msp-service-coordinator"
-            agent = marketplace_entity_id(ORG, asset["id"], seed)
-            agent_config = Jsonb({"marketplaceAssetId": asset["id"]})
-            db.execute("INSERT INTO agents(id,org_id,status,config) VALUES (%s,%s,'active',%s)", (agent, ORG, agent_config))
-            db.execute("INSERT INTO operators VALUES (%s,%s,'active',%s,%s)",
-                       (agent, ORG, agent_config, Jsonb([ENVIRONMENT])))
-            installed = _install_play_asset(
-                client, ORG, asset, PlayAssetConfig.model_validate(deepcopy(recipe)), actor_id=REQUESTER,
-                environment_name=ENVIRONMENT, connector_ids={}, agent_ids={seed: agent})
+            # A private disposable listing of the catalog's capability Play. Do
+            # not repurpose the published Freshservice v1 listing or force install.
+            asset_id = str(uuid4())
+            db.execute("""INSERT INTO marketplace_assets
+                (id,org_id,slug,title,asset_type,status,visibility,config,required_connectors)
+                VALUES (%s,%s,%s,%s,'play','published','private',%s,%s)""",
+                (asset_id, ORG, PLAY, recipe["name"], Jsonb(recipe),
+                 Jsonb([{"connectorType": VENDOR, "required": True}])))
+            assert db.execute("SELECT count(*) FROM agents").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM operators").fetchone() == (0,)
+            result = install_asset(client, ORG, asset_id, actor_id=REQUESTER, environment_name=ENVIRONMENT)
+            assert result["installed"] and result["connectorChecklist"][0]["connected"]
+            installed = result["entities"]
+            agent = marketplace_entity_id(ORG, asset_id, "agent:msp-service-coordinator")
+            assert db.execute("""SELECT a.id::text FROM agents a JOIN operators o ON a.id=o.id AND a.org_id=o.org_id
+                WHERE a.org_id=%s AND a.config->>'marketplaceAssetId'=%s AND o.config->>'marketplaceAssetId'=%s
+                AND o.allowed_environments=%s AND o.status='active' AND a.status='active'""",
+                (ORG, asset_id, asset_id, Jsonb([ENVIRONMENT]))).fetchall() == [(agent,)]
+            assert db.execute("""SELECT installed_entity_id::text FROM marketplace_installs
+                WHERE org_id=%s AND asset_id=%s AND installed_by=%s AND status='active'""",
+                (ORG, asset_id, REQUESTER)).fetchall() == [(installed["playInstallationId"],)]
             workflow_id = installed["workflowId"]
             assert installed["operatingMode"] == "OBSERVE" and installed["agentIds"] == [agent]
             version, = db.execute("SELECT active_version_id::text FROM workflow_active_versions "

@@ -4,7 +4,6 @@ The disposable harness inserts the run from the plan like the CRM test. Membersh
 and environment dependencies are fixed, JWT verification and approval policy run.
 """
 import time
-from dataclasses import replace
 from uuid import uuid4
 
 import jwt
@@ -14,7 +13,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from app.capability_ontology.registry import CAPABILITY_REGISTRY, VendorCapabilityBinding
 from app.config import Settings
 from app.connectors.sdk import clear_partner_registry, parse_manifest
 from app.connectors.sdk.registry import register_partner_connector
@@ -41,6 +39,7 @@ ACTIVITY = f"{VENDOR}.tickets.activities"
 WRITE = f"{VENDOR}.tickets.update"
 ACTIONS = {"support.ticket.read": READ, "support.ticket.activities": ACTIVITY,
            "support.ticket.update": WRITE}
+BINDINGS = {key: action.removeprefix(f"{VENDOR}.") for key, action in ACTIONS.items()}
 
 
 @pytest.fixture(autouse=True)
@@ -160,13 +159,10 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
 
         register_partner_connector(
             manifest(), {"tickets.get": read, "tickets.activities": activities, "tickets.update": update},
+            planner_bindings=BINDINGS,
             readiness=lambda _client, org, row, *_a, **_k: org == ORG and str(row["id"]) == CONNECTOR,
             measurement_identity=lambda _client, org, row: ACCOUNT if (
                 org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
-        for key, action in ACTIONS.items():
-            capability = CAPABILITY_REGISTRY[key]
-            binding = VendorCapabilityBinding(VENDOR, action, "SDK ticket", kind=capability.kind)
-            monkeypatch.setitem(CAPABILITY_REGISTRY, key, replace(capability, bindings=(*capability.bindings, binding)))
 
         body = {"statement": "Improve SLA compliance", "definitionConfirmed": True}
         assert http.post("/api/goals/objectives", json=body).status_code == 401

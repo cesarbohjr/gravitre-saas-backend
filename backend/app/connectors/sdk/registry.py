@@ -7,7 +7,10 @@ from dataclasses import replace
 import logging
 import re
 from threading import RLock
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.capability_ontology.registry import VendorCapabilityBinding
 
 from app.connectors.sdk.handlers import ToolExecutor
 from app.connectors.sdk.manifest import ConnectorManifest, WriteVerificationDefinition, parse_manifest
@@ -34,6 +37,7 @@ _VENDOR_BY_ACTION: dict[str, str] = {}
 _PUBLIC_ACTIONS: dict[str, Any] = {}
 _PUBLIC_READINESS: dict[str, PartnerReadinessCheck | None] = {}
 _PUBLIC_MEASUREMENT_IDENTITY: dict[str, PartnerMeasurementIdentity] = {}
+_PLANNER_BINDINGS: dict[str, tuple[VendorCapabilityBinding, ...]] = {}
 _OWNED_SCOPES: dict[str, list[str]] = {}
 _OWNED_SCHEMAS: set[str] = set()
 _REVISION = 0
@@ -148,17 +152,47 @@ def _validate_new_namespace(manifest: ConnectorManifest, registered: set[str], c
         known_names.add(name)
 
 
+def _planner_bindings(manifest: ConnectorManifest, specs: dict[str, Any],
+                      declarations: dict[str, str]) -> dict[str, VendorCapabilityBinding]:
+    """Trusted bootstrap maps existing planner capabilities to package-local action IDs."""
+    from app.capability_ontology.registry import CAPABILITY_REGISTRY, VendorCapabilityBinding
+
+    actions = {action.id: action for action in manifest.actions}
+    result = {}
+    for key, local_id in declarations.items():
+        definition = CAPABILITY_REGISTRY.get(key)
+        action = actions.get(local_id)
+        spec = specs.get(f"{manifest.vendor}.{local_id}")
+        if (definition is None or definition.chat_tool or definition.fixed_parameters
+                or action is None or spec is None or spec.destructive
+                or spec.kind != definition.kind or action.kind != definition.kind
+                or any(b.vendor == manifest.vendor for b in definition.bindings)):
+            raise ValueError("invalid planner capability or package action")
+        if spec.kind == "write" and not (spec.requires_approval and action.write_verification):
+            raise ValueError("planner writes require approval and verified readback")
+        result[key] = VendorCapabilityBinding(manifest.vendor, spec.id, spec.name, kind=spec.kind)
+    return result
+
+
+def partner_planner_bindings(capability_id: str) -> tuple[VendorCapabilityBinding, ...]:
+    with _LOCK:
+        return _PLANNER_BINDINGS.get(capability_id, ())
+
+
 def register_partner_connector(
     manifest: ConnectorManifest,
     handlers: dict[str, ToolExecutor],
     *,
     readiness: PartnerReadinessCheck | None = None,
     measurement_identity: PartnerMeasurementIdentity | None = None,
+    planner_bindings: dict[str, str] | None = None,
     internal_legacy: bool = False,
 ) -> None:
     """Register a trusted package atomically. A missing readiness callback blocks execution.
 
     New SDK packages own a fresh vendor namespace and enter the canonical catalog.
+    Optional planner_bindings come from trusted server bootstrap only. Neither
+    partner JSON nor a handler name may claim a capability. They grant no scopes.
     Optional measurement identity opts an existing-record write into the shared
     receipt path only when the matching recipe and independent provider read
     also prove the same scoped identity. Unknown identity leaves credit at zero.
@@ -191,6 +225,9 @@ def register_partner_connector(
     if internal_legacy and (readiness is not None or measurement_identity is not None):
         raise ValueError("legacy internal registration cannot declare SDK readiness or measurement identity")
 
+    declarations = dict(planner_bindings or {})
+    if declarations and (internal_legacy or readiness is None):
+        raise ValueError("planner bindings require a public package with readiness")
     vendor = manifest.vendor
     with _LOCK:
         if vendor in _PARTNER_MANIFESTS:
@@ -205,6 +242,10 @@ def register_partner_connector(
             vendor_spec = _public_catalog(manifest)
             specs = {spec.id: spec for spec in vendor_spec.all_actions()}
             _validate_verification(manifest, specs)
+
+        bindings = _planner_bindings(manifest, specs, declarations) if declarations else {}
+        if measurement_identity is None and any(b.kind == "write" for b in bindings.values()):
+            raise ValueError("planner writes require a trusted measurement identity")
 
         # Prepare all metadata, executors and scopes before publication. Legacy
         # bundled fallbacks must never replace built-in permission/schema owners.
@@ -235,6 +276,8 @@ def register_partner_connector(
             register_partner_catalog(vendor_spec)
             _PUBLIC_ACTIONS.update(specs)
             _PUBLIC_READINESS[vendor] = readiness
+            for capability, binding in bindings.items():
+                _PLANNER_BINDINGS[capability] = (*_PLANNER_BINDINGS.get(capability, ()), binding)
             if measurement_identity is not None:
                 _PUBLIC_MEASUREMENT_IDENTITY[vendor] = measurement_identity
         ACTION_REQUIRED_SCOPES.update(scopes)
@@ -397,6 +440,7 @@ def clear_partner_registry() -> None:
         _VENDOR_BY_ACTION.clear()
         _PUBLIC_ACTIONS.clear()
         _PUBLIC_READINESS.clear()
+        _PLANNER_BINDINGS.clear()
         _PUBLIC_MEASUREMENT_IDENTITY.clear()
         _OWNED_SCOPES.clear()
         _OWNED_SCHEMAS.clear()

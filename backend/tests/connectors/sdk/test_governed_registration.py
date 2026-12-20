@@ -221,3 +221,57 @@ def test_legacy_registration_does_not_replace_native_scopes():
     assert ACTION_REQUIRED_SCOPES[native] == original
     clear_partner_registry()
     assert ACTION_REQUIRED_SCOPES[native] == original
+
+
+def test_planner_binding_requires_trusted_bootstrap_and_clears_with_package(tmp_path):
+    import json
+
+    from app.capability_ontology.registry import CAPABILITY_REGISTRY, capability_actions
+    from app.connectors.sdk.loader import load_partner_package
+
+    key = "support.ticket.list"
+    builtin = CAPABILITY_REGISTRY[key]
+    original = capability_actions(key)
+    package = tmp_path / "manifest.json"
+    # Untrusted manifest metadata cannot opt a connector into planner slots.
+    package.write_text(json.dumps({**manifest().model_dump(by_alias=True),
+                                   "plannerBindings": {key: "tickets.list"}}))
+    load_partner_package(tmp_path, handlers(), readiness=lambda *_: True)
+    assert capability_actions(key) == original
+    clear_partner_registry()
+    declaration = {key: "tickets.list"}
+    load_partner_package(tmp_path, handlers(), readiness=lambda *_: True, planner_bindings=declaration)
+    declaration[key] = "tickets.mutate"
+    assert capability_actions(key) == (*original, READ)
+    assert CAPABILITY_REGISTRY[key] is builtin
+    clear_partner_registry()
+    assert capability_actions(key) == original
+
+
+@pytest.mark.parametrize("capability,action", [
+    ("unregistered.capability", "tickets.list"),
+    ("support.ticket.list", "freshservice.tickets.list"),
+    ("support.ticket.list", "tickets.mutate"),
+    ("support.ticket.update", "tickets.list"),
+    ("support.ticket.update", "tickets.mutate"),
+    ("crm.contact.search", "tickets.list"),
+])
+def test_ineligible_planner_binding_publishes_nothing(capability, action):
+    from app.capability_ontology.registry import capability_actions
+
+    before = capability_actions(capability)
+    with pytest.raises(ValueError, match="planner"):
+        register_partner_connector(manifest(), handlers(), readiness=lambda *_: True,
+                                   measurement_identity=lambda *_: "fixture",
+                                   planner_bindings={capability: action})
+    assert capability_actions(capability) == before
+    assert VENDOR not in get_vendor_catalog() and get_partner_manifest(VENDOR) is None
+    assert READ not in list_partner_actions() and WRITE not in list_partner_actions()
+
+
+def test_legacy_or_unready_package_cannot_bind_planner():
+    for options in ({}, {"internal_legacy": True}):
+        with pytest.raises(ValueError, match="planner"):
+            register_partner_connector(manifest(), handlers(), planner_bindings={
+                "support.ticket.list": "tickets.list"}, **options)
+        assert get_partner_manifest(VENDOR) is None

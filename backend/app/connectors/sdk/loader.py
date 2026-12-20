@@ -25,12 +25,14 @@ def register_from_manifest(
     *,
     readiness: PartnerReadinessCheck | None = None,
     measurement_identity: PartnerMeasurementIdentity | None = None,
+    planner_bindings: dict[str, str] | None = None,
     internal_legacy: bool = False,
 ) -> ConnectorManifest:
     """Validate manifest; register trusted handlers, readiness and optional measurement identity."""
     parsed = manifest if isinstance(manifest, ConnectorManifest) else parse_manifest(manifest)
     register_partner_connector(parsed, handlers, readiness=readiness,
-                               measurement_identity=measurement_identity, internal_legacy=internal_legacy)
+                               measurement_identity=measurement_identity, planner_bindings=planner_bindings,
+                               internal_legacy=internal_legacy)
     return parsed
 
 
@@ -40,9 +42,10 @@ def load_partner_package(
     *,
     readiness: PartnerReadinessCheck | None = None,
     measurement_identity: PartnerMeasurementIdentity | None = None,
+    planner_bindings: dict[str, str] | None = None,
 ) -> ConnectorManifest:
     """Load manifest.json and register trusted handlers plus optional readiness and identity."""
     manifest_path = Path(package_dir) / "manifest.json"
     parsed = load_manifest_file(manifest_path)
     return register_from_manifest(parsed, handlers, readiness=readiness,
-                                  measurement_identity=measurement_identity)
+                                  measurement_identity=measurement_identity, planner_bindings=planner_bindings)

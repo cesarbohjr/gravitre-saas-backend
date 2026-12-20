@@ -1,7 +1,7 @@
 """Canonical capability ontology — abstract operator intents above the ActionSpec catalog."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 CapabilityKind = Literal["read", "write", "advanced"]
@@ -579,7 +579,13 @@ CAPABILITY_REGISTRY: dict[str, CapabilityDefinition] = {
 
 
 def get_capability(capability_id: str) -> CapabilityDefinition | None:
-    return CAPABILITY_REGISTRY.get(str(capability_id or "").strip().lower())
+    definition = CAPABILITY_REGISTRY.get(str(capability_id or "").strip().lower())
+    if definition is None or definition.chat_tool:
+        return definition
+    from app.connectors.sdk.registry import partner_planner_bindings
+
+    extra = partner_planner_bindings(definition.capability_id)
+    return replace(definition, bindings=(*definition.bindings, *extra)) if extra else definition
 
 
 def list_capability_ids() -> list[str]:
