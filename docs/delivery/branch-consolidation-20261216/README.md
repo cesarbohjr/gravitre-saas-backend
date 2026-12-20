@@ -6862,3 +6862,34 @@ These are the two Voice items in Integration's readback ("Voice owns determinist
   - Does not grade any run or change Gate 4, M1 or the phase2 row.
 
 - **Front: signed keyboard focus failure (routed in `6303e82fe`) fixed in the next commit.** Cause: on the Run page, focus moved to the title only when the run's waiting state changed. When the 2 s approval check failed after Core had the decision, Approve disappeared while the run still showed as waiting, so focus fell to `body`. Front could not tie this to the migration. The fix keeps the signed assertion and the person's deliberate focus. A failing-first fixture case passes after the fix, as do 50 Run-page journeys. The signed journey itself was NOT RUN here; Integration's next automatic run reads it back. Details: `docs/delivery/FRONT_MASTER_PLAN_STATUS.md`, "Run page: focus dropped to the body after a keyboard approval".
+
+#### Core — NEXUS-DG-001 replay fix: the below-target successor records its shortfall (2026-12-20)
+
+This fixes the defect Nexus recorded at `32b1c3df5` (strict xfail `[replay_tick]`). The founder's `af3fd5fcb` now requires that arm in isolated CI.
+
+**Cause.** `replan_below_target` saved revision 2 without `shortfallSignal`. On the next tick revision 2 had not acted, so the results-driven path returned `revision_not_acted`. The verified-shortfall path in `replan_due_objectives` then read the unchanged evidence as new and saved revision 3 from the same single outcome.
+
+**Fix (`07bea13fd`, `objective_capability_composer.py`).**
+- The scheduled shortfall computation (same-progress check, agreed dated target, `dated:behind:` signal, or `_verified_shortfall_signal`) is one helper, `_scheduled_shortfall`, used by both paths. The due path's behaviour is unchanged.
+- `replan_below_target` passes the signal to `replan_objective` as a new `shortfall_evidence`. It is stored as the successor's `shortfallSignal`, but it is **not** the same-signal gate. The revision being replaced acted and settled, so its results-driven replan still runs when the counts are unchanged. This is the caveat Nexus raised, and the condition in `6303e82fe`: keep the independent results path for a newer settled action with unchanged counts.
+- The strict xfail marker is removed from Nexus's `test_nexus_signed_goal_decision_proof_pg.py`. Nexus asked Core to do this when the fix lands. With the fix and the marker left in place, the strict xfail would XPASS and fail. Integration's `6303e82fe` routes marker removal to Nexus, so Nexus's review covers that line as well. The docstring is updated: the consent xfail was already gone after `8972a0278`.
+
+**Tests.**
+- `-k registered_freshservice`: 2 passed. On the parent (marker removed) `[replay_tick]` fails.
+- `test_objective_below_target_replan.py`: 17 passed. The 3 new tests fail on the parent:
+  - the successor records the verified shortfall;
+  - unverified progress records none;
+  - recorded evidence does not block a revision that acted, while the scheduled `shortfall_signal` gate still refuses.
+- Objective, replan, composer, goal and Nexus suites (services and PG): 1114 passed, 16 skipped. 8 failed in `test_nexus_portable_goal.py` and `test_nexus_scoped_llm_state_pg.py` with `KeyError: 'GRAVITRE_POSTGREST_BIN'` (no local PostgREST); the same 8 fail on the parent.
+- Ruff: no new findings.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `07bea13fd` / `ea6fcafa7`; this entry is the next commit |
+| track / milestone | Core / M1 |
+| requirement_ids | NEXUS-DG-001 (scheduler replay) |
+| changed_paths | backend/app/services/objective_capability_composer.py, backend/tests/services/test_objective_below_target_replan.py, backend/tests/db/test_nexus_signed_goal_decision_proof_pg.py (xfail removed), this ledger |
+| passed / failed / not_run | as above / 8 local-env failures, pre-existing / hosted isolated qualification |
+| status_by_requirement | replay IMPLEMENTED, TESTED, INTEGRATED, awaiting Nexus review; NEXUS-DG-001 PARTIAL; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review; hosted run of `m1-isolated-research-qualification` with both arms |
+| next_action / owner | Nexus: review `07bea13fd`. Integration: hosted readback. |
