@@ -22,7 +22,9 @@ from app.config import Settings
 from app.routers import goals
 from app.services import business_metrics_service as metrics
 from app.services import objective_capability_composer as composer
+from app.services.objective_execution_scope import objective_claims
 from tests.db import test_nexus_decision_genome_chain_pg as chain
+from tests.db.test_nexus_signed_goal_decision_proof_pg import _ReadClient
 from tests.db.pg_harness import PG_BIN, requires_pg
 from tests.db.test_nexus_decision_genome_chain_pg import (
     ENV, GOAL, METRIC, NOW, ORG, PLAN, PLAY, RIVAL_AFTER, attested_world,  # noqa: F401
@@ -32,6 +34,8 @@ from tests.db.test_objective_strategy_review_pg import CONTRACT, GATE
 ROOT = Path(__file__).resolve().parents[2]
 PREVIOUS = ROOT / ".ch22-protected" / "backend"
 ACTOR = str(UUID(int=401))
+INSTALLATION = str(UUID(int=402))
+APPROVER = str(UUID(int=403))
 BASE = f"/api/goals/objectives/{GOAL}"
 pytestmark = requires_pg
 
@@ -132,6 +136,38 @@ def preview(http, revision):
     return {"revisionId": revision, "fingerprint": proposal["fingerprint"], "confirmed": True}
 
 
+def measure_claimed(world, index, revision):
+    """Stage a historical approved run for the actual saved plan, then measure its receipt."""
+    db = world.db
+    stored_id, steps, _, _ = plans(db)[-1]
+    assert stored_id == revision
+    [claim] = objective_claims(org_id=ORG, environment_id=ENV, actor_id=ACTOR, objective_id=GOAL,
+                               plan={"id": revision, "proposed_steps": steps},
+                               requests=[{"playKey": PLAY}], key=None)
+    register = world.register_attestation
+
+    def bind(i, run):
+        assert i == index
+        authority = "canonical_workflow_runtime"
+        db.execute("INSERT INTO play_runs(id,org_id,installation_id,play_key,workflow_run_ids,created_by,metadata) "
+                   "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                   (claim.run_id, ORG, INSTALLATION, PLAY, Jsonb([run]), ACTOR,
+                    Jsonb({"objective_id": GOAL, "execution_authority": authority,
+                           "objective_execution": claim.marker()})))
+        db.execute("UPDATE workflow_runs SET triggered_by=%s,required_approvals=1,"
+                   "parameters=jsonb_set(parameters,'{play}',parameters->'play' || %s) WHERE id=%s AND org_id=%s",
+                   (ACTOR, Jsonb({"run_id": claim.run_id, "installation_id": INSTALLATION,
+                                 "execution_authority": authority}), run, ORG))
+        register(i, run)
+        db.execute("INSERT INTO run_approvals(run_id,org_id,approver_id,status,created_at) "
+                   "VALUES (%s,%s,%s,'approved','2026-12-08T09:59:00Z')", (run, ORG, APPROVER))
+
+    with patch.object(chain, "PLAN", revision), patch.object(world, "register_attestation", bind):
+        action = world.act(index, attest=True)
+    assert composer._acted_revision(world.client, ORG, action) == revision
+    assert world.measure(action).verified > 0
+
+
 @pytest.fixture
 def historical(attested_world, monkeypatch):
     world = attested_world
@@ -143,6 +179,11 @@ def historical(attested_world, monkeypatch):
     db.execute("INSERT INTO organization_members(org_id,user_id,role) VALUES (%s,%s,'member')", (ORG, ACTOR))
     db.execute("UPDATE goals SET success_metrics=%s WHERE id=%s",
                (Jsonb({"contract": {**CONTRACT, "definitionSource": "platform"}}), GOAL))
+    db.execute("INSERT INTO organization_members(org_id,user_id,role) VALUES (%s,%s,'admin')", (ORG, APPROVER))
+    db.execute("CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, "
+               "created_at timestamptz, UNIQUE(run_id,approver_id))")
+    # Preserve the role-bound attestation RPC and support bounded in_ reads for the claim join.
+    monkeypatch.setattr(world.client, "table", _ReadClient(db).table)
     options = [resource(PLAY)]
     configure(monkeypatch, composer, options)
     path = ROOT / ".ch22-writer/backend/app/services/objective_capability_composer.py"
@@ -164,7 +205,7 @@ def historical(attested_world, monkeypatch):
             assert ordinary.status_code == 200 and ordinary.json()["changed"] is True
             assert "strategyProposal" not in ordinary.json() and len(plans(db)) == 2
         options.pop()
-    assert world.measure(world.act(1, attest=True)).verified > 0
+    measure_claimed(world, 1, PLAN)
     settled = old.revision_results(world.client, ORG, old.load_objective(world.client, ORG, GOAL))
     assert settled and settled["settled"] and settled["revisionId"] == PLAN
     sweep(world.client, module=old, count=1)
@@ -192,9 +233,7 @@ def test_signed_legacy_schedule_and_marker_transition(historical, monkeypatch):
         sweep(client, count=0, stale=True)
         assert saved(db) == before
         # The new synthetic action is bound to the revision that really exists.
-        with monkeypatch.context() as scope:
-            scope.setattr(chain, "PLAN", legacy[0])
-            assert world.measure(world.act(2, attest=True)).verified > 0
+        measure_claimed(world, 2, legacy[0])
         progress(http, legacy[0], current=2)
         effects = saved(db)[1]
         sweep(client, count=1)
@@ -229,7 +268,7 @@ def test_paused_archive_restore_and_review_rollback(historical, monkeypatch):
                     "-d", "ch22_restored"], input=archive, check=True, timeout=45)
     with psycopg.connect(source.info.dsn, dbname="ch22_restored", autocommit=True) as db:
         assert db.info.dbname == "ch22_restored" and saved(db) == original
-        client = chain.Client(db)
+        client = _ReadClient(db)
         with application(monkeypatch, client) as http:
             assert progress(http, legacy[0])["status"] == "paused"
             sweep(client, count=0, scanned=0, stale=True)
@@ -249,7 +288,7 @@ def test_paused_archive_restore_and_review_rollback(historical, monkeypatch):
                 assert saved(db) == original
     with psycopg.connect(source.info.dsn, dbname="ch22_restored", autocommit=True) as reopened:
         assert saved(reopened) == original
-        with application(monkeypatch, chain.Client(reopened)) as http:
+        with application(monkeypatch, _ReadClient(reopened)) as http:
             progress(http, legacy[0])
             assert preview(http, legacy[0]) == review
             accepted = recheck(http, review)
@@ -301,7 +340,7 @@ def rollback_reader(host, port, revision, fingerprint):
         assert Path(module.__file__).resolve().is_relative_to(PREVIOUS / "app")
     with psycopg.connect(host=host, port=port, user="postgres", dbname="postgres", autocommit=True) as db, \
             pytest.MonkeyPatch.context() as patcher:
-        client = chain.Client(db)
+        client = _ReadClient(db)
         configure(patcher, composer, [resource(PLAY), resource(RIVAL_AFTER)])
         before = saved(db)
         with application(patcher, client) as http:
