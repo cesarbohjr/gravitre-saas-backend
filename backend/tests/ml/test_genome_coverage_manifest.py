@@ -166,12 +166,15 @@ def _import_index() -> dict[str, set[str]]:
                 if isinstance(node, ast.Call):
                     func = node.func
                     name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-                    if name in _DYNAMIC_IMPORT_CALLS and node.args and not (
-                        isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)
-                    ):
+                    if name not in _DYNAMIC_IMPORT_CALLS or not node.args:
+                        continue
+                    arg = node.args[0]
+                    if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
                         dynamic.add(rel)
-                    continue
-                if isinstance(node, ast.Import):
+                        continue
+                    # A literal module name is an import like any other.
+                    names = [arg.value]
+                elif isinstance(node, ast.Import):
                     names = [a.name for a in node.names]
                 elif isinstance(node, ast.ImportFrom):
                     base = node.module if node.level == 0 else _resolve_from(rel, node.level, node.module)

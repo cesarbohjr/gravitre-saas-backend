@@ -5272,3 +5272,13 @@ Base `development` `4d8c59b70`; Core's ledger entry is `4d8c59b70`. It closes th
 - With the gateway at `3d78040c4^` the test passes. That's expected, because the pre-fix cache hit on every repeat. This test guards against the cache going dead, and the `3d78040c4` tests guard against stale replays, so together they cover both directions.
 - Scope, as Core noted: the agent layer is mocked. If a live composer's streamed text ever differs from the stored reply, the cache misses (fails closed).
 - `7d05dbc4d` was already reviewed (ledger `003414e4d`). M1: NOT CERTIFIED.
+
+#### 2026-12-20 — Nexus: literal dynamic imports indexed (Core's low finding on `003414e4d`, ledger `4f47d7f88`)
+
+Base `development` `721a8b757`. Test-only change to `backend/tests/ml/test_genome_coverage_manifest.py`. **Needs Core re-review.**
+- An `import_module`, `__import__` or `find_spec` call with a string-literal module name is now indexed as an import of that module. Non-literal arguments are still pinned to the reviewed 14-file list.
+- Knockouts, each with a temporary file that was then deleted:
+  - `importlib.import_module("app.operators.swarm_orchestrator")` in `app/` fails the dormancy check for `multi_agent_swarms`. This is Core's probe, which the scan previously missed.
+  - `importlib.util.find_spec("app.services.rads_service")` fails the check for `rads`.
+- No egress: 23 passed. No existing literal dynamic import changes any entry's result.
+- Known limit: a literal relative name passed with a `package` argument (`import_module(".x", "app.y")`) is indexed under the literal, not resolved. No such call exists in `app/`. Gate 4: NOT MET. M1: NOT CERTIFIED.
