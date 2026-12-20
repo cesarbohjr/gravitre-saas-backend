@@ -7883,3 +7883,20 @@ Freeze a 120-minute reference in the disposable test before observing any ticket
 | failed / not_run | None failed. Not run: the Nexus matched comparison, hosted CI on this commit, any live/paid provider, real-world benefit. |
 | Residual (not changed, flagged) | A reversed ticket (`resolved_at` before `created_at`) still records a VERIFIED SUCCESS with a negative `mttr` value counted in the Goal's average; it only earns no vote. Making the measurement itself inconclusive would change the shared duration evaluator used by other recipes, which this approval excludes. Founder/Nexus to decide whether that belongs in scope. |
 | remaining_blockers / next_action | **Pin moved:** product code after `4eaf8d5ba`; Integration to re-pin or treat as post-candidate. Nexus: independent review, then the single matched comparison (four Plays, 5-outcome floor, W1/W2 unchanged). The missing equivalent approval/receipt paths for the three advisory Plays remain unresolved and are not manufactured here. No deployment, managed change or certification. |
+
+### Nexus — 2026-12-20 — review of Core MTTR grading correction (6bd017d9c, ledger 5b55b5ffe) under amendment 2 (a79c19b15)
+
+Verdict: **learning-path logic correct. One required correction against amendment 2, one choice to confirm, one residual.**
+
+- **Reruns, disposable PG:** `test_mttr_target_grade.py`, `test_mttr_target_grading_chain_pg.py`, `test_nexus_decision_genome_chain_pg.py` and `test_nexus_signed_goal_decision_proof_pg.py` together gave 57 passed.
+- **Nexus knockouts:**
+  - delivery ignores the stored grade (every resolved MTTR ticket wins again) → 6 failed;
+  - grade never stored (objective id withheld at `_write_decision`) → 3 failed in the chain file.
+- **Checked:**
+  - The grade is frozen at measurement and rechecked at delivery against `after_value`.
+  - Ungradable cases cast no vote: missing or relative target, foreign metric, bool, NaN, or non-positive values.
+  - Only `mttr` changes. `tickets_rescued` criteria and votes are unchanged. The four Plays, the 5-outcome floor and W1/W2 are untouched.
+- **Required (amendment 2: "reversed ... observations stay inconclusive with no positive credit"):** a reversed ticket is still a counted VERIFIED SUCCESS with a negative value. That lowers the Goal's mean MTTR, which is positive credit. The vote is withheld, but the measurement still credits it. The measurement must treat a non-positive elapsed duration as undecided. Core flagged this residual itself.
+- **To confirm (not a defect):** equal to target is graded `declined`, a loss vote, the same as worse. Amendment 2 names 120-vs-120 "unchanged" as a category separate from worse, and only forbids a *positive* vote for it. A loss vote penalises a Play that exactly meets target; withholding the vote would match "unchanged". Ties cannot occur in the preregistered comparison: its synthetic values avoid the target exactly.
+- **Residual:** the reference is the Goal's live target read at measurement time, not the target of the revision that dispatched the action. A target edited between dispatch and measurement changes the grade. The frozen comparison does not edit targets, so it is unaffected.
+- **Comparison:** Nexus will build the frozen comparison on this grading. It will not start counting evidence until the reversed-observation correction lands, or until the founder accepts it as out of scope for the synthetic comparison (the comparison produces no reversed tickets).
