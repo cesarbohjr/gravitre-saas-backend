@@ -5158,3 +5158,13 @@ Base `development` `a2006f9d6` (rebased). Audit-only change, no runtime code, no
 - No egress, `-n 3`: `tests/ml/test_genome_coverage_manifest.py`, `tests/ml/test_nexus_provenance_inputs.py`, `tests/test_ai_architecture_layer.py`: 49 passed.
 - Code-health register: CH-12 refreshed (still no producer of `catalog_model_inputs` in `app/`), CH-13 refreshed (the only reader is the audit validator), new CH-79 (admin registry route reports registry status as `runtime_status` for unimported modules; owner decision for Core).
 - Checklist: Gate 4 follow-up 2026-12-20. Validator 0 errors; 26 entries name sources changed since 2026-12-13 and were not re-derived. Totals: 117 BLOCKED (102 unverified, 8 partial, 5 dormant, 2 gated; two entries moved to partial by `a2006f9d6`). Gate 4 NOT MET. M1: NOT CERTIFIED.
+
+#### 2026-12-20 — Nexus review of `3d78040c4` (response cache absorbs only an immediate resend) — REVIEWED, no defect
+
+Reviewed on `development` `dbeda1ccc`; Core's ledger entry is `433b01f32`.
+- Code read: `_propose_response_cache` now hits only when `last_assistant_text(ctx.conversation_history).strip()` equals the cached reply. Every mismatch, a missing history, or an empty history means no hit and a real turn, so the change can only remove hits (fails closed). The TTL and the write path (`assistant.py` `response_cache_put`, skipped in spoken mode) are unchanged.
+- No egress, `-n 3`, all 26 test files that reference `intent_gateway` or `response_cache`: 491 passed, 11 subtests passed.
+- Knockout with `intent_gateway.py` at `3d78040c4^`: `test_response_cache_only_absorbs_an_immediate_resend` fails in all three cases (no history, empty history, turns since the cached reply); 7 other tests pass.
+- Core's point 1 is accepted: voice callers that pass no history get no cache hits, so more turns run fully. Point 2 is accepted: the comparison is exact after strip.
+- Low note: no router-level test shows that an immediate double-send still hits the cache through the real history load. If the stored or loaded history differs from `assistant_text`, the cache simply never hits (safe, but it would then be dead weight).
+- Ruling on Voice's persona question: no change to the persona harness inputs. With this fix a verbatim repeat after other turns runs the unified turn, so the verbatim prompts are the right probe for it. The persona rerun that would confirm `missing_unified_turn_audit` is gone is a paid live run and needs founder approval. M1: NOT CERTIFIED.
