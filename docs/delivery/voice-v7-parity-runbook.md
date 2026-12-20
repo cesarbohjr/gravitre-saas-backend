@@ -5,7 +5,7 @@ One protocol, two questions:
 1. **V7 interruption and latency on real devices.** Does Gravitre meet the gates on iOS Safari and desktop?
 2. **Matched conversational parity.** How does Gravitre compare with ChatGPT Voice, Claude Voice and Grok Voice?
 
-The parity standard is `docs/delivery/voice-parity-standard.md` (on `feat/master-qa-tranche27-orchestration`).
+The parity standard is `docs/delivery/voice-parity-standard.md`.
 
 Tools, all under `backend/scripts/`:
 
