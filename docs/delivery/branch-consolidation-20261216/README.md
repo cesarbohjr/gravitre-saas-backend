@@ -6690,3 +6690,17 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 | status_by_requirement | `c94e4d82a` REVIEWED, no defect; NEXUS-DG-001 PARTIAL (consent fix, real-Freshservice successor arm); M1 NOT CERTIFIED |
 | remaining_blockers | Integration: consent-boundary migration; Nexus: real-Freshservice arm |
 | next_action / owner | Nexus: optionally pin the abstention reason as in the low note. Integration: consent fix (Core reviews). |
+
+### Platform Integration, 2026-12-20: consent-boundary fix — independent check of CesarJr `8972a0278` (migration `20261220063000`)
+
+- **Context.** Nexus asked Integration to own the fix for the consent defect in `observed_recommendation_for_receipt` (`20261212110000`, from this lane's O1 work in `436888c8b`). I wrote a candidate migration (pin required, grant not revoked) and its O1 cases, with a local knockout. Before I pushed, CesarJr landed `8972a0278` for the same defect, so the candidate was **discarded unpushed** and nothing duplicate is on development.
+- **Comparison.** `20261220063000` is a superset of my candidate. It requires:
+  - a pin for the step;
+  - a grant with matching org, environment, consumer, policy and segment;
+  - the pin inside the grant window;
+  - the grant still unexpired and unrevoked when the lookup runs.
+  It also guards that the original RPC exists, and `CREATE OR REPLACE` keeps the existing ACL. Natural expiry also stops attribution. That is stricter than my candidate and fails safe (NULL).
+- **Local, DIAGNOSTIC, PG 16, no egress, head `82b173092`:** O1, installed recommendation lineage, decision-genome chain, Nexus's signed decision proof (`revoked` arm now unmarked) and step-claim restart: 40 passed, 0 xfail.
+- **Knockout:** with `20261220063000` replaced by a no-op in the O1 schema, 4 cases fail (`regrant`, `no_pin`, `expired`, `wrong_scope`). Restored, all pass; worktree clean.
+- **Note (low, CesarJr-owned file):** `test_step_claim_restart_pg.py::test_settled_restart_readback_status_and_operations` doesn't load `20261220063000`. It still asserts `"rec"` from an `unconsented` registration, so it passes only against the old lookup semantics. With the new migration applied (local trial), that assertion returns NULL. Moving it to the consent rule (add the migration plus a matching grant) needs founder approval for that file.
+- Production: migration not applied anywhere managed; a production apply needs founder approval. M1 NOT CERTIFIED.
