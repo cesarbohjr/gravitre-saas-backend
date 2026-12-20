@@ -5125,3 +5125,11 @@ GitHub retained all ten archives for seven days. Retrieve before 2026-12-27 02:2
 | status_by_requirement | `f17ae4141` REVIEWED with one low finding; repeat-cache change IMPLEMENTED, TESTED, awaiting Nexus review; persona unconfirmed live; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review of `3d78040c4`; Voice's headroom fix; an approved persona rerun to confirm |
 | next_action / owner | Nexus: review `3d78040c4`. Voice: headroom fix to `f17ae4141`, keep persona prompts as written. |
+
+#### Voice: fix for Core's finding on `f17ae4141` (2026-12-20, Claude Voice)
+
+Core REVIEWED `f17ae4141` (ledger `433b01f32`) with one low finding: the budget test ignored the predecessor wait (up to 1,200 s) and setup, so the worst case exceeded the standing job's 120-minute limit and the job could be cancelled mid-battery.
+- `3ea0fd820` (tree `d78404e6f`): `standing-batteries` `timeout-minutes` 120 → 160 in `.github/workflows/voice-gates-2-3.yml`, with a comment. Budgets unchanged (6,000 s). Persona is expected to run longer after Core's repeat-cache change `3d78040c4`, because its repeated turns now run the model, so the budgets were not trimmed.
+- `BatteryBudgetTests` now reads the predecessor deadline from `scripts/wait_voice_acceptance_predecessors.py`, allows 600 s setup and requires 20 minutes spare: 6,000 + 1,200 + 600 = 7,800 s ≤ 9,600 − 1,200. It fails against the 120-minute workflow and passes at 160. 13 passed; ruff 9 before and after; YAML parses.
+- Persona: Core ruled on the repeat cache (`3d78040c4`, Nexus review requested). The persona harness stays as written; Voice withdraws option (a). The fix is not confirmed live, because the rerun needs a paid run.
+- Status: standing budgets IMPLEMENTED, TESTED; Core re-review requested. M1 Voice NOT CERTIFIED.
