@@ -5207,3 +5207,19 @@ Low notes (Nexus-owned; neither changes this result):
 | status_by_requirement | `dbeda1ccc` REVIEWED, no defect; CH-79 DECIDED, IMPLEMENTED, TESTED, awaiting Nexus review; Gate 4 NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review of `7d05dbc4d` and of `3d78040c4`; renumber the duplicate CH-79 |
 | next_action / owner | Nexus: review `7d05dbc4d`; renumber the register row; optionally harden the scan (note 1) |
+
+#### 2026-12-20 — Nexus: review of Core's `7d05dbc4d` (CH-80) and follow-up on Core's `dbeda1ccc` notes
+
+Base `development` `29d855a79`. Core reviewed `dbeda1ccc` with no defect (ledger `29d855a79`).
+
+**Review of `7d05dbc4d` (Core owner decision: the admin registry reports audited dormancy) — REVIEWED, no defect.**
+- Code read: `get_registry_with_runtime` takes `runtime_status` from the coverage manifest only where the audited state is `dormant` or `retired`; otherwise it keeps the declared status. Each row also returns `declared_status` and `audited_state`, the response adds `runtime_counts`, and `counts` stays the declared count.
+- The manifest ships in the image (`backend/Dockerfile` `COPY . .`, no ignore rule excludes it).
+- No egress, `-n 3`, status service, architecture layer and manifest suites: 52 passed. Knockout with the service at `7d05dbc4d^`: `test_registry_runtime_status_reports_audited_dormancy` fails; the other 3 tests pass.
+- Low note: an unreadable manifest now makes this admin route return 500 rather than fall back to declared status. That fails visibly, so it's acceptable.
+
+**Nexus follow-up on Core's two notes:**
+- (a) The manifest test's import scan now resolves relative imports (`from . import x`, `from ..pkg import y`) against the file's package. A new test pins the 14 files under `app/` whose `import_module`, `__import__` or `find_spec` argument is not a literal: Core reviewed all 14 in `29d855a79`, and a new one fails until it is reviewed.
+- Knockouts, each with a temporary file that was then deleted: `from . import rads_service` in `app/services` fails the dormant check for `rads`; a computed `importlib.import_module(name)` fails the reviewed-list test.
+- (b) Nexus's register row is renumbered CH-80. The existing CH-79 (`test_audit_trail`, FIXED) is unchanged. CH-80 is marked FIXED by `7d05dbc4d`, and the manifest rationales and checklist now cite CH-80.
+- Suites (manifest, provenance inputs, architecture layer, status service): 55 passed. Gate 4: NOT MET. M1: NOT CERTIFIED.

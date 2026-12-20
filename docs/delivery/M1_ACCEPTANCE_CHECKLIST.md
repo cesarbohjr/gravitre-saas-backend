@@ -168,7 +168,7 @@ Gate 4 stays NOT MET. Added since the assessment:
 
 Gate 4 stays NOT MET. Capability audit re-checked on `development` `04eaf74fb` with no model calls:
 - The manifest validator reports 0 errors for all 117 entries. 26 entries name a source module changed since the 2026-12-13 audit; the validator's caller check still holds for all of them, but their audited state was not re-derived.
-- An AST import scan found three architecture entries whose module nothing in `app/` imports: `digital_twin`, `multi_agent_swarms` and `agent_protocols`. They are now audited `dormant` (not retired; gate still BLOCKED). A new manifest test fails if a dormant entry gains an importer or an unimported one is reported as unverified, partial or functional. The admin registry route still reports them by registry status (code-health CH-79, owner decision).
+- An AST import scan found three architecture entries whose module nothing in `app/` imports: `digital_twin`, `multi_agent_swarms` and `agent_protocols`. They are now audited `dormant` (not retired; gate still BLOCKED). A new manifest test fails if a dormant entry gains an importer or an unimported one is reported as unverified, partial or functional. Code-health CH-80: the admin registry route reported them by registry status; Core's owner decision `7d05dbc4d` now reports the audited state there (Nexus reviewed).
 - Gate totals: 117 BLOCKED (102 unverified, 8 partial, 5 dormant, 2 gated; two entries moved to partial by `a2006f9d6`). What remains needs a paid judge, owner dispositions (retire, keep gated or wire), or independent acceptance; none of it is Nexus's to close.
 
 ## Certification

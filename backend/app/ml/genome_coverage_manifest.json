@@ -808,7 +808,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.services.digital_twin_service; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reports the registry status as runtime_status for it, which overstates it (CH-79). Retirement or wiring needs an owner decision."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.services.digital_twin_service; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision."
     },
     {
       "id": "business_digital_twin",
@@ -868,7 +868,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.operators.swarm_orchestrator; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reports the registry status as runtime_status for it, which overstates it (CH-79). Retirement or wiring needs an owner decision."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.operators.swarm_orchestrator; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision."
     },
     {
       "id": "model_routing",
@@ -1081,7 +1081,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.operators.agent_protocol; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reports the registry status as runtime_status for it, which overstates it (CH-79). Retirement or wiring needs an owner decision."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Nexus re-audit 2026-12-20 on development 04eaf74fb: no module in app/ imports app.operators.agent_protocol; the only references are the registry string and tests/test_ai_architecture_layer.py. Audited state set to dormant (not retired). The admin registry route (GET via app.routers.ai_architecture_admin, get_registry_with_runtime) reported the registry status as runtime_status for it; since 7d05dbc4d it reports this audited state (CH-80). Retirement or wiring needs an owner decision."
     },
     {
       "id": "ai_os_layer",

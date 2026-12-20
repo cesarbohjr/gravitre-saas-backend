@@ -114,33 +114,92 @@ def test_known_defects_stay_recorded(manifest):
 
 
 _IMPORT_INDEX: dict[str, set[str]] | None = None
+_DYNAMIC_IMPORT_FILES: set[str] | None = None
+_DYNAMIC_IMPORT_CALLS = {"import_module", "__import__", "find_spec"}
+
+# Files under app/ whose import_module, __import__ or find_spec argument is not a
+# string literal. Core reviewed each on 2026-12-20 (ledger 29d855a79): none can
+# resolve to an architecture registry module. A new one fails the test below
+# until it is reviewed and added here.
+REVIEWED_DYNAMIC_IMPORT_FILES = frozenset({
+    "app/marketplace/marketing_pack_agent_chaining_gaps.py",
+    "app/marketplace/marketing_pack_audit_versioning_gaps.py",
+    "app/marketplace/marketing_pack_batch_approval_gaps.py",
+    "app/marketplace/marketing_pack_brand_knowledge_gaps.py",
+    "app/marketplace/marketing_pack_feedback_loop_gaps.py",
+    "app/marketplace/marketing_pack_mode_ab_decision.py",
+    "app/marketplace/marketing_pack_pricing_gaps.py",
+    "app/marketplace/marketing_pack_reusability_gaps.py",
+    "app/marketplace/marketing_pack_usage_analytics_gaps.py",
+    "app/outcome_packs/registry.py",
+    "app/services/memory_source_liveness.py",
+    "app/services/providers/anthropic_adapter.py",
+    "app/services/providers/gemini_adapter.py",
+    "app/services/providers/provider_tool_router.py",
+})
+
+
+def _resolve_from(rel: str, level: int, module: str | None) -> str | None:
+    """Absolute module for ``from <level dots><module> import ...`` in file ``rel``."""
+    parts = rel[: -len(".py")].split("/")
+    package = parts[:-1]  # a module's package; for __init__.py, the package itself
+    if level > 1:
+        package = package[: len(package) - (level - 1)]
+    if not package:
+        return None
+    return ".".join(package + ([module] if module else []))
 
 
 def _import_index() -> dict[str, set[str]]:
-    """Module name -> files under app/ that import it (or a name from it), by AST, built once."""
-    global _IMPORT_INDEX
+    """Module name -> files under app/ that import it (absolute or relative), by AST, built once."""
+    global _IMPORT_INDEX, _DYNAMIC_IMPORT_FILES
     if _IMPORT_INDEX is None:
         import ast
         from pathlib import Path
 
         app_dir = Path(__file__).resolve().parents[2] / "app"
         index: dict[str, set[str]] = {}
+        dynamic: set[str] = set()
         for path in app_dir.rglob("*.py"):
             rel = str(path.relative_to(app_dir.parent))
             for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Call):
+                    func = node.func
+                    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+                    if name in _DYNAMIC_IMPORT_CALLS and node.args and not (
+                        isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)
+                    ):
+                        dynamic.add(rel)
+                    continue
                 if isinstance(node, ast.Import):
                     names = [a.name for a in node.names]
-                elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                    names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    base = node.module if node.level == 0 else _resolve_from(rel, node.level, node.module)
+                    if not base:
+                        continue
+                    names = [base] + [f"{base}.{a.name}" for a in node.names]
                 else:
                     continue
                 for name in names:
                     parts = name.split(".")
                     for i in range(1, len(parts) + 1):
                         index.setdefault(".".join(parts[:i]), set()).add(rel)
-        _IMPORT_INDEX = index
+        _IMPORT_INDEX, _DYNAMIC_IMPORT_FILES = index, dynamic
     return _IMPORT_INDEX
 
+
+def test_every_non_literal_dynamic_import_in_app_has_been_reviewed():
+    # The import scan cannot follow a computed module name; each such site must be
+    # reviewed for whether it can load a capability source.
+    _import_index()
+    assert _DYNAMIC_IMPORT_FILES == REVIEWED_DYNAMIC_IMPORT_FILES
+
+
+def test_relative_imports_resolve_to_absolute_modules():
+    assert _resolve_from("app/services/x.py", 1, "rads_service") == "app.services.rads_service"
+    assert _resolve_from("app/services/sub/__init__.py", 2, "rads_service") == "app.services.rads_service"
+    assert _resolve_from("app/operators/y.py", 2, "services.digital_twin_service") == "app.services.digital_twin_service"
+    assert _resolve_from("app/operators/y.py", 1, None) == "app.operators"
 
 def _app_importers(module: str) -> set[str]:
     own = module.replace(".", "/") + ".py"
