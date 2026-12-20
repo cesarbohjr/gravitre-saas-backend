@@ -41,10 +41,11 @@ def wait_for(reader, task, pid, blocker):
             pytest.fail(f"HTTP returned {task.result().status_code} before observed SQL overlap")
         reader.execute("SELECT pg_stat_clear_snapshot()")
         row = reader.execute("""SELECT CASE
-            WHEN query ILIKE 'INSERT INTO %play_runs%' THEN 'insert'
-            WHEN query ILIKE 'SELECT id FROM goals%FOR UPDATE%' THEN 'goal'
+            WHEN query ILIKE %s THEN 'insert'
+            WHEN query ILIKE %s THEN 'goal'
             ELSE 'other' END FROM pg_stat_activity WHERE pid=%s AND state='active'
-            AND wait_event_type='Lock' AND %s=ANY(pg_blocking_pids(pid))""", (pid, blocker)).fetchone()
+            AND wait_event_type='Lock' AND %s=ANY(pg_blocking_pids(pid))""",
+            ("INSERT INTO %play_runs%", "SELECT id FROM goals%FOR UPDATE%", pid, blocker)).fetchone()
         if row:
             return row[0]
         time.sleep(.02)
