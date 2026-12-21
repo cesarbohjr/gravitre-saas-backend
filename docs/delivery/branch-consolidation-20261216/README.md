@@ -10309,3 +10309,7 @@ Integration · M1 G3-9/10 and NEXUS-DG-001. Before label access, isolate the exi
 | status_by_requirement | G3-4/5 forced kill, matching uninterrupted terminal result, inline sweep and one original receipt for one effect. No repeated step, audit or usage credit. G3-6/7/8 one opportunity credit, independently observed later loss, no won revenue credit, saved below-target replan and replay. Contribution missed, overall verdict inconclusive. G3-9/10 exact scoped shadow candidate read by a later scheduled revision of this Goal, stable on replay. No promotion or ranking influence. |
 | failed / not_run | No corrective job failures. No separate queue worker, distinct new Goal, learning benefit or live-provider evidence from this run. Both held UPDATE refusals and historical 5/8 stand. AUTO-3a/b/c NOT_RUN. |
 | remaining_blockers / next_action | Include this scoped evidence in the review packet. Gate 3 and M1 remain open. `core_review` retains the independent PASS/WITHHOLD decision once all mandatory evidence qualifies on one build. |
+
+### Independent CREATE review
+
+`core_review` accepted the [Case P evidence](#paired-create-export-verified-on-development) and decoded all nine files and verified hashes for run 50914607995. AUTO-3a/b/c withheld. [M1 hold and owners](../m1-gap-ledger.md#m1-checkpoint-for-december-21-vancouver). Final review and owner acceptance pending.
