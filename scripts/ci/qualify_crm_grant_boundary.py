@@ -138,6 +138,9 @@ def test_confirmation(monkeypatch, key, record_property):
             db.execute("UPDATE fixture_deal SET last_activity=now()")
             assert confirm(CHANGE)["reason"] == "fixture veto eligibility"
         assert not delegated
+        with psycopg.connect(db.info.dsn, autocommit=True) as audit:
+            assert revisions(audit, goal) == [(plan["id"], None)]
+            no_effect(audit)
         result = confirm(CHANGE)
         assert delegated == [guard.scope]
         with psycopg.connect(db.info.dsn, autocommit=True) as audit:
@@ -300,7 +303,7 @@ def test_ordinary(monkeypatch, record_property, key, mode):
         db.execute("""CREATE TABLE fixture_automation AS
             SELECT id AS parent, dispatch_claim_generation AS generation,
                    dispatch_committed_at AS changed_at FROM write_invoke_idempotency WITH NO DATA""")
-        db.execute("""CREATE FUNCTION fixture_auto() RETURNS trigger LANGUAGE plpgsql AS $
+        db.execute("""CREATE FUNCTION fixture_auto() RETURNS trigger LANGUAGE plpgsql AS $automation$
           BEGIN
             INSERT INTO fixture_automation
               SELECT id,dispatch_claim_generation,clock_timestamp()
@@ -311,7 +314,7 @@ def test_ordinary(monkeypatch, record_property, key, mode):
                 AND original_args#>>'{_approved_measurement_source,record_id}'=NEW.id
                 AND original_args#>>'{_approved_measurement_source,account}'=NEW.account;
             RETURN NEW;
-          END; $""")
+          END; $automation$""")
         db.execute("""CREATE TRIGGER after_next_step AFTER UPDATE OF next_step ON fixture_deal
             FOR EACH ROW WHEN (NEW.next_step IS DISTINCT FROM OLD.next_step) EXECUTE FUNCTION fixture_auto()""")
         original = write_connector_readiness.assert_write_connector_ready
@@ -324,8 +327,12 @@ def test_ordinary(monkeypatch, record_property, key, mode):
                     WHERE org_id=%s AND authority_run_id=%s AND invoke_action=%s AND connector_id=%s
                     AND idempotency_key=%s AND dispatch_committed_at IS NULL""",
                     (ORG, run, ACTION, CID, claim)).fetchone() == (1,), "claim")
-                guard(action, data, scope=guard.scope)
+                # Reproduce the first adapter's refusal on this same claimed run.
+                # Only the verified transport/routing annotations may differ.
+                with pytest.raises(Refused, match="^target$"):
+                    guard(action, params, scope=guard.scope)
                 require(data == shown["arguments"], "approved")
+                guard(action, data, scope=guard.scope)
             except Refused as exc:
                 checks.append(str(exc))
                 raise ToolValidationError("fixture refusal", code="fixture_refused") from exc
@@ -350,6 +357,7 @@ def test_ordinary(monkeypatch, record_property, key, mode):
         completed = http.post(path + "/resume", json=decision, headers=approver)
         with psycopg.connect(db.info.dsn, autocommit=True) as audit:
             if mode == "revoke":
+                assert completed.status_code == 200 and completed.json()["status"] == "failed"
                 assert audit.execute("SELECT count(*) FROM fixture_automation").fetchone() == (0,)
                 assert checks == ["grant"] and not sent
                 assert audit.execute("SELECT writes,next_step FROM fixture_deal").fetchall() == [(0, None)]
