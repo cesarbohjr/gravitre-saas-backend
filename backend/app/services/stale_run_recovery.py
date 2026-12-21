@@ -33,7 +33,7 @@ or a late-finishing worker win over the sweep, and each recovery is audited.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -309,6 +309,42 @@ def _as_write_in_flight(decision: RecoveryDecision) -> RecoveryDecision:
     )
 
 
+def _deal_read_revision(client: Any, run: dict[str, Any], receipt: dict[str, Any],
+                        source: Any) -> datetime | None:
+    """Refuse a missing or replaced connector even if its public ID is unchanged."""
+    from app.connectors.repository import ACTIVE_CONNECTOR_STATUSES, get_connector
+    from app.services.approved_measurement_source import connector_account, measurement_source
+
+    origin = measurement_source(source)
+    if (not origin or origin != source or "source_system" in origin
+            or origin["record_id"] != receipt["original_args"].get("deal_id")
+            or origin["connector_id"] != receipt["original_args"].get("connector_id")):
+        return None
+    rows = [r for r in _run_receipts(client, str(run["org_id"]), str(run["id"]))
+            if r.get("invoke_action") == receipt["invoke_action"] and _committed_in_own_generation(r)]
+    if len(rows) != 1:
+        return None
+    stored = rows[0]
+    if (any(stored.get(k) != receipt.get(k) for k in ("connector_id", "original_args", "claim_generation"))
+            or _ts(stored.get("dispatch_committed_at")) != _ts(receipt.get("dispatch_committed_at"))):
+        return None
+    row = get_connector(client, str(run["org_id"]), origin["connector_id"],
+                        environment_name=run["environment"]) or {}
+    revision = _ts(row.get("updated_at"))
+    # Ordinary receipts seal the account and binding time, not a connector
+    # version ID. Reject a connector changed since binding and pin the
+    # current revision across the read.
+    bound = _ts(stored.get("recovery_context_bound_at"))
+    if (not revision or not bound or revision > bound
+            or row.get("org_id") != str(run["org_id"]) or row.get("id") != origin["connector_id"]
+            or row.get("environment") != origin["environment"] or row.get("type") != "hubspot"
+            or (row.get("vendor") or "hubspot") != "hubspot"
+            or row.get("status") not in ACTIVE_CONNECTOR_STATUSES
+            or connector_account(row) != origin["account"]):
+        return None
+    return revision
+
+
 def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], receipt: dict[str, Any],
                                      client: Any, settings: Any):
     """Provider read-back with the receipt's bound connector and original args (never raises)."""
@@ -349,8 +385,17 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
             client=client,
             is_dry_run=False,
         )
-        return reconcile_uncertain_write(
-            ctx=tool_context_from_step(step_ctx),
+        ctx = tool_context_from_step(step_ctx)
+        next_step = (receipt.get("invoke_action") == "hubspot.deals.update"
+                     and isinstance(original.get("properties"), dict)
+                     and "hs_next_step" in original["properties"])
+        if next_step:
+            revision = _deal_read_revision(client, run, receipt, source)
+            if revision is None:
+                return ReconciliationResult("unknown", "approved_source_mismatch")
+            ctx = replace(ctx, expected_measurement_source=source)
+        result = reconcile_uncertain_write(
+            ctx=ctx,
             invoke_action=str(receipt.get("invoke_action") or ""),
             # The approved measurement source is receipt provenance, never a provider argument: it is not a
             # sealed value to read back (A9, #638 7683610046).
@@ -359,6 +404,9 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
             # A create found by natural key must have been made at or after this write's dispatch commit.
             created_not_before=receipt.get("dispatch_committed_at"),
         )
+        if next_step and _deal_read_revision(client, run, receipt, source) != revision:
+            return ReconciliationResult("unknown", "approved_source_changed")
+        return result
     except Exception as exc:  # noqa: BLE001
         logger.info("stale_run_reconcile_failed run_id=%s err=%s", run.get("id"), exc)
         return ReconciliationResult("unknown", f"reconcile_error:{type(exc).__name__}")

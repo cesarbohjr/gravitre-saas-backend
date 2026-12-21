@@ -466,7 +466,7 @@ def _enforce_tool_rate_limit(
 
 
 def _hubspot_connector_and_token(
-    ctx: ToolContext, params: dict[str, Any], *, admit_read=None,
+    ctx: ToolContext, params: dict[str, Any], *, admit_read=None, expected_deal_hub: str | None = None,
 ) -> tuple[str, str]:
     if ctx.settings.disable_connectors:
         raise ToolValidationError("Connectors are disabled")
@@ -491,6 +491,7 @@ def _hubspot_connector_and_token(
         cid,
         ctx.settings,
         environment_name=conn.get("environment") or ctx.environment_name,
+        **({"expected_deal_hub": expected_deal_hub} if expected_deal_hub is not None else {}),
     )
     if err or not token:
         raise ToolAuthExpiredError(err or "HubSpot OAuth not connected")
@@ -944,8 +945,17 @@ def _exec_hubspot_associations_create(ctx: ToolContext, params: dict[str, Any]) 
 
 
 def _exec_hubspot_deals_get(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
-    cid, token = _hubspot_connector_and_token(ctx, params)
     deal_id = params.get("deal_id") or params.get("dealId")
+    source = getattr(ctx, "expected_measurement_source", None)
+    if source is not None and getattr(ctx, "step_id", None) == "stale_run_reconcile":
+        if (not source.get("account") or source.get("record_id") != deal_id
+                or source.get("connector_id") != params.get("connector_id")
+                or source.get("environment") != ctx.environment_name
+                or params.get("properties") != ["hs_next_step"]):
+            raise ToolValidationError("Deal recovery source changed")
+        cid, token = _hubspot_connector_and_token(ctx, params, expected_deal_hub=source["account"])
+    else:
+        cid, token = _hubspot_connector_and_token(ctx, params)
     if not deal_id:
         raise ToolValidationError("hubspot.deals.get requires deal_id")
     try:

@@ -392,6 +392,28 @@ def _assert_requested_fields(
     unproven (``requested_field_unobserved``) instead of confirmed.
     """
     requested = _flatten_requested(request_params)
+    # This sealed field is opaque text. Neither a nested echo nor a normalized
+    # (case-folded, trimmed or numeric) value establishes that the edit landed.
+    next_step = None
+    if (require_all and evidence.action == "hubspot.deals.update"
+            and evidence.read_action == "hubspot.deals.get"
+            and isinstance(request_params, dict)
+            and isinstance(request_params.get("properties"), dict)
+            and "hs_next_step" in request_params["properties"]):
+        fields = request_params["properties"]
+        next_step = fields["hs_next_step"]
+        if (set(fields) != {"hs_next_step"} or not isinstance(next_step, str) or not next_step.strip()
+                or set(request_params) - {"connector_id", "deal_id", "properties",
+                                          "_capability_resolved_from", "_capability_resolved_vendor"}
+                or request_params.get("_capability_resolved_from", "crm.deal.update") != "crm.deal.update"
+                or request_params.get("_capability_resolved_vendor", "hubspot") != "hubspot"
+                or not isinstance(evidence.resource_id, str) or not evidence.resource_id.isascii()
+                or not evidence.resource_id.isdigit() or evidence.resource_id.startswith("0")
+                or request_params.get("deal_id") != evidence.resource_id
+                or request_params.get("connector_id") != getattr(ctx, "connector_id", None)
+                or not getattr(ctx, "connector_id", None)):
+            return replace(evidence, verified=False, detail="invalid_next_step_binding")
+        requested = {"hs_next_step": next_step}
     # Only this provider create treats contact_id as a postcondition, not
     # a routing ID. Use separately returned association evidence, not echoed args.
     hubspot_create = (require_all and evidence.action == "hubspot.deals.create"
@@ -417,10 +439,13 @@ def _assert_requested_fields(
         from app.services.sealed_read_execution import invoke_compiled_read
 
         connector_id = getattr(ctx, "connector_id", None)
-        for param_name in id_param_candidates(evidence.read_action):
+        for param_name in (["deal_id"] if next_step is not None else id_param_candidates(evidence.read_action)):
             params: dict[str, Any] = {param_name: evidence.resource_id}
             if connector_id:
                 params["connector_id"] = connector_id
+            if (next_step is not None and getattr(ctx, "expected_measurement_source", None)
+                    and getattr(ctx, "step_id", None) == "stale_run_reconcile"):
+                params["properties"] = ["hs_next_step"]
             if hubspot_create:
                 params["properties"] = sorted(k for k in requested if k != "contact_id")
                 params["include_evidence"] = contact is not None
@@ -442,7 +467,13 @@ def _assert_requested_fields(
                         detail="readback_source_mismatch", follow_up_attempted=True,
                     )
 
-                if not read_confirms_entity_id(payload, evidence.resource_id):
+                if next_step is not None:
+                    deal = payload.get("deal")
+                    if (out.action != evidence.read_action or not isinstance(deal, dict)
+                            or deal.get("id") != evidence.resource_id):
+                        return replace(evidence, verified=False, detail="entity_id_mismatch:readback",
+                                       follow_up_attempted=True)
+                elif not read_confirms_entity_id(payload, evidence.resource_id):
                     # A read that does not return the approved record proves nothing about it.
                     return VerificationEvidence(
                         verified=False,
@@ -457,7 +488,10 @@ def _assert_requested_fields(
             compared: list[str] = []
             trail: list[dict[str, Any]] = []
             for key, expected in requested.items():
-                if hubspot_create and key == "contact_id":
+                if next_step is not None:
+                    properties = deal.get("properties")
+                    observed = properties.get(key) if isinstance(properties, dict) else None
+                elif hubspot_create and key == "contact_id":
                     observed_evidence = payload.get("evidence")
                     ids = observed_evidence.get("associated_contact_ids") if isinstance(observed_evidence, dict) else None
                     same_record = (isinstance(observed_evidence, dict)
@@ -468,10 +502,12 @@ def _assert_requested_fields(
                                 and len(ids) == 1 and str(ids[0]) == expected else None)
                 else:
                     observed = find_stored_value(payload, key)
+                match = (isinstance(observed, str) and observed == next_step if next_step is not None
+                         else observed is not None and _values_match(observed, expected))
                 if require_all:
                     trail.append({"field": key, "sealed": expected,
                                   "observed": None if observed is None else str(observed),
-                                  "match": observed is not None and _values_match(observed, expected)})
+                                  "match": match})
                 if observed is None:
                     if require_all:
                         return VerificationEvidence(
@@ -488,7 +524,7 @@ def _assert_requested_fields(
                             compared=tuple(trail),
                         )
                     continue
-                if not _values_match(observed, expected):
+                if not match:
                     # Not a declared assert field, so vendor formatting (phone,
                     # enum labels vs ids) could differ legitimately: report the
                     # outcome as unproven rather than failed.

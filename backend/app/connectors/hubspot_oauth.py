@@ -349,6 +349,7 @@ def ensure_hubspot_access_token(
     *,
     environment_name: str | None = None,
     validate_remote: bool = True,
+    expected_deal_hub: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Return (access_token, error). Refreshes when near expiry; optional HubSpot introspection."""
     tokens, err = refresh_hubspot_tokens_if_needed(
@@ -359,10 +360,25 @@ def ensure_hubspot_access_token(
 
     access = str(tokens.get("access_token") or "")
     if not validate_remote:
+        if expected_deal_hub is not None:
+            return None, "Deal recovery requires current grant validation"
         return access, None
 
     try:
         introspection = introspect_hubspot_access_token(access)
+        if expected_deal_hub is not None:
+            # Use the existing post-refresh validation of this very access token,
+            # never the connector's cached account or requested install scopes.
+            scopes = introspection.get("scopes")
+            ttl = introspection.get("expires_in")
+            expiry = introspection.get("expires_at")
+            valid_time = (type(ttl) is int and ttl > 0 if ttl is not None
+                          else type(expiry) is int and expiry > time.time())
+            if (not valid_time or introspection.get("active", True) is not True
+                    or introspection.get("token_use", "access_token") != "access_token"
+                    or str(introspection.get("hub_id")) != expected_deal_hub
+                    or not isinstance(scopes, list) or "crm.objects.deals.read" not in scopes):
+                return None, "Deal recovery grant unavailable"
         enriched = enrich_tokens_from_introspection(tokens, introspection)
         if enriched != tokens:
             store_oauth_tokens(client, org_id, connector_id, enriched, settings)

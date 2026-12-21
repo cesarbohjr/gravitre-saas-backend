@@ -1,6 +1,7 @@
 """Read-only recovery checks on the signed ordinary Play receipt. No new write path."""
 import pytest
 
+from app.connectors import hubspot_oauth
 import qualify_crm_grant_boundary as harness
 from qualify_crm_deal_preflight import ACCOUNT, CHANGE, CID, DEAL, ENV, OPEN, ORG, PLAYS, fx, hubspot
 
@@ -65,8 +66,27 @@ def test_recovery_get(monkeypatch, record_property, key):
                            WHERE id=%s""", (CID,))
             return row
 
+        def check(candidate):
+            return harness.stale_run_recovery._reconcile_from_recovery_context(
+                {"id": run, "org_id": ORG, "environment": environment, "triggered_by": actor},
+                {"step_type": "connector"}, candidate, client, settings)
+
+        # Wrong receipt, account or post-refresh grant must stop before the deal GET.
         with monkeypatch.context() as patch:
             patch.setattr(hubspot, "_request", read)
+            current = hubspot_oauth.introspect_hubspot_access_token
+            for drift in (dict(hub_id="23502"), dict(scopes=["crm.objects.deals.write"]),
+                          dict(active=False), dict(expires_in=0), dict(token_use="refresh_token")):
+                patch.setattr(hubspot_oauth, "introspect_hubspot_access_token",
+                              lambda access: {**current(access), **drift})
+                assert check(row).state == "unknown" and not requested
+            patch.setattr(hubspot_oauth, "introspect_hubspot_access_token", current)
+            for change in (dict(account="23502"), dict(environment="production"),
+                           dict(connector_id=fx.OTHER_CONNECTOR), dict(record_id="9900001")):
+                other = {**args, "_approved_measurement_source": {**harness.SOURCE, **change}}
+                assert check({**row, "original_args": other}).state == "unknown" and not requested
+            assert check({**row, "claim_generation": generation + 1}).state == "unknown" and not requested
+            assert harness.receipt(db, run) == original
             for case in ("omitted", "changed", "case", "space", "wrong_type", "echo", "foreign",
                          "invalid_id", "malformed", "scope_drift", "account_drift", "exact"):
                 assert harness.receipt(db, run) == original
@@ -76,9 +96,7 @@ def test_recovery_get(monkeypatch, record_property, key):
                 # session that services catalog reads, independent of the audit connection.
                 with client.db.transaction(force_rollback=True):
                     before = len(requested)
-                    recon = harness.stale_run_recovery._reconcile_from_recovery_context(
-                        {"id": run, "org_id": ORG, "environment": environment, "triggered_by": actor},
-                        {"step_type": "connector"}, row, client, settings)
+                    recon = check(row)
                     assert len(requested) == before + 1 and reads == [OPEN]
                     states[case] = recon.state
                     if case == "exact" and recon.state == "applied":
@@ -95,6 +113,6 @@ def test_recovery_get(monkeypatch, record_property, key):
     (states, projection, requested), = inspected
     wrong = sorted(label for label, state in states.items() if label != "exact" and state != "unknown")
     projected = requested == ["hs_next_step"] * 12
-    record_property("recovery", f"one signed effect and receipt; projection={projection}; "
+    record_property("recovery", f"one signed effect and receipt; 10 pre-read refusals; projection={projection}; "
                     f"only_next_step={projected}; exact={states['exact']}; unexpected={','.join(wrong) or 'none'}")
     assert (projected, states["exact"], projection, wrong) == (True, "applied", "applied", [])
