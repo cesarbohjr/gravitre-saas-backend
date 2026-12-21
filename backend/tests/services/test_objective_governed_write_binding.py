@@ -52,7 +52,10 @@ def test_contract_comes_from_the_catalog_and_the_verification_recipe():
 @pytest.mark.parametrize(("action", "reason"), [
     ("freshservice.tickets.get", "not a governed write"),
     ("nope.x", "not in the catalog"),
-    ("hubspot.deals.update", "no typed input contract"),
+    # The hubspot.deals.update contract is action-scoped: no other HubSpot write gains one.
+    ("hubspot.deals.update_stage", "no typed input contract"),
+    ("hubspot.deals.delete", "no typed input contract"),
+    ("hubspot.sequences.enroll", "no typed input contract"),
     ("no-dot", "catalog action"),
     (None, "catalog action"),
 ])
@@ -80,6 +83,46 @@ def test_arguments_are_typed_closed_literal_and_bound_to_the_selected_connector(
     ):
         with pytest.raises(WriteContractUnavailable):
             validate_arguments(contract, bad, connector_id=CONNECTOR)
+
+
+def test_deal_update_has_an_objective_only_contract_bound_to_its_deal_reread():
+    # NEXUS deals_won preflight: member confirmation v2 refused hubspot.deals.update before any
+    # authority check, read, approval or receipt. Founder approved this one action only.
+    from app.connectors.action_catalog.registry import get_action_spec
+    from app.services.objective_write_contract import OBJECTIVE_WRITE_INPUT_SCHEMAS
+
+    assert set(OBJECTIVE_WRITE_INPUT_SCHEMAS) == {"hubspot.deals.update"}
+    assert not get_action_spec("hubspot.deals.update").input_schema  # catalog, assistant and routing unchanged
+    contract = resolve_write_contract("hubspot.deals.update")
+    assert (contract.vendor, contract.record_param, contract.read_action, contract.read_record_param,
+            contract.recipe_key) == ("hubspot", "deal_id", "hubspot.deals.get", "deal_id", "crm-deal-progress")
+    ok = validate_arguments(contract, {"deal_id": "9001", "properties": {"dealstage": "closedwon"}},
+                            connector_id=CONNECTOR)
+    assert ok == {"deal_id": "9001", "properties": {"dealstage": "closedwon"}, "connector_id": CONNECTOR}
+    assert record_id(contract, ok) == "9001"
+    # The resolved contract is a copy: a caller cannot widen the shared schema.
+    contract.input_schema["properties"]["owner"] = {"type": "string"}
+    assert "owner" not in resolve_write_contract("hubspot.deals.update").input_schema["properties"]
+    for bad in (
+        {"deal_id": "9001"},                                          # nothing to update
+        {"deal_id": "9001", "properties": {}},                        # a no-op update earns no receipt
+        {"properties": {"dealstage": "closedwon"}},                   # missing the deal it changes
+        {"deal_id": 9001, "properties": {"dealstage": "closedwon"}},  # typed: string id
+        {"deal_id": "9001", "properties": "closedwon"},               # typed: property map
+        {"deal_id": "9001", "properties": {"dealstage": "closedwon"}, "stage": "x"},  # closed schema
+        {"deal_id": "$DEAL_ID", "properties": {"dealstage": "closedwon"}},            # placeholder
+        {"deal_id": "9001", "properties": {"dealstage": "$STAGE"}},                  # nested placeholder
+        {"deal_id": "9001", "properties": {"dealstage": "closedwon"}, "connector_id": OTHER},
+    ):
+        with pytest.raises(WriteContractUnavailable):
+            validate_arguments(contract, bad, connector_id=CONNECTOR)
+
+
+def test_a_catalog_schema_always_wins_over_the_objective_contract():
+    from app.services import objective_write_contract as module
+
+    with patch.dict(module.OBJECTIVE_WRITE_INPUT_SCHEMAS, {UPDATE: {"type": "object", "properties": {}}}):
+        assert "ticket_id" in resolve_write_contract(UPDATE).input_schema["properties"]
 
 
 def test_arguments_have_a_size_cap():
@@ -149,6 +192,24 @@ def test_bind_a_create_needs_no_record_read():
     out, reader = _bind(binding.GovernedWriteInput(CONNECTOR, CREATE, {"email": "a@example.test"}), world=world)
     reader.assert_not_called()
     assert (out.record_id, out.read_action, out.observed_digest) == (None, None, None)
+
+
+def test_bind_a_deal_update_rereads_the_deal_on_the_selected_connector():
+    deal = "hubspot.deals.update"
+    world = _world(vendor="hubspot", action=deal)
+    read = lambda ctx, action, params: SimpleNamespace(
+        success=True, connector_id=CONNECTOR, data={"deal": {"id": "9001", "dealstage": "appointmentscheduled"}})
+    out, reader = _bind(binding.GovernedWriteInput(
+        CONNECTOR, deal, {"deal_id": "9001", "properties": {"dealstage": "closedwon"}}), world=world, read=read)
+    _, action, params = reader.call_args.args
+    assert action == "hubspot.deals.get" and params == {"connector_id": CONNECTOR, "deal_id": "9001"}
+    assert (out.action, out.record_id, out.read_action) == (deal, "9001", "hubspot.deals.get")
+    assert len(out.observed_digest) == 64
+    # Authority is unchanged: a member, or a connector for another system, still cannot bind it.
+    for kw in ({"role": "member"}, {"vendor": "freshservice"}):
+        with pytest.raises(binding.CapabilityBindingRequired):
+            _bind(binding.GovernedWriteInput(CONNECTOR, deal, {"deal_id": "9001", "properties": {"a": 1}}),
+                  world=_world(action=deal, **kw), read=read)
 
 
 @pytest.mark.parametrize("read", [

@@ -29,6 +29,25 @@ _JSON_TYPES: dict[str, tuple[type, ...]] = {
 }
 MAX_ARGUMENT_BYTES = 16_384
 
+# Objective-only input contracts for governed catalog writes whose ActionSpec carries no
+# ``input_schema``. Each entry is founder-approved for its one action; this is never a
+# generic fallback to inferred or hand-tuned parameters, and it changes nothing for the
+# catalog, the assistant or write routing. A spec that has its own schema always wins.
+OBJECTIVE_WRITE_INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
+    # NEXUS deals_won preflight: member confirmation v2 for pipeline-progression and
+    # stalled-deal-recovery. Closed, and an update must change at least one property.
+    "hubspot.deals.update": {
+        "type": "object",
+        "properties": {
+            "deal_id": {"type": "string"},
+            "properties": {"type": "object", "minProperties": 1},
+            "connector_id": {"type": "string"},
+        },
+        "required": ["deal_id", "properties"],
+        "additionalProperties": False,
+    },
+}
+
 
 class WriteContractUnavailable(ValueError):
     """The action is not an eligible governed write, or its inputs do not satisfy its contract."""
@@ -71,6 +90,9 @@ def resolve_write_contract(action: Any) -> WriteContract:
     if not invoke_action_requires_write_approval(action):
         raise WriteContractUnavailable("The action is not a governed write")
     schema = getattr(spec, "input_schema", None)
+    if not schema and action in OBJECTIVE_WRITE_INPUT_SCHEMAS:
+        import copy
+        schema = copy.deepcopy(OBJECTIVE_WRITE_INPUT_SCHEMAS[action])
     if not isinstance(schema, dict) or schema.get("type") != "object" or not isinstance(schema.get("properties"), dict):
         raise WriteContractUnavailable("The action has no typed input contract")
 
@@ -162,6 +184,8 @@ def validate_arguments(contract: WriteContract, arguments: Any, *, connector_id:
             raise WriteContractUnavailable(f"{key} has the wrong type")
         if not _no_placeholder(value):
             raise WriteContractUnavailable(f"{key} must be a confirmed value")
+        if isinstance(value, dict) and len(value) < int(declared.get("minProperties") or 0):
+            raise WriteContractUnavailable(f"{key} must not be empty")
     missing = [key for key in schema.get("required") or [] if bound.get(key) in (None, "")]
     if contract.record_param and bound.get(contract.record_param) in (None, ""):
         missing.append(contract.record_param)
