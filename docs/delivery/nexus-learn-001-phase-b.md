@@ -38,3 +38,13 @@ Rules:
 
 ## Not changed
 - No flags or defaults were changed, production learning was not activated, and no provider was enabled.
+
+## Verified consumers of the strategy ledger
+
+2026-12-21 · Integration / Nexus · [Exact pins, artifacts and remaining requirements](branch-consolidation-20261216/README.md#goal-evidence-and-generic-chat-preference). These entries annotate the existing manifest, Git blob `c7c87de35e316f889e9d39e69abab8e3e9569cb7`. All three remain BLOCKED.
+
+| Registered ID | Scope of evidence |
+|---|---|
+| [`architecture_registry:reinforcement_learning`](https://github.com/cesarbohjr/gravitre-saas-backend/blob/a9a022efae4173ed740745de5c70b6161430f806/backend/app/ml/genome_coverage_manifest.json#L962) | Count the [signed recurrence](branch-consolidation-20261216/README.md#synthetic-revenue-recurrence-result) and [paired synthetic decision evidence](branch-consolidation-20261216/README.md#paired-signed-revenue-decisions-on-the-frozen-synthetic-cohort) here only. Current planner citation for the verified read is [1083–1090](https://github.com/cesarbohjr/gravitre-saas-backend/blob/a9a022efae4173ed740745de5c70b6161430f806/backend/app/services/objective_capability_composer.py#L1083-L1090). The [handoff to recommend_plan](https://github.com/cesarbohjr/gravitre-saas-backend/blob/a9a022efae4173ed740745de5c70b6161430f806/backend/app/services/objective_capability_composer.py#L1338-L1346) supersedes the historical line 1234 citation on this build. |
+| [`learning_layer:strategy_performance_ledger`](https://github.com/cesarbohjr/gravitre-saas-backend/blob/a9a022efae4173ed740745de5c70b6161430f806/backend/app/ml/genome_coverage_manifest.json#L1683) | [Original revision, receipt and replay](branch-consolidation-20261216/README.md#original-revision-on-historical-single-play-results) establish scoped shadow evidence for the Goal consumer above. Generic chat excludes verified Goal rows. Generic outcome production remains unverified. |
+| [`architecture_registry:tabular_bandit_v2`](https://github.com/cesarbohjr/gravitre-saas-backend/blob/a9a022efae4173ed740745de5c70b6161430f806/backend/app/ml/genome_coverage_manifest.json#L1349) | [F5 observation](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50876650078/job/157037162644#step:6:1). Both base-segment preference branches changed tier and provider labels. The concrete model returned by the chat resolver stayed the same. No inference, model benefit, cluster or deployed ML result. |
