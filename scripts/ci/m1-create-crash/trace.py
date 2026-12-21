@@ -45,7 +45,7 @@ def runner(source):
         'phase=reduce_unattended':
             'python -I "$work/scripts/ci/m1-create-crash/trace.py" report "$status" '
             '"$scratch/private-run-$arm.log" > "$out/create-exit.json"\n'
-            'if [[ -s "$scratch/home/case-P-crash.json" ]]; then as_fixture "$scratch/venv/bin/python" -I '
+            'if as_fixture test -s "$scratch/home/case-P-crash.json"; then as_fixture "$scratch/venv/bin/python" -I '
             '"$fixdir/m1_create_journey.py" "$scratch/home/case-P-crash.json" > "$out/create-journey.json"; fi',
     }
     for anchor, command in additions.items():
