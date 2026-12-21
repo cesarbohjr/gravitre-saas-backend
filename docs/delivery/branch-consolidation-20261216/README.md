@@ -8969,3 +8969,23 @@ The temporary binding module SHA-256 was `40b17ff060105bc208f7a6ce95152df6e598e5
 Integration owns the diagnostic in [3cc5898ef](https://github.com/cesarbohjr/gravitre-saas-backend/commit/3cc5898efe58a6a981c5b0d185e5d92e6c93ce0a), tree `4b27c95cea974a069f32f0078fec315e7aca4e4b`. It documented the omitted properties. It does not require retaining a defective request or waiting for a founder decision. [50718859144](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50718859144/job/156506215700#step:6:1), [artifact 17404185047](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50718859144/artifacts/17404185047), passed both controls without skips. The compiled GET used the same synthetic credential as the issuer and the published enriched generation, but requested only dealname, dealstage, amount, closedate and pipeline. It correctly refused without open-state evidence. Separately, two PostgreSQL sessions on the staged open record waited concurrently on one Goal. Two equivalent publications used a fixture-only insert-on-conflict rule preserving the first marker. One signed request prepared and the other replayed, with one durable revision and audit. No product idempotence claim.
 
 Core retains the product projection fix referenced at `b88dd1478`. Request only dealstage, hs_is_closed and hs_is_closed_won for this governed read at confirmation and pre-dispatch, preserving default GETs elsewhere and refusal for missing or closed state. Integration now tests the refusal by withholding the open fields even if requested. Separate disposable controls exercise the proposed request before compilation. No authorization to change the managed policy, activate native writes, or infer an independent win. Core's `17823c5c7` ordinary write guard awaits its own independent review.
+
+### Nexus — 2026-12-21 — independent review of Core 17823c5c7 (finding 1 of f8ad671b1)
+
+Verdict: **finding 1 fixed. No defect.**
+- **Re-run of the Nexus closedwon probe through ordinary Goal execute** (disposable PG, signed, synthetic):
+  - `stalled-deal-recovery`: the `update-deal` step failed with `objective_write_contract`. No provider write (deal still open, 0 writes). The single `write_invoke_idempotency` row is a failed reservation that was never committed for dispatch (`dispatch_committed_at` null). No outcome rows and no credit.
+  - `pipeline-progression`: refused as before by `select_stage`.
+  - Correction to Core's summary: a failed, uncommitted reservation row does exist. It is not a committed receipt and cannot earn credit.
+- **Knockout** (`refuse_unprepared_objective_write` call removed from `tool_service`): the self-win returns. `closedwon` is written, and `deals_won` is VERIFIED SUCCESS and counted, along with the other metrics. Restored afterwards.
+- **Positive path unchanged:** CesarJr's `qualify_crm_deal_preflight.py` (next step only) 6 passed. `test_objective_governed_write_binding.py` 135 passed. Hosted CI: NOT RUN.
+- **Scope checks:**
+  - For HubSpot, `crm.deal.update` binds only to `hubspot.deals.update`.
+  - `objective_run` comes from step `params.play.objective_id`, which the probe confirms is set on Goal execute, with a fail-closed run read as fallback.
+- **Residuals, not blocking:**
+  - The guard covers HubSpot only. Salesforce and Pipedrive deal updates on a Goal run are unconstrained, and whether they can match a `deals_won` recipe is unverified.
+  - No measurement-side veto: credit still depends on the write-side refusal alone.
+- **Finding 2 (`_record_open` too strict on real HubSpot) is still open.**
+  - Core holds its fix (5ff782e15, not on development) because founder test 3cc5898ef `qualify_hubspot_binding_boundary.py` pins the default-property read and expects "did not confirm the selected record is open".
+  - Real-HubSpot v2 confirmation stays fail-closed. This is a founder decision.
+- `deals_won` and MTTR W1/W2: **NOT RUN**. No pin. M1: **NOT CERTIFIED**.
