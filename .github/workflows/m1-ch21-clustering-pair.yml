@@ -1,0 +1,132 @@
+name: CH-21 paired startup across deferred query clustering
+
+# Dedicated evidence for this exact historical delta. No final-pin or adaptive triggers.
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m1-ch21-clustering-pair.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  paired-startup:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BEFORE: '916b1a841afe24bd0704a5c914d92e69da132740'
+      AFTER: '245048ac8086700624725ef631dc96c5c785517d'
+      HARNESS: '15f5f7418e63f08f89c7637d27d0ca010b28d96d'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify the intervention and resolve one environment for all four processes
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD~2)" = "$AFTER"
+          test "$(git rev-parse "$AFTER^")" = "$BEFORE"
+          test "$(git rev-parse "$BEFORE^{tree}")" = '5a082176c11470920ed45009faff8eae4badde39'
+          test "$(git rev-parse "$AFTER^{tree}")" = 'ad48814f6bd38fda38efff975cc55d1d25e03fa6'
+          test "$(git diff --name-only "$BEFORE" "$AFTER")" = \
+            "$(printf '%s\n' backend/app/ml/clustering.py scripts/ci/qualify_backend_startup.py)"
+          git diff --exit-code --quiet "$AFTER" HEAD -- backend scripts/ci
+          out="$RUNNER_TEMP/ch21"
+          mkdir "$out"
+          git rev-parse HEAD HEAD^{tree} | tee "$out/workflow-source.txt"
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$out/workflow-source.txt"
+          python --version | tee "$out/python.txt"
+          /usr/lib/postgresql/16/bin/postgres --version | tee "$out/postgres.txt"
+          cd backend
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+          python -m pip list --format=freeze --disable-pip-version-check > "$out/packages.txt"
+
+      - name: Measure before then after and reverse order with the original signed cohort
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ch21"
+          probe="$RUNNER_TEMP/ch21-probe"
+          mkdir "$probe"
+          # Observe only outside the existing timers. No replacement of any app callable.
+          cat > "$probe/clustering_probe.py" <<'PY'
+          import sys
+          import pytest
+
+          @pytest.fixture(autouse=True)
+          def cluster_presence(record_testsuite_property):
+              required = {"app.main", "app.ml.model_catalog", "app.ml.clustering"}
+              assert required.isdisjoint(sys.modules) and "sklearn.cluster" not in sys.modules
+              yield
+              assert required.issubset(sys.modules)
+              record_testsuite_property("cluster_loaded", int("sklearn.cluster" in sys.modules))
+          PY
+          sha256sum < "$probe/clustering_probe.py" > "$out/probe.sha256"
+          for sample in before-A after-A after-B before-B; do
+            side=${sample%-*}
+            arm=${sample#*-}
+            ref="$BEFORE"
+            if [[ "$side" == after ]]; then ref="$AFTER"; fi
+            dir="$out/$side"
+            mkdir -p "$dir/goal-evidence"
+            git checkout --quiet --detach "$ref"
+            test "$(git rev-parse HEAD)" = "$ref"
+            test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+            git diff --quiet
+            test "$(git rev-parse HEAD:scripts/ci/measure_goal_reads.py)" = "$HARNESS"
+            echo "$sample $ref $(git rev-parse HEAD^{tree}) $HARNESS" | tee -a "$out/order.txt"
+            cd backend
+            python -m pip list --format=freeze --disable-pip-version-check | cmp - "$out/packages.txt"
+            sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" \
+              APP_ENV=test PYTHONPATH=".:$probe" PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 DISABLE_AI=true \
+              HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-only-signed-goal-baseline-key \
+              "$(command -v python)" -m pytest -q -rs --tb=short --show-capture=no \
+                -p tests.offline_network_guard -p clustering_probe --junitxml="$dir/goal-evidence/$arm.xml" \
+                ../scripts/ci/measure_goal_reads.py::test_signed_goal_reads
+            cd ..
+            git diff --quiet
+          done
+          git checkout --quiet --detach "$GITHUB_SHA"
+          for side in before after; do
+            (cd "$out/$side" && PYTHONPATH="$GITHUB_WORKSPACE/backend" \
+              python -B "$GITHUB_WORKSPACE/scripts/ci/measure_goal_reads.py" | tee summary.json)
+          done
+          cd "$out"
+          python - <<'PY'
+          import json
+          from xml.etree import ElementTree as ET
+
+          # Primary measurement = cold wall time, paired after minus before.
+          # Report both orders. There is no preset latency or speedup threshold.
+          rows = {}
+          for side in ("before", "after"):
+              with open(side + "/summary.json") as stream:
+                  rows[side] = json.load(stream)
+              for arm in ("A", "B"):
+                  t = ET.parse(f"{side}/goal-evidence/{arm}.xml")
+                  loaded, = [p.get("value") for p in t.iter("property") if p.get("name") == "cluster_loaded"]
+                  assert loaded == ("1" if side == "before" else "0")
+                  r = rows[side][arm]
+                  assert r["startup_ms"] > 0 and r["startup_cpu_ms"] > 0 and r["peak_rss_kib"] > 0
+                  assert r["first_sql"] == 4 and r["warm_sql_histogram"] == {"2": 100}
+          for arm in ("A", "B"):
+              print(arm, "startup delta ms", round(rows["after"][arm]["startup_ms"] -
+                                                    rows["before"][arm]["startup_ms"], 4))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ch21-clustering-${{ github.sha }}
+          path: ${{ runner.temp }}/ch21/
+          if-no-files-found: error
