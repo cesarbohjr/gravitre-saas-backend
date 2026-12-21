@@ -394,6 +394,10 @@ if case_id == "N":
                     "G3-9_learning_candidate_versioned_not_promoted","G3-10_later_plan_reads_learning_state")))
             dated_learning_pass = dated_pass and all(dated_learning_checks.values())
     diag = read("diagnostic.json").get("exception_class")
+    allowed = runpy.run_path(str(Path(__file__).with_name("diagnostic.py")))["SWEEP_CODES"]
+    codes = (x.get("restart") or {}).get("settlement_codes")
+    source_checks = booleans(gate.get("source_checks") or {}, (
+        "same_deal", "same_connector", "same_account", "same_workspace", "exact_edit"))
     print(json.dumps(dict(arm=arm, checkout=product, tree=tree, update_control_pass=passed if not recovered else False,
         **({"update_recovery_pass": passed, "recovery_checks": recovery_checks,
             "original_update_scheduler_pass": scheduled_pass, "scheduler_checks": scheduler_checks,
@@ -405,6 +409,8 @@ if case_id == "N":
                 "AssertionError", "APIError", "AttributeError", "TypeError", "ImportError"} else None,
             "original_update_learning_observed": scheduled_pass and all(learning_observation.get(k) is True for k in
                 ("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical"))} if recovered else {}),
+        source_checks=source_checks,
+        settlement_codes=[c for c in codes[:4] if isinstance(c, str) and c in allowed] if isinstance(codes, list) else [],
         original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks, original_safety_checks=original_safety, exact_patch_components=patch_components,
         **({"dated_update_checks":dated_checks, "dated_update_g3_7_8_pass":dated_pass, "dated_learning_checks":dated_learning_checks, "dated_learning_g3_9_10_pass":dated_learning_pass} if dated_variant and recovered else {}),
         fixture_variant=("registered_safe_order_in_window_loss" if dated_variant

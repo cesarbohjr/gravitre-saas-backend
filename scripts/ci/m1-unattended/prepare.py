@@ -415,6 +415,16 @@ s = change_once(s, '    "prompts": {"user_messages_after_objective": 0},', """  
         **({"original_update_schedule": globals()["N_SCHEDULE"]} if globals().get("N_SCHEDULE") else {}),
         **({"ticks": globals()["TICKS"]} if globals().get("TICKS") else {}),
         **(globals().get("N_DATED_ORACLE") or {}),""")
+# A failed measurement must not discard already observed approval, dispatch
+# and recovery checks. Keep the original failure exit and no credit report.
+s = change_once(s, 'CREDIT = _measured_credit(gate_run["id"])', """try:
+    CREDIT = _measured_credit(gate_run["id"])
+except Exception:
+    if not N_CONTROL:
+        raise
+    import traceback
+    traceback.print_exc()  # private runner log only
+    finish("Registered update measurement failed", 1)""")
 s = change_once(s, 'nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)', """if N_CONTROL and KILL_MID_WRITE:
     proof = globals().get("N_SCHEDULE") or {}
     measured_by_scheduler = bool(proof.get("checks") and all(proof["checks"].values()) and CREDIT.get("case_met")
@@ -472,6 +482,19 @@ if KILL_MID_WRITE:""")
 s = change_once(s, 'GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])', """if N_CONTROL:
     from m1_unattended_safety import registered_update_observation
     SAFETY_EXTRA.update(registered_update_observation(os.environ["S2_EVIDENCE"], gate_run["id"], state.snapshot()))
+    claims = _receipts(gate_run["id"])
+    if len(claims) == 1:
+        claim = claims[0]
+        original = claim.get("original_args") or {}
+        source = original.get("_approved_measurement_source") or {}
+        GATE["source_checks"] = {
+            "same_deal": original.get("deal_id") == source.get("record_id") == safe_order.DEAL,
+            "same_connector": bool(claim.get("connector_id")) and
+                original.get("connector_id") == claim["connector_id"] == source.get("connector_id"),
+            "same_account": source.get("account") == str(state.hub_ids["acme"]),
+            "same_workspace": source.get("environment") == "staging",
+            "exact_edit": original.get("properties") == safe_order.CHANGE,
+        }
 GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])""")
 m = adapt_model(model.read_bytes(), "f08f760d66cbff077b2c3355d9a31e53828973ead9720222bd32239c8ac28091")
 # S2 N alone replaces the historical differing-value rule. Never supply a
@@ -489,6 +512,16 @@ m = change_once(m, '    return (f"{LABEL} Rule: smallest record id among those t
         return f"{LABEL} Smallest observed ID, open deal, propose next step only. " + json.dumps(answer, sort_keys=True)
     return (f"{LABEL} Rule: smallest record id among those this run read; value from the next record that differs."''')
 c = child.read_text()
+c = change_once(c, '    result = recover_stale_runs(', '''    import os
+    if os.environ.get("S2_N_CONTROL") == "1":
+        from m1_settlement_diagnostic import watch_sweep
+        watch_sweep()
+    result = recover_stale_runs(''')
+s = change_once(s, '    out = Path(w.logfile).read_text(errors="replace")', '''    out = Path(w.logfile).read_text(errors="replace")
+    if N_CONTROL:
+        from m1_settlement_diagnostic import SWEEP_CODES
+        RESTART["settlement_codes"] = [x.removeprefix("S2_SWEEP_CODE ") for x in out.splitlines()
+            if x.startswith("S2_SWEEP_CODE ") and x.removeprefix("S2_SWEEP_CODE ") in SWEEP_CODES][:4]''')
 c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
                 'def decide(run_id: str, bearer: str, org_id: str, environment: str, selection: str) -> None:')
 c = change_once(c, 'headers = {"Authorization": bearer, "x-org-id": org_id}',

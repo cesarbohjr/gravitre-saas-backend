@@ -306,6 +306,11 @@ cmp -s "$scratch/stack-identity-start.json" "$scratch/stack-identity-end.json"
 install -m 644 "$scratch/stack-identity-start.json" "$out/stack-proof-start.json"
 install -m 644 "$scratch/stack-identity-end.json" "$out/stack-proof.json"
 phase=reduce_unattended
+# The restart wrapper can lose the first exception when its second arm
+# finishes. Keep the original statuses, never stream the private log.
+if [[ "$n_control" == 1 && "$status" != 0 ]]; then
+    "$scratch/venv/bin/python" -I "$work/scripts/ci/m1-unattended/diagnostic.py" "$scratch/private-run-$arm.log"
+fi
 if [[ ! -s "$scratch/home/case-$case_id-$arm.json" ]]; then
     "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \
         "$scratch/private-run-$arm.log" >"$scratch/private-diagnostic.json"

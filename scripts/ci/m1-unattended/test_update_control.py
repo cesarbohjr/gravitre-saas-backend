@@ -228,6 +228,27 @@ class UpdateControlTests(unittest.TestCase):
         self.assertFalse(result.stderr, result.stderr)
         return result.returncode, json.loads(result.stdout)
 
+    def test_failed_driver_reports_only_bounded_fixture_sites(self):
+        from diagnostic import failure_sites
+        lines = ['  File "/private/place/s2_unattended.py", line 1441, in <module>',
+                 '  File "/internal/unknown.py", line 77, in name',
+                 '  File "/secret/safe_order.py", line 12345, in nested',
+                 '  File "/secret/safe_order.py", line 34, in observe_and_close',
+                 'RuntimeError: never export inputs']
+        self.assertEqual(failure_sites(lines), [("driver", 1441), ("source", 34)])
+        self.assertEqual(failure_sites(lines * 12), [("driver", 1441), ("source", 34)] * 4)
+
+    def test_sweep_diagnostics_do_not_export_dynamic_values_or_change_grade(self):
+        def mutate(c, r):
+            r["restart"]["settlement_codes"] = ["private", "claim_lease_active", None]
+            r["in_run_gate"]["source_checks"] = {"same_deal": True, "private": True}
+            r["restart"]["resumed"] = False
+        code, result = self.run_recovery(mutate)
+        self.assertEqual(code, 1)
+        self.assertEqual(result["settlement_codes"], ["claim_lease_active"])
+        self.assertTrue(result["source_checks"]["same_deal"])
+        self.assertNotIn("private", json.dumps(result))
+
     def test_control_exact_update_and_zero_credit_not_gate3_pass(self):
         status, r = self.run_case()
         self.assertEqual(status, 0)
