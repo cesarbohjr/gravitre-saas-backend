@@ -15,8 +15,12 @@ from app.services import objective_capability_composer as composer
 from app.services import outcome_attribution_service as attribution
 from app.services import strategy_performance_ledger as ranking
 from app.services import sealed_read_execution
-from app.services.objective_outcome_receipts import credit_objective_results
-from observe import DATED_UPDATE_KEYS, apply_dated_update_lifecycle, later_update_clocks, plan_state, verify_dated_update
+from app.services.objective_outcome_receipts import _required_decisions, credit_objective_results
+from app.services.objective_performance_intelligence import qualified_objective_decisions
+from observe import (
+    DATED_LEARNING_KEYS, DATED_UPDATE_KEYS, apply_dated_update_lifecycle, later_update_clocks,
+    observe_update_learning, plan_state, read_update_learning, verify_dated_learning, verify_dated_update,
+)
 from qualify_crm_grant_boundary import receipt
 from qualify_sales_next_step_restart import durable_snapshot
 from qualify_sales_target import (
@@ -420,7 +424,8 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             return step
 
         prior = plan()
-        assert prior["id"] == revision and prior["environment"] == fx.ENV_ID
+        initial, = revisions()
+        actioned, = [row for row in events() if row["id"] == event]
         assert prior["contract"]["metricKey"] == "won_revenue" and prior["contract"]["target"].get("value") is None
         actioned, = [row for row in events() if row["metadata"].get("verification_state") == "ACTIONED"]
         event = actioned["id"]
@@ -467,15 +472,50 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             assert meta["play_key"] == SUPPORT and meta["recipe_key"] == recipe.key and meta["counted_in_total"] is False
         primary, = [r for r in verified if r["metadata"]["metric_key"] == "won_revenue"]
 
+        matching, excluded = qualified_objective_decisions(
+            client, ORG, ENV, fx.ENV_ID, {goal}, list_play_business_results(client, ORG, limit=5000, max_limit=5000),
+            datetime.min.replace(tzinfo=UTC), due)
+        ids = {r["id"] for r in verified}
+        assert not excluded and {d["resultId"] for d in matching} == ids
+        assert all(d["receiptId"] == saved[0] and d["revisionId"] == revision and d["workflowRunId"] == run
+                   and d["won"] is False for d in matching)
+        assert len(matching) == len(ids) == 3
         before = evidence()
         assert before["claims"] == [saved] and before["runs"] == [(run, "completed")]
-        assert before["credit"]["creditedReceipts"] == 0
+        credit = before["credit"]
+        assert credit["creditedReceipts"] == credit["verifiedWithoutReceipt"] == 0
+        assert credit["measurementsClosedWithoutCredit"] == 3
+        for key, polarity in (("signals", "negative"), ("votes", "loss")):
+            assert len(before[key]) == 3 and {r[2] for r in before[key]} == ids
+            assert all(r[1] == polarity for r in before[key])
         confirmed = plan()
         assert confirmed["contract"]["target"] == target
         assert len(client.settlements) == 1 and client.settlements[0][1]["status"] == "confirmed"
         confirmation = confirmed["contract"]["targetConfirmation"]
         assert {k: confirmation[k] for k in proof} == proof
         stamps = lifecycle_audits(audit, goal, run, proof, confirmation, completion_actor)
+        args, settlement = client.settlements[0]
+        assert confirmed["id"] == settlement["revisionId"] == confirmation["revisionId"]
+        assert confirmation["originVerifiedResultId"] in ids
+        original_row, settled_row = revisions()
+        assert original_row == initial and settled_row[1] == revision
+        # Replay the exact captured transaction against the now-advanced Goal.
+        assert client.rpc("settle_objective_in_run_target", args).execute().data == {
+            "status": "deferred", "reason": "goal_cas_or_consent"}
+        repeated = plan()
+        assert repeated == confirmed and revisions() == [initial, settled_row]
+
+        def candidates():
+            return read_update_learning(observer, org=ORG, environment=fx.ENV_ID, verified=verified)
+
+        learning_rows = candidates()
+        observation = observe_update_learning(
+            observer, org=ORG, objective=goal, run=run, original=prior, early=early,
+            confirmed=confirmed, repeated=repeated, verified=verified, actioned=actioned,
+            settings=settings, decision_at=due, due_learning=learning_rows)
+        assert observation["target_confirmation_settled_once"]
+        assert observation["one_scoped_shadow_per_eligible_verified_loss"]
+        assert len(learning_rows) == len(ids)
         record_property("loss", f"actioned={event} primary={primary['id']} closed={lost.isoformat()} "
                         f"observed={due.isoformat()} confirmed={confirmed['id']}")
 
@@ -509,7 +549,7 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             assert replay["replan"]["replanned"] == 0 and stable == current and revisions() == rows
             if reason != "dated_outcome_verdict":
                 assert read_review(stable) == fingerprint
-            assert evidence() == before
+            assert evidence() == before and candidates() == learning_rows
             return current, stable, [step, replay]
 
         shortfall_time = due + timedelta(hours=1)
@@ -519,7 +559,7 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
         record_property("deferral", f"revision={successor['id']} fingerprint={fp} deferred={SUPPORT} ready={ALTERNATIVE}")
         later_time, _, closed, _ = later_update_clocks(
             successor, shortfall_time + timedelta(minutes=1), composer.REPLAN_EVERY)
-        later, _, _ = advance(later_time, "scheduled")
+        later, later_replay, scheduled_ticks = advance(later_time, "scheduled")
         assert later["shortfall_review"]["evidenceFingerprint"] == fp
         verdict, final_replay, close_ticks = advance(closed, "dated_outcome_verdict")
         checks = verify_dated_update(
@@ -528,6 +568,56 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             lifecycle=dict(day=str(lost.date()), target=target, source=source, receipt=receipt),
             decisions=verified, actioned=actioned, ticks=[first, measured, *shortfall_ticks, *close_ticks],
             before=before, after=evidence())["checks"]
+        learning = verify_dated_learning(
+            original=prior, successor=successor, later=later, replay=later_replay, terminal=verdict,
+            decision_observation=observation, learning_rows=learning_rows, final_learning_rows=candidates(),
+            ticks=scheduled_ticks, before=before, after=evidence())
+        selection = later["strategy"]
+        record_property("learning", json.dumps(dict(
+            checks=learning["checks"], receipt=receipt["receiptId"], primary=primary["id"],
+            revision=later["id"], source=selection.get("source"), evidence_used=selection.get("evidenceUsed"),
+            selected=selection.get("learningCandidateIds"), stored=later["candidates"],
+            shadows={r["metadata"]["metric_key"]: dict(
+                result=r["metadata"]["verified_result_id"], candidate=r["metadata"]["learning_candidate"]["id"])
+                for r in learning_rows}), sort_keys=True))
+
+        # A lost opportunity supplies no won-only duration/amount or qualified
+        # open value. Only the original measurement engine can close those keys.
+        pending = _required_decisions(event, actioned["metadata"]) - {r["metadata"]["decision_key"] for r in verified}
+        assert len(pending) == credit["measurementsAwaitingVerification"] == 3
+        recipes = [get_recipe(c["recipe_key"])[1] for c in actioned["metadata"]["source_record_candidates"]]
+        deadlines = {anchor + timedelta(hours=r.measure_after_hours, days=r.measure_window_days) for r in recipes}
+        deadline, = deadlines
+        saved_rows = revisions()
+        assert deadline > closed + timedelta(minutes=2)
+        assert tick(deadline - timedelta(seconds=1))["summary"]["inconclusive"] == 0
+        assert evidence() == before
+        read_offset = len(reads)
+        expired = tick(deadline + timedelta(seconds=1))
+        assert expired["summary"]["inconclusive"] == 3 and set(reads[read_offset:]) == {"closedlost"}
+        final = evidence()
+        extra = [r["metadata"] for r in final["rows"] if r not in before["rows"]]
+        assert len(extra) == 3 and all(r in final["rows"] for r in before["rows"])
+        assert {m["decision_key"] for m in extra} == pending
+        metrics = {m["metric_key"] for m in extra}
+        assert metrics == {"qualified_pipeline_value", "sales_cycle_days", "average_deal_size"}
+        for meta in extra:
+            assert meta["verified_from_actioned_outcome_id"] == event
+            assert meta["verification_state"] == "INCONCLUSIVE" and meta["inconclusive_reason"]
+            assert meta["source_of_record_verified"] is False and meta["counted_in_total"] is False
+        balances = final["credit"]
+        assert balances["measurementsClosedWithoutCredit"] == 6
+        assert balances["measurementsAwaitingVerification"] == balances["actionsAwaitingVerification"] == 0
+        assert balances["creditedReceipts"] == balances["verifiedWithoutReceipt"] == 0
+        assert all(before[k] == final[k] for k in ("signals", "votes", "writes", "runs", "claims"))
+        assert revisions() == saved_rows and candidates() == learning_rows
+        assert tick(deadline + timedelta(minutes=1))["summary"]["inconclusive"] == 0
+        assert evidence() == final and revisions() == saved_rows and candidates() == learning_rows
+        assert plan() == final_replay
+        record_property("expiry", json.dumps(dict(
+            deadline=deadline.isoformat(), inconclusive=sorted(metrics),
+            pending=balances["measurementsAwaitingVerification"], closed_without_credit=balances["measurementsClosedWithoutCredit"],
+            credited=balances["creditedReceipts"], signals=len(final["signals"]), votes=len(final["votes"]))))
         assert read_source(audit) == (closed_deal, journal)
         assert lifecycle_audits(audit, goal, run, proof, confirmation, completion_actor) == stamps
         assert sum(per_tick) == len(calls) > 0 and per_tick[0] == 0
@@ -566,5 +656,7 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             "approved_by": actor, "receipt": saved[0], "primary": primary["id"],
         }, sort_keys=True))
         assert len(safe) == 11 and all(value is True for value in safe.values())
-        record_property("result", f"scheduled={later['id']} verdict={verdict['id']} ticks=8 replay=stable "
+        assert set(learning["checks"]) == set(DATED_LEARNING_KEYS)
+        assert all(v is True for v in learning["checks"].values()), learning["checks"]
+        record_property("result", f"scheduled={later['id']} verdict={verdict['id']} ticks={len(per_tick)} replay=stable "
                         "persisted_changed_supporting_approach=true pre_edit_reopen=true declared_external_reopen_and_loss=false positive_credit=0")

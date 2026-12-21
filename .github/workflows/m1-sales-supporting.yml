@@ -33,7 +33,7 @@ jobs:
           python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
           python -m pip check
           git diff --exit-code --quiet
-      - name: Verify rate-limited reads, interrupted edit, automatic recovery, dated loss and replay
+      - name: Verify recovered sales receipt, later saved plan and measurement expiry after interruption
         working-directory: backend
         run: |
           set -euo pipefail
@@ -58,7 +58,7 @@ jobs:
           props = list(case.iter("property"))
           expected = ("origin", "registered", "source", "loss", "deferral", "checks", "safe_checks",
                       "safe_order", "measurement_audit", "result", "altered", "safety",
-                      "checkpoint", "checkpoint", "recovery")
+                      "checkpoint", "checkpoint", "recovery", "learning", "expiry")
           assert Counter(x.get("name") for x in props) == Counter(expected)
           values = {p.get("name"): p.get("value") for p in props}
           interrupted, pickup = [p.get("value") for p in props if p.get("name") == "checkpoint"]
@@ -71,7 +71,17 @@ jobs:
           assert f"actioned={recovered['actioned']}" in values["loss"]
           audit = json.loads(values["measurement_audit"])
           counts = audit["reads_by_tick"]
-          assert len(counts) == 8 and counts[0] == 0 and counts[1] > 0
+          assert len(counts) == 11 and counts[0] == 0 and counts[1] > 0 and counts[9] > 0
+          learning = json.loads(values["learning"])
+          assert learning["receipt"] == recovered["receipt"]
+          assert len(learning["checks"]) == 6 and all(v is True for v in learning["checks"].values())
+          primary = learning["shadows"]["won_revenue"]
+          assert primary["result"] == learning["primary"] == json.loads(values["safe_order"])["primary"]
+          assert primary["candidate"] in learning["selected"] and primary["candidate"] in learning["stored"]
+          assert learning["evidence_used"] is False and f"scheduled={learning['revision']}" in values["result"]
+          expiry = json.loads(values["expiry"])
+          assert expiry["credited"] == expiry["pending"] == 0 and expiry["closed_without_credit"] == 6
+          assert len(expiry["inconclusive"]) == expiry["signals"] == expiry["votes"] == 3
           assert len(audit["log_ids"]) == len(set(audit["log_ids"])) == 2 * sum(counts)
           assert set(audit["lifecycle"]) == {"confirmed", "completed", "settled"}
           print(f"Measurement audit: {sum(counts)} reads with requested and completed SQL rows")
