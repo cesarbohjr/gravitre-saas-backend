@@ -33,7 +33,7 @@ jobs:
           python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
           python -m pip check
           git diff --exit-code --quiet
-      - name: Verify the signed supporting loss, persisted review, scheduled readback and replay
+      - name: Verify rate-limited reads, interrupted edit, automatic recovery, dated loss and replay
         working-directory: backend
         run: |
           set -euo pipefail
@@ -46,18 +46,29 @@ jobs:
               SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
               SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
               "$4" -m pytest -q -rs -p tests.offline_network_guard -o junit_family=legacy --tb=short -p no:cacheprovider --show-capture=no --log-cli-level=WARNING --junitxml=../sales-evidence/signed.xml \
-              ../scripts/ci/qualify_sales_supporting.py
+              ../scripts/ci/qualify_sales_supporting.py::test_signed_supporting_play_recovery
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
           python - <<'PY'
           import json
           import xml.etree.ElementTree as ET
           from collections import Counter
           case, = ET.parse("../sales-evidence/signed.xml").iter("testcase")
-          assert case.get("name") == "test_signed_supporting_play_deferral"
+          assert case.get("name") == "test_signed_supporting_play_recovery"
           assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
           props = list(case.iter("property"))
-          assert Counter(x.get("name") for x in props) == Counter(("origin","registered","source","loss","deferral","checks","safe_checks","safe_order","measurement_audit","result"))
+          expected = ("origin", "registered", "source", "loss", "deferral", "checks", "safe_checks",
+                      "safe_order", "measurement_audit", "result", "altered", "safety",
+                      "checkpoint", "checkpoint", "recovery")
+          assert Counter(x.get("name") for x in props) == Counter(expected)
           values = {p.get("name"): p.get("value") for p in props}
+          interrupted, pickup = [p.get("value") for p in props if p.get("name") == "checkpoint"]
+          recovered = json.loads(values["recovery"])
+          assert "SIGKILL before acknowledgement" in interrupted and interrupted.endswith(recovered["receipt"])
+          assert "scheduler_scans=[0, 1, 0]" in pickup
+          assert "burst 2/2" in values["safety"]
+          assert recovered["receipt"] == json.loads(values["safe_order"])["receipt"]
+          assert f"run={recovered['run']}" in values["origin"]
+          assert f"actioned={recovered['actioned']}" in values["loss"]
           audit = json.loads(values["measurement_audit"])
           counts = audit["reads_by_tick"]
           assert len(counts) == 8 and counts[0] == 0 and counts[1] > 0

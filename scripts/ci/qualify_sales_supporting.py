@@ -18,10 +18,11 @@ from app.services import sealed_read_execution
 from app.services.objective_outcome_receipts import credit_objective_results
 from observe import DATED_UPDATE_KEYS, apply_dated_update_lifecycle, later_update_clocks, plan_state, verify_dated_update
 from qualify_crm_grant_boundary import receipt
+from qualify_sales_next_step_restart import durable_snapshot
 from qualify_sales_target import (
     ACCOUNT, ACTION, BASE, CHANGE, CID, DEAL, ENV, OPEN, ORG, STATEMENT, TARGET,
     MeasurementClient, _ReadClient, application, fx, hubspot, install, plan_decision_id,
-    pristine, sales_source, signed, transport, workspace,
+    interrupt_and_recover, pristine, sales_source, signed, transport, workspace,
 )
 from scheduler_tick import run_product_tick
 
@@ -165,6 +166,22 @@ def grade_safe_reopen_next_step_loss(*, snapshots, journal, recorded_at, run, sa
 
 
 def test_signed_supporting_play_deferral(monkeypatch, record_property):
+    exercise_supporting_play(monkeypatch, record_property, interrupt=False)
+
+
+def test_signed_supporting_play_recovery(monkeypatch, record_property):
+    exercise_supporting_play(monkeypatch, record_property, interrupt=True)
+
+
+def actioned_receipt(reader, run):
+    (event, link), = reader.execute("""SELECT id::text, metadata->'governed_receipt'
+        FROM intelligence_outcome_events WHERE org_id=%s AND workflow_run_id=%s
+        AND metadata->>'verification_state'='ACTIONED'""", (ORG, run)).fetchall()
+    assert link["runId"] == run
+    return event, link
+
+
+def exercise_supporting_play(monkeypatch, record_property, *, interrupt):
     with workspace(monkeypatch) as (db, pg, client, settings, http, approver):
         prior_reads = prepare_reopened_deal(db)
         member, reviewer = signed(fx.REQUESTER, settings), signed(fx.REVIEWER, settings)
@@ -180,9 +197,16 @@ def test_signed_supporting_play_deferral(monkeypatch, record_property):
         assert state == "pending_approval" and not calls
         pristine(db)
         path = f"/api/workflows/runs/{run}"
+        assert http.post(path + "/approve", headers=member, json={}).status_code == 403
+        assert not calls
+        pristine(db)
         research = http.post(path + "/approve", headers=reviewer, json={})
         assert research.status_code == 200 and research.json()["status"] == "awaiting_approval"
-        packet = research.json()["objectiveResearch"]["targetResearch"]
+        research_result = research.json()["objectiveResearch"]
+        assert db.execute("""SELECT actor_id::text,metadata FROM audit_events WHERE org_id=%s
+            AND resource_id=%s AND action='objective.approved_research'""", (ORG, run)).fetchall() == [
+                (fx.REVIEWER, research_result)]
+        packet = research_result["targetResearch"]
         assert packet["status"] == "proposal" and packet["executionAuthorized"] is False
         assert all(("evidence", f"/crm/v3/objects/deals/{rid}") in calls for rid in history)
         shown = http.get(path, headers=approver).json()["run"]["parameters"]["_graph_execution"]["approval_context"]
@@ -195,11 +219,40 @@ def test_signed_supporting_play_deferral(monkeypatch, record_property):
         pristine(db)
         approval = {"decision": "approved", "targetConfirmation": {
             key: offer[key] for key in ("gateId", "evidenceFingerprint")}}
-        final = http.post(path + "/resume", headers=approver, json=approval)
-        assert final.status_code == 200 and final.json()["status"] == "completed", (
-            final.status_code, [step.get("error_code") for step in final.json().get("steps", [])])
-        assert [p for method, p in calls if method == "PATCH"] == [f"/crm/v3/objects/deals/{DEAL}"]
-        assert http.post(path + "/resume", headers=approver, json=approval).status_code == 400
+        resume = path + "/resume"
+        before = list(calls)
+        assert http.post(resume, headers=member, json=approval).status_code == 403
+        selection = approval["targetConfirmation"]
+        for choice in (None, {**selection, "evidenceFingerprint": "0"*64}, {**selection, "gateId": "other"}):
+            body = {"decision": "approved"} if choice is None else {**approval, "targetConfirmation": choice}
+            reply = http.post(resume, headers=approver, json=body)
+            assert reply.status_code == 400 and reply.json()["detail"] == "Explicit research target confirmation required"
+            pending = http.get(path, headers=approver).json()["run"]
+            assert pending["status"] == "awaiting_approval" and calls == before
+            assert pending["parameters"]["_graph_execution"]["approval_context"] == shown
+            assert not db.execute("SELECT id FROM audit_events WHERE action='objective.in_run_target_confirmed'").fetchall()
+            pristine(db)
+
+        if interrupt:
+            # Reuse the signed worker and the actual bucket, scheduler and receipt
+            # reconciler. The parent keeps the independent source journal alive.
+            interrupt_and_recover(pg, db, settings, run, calls, approval, record_property)
+            final = http.get(path, headers=approver)
+            assert final.status_code == 200 and final.json()["run"]["status"] == "completed"
+        else:
+            final = http.post(resume, headers=approver, json=approval)
+            assert final.status_code == 200 and final.json()["status"] == "completed", (
+                final.status_code, [step.get("error_code") for step in final.json().get("steps", [])])
+        detail = f"/crm/v3/objects/deals/{DEAL}"
+        assert [p for method, p in calls if method == "PATCH"] == [detail]
+        if interrupt:
+            assert calls[calls.index(("PATCH", detail)) + 1:] == [("GET", detail)]
+        terminal = durable_snapshot(db.info.dsn, run, workflow, recovered=interrupt)
+        original = actioned_receipt(db, run)
+        prior_calls = list(calls)
+        assert http.post(resume, headers=approver, json=approval).status_code == 400
+        assert calls == prior_calls
+        assert durable_snapshot(db.info.dsn, run, workflow, recovered=interrupt) == terminal
 
         # The original continuation has already run. Activate an existing ready
         # alternative for the same Goal without launching a second workflow.
@@ -218,13 +271,28 @@ def test_signed_supporting_play_deferral(monkeypatch, record_property):
             seal, = params[fx.APPROVAL_SCOPE_KEY][fx.GATE_SEALS_KEY]
             assert all(seal[k] == proposed[k] for k in ("invoke_action", "arguments", "fingerprint"))
             saved = receipt(audit, run)
+            assert actioned_receipt(audit, run) == original
+            assert original[1]["receiptId"] == saved[0]
             (actor, proof), = audit.execute("""SELECT actor_id::text,metadata FROM audit_events
                 WHERE org_id=%s AND resource_id=%s AND action='objective.in_run_target_confirmed'""",
                 (ORG, run)).fetchall()
             assert actor == fx.SECOND and proof["evidenceFingerprint"] == offer["evidenceFingerprint"]
             assert proof["target"]["value"] == 12000 and proof["target"]["currency"] == "USD"
             record_property("origin", f"goal={goal} revision={rev} decision={decision} run={run} receipt={saved[0]}")
-            observe(db, audit, pg, settings, goal, rev, run, saved, actor, proof, prior_reads, record_property)
+            observe(db, audit, pg, settings, goal, rev, run, saved, actor, proof, prior_reads,
+                    record_property, completion_actor=fx.REQUESTER if interrupt else fx.SECOND)
+            if interrupt:
+                baseline, reconciled, _, _, completed = terminal
+                assert audit.execute("SELECT id::text FROM agent_action_outcomes").fetchall() == [(baseline["id"],)]
+                assert audit.execute("""SELECT to_jsonb(l) FROM audit_logs l
+                    WHERE action='workflow.run.write_reconciled'""").fetchall() == [(reconciled,)]
+                assert audit.execute("""SELECT to_jsonb(e) FROM intelligence_outcome_events e
+                    WHERE outcome_event='workflow_executed'""").fetchall() == [(completed,)]
+                assert actioned_receipt(audit, run) == original
+                record_property("recovery", json.dumps(dict(
+                    run=run, receipt=saved[0], generation=saved[2], baseline=baseline["id"],
+                    reconciliation=reconciled["id"], completion=completed["id"], actioned=original[0],
+                ), sort_keys=True))
 
 
 def measurement_logs(audit):
@@ -247,14 +315,14 @@ def verify_measurement_delta(previous, current, count):
     return [row[0] for row in fresh]
 
 
-def lifecycle_audits(audit, goal, run, proof, confirmation):
+def lifecycle_audits(audit, goal, run, proof, confirmation, completion_actor):
     # The signed lifecycle and the generic scheduler reads have different identities.
     delivery = outcome_delivery_id(ORG, run, "completed", "audit")
     for table, column in (("audit_events", "metadata"), ("audit_logs", "details")):
         assert audit.execute(f"""SELECT id::text, actor_id::text, {column}->>'status' FROM {table}
             WHERE org_id=%s AND resource_id=%s AND resource_type='workflow_run'
             AND action='workflow.execute.completed'""", (ORG, run)).fetchall() == [
-                (delivery, fx.SECOND, "completed")]
+                (delivery, completion_actor, "completed")]
     (confirmed, actor, details), = audit.execute("""SELECT id::text, actor_id::text, metadata FROM audit_events
         WHERE org_id=%s AND resource_id=%s AND action='objective.in_run_target_confirmed'""",
         (ORG, run)).fetchall()
@@ -269,7 +337,7 @@ def lifecycle_audits(audit, goal, run, proof, confirmation):
     return dict(completed=delivery, confirmed=confirmed, settled=settled)
 
 
-def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, prior_reads, record_property):
+def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, prior_reads, record_property, *, completion_actor):
     with pytest.MonkeyPatch.context() as patch:
         db.execute("SET request.jwt.claim.role='service_role'")
         client, observer = MeasurementClient(db, pg), _ReadClient(audit)
@@ -407,7 +475,7 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
         assert len(client.settlements) == 1 and client.settlements[0][1]["status"] == "confirmed"
         confirmation = confirmed["contract"]["targetConfirmation"]
         assert {k: confirmation[k] for k in proof} == proof
-        stamps = lifecycle_audits(audit, goal, run, proof, confirmation)
+        stamps = lifecycle_audits(audit, goal, run, proof, confirmation, completion_actor)
         record_property("loss", f"actioned={event} primary={primary['id']} closed={lost.isoformat()} "
                         f"observed={due.isoformat()} confirmed={confirmed['id']}")
 
@@ -461,7 +529,7 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             decisions=verified, actioned=actioned, ticks=[first, measured, *shortfall_ticks, *close_ticks],
             before=before, after=evidence())["checks"]
         assert read_source(audit) == (closed_deal, journal)
-        assert lifecycle_audits(audit, goal, run, proof, confirmation) == stamps
+        assert lifecycle_audits(audit, goal, run, proof, confirmation, completion_actor) == stamps
         assert sum(per_tick) == len(calls) > 0 and per_tick[0] == 0
         assert len(reads) == 2 * len(calls)
         assert len(set(tool_ids)) == 2 * len(calls)
