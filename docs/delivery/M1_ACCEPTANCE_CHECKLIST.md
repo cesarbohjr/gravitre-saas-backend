@@ -1,5 +1,11 @@
 # M1 acceptance checklist
 
+## Mandatory M1 task: pre-breach SLA decision effectiveness
+
+- [ ] **Nexus / NEXUS-LEARN-001, F7.** Demonstrate that the real ticket decision path issues a useful warning before the original SLA deadline. Use at least **60 nonsynthetic, source-linked labels independently reviewed by a human**, and an independent chronological holdout scored using only features available at the decision time. Bind each decision to the authorized workspace, ticket, original deadline, observation time, source, consent and model version. Compare warning lead time and false alerts against a fixed baseline, with the scoring criteria fixed before evaluation. Independently review the result on the M1 candidate and retain the source-linked, privacy-safe evidence.
+- **Status: OPEN.** The signed diagnostic and no-feature abstention checks are not this acceptance proof. This task is required for M1 sign-off. It does not authorize new access, paid or live provider calls, production changes, or enabling learning.
+
+
 **Status:** NOT CERTIFIED. **M1 owner:** Nexus. **Repository:** `cesarbohjr/gravitre-saas-backend`. **[Current independent review handoff](branch-consolidation-20261216/README.md#m1-closeout-evidence-matrix--2026-12-20).** Issue #638 is historical.
 
 **NEXUS-DG-001 • Stale execution refused • Gate 4 PARTIAL.** [36b74caee3ab0c316557b3f7104271d43f3dc7ac](https://github.com/cesarbohjr/gravitre-saas-backend/commit/36b74caee3ab0c316557b3f7104271d43f3dc7ac) / tree `521a6de872c2ed02a0c27689b1e4cdd3cb55394d`. [Matched signed test](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50656893338/job/156310734537#step:6:1) passed with zero skips. With five verified synthetic losses fixed, the unconfirmed replacement and the superseded revision each received HTTP 409 in the corresponding arm. The current revision reached Play entry in each arm. No workflow started and no credit was added. [Scope and independent review handoff](branch-consolidation-20261216/README.md#signed-strategy-review-and-execution--36b74cae). Native effectiveness remains open.
