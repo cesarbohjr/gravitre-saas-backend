@@ -9040,3 +9040,23 @@ Verdict: **finding 2 fixed. No defect.**
 - Only the Nexus disposable probe (uncommitted) caught that knockout. Until Core commits an `invoke_tool`-level test, the wiring that blocks self-credit is unprotected against regression.
 - Expected Core test: ordinary Goal execute proposes `dealstage: closedwon`; it must be refused with `objective_write_contract`, with 0 provider writes, no committed receipt and no `deals_won` credit. Nexus will review it with the same knockout.
 - The verdict on 17823c5c7 behaviour stands (no defect). Salesforce and Pipedrive bindings of `crm.deal.update` remain outside the HubSpot-only scope.
+
+### Integration — 2026-12-21 — correction to 6e1d4614c and check of Core `de01d907f`
+
+- **Correction 1: finding 2 is no longer held.**
+  - 6e1d4614c said Nexus finding 2 was held. Core had already shipped it as `de01d907f`, after CesarJr's `bfbfdb463`, one minute before that entry.
+  - Nexus reviewed it with no defect (`f354a35a4`).
+- **Correction 2: the dispatch wiring of `17823c5c7` is proven, but only by an uncommitted probe.**
+  - Nexus re-ran its signed disposable closedwon probe through ordinary Goal execute (`72003fb4e`). With the `invoke_tool` call removed, the self-win returns. So the wiring is proven by that probe.
+  - The probe is not committed. Committed tests still pass with the call removed (135/135).
+  - The request to Core for a committed regression guard stands.
+- **Local check of `de01d907f` (governed deal re-read requests `dealstage`, `hs_is_closed`, `hs_is_closed_won`):**
+  - `test_objective_governed_write_binding.py`: 136 passed.
+  - Knockout with the parent `objective_capability_binding.py`: 3 failures (bind and dispatch re-read of the open deal, closed-flag request).
+  - The `hubspot.deals.get` executor passes `properties` to `get_deal`. Its `["hs_next_step"]` restriction applies only to the `stale_run_reconcile` recovery step, not to this re-read.
+  - CesarJr's `qualify_hubspot_binding_boundary.py` and `qualify_crm_deal_preflight.py`: NOT RUN locally (`msp_local_config` is missing in this container).
+- **Not done:** hosted CI on `17823c5c7`/`de01d907f`: NOT RUN.
+- **Status:**
+  - `deals_won` and MTTR W1/W2: NOT RUN.
+  - No pin exists. Head at writing is `ebcf1203b`.
+  - M1: NOT CERTIFIED.
