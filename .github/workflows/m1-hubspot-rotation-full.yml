@@ -1,0 +1,125 @@
+name: M1 HubSpot rotation candidate (disposable only)
+on:
+  push:
+    branches: [development]
+    paths:
+      - 'scripts/ci/fixtures/hubspot_rotation_guard.sql'
+      - 'scripts/ci/fixtures/hubspot_rotation.patch'
+      - 'scripts/ci/qualify_hubspot_rotation_full.py'
+      - '.github/workflows/m1-hubspot-rotation-full.yml'
+permissions:
+  contents: read
+jobs:
+  authority:
+    if: github.ref == 'refs/heads/development' && github.repository == 'cesarbohjr/gravitre-saas-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - uses: docker/setup-docker-action@b60f85385d03ac8acfca6d9996982511d8620a19
+        with:
+          version: v28.5.1
+          set-host: true
+      - name: Pin development source and migration inventory
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          mkdir reservation-evidence
+          git rev-parse HEAD HEAD^{tree} HEAD:supabase/migrations | tee reservation-evidence/source.txt
+      - name: Replay full schema and test proposed rotation over loopback PostgREST
+        run: |
+          set -euo pipefail
+          state=$(mktemp)
+          env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="${DOCKER_HOST:?}" \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            MSP_BOOTSTRAP_ONLY=1 MSP_BOOTSTRAP_STATE="$state" bash scripts/ci/qualify-msp-first-client.sh \
+            | tee reservation-evidence/bootstrap.log
+          d=$(cat "$state")
+          test -d "$d/stack" && test -f "$d/config/local.json"
+          trap '"$d/bin/supabase" stop --no-backup --workdir "$d/stack" >/dev/null 2>&1 || true' EXIT
+          git archive HEAD scripts/ci | tar xf - -C "$d"
+          # Apply only to the throwaway archive. No change in product source or migration inventory.
+          (cd "$d" && git apply --check scripts/ci/fixtures/hubspot_rotation.patch && git apply scripts/ci/fixtures/hubspot_rotation.patch)
+          sha256sum "$d"/backend/app/connectors/{repository,hubspot_oauth}.py | sed 's| .*/|  |' | tee reservation-evidence/overlay.txt
+          docker exec -i supabase_db_stack psql -Xqw -h /var/run/postgresql -U postgres -d postgres \
+            -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate < "$d/scripts/ci/fixtures/hubspot_rotation_guard.sql"
+          python -m venv --copies "$d/probe"
+          "$d/probe/bin/python" -m pip install --quiet --no-cache-dir --no-compile -r "$d/backend/requirements-dev.txt"
+          "$d/probe/bin/python" -m pip check
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin goalfixture
+          sudo install -d -o goalfixture -m 700 "$d/proof"
+          sudo chown -R goalfixture "$d/config"
+          uid=$(id -u goalfixture)
+          for fw in iptables ip6tables; do
+            sudo "$fw" -N GOALFIXTURE
+            sudo "$fw" -I OUTPUT 1 -m owner --uid-owner "$uid" -j GOALFIXTURE
+          done
+          for port in 54321 54322; do
+            sudo iptables -A GOALFIXTURE -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport "$port" -j ACCEPT
+          done
+          for fw in iptables ip6tables; do sudo "$fw" -A GOALFIXTURE -j REJECT; done
+          rc=0
+          umask 077
+          (cd "$d/backend" && sudo -n -u goalfixture env -i PATH=/usr/bin:/bin HOME="$d/proof" APP_ENV=test \
+            LC_ALL=C.UTF-8 PYTHONPATH="$d/backend:$d/backend/tests/integration:$d/scripts/ci" PYTHONDONTWRITEBYTECODE=1 \
+            MSP_LOCAL_CONFIG="$d/config/local.json" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+            SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+            "$d/probe/bin/python" -m pytest --noconftest -q -p no:cacheprovider -o junit_family=legacy --tb=short \
+            --show-capture=no --junitxml="$d/proof/join.xml" ../scripts/ci/qualify_hubspot_rotation_full.py) >"$d/test.log" 2>&1 || rc=$?
+          denied=0
+          for fw in iptables ip6tables; do
+            packets=$(sudo "$fw" -nvxL GOALFIXTURE | awk '$3=="REJECT"{n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')
+            echo "fence: $fw denied packets=$packets"
+            denied=$((denied + packets))
+          done
+          test "$denied" = 0
+          sudo cat "$d/proof/join.xml" > "$d/probe.xml" || true
+          python - "$d/test.log" "$d/probe.xml" <<'PY'
+          import re, sys
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          expected = {"test_existing_writer_preserves_winner","test_old_writer_last",
+                      "test_enrich_returned_generation","test_stale_enrichment","test_refresh_failure_after_rotation"}
+          expected.update(f"test_link_race[{m}]" for m in ("relink","pending","disconnect","failed_clear","relink_failed_clear"))
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          if Path(sys.argv[2]).stat().st_size == 0:
+              print("No JUnit. Types:", sorted(set(re.findall(r"\b[A-Za-z]{2,36}Error\b",log)))[:6])
+              sys.exit(1)
+          cases = list(ET.parse(sys.argv[2]).iter("testcase"))
+          clean = ET.Element("testsuite",tests=str(len(cases)))
+          for c in cases:
+              name=c.get("name")
+              if name not in expected: continue
+              out=ET.SubElement(clean, "testcase", name=name)
+              status=next((t for t in ("error","failure","skipped") if c.find(t) is not None),"passed")
+              print("rotation:", name, status)
+              if status!="passed":
+                  ET.SubElement(out,status)
+                  err=c.find(status).text or ""
+                  print("frames:",re.findall(r"(qualify_hubspot_rotation_full|hubspot_oauth|repository|platform)\.py:(\d+)",err)[-6:],
+                        "types:",sorted(set(re.findall(r"\b[A-Za-z]{2,36}Error\b",err)))[:6],
+                        "codes:", re.findall(r"['\"]code['\"]:\s*['\"]([A-Z0-9]{5,9})['\"]",err)[:3])
+          ET.ElementTree(clean).write("reservation-evidence/results.xml")
+          assert len(cases)==len(expected) and {c.get("name") for c in cases}==expected
+          assert all(c.find(t) is None for c in cases for t in ("failure","error","skipped"))
+          print("rotation: ten checked, zero skips")
+          PY
+          exit "$rc"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hubspot-rotation-candidate-${{ github.sha }}
+          path: reservation-evidence/
+          if-no-files-found: error
+          retention-days: 14

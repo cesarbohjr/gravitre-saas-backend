@@ -1,0 +1,299 @@
+--- a/backend/app/connectors/repository.py
++++ b/backend/app/connectors/repository.py
+@@ -229,6 +229,11 @@
+     settings: Settings,
+ ) -> None:
+     """Upsert secret. Encrypted at rest."""
++    _secret_region(client, org_id, connector_id)
++    _write_secret(client, org_id, connector_id, key_name, plaintext_value, settings)
++
++
++def _secret_region(client: Client, org_id: str, connector_id: str, *, link=None) -> None:
+     org_region = _org_residency(client, org_id)
+     connector_region = _connector_data_region(client, org_id, connector_id)
+     enforce_region_for_connector_tokens(org_region, connector_region)
+@@ -244,7 +249,13 @@
+         if connector.data:
+             config = safe_normalize_stored_dict(connector.data[0], key="config")
+             config["dataRegion"] = org_region
+-            client.table("connectors").update({"config": config}).eq("id", connector_id).eq("org_id", org_id).execute()
++            update = client.table("connectors").update({"config": config}).eq("id", connector_id).eq("org_id", org_id)
++            if link:
++                update = update.eq("hs_link", link)
++            update.execute()
++
++
++def _write_secret(client, org_id, connector_id, key_name, plaintext_value, settings):
+     enc = encrypt_secret(plaintext_value, settings.connector_secrets_encryption_key)
+     existing = (
+         client.table("connector_secrets")
+@@ -267,6 +278,65 @@
+         }).execute()
+ 
+ 
++def hubspot_snapshot(client, org, cid, env, settings, *, pending=False):
++    link = (client.table("connectors").select("hs_link,status,config")
++        .eq("org_id", org).eq("id", cid).eq("environment", env)
++        .eq("type", "hubspot").is_("deleted_at", "null").limit(1).execute()).data
++    if not link or not link[0].get("hs_link") or (link[0].get("config") or {}).get("auth_provider") == "managed":
++        return None, None
++    if link[0]["status"] not in ({"pending_auth"} if pending else ACTIVE_CONNECTOR_STATUSES):
++        return None, None
++    epoch = link[0]["hs_link"]
++    rows = (client.table("connector_secrets").select("id,hs_generation,hs_link,encrypted_value")
++        .eq("org_id", org).eq("connector_id", cid).eq("key_name", "oauth_tokens").limit(1).execute()).data
++    if not rows:
++        return (None, (epoch, None, None)) if pending else (None, None)
++    row = rows[0]
++    if not row.get("hs_generation") or (not pending and row["hs_link"] != epoch):
++        return None, None
++    version = (epoch, row["id"], row["hs_generation"])
++    if pending:
++        return None, version
++    try:
++        return decrypt_secret(row["encrypted_value"], settings.connector_secrets_encryption_key), version
++    except ValueError:
++        return None, None
++
++
++def compare_hubspot_secret(client, org, cid, value, settings, version, *, pending=False):
++    from postgrest.exceptions import APIError
++
++    epoch, row_id, generation = version
++    if not epoch or (not pending and not (row_id and generation)):
++        return None
++    _secret_region(client, org, cid, link=epoch)
++    data = {"encrypted_value": encrypt_secret(value, settings.connector_secrets_encryption_key),
++            "hs_link": epoch}
++    table = client.table("connector_secrets")
++    if row_id and generation:
++        query = (table.update(dict(data, hs_compare=generation)).eq("org_id", org)
++            .eq("connector_id", cid).eq("key_name", "oauth_tokens")
++            .eq("id", row_id).eq("hs_generation", generation))
++    elif pending and not row_id and not generation:
++        query = table.insert(dict(data, org_id=org, connector_id=cid, key_name="oauth_tokens"))
++    else:
++        return None
++    try:
++        rows = query.execute().data
++    except APIError as exc:
++        if exc.code in {"P7410", "23505"}:
++            return None
++        raise
++    if not rows or len(rows) != 1:
++        return None
++    row = rows[0]
++    if (row["hs_link"] != epoch or not row["hs_generation"] or row["hs_generation"] == generation
++            or row["org_id"] != org or row["connector_id"] != cid or row["key_name"] != "oauth_tokens"
++            or (row_id and row_id != row["id"])):
++        return None
++    return epoch, row["id"], row["hs_generation"]
++
++
+ def get_decrypted_secret(
+     client: Client,
+     connector_id: str,
+--- a/backend/app/connectors/hubspot_oauth.py
++++ b/backend/app/connectors/hubspot_oauth.py
+@@ -10,7 +10,7 @@
+ 
+ from app.config import Settings
+ from app.public_urls import connector_oauth_callback_url
+-from app.connectors.repository import get_decrypted_secret, set_secret
++from app.connectors.repository import compare_hubspot_secret, get_decrypted_secret, hubspot_snapshot
+ from app.core.safe_dict import safe_normalize_stored_dict
+ 
+ logger = logging.getLogger(__name__)
+@@ -159,16 +159,20 @@
+         return None
+ 
+ 
+-def store_oauth_tokens(
+-    client: Any,
+-    org_id: str,
+-    connector_id: str,
+-    tokens: dict[str, Any],
+-    settings: Settings,
+-) -> None:
+-    set_secret(client, org_id, connector_id, OAUTH_TOKEN_KEY, json.dumps(tokens), settings)
++def _snapshot(client, org, cid, env, settings):
++    raw, version = hubspot_snapshot(client, org, cid, env, settings)
++    try:
++        tokens = json.loads(raw) if raw else None
++    except (ValueError, TypeError):
++        return None, None
++    return (tokens, version) if isinstance(tokens, dict) and tokens.get("access_token") else (None, None)
+ 
+ 
++def store_oauth_tokens(client, org_id, connector_id, tokens, settings, *, version, pending=False):
++    return compare_hubspot_secret(client, org_id, connector_id, json.dumps(tokens),
++                                  settings, version, pending=pending)
++
++
+ def introspect_hubspot_access_token(access_token: str) -> dict[str, Any]:
+     with httpx.Client(timeout=20.0) as client:
+         response = client.get(f"https://api.hubapi.com/oauth/v1/access-tokens/{access_token}")
+@@ -207,6 +211,8 @@
+     org_id: str,
+     connector_id: str,
+     error: str,
++    *,
++    version,
+ ) -> None:
+     existing = (
+         client.table("connectors")
+@@ -219,7 +225,7 @@
+     config = safe_normalize_stored_dict((existing.data or [{}])[0], key="config")
+     config["oauth_error"] = error[:500]
+     config["oauth_error_at"] = int(time.time())
+-    client.table("connectors").update({"status": "error", "config": config}).eq("id", connector_id).eq(
++    client.table("connectors").update({"status": "error", "config": config, "hs_failure": version[2]}).eq("id", connector_id).eq(
+         "org_id", org_id
+     ).execute()
+ 
+@@ -232,6 +238,7 @@
+     *,
+     environment_name: str | None = None,
+     reconnect: bool = False,
++    expected_link: str,
+ ) -> None:
+     existing = (
+         client.table("connectors")
+@@ -258,9 +265,11 @@
+     config.pop("oauth_error_at", None)
+     if reconnect:
+         config["oauth_reconnected_at"] = int(time.time())
+-    client.table("connectors").update({"status": "active", "config": config}).eq("id", connector_id).eq(
+-        "org_id", org_id
+-    ).execute()
++    rows = (client.table("connectors").update({"status": "active", "config": config})
++        .eq("id", connector_id).eq("org_id", org_id).eq("hs_link", expected_link)
++        .eq("status", "pending_auth").is_("deleted_at", "null").execute()).data
++    if not rows or len(rows) != 1:
++        raise ValueError("HubSpot link changed")
+ 
+ 
+ def token_needs_refresh(tokens: dict[str, Any], buffer_sec: int = TOKEN_REFRESH_BUFFER_SEC) -> bool:
+@@ -278,33 +287,40 @@
+     *,
+     environment_name: str | None = None,
+ ) -> tuple[dict[str, Any] | None, str | None]:
+-    """Refresh tokens when within buffer window. Returns (tokens, error)."""
+-    env = environment_name or _connector_environment(client, org_id, connector_id)
+-    client_id, client_secret = hubspot_credentials(settings, env)
+-    if not client_id or not client_secret:
+-        return None, "HubSpot OAuth is not configured on the server"
+-    if not settings.connector_secrets_encryption_key:
+-        return None, "Connector secrets encryption is not configured"
+-
+-    tokens = load_oauth_tokens(client, connector_id, settings, org_id=org_id)
+-    if not tokens or not tokens.get("access_token"):
+-        return None, "OAuth not completed"
++    tokens, _, error = _refresh_current(client, org_id, connector_id, settings, environment_name)
++    return tokens, error
+ 
+-    refresh_token = tokens.get("refresh_token")
+-    if token_needs_refresh(tokens) and refresh_token:
+-        try:
+-            tokens = refresh_hubspot_token(
+-                str(refresh_token),
+-                client_id=client_id,
+-                client_secret=client_secret,
+-            )
+-            store_oauth_tokens(client, org_id, connector_id, tokens, settings)
+-            logger.info("hubspot_token_refreshed org_id=%s connector_id=%s", org_id, connector_id)
+-        except httpx.HTTPError as exc:
+-            mark_connector_oauth_failure(client, org_id, connector_id, "Token refresh failed")
+-            return None, f"Token refresh failed: {exc}"
+ 
+-    return tokens, None
++def _refresh_current(client, org_id, connector_id, settings, environment_name):
++    env = environment_name or _connector_environment(client, org_id, connector_id)
++    client_id, client_secret = hubspot_credentials(settings, env)
++    if not client_id or not client_secret or not settings.connector_secrets_encryption_key:
++        return None, None, "HubSpot OAuth is not configured on the server"
++    tokens, version = _snapshot(client, org_id, connector_id, env, settings)
++    if not tokens or not version:
++        return None, None, "OAuth not completed"
++    if not token_needs_refresh(tokens):
++        return tokens, version, None
++    if not tokens.get("refresh_token"):
++        return None, None, "Token refresh unavailable"
++    try:
++        candidate = refresh_hubspot_token(str(tokens["refresh_token"]),
++                                           client_id=client_id, client_secret=client_secret)
++    except httpx.HTTPError:
++        # A concurrent winner may have rotated the original refresh credential.
++        candidate = None
++    if candidate and candidate.get("access_token"):
++        updated = store_oauth_tokens(client, org_id, connector_id, candidate, settings, version=version)
++        if updated:
++            return candidate, updated, None
++    # No retry of refresh or insert. Never switch to an unrelated installation.
++    winner, current = _snapshot(client, org_id, connector_id, env, settings)
++    if (winner and current and current[:2] == version[:2] and current != version
++            and not token_needs_refresh(winner)):
++        return winner, current, None
++    if current == version and not candidate:
++        mark_connector_oauth_failure(client, org_id, connector_id, "Token refresh failed", version=version)
++    return None, None, "Token refresh failed or connection changed"
+ 
+ 
+ def complete_hubspot_oauth_connection(
+@@ -323,6 +339,9 @@
+     if not client_id or not client_secret:
+         raise ValueError("HubSpot OAuth is not configured")
+ 
++    _, initial = hubspot_snapshot(client, org_id, connector_id, env, settings, pending=True)
++    if not initial:
++        raise ValueError("HubSpot connection no longer pending")
+     tokens = exchange_hubspot_code(
+         code,
+         client_id=client_id,
+@@ -332,9 +351,10 @@
+     access = str(tokens.get("access_token") or "")
+     introspection = introspect_hubspot_access_token(access)
+     tokens = enrich_tokens_from_introspection(tokens, introspection)
+-    store_oauth_tokens(client, org_id, connector_id, tokens, settings)
++    if not store_oauth_tokens(client, org_id, connector_id, tokens, settings, version=initial, pending=True):
++        raise ValueError("HubSpot link changed")
+     mark_connector_oauth_success(
+-        client, org_id, connector_id, tokens, environment_name=env, reconnect=reconnect
++        client, org_id, connector_id, tokens, environment_name=env, reconnect=reconnect, expected_link=initial[0]
+     )
+     from app.services.hubspot_trigger_service import on_hubspot_connector_connected
+ 
+@@ -352,9 +372,8 @@
+     expected_deal_hub: str | None = None,
+ ) -> tuple[str | None, str | None]:
+     """Return (access_token, error). Refreshes when near expiry; optional HubSpot introspection."""
+-    tokens, err = refresh_hubspot_tokens_if_needed(
+-        client, org_id, connector_id, settings, environment_name=environment_name
+-    )
++    env = environment_name or _connector_environment(client, org_id, connector_id)
++    tokens, version, err = _refresh_current(client, org_id, connector_id, settings, env)
+     if err or not tokens:
+         return None, err or "OAuth not completed"
+ 
+@@ -381,14 +400,19 @@
+                 return None, "Deal recovery grant unavailable"
+         enriched = enrich_tokens_from_introspection(tokens, introspection)
+         if enriched != tokens:
+-            store_oauth_tokens(client, org_id, connector_id, enriched, settings)
++            version = store_oauth_tokens(client, org_id, connector_id, enriched, settings, version=version)
++            if not version:
++                return None, "HubSpot connection changed during validation"
+     except httpx.HTTPStatusError as exc:
+         if exc.response.status_code in {401, 403}:
+-            mark_connector_oauth_failure(client, org_id, connector_id, "Token expired or revoked")
++            mark_connector_oauth_failure(client, org_id, connector_id, "Token expired or revoked", version=version)
+             return None, "Token expired or revoked"
+         return None, "Token validation failed"
+     except httpx.HTTPError:
+         return None, "Token validation failed"
++    current, stamp = _snapshot(client, org_id, connector_id, env, settings)
++    if stamp != version or not current or current.get("access_token") != access:
++        return None, "HubSpot connection changed during validation"
+     return access, None
+ 
+ 
