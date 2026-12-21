@@ -30,7 +30,8 @@ jobs:
           # Historical attribution independently reviewed at c69f905d898362118ae426520c960b195b965d78.
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$(git rev-parse HEAD:backend)" = 'a9a5f435008458b73eb870828df5f6e756ad6964'
-          test "$(git rev-parse HEAD:scripts)" = 'ed968d02a6f5a91f6930d2d68873285cb351bc05'
+          # Only the fixture now separates planning from common execution and measurement.
+          test "$(git rev-parse HEAD:scripts)" = 'b4c3e2e876eb6075e6658e5d10be4772611a344f'
           test "$(git rev-parse HEAD:supabase)" = 'a39b846815675953f49dac232097cf6815d20bff'
           test -x /usr/lib/postgresql/16/bin/initdb
           mkdir sales-evidence

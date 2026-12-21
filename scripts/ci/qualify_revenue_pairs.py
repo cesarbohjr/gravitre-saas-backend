@@ -325,7 +325,7 @@ def train(mp, case, report):
     return goal, rev, before, loss, workflows, actions, expected, five
 
 
-def start_arm(db, pg, profile, route, i, enabled, training):
+def start_arm(db, pg, profile, execution, route, i, enabled, training):
     goal, previous, before, loss, workflows, actions, expected, five = training
     clock = loss + (6 + i) * HOUR
     risk, older = records(i)
@@ -337,14 +337,14 @@ def start_arm(db, pg, profile, route, i, enabled, training):
         assert base.read_plan(audit, goal, previous) == before
         assert observe(audit, actions, expected, clock) == five
         member = signed(fx.REQUESTER, profile)
-        actors = member, signed(fx.REVIEWER, profile), signed(fx.SECOND, profile)
+        assert profile == execution.model_copy(update={"objective_verified_reuse_qualification_enabled": enabled})
         client = fx.InstalledClient(db, pg)
         reader = base.EvidenceClient(db, pg)
         with application(mp, client, profile) as http:
             prepare(mp, http, client)
             base.bind_reader(mp, reader, profile)
             mp.setattr(base.composer, "_now", lambda: clock)
-            _, writes = source(mp, db)
+            source(mp, db)
             url = f"{route}/{goal}"
             assert http.get(url + "/progress", headers={**member, "x-org-id": fx.OTHER_ORG}).status_code == 403
             revision = response(http.post(url + "/replan", headers=member, json={}))["revisionId"]
@@ -363,7 +363,18 @@ def start_arm(db, pg, profile, route, i, enabled, training):
                 assert not impact.get("strategySelection") and all("strategyEvidence" not in s for s in steps)
             assert [s["playKey"] for s in steps] == [s["playKey"] for s in impact["strategyComparison"]["candidates"]]
             counts(audit, actions)
+        # The disposable qualification flag also compiles concrete approval actions.
+        # Vary reuse only until the decision is saved. Every
+        # saved recommendation gets the same ordinary training execution setup.
+        assert execution.objective_verified_reuse_qualification_enabled
+        with application(mp, client, execution) as http:
+            prepare(mp, http, client)
+            base.bind_reader(mp, reader, execution)
+            _, writes = source(mp, db)
+            actors = tuple(signed(actor, execution) for actor in (fx.REQUESTER, fx.REVIEWER, fx.SECOND))
+            assert base.read_plan(audit, goal, revision) == snapshot
             action = act(http, route, actors, audit, goal, revision, workflows)
+            assert base.read_plan(audit, goal, revision) == snapshot
             assert action["key"] == (RIVAL if enabled else PLAY)
             rid = action["source"]["record_id"]
             assert rid == (older if enabled else risk) and writes == [rid]
@@ -426,7 +437,8 @@ def test_revenue_pairs(monkeypatch, record_property):
                 db.execute(sql.SQL("CREATE DATABASE {} TEMPLATE postgres").format(sql.Identifier(name)))
                 with psycopg.connect(db.info.dsn, dbname=name, autocommit=True) as branch:
                     branch.execute("SET request.jwt.claim.role='service_role'")
-                    frozen[i, arm] = start_arm(branch, client.pg, profiles[arm], route, i, arm == "on", training)
+                    frozen[i, arm] = start_arm(branch, client.pg, profiles[arm], profile,
+                                               route, i, arm == "on", training)
                 report(name, frozen[i, arm][2])
             off, on = (frozen[i, arm] for arm in ARMS)
             assert off[0] == on[0] and off[2]["decisionAt"] == on[2]["decisionAt"]
@@ -447,7 +459,7 @@ def test_revenue_pairs(monkeypatch, record_property):
                 name = f"paired_{i}_{arm}"
                 with psycopg.connect(db.info.dsn, dbname=name, autocommit=True) as branch:
                     branch.execute("SET request.jwt.claim.role='service_role'")
-                    outcome = finish_arm(branch, client.pg, profiles[arm], frozen[i, arm], training,
+                    outcome = finish_arm(branch, client.pg, profile, frozen[i, arm], training,
                                          stages, close + i * HOUR)
                     report("result_" + name, outcome)
                     amounts[arm].append(outcome["usd"])
