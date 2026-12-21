@@ -524,6 +524,8 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
             }))
             assert completed["status"] == "completed"
             assert "verified" in completed["lifecycleStatesReached"]
+            assert completed["sections"]["verification"]["method"] == "core_step_readback"
+            assert completed["sections"]["verification"]["verified"] is True
             final = dict(schema="gravitre.voice-play-verified.v1", sourceSha=sha, pending=pending, completed=completed,
                          separateApprovalVotes=len(votes()), externalFixtureEffects=source()[1],
                          independentReadback=True, nexusAdmission="rejected_no_governed_measurement")
@@ -544,6 +546,39 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
             continuity(http, owner, client, settings, reader, goal, run, sha, folder, calls, monkeypatch)
             assert links() == reservations and votes() == [(run, REVIEWER)] and source() == ("resolved", 1)
             assert waiting["status"] == "verifying"
+
+            # On the same signed GET, keep completion, approval, URL and receipt
+            # intact while withholding or contradicting just the persisted proof.
+            # No modified response enters the Web evidence files.
+            reads = list(calls)
+            for case, replacement in (
+                ("absent", None),
+                ("foreign_record", {**proof, "resource_id": "43", "entity_id": "43"}),
+                ("wrong_read", {**proof, "read_action": ACTIVITY}),
+                ("unobserved", {**proof, "compared": [{**proof["compared"][0], "observed_present": False}]}),
+                ("unmatched", {**proof, "compared": [{**proof["compared"][0], "match": False}]}),
+            ):
+                changed = snapshot.copy()
+                if replacement is None:
+                    changed.pop("verification")
+                else:
+                    changed["verification"] = replacement
+                with db.transaction(force_rollback=True):
+                    assert db.execute(
+                        "UPDATE workflow_steps SET output_snapshot=%s WHERE org_id=%s AND run_id=%s AND id=%s",
+                        (Jsonb(changed), ORG, run, write_step)).rowcount == 1
+                    denied = capture(http, owner, run)
+                    assert denied["status"] == "completed" and denied["id"] == completed["id"]
+                    assert "verified" not in denied["lifecycleStatesReached"], case
+                    section = denied["sections"]["verification"]
+                    assert section["verified"] is False and section["method"] == "core_step_unproven", case
+                    print("Signed step refusal", case)
+            assert reader.execute(
+                "SELECT output_snapshot FROM workflow_steps WHERE org_id=%s AND run_id=%s AND id=%s",
+                (ORG, run, write_step)).fetchone() == (snapshot,)
+            restored = capture(http, owner, run)
+            assert restored["sections"]["verification"] == completed["sections"]["verification"]
+            assert calls == reads and source() == ("resolved", 1) and votes() == [(run, REVIEWER)]
 
             # Keep the malformed-storage control outside the SDK call. Even
             # if it fails, the signed journey and its readback remain real.

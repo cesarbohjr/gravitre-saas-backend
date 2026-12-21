@@ -35,6 +35,7 @@ def project_business_outcome(
     compensation_snapshot: dict[str, Any] | None = None,
     notification_emitted: bool = False,
     module_a_schema_version: str | None = None,
+    sealed_step_readback: bool | None = None,
 ) -> BusinessOutcome:
     """Derive one BusinessOutcome. Never invent section content."""
     run = run or {}
@@ -67,7 +68,8 @@ def project_business_outcome(
     kind = _infer_kind(status=status, invoke_action=invoke_action, params=params, er=er)
     evidence = _evidence(er, run_id=run_id, params=params)
     verification = _verification(
-        er, status=status, invoke_action=invoke_action, params=params
+        er, status=status, invoke_action=invoke_action, params=params,
+        sealed_step_readback=sealed_step_readback,
     )
     explanation = _explanation(er, run)
     timeline = _timeline(steps or params.get("step_results") or params.get("connector_output_refs") or [])
@@ -278,6 +280,7 @@ def _verification(
     status: str,
     invoke_action: str | None = None,
     params: dict[str, Any] | None = None,
+    sealed_step_readback: bool | None = None,
 ) -> VerificationSection | None:
     # A queued run already has a /runs/... link. It identifies the request,
     # but cannot verify work still awaiting approval, execution or readback.
@@ -375,6 +378,18 @@ def _verification(
     # is never evidence that an in-flight operation has finished.
     if str(status).lower() in {"running", "verifying"}:
         return None
+    if sealed_step_readback is not None:
+        if sealed_step_readback is True and status == "completed":
+            return VerificationSection(
+                verified=True,
+                method="core_step_readback",
+                detail="The source record matched each approved field in the workflow step.",
+            )
+        return VerificationSection(
+            verified=False,
+            method="core_step_unproven",
+            detail="The stored evidence does not confirm the approved update.",
+        )
 
     effect = str(
         params.get("outcome_effect")

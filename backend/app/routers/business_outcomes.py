@@ -115,6 +115,7 @@ def _project_from_run(
         else None
     )
     binding = {}
+    sealed_step_readback = None
     if params.get("_core_objective_environment"):
         from app.services.objective_run_readback import awaiting_sealed_readback, readout_binding
 
@@ -124,6 +125,13 @@ def _project_from_run(
             # records the result of its independent source check.
             run_status = "verifying"
             run_payload = {**run_payload, "status": run_status}
+    if (run_status == "completed" and isinstance(params.get("play"), dict)
+            and (params.get("_core_objective_environment") or params["play"].get("objective_id"))):
+        from app.services.objective_run_readback import completed_sealed_readback, has_sealed_write
+
+        if has_sealed_write(params, steps):
+            # A missing scope or a missing comparison must not fall back to URL proof.
+            sealed_step_readback = bool(binding) and completed_sealed_readback(client, org_id, run_payload, steps)
     fallback_title = {
         "pending_approval": "Awaiting approval", "awaiting_approval": "Awaiting approval",
         "running": "Work in progress", "verifying": "Verifying the update",
@@ -160,6 +168,7 @@ def _project_from_run(
             execution_result=execution_result,
             invoke_action=invoke_action,
             notification_emitted=notification_emitted,
+            sealed_step_readback=sealed_step_readback,
         )
     )
     return {**outcome.to_dict(), **binding}

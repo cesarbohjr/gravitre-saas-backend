@@ -27,6 +27,8 @@ class PipelineContext:
     verified: bool = False
     normalized: bool = False
     stages: list[PipelineStage] = field(default_factory=list)
+    # Internal result of the persisted step join, never a run parameter.
+    sealed_step_readback: bool | None = None
 
 
 def run_business_outcome_pipeline(ctx: PipelineContext) -> BusinessOutcome:
@@ -94,6 +96,7 @@ def _stage_business_outcome(ctx: PipelineContext) -> BusinessOutcome:
         invoke_action=ctx.invoke_action,
         compensation_snapshot=ctx.compensation_snapshot,
         notification_emitted=ctx.notification_emitted,
+        sealed_step_readback=ctx.sealed_step_readback,
     )
     ctx.stages.append("business_outcome")
     return outcome

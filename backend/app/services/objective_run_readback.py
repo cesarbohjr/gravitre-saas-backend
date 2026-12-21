@@ -135,8 +135,58 @@ def readout_binding(client: Any, org: str, environment: str, run_id: str, params
         return {}
 
 
+def _sdk_field_proof(step: dict, receipt: dict, args: dict, source: dict) -> bool:
+    """Match only the SDK verifier's persisted, value-free comparisons to this sealed dispatch."""
+    from app.connectors.sdk.registry import get_public_partner_verification
+    from app.services.outcome_verification import evidence_is_verified
+
+    snapshot = _map(step.get("output_snapshot"))
+    proof = _map(snapshot.get("verification"))
+    action = receipt["invoke_action"]
+    declaration = get_public_partner_verification(action)
+    if (not declaration or not evidence_is_verified(proof) or proof.get("method") != "sdk_field_assert"
+            or proof.get("follow_up_attempted") is not True or proof.get("detail") != "follow_up_fields_confirmed"
+            or snapshot.get("outcome_verified") is not True or proof.get("action") != action
+            or proof.get("read_action") != f"{action.split('.', 1)[0]}.{declaration.read_action}"):
+        return False
+    record = source["record_id"]
+    if (not record or str(args.get(declaration.record_id_param)) != record
+            or proof.get("resource_id") != record or proof.get("entity_id") != record):
+        return False
+    committed, verified = _time(receipt.get("dispatch_committed_at")), _time(proof.get("verified_at"))
+    if not committed or not verified or not committed <= verified <= _now():
+        return False
+    fields = sorted(set(declaration.fields).intersection(args))
+    comparisons = proof.get("compared")
+    if (not fields or proof.get("field") != ",".join(fields) or not isinstance(comparisons, list)
+            or len(comparisons) != len(fields)):
+        return False
+    return sorted(
+        c["field"] for c in comparisons
+        if isinstance(c, dict) and c.get("observed_present") is True and c.get("match") is True
+        and isinstance(c.get("field"), str)
+    ) == fields
+
+
 def awaiting_sealed_readback(client: Any, org: str, run: dict, steps: list[dict]) -> bool:
-    """A sealed dispatch committed, but the attempt has not settled its inline check.
+    return _check_sealed_step(client, org, run, steps, settled=False)
+
+
+def has_sealed_write(params: dict, steps: list[dict]) -> bool:
+    from app.services.gate_write_seal import GATE_SEALS_KEY, SEAL_SPENT_KEY
+    from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+
+    return bool(_map(params.get(APPROVAL_SCOPE_KEY)).get(GATE_SEALS_KEY)) or any(
+        SEAL_SPENT_KEY in _map(step.get("output_snapshot")) for step in steps
+    )
+
+
+def completed_sealed_readback(client: Any, org: str, run: dict, steps: list[dict]) -> bool:
+    return _check_sealed_step(client, org, run, steps, settled=True)
+
+
+def _check_sealed_step(client: Any, org: str, run: dict, steps: list[dict], *, settled: bool) -> bool:
+    """Bind the inline check to the exact attempt that spent the approval.
 
     Read the persisted spend only. Never call gate_seal_is_current from a GET:
     that admission function can itself spend the seal.
@@ -146,15 +196,23 @@ def awaiting_sealed_readback(client: Any, org: str, run: dict, steps: list[dict]
     from app.services.objective_outcome_receipts import committed_receipt_row
     from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
 
-    if run.get("status") != "running" or run.get("approval_status") != "approved" or run.get("org_id") != org:
+    expected = "completed" if settled else "running"
+    if run.get("status") != expected or run.get("approval_status") != "approved" or run.get("org_id") != org:
         return False
     params = _map(run.get("parameters"))
-    current = [s for s in steps if s.get("status") == "running"]
-    if len(current) != 1 or not current[0].get("id") or current[0].get("output_snapshot"):
-        return False
-    step = current[0]
-    node = step.get("step_id")
     try:
+        if settled:
+            current = [s for s in steps if seal_for_node(params, s.get("step_id"))]
+        else:
+            current = [s for s in steps if s.get("status") == expected]
+        if len(current) != 1:
+            return False
+        step = current[0]
+        if (not step.get("id") or step.get("status") != expected
+                or step.get("run_id") != run["id"] or step.get("org_id") != org
+                or (not settled and step.get("output_snapshot"))):
+            return False
+        node = step.get("step_id")
         seal = seal_for_node(params, node)
         if not seal or not node or not seal.get("gate_node_id"):
             return False
@@ -162,6 +220,8 @@ def awaiting_sealed_readback(client: Any, org: str, run: dict, steps: list[dict]
         if not gates or gates[-1].get("status") != "completed":
             return False
         gate = gates[-1]
+        if gate.get("run_id") != run["id"] or gate.get("org_id") != org:
+            return False
         decision = _map(gate.get("output_snapshot"))
         shown = _map(decision.get("approval_context")).get("proposed_writes") or []
         if (step["step_index"] <= gate["step_index"] or decision.get("approved") is not True
@@ -183,7 +243,9 @@ def awaiting_sealed_readback(client: Any, org: str, run: dict, steps: list[dict]
                 or source["connector_id"] != receipt.get("connector_id")
                 or args.get("connector_id") != source["connector_id"]):
             return False
-        return matching_gate_seal(params.get(APPROVAL_SCOPE_KEY), action, args, node) == seal
+        if matching_gate_seal(params.get(APPROVAL_SCOPE_KEY), action, args, node) != seal:
+            return False
+        return not settled or _sdk_field_proof(step, receipt, args, source)
     except Exception as exc:
         logger.warning("Sealed readback state unavailable (%s)", type(exc).__name__)
         return False
