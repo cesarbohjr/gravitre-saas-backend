@@ -175,7 +175,7 @@ def interrupted_receipt(dsn, run):
         return identity, gen, committed
 
 
-def interrupt_and_recover(pg, db, settings, run, record_property):
+def interrupt_and_recover(pg, db, settings, run, reads, record_property):
     ctx = multiprocessing.get_context("fork")
     for recovering in (False, True):
         parent, child = ctx.Pipe()
@@ -193,11 +193,21 @@ def interrupt_and_recover(pg, db, settings, run, record_property):
                 if method == "done":
                     assert recovering and path == proc.pid and path != killed
                     break
-                assert method == ("GET" if recovering else "PATCH")
                 assert path == f"/crm/v3/objects/deals/{DEAL}"
+                if not recovering and method == "GET":
+                    # Ordinary deal updates capture the open record before writing.
+                    baseline = hubspot._request(method, path, "synthetic-only", **kw)
+                    assert baseline["id"] == DEAL and baseline["properties"]["dealstage"] == OPEN
+                    assert "hs_next_step" not in baseline["properties"]
+                    parent.send(baseline)
+                    continue
+                assert method == ("GET" if recovering else "PATCH")
                 response = hubspot._request(method, path, "synthetic-only", **kw)
                 if not recovering:
                     # Commit observed externally, while the signed worker still awaits its response.
+                    assert reads and all(stage == OPEN for stage in reads)
+                    baseline_count = len(reads)
+                    reads.clear()
                     original = interrupted_receipt(db.info.dsn, run)
                     assert proc.is_alive()
                     killed = proc.pid
@@ -205,7 +215,7 @@ def interrupt_and_recover(pg, db, settings, run, record_property):
                     proc.join(10)
                     assert proc.exitcode == -signal.SIGKILL
                     assert interrupted_receipt(db.info.dsn, run) == original
-                    record_property("checkpoint", f"SIGKILL before acknowledgement, in_progress receipt={original[0]}")
+                    record_property("checkpoint", f"SIGKILL before acknowledgement, baseline_reads={baseline_count}, in_progress receipt={original[0]}")
                     # Advance only the abandoned claim's lease. No edits to run, step, journal or result.
                     assert db.execute("""UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'
                         WHERE id=%s AND status='in_progress' AND lease_expires_at>now()""", (original[0],)).rowcount == 1
@@ -290,7 +300,7 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         assert not sent and db.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (0,)
         if interrupt:
             reads.clear()
-            interrupt_and_recover(pg, db, settings, run, record_property)
+            interrupt_and_recover(pg, db, settings, run, reads, record_property)
             assert reads == [OPEN]
         else:
             final = http.post(path + "/resume", headers=approver, json=approve)
