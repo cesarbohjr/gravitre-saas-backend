@@ -23,7 +23,7 @@ from app.services.objective_decision_lineage import plan_decision_id
 from app.services import stale_run_recovery
 from qualify_crm_deal_preflight import (
     ACCOUNT, CHANGE, CID, DEAL, ENV, OPEN, ORG, ReviewProbe, application, fx, hubspot,
-    install, signed, signed_goal,
+    install, signed, signed_goal, transport,
 )
 from qualify_crm_grant_boundary import ordinary_setup, receipt
 
@@ -147,23 +147,27 @@ def baseline_row(db, run):
     return row
 
 
-def durable_snapshot(dsn, run, workflow):
+def durable_snapshot(dsn, run, workflow, *, recovered):
     with psycopg.connect(dsn, autocommit=True) as audit:
         audit.execute("SET default_transaction_read_only=on")
         baseline = baseline_row(audit, run)
-        (step,), = audit.execute("""SELECT id::text FROM workflow_steps WHERE run_id=%s AND org_id=%s
-            AND status='completed' AND output_snapshot->>'recovered_by'='stale_run_recovery'""",
-            (run, ORG)).fetchall()
-        # The reconciliation actor is a system name, so the contract audit_logs
-        # projection is authoritative here. A UUID actor is required for audit_events.
-        (reconciled,), = audit.execute("""SELECT to_jsonb(l) FROM audit_logs l
-            WHERE action='workflow.run.write_reconciled'""").fetchall()
-        assert (reconciled["org_id"], reconciled["resource_type"], reconciled["resource_id"]) == (
-            ORG, "workflow_run", run)
-        details = reconciled["details"]
-        assert (details["step_id"], details["invoke_action"], details["settlement"]) == (
-            step, ACTION, "reconciliation")
-        assert details["continued"] is True and details["continued_via"] == "inline"
+        if recovered:
+            (step,), = audit.execute("""SELECT id::text FROM workflow_steps WHERE run_id=%s AND org_id=%s
+                AND status='completed' AND output_snapshot->>'recovered_by'='stale_run_recovery'""",
+                (run, ORG)).fetchall()
+            # The reconciliation actor is a system name, so the contract audit_logs
+            # projection is authoritative here. A UUID actor is required for audit_events.
+            (reconciled,), = audit.execute("""SELECT to_jsonb(l) FROM audit_logs l
+                WHERE action='workflow.run.write_reconciled'""").fetchall()
+            assert (reconciled["org_id"], reconciled["resource_type"], reconciled["resource_id"]) == (
+                ORG, "workflow_run", run)
+            details = reconciled["details"]
+            assert (details["step_id"], details["invoke_action"], details["settlement"]) == (
+                step, ACTION, "reconciliation")
+            assert details["continued"] is True and details["continued_via"] == "inline"
+        else:
+            reconciled = None
+            assert not audit.execute("SELECT id FROM audit_logs WHERE action='workflow.run.write_reconciled'").fetchall()
         delivery = outcome_delivery_id(ORG, run, "completed", "audit")
         (log,), = audit.execute("""SELECT to_jsonb(l) FROM audit_logs l
             WHERE action='workflow.execute.completed'""").fetchall()
@@ -359,14 +363,17 @@ def test_signed_sales_next_step_restart(monkeypatch, record_property):
     sales_journey(monkeypatch, record_property, interrupt=False)
 
 
-def sales_journey(monkeypatch, record_property, *, interrupt):
-    with signed_goal(monkeypatch) as case:
+def test_signed_sales_dated_loss(monkeypatch, record_property):
+    sales_journey(monkeypatch, record_property, interrupt=True, dated=True)
+
+
+def sales_journey(monkeypatch, record_property, *, interrupt, dated=False):
+    with signed_goal(monkeypatch, dated_sales=dated) as case:
         db, client, settings, http, member, reviewer, reads, route, goal, plan = case
         pg, dsn = client.pg, db.info.dsn
         db.execute((fx.MIGRATIONS / "20261207050000_objective_play_key_replay_fence.sql").read_text())
-        if interrupt:
-            journal_storage(monkeypatch, db)
-            durable_outputs(monkeypatch, client)
+        journal_storage(monkeypatch, db)
+        durable_outputs(monkeypatch, client)
         approver = ordinary_setup(db, settings)
         url = f"{route}/{goal}"
         progress = http.get(url + "/progress", headers=member)
@@ -377,13 +384,17 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         decision = plan_decision_id(org_id=ORG, objective_id=goal, revision_id=plan["id"], step_key=PLAY)
         body = {"revisionId": plan["id"], "decisionId": decision}
         workflow = install(db, client, http, member, PLAY, goal)
-        sent = []
+        sent, researched = [], []
         original = hubspot._request
 
         def observe(method, path, *args, **kw):
             if method == "PATCH":
                 sent.append((path, kw["json_body"]))
-            return original(method, path, *args, **kw)
+            response = original(method, path, *args, **kw)
+            if path == "/crm/v3/objects/deals/search":
+                row, = response["results"]
+                researched.append((row["id"], row["properties"]["dealstage"], row["properties"]["amount"]))
+            return response
 
         monkeypatch.setattr(hubspot, "_request", observe)
         started, step = execute(http, url, member, body)
@@ -393,6 +404,7 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         assert state == "pending_approval"
         path = f"/api/workflows/runs/{run}"
         assert http.post(path + "/approve", headers=member, json={}).status_code == 403
+        assert not researched and not sent
         first = http.post(path + "/approve", headers=reviewer, json={})
         assert first.status_code == 200 and first.json()["status"] == "awaiting_approval"
 
@@ -400,6 +412,7 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
             return db.execute("SELECT parameters FROM workflow_runs WHERE id=%s", (run,)).fetchone()[0]
 
         shown, = parameters()["_graph_execution"]["approval_context"]["proposed_writes"]
+        assert researched == [(DEAL, OPEN, "1000")]
         assert CHANGE == {"hs_next_step": "Schedule a follow-up"}
         assert shown["invoke_action"] == ACTION
         assert shown["arguments"] == {"connector_id": CID, "deal_id": DEAL, "properties": CHANGE}
@@ -418,8 +431,7 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         assert all(seal[k] == shown[k] for k in ("invoke_action", "arguments", "fingerprint"))
         before = snapshot(dsn, goal, body, play, workflow, run)
         saved, event, _ = before
-        if interrupt:
-            stored = durable_snapshot(dsn, run, workflow)
+        stored = durable_snapshot(dsn, run, workflow, recovered=interrupt)
         reads.clear()
         result = stale_run_recovery._reconcile_from_recovery_context(
             {"id": run, "org_id": ORG, "environment": ENV, "triggered_by": fx.REQUESTER},
@@ -435,8 +447,7 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         db.close()
         pg.restart()
         assert snapshot(dsn, goal, body, play, workflow, run) == before
-        if interrupt:
-            assert durable_snapshot(dsn, run, workflow) == stored
+        assert durable_snapshot(dsn, run, workflow, recovered=interrupt) == stored
         ctx = multiprocessing.get_context("spawn")
         reader, writer = ctx.Pipe(duplex=False)
         child = ctx.Process(target=replay, args=(pg.host, pg.port, settings, (ORG, fx.REQUESTER, fx.SECOND),
@@ -451,9 +462,131 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         assert child.exitcode == 0 and reader.poll() and reader.recv() == child.pid != os.getpid()
         reader.close()
         assert snapshot(dsn, goal, body, play, workflow, run) == before
+        assert durable_snapshot(dsn, run, workflow, recovered=interrupt) == stored
         if interrupt:
-            assert durable_snapshot(dsn, run, workflow) == stored
             record_property("checkpoint", f"stable recovery_log={stored[1]['id']} terminal_audit={stored[2]['id']} "
                             f"attribution={stored[0]['id']} workflow_observation={stored[4]['id']} "
                             "no measured result, learning signal or strategy vote")
         record_property("evidence", "database restart, fresh process, existing_execution, repeat resume 400, unchanged source and receipt")
+        verify_loss(dsn, pg, settings, goal, plan["id"], run, saved, event, stored, dated, record_property)
+
+
+def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, dated, record_property):
+    """External loss after replay. Only the source changes, never product evidence."""
+    from scheduler_tick import run_product_tick
+
+    metric = "won_revenue" if dated else "deals_won"
+    anchor = datetime.now(UTC)
+    lost = anchor + timedelta(days=2)
+    with psycopg.connect(dsn, autocommit=True) as app_db, psycopg.connect(dsn, autocommit=True) as audit, \
+            pytest.MonkeyPatch.context() as patch:
+        audit.execute("SET default_transaction_read_only=on")
+        app_db.execute("SET request.jwt.claim.role='service_role'")
+        client = fx.InstalledClient(app_db, pg)
+        app_db.execute("ALTER TABLE fixture_deal ADD COLUMN closed_at timestamptz")
+        reads = transport(patch, app_db, reread=True)
+        patch.setattr(attribution, "get_supabase_client", lambda _: client)
+
+        def plan_state():
+            (pid, impact, contract), = audit.execute("""
+                SELECT p.id::text,p.estimated_impact,g.success_metrics->'contract'
+                FROM goal_plans p JOIN goals g ON g.id=p.goal_id AND g.org_id=p.org_id
+                WHERE p.goal_id=%s AND p.org_id=%s
+                ORDER BY (p.estimated_impact->>'revision')::int DESC NULLS LAST, p.created_at DESC LIMIT 1
+            """, (goal, ORG)).fetchall()
+            assert impact["environmentId"] == contract["environmentId"] == fx.ENV_ID
+            assert contract["metricKey"] == metric
+            return pid, impact, contract
+
+        original, _, contract = plan_state()
+        assert original == revision
+        if dated:
+            target = contract["target"]
+            window = target["window"]
+            assert (target["value"], target["currency"], window["timezone"], window["kind"]) == (
+                10000, "USD", "UTC", "dated")
+            start = datetime.fromisoformat(window["start"]).replace(tzinfo=UTC)
+            end = datetime.fromisoformat(window["end"]).replace(tzinfo=UTC) + timedelta(days=1)
+            lost = max(start + timedelta(hours=2), lost)
+            assert start < lost < end - timedelta(days=1)
+
+        def tick(clock):
+            observed = asyncio.run(run_product_tick(client=client, org_id=ORG, clock=clock, settings=settings))
+            summary = observed["summary"]
+            record_property("tick", f"{clock.isoformat()} scanned={summary.get('scanned')} "
+                            f"failures={summary.get('failed')} errors={summary.get('errors')} "
+                            f"pending={summary.get('learning_pending')} replan={observed['replan']}")
+            assert all(observed[k] for k in ("loop_completed", "measurement_completed_once", "replan_completed_once"))
+            assert summary["verified"] == 0
+            return summary
+
+        def decisions():
+            return audit.execute("""SELECT id::text,metadata FROM intelligence_outcome_events
+                WHERE metadata ? 'verified_from_actioned_outcome_id' ORDER BY id""").fetchall()
+
+        def deliveries():
+            signals = audit.execute("""SELECT id::text,polarity,metadata->>'verified_result_id'
+                FROM intelligence_learning_signals ORDER BY id""").fetchall()
+            votes = audit.execute("""SELECT id::text,outcome_polarity,metadata->>'verified_result_id'
+                FROM strategy_performance_records ORDER BY id""").fetchall()
+            return signals, votes
+
+        tick(anchor + timedelta(hours=1))
+        assert not decisions() and deliveries() == ([], []) and not reads
+        with psycopg.connect(dsn, autocommit=True) as source:
+            assert source.execute("""UPDATE fixture_deal SET stage='closedlost',closed_at=%s
+                WHERE account=%s AND id=%s AND stage=%s AND writes=1 AND next_step=%s AND closed_at IS NULL""",
+                (lost, ACCOUNT, DEAL, OPEN, CHANGE["hs_next_step"])).rowcount == 1
+        due = tick(lost + timedelta(hours=1))
+        rows = decisions()
+        assert "closedlost" in reads and due["failed"] == len(rows) > 0
+        assert len({meta["metric_key"] for _, meta in rows}) == len(rows)
+        for _, meta in rows:
+            assert meta["verified_from_actioned_outcome_id"] == event
+            assert meta["governed_receipt"]["receiptId"] == saved[0]
+            assert meta["measurement_source"] == saved[1]["_approved_measurement_source"]
+            assert meta["verification_state"] == "VERIFIED FAILURE" and meta["source_of_record_verified"] is True
+            assert meta["counted_in_total"] is False and meta["recipe_key"] == "crm-deal-progress"
+            assert meta["play_key"] == PLAY and meta["objective_id"] == goal
+        (result, primary), = [r for r in rows if r[1]["metric_key"] == metric]
+        signals, votes = deliveries()
+        for items, polarity in ((signals, "negative"), (votes, "loss")):
+            assert all(p == polarity and rid in dict(rows) for _, p, rid in items)
+            assert len({rid for _, _, rid in items}) == len(items)
+        record_property("outcome", f"receipt={saved[0]} result={result} metric={metric} "
+                        f"verified_losses={len(rows)} positive_credit=0 signals={len(signals)} votes={len(votes)}")
+        successor = plan_state()
+        assert successor[2] == contract
+        tick(lost + timedelta(hours=2))
+        assert plan_state() == successor
+        if dated:
+            assert primary["currency"] == "USD" and primary["business_effective_date"] == lost.date().isoformat()
+            tick(end - timedelta(hours=1))
+            last = plan_state()
+            tick(end + timedelta(hours=1))
+            terminal = plan_state()
+            tick(end + timedelta(hours=2))
+            assert terminal == plan_state() and terminal[2] == last[2] == contract
+            record_property("dated", f"primary={result} day={primary['business_effective_date']} "
+                            f"due={successor[1].get('reason')} last={last[1].get('reason')} "
+                            f"terminal={terminal[1].get('reason')}")
+            assert last[0] != revision and last[1]["reason"] == "below_target"
+            pace = last[1]["verifiedProgress"]["datedOutcome"]
+            refs = [{"receiptId": saved[0], "resultId": result}]
+            assert pace["status"] == "behind" and pace["measured"] == 0 and pace["expected"] > 0
+            assert pace["evidenceRefs"] == refs
+            assert terminal[0] != last[0] and terminal[1]["reason"] == "dated_outcome_verdict"
+            verdict = terminal[1]["datedVerdict"]
+            assert verdict["verdict"] == "inconclusive" and verdict["contributionStatus"] == "missed"
+            assert verdict["window"] == window and verdict["evidence"]["evidenceRefs"] == refs
+        assert decisions() == rows and deliveries() == (signals, votes)
+        assert audit.execute("SELECT account,id,stage,writes,next_step,closed_at FROM fixture_deal").fetchall() == [
+            (ACCOUNT, DEAL, "closedlost", 1, CHANGE["hs_next_step"], lost)]
+        assert audit.execute("""SELECT id::text,original_args,claim_generation,dispatch_committed_at
+            FROM write_invoke_idempotency WHERE status='completed'""").fetchall() == [saved]
+        assert audit.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (1,)
+        assert audit.execute("SELECT id::text,status FROM workflow_runs").fetchall() == [(run, "completed")]
+        assert audit.execute("SELECT count(*) FROM play_runs").fetchone() == (1,)
+        assert audit.execute("""SELECT to_jsonb(e) FROM audit_events e
+            WHERE action='workflow.execute.completed'""").fetchall() == [(stored[3],)]
+        assert audit.execute("SELECT id::text FROM agent_action_outcomes").fetchall() == [(stored[0]["id"],)]

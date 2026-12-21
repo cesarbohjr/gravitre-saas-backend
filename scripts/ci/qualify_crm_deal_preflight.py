@@ -61,12 +61,13 @@ def application(patch, client, settings):
     return fx.TestClient(app)
 
 
-def transport(patch, db, *, deal_clock=None):
+def transport(patch, db, *, deal_clock=None, reread=False):
     # Separate simulated provider state. A write can only set the next step.
-    db.execute("""CREATE TABLE fixture_deal(account text, id text, stage text, writes int,
-                next_step text, last_activity timestamptz, PRIMARY KEY(account,id))""")
-    db.execute("INSERT INTO fixture_deal VALUES (%s,%s,%s,0,NULL,%s)",
-               (ACCOUNT, DEAL, OPEN, (deal_clock or datetime.now(UTC)) - timedelta(days=40)))
+    if not reread:
+        db.execute("""CREATE TABLE fixture_deal(account text, id text, stage text, writes int,
+                    next_step text, last_activity timestamptz, PRIMARY KEY(account,id))""")
+        db.execute("INSERT INTO fixture_deal VALUES (%s,%s,%s,0,NULL,%s)",
+                   (ACCOUNT, DEAL, OPEN, (deal_clock or datetime.now(UTC)) - timedelta(days=40)))
     observed, reads = [], []
 
     def credentials(client, connector_id, settings, *, org_id):
@@ -88,6 +89,8 @@ def transport(patch, db, *, deal_clock=None):
                 {"id": key, "label": key, "metadata": {"isClosed": str(key != OPEN).lower(), "probability": prob}}
                 for key, prob in ((OPEN, "0.3"), ("closedwon", "1"), ("closedlost", "0"))]}]}
         detail = f"/crm/v3/objects/deals/{DEAL}"
+        if reread:
+            assert method == "GET" and path == detail
         if method == "PATCH":
             assert path == detail and kw["retries"] == 0 and json_body == {"properties": CHANGE}
             assert db.execute("UPDATE fixture_deal SET next_step=%s,writes=writes+1 "
@@ -100,6 +103,12 @@ def transport(patch, db, *, deal_clock=None):
         properties = {"dealname": "Stalled fixture", "pipeline": "default", "dealstage": stage,
                       "createdate": created, "amount": "1000", "deal_currency_code": "USD",
                       "hs_is_closed": str(stage != OPEN).lower(), "hs_is_closed_won": str(stage == "closedwon").lower()}
+        if reread:
+            closed, = db.execute("SELECT closed_at FROM fixture_deal WHERE account=%s AND id=%s",
+                                 (ACCOUNT, DEAL)).fetchone()
+            if closed:
+                properties["closedate"] = closed.isoformat()
+                updated = closed
         if step:
             properties["hs_next_step"] = step
         deal = {"id": DEAL, "properties": properties, "createdAt": created, "updatedAt": updated.isoformat()}
@@ -142,7 +151,7 @@ def install(db, client, http, headers, key, goal, *, pack=None):
 
 
 @contextmanager
-def signed_goal(monkeypatch, *, deal_clock=None, discovery=False):
+def signed_goal(monkeypatch, *, deal_clock=None, discovery=False, dated_sales=False):
     migrations = ("20261116160849_atomic_workflow_run_parameters.sql",
                   "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
                   "20261206202000_bind_workflow_run_environment_at_insert.sql",
@@ -188,6 +197,9 @@ def signed_goal(monkeypatch, *, deal_clock=None, discovery=False):
         route = "/api/goals/objectives"
         body = {"statement": "Win 3 deals per week", "definitionConfirmed": True,
                 "metricKey": "deals_won", "target": 3, "period": "week"}
+        if dated_sales:
+            body = {"statement": "Win USD 10000 in revenue next week", "definitionConfirmed": True,
+                    "metricKey": "won_revenue", "target": 10000, "targetCurrency": "USD", "period": "week"}
         assert http.post(route, json=body).status_code == 401
         assert http.post(route, json=body, headers={**member, "x-org-id": fx.OTHER_ORG}).status_code == 403
         created = http.post(route, json=body, headers=member)
@@ -196,10 +208,11 @@ def signed_goal(monkeypatch, *, deal_clock=None, discovery=False):
         contract, = db.execute("SELECT success_metrics->'contract' FROM goals WHERE id=%s AND org_id=%s",
                                (goal, ORG)).fetchone()
         assert (contract["metricKey"], contract["verificationRecipe"], contract["sourceSystem"],
-                contract["environmentId"]) == ("deals_won", "crm-deal-progress", "hubspot", fx.ENV_ID)
+                contract["environmentId"]) == ("won_revenue" if dated_sales else "deals_won",
+                                                "crm-deal-progress", "hubspot", fx.ENV_ID)
         plan = fx.composer.load_objective(client, ORG, goal)["plan"]
         steps = {s["playKey"]: s for s in plan["proposed_steps"]}
-        for candidate in PLAYS:
+        for candidate in (("pipeline-progression",) if dated_sales else PLAYS):
             assert candidate in steps and steps[candidate]["status"] == "ready", steps
             assert {"approval": "always", "capability": "crm.deal.update"} in steps[candidate]["approvals"]
         yield db, client, settings, http, member, reviewer, reads, route, goal, plan
