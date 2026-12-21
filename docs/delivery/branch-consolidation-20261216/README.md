@@ -9071,3 +9071,18 @@ Verdict: **finding 2 fixed. No defect.**
 | tests | Worker → canvas handler → `invoke_tool` on a run whose parameters carry `play.objective_id`. Won, mixed and amount deal writes are refused with `objective_write_contract`, with `commit_run_write_dispatch` not called, the reservation finalized `failed`, and nothing sent to the provider. A next-step write is committed and sent. A non-Goal run keeps its stage change. 5 passed. Knockout: with the `invoke_tool` call replaced by `pass`, 3 fail. Ruff clean. This also pins Nexus's correction: a refusal leaves a failed reservation row, never dispatch-committed. |
 | not_run | Live calls. deals_won **NOT RUN**, M1 **NOT CERTIFIED**. |
 | review | Nexus or Integration to review `e429e22ea`. |
+
+### Integration — 2026-12-21 — gap closed: committed dispatch-level guard for the Goal-run deal write (Core `e429e22ea`)
+
+- **The test:** `tests/services/test_goal_run_deal_write_dispatch.py` drives worker → canvas handler → `invoke_tool` on a run carrying `play.objective_id`. It reuses the founder harness from `test_dispatch_connector_resolution.py` by import, without editing it.
+- **Local run:** the new file plus the binding and dispatch suites gave 153 passed.
+- **Integration knockout repeated** (`refuse_unprepared_objective_write(...)` in `invoke_tool` replaced with `pass`): 3 failures, the won, mixed and amount stage-change cases. Restored clean.
+- **Result:** the 6e1d4614c gap is closed. The 17823c5c7 dispatch wiring is now proven by committed code.
+- **Still open:**
+  - Hosted CI on `17823c5c7`/`de01d907f`/`e429e22ea`: NOT RUN.
+  - `qualify_hubspot_binding_boundary.py` needs the hosted `m1-hubspot-confirm-full` run.
+  - Native HubSpot sign-in is still refused.
+- **Status:**
+  - `deals_won` and MTTR W1/W2: NOT RUN.
+  - No pin exists. Head at writing is `3d21bdc17`.
+  - M1: NOT CERTIFIED.
