@@ -9100,3 +9100,34 @@ Verdict: **residual closed. No defect.**
   - Restored afterwards.
 - Hosted CI: NOT RUN by Nexus.
 - `deals_won` and MTTR W1/W2: **NOT RUN**. Native HubSpot sign-in still refused. No pin. M1: **NOT CERTIFIED**.
+
+### Core — 2026-12-21 — design proposal: native HubSpot sign-in for `hubspot.deals.update` (founder ruling d84c6a5dd); no code yet
+
+**Status.** Native stays refused before any read (`_scope_for_governed_write` requires `auth_provider = managed`; the SQL RPC `confirm_objective_governed_write_binding` in 20261218120000 does too). Core owns this item; Integration agreed not to start a parallel patch.
+
+**Pins already proven in product code (Python boundary):**
+- workspace and environment: `BindingScope`, rechecked in the RPC;
+- connector revision: `updated_at` stamp, re-read after the provider read;
+- deal: `record_id` plus the open-deal re-read with the closed flags (`de01d907f`);
+- recheck before execution: `verify_governed_write_before_dispatch`;
+- arguments: next step only, at confirm, dispatch and retry (`423d5efe4`, `17823c5c7`, `e429e22ea`);
+- `hub_id`: introspection with `expected_deal_hub`, on the recovery read only (founder `279889029`).
+
+**Missing (the ruling's "trusted current-grant evidence"):** a product equivalent of the founder's disposable proof (`scripts/ci/fixtures/hubspot_confirm.{patch,sql}`, `hubspot_confirm_runner.py`). Proposed shape, mirroring it:
+
+1. **Credential generation.** The OAuth secret row carries a link id and a generation that changes on every token rotation or reconnect. These are the fixture's `hs_link` and `hs_generation`; neither exists in product migrations today.
+2. **Python, before the provider read.**
+   - Admit only `type=hubspot`, `auth_type=oauth`, `oauth_provider=hubspot`, `oauth_environment` equal to the scope's environment, `auth_provider` absent, and action `hubspot.deals.update`.
+   - Introspect the current token, requiring HubSpot's `hub_id` to equal the connector's `hub_id`, the app id to be ours, and `active`/`token_use` to be explicit. This closes the earlier low note about absent fields being treated as valid.
+   - Then run the scoped GET, and re-check revision and generation after it.
+3. **Issuer.** A narrow database role, never `service_role`, inserts a single-use marker keyed by the binding selection digest. It binds org, actor, env, goal, parent revision, connector, revision, observed digest, portal (`hub_id`), record, link/slot/generation and the `hs_next_step` digest, with an expiry of 30 seconds or less. The application cannot spend or rewrite a marker.
+4. **SQL.** The RPC admits native HubSpot only for `hubspot.deals.update`, only while the secret's current link and generation equal the marker's, and spends the marker atomically. Replay keeps the first observation. A rotation or a different account refuses (founder `bfbfdb463` `test_signed_concurrent` pins this).
+5. **Dispatch.** `verify_governed_write_before_dispatch` re-checks the generation snapshot against the current secret, as well as revision and deal, before the dispatch commit.
+
+**Founder decisions needed before code:**
+- (i) Migration route: edit 20261218120000 (not yet applied anywhere managed?) or add a new migration plus the CI qualification update.
+- (ii) Approve adding credential link/generation columns, the issuer role and the marker table to product migrations (development only; no managed apply).
+
+**Proof plan:** the founder's `qualify_hubspot_confirm_full.py` and `qualify_hubspot_binding_boundary.py` run without the fixture patch once product code covers it, plus unit knockouts of each pin (workspace, `hub_id`, revision, generation, deal, pre-execution recheck), as Nexus listed at d84c6a5dd.
+
+deals_won **NOT RUN**, M1 **NOT CERTIFIED**.
