@@ -82,8 +82,7 @@ jobs:
           run_cases() {
           local batch=$1 rc=0
           shift
-          umask 077
-          (cd "$d/backend" && python "$d/scripts/ci/hubspot_confirm_runner.py" sudo -n -u goalfixture env -i PATH=/usr/bin:/bin HOME="$d/proof" APP_ENV=test \
+          (umask 077 && cd "$d/backend" && python "$d/scripts/ci/hubspot_confirm_runner.py" sudo -n -u goalfixture env -i PATH=/usr/bin:/bin HOME="$d/proof" APP_ENV=test \
             LC_ALL=C.UTF-8 PYTHONPATH="$d/backend:$d/backend/tests/integration:$d/scripts/ci" PYTHONDONTWRITEBYTECODE=1 \
             MSP_LOCAL_CONFIG="$d/config/local.json" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
             SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
@@ -111,6 +110,9 @@ jobs:
               print("No JUnit. Types:", sorted(set(re.findall(r"\b[A-Za-z]{2,36}Error\b",log)))[:6])
               sys.exit(1)
           cases = list(ET.parse(sys.argv[2]).iter("testcase"))
+          if {c.get("name") for c in cases}!=expected:
+              print("frames: inventory",len(cases),"expected",len(expected),
+                    "types",sorted(set(re.findall(r"\b[A-Za-z]{2,36}Error\b",log)))[:6])
           clean = ET.Element("testsuite",tests=str(len(cases)))
           for c in cases:
               name=c.get("name")
@@ -133,15 +135,17 @@ jobs:
           PY
           return "$rc"
           }
-          # On a single incremental cleanup change, keep prior signed results distinct.
-          # Any other input change or ambiguous history requires the original inventory.
+          # Keep prior evidence on its own SHA for an incremental cleanup-only
+          # or runner file-mode repair. Recheck both baselines on shared source change.
           if [[ "$(git rev-parse HEAD^)" != "$PRIOR" ]] || ! git diff --quiet HEAD^ HEAD -- \
-              backend supabase scripts/ci ':!scripts/ci/fixtures/hubspot_cleanup.*' ':!scripts/ci/qualify_hubspot_cleanup.py' ||
-              git diff --quiet HEAD^ HEAD -- scripts/ci/fixtures/hubspot_cleanup.* scripts/ci/qualify_hubspot_cleanup.py; then
+              backend supabase scripts/ci ':!scripts/ci/fixtures/hubspot_cleanup.*' ':!scripts/ci/qualify_hubspot_cleanup.py'; then
             run_cases signed ../scripts/ci/qualify_hubspot_confirm_full.py
+            run_cases prior ../scripts/ci/qualify_hubspot_cleanup.py -k test_prior_
+          elif ! git diff --quiet HEAD^ HEAD -- scripts/ci/qualify_hubspot_cleanup.py; then
+            run_cases prior ../scripts/ci/qualify_hubspot_cleanup.py -k test_prior_
           fi
-          run_cases prior ../scripts/ci/qualify_hubspot_cleanup.py -k test_prior_
-          (cd "$d" && git apply --check scripts/ci/fixtures/hubspot_cleanup.patch && git apply scripts/ci/fixtures/hubspot_cleanup.patch)
+          (umask 022 && cd "$d" && git apply --check scripts/ci/fixtures/hubspot_cleanup.patch && git apply scripts/ci/fixtures/hubspot_cleanup.patch)
+          sudo -n -u goalfixture test -r "$d/backend/app/connectors/platform.py"
           sha256sum "$d/backend/app/connectors/platform.py" | sed 's| .*/|  |' | tee reservation-evidence/cleanup.txt
           docker exec -i supabase_db_stack psql -Xqw -h /var/run/postgresql -U postgres -d postgres \
             -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate < "$d/scripts/ci/fixtures/hubspot_cleanup.sql"
