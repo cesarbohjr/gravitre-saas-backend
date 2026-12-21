@@ -55,11 +55,11 @@ BEGIN
           FOR SHARE OF p,e,a,i;
         IF NOT FOUND THEN RAISE check_violation USING MESSAGE='Goal selection conflict'; END IF;
     END IF;
-    IF EXISTS (SELECT FROM public.play_runs old
-        WHERE old.org_id=NEW.org_id AND old.metadata->>'objective_id'=g
-          AND (chosen OR old.selected_goal_revision IS NOT NULL)
-          AND (r IS NULL OR old.metadata#>>'{objective_execution,revision}' IS NULL
-               OR old.metadata#>>'{objective_execution,revision}'=r)) THEN
+    IF EXISTS (SELECT FROM public.play_runs prior_run
+        WHERE prior_run.org_id=NEW.org_id AND prior_run.metadata->>'objective_id'=g
+          AND (chosen OR prior_run.selected_goal_revision IS NOT NULL)
+          AND (r IS NULL OR prior_run.metadata#>>'{objective_execution,revision}' IS NULL
+               OR prior_run.metadata#>>'{objective_execution,revision}'=r)) THEN
         RAISE check_violation USING MESSAGE='Goal selection conflict';
     END IF;
     RETURN NEW;
