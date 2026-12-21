@@ -8589,3 +8589,22 @@ Integration / Core / Nexus • M1 Gate 4 • NEXUS-DG-001 and NEXUS-LEARN-001 **
 
 * Run signed `POST /api/goals/objectives/{id}/inputs/confirm` on each of `pipeline-progression` and `stalled-deal-recovery` with registered v2 arguments, same account and an eligible open stalled deal. Retain the old resolver refusal as the negative control. Require the real spec and mapping, admin scope, same revision and a connector-pinned `hubspot.deals.get` against the same record. Reopen the persisted binding independently. No injected contract or substituted approval.
 * Refuse stale revision, substituted record, wrong workspace, account or connector, revoked authority, argument drift and self-approval with zero effects. Verify adjacent HubSpot actions retain their earlier dispositions. Require separate approval at both gates and one original receipt. Reopen it on a fresh connection. The deal must remain open immediately after the update. Require later independent same-account readback via `crm-deal-progress`. An unchanged open record abstains. Replay adds no effect or credit. Stop on the first divergence. No metric substitution or outcome histories.
+
+### Integration — 2026-12-21 — local check of Core `2465cb308` (hubspot.deals.update Objective contract)
+
+- **Scope matches the founder's approval:**
+  - There is one entry in `OBJECTIVE_WRITE_INPUT_SCHEMAS`: `hubspot.deals.update`.
+  - It applies only when the catalog spec has no schema, and a catalog schema still wins.
+  - The schema is closed: `deal_id` string, `properties` object with `minProperties: 1`, optional `connector_id`.
+  - Only the two paths Core named changed. No other HubSpot write gains a contract. No migration, catalog, routing or approval change.
+- **Local results, provider-free:**
+  - `test_objective_governed_write_binding.py`: 66 passed.
+  - Related unit selection (`write_contract or governed_write or objective or hubspot or crm`, excluding tests/db): 1,436 passed, 2 skipped.
+  - Knockout with the parent `objective_write_contract.py` restored: 3 assertion failures (the contract, catalog precedence and deal reread binding). Tree restored clean.
+- **Not done:**
+  - Hosted CI on `2465cb308`: NOT RUN.
+  - Signed native preflight: pending (Nexus owns it).
+- **Status:**
+  - `deals_won` and MTTR W1/W2: NOT RUN.
+  - No pin exists. Head at writing is `b89aa95d3`.
+  - M1: NOT CERTIFIED.
