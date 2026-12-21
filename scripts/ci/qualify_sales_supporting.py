@@ -70,12 +70,12 @@ def prepare_reopened_deal(db):
     db.execute("ALTER TABLE fixture_deal ADD COLUMN closed_at timestamptz, ADD COLUMN reopened_at timestamptz")
     db.execute("""CREATE TABLE fixture_history(seq bigint GENERATED ALWAYS AS IDENTITY,
         session_id integer, previous jsonb, recorded jsonb)""")
-    db.execute("""CREATE FUNCTION capture_fixture_change() RETURNS trigger LANGUAGE plpgsql AS $
+    db.execute("""CREATE FUNCTION capture_fixture_change() RETURNS trigger LANGUAGE plpgsql AS $capture$
         BEGIN
             INSERT INTO fixture_history(session_id,previous,recorded)
                 VALUES (pg_backend_pid(),to_jsonb(OLD),to_jsonb(NEW));
             RETURN NEW;
-        END $""")
+        END; $capture$""")
     db.execute("""CREATE TRIGGER fixture_change AFTER UPDATE ON fixture_deal
         FOR EACH ROW EXECUTE FUNCTION capture_fixture_change()""")
     with psycopg.connect(db.info.dsn, autocommit=True) as reader:
