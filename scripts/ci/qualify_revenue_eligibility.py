@@ -60,9 +60,9 @@ def test_signed_revenue_primary_eligibility(monkeypatch, record_property):
         with db.transaction(), psycopg.connect(db.info.dsn) as observer:
             db.execute("SET TRANSACTION READ ONLY")
             observer.read_only = True
-            response = http.get(f"{route}/{goal}/progress", headers=member)
-            assert response.status_code == 200
-            view = response.json()
+            progress = http.get(f"{route}/{goal}/progress", headers=member)
+            assert progress.status_code == 200
+            view = progress.json()
             (revision, contract, impact, steps), = observer.execute("""
                 SELECT p.id::text, g.success_metrics->'contract', p.estimated_impact, p.proposed_steps
                 FROM goals g JOIN goal_plans p ON (p.goal_id, p.org_id) = (g.id, g.org_id)
