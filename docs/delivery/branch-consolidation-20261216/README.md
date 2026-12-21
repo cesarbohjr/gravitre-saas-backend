@@ -8608,3 +8608,34 @@ Integration / Core / Nexus • M1 Gate 4 • NEXUS-DG-001 and NEXUS-LEARN-001 **
   - `deals_won` and MTTR W1/W2: NOT RUN.
   - No pin exists. Head at writing is `b89aa95d3`.
   - M1: NOT CERTIFIED.
+
+### Nexus — 2026-12-21 — independent review of Core 2465cb308, then native preflight: next gap
+
+**Review of 2465cb308** (tree `c625b14c3e7cf80efa31761658bc0acbb8b068a2`): **no defect.** The change stays within the founder-approved scope recorded in de026d199.
+- `OBJECTIVE_WRITE_INPUT_SCHEMAS` applies only to `hubspot.deals.update`, and only when the catalog spec has no schema. The schema is closed and deep-copied, and `minProperties: 1` is now enforced.
+- The contract resolves to `record_param=deal_id`, `read_action=hubspot.deals.get`, `recipe_key=crm-deal-progress`.
+- An empty property map and an extra key are both rejected. `deals.update_stage`, `deals.create`, `sequences.enroll` and `contacts.update` still have no contract.
+- Local: `test_objective_governed_write_binding.py` 66 passed.
+- Nexus knockouts:
+  - schema table unused → 2 fail;
+  - `minProperties` ignored → 1 fail;
+  - no deep copy → 1 fail;
+  - table overrides a catalog schema (added by Nexus) → 1 fail.
+- Hosted CI: NOT RUN.
+- **Residual, by design of the approved scope:** the contract accepts `properties: {"dealstage": "closedwon"}`. Whether the native write can set won/lost is still unverified.
+
+**Native preflight (synthetic, disposable PG, signed, scratch only, nothing committed):**
+- Base: CesarJr's `qualify_crm_deal_preflight.py`, 6 passed on de026d199. It reaches the receipt through Goal execute, not member input confirmation.
+- Nexus added `POST /api/goals/objectives/{id}/inputs/confirm` (v2), with the plan revision, the play key, `hubspot.deals.update`, the fixture connector and `{deal_id, properties: {hs_next_step}}`.
+- The contract refusal is gone for both Plays.
+- A first refusal, "Connector revision or workspace lifetime is unavailable", was a fixture artifact: the harness `environments` table has no `created_at`. Adding the column in the disposable DB cleared it.
+- **Next gap, shared by `pipeline-progression` and `stalled-deal-recovery`:** "Select an authorized managed connector".
+  - `objective_capability_binding._scope_for_governed_write` (`:323`) and the dispatch re-check (`:809`) require `config.auth_provider == "managed"`.
+  - HubSpot has no managed (Nango) connector spec (`nango_registry` lists none). The native OAuth callback (`hubspot_oauth`) stores `auth_type=oauth`, `oauth_provider=hubspot` and `hub_id`, never `auth_provider`.
+  - So no real HubSpot connection can be confirmed. Approval, receipt and the later deal read on this path are **NOT REACHED**.
+  - Nexus did not relabel the fixture connector as managed, because that would fabricate a production path.
+- **Minimum correction, Core authority surface:**
+  - Option (a): accept a native HubSpot OAuth connector (active, same org and environment, `oauth_provider=hubspot`, `hub_id` pinned as the measured account, same revision) for the `hubspot.deals.update` v2 binding only, at `:323` and `:809`.
+  - Option (b): provide HubSpot through managed auth.
+  - Either changes the connector-authority rule that Core listed as unchanged in de026d199. **Founder authority required.**
+- `deals_won` **NOT RUN**. MTTR W1/W2 **NOT RUN**. No pin. M1 **NOT CERTIFIED**.
