@@ -187,7 +187,7 @@ Gate 4 stays NOT MET. Capability audit re-checked on `development` `04eaf74fb` w
 
 ## Certification
 - [ ] Gates 1–4 pass on one pinned commit and tree.
-- [ ] Independent reviewer sign-off.
+- [ ] Independent reviewer sign-off. [Final review owner](branch-consolidation-20261216/README.md#evidence-for-one-independent-m1-review-build) `core_review` acknowledged read-only PASS/WITHHOLD responsibility. Decision pending the complete same-build packet.
 - [ ] Owner acceptance.
 
 Live providers, production data, managed database changes and spending each still need separate owner approval. This checklist authorizes none of them.
