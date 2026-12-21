@@ -32,7 +32,7 @@ jobs:
           git rev-parse HEAD HEAD^{tree} HEAD:supabase/migrations | tee sales-evidence/source.txt
           python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
           python -m pip check
-      - name: Verify signed targetless intake, proposal, refusals, approved edit and replay
+      - name: Verify signed targetless intake, proposal, refusals, approved edit, replay and scheduled measurement
         working-directory: backend
         run: |
           set -euo pipefail
@@ -54,7 +54,7 @@ jobs:
           assert case.get("name") == "test_targetless_sales_approval"
           assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
           props = list(case.iter("property"))
-          assert Counter(x.get("name") for x in props) == Counter(("intake","proposal","refusals","altered","replay"))
+          assert Counter(x.get("name") for x in props) == Counter(("intake","proposal","refusals","altered","replay","loss","settlement","dated","scheduled"))
           for p in props:
               print(p.get("name"), p.get("value"))
           PY

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+import asyncio
 import multiprocessing
 import os
 from unittest.mock import Mock
@@ -17,6 +18,17 @@ from psycopg.types.json import Jsonb
 from app.services.objective_in_run_confirmation import KEY as TARGET
 from app.services.write_authority import current_write_authority
 from tests.db import test_continuing_objective_save_pg as consent
+from tests.db.test_nexus_signed_goal_decision_proof_pg import _ReadClient
+from app.services import objective_capability_composer as composer
+from app.services import outcome_attribution_service as attribution
+from app.services import strategy_performance_ledger as ranking
+from app.outcome_packs.registry import get_recipe
+from app.plays.outcomes import list_play_business_results
+from app.services.objective_outcome_receipts import credit_objective_results
+from app.services.objective_performance_intelligence import qualified_objective_decisions
+from observe import (later_update_clocks, observe_update_learning, plan_state, read_update_learning,
+                     verify_dated_learning, verify_dated_update)
+from scheduler_tick import run_product_tick
 from qualify_sales_next_step_restart import (
     ACCOUNT, ACTION, CHANGE, CID, DEAL, ENV, OPEN, ORG, PLAY, ReviewProbe, application,
     durable_outputs, durable_snapshot, fx, hubspot, install, journal_storage,
@@ -78,6 +90,10 @@ def schema():
     yield consent.MIGRATION.read_text()
     yield from fx.projection_schema()
     yield from ReviewProbe.schema()
+    yield "ALTER TABLE goal_plans ADD COLUMN required_agents uuid[] NOT NULL DEFAULT '{}';"
+    for migration in ("20261216030000_objective_revision_successor_fence.sql",
+                      "20261216170000_settle_objective_in_run_target.sql"):
+        yield (fx.MIGRATIONS / migration).read_text()
     yield """CREATE TABLE IF NOT EXISTS org_metric_definitions(org_id uuid, metric_key text);
              ALTER TABLE organization_members ADD COLUMN created_at timestamptz DEFAULT now();"""
 
@@ -346,3 +362,240 @@ def test_targetless_sales_approval(monkeypatch, record_property):
             assert check.execute("""SELECT metadata FROM audit_events WHERE action='objective.in_run_target_confirmed'
                                     AND resource_id=%s""", (run,)).fetchall() == [(proof,)]
         record_property("replay", f"one next-step edit and receipt={original[0][0]} event={original[1]}, stable after restart")
+        measure_and_replan(dsn, pg, settings, goal, rev, run, original, proof, terminal, record_property)
+
+
+class MeasurementClient(TargetClient):
+    """Reopen the existing fixture for the scheduler. No synthesized RPC responses."""
+
+    def table(self, name):
+        if name in {"intelligence_outcome_events", "intelligence_learning_signals", "strategy_performance_records"}:
+            return _ReadClient(self.db).table(name)
+        query = super().table(name)
+        if name == "goal_plans":
+            # This schema uses native text[] and uuid[] alongside JSON plan fields.
+            def insert(row):
+                def execute():
+                    statement = sql.SQL("INSERT INTO goal_plans ({}) VALUES ({}) RETURNING to_jsonb(goal_plans.*)")
+                    keys = sql.SQL(",").join(map(sql.Identifier, row))
+                    values = sql.SQL(",").join(sql.Placeholder() for _ in row)
+                    args = [Jsonb(v) if k in {"estimated_impact", "proposed_steps", "approval_gates"} else v
+                            for k, v in row.items()]
+                    return SimpleNamespace(data=[r[0] for r in self.db.execute(statement.format(keys, values), args)])
+                return SimpleNamespace(execute=execute)
+            query.insert = insert
+        return query
+
+    def rpc(self, name, args):
+        if name != "settle_objective_in_run_target":
+            return super().rpc(name, args)
+
+        def settle():
+            stmt = sql.SQL("SELECT public.settle_objective_in_run_target({})").format(
+                sql.SQL(",").join(sql.SQL("{} => %s").format(sql.Identifier(k)) for k in args))
+            value, = self.db.execute(stmt, [Jsonb(v) if k == "p_expected_metrics" else v
+                                            for k, v in args.items()]).fetchone()
+            self.settlements.append((deepcopy(args), value))
+            return SimpleNamespace(data=value)
+        return SimpleNamespace(execute=settle)
+
+
+def measure_and_replan(dsn, pg, settings, goal, revision, run, original, proof, terminal, record_property):
+    """Only advance the isolated scheduler clock and the independent open-deal fixture."""
+    saved, event, _ = original
+    with psycopg.connect(dsn, autocommit=True) as db, psycopg.connect(dsn, autocommit=True) as audit, \
+            pytest.MonkeyPatch.context() as patch:
+        audit.execute("SET default_transaction_read_only=on")
+        db.execute("SET request.jwt.claim.role='service_role'")
+        client, observer = MeasurementClient(db, pg), _ReadClient(audit)
+        client.settlements = []
+        db.execute("ALTER TABLE fixture_deal ADD COLUMN closed_at timestamptz")
+        reads = transport(patch, db, reread=True)
+        patch.setattr(attribution, "get_supabase_client", lambda _: client)
+        patch.setattr(ranking, "_ledger", None)
+        patch.setattr(ranking, "get_settings", lambda: settings)
+        patch.setattr(ranking, "get_supabase_client", lambda profile: client if profile is settings else None)
+
+        def plan():
+            return plan_state(observer, ORG, goal)
+
+        def revisions():
+            return audit.execute("""SELECT id::text,estimated_impact->>'predecessorId',to_jsonb(p)
+                FROM goal_plans p WHERE goal_id=%s AND org_id=%s
+                ORDER BY (estimated_impact->>'revision')::int""", (goal, ORG)).fetchall()
+
+        def events():
+            return [r for r, in audit.execute("""SELECT to_jsonb(e) FROM intelligence_outcome_events e
+                WHERE org_id=%s AND workflow_run_id=%s ORDER BY id""", (ORG, run))]
+
+        def verified_rows():
+            return [r for r in events() if "verified_from_actioned_outcome_id" in r["metadata"]]
+
+        def evidence():
+            balances = credit_objective_results(
+                list_play_business_results(client, ORG, limit=5000, max_limit=5000, paginate=True), goal)
+            return dict(credit=balances, rows=events(),
+                        writes=audit.execute("SELECT account,id,stage,writes,next_step,closed_at FROM fixture_deal").fetchall(),
+                        runs=audit.execute("SELECT id::text,status FROM workflow_runs").fetchall(),
+                        claims=audit.execute("""SELECT id::text,original_args,claim_generation,dispatch_committed_at
+                            FROM write_invoke_idempotency WHERE status='completed'""").fetchall(),
+                        signals=audit.execute("""SELECT id::text,polarity,metadata->>'verified_result_id'
+                            FROM intelligence_learning_signals ORDER BY id""").fetchall(),
+                        votes=audit.execute("""SELECT id::text,outcome_polarity,metadata->>'verified_result_id'
+                            FROM strategy_performance_records ORDER BY id""").fetchall())
+
+        def tick(clock):
+            step = asyncio.run(run_product_tick(client=client, org_id=ORG, clock=clock, settings=settings))
+            assert all(step[k] for k in ("loop_completed", "measurement_completed_once", "replan_completed_once")), (
+                clock, step["summary"].get("errors"), step["summary"].get("learning_pending"))
+            assert step["summary"]["verified"] == 0 and step["replan"]["scanned"] == 1
+            return step
+
+        prior = plan()
+        assert prior["id"] == revision and not prior["candidates"] and prior["environment"] == fx.ENV_ID
+        initial, = revisions()
+        actioned, = [row for row in events() if row["id"] == event]
+        receipt = actioned["metadata"]["governed_receipt"]
+        source = saved[1]["_approved_measurement_source"]
+        assert receipt["receiptId"] == saved[0] and receipt["source"] == source and source["record_id"] == DEAL
+        target = proof["target"]
+        window = target["window"]
+        start = datetime.fromisoformat(window["start"]).replace(tzinfo=UTC)
+        anchor = datetime.fromisoformat(actioned["created_at"])
+        recipe = get_recipe("crm-deal-progress")[1]
+        earliest = anchor + timedelta(hours=recipe.measure_after_hours)
+        lost = max(start + timedelta(hours=2), earliest + timedelta(hours=2))
+        due = lost + timedelta(hours=1)
+        assert anchor < earliest < lost < due < earliest + timedelta(days=recipe.measure_window_days)
+        first = tick(earliest - timedelta(seconds=1))
+        early = plan()
+        assert early == prior and not verified_rows() and not reads and not client.settlements
+        assert not evidence()["signals"] and not evidence()["votes"]
+
+        with psycopg.connect(dsn, autocommit=True) as external:
+            assert external.execute("""UPDATE fixture_deal SET stage='closedlost',closed_at=%s
+                WHERE account=%s AND id=%s AND stage=%s AND writes=1 AND next_step=%s AND closed_at IS NULL""",
+                (lost, ACCOUNT, DEAL, OPEN, CHANGE["hs_next_step"])).rowcount == 1
+
+        measured = tick(due)
+        verified = verified_rows()
+        assert reads and set(reads) == {"closedlost"} and measured["summary"]["failed"] == len(verified) == 3
+        assert {r["metadata"]["metric_key"] for r in verified} == {"won_revenue", "deals_won", "opportunities_created"}
+        for row in verified:
+            meta = row["metadata"]
+            assert meta["governed_receipt"] == receipt and meta["measurement_source"] == source
+            assert meta["verified_from_actioned_outcome_id"] == event and meta["objective_id"] == goal
+            assert meta["source_of_record_verified"] is True and meta["verification_state"] == "VERIFIED FAILURE"
+            assert meta["play_key"] == PLAY and meta["recipe_key"] == recipe.key and meta["counted_in_total"] is False
+        primary, = [r for r in verified if r["metadata"]["metric_key"] == "won_revenue"]
+        matching, excluded = qualified_objective_decisions(
+            client, ORG, ENV, fx.ENV_ID, {goal}, list_play_business_results(client, ORG, limit=5000, max_limit=5000),
+            datetime.min.replace(tzinfo=UTC), due)
+        ids = {r["id"] for r in verified}
+        assert not excluded and {d["resultId"] for d in matching} == ids
+        assert all(d["receiptId"] == saved[0] and d["revisionId"] == revision and d["workflowRunId"] == run
+                   and d["won"] is False for d in matching)
+        before = evidence()
+        assert before["writes"] == [(ACCOUNT, DEAL, "closedlost", 1, CHANGE["hs_next_step"], lost)]
+        assert before["claims"] == [saved] and before["runs"] == [(run, "completed")]
+        credit = before["credit"]
+        assert credit["creditedReceipts"] == credit["verifiedWithoutReceipt"] == 0
+        assert credit["measurementsClosedWithoutCredit"] == 3
+        for key, polarity in (("signals", "negative"), ("votes", "loss")):
+            assert len(before[key]) == 3 and {r[2] for r in before[key]} == ids
+            assert all(r[1] == polarity for r in before[key])
+        record_property("loss", f"eligible={earliest.isoformat()} lost={lost.isoformat()} observed={due.isoformat()} "
+                        f"primary={primary['id']} negative=3 positive=0 pending={credit['measurementsAwaitingVerification']}")
+
+        assert len(client.settlements) == 1, (measured["replan"], len(client.settlements))
+        args, settlement = client.settlements[0]
+        assert settlement.get("status") == "confirmed", settlement.get("reason")
+        confirmed = plan()
+        confirmation = confirmed["contract"]["targetConfirmation"]
+        assert confirmed["id"] == settlement["revisionId"] == confirmation["revisionId"]
+        assert {k: confirmation[k] for k in proof} == proof
+        assert confirmation["originVerifiedResultId"] in ids
+        assert confirmed["contract"]["target"] == target
+        original_row, settled_row = revisions()
+        assert original_row == initial and settled_row[1] == revision
+
+        def settlements():
+            return audit.execute("""SELECT actor_id::text,metadata FROM audit_events
+                WHERE action='goal.in_run_target_settled' AND resource_id=%s AND org_id=%s""",
+                (goal, ORG)).fetchall()
+
+        (actor, stamped), = settlements()
+        assert actor == fx.SECOND and stamped == dict(
+            revisionId=confirmed["id"], parentRevisionId=revision, environmentId=fx.ENV_ID,
+            originRunId=run, originVerifiedResultId=confirmation["originVerifiedResultId"],
+            evidenceFingerprint=proof["evidenceFingerprint"])
+        # Replay the exact captured transaction against the now-advanced Goal.
+        assert client.rpc("settle_objective_in_run_target", args).execute().data == {
+            "status": "deferred", "reason": "goal_cas_or_consent"}
+        repeated = plan()
+        assert repeated == confirmed and revisions() == [initial, settled_row]
+        record_property("settlement", f"confirmed={confirmed['id']} origin={confirmation['originVerifiedResultId']} "
+                        "target=12000 USD duplicate=goal_cas_or_consent")
+
+        def candidates():
+            return read_update_learning(observer, org=ORG, environment=fx.ENV_ID, verified=verified)
+
+        learning_rows = candidates()
+        observation = observe_update_learning(
+            observer, org=ORG, objective=goal, run=run, original=prior, early=early,
+            confirmed=confirmed, repeated=repeated, verified=verified, actioned=actioned,
+            settings=settings, decision_at=due, due_learning=learning_rows)
+        assert observation["target_confirmation_settled_once"]
+        assert observation["one_scoped_shadow_per_eligible_verified_loss"]
+
+        def advance(clock, reason):
+            prior_rows = revisions()
+            step = tick(clock)
+            current = plan()
+            rows = revisions()
+            assert current["reason"] == reason and step["replan"]["replanned"] == 1, (
+                reason, current["reason"], step["replan"])
+            assert rows[:-1] == prior_rows and rows[-1][:2] == (current["id"], prior_rows[-1][0])
+            assert current["contract"] == confirmed["contract"] and current["revision"] == len(rows)
+            again = tick(clock + timedelta(minutes=1))
+            stable = plan()
+            assert again["replan"]["replanned"] == 0 and stable == current and revisions() == rows
+            assert evidence() == before and candidates() == learning_rows
+            return current, stable, [step, again]
+
+        shortfall_time = due + timedelta(hours=1)
+        successor, replayed, shortfall_ticks = advance(shortfall_time, "below_target")
+        later_time, _, closed, _ = later_update_clocks(
+            successor, shortfall_time + timedelta(minutes=1), composer.REPLAN_EVERY)
+        later, later_replay, scheduled_ticks = advance(later_time, "scheduled")
+        verdict, final_replay, close_ticks = advance(closed, "dated_outcome_verdict")
+        after = evidence()
+        assert after == before and settlements() == [(actor, stamped)] and len(client.settlements) == 2
+        assert audit.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (1,)
+        assert audit.execute("SELECT count(*) FROM play_runs").fetchone() == (1,)
+        assert audit.execute("""SELECT to_jsonb(e) FROM audit_events e
+            WHERE action='workflow.execute.completed'""").fetchall() == [(terminal[3],)]
+        assert audit.execute("SELECT id::text FROM agent_action_outcomes").fetchall() == [(terminal[0]["id"],)]
+        # The approved open-deal fixture has no historical reopen. Preserve the
+        # registered oracle's independent verdict for that separate lifecycle.
+        dated = verify_dated_update(
+            original=prior, confirmed=confirmed, successor=successor, replay=replayed,
+            terminal=verdict, terminal_replay=final_replay,
+            lifecycle=dict(day=str(lost.date()), target=target, source=source, receipt=receipt),
+            decisions=verified, actioned=actioned, ticks=[first, measured, *shortfall_ticks, *close_ticks],
+            before=before, after=after)["checks"]
+        assert dated["declared_external_reopen_and_loss"] is False
+        for key in ("same_original_receipt_and_dated_primary_loss", "settled_exact_approved_target",
+                    "scope_and_target_frozen", "actual_scheduler_ticks", "verified_below_target_successor",
+                    "below_target_replay_no_duplicate_revision", "evidence_backed_terminal_verdict",
+                    "terminal_replay_no_duplicate_revision", "no_extra_writes_decisions_credit_or_dispatch"):
+            assert dated[key], dated
+        record_property("dated", f"behind={successor['id']} terminal={verdict['id']} contribution=missed "
+                        f"verdict=inconclusive supporting_change={dated['persisted_changed_supporting_approach']}")
+        learning = verify_dated_learning(
+            original=prior, successor=successor, later=later, replay=later_replay, terminal=verdict,
+            decision_observation=observation, learning_rows=learning_rows, final_learning_rows=candidates(),
+            ticks=scheduled_ticks, before=before, after=after)
+        assert all(learning["checks"].values()), learning["checks"]
+        record_property("scheduled", f"revision={later['id']} planned={later_time.isoformat()} "
+                        f"shadow={learning['candidate']['id']} evidenceUsed=false ticks=8 replay=stable")
