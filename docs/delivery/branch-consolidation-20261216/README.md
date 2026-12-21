@@ -9002,3 +9002,21 @@ Verdict: **finding 1 fixed. No defect.**
 | Nexus correction to `b88dd1478` (72003fb4e) | Accepted: a refused ordinary Goal write leaves a `write_invoke_idempotency` reservation row with status failed, never dispatch-committed. It earns no credit, but "no receipt" was not literally true. Residuals noted, not fixed here: the guard is HubSpot-only, and there is no measurement-side veto. |
 | not_run | Native OAuth (still refused before any read), live calls, study, MTTR W1/W2. deals_won **NOT RUN**, M1 **NOT CERTIFIED**. |
 | review | Core does not review its own code. Nexus to review `de01d907f`. |
+
+### Integration — 2026-12-21 — local check of Core `17823c5c7` (unprepared Goal deal write limited to the next step)
+
+- **Results, provider-free:**
+  - `test_objective_governed_write_binding.py`: 135 passed.
+  - Wider unit selection: 3,950 passed, 7 skipped, 1 error. The error needs a live Redis server (environmental).
+  - `qualify_crm_v2_fields.py`: 2 failed, 3 passed. The 2 failures are the same baseline controls as before the change.
+- **Test gap: the dispatch wiring is unproven.**
+  - Replacing the `refuse_unprepared_objective_write(...)` call in `tool_service.invoke_tool` with `pass` leaves every test green (135/135).
+  - The new tests call the function and `tool_context_from_step` directly. No test or CI script sends an unprepared Goal `hubspot.deals.update` that tries to set a won stage through `invoke_tool`.
+  - Integration asked Core for a test at the `invoke_tool` level, and flagged this to Nexus. No parallel patch from Integration.
+- **Residual, outside the HubSpot-only scope:** `crm.deal.update` also binds `salesforce.opportunities.update` and `pipedrive.deals.update`. The check covers `hubspot.deals.update` only.
+- **Nexus finding 2 is held by Core** pending a founder ruling: the re-read's closed flags conflict with `3cc5898ef`'s default-property `binding_boundary` test.
+- **Not done:** hosted CI on `17823c5c7`/`b88dd1478`: NOT RUN.
+- **Status:**
+  - `deals_won` and MTTR W1/W2: NOT RUN.
+  - No pin exists. Head at writing is `4cfb5d718`.
+  - M1: NOT CERTIFIED.
