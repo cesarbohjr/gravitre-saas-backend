@@ -1,0 +1,300 @@
+"""Provider-free PCM -> signed SLA Rescue -> approval -> BusinessOutcome.
+
+Only the speech/model boundary and external services are simulated. The model
+adapter maps exactly one committed spoken request to the normal signed Goal
+execute endpoint. It has no approval capability. This does not test live NLU.
+Run in the isolated job, which provides a disposable SDK installation and PG.
+"""
+import asyncio
+import base64
+import json
+import math
+import os
+import struct
+import time
+from concurrent.futures import Future
+from pathlib import Path
+from uuid import uuid4
+
+import jwt
+import psycopg
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
+
+from app.routers import business_outcomes as outcomes, pipecat_voice as voice
+from app.services.verified_play_learning import deliver_verified_play_learning
+from tests.db import test_installed_sla_rescue_pg as sla
+from tests.db.test_installed_sla_rescue_pg import (
+    ACCOUNT, ACTIVITY, CONNECTOR, ENV_ID, ENVIRONMENT, ORG, PLAY, READ,
+    REQUESTER, REVIEWER, VENDOR, WF, WRITE, pack_definition,
+)
+
+pytestmark = sla.requires_pg
+COMMAND = "Run the SLA rescue play for ticket forty two and ask for approval"
+
+
+def pcm_request(patch, app, http, headers, path, client, settings):
+    from app.operators import agent_intelligence
+    from app.services import shared_turn_preparation as turns
+    from app.services.pipecat_voice import pipeline
+    from app.services.pipecat_voice.stt_factory import STT_FLUX
+    from app.services.speculative_execution import is_speculative
+    from tests.e2e import pipecat_voice_harness_server as audio
+
+    result = Future()
+    committed = []
+    conversation = str(uuid4())
+    patch.setattr(audio, "USER_ID", REQUESTER)
+    patch.setattr(audio, "USER_UTTERANCE", COMMAND)
+    patch.setattr(audio, "STATE", {"pcm_bytes_in": 0})
+    patch.setattr(voice, "get_settings", lambda: settings)
+    patch.setattr(voice, "get_supabase_client", lambda _: client)
+    patch.setattr(voice, "assert_voice_org_enabled", lambda *_a, **_k: {})
+    patch.setattr(voice, "resolve_seat_context", lambda *_a, **_k: None)
+    patch.setattr(voice, "assert_agent_voice_use", lambda *_a, **_k: None)
+    patch.setattr("app.services.chat_turn_cancel_service.clear_stop", lambda *_a, **_k: None)
+    patch.setattr(turns, "build_turn_system_prompt", lambda *a, **k: "Use this workspace only.")
+
+    async def local_moderation(*args, **kwargs):
+        # Same local external guardrail boundary as the PCM browser harness.
+        return None
+
+    patch.setattr(turns, "enforce_turn_guardrails", local_moderation)
+    build = pipeline.build_pipecat_voice_task
+    builds = []
+
+    def with_audio(**kw):
+        builds.append((kw["user_id"], kw["org_id"], kw["conversation_id"]))
+        return build(**kw, stt_service=audio.ScriptedFluxSTT(), tts_service=audio.ToneTTS(),
+                     stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "fixture"})
+
+    patch.setattr(pipeline, "build_pipecat_voice_task", with_audio)
+
+    class SpokenPlanner:
+        async def execute_task_streaming(self, **kw):
+            try:
+                assert not is_speculative() and kw["spoken_mode"]
+                assert (kw["user_id"], kw["org_id"], kw["conversation_id"]) == (REQUESTER, ORG, conversation)
+                assert kw["query"].strip().rstrip(".").casefold() == COMMAND.casefold()
+                assert audio.STATE["pcm_bytes_in"] >= audio.FINAL_AFTER_BYTES
+                committed.append(kw["conversation_id"])
+                assert len(committed) == 1
+                response = await asyncio.to_thread(http.post, path, json={}, headers=headers)
+                result.set_result(response)
+            except Exception as exc:
+                if not result.done():
+                    result.set_exception(exc)
+                raise
+            yield audio.AssistantStreamComplete(
+                full_content="Request received.", tool_results=[], react_result=None,
+                model="fixture", message_id=str(uuid4()))
+
+    patch.setattr(agent_intelligence, "get_agent_intelligence", SpokenPlanner)
+    url = f"/api/voice/pipecat/ws?org_id={ORG}&conversation_id={conversation}"
+    with http.websocket_connect(url) as ws:
+        assert ws.receive_json()["error_class"] == "auth"
+    assert not builds
+    with http.websocket_connect(url, headers=headers) as ws:
+        assert ws.receive_json()["type"] == "session.ready"
+        assert not committed
+        samples = struct.pack("<320h", *(round(4000 * math.sin(math.pi * i / 16)) for i in range(320)))
+        for _ in range(50):
+            ws.send_json({"type": "audio", "pcm16_b64": base64.b64encode(samples).decode("ascii")})
+            time.sleep(0.02)
+        response = result.result(timeout=25)
+    assert builds == [(REQUESTER, ORG, conversation)] and committed == [conversation]
+    assert response.status_code == 200 and response.json()["started"] == [PLAY], response.status_code
+    return audio.STATE["pcm_bytes_in"]
+
+
+def setup(patch, client, settings):
+    sla.local_services(patch, client, triggered=False)
+    noop = lambda *a, **kw: None
+    patch.setattr(sla.goals, "shared_service_client", lambda *a, **kw: client)
+    for mod in (outcomes, sla.workflows):
+        patch.setattr(mod, "get_supabase_client", lambda _: client)
+    for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
+                 "emit_execute_rejected", "require_feature", "write_audit_event"):
+        patch.setattr(sla.workflows, name, noop)
+    for mod in ("app.billing.service", "app.marketplace.service", "app.routers.workflows"):
+        patch.setattr(mod + ".get_plan_for_org", lambda *a, **kw: {"workflow_runs_included": 0})
+    patch.setattr(sla.repository, "mirror_legacy_run_to_contract", noop)
+    patch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
+    patch.setattr("app.services.transparency_service.record_human_override", noop)
+    patch.setattr("app.connectors.rate_limit.enforce_rate_limit", noop)
+    patch.setattr("app.workflows.audit.write_audit_event", noop)
+
+    async def advisory(_target):
+        return None
+
+    async def analysis(*args, **kwargs):
+        return {"source_output": {"answer": json.dumps({"status": "resolved"}), "summary": "analysis",
+                                  "tool_calls": []}, "summary": "analysis"}
+
+    patch.setattr(sla.handlers, "execute_agent_step_with_handoff", analysis)
+    app = FastAPI()
+    app.state.goal_recommendation_reviewer = advisory
+    for mod in (sla.goals, sla.workflows, sla.plays, outcomes, voice):
+        app.include_router(mod.router)
+    app.dependency_overrides[sla.goals.get_settings] = lambda: settings
+    return app
+
+
+def signed(actor, settings):
+    now = int(time.time())
+    token = jwt.encode({"sub": actor, "aud": settings.jwt_audience, "iss": settings.jwt_issuer,
+                        "iat": now, "exp": now + 300}, settings.supabase_jwt_secret, algorithm="HS256")
+    return {"Authorization": "Bearer " + token, "x-org-id": ORG, "x-environment": ENVIRONMENT}
+
+
+def sdk(db, reader, calls):
+    def observe(ctx, params, action):
+        assert (ctx.org_id, str(ctx.connector_id), params["ticket_id"]) == (ORG, CONNECTOR, "42")
+        calls.append(action)
+
+    def read(ctx, params):
+        observe(ctx, params, READ)
+        account, ticket, state, due = reader.execute(
+            "SELECT account,ticket,state,due_by FROM fixture_source WHERE connector=%s AND ticket=%s",
+            (ctx.connector_id, params["ticket_id"])).fetchone()
+        return sla.NormalizedResult(True, READ, {"ticket": {
+            "id": ticket, "status": state, "due_by": due.isoformat(), "stats": {"resolved_at": None}}},
+            connector_id=ctx.connector_id, measurement_source={"account": account, "connector_id": str(ctx.connector_id),
+                                                             "environment": ctx.environment_name, "record_id": ticket})
+
+    def history(ctx, params):
+        observe(ctx, params, ACTIVITY)
+        return sla.NormalizedResult(True, ACTIVITY, {"activities": []}, connector_id=ctx.connector_id)
+
+    def update(ctx, params):
+        observe(ctx, params, WRITE)
+        assert params["status"] == "resolved"
+        assert reader.execute("SELECT id::text,approval_status FROM workflow_runs").fetchall() == [
+            (str(ctx.run_id), "approved")]
+        assert db.execute("UPDATE fixture_source SET state=%s,writes=writes+1 WHERE connector=%s AND ticket=%s",
+                          (params["status"], ctx.connector_id, params["ticket_id"])).rowcount == 1
+        return sla.NormalizedResult(True, WRITE, {"id": params["ticket_id"]}, connector_id=ctx.connector_id)
+
+    sla.register_from_manifest(
+        sla.manifest(), {"tickets.get": read, "tickets.activities": history, "tickets.update": update},
+        planner_bindings=sla.BINDINGS,
+        readiness=lambda _client, org, row, *_a, **_k: org == ORG and str(row["id"]) == CONNECTOR,
+        measurement_identity=lambda _client, org, row: ACCOUNT if (
+            org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
+
+
+def capture(http, headers, run):
+    response = http.get(f"/api/business-outcomes/{run}", headers=headers)
+    assert response.status_code == 200, response.status_code
+    dto = response.json()["businessOutcome"]
+    assert dto["id"] == run
+    return dto
+
+def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
+    sha = os.environ["GRAVITRE_JOINED_SOURCE_SHA"]
+    folder = Path(os.environ["GRAVITRE_PLAY_JOIN_DIR"])
+    migrations = ("20261116160849_atomic_workflow_run_parameters.sql",
+                  "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
+                  "20261206202000_bind_workflow_run_environment_at_insert.sql",
+                  "20261012024141_domain_event_outbox.sql", "20261013020000_domain_event_claim_handled_types.sql")
+    with sla.pg_cluster(*sla.s1._schema(), sla.SCHEMA_ADDITIONS, sla.SCHEMA,
+                        *((sla.MIGRATIONS / name).read_text() for name in migrations)) as pg:
+        config = dict(host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True)
+        with psycopg.connect(**config) as db, psycopg.connect(**config) as reader:
+            pg.meter = pg.review_probe = None
+            client = sla.InstalledClient(db, pg)
+            db.execute("SET request.jwt.claim.role='service_role'")
+            db.execute("INSERT INTO organizations VALUES (%s,NULL)", (ORG,))
+            db.execute("INSERT INTO environments VALUES (%s,%s,%s,true)", (ENV_ID, ORG, ENVIRONMENT))
+            for actor in (REQUESTER, REVIEWER):
+                db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')", (ORG, actor))
+            db.execute("ALTER TABLE organization_members ADD COLUMN created_at timestamptz DEFAULT now()")
+            db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status) VALUES (%s,%s,%s,%s,%s,'active')",
+                       (CONNECTOR, ORG, ENVIRONMENT, VENDOR, VENDOR))
+            db.execute("INSERT INTO fixture_source VALUES (%s,%s,'42','open',now()+interval '2 hours',NULL,0)",
+                       (CONNECTOR, ACCOUNT))
+            settings = sla.Settings(app_env="dev", supabase_url="http://127.0.0.1:1",
+                                    supabase_anon_key="fixture", supabase_service_role_key="fixture",
+                                    supabase_jwt_secret=uuid4().hex + uuid4().hex,
+                                    connector_secrets_encryption_key="a" * 64,
+                                    disable_execute=False, disable_connectors=False).model_copy(update={
+                                        "voice_pipecat_enabled": True, "voice_keyterms_v1": False,
+                                        "voice_pipecat_stt_fallback_enabled": False})
+            app = setup(monkeypatch, client, settings)
+            http = TestClient(app)
+            calls = []
+            sdk(db, reader, calls)
+            owner, reviewer = signed(REQUESTER, settings), signed(REVIEWER, settings)
+            created = http.post("/api/goals/objectives", headers=owner,
+                                json={"statement": "Improve SLA compliance", "definitionConfirmed": True})
+            assert created.status_code == 200, created.status_code
+            goal = created.json()["objectiveId"]
+            client.table("play_installations").insert({
+                "id": str(uuid4()), "org_id": ORG, "environment_name": ENVIRONMENT, "play_key": PLAY,
+                "operating_mode": "ACT WITH APPROVAL", "status": "active"}).execute()
+            db.execute("INSERT INTO workflow_defs VALUES (%s,%s,'SLA Rescue',%s,now())",
+                       (WF, ORG, Jsonb({"play": {"key": PLAY, "version": "1"}})))
+            db.execute("INSERT INTO workflow_active_versions VALUES (%s,%s,%s,NULL)", (ORG, WF, ENVIRONMENT))
+            version = sla.activate(db, bound=True)
+
+            def links():
+                return reader.execute("SELECT to_jsonb(workflow_run_ids) FROM play_runs WHERE org_id=%s",
+                                      (ORG,)).fetchall()
+
+            def votes():
+                return reader.execute("SELECT run_id::text,approver_id::text FROM run_approvals").fetchall()
+
+            def source():
+                return reader.execute("SELECT state,writes FROM fixture_source WHERE connector=%s AND account=%s "
+                                      "AND ticket='42'", (CONNECTOR, ACCOUNT)).fetchone()
+
+            assert not links() and not votes() and source() == ("open", 0)
+            count = pcm_request(monkeypatch, app, http, owner, f"/api/goals/objectives/{goal}/execute",
+                                client, settings)
+            (run, state, params, installed), = reader.execute(
+                "SELECT id::text,status,parameters,workflow_version_id::text FROM workflow_runs WHERE org_id=%s",
+                (ORG,)).fetchall()
+            assert state == "pending_approval" and installed == version
+            assert params["play"]["objective_id"] == goal and params["_core_objective_environment"] == ENV_ID
+            reservations = links()
+            assert reservations == [([run],)] and not votes() and not calls and source() == ("open", 0)
+            assert not reader.execute("SELECT 1 FROM intelligence_outcome_events").fetchall()
+            pending = capture(http, owner, run)
+            report = dict(schema="gravitre.voice-play-pending.v1", sourceSha=sha, pcmBytes=count,
+                          playReservations=len(reservations), approvalVotes=len(votes()),
+                          businessOutcome="NOT_MEASURED", pendingOutcome=pending)
+            (folder / "pending.json").write_text(json.dumps(report))
+            print("PCM admitted, one linked reservation, no votes, no effect, pending projection",
+                  pending["status"], (pending.get("sections", {}).get("verification") or {}).get("verified"))
+
+            path = f"/api/workflows/runs/{run}"
+            assert http.post(path + "/approve", headers=owner, json={}).status_code == 403
+            assert not votes()
+            start = http.post(path + "/approve", headers=reviewer, json={})
+            assert start.status_code == 200 and start.json()["status"] == "awaiting_approval", start.status_code
+            assert votes() == [(run, REVIEWER)] and calls == [READ, ACTIVITY]
+            assert source() == ("open", 0)
+            approved = {"decision": "approved"}
+            assert http.post(path + "/resume", headers=owner, json=approved).status_code == 403
+            assert source() == ("open", 0)
+            finish = http.post(path + "/resume", headers=reviewer, json=approved)
+            assert finish.status_code == 200 and finish.json()["status"] == "completed", finish.status_code
+            assert http.post(path + "/resume", headers=reviewer, json=approved).status_code == 400
+            assert links() == reservations and votes() == [(run, REVIEWER)]
+            assert calls == [READ, ACTIVITY, WRITE, READ] and source() == ("resolved", 1)
+            assert reader.execute("SELECT status,connector_id::text,invoke_action,dispatch_committed_at IS NOT NULL "
+                                  "FROM write_invoke_idempotency WHERE org_id=%s AND authority_run_id=%s",
+                                  (ORG, run)).fetchall() == [("completed", CONNECTOR, WRITE, True)]
+            (event, verification), = reader.execute(
+                "SELECT id::text,metadata->>'verification_state' FROM intelligence_outcome_events "
+                "WHERE org_id=%s AND workflow_run_id=%s", (ORG, run)).fetchall()
+            assert verification == "ACTIONED"
+            assert deliver_verified_play_learning(client, ORG, event) == "ineligible"
+            completed = capture(http, owner, run)
+            final = dict(schema="gravitre.voice-play-verified.v1", sourceSha=sha, pending=pending, completed=completed,
+                         separateApprovalVotes=len(votes()), externalFixtureEffects=source()[1],
+                         independentReadback=True, nexusAdmission="rejected_no_governed_measurement")
+            (folder / "final.json").write_text(json.dumps(final))
+            print("Separate reviewer, sealed write confirmation, one verified readback, replay refused, no learning")
