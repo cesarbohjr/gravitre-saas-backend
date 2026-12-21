@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_environment_context, get_org_context, require_admin, require_org_member
@@ -511,6 +511,24 @@ async def get_predictive_ops_domain(
     from app.services.predictive_operations_engine import get_predictive_operations_engine
 
     return await get_predictive_operations_engine(settings).run_domain_predictions(org_id, domain)
+
+
+@router.post("/predictive-ops/support/tickets/{ticket_id}/warning")
+async def ticket_sla_warning(
+    ticket_id: str,
+    request: Request,
+    admin: Annotated[tuple, Depends(require_admin)],
+    environment: Annotated[str, Depends(get_environment_context)],
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Advisory only. The caller cannot submit features, history, clocks or deadlines."""
+    store = getattr(request.app.state, "ticket_warning_store", None)
+    if store is None:
+        raise HTTPException(status_code=404, detail="Ticket warning source unavailable")
+    from app.services.ticket_sla_warning import evaluate_ticket
+
+    _, org = admin
+    return await evaluate_ticket(store, settings, org, environment, ticket_id)
 
 
 @router.get("/predictive-ops/resource-plan")
