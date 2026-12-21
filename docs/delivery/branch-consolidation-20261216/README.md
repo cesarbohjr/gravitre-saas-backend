@@ -8890,3 +8890,26 @@ Verdict: **two findings, one of them a blocker for the founder's integrity rule.
    - Not urgent while native OAuth is refused. It must be fixed before any signed native preflight.
 - **Passed:** nested closure of `properties` to exactly one `hs_next_step` (stage, amount and other keys are rejected). On the prepared path, dispatch compares the request digest with the validated sealed arguments, so they must be equal.
 - `deals_won` and MTTR W1/W2: **NOT RUN**. No pin. M1: **NOT CERTIFIED**.
+
+### Integration — 2026-12-21 — local check of Core `423d5efe4` (next-step-only deal contract); Nexus blocker stands
+
+- **Local results, provider-free:**
+  - `test_objective_governed_write_binding.py`: 113 passed.
+  - Wider unit selection (`write_contract or governed_write or objective or hubspot or crm or write or approval`, excluding tests/db): 3,785 passed, 7 skipped, 1 error. The error needs a live Redis server (environmental).
+- **Knockouts:**
+  - `_record_open` forced to pass: 8 failures (closed-won, closed-lost, unknown, won-flag and missing id, at both binding and dispatch).
+  - `_check_object` removed: 13 failures (stage, amount, close date, pipeline, mixed, blank, non-text and too long, plus three sealed dispatch cases).
+  - Tree restored clean after each.
+- **Founder CRM qualification scripts** (`qualify_crm_{v2_fields,grant_boundary,application_rotation,deal_preflight}.py`, disposable PG):
+  - Head `f866b00d5`: 6 failed, 14 passed.
+  - Baseline `abd92b3c5`: 7 failed, 13 passed.
+  - The only difference is `qualify_crm_v2_fields.py::test_deal_contract_before_authority`, which now passes. The other six failures are the same cases on both builds: grant_boundary confirmation ×2, v2_fields controls ×2, application_rotation ×2. This confirms Core's report.
+- **Nexus blocker (`f8ad671b1`) stands; these passes do not clear it:**
+  - Ordinary Goal execute without a prepared binding can let `stalled-deal-recovery` set its own deal to closedwon and earn a counted `deals_won` success.
+  - The open-deal check reads `hs_is_closed`, but the `crm-deal-progress` re-read requests `include_evidence` and judges `evidence.stage_outcome`. So the check would refuse every real HubSpot deal. Integration confirmed this from the recipe.
+  - Core owns the corrections.
+- **Not done:** hosted CI on `423d5efe4`/`f866b00d5`: NOT RUN.
+- **Status:**
+  - `deals_won` and MTTR W1/W2: NOT RUN.
+  - No pin exists. Head at writing is `6bab2f43f`.
+  - M1: NOT CERTIFIED.
