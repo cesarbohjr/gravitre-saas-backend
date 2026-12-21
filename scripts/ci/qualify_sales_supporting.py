@@ -309,6 +309,16 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
                             FROM strategy_performance_records ORDER BY id""").fetchall())
 
         assert audit.info.backend_pid != db.info.backend_pid
+        # Signed research already read the deal, sometimes using the same org
+        # resource. Compare actual UUID rows across measurement, including replay.
+        def member_reads():
+            return audit.execute("""SELECT id::text, org_id::text, actor_id::text, action, resource_id::text
+                FROM audit_events WHERE action LIKE 'tool.invoke.%'
+                AND metadata->>'action'='hubspot.deals.get' ORDER BY id""").fetchall()
+
+        signed_reads = member_reads()
+        assert signed_reads and all(org == ORG and user in {fx.REQUESTER, fx.REVIEWER, fx.SECOND}
+                                    for _, org, user, _, _ in signed_reads)
         initial_logs = measurement_logs(audit)
         tool_ids, per_tick, calls = [], [], []
         # One compiled read fetches the deal and its normalized evidence.
@@ -337,6 +347,7 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
                 assert observed == ("outcome-measurement", ORG, ENV, CID, "hubspot.deals.get",
                                     DEAL, True, True, 2)
             tool_ids.extend(verify_measurement_delta(previous, measurement_logs(audit), count))
+            assert member_reads() == signed_reads
             per_tick.append(count)
             return step
 
@@ -455,10 +466,10 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
         assert len(reads) == 2 * len(calls)
         assert len(set(tool_ids)) == 2 * len(calls)
         assert verify_measurement_delta(initial_logs, measurement_logs(audit), len(calls)) == tool_ids
-        assert not audit.execute("""SELECT 1 FROM audit_events WHERE resource_id=%s
-            AND action LIKE 'tool.invoke.%%' AND metadata->>'action'='hubspot.deals.get'""", (ORG,)).fetchall()
+        assert member_reads() == signed_reads
         record_property("measurement_audit", json.dumps(dict(
-            reads_by_tick=per_tick, deal_gets=len(reads), log_ids=tool_ids, lifecycle=stamps), sort_keys=True))
+            reads_by_tick=per_tick, deal_gets=len(reads), log_ids=tool_ids,
+            existing_member_events=len(signed_reads), lifecycle=stamps), sort_keys=True))
         # The separate rep reopened BEFORE the edit. Never supply a substitute "proved" flag.
         record_property("checks", json.dumps(checks, sort_keys=True))
         assert checks["declared_external_reopen_and_loss"] is False
