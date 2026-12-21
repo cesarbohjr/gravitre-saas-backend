@@ -189,7 +189,7 @@ def receipt(db, run):
     return identity, args, generation, committed
 
 
-def check_recovery(db, client, settings, guard, run, original, reads):
+def check_recovery(db, client, settings, guard, run, original, reads, monkeypatch):
     # Use the actual stored context on a fresh connection, no update to receipt state.
     identity, args, generation, committed = original
     def recover():
@@ -214,9 +214,31 @@ def check_recovery(db, client, settings, guard, run, original, reads):
             recover()
     assert not reads
     guard.refresh()
+    # The older transport always returns the next step. Also force the
+    # response to contain exactly what the catalog GET requested.
+    projected = []
+    raw = hubspot._request
+    def requested_only(method, path, *a, **kw):
+        assert method == "GET" and path == "/crm/v3/objects/deals/" + DEAL
+        row = raw(method, path, *a, **kw)
+        names = set(kw["params"]["properties"].split(","))
+        projected.append("hs_next_step" in names)
+        row["properties"] = {k: v for k, v in row["properties"].items() if k in names}
+        return row
+
+    with monkeypatch.context() as restricted:
+        restricted.setattr(hubspot, "_request", requested_only)
+        missing = recover()
+        assert len(projected) == 1
+        if projected[0]:
+            assert missing.state == "applied" and missing.resource_id == DEAL
+        else:
+            assert (missing.state, missing.detail) == ("unknown", "requested_field_unobserved")
+        assert receipt(db, run) == original
+    reads.clear()
     result = recover()
-    assert receipt(db, run) == original
-    return result
+    assert reads == [OPEN] and receipt(db, run) == original
+    return result, missing.state
 
 
 def check_outcomes(db, client, settings, guard, run, original, monkeypatch, reads):
@@ -392,9 +414,9 @@ def test_ordinary(monkeypatch, record_property, key, mode):
             assert all(sealed[field] == shown[field] for field in ("arguments", "fingerprint", "invoke_action"))
             assert http.post(path + "/resume", json=decision, headers=approver).status_code == 400
             saved = receipt(audit, run)
-            result = check_recovery(audit, client, settings, guard, run, saved, reads)
+            result, projected_state = check_recovery(audit, client, settings, guard, run, saved, reads, monkeypatch)
             check_outcomes(audit, client, settings, guard, run, saved, monkeypatch, reads)
             assert sent == ["PATCH"]
             record_property("boundary", "ordinary only; two approvers; one PATCH/receipt; 13 recovery vetoes; "
-                            "both recipes raw success, automatic/unknown/replay zero results/signals/votes; reconciliation=" + result.state)
+                            "both recipes raw success, automatic/unknown/replay zero results/signals/votes; projected GET=" + projected_state + "; full fixture GET=" + result.state)
             assert result.state == "applied" and result.resource_id == DEAL
