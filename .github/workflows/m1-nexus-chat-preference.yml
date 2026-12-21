@@ -1,0 +1,70 @@
+name: M1 Nexus chat preference observation (offline)
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m1-nexus-chat-preference.yml'
+      - 'scripts/ci/qualify_nexus_chat_preference.py'
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/development' && github.repository == 'cesarbohjr/gravitre-saas-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Pin the development checkout and install existing test dependencies
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          mkdir evidence
+          git rev-parse HEAD HEAD^{tree} HEAD:backend/app/ml/genome_coverage_manifest.json | tee evidence/source.txt
+          python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
+          python -m pip check
+          git diff --exit-code --quiet
+      - name: Measure generic ledger preference at the chat model resolver
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test PYTHONPATH=. \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$4" -m pytest -q -rs -p tests.offline_network_guard -o junit_family=legacy --tb=short -p no:cacheprovider --show-capture=no \
+              --junitxml=../evidence/observer.xml ../scripts/ci/qualify_nexus_chat_preference.py
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+      - name: Require both observations and publish the actual model comparison
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse("../evidence/observer.xml").iter("testcase"))
+          assert sorted(c.get("name") for c in cases) == [
+              "test_base_segment_chat_preference", "test_ledger_capability_bindings",
+          ]
+          assert all(c.find(tag) is None for c in cases for tag in ("failure", "error", "skipped"))
+          seen = {p.get("name"): p.get("value") for c in cases for p in c.iter("property")}
+          assert set(seen) == {"empty", "excluded_goal_source", "four", "five", "twenty",
+                               "other_org", "ucb_model_changed", "win_rate_model_changed"}
+          for key, value in seen.items():
+              print("OBSERVATION", key, value)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: nexus-chat-observation-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
