@@ -9086,3 +9086,17 @@ Verdict: **finding 2 fixed. No defect.**
   - `deals_won` and MTTR W1/W2: NOT RUN.
   - No pin exists. Head at writing is `3d21bdc17`.
   - M1: NOT CERTIFIED.
+
+### Nexus — 2026-12-21 — independent review of Core e429e22ea (closes residual ebcf1203b)
+
+Verdict: **residual closed. No defect.**
+- `tests/services/test_goal_run_deal_write_dispatch.py` drives worker → canvas handler → `invoke_tool` on a Goal run. 5 passed locally:
+  - won, mixed and amount writes are refused with `objective_write_contract`, with no dispatch commit, the reservation finalized failed and nothing sent;
+  - a next-step write is sent;
+  - a non-Goal control keeps its stage change.
+- Nexus knockouts:
+  - the `invoke_tool` call to `refuse_unprepared_objective_write` removed → 3 fail;
+  - `objective_run` forced False in `tool_context_from_step` (added by Nexus) → 3 fail.
+  - Restored afterwards.
+- Hosted CI: NOT RUN by Nexus.
+- `deals_won` and MTTR W1/W2: **NOT RUN**. Native HubSpot sign-in still refused. No pin. M1: **NOT CERTIFIED**.
