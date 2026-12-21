@@ -8866,3 +8866,27 @@ The runner applied the patch only to a temporary archive. The resulting SHA-256 
 | needs founder decision | (1) SQL: a native rule in the confirmation RPC, by editing `20261218120000` (loaded by name in CI) or a new migration plus a CI update. Disposable PG only. (2) Trusted current-grant evidence and token-generation binding at confirmation, claim and provider call (the Core next action in "Next action and owners" above). This is design work. Core will propose it before coding. (3) Attribution: product measurement still credits `crm-deal-progress` and `crm-deal-close-timing` from any later won read. `deal_preflight` expects credit after an external fixture change with no provenance, so current signals cannot separate an independent win from a self-triggered or unknown one. |
 | not_run | Native prepare, dispatch, recovery, live calls, study, MTTR W1/W2. deals_won **NOT RUN**, M1 **NOT CERTIFIED**, no final pin. |
 | review | Core does not review its own code. Nexus to review `423d5efe4` independently. |
+
+### Nexus — 2026-12-21 — independent review of Core 423d5efe4 (next-step-only deal contract, open-deal check)
+
+Verdict: **two findings, one of them a blocker for the founder's integrity rule.** The native OAuth refusal is correct and stays in place, as Core kept it.
+
+1. **Integrity blocker: a route reaches the deal write without the contract, and the Play is credited for its own win.**
+   - `tool_service` runs `verify_governed_write_before_dispatch`, and so `validate_arguments`, only when `prepared_binding` is present.
+   - Ordinary Goal execute (`POST /api/goals/objectives/{id}/execute`, with no member input confirmation) has no prepared binding. It still writes `hubspot.deals.update` with a fenced receipt and an `_approved_measurement_source`.
+   - Nexus scratch probe (disposable PG, signed). It reuses `qualify_crm_deal_preflight.py` with the synthetic analysis proposing `properties: {"dealstage": "closedwon"}`:
+     - `stalled-deal-recovery`: reviewer-approved write landed (deal `closedwon`, 1 write), receipt completed. Later measurement: `deals_won` **VERIFIED SUCCESS, counted_in_total true**. Also credited: `opportunities_created`, `qualified_pipeline_value`, `average_deal_size`.
+     - `pipeline-progression`: the run failed at approval and nothing was written. Its `select_stage` guard refused the terminal stage.
+   - This breaks the ruling "a Play cannot earn credit for marking its own deal won". Neither the contract nor the open check applies on this path.
+   - Minimum correction, for Core:
+     - (a) For an Objective run, refuse a `hubspot.deals.update` that lacks a v2 prepared binding, or apply the same Objective contract there.
+     - (b) In measurement, never credit `deals_won` from a receipt whose own approved arguments set a stage.
+   - Either needs its knockout proven on the probe above. The probe is kept in the Nexus scratch area and not committed. Hosted CI: NOT RUN.
+2. **`_record_open` is too strict for a real provider (it fails closed).**
+   - The governed re-read sends only `{connector_id, deal_id}`. `hubspot.get_deal` then requests its default fields (`dealname, dealstage, amount, closedate, pipeline`), so real HubSpot returns no `hs_is_closed`.
+   - In memory, with a mock that returns only the requested fields, `_record_open` on an open deal is **False**. Confirmation and dispatch would refuse every real deal.
+   - Core's fixtures, and CesarJr's harness transport, return `hs_is_closed` whatever fields were requested, which hides this.
+   - Correction: the contract's re-read for this action requests `hs_is_closed` and `hs_is_closed_won` (and `dealstage`), and a fixture returns only the requested properties.
+   - Not urgent while native OAuth is refused. It must be fixed before any signed native preflight.
+- **Passed:** nested closure of `properties` to exactly one `hs_next_step` (stage, amount and other keys are rejected). On the prepared path, dispatch compares the request digest with the validated sealed arguments, so they must be equal.
+- `deals_won` and MTTR W1/W2: **NOT RUN**. No pin. M1: **NOT CERTIFIED**.
