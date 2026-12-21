@@ -5,6 +5,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import multiprocessing
 import os
+from unittest.mock import Mock
+
+import pytest
 from types import SimpleNamespace
 
 import psycopg
@@ -16,8 +19,8 @@ from app.services.write_authority import current_write_authority
 from tests.db import test_continuing_objective_save_pg as consent
 from qualify_sales_next_step_restart import (
     ACCOUNT, ACTION, CHANGE, CID, DEAL, ENV, OPEN, ORG, PLAY, ReviewProbe, application,
-    durable_outputs, durable_snapshot, execute, fx, hubspot, install, journal_storage,
-    ordinary_setup, plan_decision_id, replay, signed, snapshot, transport,
+    durable_outputs, durable_snapshot, fx, hubspot, install, journal_storage,
+    ordinary_setup, plan_decision_id, signed, snapshot, transport,
 )
 from safety import _attempt
 
@@ -101,9 +104,9 @@ def workspace(patch):
                                objective_verified_reuse_qualification_enabled=True,
                                objective_verified_reuse_qualification_org_id=ORG,
                                objective_verified_reuse_qualification_environment_id=fx.ENV_ID,
+                               objective_initial_continuation_enabled=True,
                                objective_source_research_qualification_enabled=True,
                                objective_source_research_org_id=ORG, objective_source_research_environment_id=fx.ENV_ID)
-        assert not settings.objective_initial_continuation_enabled
         with application(patch, client, settings) as http:
             transport(patch, db)
             journal_storage(patch, db)
@@ -129,6 +132,12 @@ def sales_source(patch):
         for rid, row in history.items():
             if path == f"/crm/v3/objects/deals/{rid}":
                 assert method == "GET"
+                # The catalog action reads the record, then obtains normalized
+                # deal evidence by a second GET with association metadata.
+                query = kw["params"]
+                if query.get("associations") == "contacts":
+                    assert "hs_is_closed_won" in query["properties"].split(",")
+                    calls[-1] = ("evidence", path)
                 return deepcopy(row)
         data = original(method, path, *args, **kw)
         if method == "POST" and path == "/crm/v3/objects/deals/search" and not kw["json_body"].get("filterGroups"):
@@ -174,6 +183,32 @@ def check_seal(patch, db, run, calls):
     return blocked
 
 
+def replay(host, port, settings, actors, url, body, play, run, done):
+    # Auto-continuation used an implicit revision slot. Inspect it without
+    # supplying a different explicit idempotency key after process restart.
+    org, requester, approver = actors
+    pg = SimpleNamespace(host=host, port=port, meter=None, review_probe=ReviewProbe(False))
+    with psycopg.connect(host=host, port=port, user="postgres", dbname="postgres", autocommit=True) as db:
+        db.execute("SET request.jwt.claim.role='service_role'")
+        client = TargetClient(db, pg)
+        with pytest.MonkeyPatch.context() as patch:
+            unexpected = Mock(side_effect=AssertionError("unexpected transport during replay"))
+            patch.setattr(hubspot, "_request", unexpected)
+            with application(patch, client, settings) as http:
+                durable_outputs(patch, client)
+                member = {**signed(requester, settings), "x-org-id": org}
+                repeated = http.post(url + "/execute", headers=member, json=body)
+                assert repeated.status_code == 200 and repeated.json()["started"] == []
+                step, = [s for s in repeated.json()["steps"] if s["playKey"] == PLAY]
+                assert step["state"] == "existing_execution" and step["playRunId"] == play
+                retry = http.post(f"/api/workflows/runs/{run}/resume", json={"decision": "approved"},
+                                  headers={**signed(approver, settings), "x-org-id": org})
+                assert retry.status_code == 400
+                unexpected.assert_not_called()
+    done.send(os.getpid())
+    done.close()
+
+
 def test_targetless_sales_approval(monkeypatch, record_property):
     with workspace(monkeypatch) as (db, pg, client, settings, http, approver):
         dsn = db.info.dsn
@@ -202,9 +237,11 @@ def test_targetless_sales_approval(monkeypatch, record_property):
         assert shown["movesPrimary"] and shown["measurementEligibility"] == "receipt_required"
         decision = plan_decision_id(org_id=ORG, objective_id=goal, revision_id=rev, step_key=PLAY)
         body = {"revisionId": rev, "decisionId": decision}
-        started, step = execute(http, url, member, body)
-        assert started == [PLAY] and step["state"] == "started"
-        play = step["playRunId"]
+        assert len(progress.json()["plan"]) >= 2
+        (continuation,), = db.execute("""SELECT metadata FROM audit_events WHERE org_id=%s
+            AND resource_id=%s AND action='objective.continuation'""", (ORG, goal)).fetchall()
+        assert continuation["revisionId"] == rev and continuation["started"] == [PLAY], continuation
+        (play,), = db.execute("SELECT id::text FROM play_runs WHERE org_id=%s", (ORG,)).fetchall()
         (run, status), = db.execute("SELECT id::text,status FROM workflow_runs").fetchall()
         assert status == "pending_approval"
         path = f"/api/workflows/runs/{run}"
@@ -226,7 +263,8 @@ def test_targetless_sales_approval(monkeypatch, record_property):
         assert Decimal(packet["referencePeriod"]["value"]) == Decimal(packet["target"]["value"]) == 12000
         assert packet["target"]["start"] == target["window"]["start"]
         assert packet["currency"] == "USD" and len(packet["evidenceFingerprint"]) == 64
-        assert all(calls.count(("GET", f"/crm/v3/objects/deals/{rid}")) == 1 for rid in history)
+        assert all([kind for kind, p in calls if p == f"/crm/v3/objects/deals/{rid}"] ==
+                   ["GET", "evidence"] for rid in history)
 
         def presented():
             response = http.get(path, headers=approver)
@@ -264,7 +302,8 @@ def test_targetless_sales_approval(monkeypatch, record_property):
                                                                 for r in final.json().get("steps", [])])
         assert len(blocked) == 1
         assert [p for m, p in calls if m == "PATCH"] == [f"/crm/v3/objects/deals/{DEAL}"]
-        assert all(calls.count(("GET", f"/crm/v3/objects/deals/{rid}")) == 2 for rid in history)
+        assert all([kind for kind, p in calls if p == f"/crm/v3/objects/deals/{rid}"] ==
+                   ["GET", "evidence"] * 2 for rid in history)
         assert not any(m == "PATCH" for m, p in before)
         record_property("altered", blocked[0] + " before transport and receipt")
         with psycopg.connect(dsn, autocommit=True) as audit:
