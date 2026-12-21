@@ -1,4 +1,4 @@
-name: CH-21 paired startup across deferred query clustering
+name: CH-21 paired startup and bounded concurrent Goal reads
 
 # Dedicated evidence for this exact historical delta. No final-pin or adaptive triggers.
 on:
@@ -6,6 +6,7 @@ on:
     branches: [development]
     paths:
       - '.github/workflows/m1-ch21-clustering-pair.yml'
+      - 'scripts/ci/measure_goal_read_concurrency.py'
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 20
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -33,13 +34,13 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD~2)" = "$AFTER"
+          test "$(git rev-parse HEAD~17)" = "$AFTER"
           test "$(git rev-parse "$AFTER^")" = "$BEFORE"
           test "$(git rev-parse "$BEFORE^{tree}")" = '5a082176c11470920ed45009faff8eae4badde39'
           test "$(git rev-parse "$AFTER^{tree}")" = 'ad48814f6bd38fda38efff975cc55d1d25e03fa6'
           test "$(git diff --name-only "$BEFORE" "$AFTER")" = \
             "$(printf '%s\n' backend/app/ml/clustering.py scripts/ci/qualify_backend_startup.py)"
-          git diff --exit-code --quiet "$AFTER" HEAD -- backend scripts/ci
+          git diff --exit-code --quiet "$AFTER" HEAD -- backend scripts/ci/measure_goal_reads.py
           out="$RUNNER_TEMP/ch21"
           mkdir "$out"
           git rev-parse HEAD HEAD^{tree} | tee "$out/workflow-source.txt"
@@ -51,12 +52,19 @@ jobs:
           python -m pip check
           python -m pip list --format=freeze --disable-pip-version-check > "$out/packages.txt"
 
-      - name: Measure before then after and reverse order with the original signed cohort
+      - name: Measure four concurrent readers in both orders with the same signed cohort
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/ch21"
           probe="$RUNNER_TEMP/ch21-probe"
           mkdir "$probe"
+          # Hold both measurement modules fixed as the application checkout alternates.
+          workload=scripts/ci/measure_goal_read_concurrency.py
+          git show "HEAD:$workload" > "$probe/measure_goal_read_concurrency.py"
+          git show HEAD:scripts/ci/measure_goal_reads.py > "$probe/measure_goal_reads.py"
+          test "$(git hash-object "$probe/measure_goal_reads.py")" = "$HARNESS"
+          test "$(git hash-object "$probe/measure_goal_read_concurrency.py")" = "$(git rev-parse HEAD:$workload)"
+          git rev-parse HEAD:$workload > "$out/workload-blob.txt"
           # Observe only outside the existing timers. No replacement of any app callable.
           cat > "$probe/clustering_probe.py" <<'PY'
           import sys
@@ -93,14 +101,14 @@ jobs:
               SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-only-signed-goal-baseline-key \
               "$(command -v python)" -m pytest -q -rs --tb=short --show-capture=no \
                 -p tests.offline_network_guard -p clustering_probe --junitxml="$dir/goal-evidence/$arm.xml" \
-                ../scripts/ci/measure_goal_reads.py::test_signed_goal_reads
+                "$probe/measure_goal_read_concurrency.py::test_concurrent_goal_reads"
             cd ..
             git diff --quiet
           done
           git checkout --quiet --detach "$GITHUB_SHA"
           for side in before after; do
             (cd "$out/$side" && PYTHONPATH="$GITHUB_WORKSPACE/backend" \
-              python -B "$GITHUB_WORKSPACE/scripts/ci/measure_goal_reads.py" | tee summary.json)
+              python -B "$probe/measure_goal_read_concurrency.py" | tee summary.json)
           done
           cd "$out"
           python - <<'PY'
@@ -119,7 +127,8 @@ jobs:
                   assert loaded == ("1" if side == "before" else "0")
                   r = rows[side][arm]
                   assert r["startup_ms"] > 0 and r["startup_cpu_ms"] > 0 and r["peak_rss_kib"] > 0
-                  assert r["first_sql"] == 4 and r["warm_sql_histogram"] == {"2": 100}
+                  assert r["total_sql"] == 256 and r["warm_sql"] == 200 and r["errors"] == 0
+                  assert r["dispatch"] == {"list": 124, "detail": 124, "router": 0, "adapter": 0}
           for arm in ("A", "B"):
               print(arm, "startup delta ms", round(rows["after"][arm]["startup_ms"] -
                                                     rows["before"][arm]["startup_ms"], 4))
