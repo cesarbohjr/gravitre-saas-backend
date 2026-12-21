@@ -32,7 +32,7 @@ jobs:
           git rev-parse HEAD HEAD^{tree} HEAD:supabase/migrations | tee sales-evidence/source.txt
           python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
           python -m pip check
-      - name: Check one approved next step across PostgreSQL restart and fresh signed replay
+      - name: Interrupt the signed write after effect and before acknowledgement, recover and replay
         working-directory: backend
         run: |
           set -euo pipefail
@@ -45,20 +45,21 @@ jobs:
               GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
               SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
               SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
-              "$4" -m pytest -q -rs -p tests.offline_network_guard -o junit_family=legacy --tb=short -p no:cacheprovider --show-capture=no --junitxml=../sales-evidence/signed.xml \
-              ../scripts/ci/qualify_sales_next_step_restart.py::test_signed_sales_next_step_restart
+              "$4" -m pytest -q -rs -p tests.offline_network_guard -o junit_family=legacy --tb=short -p no:cacheprovider --show-capture=no --log-cli-level=WARNING --junitxml=../sales-evidence/signed.xml \
+              ../scripts/ci/qualify_sales_next_step_restart.py::test_signed_sales_inflight_restart
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)" || rc=$?
           python - <<'PY'
           import xml.etree.ElementTree as ET
           cases = list(ET.parse("../sales-evidence/signed.xml").iter("testcase"))
           case, = cases
-          assert case.get("name") == "test_signed_sales_next_step_restart"
+          assert case.get("name") == "test_signed_sales_inflight_restart"
           for p in case.iter("property"):
-              if p.get("name") == "evidence":
+              if p.get("name") in ("checkpoint", "evidence"):
                   print(p.get("value"))
           assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
           assert sum(p.get("name") == "evidence" for p in case.iter("property")) == 3
-          print("One signed restart case passed. Registered Case N remains separate.")
+          assert sum(p.get("name") == "checkpoint" for p in case.iter("property")) == 2
+          print("One signed in-flight restart case passed. Registered Case N remains separate.")
           PY
           exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
