@@ -46,12 +46,13 @@ jobs:
               SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
               SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
               "$4" -m pytest -q -rs -p tests.offline_network_guard -o junit_family=legacy --tb=short -p no:cacheprovider --show-capture=no --junitxml=../reservation-evidence/signed.xml \
-              ../scripts/ci/qualify_crm_v2_fields.py::test_signed_v2_confirmation
+              ../scripts/ci/qualify_crm_v2_fields.py
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)" || rc=$?
           python - <<'PY'
           import xml.etree.ElementTree as ET
           cases = list(ET.parse("../reservation-evidence/signed.xml").iter("testcase"))
           expected = {f"test_signed_v2_confirmation[{mode}-{key}]" for mode in ("control","refusal") for key in ("pipeline-progression","stalled-deal-recovery")}
+          expected.add("test_deal_contract_before_authority")
           assert len(cases) == len(expected) and {c.get("name") for c in cases} == expected
           for case in cases:
               for p in case.iter("property"):
@@ -60,7 +61,7 @@ jobs:
           for case in cases:
               assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
               assert sum(p.get("name") == "fields" for p in case.iter("property")) == 1
-          print("fields: all four signed cases passed with zero skips")
+          print("fields: four signed cases and separate field contract passed with zero skips")
           PY
           exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
