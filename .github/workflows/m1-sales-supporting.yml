@@ -56,8 +56,14 @@ jobs:
           assert case.get("name") == "test_signed_supporting_play_deferral"
           assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
           props = list(case.iter("property"))
-          assert Counter(x.get("name") for x in props) == Counter(("origin","registered","source","loss","deferral","checks","safe_checks","safe_order","result"))
+          assert Counter(x.get("name") for x in props) == Counter(("origin","registered","source","loss","deferral","checks","safe_checks","safe_order","measurement_audit","result"))
           values = {p.get("name"): p.get("value") for p in props}
+          audit = json.loads(values["measurement_audit"])
+          counts = audit["reads_by_tick"]
+          assert len(counts) == 8 and counts[0] == 0 and counts[1] > 0
+          assert len(audit["log_ids"]) == len(set(audit["log_ids"])) == 2 * sum(counts)
+          assert set(audit["lifecycle"]) == {"confirmed", "completed", "settled"}
+          print(f"Measurement audit: {sum(counts)} reads with requested and completed SQL rows")
           legacy = json.loads(values["checks"])
           safe = json.loads(values["safe_checks"])
           assert legacy.pop("declared_external_reopen_and_loss") is False

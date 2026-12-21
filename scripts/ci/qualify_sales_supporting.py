@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 
+from app.core.durable_insert import outcome_delivery_id
 from app.outcome_packs.registry import get_recipe
 from app.plays.outcomes import list_play_business_results
 from app.services import objective_capability_composer as composer
@@ -225,6 +226,48 @@ def test_signed_supporting_play_deferral(monkeypatch, record_property):
             observe(db, audit, pg, settings, goal, rev, run, saved, actor, proof, prior_reads, record_property)
 
 
+def measurement_logs(audit):
+    # This scheduler has no member or workflow principal. Its generic tool
+    # records use the nullable actor contract, with the org as resource.
+    return audit.execute("""SELECT id::text, action, actor_id, org_id::text, resource_id::text,
+                                   details->>'action', details->>'connector_id',
+                                   details->>'execution_actor_source'
+        FROM audit_logs WHERE action LIKE 'tool.invoke.%'
+        ORDER BY created_at, id""").fetchall()
+
+
+def verify_measurement_delta(previous, current, count):
+    assert current[:len(previous)] == previous
+    fresh = current[len(previous):]
+    assert len(fresh) == 2 * count, (count, len(fresh))
+    for index, (_, action, *scope) in enumerate(fresh):
+        assert action == ("tool.invoke.requested", "tool.invoke.completed")[index % 2]
+        assert scope == [None, ORG, ORG, "hubspot.deals.get", CID, "unattributable_label"]
+    return [row[0] for row in fresh]
+
+
+def lifecycle_audits(audit, goal, run, proof, confirmation):
+    # The signed lifecycle and the generic scheduler reads have different identities.
+    delivery = outcome_delivery_id(ORG, run, "completed", "audit")
+    for table, column in (("audit_events", "metadata"), ("audit_logs", "details")):
+        assert audit.execute(f"""SELECT id::text, actor_id::text, {column}->>'status' FROM {table}
+            WHERE org_id=%s AND resource_id=%s AND resource_type='workflow_run'
+            AND action='workflow.execute.completed'""", (ORG, run)).fetchall() == [
+                (delivery, fx.SECOND, "completed")]
+    (confirmed, actor, details), = audit.execute("""SELECT id::text, actor_id::text, metadata FROM audit_events
+        WHERE org_id=%s AND resource_id=%s AND action='objective.in_run_target_confirmed'""",
+        (ORG, run)).fetchall()
+    assert actor == fx.SECOND and details == proof
+    (settled, actor, details), = audit.execute("""SELECT id::text, actor_id::text, metadata FROM audit_events
+        WHERE org_id=%s AND resource_id=%s AND action='goal.in_run_target_settled'""",
+        (ORG, goal)).fetchall()
+    assert actor == fx.SECOND and details == dict(
+        revisionId=confirmation["revisionId"], parentRevisionId=confirmation["parentRevisionId"],
+        environmentId=fx.ENV_ID, originRunId=run, originVerifiedResultId=confirmation["originVerifiedResultId"],
+        evidenceFingerprint=proof["evidenceFingerprint"])
+    return dict(completed=delivery, confirmed=confirmed, settled=settled)
+
+
 def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, prior_reads, record_property):
     with pytest.MonkeyPatch.context() as patch:
         db.execute("SET request.jwt.claim.role='service_role'")
@@ -264,13 +307,21 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
                         votes=audit.execute("""SELECT id::text,outcome_polarity,metadata->>'verified_result_id'
                             FROM strategy_performance_records ORDER BY id""").fetchall())
 
+        assert audit.info.backend_pid != db.info.backend_pid
+        initial_logs = measurement_logs(audit)
+        tool_ids, per_tick = [], []
+
         def tick(clock):
+            previous = measurement_logs(audit)
+            prior_reads_count = len(reads)
             step = asyncio.run(run_product_tick(client=client, org_id=ORG, clock=clock, settings=settings))
             assert all(step[k] for k in ("loop_completed", "measurement_completed_once", "replan_completed_once")), (
                 clock, step["summary"].get("errors"), step["summary"].get("learning_pending"))
             assert step["summary"]["verified"] == 0 and step["replan"]["scanned"] == 1
+            count = len(reads) - prior_reads_count
+            tool_ids.extend(verify_measurement_delta(previous, measurement_logs(audit), count))
+            per_tick.append(count)
             return step
-
 
         prior = plan()
         assert prior["id"] == revision and prior["environment"] == fx.ENV_ID
@@ -328,6 +379,7 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
         assert len(client.settlements) == 1 and client.settlements[0][1]["status"] == "confirmed"
         confirmation = confirmed["contract"]["targetConfirmation"]
         assert {k: confirmation[k] for k in proof} == proof
+        stamps = lifecycle_audits(audit, goal, run, proof, confirmation)
         record_property("loss", f"actioned={event} primary={primary['id']} closed={lost.isoformat()} "
                         f"observed={due.isoformat()} confirmed={confirmed['id']}")
 
@@ -381,6 +433,14 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             decisions=verified, actioned=actioned, ticks=[first, measured, *shortfall_ticks, *close_ticks],
             before=before, after=evidence())["checks"]
         assert read_source(audit) == (closed_deal, journal)
+        assert lifecycle_audits(audit, goal, run, proof, confirmation) == stamps
+        assert sum(per_tick) == len(reads) > 0 and per_tick[0] == 0
+        assert len(set(tool_ids)) == 2 * len(reads)
+        assert verify_measurement_delta(initial_logs, measurement_logs(audit), len(reads)) == tool_ids
+        assert not audit.execute("""SELECT 1 FROM audit_events WHERE resource_id=%s
+            AND action LIKE 'tool.invoke.%%' AND metadata->>'action'='hubspot.deals.get'""", (ORG,)).fetchall()
+        record_property("measurement_audit", json.dumps(dict(
+            reads_by_tick=per_tick, log_ids=tool_ids, lifecycle=stamps), sort_keys=True))
         # The separate rep reopened BEFORE the edit. Never supply a substitute "proved" flag.
         record_property("checks", json.dumps(checks, sort_keys=True))
         assert checks["declared_external_reopen_and_loss"] is False
