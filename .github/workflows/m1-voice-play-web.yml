@@ -48,7 +48,7 @@ jobs:
           sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" \
             env -i HOME="$RUNNER_TEMP" PATH="$path" CI=true PYTHONPATH=. GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
               GRAVITRE_JOINED_SOURCE_SHA="$GITHUB_SHA" GRAVITRE_PLAY_JOIN_DIR="$out" M1_JOINED_FIXTURE="$out/continuity.json" \
-              GRAVITRE_PLAY_PCM_EVIDENCE="$out/pending.json" GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE="$out/final.json" \
+              GRAVITRE_JOINED_WEB_EVIDENCE="$out/core-step.json" GRAVITRE_PLAY_PCM_EVIDENCE="$out/pending.json" GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE="$out/final.json" \
               bash -euo pipefail -c '
                 cd backend
                 timeout 150 python -m pytest -p tests.conftest -q -s --tb=short --disable-warnings \
@@ -56,8 +56,9 @@ jobs:
                 test -s "$GRAVITRE_PLAY_PCM_EVIDENCE"
                 test -s "$GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE"
                 test -s "$M1_JOINED_FIXTURE"
+                test -s "$GRAVITRE_JOINED_WEB_EVIDENCE"
                 cd ../apps/web
-                tests=(__tests__/gravitre/voice-play-pending-front.test.tsx __tests__/gravitre/m1-consumer-view.test.ts)
+                tests=(__tests__/gravitre/voice-play-pending-front.test.tsx __tests__/gravitre/m1-consumer-view.test.ts __tests__/gravitre/business-outcome-core-proof.test.tsx)
                 if test -s "$GRAVITRE_PLAY_JOIN_DIR/voice.json"; then
                   export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$GRAVITRE_JOINED_SOURCE_SHA"
                   export GRAVITRE_VOICE_FRONT_EVIDENCE="$GRAVITRE_PLAY_JOIN_DIR/voice.json"
@@ -72,12 +73,13 @@ jobs:
           import sys, xml.etree.ElementTree as ET
           from pathlib import Path
           voice = Path(sys.argv[1], "voice.json").is_file()
-          for name, count in (("core", 6), ("web", 18 + int(voice))):
+          for name, count in (("core", 6), ("web", 19 + int(voice))):
               cases = ET.parse(f"{sys.argv[1]}/{name}.xml").findall(".//testcase")
               assert voice, "missing signed in-flight verification capture"
               assert len(cases) == count and all(
                   all(case.find(tag) is None for tag in ("skipped", "failure", "error")) for case in cases)
               if name == "web":
+                  assert any("verified only after Core readback" in case.get("name") for case in cases)
                   assert any("holds every M1 rule on the same run" in case.get("name") for case in cases)
               for case in cases:
                   print(case.get("name"))

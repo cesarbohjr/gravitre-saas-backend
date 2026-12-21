@@ -166,7 +166,7 @@ def signed(actor, settings, *, age=0):
     return {"Authorization": "Bearer " + token, "x-org-id": ORG, "x-environment": ENVIRONMENT}
 
 
-def sdk(db, reader, calls, before_readback):
+def sdk(db, reader, calls, before_readback, observations):
     def observe(ctx, params, action):
         assert (ctx.org_id, str(ctx.connector_id), params["ticket_id"]) == (ORG, CONNECTOR, "42")
         calls.append(action)
@@ -178,6 +178,7 @@ def sdk(db, reader, calls, before_readback):
         account, ticket, state, due, resolved = reader.execute(
             "SELECT account,ticket,state,due_by,resolved_at FROM fixture_source WHERE connector=%s AND ticket=%s",
             (ctx.connector_id, params["ticket_id"])).fetchone()
+        observations.append((str(ctx.connector_id), account, ticket, state))
         return sla.NormalizedResult(True, READ, {"ticket": {
             "id": ticket, "status": state, "due_by": due.isoformat(), "stats": {"resolved_at": resolved.isoformat() if resolved else None}}},
             connector_id=ctx.connector_id, measurement_source={"account": account, "connector_id": str(ctx.connector_id),
@@ -436,7 +437,8 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
                     "SELECT to_jsonb(s.*) FROM workflow_steps s WHERE org_id=%s AND run_id=%s ORDER BY step_index",
                     (ORG, run)).fetchall() == steps
 
-            sdk(db, reader, calls, read_during_verification)
+            source_reads = []
+            sdk(db, reader, calls, read_during_verification, source_reads)
             owner, reviewer = signed(REQUESTER, settings), signed(REVIEWER, settings)
             created = http.post("/api/goals/objectives", headers=owner,
                                 json={"statement": "Improve SLA compliance", "definitionConfirmed": True})
@@ -504,7 +506,22 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
                 "WHERE org_id=%s AND workflow_run_id=%s", (ORG, run)).fetchall()
             assert verification == "ACTIONED"
             assert deliver_verified_play_learning(client, ORG, event) == "ineligible"
+            assert source_reads == [(CONNECTOR, ACCOUNT, "42", "open"), (CONNECTOR, ACCOUNT, "42", "resolved")]
+            (write_step, snapshot), = reader.execute(
+                "SELECT id::text,output_snapshot FROM workflow_steps WHERE org_id=%s AND run_id=%s "
+                "AND step_id='sla-approved-status-update' AND status='completed'", (ORG, run)).fetchall()
+            proof = snapshot["verification"]
+            assert proof["verified"] is True and proof["method"] == "sdk_field_assert"
+            assert (proof["action"], proof["read_action"], proof["resource_id"]) == (WRITE, READ, "42")
+            assert proof["compared"] == [{"field": "status", "match": True, "observed_present": True}]
             completed = capture(http, owner, run)
+            print("Stored SDK check", proof["method"], "projected",
+                  (completed["sections"].get("verification") or {}).get("method"))
+            (folder / "core-step.json").write_text(json.dumps({
+                "source_sha": sha, "pending": pending, "completed": completed,
+                "writeStepId": write_step, "sourceStates": [r[3] for r in source_reads],
+                "sourceCheck": proof["method"], "readAction": proof["read_action"],
+            }))
             assert completed["status"] == "completed"
             assert "verified" in completed["lifecycleStatesReached"]
             final = dict(schema="gravitre.voice-play-verified.v1", sourceSha=sha, pending=pending, completed=completed,
