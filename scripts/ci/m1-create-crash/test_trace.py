@@ -27,12 +27,13 @@ class CreateTraceTests(unittest.TestCase):
         self.assertEqual([k for k, v in result["reached"].items() if v], ["gate"])
         self.assertNotIn("private", json.dumps(result).lower())
 
-    def test_only_two_observers_added(self):
+    def test_original_guards_and_reduction_preserved(self):
         original = (trace["HARNESS"] / "run.sh").read_text()
         generated = trace["runner"](original)
-        kept = [line for line in generated.splitlines() if "m1-create-crash/trace.py" not in line]
+        kept = [line for line in generated.splitlines() if "m1-create-crash/trace.py" not in line
+                and "m1_create_journey.py" not in line and line != 'driver="$fixdir/s2_restart_graded.py"']
         self.assertEqual(original.splitlines(), kept)
-        self.assertEqual(len(generated.splitlines()), len(kept) + 2)
+        self.assertEqual(len(generated.splitlines()), len(kept) + 4)
         with self.assertRaises(ValueError):
             trace["runner"](original + "\nphase=reduce_unattended\n")
         with self.assertRaises(ValueError):

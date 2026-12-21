@@ -41,9 +41,12 @@ def runner(source):
     additions = {
         'PYTHONPATH="$helper" python "$work/scripts/ci/m1-unattended/prepare.py" "$fixdir"':
             'python -I "$work/scripts/ci/m1-create-crash/trace.py" instrument "$fixdir/s2_unattended.py"',
+        'phase=run_driver': 'driver="$fixdir/s2_restart_graded.py"',
         'phase=reduce_unattended':
             'python -I "$work/scripts/ci/m1-create-crash/trace.py" report "$status" '
-            '"$scratch/private-run-$arm.log" > "$out/create-exit.json"',
+            '"$scratch/private-run-$arm.log" > "$out/create-exit.json"\n'
+            'if [[ -s "$scratch/home/case-P-crash.json" ]]; then as_fixture "$scratch/venv/bin/python" -I '
+            '"$fixdir/m1_create_journey.py" "$scratch/home/case-P-crash.json" > "$out/create-journey.json"; fi',
     }
     for anchor, command in additions.items():
         if source.splitlines().count(anchor) != 1:
@@ -81,6 +84,7 @@ if __name__ == "__main__":
             driver.read_text(), driver.with_name("auto_acceptance.py").read_bytes())
         driver.with_name("m1_create_approval.py").write_bytes(helper.read_bytes())
         driver.with_name("auto_acceptance_create.py").write_text(grader)
+        prepared = runpy.run_path(str(helper.with_name("prepare_journey.py")))["install"](driver, prepared)
         driver.write_text(instrument(prepared))
     elif sys.argv[1] == "report":
         print(json.dumps(report(int(sys.argv[2]), Path(sys.argv[3]).read_text(errors="replace").splitlines())))

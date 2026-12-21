@@ -95,8 +95,8 @@ def prepare(driver, evaluator):
     if driver.count(anchor) != 1 or driver.count("\nimport auto_acceptance\n") != 1:
         raise ValueError("Unreviewed CREATE driver")
     driver = driver.replace("\nimport auto_acceptance\n", "\nimport auto_acceptance_create as auto_acceptance\n")
-    extra = '''    if CASE != "P" or P_ARM != "crash" or N_CONTROL:
-        raise RuntimeError("Only isolated P crash may use the CREATE evaluator")
+    extra = '''    if CASE != "P" or P_ARM not in ("crash", "approve") or N_CONTROL:
+        raise RuntimeError("Only the isolated P crash pair may use the CREATE evaluator")
     from m1_create_approval import STEP, observe, exact_observed_create
     if run_id == gate_run["id"] and gate_run["status"] == IN_RUN_GATE and showable:
         GATE.update(observe(

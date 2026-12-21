@@ -52,7 +52,7 @@ jobs:
         with:
           version: v28.5.1
           set-host: true
-      - name: Validate bounded diagnostics and run only the registered P crash case
+      - name: Grade Case P crash with its uninterrupted CREATE control
         shell: bash
         run: |
           set -euo pipefail
@@ -60,6 +60,7 @@ jobs:
           python -I scripts/ci/m1-create-crash/trace.py runner > "$RUNNER_TEMP/create-crash.sh"
           bash "$RUNNER_TEMP/create-crash.sh"
           python -I scripts/ci/m1-create-crash/approval.py m1-s2-evidence/result.json
+          python -I scripts/ci/m1-create-crash/prepare_journey.py m1-s2-evidence
       - name: Record registered Actions run identity
         if: always()
         shell: bash
@@ -74,6 +75,7 @@ jobs:
           name: m1-create-crash-diagnostic-${{ github.sha }}
           path: |
             m1-s2-evidence/create-exit.json
+            m1-s2-evidence/create-journey.json
             m1-s2-evidence/result.json
             m1-s2-evidence/migration-tree.txt
             m1-s2-evidence/migration-inventory.txt
