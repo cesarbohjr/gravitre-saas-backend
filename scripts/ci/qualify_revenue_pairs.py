@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg
 from psycopg import sql
@@ -20,6 +21,7 @@ from qualify_sales_next_step_restart import (
     install, journal_storage, ordinary_setup, signed, signed_goal,
 )
 from scheduler_tick import run_product_tick
+from tests.db import test_autonomous_full_dispatcher_pg as worker
 
 pytestmark = fx.requires_pg
 REGISTRATION = "f9d439e9f31a96b8c9b7845609ea74abc4777620"
@@ -325,6 +327,25 @@ def train(mp, case, report):
     return goal, rev, before, loss, workflows, actions, expected, five
 
 
+def bind_rpc_database(mp, db, pg, i, enabled):
+    """Use the same disposable clone for worker.SqlRpc as for signed request storage."""
+    name = f"paired_{i}_{'on' if enabled else 'off'}"
+    assert i in PAIRS and name == db.info.dbname == db.execute("SELECT current_database()").fetchone()[0]
+    psql = worker.subprocess.run
+    calls = []
+
+    def run(argv, **kwargs):
+        # SqlRpc fixes its database to the training DB. Change only that
+        # connection target. The shipped RPC, SQL role and arguments are intact.
+        assert argv[:5] == [str(worker.PG_BIN / "psql"), "-h", pg.host, "-p", pg.port]
+        assert argv[5:9] == ["-U", "postgres", "-d", "postgres"]
+        calls.append(name)
+        return psql([*argv[:8], name, *argv[9:]], **kwargs)
+
+    mp.setattr(worker, "subprocess", SimpleNamespace(run=run))
+    return calls
+
+
 def start_arm(db, pg, profile, execution, route, i, enabled, training):
     goal, previous, before, loss, workflows, actions, expected, five = training
     clock = loss + (6 + i) * HOUR
@@ -371,20 +392,22 @@ def start_arm(db, pg, profile, execution, route, i, enabled, training):
             prepare(mp, http, client)
             base.bind_reader(mp, reader, execution)
             _, writes = source(mp, db)
+            calls = bind_rpc_database(mp, db, pg, i, enabled)
             actors = tuple(signed(actor, execution) for actor in (fx.REQUESTER, fx.REVIEWER, fx.SECOND))
             assert base.read_plan(audit, goal, revision) == snapshot
             action = act(http, route, actors, audit, goal, revision, workflows)
             assert base.read_plan(audit, goal, revision) == snapshot
+            assert calls and len(set(calls)) == 1
             assert action["key"] == (RIVAL if enabled else PLAY)
             rid = action["source"]["record_id"]
             assert rid == (older if enabled else risk) and writes == [rid]
             counts(audit, {**actions, rid: action})
             assert observe(audit, {**actions, rid: action}, expected, clock) == five
             return initial, snapshot, dict(**action, selection=impact.get("strategySelection"),
-                                           decisionAt=clock.isoformat(), siblings=0, effects=1)
+                                           decisionAt=clock.isoformat(), siblings=0, effects=1, rpcDatabase=calls[0])
 
 
-def finish_arm(db, pg, profile, frozen, training, stages, at):
+def finish_arm(db, pg, profile, frozen, training, stages, at, i, enabled):
     goal, _, _, _, _, actions, expected, five = training
     _, snapshot, action = frozen
     when = datetime.fromisoformat(action["decisionAt"])
@@ -394,6 +417,7 @@ def finish_arm(db, pg, profile, frozen, training, stages, at):
     closed = {**expected, rid: (stages[rid], at)}
     settle(db.info.dsn, stages, at)
     with pytest.MonkeyPatch.context() as mp:
+        bind_rpc_database(mp, db, pg, i, enabled)
         client = base.EvidenceClient(db, pg)
         base.bind_reader(mp, client, profile)
         reads, writes = source(mp, db)
@@ -460,7 +484,7 @@ def test_revenue_pairs(monkeypatch, record_property):
                 with psycopg.connect(db.info.dsn, dbname=name, autocommit=True) as branch:
                     branch.execute("SET request.jwt.claim.role='service_role'")
                     outcome = finish_arm(branch, client.pg, profile, frozen[i, arm], training,
-                                         stages, close + i * HOUR)
+                                         stages, close + i * HOUR, i, arm == "on")
                     report("result_" + name, outcome)
                     amounts[arm].append(outcome["usd"])
         score = {arm: dict(usd=sum(values), wins=values.count(1000), losses=values.count(0))
