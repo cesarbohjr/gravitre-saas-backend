@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 from app.services.objective_in_run_confirmation import KEY as TARGET
 from app.services.write_authority import current_write_authority
 from tests.db import test_continuing_objective_save_pg as consent
+from tests.db import test_objective_in_run_target_pg as settlement_fixture
 from tests.db.test_nexus_signed_goal_decision_proof_pg import _ReadClient
 from app.services import objective_capability_composer as composer
 from app.services import outcome_attribution_service as attribution
@@ -70,14 +71,40 @@ class TargetClient(fx.InstalledClient):
 
 
 def schema():
-    # Start with the unchanged save fixture (native text[] columns and its original
-    # service-role access only on its own tables), then compose the ordinary run tables.
-    first, *rest = fx.s1._schema()
-    yield consent.SCHEMA
-    yield """ALTER TABLE environments ADD COLUMN name text;
-             ALTER TABLE goal_plans ADD COLUMN created_at timestamptz DEFAULT now();"""
-    yield first[first.index("CREATE TABLE play_runs("):]
-    for item in rest:
+    # Start an empty cluster with the existing settlement fixture and its
+    # unchanged role setup. Keep unrelated empty stubs out of the installed
+    # Play schema. Only the original settlement relations back the RPC.
+    yield settlement_fixture.DDL
+    for stub in ("run_approvals", "write_invoke_idempotency", "approvals", "conversations",
+                 "domain_event_outbox", "workflows", "workflow_defs", "runs", "run_steps"):
+        yield f"ALTER TABLE {stub} RENAME TO unused_settlement_{stub};"
+
+    # Add the installed journey's columns to the settlement fixture before intake.
+    yield """
+        ALTER TABLE organization_members ADD COLUMN role text;
+        ALTER TABLE goals ADD COLUMN objective text NOT NULL, ADD COLUMN department text,
+            ADD COLUMN connected_systems text[], ALTER COLUMN org_id SET NOT NULL,
+            ALTER COLUMN success_metrics SET NOT NULL;
+        ALTER TABLE goal_plans ADD FOREIGN KEY(goal_id) REFERENCES goals(id),
+            ALTER COLUMN approval_gates SET NOT NULL;
+        ALTER TABLE play_runs ADD COLUMN installation_id uuid, ADD COLUMN play_version text,
+            ADD COLUMN operating_mode text, ADD COLUMN trigger_type text, ADD COLUMN started_at timestamptz;
+        ALTER TABLE workflow_runs ALTER COLUMN id SET DEFAULT gen_random_uuid(),
+            ADD COLUMN required_approvals int, ADD COLUMN approver_roles jsonb,
+            ADD COLUMN definition_snapshot jsonb, ADD COLUMN workflow_version_id uuid,
+            ADD FOREIGN KEY(environment_id) REFERENCES environments(id) ON DELETE SET NULL;
+        ALTER TABLE workflow_steps ALTER COLUMN id SET DEFAULT gen_random_uuid();
+        ALTER TABLE intelligence_outcome_events ALTER COLUMN id SET DEFAULT gen_random_uuid(),
+            ALTER COLUMN org_id SET NOT NULL, ALTER COLUMN outcome_event SET NOT NULL,
+            ALTER COLUMN metadata SET DEFAULT '{}'::jsonb, ADD COLUMN entity_type text,
+            ADD COLUMN entity_id text, ADD COLUMN recommendation_id text, ADD COLUMN prediction_id text,
+            ADD COLUMN workflow_id text, ADD COLUMN agent_id uuid, ADD COLUMN connector_id uuid,
+            ADD COLUMN department text, ADD COLUMN task_type text, ADD COLUMN model_name text,
+            ADD COLUMN confidence_score double precision, ADD COLUMN before_value double precision,
+            ADD COLUMN after_value double precision, ADD COLUMN measurement_status text DEFAULT 'recorded',
+            ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
+    """
+    for item in fx.s1._schema()[1:]:
         yield item.replace("CREATE TABLE organization_members(", "CREATE TABLE IF NOT EXISTS organization_members(")
     yield fx.SCHEMA_ADDITIONS
     yield fx.SCHEMA
@@ -88,9 +115,17 @@ def schema():
                       "20261207050000_objective_play_key_replay_fence.sql"):
         yield (fx.MIGRATIONS / migration).read_text()
     yield consent.MIGRATION.read_text()
-    yield from fx.projection_schema()
+    for item in fx.projection_schema():
+        if item.startswith("CREATE TABLE public.audit_events ("):
+            yield """ALTER TABLE audit_events ADD COLUMN created_at timestamptz NOT NULL DEFAULT now(),
+                ALTER COLUMN org_id SET NOT NULL, ALTER COLUMN action SET NOT NULL,
+                ALTER COLUMN actor_id SET NOT NULL, ALTER COLUMN resource_type SET NOT NULL,
+                ALTER COLUMN resource_id SET NOT NULL,
+                ADD FOREIGN KEY(org_id) REFERENCES organizations(id) ON DELETE CASCADE,
+                ADD FOREIGN KEY(actor_id) REFERENCES auth.users(id) ON DELETE CASCADE;"""
+        else:
+            yield item
     yield from ReviewProbe.schema()
-    yield "ALTER TABLE goal_plans ADD COLUMN required_agents uuid[] NOT NULL DEFAULT '{}';"
     for migration in ("20261216030000_objective_revision_successor_fence.sql",
                       "20261216170000_settle_objective_in_run_target.sql"):
         yield (fx.MIGRATIONS / migration).read_text()
@@ -393,8 +428,11 @@ class MeasurementClient(TargetClient):
         def settle():
             stmt = sql.SQL("SELECT public.settle_objective_in_run_target({})").format(
                 sql.SQL(",").join(sql.SQL("{} => %s").format(sql.Identifier(k)) for k in args))
-            value, = self.db.execute(stmt, [Jsonb(v) if k == "p_expected_metrics" else v
-                                            for k, v in args.items()]).fetchone()
+            values = [Jsonb(v) if k == "p_expected_metrics" else v for k, v in args.items()]
+            with self.db.transaction():
+                self.db.execute("SET LOCAL ROLE service_role")
+                assert self.db.execute("SELECT current_user").fetchone() == ("service_role",)
+                value, = self.db.execute(stmt, values).fetchone()
             self.settlements.append((deepcopy(args), value))
             return SimpleNamespace(data=value)
         return SimpleNamespace(execute=settle)
