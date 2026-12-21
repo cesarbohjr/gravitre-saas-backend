@@ -8,6 +8,7 @@ on:
       - 'backend/app/outcome_packs/deal_targeting.py'
       - 'backend/app/outcome_packs/builders.py'
       - 'backend/app/services/handoff_service.py'
+      - 'backend/app/workflows/builder_sync.py'
       - 'backend/app/connectors/open_pipeline_evidence.py'
 permissions:
   contents: read

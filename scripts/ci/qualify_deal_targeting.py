@@ -84,6 +84,9 @@ def test_preview(monkeypatch, record_property):
             definition, = db.execute("SELECT definition FROM workflow_defs WHERE id=%s", (wf,)).fetchone()
             step, = [s for s in definition["steps"] if s["type"] == "agent"]
             task = step["metadata"]
+            assert task.get("briefing_from_steps") is True and task.get("agent_id")
+            assert task.get("deal_target_policy") in (RISK, AGE)
+            assert task["select_members"]["deal_id"] in {s["id"] for s in definition["steps"]}
             prior = asyncio.run(fx.handlers.execute_agent_step_with_handoff(step_def=step))
             old.append(json.loads(prior["source_output"]["answer"])["deal_id"])
             new.append(choose_deal(task["deal_target_policy"], evidence, now=clock)["id"])

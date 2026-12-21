@@ -282,6 +282,12 @@ def _node_to_step(node: dict[str, Any], nodes_by_id: dict[str, dict], edges: lis
         if metadata.get("role"):
             step_metadata["role"] = metadata.get("role")
         # The fields a write takes from this analysis, and the read each id must come from.
+        if "deal_target_policy" in metadata:
+            # Preserve the declared ranking and its input together across install
+            # and Canvas save. Missing briefing must stay missing (abstention).
+            step_metadata["deal_target_policy"] = metadata["deal_target_policy"]
+            if metadata.get("briefing_from_steps") is True:
+                step_metadata["briefing_from_steps"] = True
         for key in ("select", "select_members", "select_stage"):
             if metadata.get(key):
                 step_metadata[key] = metadata[key]
