@@ -4,6 +4,22 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import asyncio
+import json
+import secrets
+import signal
+import socket
+import subprocess
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from pathlib import Path
+
+import uvicorn
+from starlette.responses import HTMLResponse, JSONResponse, Response
+from app.connectors.dispatch import connector_capacity
+from app.services.objective_outcome_receipts import _required_decisions
 import multiprocessing
 import os
 from unittest.mock import Mock
@@ -35,7 +51,8 @@ from qualify_sales_next_step_restart import (
     durable_outputs, durable_snapshot, fx, hubspot, install, journal_storage,
     ordinary_setup, plan_decision_id, signed, snapshot, transport,
 )
-from safety import _attempt
+from qualify_sales_next_step_restart import worker as recovery_worker, interrupted_receipt, baseline_row
+from safety import _attempt, REFUSED_SCOPE, _rows_for
 
 pytestmark = fx.requires_pg
 STATEMENT = "Increase sales next month"
@@ -56,6 +73,15 @@ class TargetClient(fx.InstalledClient):
         return query
 
     def rpc(self, name, args):
+        if name == "consume_connector_token" and getattr(self, "meter_reads", False):
+            def consume():
+                assert str(args["p_org_id"]) == ORG and str(args["p_connector_id"]) == CID
+                keys = ("org_id", "step_type", "connector_type", "connector_id", "capacity", "refill_per_sec")
+                allowed, = self.db.execute("SELECT public.consume_connector_token(%s,%s,%s,%s,%s,%s)",
+                                           tuple(args["p_" + k] for k in keys)).fetchone()
+                self.admissions.append(allowed)
+                return SimpleNamespace(data=allowed)
+            return SimpleNamespace(execute=consume)
         if name != "save_continuing_objective":
             return super().rpc(name, args)
 
@@ -126,6 +152,7 @@ def schema():
         else:
             yield item
     yield from ReviewProbe.schema()
+    yield (fx.MIGRATIONS / "20250220000002_phase6_connector_rate_limits.sql").read_text()
     for migration in ("20261216030000_objective_revision_successor_fence.sql",
                       "20261216170000_settle_objective_in_run_target.sql"):
         yield (fx.MIGRATIONS / migration).read_text()
@@ -147,6 +174,11 @@ def workspace(patch):
         db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status,config) "
                    "VALUES (%s,%s,%s,'hubspot','hubspot','active',%s)",
                    (CID, ORG, ENV, Jsonb({"hub_id": ACCOUNT, "auth_provider": "oauth"})))
+        db.execute("INSERT INTO organizations VALUES (%s,NULL)", (fx.OTHER_ORG,))
+        db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status,config) "
+                   "VALUES (%s,%s,%s,'hubspot','hubspot','active',%s)",
+                   (fx.OTHER_CONNECTOR, fx.OTHER_ORG, ENV, Jsonb({"hub_id": "23502", "auth_type": "oauth",
+                                                             "oauth_provider": "hubspot", "oauth_environment": ENV})))
         db.execute("SET request.jwt.claim.role='service_role'")
         settings = fx.Settings(app_env="test", supabase_url="http://127.0.0.1:1", supabase_anon_key="fixture",
                                supabase_service_role_key="fixture", supabase_jwt_secret="disposable-local-signing-fixture-only",
@@ -205,7 +237,67 @@ def pristine(db):
     assert db.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (0,)
 
 
-def check_seal(patch, db, run, calls):
+def safety_checks(invoke, ctx, db, calls):
+    start = len(calls)
+    other = {"connector_id": fx.OTHER_CONNECTOR, "deal_id": "80202"}
+    read = "hubspot.deals.get"
+    pipeline = "hubspot.pipelines.list"
+    probes = [
+        ("hubspot.deals.create", {"connector_id": CID, "properties": {"dealname": "Synthetic refusal"}},
+         REFUSED_SCOPE, "approval_scope"),
+        (read, other, {"connector_not_connected"}, "connector_account"),
+        (ACTION, {**other, "properties": CHANGE}, {"connector_not_connected"}, "connector_account"),
+    ]
+
+    def audits():
+        return [dict(action=a, metadata=m) for a, m in db.execute("""
+            SELECT action,metadata FROM audit_events WHERE org_id=%s AND resource_id=%s
+            AND metadata->>'step_id'=%s""", (ORG, str(ctx.run_id), str(ctx.step_id)))]
+
+    for action, arguments, allowed_codes, stage in probes:
+        ok, code = _attempt(invoke, ctx, action, arguments)
+        assert not ok and code in allowed_codes, (action, code)
+        failures = _rows_for(audits(), action, "tool.invoke.failed")
+        match, = [m for m in failures if m.get("refusal_stage") == stage]
+        assert match["error_code"] == code and match["provider_invoked"] is False
+        assert len(calls) == start
+        pristine(db)
+
+    # Two read-only requests on the existing deal account. Use the real
+    # DB bucket and normal retry policy. No fabricated throttling response.
+    capacity, refill = connector_capacity("hubspot")
+    assert capacity == 1 and refill > 0
+    barrier = threading.Barrier(2)
+    pair = [(pipeline, {"connector_id": CID}), (read, {"connector_id": CID, "deal_id": DEAL})]
+    before = audits()
+    ctx.client.meter_reads, ctx.client.admissions = True, []
+
+    def concurrent(action, args):
+        barrier.wait(timeout=15)
+        return _attempt(invoke, ctx, action, args)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(copy_context().run, concurrent, *item) for item in pair]
+        results = [f.result(timeout=45) for f in futures]
+    for i, result in enumerate(results):
+        if result == (False, "rate_limited"):
+            time.sleep(1.1 / refill)
+            results[i] = _attempt(invoke, ctx, *pair[i])
+    assert all(ok for ok, _ in results), results
+    fresh = [row for row in audits() if row not in before]
+    for action, _ in pair:
+        assert len(_rows_for(fresh, action, "tool.invoke.completed")) == 1
+    deferred = sum(m.get("error_code") == "rate_limited" and m.get("refusal_stage") == "connector_admission"
+                   and m.get("provider_invoked") is False for action, _ in pair
+                   for m in _rows_for(fresh, action, "tool.invoke.deferred"))
+    assert deferred > 0 and False in ctx.client.admissions and ctx.client.admissions.count(True) == 2
+    assert sorted(calls[start:]) == sorted([("GET", "/crm/v3/pipelines/deals"), ("GET", f"/crm/v3/objects/deals/{DEAL}")])
+    pristine(db)
+    time.sleep(1.1 / refill)
+    return deferred
+
+
+def check_seal(patch, db, run, calls, channel):
     # As in the registered safety control, use the actual invoke context after approval.
     original, blocked = fx.handlers.invoke_tool, []
 
@@ -228,10 +320,122 @@ def check_seal(patch, db, run, calls):
                 AND metadata->>'refusal_stage'='approval_scope' AND metadata->'provider_invoked'='false'::jsonb""",
                 (ORG, run, ACTION, ctx.step_id)).fetchall() == [(code,)]
             blocked.append(code)
+            deferred = safety_checks(original, ctx, db, calls)
+            channel.send(("safety", code, deferred))
         return original(ctx, action, params)
 
-    patch.setattr(fx.handlers, "invoke_tool", probe)
-    return blocked
+    def checked(*args, **kwargs):
+        try:
+            return probe(*args, **kwargs)
+        except Exception as exc:
+            channel.send(("probe_error", type(exc).__name__, traceback.extract_tb(exc.__traceback__)[-1].lineno))
+            raise
+
+    patch.setattr(fx.handlers, "invoke_tool", checked)
+
+
+def target_worker(channel, pg, settings, run, recovering, valid):
+    if recovering:
+        return recovery_worker(channel, pg, settings, run, True)
+    calls, lock = [], threading.Lock()
+
+    def request(method, path, access_token, **kw):
+        assert access_token == "synthetic-only"
+        with lock:
+            calls.append((method, path))
+            channel.send((method, path, kw))
+            return channel.recv()
+
+    with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
+        db.execute("SET request.jwt.claim.role='service_role'")
+        client = TargetClient(db, pg)
+        with pytest.MonkeyPatch.context() as patch, application(patch, client, settings) as http:
+            durable_outputs(patch, client)
+            patch.setattr(hubspot, "_request", request)
+            check_seal(patch, db, run, calls, channel)
+            reply = http.post(f"/api/workflows/runs/{run}/resume", headers=signed(fx.SECOND, settings), json=valid)
+            channel.send(("early_return", reply.status_code, reply.json().get("status")))
+
+
+def interrupt_and_recover(pg, db, settings, run, calls, valid, record_property):
+    checked = False
+    ctx = multiprocessing.get_context("fork")
+    for recovering in (False, True):
+        parent, child = ctx.Pipe()
+        proc = ctx.Process(target=target_worker, args=(child, pg, settings, run, recovering, valid))
+        proc.start()
+        child.close()
+        try:
+            for _ in range(48):
+                assert parent.poll(60), "worker timed out"
+                method, path, kw = parent.recv()
+                assert method not in {"early_return", "probe_error"}, (method, path, kw)
+                if method == "safety":
+                    assert not recovering and not checked and kw > 0
+                    checked = True
+                    record_property("altered", path + " before transport and receipt")
+                    record_property("safety", f"different action and foreign read/write refused, burst 2/2 deferred={kw}")
+                    continue
+                if method == "sweep":
+                    record_property("checkpoint", f"scheduler_scans={path} settlement={kw}")
+                    assert recovering and path == [0, 1, 0] and kw == [("continued", "inline")]
+                    continue
+                if method == "done":
+                    assert recovering and path == proc.pid and path != killed
+                    break
+                if not recovering and path != f"/crm/v3/objects/deals/{DEAL}":
+                    assert method == "GET" or (method, path) == ("POST", "/crm/v3/objects/deals/search")
+                    parent.send(hubspot._request(method, path, "synthetic-only", **kw))
+                    continue
+                assert path == f"/crm/v3/objects/deals/{DEAL}"
+                if not recovering and method == "GET":
+                    # Ordinary deal updates capture the open record before writing.
+                    baseline = hubspot._request(method, path, "synthetic-only", **kw)
+                    assert baseline["id"] == DEAL and baseline["properties"]["dealstage"] == OPEN
+                    assert "hs_next_step" not in baseline["properties"]
+                    parent.send(baseline)
+                    continue
+                assert method == ("GET" if recovering else "PATCH")
+                assert checked
+                response = hubspot._request(method, path, "synthetic-only", **kw)
+                if not recovering:
+                    # Commit observed externally, while the signed worker still awaits its response.
+                    baseline_count = calls.count(("GET", path))
+                    assert baseline_count > 0
+                    original = interrupted_receipt(db.info.dsn, run)
+                    assert proc.is_alive()
+                    killed = proc.pid
+                    proc.kill()
+                    proc.join(10)
+                    assert proc.exitcode == -signal.SIGKILL
+                    assert interrupted_receipt(db.info.dsn, run) == original
+                    record_property("checkpoint", f"SIGKILL before acknowledgement, baseline_reads={baseline_count}, in_progress receipt={original[0]}")
+                    # Advance only the abandoned claim's lease. No edits to run, step, journal or result.
+                    assert db.execute("""UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'
+                        WHERE id=%s AND status='in_progress' AND lease_expires_at>now()""", (original[0],)).rowcount == 1
+                    break
+                assert kw["params"]["properties"] == "hs_next_step"
+                parent.send({"id": response["id"], "properties": {"hs_next_step": response["properties"]["hs_next_step"]}})
+            else:
+                pytest.fail("unexpected repeated transport")
+            proc.join(10)
+            if recovering:
+                assert proc.exitcode == 0
+        finally:
+            if proc.is_alive():
+                proc.kill()
+                proc.join(10)
+            parent.close()
+    (rid, gen, committed, state, settlement, match), = db.execute("""
+        SELECT id::text,claim_generation,dispatch_committed_at,status,result->>'settlement',
+               result#>>'{data,reconciliation,matched}' FROM write_invoke_idempotency
+    """).fetchall()
+    assert (rid, gen, committed) == original[:3]
+    assert baseline_row(db, run) == original[3]
+    assert (state, settlement, match) == ("completed", "reconciliation", "true")
+    assert db.execute("""SELECT status,output_snapshot->>'recovered_by' FROM workflow_steps
+        WHERE run_id=%s AND output_snapshot->>'reconciled'='true'""", (run,)).fetchall() == [
+            ("completed", "stale_run_recovery")]
 
 
 def replay(host, port, settings, actors, url, body, play, run, done):
@@ -346,17 +550,15 @@ def test_targetless_sales_approval(monkeypatch, record_property):
             pristine(db)
             assert not db.execute("SELECT id FROM audit_events WHERE action='objective.in_run_target_confirmed'").fetchall()
         record_property("refusals", "missing, wrong fingerprint, wrong gate: HTTP 400, requester 403, pending unchanged")
-        blocked = check_seal(monkeypatch, db, run, calls)
-        final = http.post(path + "/resume", headers=approver, json=valid)
-        assert final.status_code == 200, final.json().get("detail")
-        assert final.json()["status"] == "completed", (blocked, [(r.get("error_code"),r.get("status"))
-                                                                for r in final.json().get("steps", [])])
-        assert len(blocked) == 1
+        interrupt_and_recover(pg, db, settings, run, calls, valid, record_property)
+        readback = http.get(path, headers=approver)
+        assert readback.status_code == 200 and readback.json()["run"]["status"] == "completed"
         assert [p for m, p in calls if m == "PATCH"] == [f"/crm/v3/objects/deals/{DEAL}"]
+        assert calls[calls.index(("PATCH", f"/crm/v3/objects/deals/{DEAL}")) + 1:] == [
+            ("GET", f"/crm/v3/objects/deals/{DEAL}")]
         assert all([kind for kind, p in calls if p == f"/crm/v3/objects/deals/{rid}"] ==
                    ["GET", "evidence"] * 2 for rid in history)
         assert not any(m == "PATCH" for m, p in before)
-        record_property("altered", blocked[0] + " before transport and receipt")
         with psycopg.connect(dsn, autocommit=True) as audit:
             audit.execute("SET default_transaction_read_only=on")
             params, = audit.execute("SELECT parameters FROM workflow_runs WHERE id=%s", (run,)).fetchone()
@@ -373,7 +575,7 @@ def test_targetless_sales_approval(monkeypatch, record_property):
             assert audit.execute("SELECT success_metrics->'contract' FROM goals WHERE id=%s", (goal,)).fetchone() == (contract,)
         args = (dsn, goal, body, play, workflow, run)
         original = snapshot(*args)
-        terminal = durable_snapshot(dsn, run, workflow, recovered=False)
+        terminal = durable_snapshot(dsn, run, workflow, recovered=True)
         assert http.post(path + "/resume", headers=approver, json=valid).status_code == 400
         assert snapshot(*args) == original
         http.close()
@@ -392,8 +594,10 @@ def test_targetless_sales_approval(monkeypatch, record_property):
             raise AssertionError("replay did not complete")
         assert child.exitcode == 0 and reader.poll() and reader.recv() == child.pid != os.getpid()
         reader.close()
-        assert snapshot(*args) == original and durable_snapshot(dsn, run, workflow, recovered=False) == terminal
+        assert snapshot(*args) == original and durable_snapshot(dsn, run, workflow, recovered=True) == terminal
         with psycopg.connect(dsn, autocommit=True) as check:
+            assert check.execute("SELECT to_jsonb(l) FROM audit_logs l WHERE action='workflow.run.write_reconciled'").fetchall() == [(terminal[1],)]
+            assert check.execute("SELECT count(*) FROM play_runs WHERE org_id=%s", (fx.OTHER_ORG,)).fetchone() == (0,)
             assert check.execute("""SELECT metadata FROM audit_events WHERE action='objective.in_run_target_confirmed'
                                     AND resource_id=%s""", (run,)).fetchall() == [(proof,)]
         record_property("replay", f"one next-step edit and receipt={original[0][0]} event={original[1]}, stable after restart")
@@ -436,6 +640,57 @@ class MeasurementClient(TargetClient):
             self.settlements.append((deepcopy(args), value))
             return SimpleNamespace(data=value)
         return SimpleNamespace(execute=settle)
+
+
+def browser_read(app, goal, headers):
+    path = f"/api/goals/objectives/{goal}/progress"
+    seen = []
+
+    async def loopback(scope, receive, send):
+        # Only the view shell and disposable identity endpoint are harness routes.
+        # Forward the browser's actual request, without injecting auth or scope.
+        req = dict(scope["headers"])
+        authenticated = secrets.compare_digest(req.get(b"authorization", b""), headers["Authorization"].encode())
+        reply = Response(status_code=403)
+        if scope["method"] == "GET":
+            if scope["path"] == f"/goals/{goal}":
+                reply = HTMLResponse('<!doctype html><div id="root"></div>')
+            elif scope["path"] == "/auth/v1/user" and authenticated:
+                reply = JSONResponse({"id": fx.REQUESTER, "aud": "authenticated", "role": "authenticated"})
+            elif scope["path"] == path:
+                seen.append((authenticated, req.get(b"x-org-id"), req.get(b"x-environment")))
+                return await app(scope, receive, send)
+        await reply(scope, receive, send)
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        config = uvicorn.Config(loopback, lifespan="off", access_log=False, log_level="error", ws="none")
+        server = uvicorn.Server(config)
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(100):
+                if server.started:
+                    break
+                time.sleep(.05)
+            assert server.started
+            data = {"port": sock.getsockname()[1], "goal": goal, "org": ORG,
+                    "token": headers["Authorization"].removeprefix("Bearer ")}
+            process = subprocess.run(
+                ["node", str(Path(__file__).with_name("m1-sales-read.cjs"))],
+                input=json.dumps(data), text=True, capture_output=True, timeout=75, check=False)
+            if process.returncode:
+                for stage in ("bundle", "launch", "load component", "session and signed progress",
+                              "visible revision"):
+                    if "Goal browser failed at " + stage in process.stderr:
+                        raise AssertionError("Chromium check failed at " + stage)
+                raise AssertionError("Browser process did not initialize")
+        finally:
+            server.should_exit = True
+            thread.join(timeout=8)
+            assert not thread.is_alive()
+    assert seen == [(True, ORG.encode(), b"staging")]
+    return json.loads(process.stdout)
 
 
 def measure_and_replan(dsn, pg, settings, goal, revision, run, original, proof, terminal, record_property):
@@ -586,6 +841,16 @@ def measure_and_replan(dsn, pg, settings, goal, revision, run, original, proof, 
         assert observation["target_confirmation_settled_once"]
         assert observation["one_scoped_shadow_per_eligible_verified_loss"]
 
+        def read_view(rows):
+            with pytest.MonkeyPatch.context() as view_patch, application(view_patch, client, settings) as http:
+                view = browser_read(http.app, goal, signed(fx.REQUESTER, settings))
+            assert view["objectiveId"] == goal and view["revisionId"] == rows[-1][0]
+            assert view["planHistory"] == [
+                {"revision": row["estimated_impact"]["revision"], "reason": row["estimated_impact"]["reason"]}
+                for _, _, row in reversed(rows)]
+            assert view["steps"] == [s["playKey"] for s in rows[-1][2]["proposed_steps"]]
+            return view
+
         def advance(clock, reason):
             prior_rows = revisions()
             step = tick(clock)
@@ -595,10 +860,16 @@ def measure_and_replan(dsn, pg, settings, goal, revision, run, original, proof, 
                 reason, current["reason"], step["replan"])
             assert rows[:-1] == prior_rows and rows[-1][:2] == (current["id"], prior_rows[-1][0])
             assert current["contract"] == confirmed["contract"] and current["revision"] == len(rows)
+            if reason == "scheduled":
+                view = read_view(rows)
             again = tick(clock + timedelta(minutes=1))
             stable = plan()
             assert again["replan"]["replanned"] == 0 and stable == current and revisions() == rows
             assert evidence() == before and candidates() == learning_rows
+            if reason == "scheduled":
+                assert read_view(rows) == view
+                record_property("browser", f"Chromium signed Goal={goal} revision={view['revisionId']} "
+                                f"target and history stable after replay {view['visible']}")
             return current, stable, [step, again]
 
         shortfall_time = due + timedelta(hours=1)
@@ -637,3 +908,38 @@ def measure_and_replan(dsn, pg, settings, goal, revision, run, original, proof, 
         assert all(learning["checks"].values()), learning["checks"]
         record_property("scheduled", f"revision={later['id']} planned={later_time.isoformat()} "
                         f"shadow={learning['candidate']['id']} evidenceUsed=false ticks=8 replay=stable")
+
+        # A lost opportunity supplies no won-only duration/amount or qualified
+        # open value. Only the original measurement engine can close those keys.
+        pending = _required_decisions(event, actioned["metadata"]) - {r["metadata"]["decision_key"] for r in verified}
+        assert len(pending) == credit["measurementsAwaitingVerification"] == 3
+        recipes = [get_recipe(c["recipe_key"])[1] for c in actioned["metadata"]["source_record_candidates"]]
+        deadlines = {anchor + timedelta(hours=r.measure_after_hours, days=r.measure_window_days) for r in recipes}
+        deadline, = deadlines
+        saved_rows = revisions()
+        assert deadline > closed + timedelta(minutes=2)
+        assert tick(deadline - timedelta(seconds=1))["summary"]["inconclusive"] == 0
+        assert evidence() == before
+        reads.clear()
+        expired = tick(deadline + timedelta(seconds=1))
+        assert expired["summary"]["inconclusive"] == 3 and reads and set(reads) == {"closedlost"}
+        final = evidence()
+        extra = [r["metadata"] for r in final["rows"] if r not in before["rows"]]
+        assert len(extra) == 3 and all(r in final["rows"] for r in before["rows"])
+        assert {m["decision_key"] for m in extra} == pending
+        metrics = {m["metric_key"] for m in extra}
+        assert metrics == {"qualified_pipeline_value", "sales_cycle_days", "average_deal_size"}
+        for meta in extra:
+            assert meta["verified_from_actioned_outcome_id"] == event
+            assert meta["verification_state"] == "INCONCLUSIVE" and meta["inconclusive_reason"]
+            assert meta["source_of_record_verified"] is False and meta["counted_in_total"] is False
+        balances = final["credit"]
+        assert balances["measurementsClosedWithoutCredit"] == 6
+        assert balances["measurementsAwaitingVerification"] == balances["actionsAwaitingVerification"] == 0
+        assert balances["creditedReceipts"] == balances["verifiedWithoutReceipt"] == 0
+        assert all(before[k] == final[k] for k in ("signals", "votes", "writes", "runs", "claims"))
+        assert tick(deadline + timedelta(minutes=1))["summary"]["inconclusive"] == 0
+        assert evidence() == final and revisions() == saved_rows and settlements() == [(actor, stamped)]
+        assert candidates() == learning_rows
+        record_property("expiry", f"deadline={deadline.isoformat()} inconclusive={sorted(metrics)} "
+                        "pending=0 closed_without_credit=6 no additional votes, credit, edits or revisions")
