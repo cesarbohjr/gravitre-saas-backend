@@ -59,6 +59,7 @@ jobs:
           python -m unittest discover -s scripts/ci/m1-create-crash
           python -I scripts/ci/m1-create-crash/trace.py runner > "$RUNNER_TEMP/create-crash.sh"
           bash "$RUNNER_TEMP/create-crash.sh"
+          python -I scripts/ci/m1-create-crash/approval.py m1-s2-evidence/result.json
       - name: Record registered Actions run identity
         if: always()
         shell: bash

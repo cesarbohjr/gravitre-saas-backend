@@ -76,7 +76,12 @@ if __name__ == "__main__":
         print(runner((HARNESS / "run.sh").read_text()), end="")
     elif sys.argv[1] == "instrument":
         driver = Path(sys.argv[2])
-        driver.write_text(instrument(driver.read_text()))
+        helper = Path(__file__).with_name("approval.py")
+        prepared, grader = runpy.run_path(str(helper))["prepare"](
+            driver.read_text(), driver.with_name("auto_acceptance.py").read_bytes())
+        driver.with_name("m1_create_approval.py").write_bytes(helper.read_bytes())
+        driver.with_name("auto_acceptance_create.py").write_text(grader)
+        driver.write_text(instrument(prepared))
     elif sys.argv[1] == "report":
         print(json.dumps(report(int(sys.argv[2]), Path(sys.argv[3]).read_text(errors="replace").splitlines())))
     else:
