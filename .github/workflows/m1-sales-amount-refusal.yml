@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/m1-sales-amount-refusal.yml'
       - 'scripts/ci/test_m1_sales_amount_refusal.py'
+      - 'scripts/ci/qualify_sales_supporting.py'
 permissions:
   contents: read
 jobs:
@@ -64,7 +65,7 @@ jobs:
           case, = ET.parse(sys.argv[1]).findall(".//testcase")
           assert case.get("name") == "test_case_n_forbidden_amount_is_refused_without_credit_on_repeat"
           assert all(case.find(tag) is None for tag in ("skipped", "error", "failure"))
-          print("Sales safety negative only. Registered positive remains unmet.")
+          print("Sales safety negative only. The signed safe-order positive is graded separately.")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

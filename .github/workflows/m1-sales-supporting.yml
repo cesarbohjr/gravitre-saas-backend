@@ -1,4 +1,4 @@
-name: M1 supporting Play after a dated sales loss
+name: M1 sales positive — rep reopen, approved next step and dated loss
 on:
   push:
     branches: [development]
@@ -49,13 +49,21 @@ jobs:
               ../scripts/ci/qualify_sales_supporting.py
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
           python - <<'PY'
+          import json
           import xml.etree.ElementTree as ET
           from collections import Counter
           case, = ET.parse("../sales-evidence/signed.xml").iter("testcase")
           assert case.get("name") == "test_signed_supporting_play_deferral"
           assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
           props = list(case.iter("property"))
-          assert Counter(x.get("name") for x in props) == Counter(("origin","registered","source","loss","deferral","checks","result"))
+          assert Counter(x.get("name") for x in props) == Counter(("origin","registered","source","loss","deferral","checks","safe_checks","safe_order","result"))
+          values = {p.get("name"): p.get("value") for p in props}
+          legacy = json.loads(values["checks"])
+          safe = json.loads(values["safe_checks"])
+          assert legacy.pop("declared_external_reopen_and_loss") is False
+          assert safe.pop("outside_rep_reopen_before_approved_next_step_then_independent_loss") is True
+          assert len(safe) == 10 and safe == legacy and all(v is True for v in safe.values())
+          print("Registered safe sales order 11/11. Historical order remains 10/11.")
           for p in props:
               print(p.get("name"), p.get("value"))
           PY

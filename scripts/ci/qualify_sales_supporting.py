@@ -14,7 +14,7 @@ from app.services import objective_capability_composer as composer
 from app.services import outcome_attribution_service as attribution
 from app.services import strategy_performance_ledger as ranking
 from app.services.objective_outcome_receipts import credit_objective_results
-from observe import apply_dated_update_lifecycle, later_update_clocks, plan_state, verify_dated_update
+from observe import DATED_UPDATE_KEYS, apply_dated_update_lifecycle, later_update_clocks, plan_state, verify_dated_update
 from qualify_crm_grant_boundary import receipt
 from qualify_sales_target import (
     ACCOUNT, ACTION, BASE, CHANGE, CID, DEAL, ENV, OPEN, ORG, STATEMENT, TARGET,
@@ -69,7 +69,7 @@ def prepare_reopened_deal(db):
     # reopen the deal. Its existing last activity is the external reopen time.
     db.execute("ALTER TABLE fixture_deal ADD COLUMN closed_at timestamptz, ADD COLUMN reopened_at timestamptz")
     db.execute("""CREATE TABLE fixture_history(seq bigint GENERATED ALWAYS AS IDENTITY,
-        session_id integer, previous jsonb, recorded jsonb)""")
+        session_id integer, previous jsonb, recorded jsonb, changed_at timestamptz NOT NULL DEFAULT clock_timestamp())""")
     db.execute("""CREATE FUNCTION capture_fixture_change() RETURNS trigger LANGUAGE plpgsql AS $capture$
         BEGIN
             INSERT INTO fixture_history(session_id,previous,recorded)
@@ -96,6 +96,7 @@ def prepare_reopened_deal(db):
                 < datetime.fromisoformat(historical["properties"]["closedate"])
                 < datetime.fromisoformat(reopened["updatedAt"]) < datetime.now(UTC) - timedelta(days=30))
         assert datetime.fromisoformat(both[-1][2]["reopened_at"]) == datetime.fromisoformat(reopened["updatedAt"])
+        return historical, reopened
 
 
 def check_registered_order(audit, client, goal, run, actioned, anchor, earliest, record_property):
@@ -114,12 +115,56 @@ def check_registered_order(audit, client, goal, run, actioned, anchor, earliest,
                                      fixture_state=fixture, anchor=anchor, earliest=earliest)
     props = edited["properties"]
     record_property("registered", f"{refusal.value} stage={props['dealstage']} USD={props['amount']}")
-    return journal
+    return edited, journal
+
+
+SAFE_ORDER = "outside_rep_reopen_before_approved_next_step_then_independent_loss"
+
+
+def grade_safe_reopen_next_step_loss(*, snapshots, journal, recorded_at, run, saved,
+                                    actioned, primary, observed_at, checks):
+    """Grade the ordinary open-deal edit independently of the historical correction."""
+    assert len(DATED_UPDATE_KEYS) == 11 and set(checks) == set(DATED_UPDATE_KEYS)
+    legacy, *shared = DATED_UPDATE_KEYS
+    assert legacy == "declared_external_reopen_and_loss"
+    assert len(snapshots) == len(journal) == len(recorded_at) == 4
+    assert all(a < b for a, b in zip(recorded_at, recorded_at[1:]))
+    assert len({pid for pid, _, _ in journal}) == 4
+    for deal, (_, before, after) in zip(snapshots, journal):
+        assert deal["id"] == before["id"] == after["id"] == DEAL
+        assert before["account"] == after["account"] == ACCOUNT
+        props = deal["properties"]
+        assert (props["amount"], props["deal_currency_code"]) == ("1000", "USD")
+        assert (props["dealstage"], props.get("hs_next_step")) == (after["stage"], after["next_step"])
+
+    original, reopened, edited, lost = [row for _, _, row in journal]
+    assert original["stage"] == lost["stage"] == "closedlost"
+    assert reopened == dict(original, stage=OPEN, closed_at=None, reopened_at=original["last_activity"])
+    assert reopened["writes"] == 0 and reopened["next_step"] is None
+    assert edited == dict(reopened, writes=1, next_step=CHANGE["hs_next_step"])
+    assert lost == dict(edited, stage="closedlost", closed_at=lost["closed_at"])
+    # Journal time orders the four transactions. The later simulated close and
+    # observation have their own business clock, independent of the test duration.
+    previous = datetime.fromisoformat(original["closed_at"])
+    opening = datetime.fromisoformat(reopened["reopened_at"])
+    edit = recorded_at[2]
+    loss = datetime.fromisoformat(lost["closed_at"])
+    assert previous < opening < edit < loss < observed_at
+    receipt = actioned["metadata"]["governed_receipt"]
+    source = dict(account=ACCOUNT, connector_id=CID, environment=ENV, record_id=DEAL)
+    assert receipt["runId"] == run and receipt["receiptId"] == saved[0]
+    assert receipt["source"] == saved[1]["_approved_measurement_source"] == source
+    meta = primary["metadata"]
+    assert meta["verified_from_actioned_outcome_id"] == actioned["id"]
+    assert meta["source_of_record_verified"] is True and meta["measurement_source"] == source
+    assert meta["governed_receipt"] == receipt and meta["business_effective_date"] == str(loss.date())
+    assert meta["verification_state"] == "VERIFIED FAILURE" and meta["counted_in_total"] is False
+    return {SAFE_ORDER: True, **{key: checks[key] for key in shared}}
 
 
 def test_signed_supporting_play_deferral(monkeypatch, record_property):
     with workspace(monkeypatch) as (db, pg, client, settings, http, approver):
-        prepare_reopened_deal(db)
+        prior_reads = prepare_reopened_deal(db)
         member, reviewer = signed(fx.REQUESTER, settings), signed(fx.REVIEWER, settings)
         workflow = install(db, client, http, member, SUPPORT, None, pack="sales-pipeline")
         calls, history = sales_source(monkeypatch)
@@ -177,10 +222,10 @@ def test_signed_supporting_play_deferral(monkeypatch, record_property):
             assert actor == fx.SECOND and proof["evidenceFingerprint"] == offer["evidenceFingerprint"]
             assert proof["target"]["value"] == 12000 and proof["target"]["currency"] == "USD"
             record_property("origin", f"goal={goal} revision={rev} decision={decision} run={run} receipt={saved[0]}")
-            observe(db, audit, pg, settings, goal, rev, run, saved, proof, record_property)
+            observe(db, audit, pg, settings, goal, rev, run, saved, proof, prior_reads, record_property)
 
 
-def observe(db, audit, pg, settings, goal, revision, run, saved, proof, record_property):
+def observe(db, audit, pg, settings, goal, revision, run, saved, proof, prior_reads, record_property):
     with pytest.MonkeyPatch.context() as patch:
         db.execute("SET request.jwt.claim.role='service_role'")
         client, observer = MeasurementClient(db, pg), _ReadClient(audit)
@@ -249,7 +294,7 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, proof, record_p
         assert early == prior and not verified_rows() and not reads and not client.settlements
         assert not evidence()["signals"] and not evidence()["votes"]
 
-        edited = check_registered_order(audit, client, goal, run, actioned, anchor, earliest, record_property)
+        open_deal, edited = check_registered_order(audit, client, goal, run, actioned, anchor, earliest, record_property)
         with psycopg.connect(db.info.dsn, autocommit=True) as external:
             assert external.execute("""UPDATE fixture_deal SET stage='closedlost',closed_at=%s
                 WHERE account=%s AND id=%s AND stage=%s AND writes=1 AND next_step=%s AND closed_at IS NULL""",
@@ -343,5 +388,26 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, proof, record_p
         assert {k for k, ok in checks.items() if not ok} == {"declared_external_reopen_and_loss"}
         assert audit.execute("SELECT count(*) FROM play_runs").fetchone() == (1,)
         assert audit.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (1,)
+        recorded_at = [ts for ts, in audit.execute("SELECT changed_at FROM fixture_history ORDER BY seq")]
+        snapshots = (*prior_reads, open_deal, closed_deal)
+        inputs = dict(
+            snapshots=snapshots, journal=journal, recorded_at=recorded_at, run=run, saved=saved,
+            actioned=actioned, primary=primary, observed_at=due, checks=checks)
+        safe = grade_safe_reopen_next_step_loss(**inputs)
+        # Falsify copies only. These controls never submit another action.
+        reversed_edit = [recorded_at[i] for i in (0, 2, 1, 3)]
+        drift = dict(open_deal, properties=dict(open_deal["properties"], amount="16000"))
+        for change in (dict(recorded_at=reversed_edit),
+                       dict(snapshots=(*prior_reads, drift, closed_deal)),
+                       dict(saved=("different-receipt", *saved[1:]))):
+            with pytest.raises(AssertionError):
+                grade_safe_reopen_next_step_loss(**{**inputs, **change})
+        record_property("safe_checks", json.dumps(safe, sort_keys=True))
+        record_property("safe_order", json.dumps({
+            "deal": DEAL, "account": ACCOUNT, "journal_times": [t.isoformat() for t in recorded_at],
+            "usd": [d["properties"]["amount"] for d in snapshots], "field": "hs_next_step",
+            "approved_by": actor, "receipt": saved[0], "primary": primary["id"],
+        }, sort_keys=True))
+        assert len(safe) == 11 and all(value is True for value in safe.values())
         record_property("result", f"scheduled={later['id']} verdict={verdict['id']} ticks=8 replay=stable "
                         "persisted_changed_supporting_approach=true pre_edit_reopen=true declared_external_reopen_and_loss=false positive_credit=0")
