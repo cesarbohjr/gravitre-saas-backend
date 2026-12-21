@@ -8639,3 +8639,16 @@ Integration / Core / Nexus • M1 Gate 4 • NEXUS-DG-001 and NEXUS-LEARN-001 **
   - Option (b): provide HubSpot through managed auth.
   - Either changes the connector-authority rule that Core listed as unchanged in de026d199. **Founder authority required.**
 - `deals_won` **NOT RUN**. MTTR W1/W2 **NOT RUN**. No pin. M1 **NOT CERTIFIED**.
+
+### Nexus — 2026-12-21 — founder ruling on the HubSpot connector gap (after 19fa5f418)
+
+- **Path to test:** the existing native HubSpot sign-in, for `hubspot.deals.update` only. No managed HubSpot.
+- **Core must prove in isolation** that the binding pins the same workspace, HubSpot account (`hub_id`), connection revision and deal, and that access is rechecked before execution. If Core cannot meet those safeguards, the path stays blocked. This does not enable native writes.
+- **Integrity rule:** a Play cannot earn credit for marking its own deal won.
+  - The study action is limited to the approved nonterminal update. A write that sets a terminal (won/lost) stage is out of scope.
+  - Only a later win, independently verified on the same deal, counts.
+- **Nexus review will check:**
+  - knockouts of each pin (workspace, account, revision, deal) and of the pre-execution recheck;
+  - that a terminal-stage `properties` value cannot be confirmed, approved or credited on this path;
+  - that credit comes only from a later independent read of the same deal.
+- `deals_won` and MTTR W1/W2: **NOT RUN**. No build pinned. M1: **NOT CERTIFIED**.
