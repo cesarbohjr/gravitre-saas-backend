@@ -241,12 +241,14 @@ class UpdateControlTests(unittest.TestCase):
     def test_sweep_diagnostics_do_not_export_dynamic_values_or_change_grade(self):
         def mutate(c, r):
             r["restart"]["settlement_codes"] = ["private", "claim_lease_active", None]
+            r["restart"]["readback_trace"] = {"fixture_account_checked": True, "private": "private"}
             r["in_run_gate"]["source_checks"] = {"same_deal": True, "private": True}
             r["restart"]["resumed"] = False
         code, result = self.run_recovery(mutate)
         self.assertEqual(code, 1)
         self.assertEqual(result["settlement_codes"], ["claim_lease_active"])
         self.assertTrue(result["source_checks"]["same_deal"])
+        self.assertTrue(result["readback_trace"]["fixture_account_checked"])
         self.assertNotIn("private", json.dumps(result))
 
     def test_control_exact_update_and_zero_credit_not_gate3_pass(self):

@@ -443,8 +443,11 @@ def _assert_requested_fields(
             params: dict[str, Any] = {param_name: evidence.resource_id}
             if connector_id:
                 params["connector_id"] = connector_id
-            if (next_step is not None and getattr(ctx, "expected_measurement_source", None)
-                    and getattr(ctx, "step_id", None) == "stale_run_reconcile"):
+            # Ordinary completion also needs the sealed text, which the default GET omits.
+            if next_step is not None and (
+                getattr(ctx, "step_id", None) != "stale_run_reconcile"
+                or getattr(ctx, "expected_measurement_source", None)
+            ):
                 params["properties"] = ["hs_next_step"]
             if hubspot_create:
                 params["properties"] = sorted(k for k in requested if k != "contact_id")

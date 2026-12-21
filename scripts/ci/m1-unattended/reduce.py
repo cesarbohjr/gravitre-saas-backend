@@ -410,6 +410,8 @@ if case_id == "N":
             "original_update_learning_observed": scheduled_pass and all(learning_observation.get(k) is True for k in
                 ("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical"))} if recovered else {}),
         source_checks=source_checks,
+        readback_trace=booleans((x.get("restart") or {}).get("readback_trace") or {}, (
+            "fixture_reported_deal_read", "fixture_account_checked", "original_deal_get")) if recovered else {},
         settlement_codes=[c for c in codes[:4] if isinstance(c, str) and c in allowed] if isinstance(codes, list) else [],
         original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks, original_safety_checks=original_safety, exact_patch_components=patch_components,
         **({"dated_update_checks":dated_checks, "dated_update_g3_7_8_pass":dated_pass, "dated_learning_checks":dated_learning_checks, "dated_learning_g3_9_10_pass":dated_learning_pass} if dated_variant and recovered else {}),

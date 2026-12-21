@@ -520,7 +520,18 @@ c = change_once(c, '    result = recover_stale_runs(', '''    import os
 s = change_once(s, '    out = Path(w.logfile).read_text(errors="replace")', '''    out = Path(w.logfile).read_text(errors="replace")
     if N_CONTROL:
         from m1_settlement_diagnostic import SWEEP_CODES
-        RESTART["settlement_codes"] = [x.removeprefix("S2_SWEEP_CODE ") for x in out.splitlines()
+        # Bound diagnostics only. Observe the pinned fixture's response metadata
+    # and whether this sweep reached the original deal, without changing access.
+    sweep_requests = state.snapshot()["requests"][reads_before_sweep:]
+    RESTART["readback_trace"] = {
+        "fixture_reported_deal_read": "crm.objects.deals.read" in state.scopes,
+        "fixture_account_checked": any(r.get("kind") == "oauth_introspect" and r.get("status") == 200
+            and r.get("tenant") == "acme" for r in sweep_requests),
+        "original_deal_get": any(r.get("method") == "GET" and r.get("object_type") == "deals"
+            and r.get("tenant") == "acme" and safe_order.DEAL in (r.get("record_ids") or [])
+            for r in sweep_requests),
+    }
+    RESTART["settlement_codes"] = [x.removeprefix("S2_SWEEP_CODE ") for x in out.splitlines()
             if x.startswith("S2_SWEEP_CODE ") and x.removeprefix("S2_SWEEP_CODE ") in SWEEP_CODES][:4]''')
 c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
                 'def decide(run_id: str, bearer: str, org_id: str, environment: str, selection: str) -> None:')

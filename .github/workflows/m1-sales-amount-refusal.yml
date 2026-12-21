@@ -10,6 +10,7 @@ on:
       - 'scripts/ci/m1-unattended/observe.py'
       - 'scripts/ci/m1-unattended/safe_order.py'
       - 'scripts/ci/m1-unattended/safety.py'
+      - 'backend/app/services/outcome_verification.py'
 permissions:
   contents: read
 jobs:
