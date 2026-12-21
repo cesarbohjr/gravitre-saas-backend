@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/m1-unattended-adaptive.yml'
       - '.github/workflows/m1-web-code-health.yml'
+      - 'scripts/ci/m1-web-joined-evidence.py'
       - 'apps/web/fonts/geist.ts'
       - 'apps/web/fonts/geist/**'
       # Include the signed Goal surfaces and the shared response types they consume.
@@ -35,6 +36,9 @@ jobs:
           test "$GITHUB_REF" = "refs/heads/development"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "M1_TREE=$(git rev-parse HEAD^{tree})" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -47,17 +51,52 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
           test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          mkdir "$RUNNER_TEMP/join"
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/join/source.txt"
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r backend/requirements-dev.txt &
+          deps=$!
           pnpm --dir apps/web install --frozen-lockfile
+          wait "$deps"
+      - name: Capture signed PCM, approval, Core readback and Goal replay on disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          git diff --exit-code --quiet HEAD -- backend apps/web scripts/ci
+          path="$RUNNER_TEMP/venv/bin:$(dirname "$(command -v node)"):/usr/bin:/bin"
+          out="$RUNNER_TEMP/join"
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" \
+            env -i HOME="$RUNNER_TEMP" PATH="$path" CI=true PYTHONPATH=. GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              GRAVITRE_JOINED_SOURCE_SHA="$GITHUB_SHA" GRAVITRE_PLAY_JOIN_DIR="$out" \
+              bash -euo pipefail -c '
+                cd backend
+                timeout 150 python -m pytest -p tests.conftest -q -s --tb=short --disable-warnings \
+                  --junitxml="$GRAVITRE_PLAY_JOIN_DIR/core.xml" ../scripts/ci/test_voice_play_pcm_join.py
+              '
+          python -I scripts/ci/m1-web-joined-evidence.py "$out" "$GITHUB_SHA" "$M1_TREE" before
+          (cd "$out" && sha256sum source.txt core.xml *.json > inputs.sha256)
       - name: Run existing Front regression and source guards
         run: |
           set -euo pipefail
-          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true NODE_ENV=test bash -ec "$4"' _ "$(id -un)" "$HOME" "$PATH" '
-            pnpm --dir apps/web test
-            node scripts/check-chat-surface-drift.mjs
-            node scripts/check-user-facing-status-leak.mjs
-            node scripts/check-intelligence-customer-surface.mjs
-            node scripts/cognitive-regression-suite.mjs
-          '
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          git diff --exit-code --quiet HEAD -- backend apps/web scripts/ci
+          out="$RUNNER_TEMP/join"
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" \
+            env -i HOME="$HOME" PATH="$RUNNER_TEMP/venv/bin:$PATH" CI=true NODE_ENV=test \
+              GRAVITRE_JOINED_SOURCE_SHA="$GITHUB_SHA" GRAVITRE_VOICE_FRONT_SOURCE_SHA="$GITHUB_SHA" \
+              GRAVITRE_PLAY_PCM_EVIDENCE="$out/pending.json" GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE="$out/final.json" \
+              GRAVITRE_JOINED_WEB_EVIDENCE="$out/core-step.json" GRAVITRE_VOICE_FRONT_EVIDENCE="$out/voice.json" \
+              M1_JOINED_FIXTURE="$out/continuity.json" WEB_REPORT="$out/web.xml" \
+              bash -ec '
+                pnpm --dir apps/web test --reporter=default --reporter=junit --outputFile.junit="$WEB_REPORT"
+                node scripts/check-chat-surface-drift.mjs
+                node scripts/check-user-facing-status-leak.mjs
+                node scripts/check-intelligence-customer-surface.mjs
+                node scripts/cognitive-regression-suite.mjs
+              '
+          (cd "$out" && sha256sum --check inputs.sha256)
+          python -I scripts/ci/m1-web-joined-evidence.py "$out" "$GITHUB_SHA" "$M1_TREE" after
       - name: Lint, typecheck and build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
@@ -72,3 +111,10 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
           FASTAPI_BASE_URL: http://127.0.0.1:8000
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: m1-web-joined-${{ github.sha }}
+          path: ${{ runner.temp }}/join/
+          retention-days: 7
+          if-no-files-found: error
