@@ -18,6 +18,7 @@ from app.plays.impact import RANGE_DAYS
 from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT, list_play_business_results
 from app.services import objective_strategic_portfolio as portfolio
 from app.services.business_metrics_service import _finite_measurement
+from app.services.objective_decision_lineage import plan_decision_id
 from app.services.objective_execution_scope import ObjectivePlayClaim, ObjectiveClaimConflict, research_intervention_slot
 from app.services.objective_outcome_receipts import (
     _required_decisions, committed_run_receipt, source_verified_action_receipt,
@@ -100,9 +101,23 @@ def _lineage(run: dict, play: dict, plan: dict, workspace: str, environment: str
                 return None
         except ObjectiveClaimConflict:
             return None
-    # Archived v1 claims without a slot retain their original identity.
+    # Single and bulk share a run ID scheme. Only the stored reservation and
+    # its matching marker can establish single mode, never today's Goal plan.
+    selected = play.get("selected_goal_revision")
+    if selected is not None:
+        key = play.get("play_key")
+        if (selected != revision or "intervention_slot" in marker
+                or play["workflow_run_ids"] != [run["id"]] or play.get("trigger_type") != "manual"
+                or play.get("operating_mode") != "ACT WITH APPROVAL" or not isinstance(key, str) or not key):
+            return None
+        decision = plan_decision_id(org_id=run["org_id"], objective_id=objective, revision_id=revision, step_key=key)
+        if any(row.get("plan_revision_id") != revision or row.get("decision_id") != decision
+               for row in (meta, bound)):
+            return None
+    # Archived v1 claims without a selection or slot retain their original identity.
     claim = ObjectivePlayClaim(run["org_id"], workspace, actor, objective, revision,
-                               marker["key_digest"], marker["request_digest"], marker["index"], slot)
+                               marker["key_digest"], marker["request_digest"], marker["index"], slot,
+                               single=selected is not None)
     if claim.run_id != play["id"] or claim.marker() != marker:
         return None
     steps = [s for s in plan.get("proposed_steps") or [] if isinstance(s, dict) and s.get("playKey") == play["play_key"]]
