@@ -7,6 +7,9 @@ on:
       - 'scripts/ci/fixtures/hubspot_confirm.patch'
       - 'scripts/ci/hubspot_confirm_runner.py'
       - 'scripts/ci/qualify_hubspot_confirm_full.py'
+      - 'scripts/ci/fixtures/hubspot_cleanup.patch'
+      - 'scripts/ci/fixtures/hubspot_cleanup.sql'
+      - 'scripts/ci/qualify_hubspot_cleanup.py'
       - '.github/workflows/m1-hubspot-confirm-full.yml'
 permissions:
   contents: read
@@ -19,6 +22,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -38,6 +42,8 @@ jobs:
           mkdir reservation-evidence
           git rev-parse HEAD HEAD^{tree} HEAD:supabase/migrations | tee reservation-evidence/source.txt
       - name: Replay full schema and test signed v2 atomic preparation over loopback PostgREST
+        env:
+          PRIOR: ${{ github.event.before }}
         run: |
           set -euo pipefail
           state=$(mktemp)
@@ -73,7 +79,9 @@ jobs:
             sudo iptables -A GOALFIXTURE -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport "$port" -j ACCEPT
           done
           for fw in iptables ip6tables; do sudo "$fw" -A GOALFIXTURE -j REJECT; done
-          rc=0
+          run_cases() {
+          local batch=$1 rc=0
+          shift
           umask 077
           (cd "$d/backend" && python "$d/scripts/ci/hubspot_confirm_runner.py" sudo -n -u goalfixture env -i PATH=/usr/bin:/bin HOME="$d/proof" APP_ENV=test \
             LC_ALL=C.UTF-8 PYTHONPATH="$d/backend:$d/backend/tests/integration:$d/scripts/ci" PYTHONDONTWRITEBYTECODE=1 \
@@ -81,22 +89,21 @@ jobs:
             SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
             SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
             "$d/probe/bin/python" -m pytest --capture=sys --noconftest -q -p no:cacheprovider -o junit_family=legacy --tb=short \
-            --show-capture=no --junitxml="$d/proof/join.xml" ../scripts/ci/qualify_hubspot_confirm_full.py) >"$d/test.log" 2>&1 || rc=$?
-          denied=0
-          for fw in iptables ip6tables; do
-            packets=$(sudo "$fw" -nvxL GOALFIXTURE | awk '$3=="REJECT"{n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')
-            echo "fence: $fw denied packets=$packets"
-            denied=$((denied + packets))
-          done
-          test "$denied" = 0
-          sudo cat "$d/proof/join.xml" > "$d/probe.xml" || true
-          python - "$d/test.log" "$d/probe.xml" <<'PY'
+            --show-capture=no --junitxml="$d/proof/$batch.xml" "$@") >"$d/test.log" 2>&1 || rc=$?
+          sudo cat "$d/proof/$batch.xml" > "$d/probe.xml" || true
+            python - "$d/test.log" "$d/probe.xml" "$batch" <<'PY'
           import re, sys
           from pathlib import Path
           import xml.etree.ElementTree as ET
           expected = {"test_exact_retry[prepare]", "test_exact_retry[managed]", "test_direct_marker_denied"}
           expected.update(f"test_no_commit[{m}]" for m in ("rotate","revoke","foreign","wrong_connector","expired",
                          "changed_field","scope","portal","spoof","fault","fields"))
+          batch=sys.argv[3]
+          if batch=="prior":
+              expected={"test_prior_delete","test_prior_mode"}
+          if batch=="guard":
+              expected={"test_guard_delete","test_guard_mode","test_guard_pending_publication",
+                        "test_guard_busy_cleanup","test_guard_expiry_while_blocked[wait]"}
           log = Path(sys.argv[1]).read_text(errors="replace")
           for line in set(log.splitlines()):
               if re.fullmatch(r"issuer failure [A-Za-z]{1,40} \[(?:'[0-9A-Z]{5}')?\]",line): print("frames:",line)
@@ -114,17 +121,38 @@ jobs:
               if status!="passed":
                   ET.SubElement(out,status)
                   err=c.find(status).text or ""
-                  print("frames:",re.findall(r"(qualify_hubspot_confirm_full|goals|objective_capability_binding|dependencies|qualify_hubspot_rotation_full)\.py:(\d+)",err)[-6:],
+                  print("frames:",re.findall(r"(qualify_hubspot_cleanup|qualify_hubspot_confirm_full|goals|objective_capability_binding|dependencies|qualify_hubspot_rotation_full)\.py:(\d+)",err)[-6:],
                         "types:",sorted(set(re.findall(r"\b[A-Za-z]{2,36}Error\b",err)))[:6],
                         "codes:", re.findall(r"['\"]code['\"]:\s*['\"]([A-Z0-9]{5,9})['\"]",err)[:3],
                         "db:",re.findall(r"psycopg.errors.([A-Za-z]{1,48})",err)[:2],
                         "status:",re.findall(r"assert (\d{3}) ==",err)[:1])
-          ET.ElementTree(clean).write("reservation-evidence/results.xml")
+          ET.ElementTree(clean).write("reservation-evidence/"+batch+".xml")
           assert len(cases)==len(expected) and {c.get("name") for c in cases}==expected
           assert all(c.find(t) is None for c in cases for t in ("failure","error","skipped"))
-          print("confirmation: fourteen checked, zero skips")
+          print("confirmation:",batch,len(cases),"checked, zero skips")
           PY
-          exit "$rc"
+          return "$rc"
+          }
+          # On a single incremental cleanup change, keep prior signed results distinct.
+          # Any other input change or ambiguous history requires the original inventory.
+          if [[ "$(git rev-parse HEAD^)" != "$PRIOR" ]] || ! git diff --quiet HEAD^ HEAD -- \
+              backend supabase scripts/ci ':!scripts/ci/fixtures/hubspot_cleanup.*' ':!scripts/ci/qualify_hubspot_cleanup.py' ||
+              git diff --quiet HEAD^ HEAD -- scripts/ci/fixtures/hubspot_cleanup.* scripts/ci/qualify_hubspot_cleanup.py; then
+            run_cases signed ../scripts/ci/qualify_hubspot_confirm_full.py
+          fi
+          run_cases prior ../scripts/ci/qualify_hubspot_cleanup.py -k test_prior_
+          (cd "$d" && git apply --check scripts/ci/fixtures/hubspot_cleanup.patch && git apply scripts/ci/fixtures/hubspot_cleanup.patch)
+          sha256sum "$d/backend/app/connectors/platform.py" | sed 's| .*/|  |' | tee reservation-evidence/cleanup.txt
+          docker exec -i supabase_db_stack psql -Xqw -h /var/run/postgresql -U postgres -d postgres \
+            -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate < "$d/scripts/ci/fixtures/hubspot_cleanup.sql"
+          run_cases guard ../scripts/ci/qualify_hubspot_cleanup.py -k test_guard_
+          denied=0
+          for fw in iptables ip6tables; do
+            packets=$(sudo "$fw" -nvxL GOALFIXTURE | awk '$3=="REJECT"{n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')
+            echo "fence: $fw denied packets=$packets"
+            denied=$((denied + packets))
+          done
+          test "$denied" = 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

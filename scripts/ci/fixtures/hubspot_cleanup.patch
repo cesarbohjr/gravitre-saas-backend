@@ -1,0 +1,23 @@
+--- a/backend/app/connectors/platform.py
++++ b/backend/app/connectors/platform.py
+@@ -199,7 +199,8 @@
+ ) -> None:
+     # Clear prior tokens before OAuth so a failed HubSpot authorize (or soft-delete
+     # resurrection) cannot leave the UI showing "connected" from stale secrets.
+-    clear_connector_oauth_tokens(client, connector_id, org_id=org_id)
++    if vendor != "hubspot":
++        clear_connector_oauth_tokens(client, connector_id, org_id=org_id)
+     client.table("connectors").update(
+         {
+             "status": "pending_auth",
+@@ -213,6 +214,10 @@
+             "deleted_at": None,
+         }
+     ).eq("id", connector_id).eq("org_id", org_id).execute()
++    # In the disposable candidate, retire the active installation first. An
++    # older cleanup can no longer delete a newly active or pending credential.
++    if vendor == "hubspot":
++        clear_connector_oauth_tokens(client, connector_id, org_id=org_id)
+ 
+ 
+ def prepare_oauth_connector(
