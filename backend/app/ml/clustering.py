@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import pickle
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from sklearn.cluster import HDBSCAN
 
 from app.core.logging import get_logger
 from app.ml.base import BaseMLModel, ModelMetrics, ModelType
+
+if TYPE_CHECKING:
+    from sklearn.cluster import HDBSCAN
 
 logger = get_logger(__name__)
 
@@ -41,6 +43,9 @@ class QueryClusterer(BaseMLModel):
             raise ValueError("embeddings required for QueryClusterer.train")
         if len(embeddings) != len(texts):
             raise ValueError("embeddings and normalized_queries length mismatch")
+        # Catalog registration and read-only assignment do not need the training backend.
+        from sklearn.cluster import HDBSCAN
+
         matrix = np.array(embeddings, dtype=float)
         self._embeddings = matrix
         self._queries = list(texts)

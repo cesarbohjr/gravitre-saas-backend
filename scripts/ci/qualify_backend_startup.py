@@ -97,3 +97,35 @@ def test_registered_startup_keeps_reranker_lazy(monkeypatch, record_testsuite_pr
         fence.require_lazy()
     fence.require_lazy()
     record_testsuite_property("encoder_loads_through_shutdown", len(fence.loads))
+    check_query_clustering(record_testsuite_property)
+
+
+def check_query_clustering(record):
+    """Catalog registration must not import the clustering backend just to advertise a model."""
+    import asyncio
+
+    catalog = sys.modules["app.ml.model_catalog"]
+    clusterer = catalog.get_model_instance("query_clusterer")
+    assert type(clusterer) is sys.modules["app.ml.clustering"].QueryClusterer
+    assert "sklearn.cluster" not in sys.modules
+    record("clustering_backend_at_shutdown", "absent")
+
+    async def exercise():
+        with pytest.raises(ValueError, match="length mismatch"):
+            await clusterer.train(embeddings=[[0.0]], normalized_queries=[])
+        assert "sklearn.cluster" not in sys.modules
+
+        vectors = [[float(i // 8), i % 8 * 0.01] for i in range(16)]
+        queries = [f"sample-{i}" for i in range(len(vectors))]
+        metrics = await clusterer.train(embeddings=vectors, normalized_queries=queries)
+        assert isinstance(clusterer.model, sys.modules["sklearn.cluster"].HDBSCAN)
+        assert metrics.custom_metrics["n_clusters"] == 2
+        restored = catalog.get_model_instance("query_clusterer")
+        restored.load(clusterer.save())
+        assert restored.cluster_members() == clusterer.cluster_members()
+        first, second = await restored.assign_clusters([[0., 0.], [1., 0.]], ["a", "b"])
+        assert first["cluster_id"] >= 0 and second["cluster_id"] >= 0
+        assert first["cluster_id"] != second["cluster_id"]
+        record("restored_query_clusters", len(restored.cluster_members()))
+
+    asyncio.run(exercise())
