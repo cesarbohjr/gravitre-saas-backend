@@ -76,6 +76,9 @@ async function main() {
     assert.deepEqual([data.metricKey, data.target, data.targetCurrency], ["won_revenue", 12000, "USD"])
     assert.equal(data.measurementsAwaitingVerification, 3)
     assert.equal(data.measurementsClosedWithoutCredit, 3)
+    assert.deepEqual(data.planHistory.find(entry => entry.revision === 2), {
+      revision: 2, reason: "confirmed_in_run_research_target",
+    })
     stage = "visible revision"
     const history = page.locator(".gl-revisions")
     await history.getByText("Plan revised 3 times", { exact:true }).click()
@@ -87,7 +90,7 @@ async function main() {
     }
     assert.deepEqual(visible.history, [
       "Revision 4: Scheduled review (current)", "Revision 3: Verified progress was below the target",
-      "Revision 2: Reason not recorded", "Revision 1: First plan",
+      "Revision 2: A reviewer confirmed the proposed target", "Revision 1: First plan",
     ])
     assert.match(visible.target, /^(of|target) \$12,000$/)
     assert.equal(await page.getByText("The current value has reached the target").count(), 0)
