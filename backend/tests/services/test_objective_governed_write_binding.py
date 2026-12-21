@@ -223,9 +223,17 @@ MANAGED = {"auth_provider": "managed"}
 NATIVE = {"auth_type": "oauth", "oauth_provider": "hubspot", "oauth_environment": "synthetic", "hub_id": "23501"}
 
 
+HUBSPOT_DEFAULT_DEAL_PROPERTIES = ["dealname", "dealstage", "amount", "closedate", "pipeline"]
+
+
 def _deal(stage="appointmentscheduled", closed="false", won="false", deal_id="9001"):
-    return lambda ctx, action, params: SimpleNamespace(success=True, connector_id=CONNECTOR, data={"deal": {
-        "id": deal_id, "properties": {"dealstage": stage, "hs_is_closed": closed, "hs_is_closed_won": won}}})
+    # Like HubSpot: only the requested properties come back, and the default set has no closed flags.
+    def read(ctx, action, params):
+        stored = {"dealname": "Renewal", "dealstage": stage, "hs_is_closed": closed, "hs_is_closed_won": won}
+        wanted = params.get("properties") or HUBSPOT_DEFAULT_DEAL_PROPERTIES
+        return SimpleNamespace(success=True, connector_id=CONNECTOR, data={"deal": {
+            "id": deal_id, "properties": {k: v for k, v in stored.items() if k in wanted}}})
+    return read
 
 
 def _bind_deal(*, config=None, read=None, **world_kw):
@@ -238,7 +246,7 @@ def _bind_deal(*, config=None, read=None, **world_kw):
 def test_bind_a_deal_update_rereads_the_open_deal():
     out, reader = _bind_deal()
     _, action, params = reader.call_args.args
-    assert action == "hubspot.deals.get" and params == {"connector_id": CONNECTOR, "deal_id": "9001"}
+    assert action == "hubspot.deals.get" and params == {"connector_id": CONNECTOR, "deal_id": "9001", "properties": ["dealstage", "hs_is_closed", "hs_is_closed_won"]}
     assert (out.action, out.record_id, out.read_action, out.connector_revision) == (
         DEAL, "9001", "hubspot.deals.get", REVISION)
     assert out.arguments == {"deal_id": "9001", "properties": NEXT, "connector_id": CONNECTOR}
@@ -546,7 +554,8 @@ def _verify_deal(*, params=None, config=None, read=None, marker=None, **connecto
 
 def test_dispatch_verify_passes_a_deal_update_and_rereads_the_open_deal():
     reader = _verify_deal()
-    assert reader.call_args.args[1:] == ("hubspot.deals.get", {"connector_id": CONNECTOR, "deal_id": "9001"})
+    assert reader.call_args.args[1:] == ("hubspot.deals.get", {"connector_id": CONNECTOR, "deal_id": "9001",
+                                                               "properties": ["dealstage", "hs_is_closed", "hs_is_closed_won"]})
 
 
 @pytest.mark.parametrize(("kw", "code"), [
@@ -667,6 +676,13 @@ def test_endpoint_refuses_mixed_shapes_and_missing_arguments():
 def test_endpoint_rejects_malformed_action_names(action):
     response, *_ = _post({**BASE, "action": action, "arguments": {"a": 1}})
     assert response.status_code == 422
+
+
+def test_the_open_deal_re_read_requests_the_closed_flags():
+    _, reader = _bind_deal()
+    assert reader.call_args.args[2]["properties"] == ["dealstage", "hs_is_closed", "hs_is_closed_won"]
+    reader = _verify_deal()
+    assert reader.call_args.args[2]["properties"] == ["dealstage", "hs_is_closed", "hs_is_closed_won"]
 
 
 def _run_ctx(parameters=None, *, rows=None, error=False):

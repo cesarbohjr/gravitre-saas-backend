@@ -292,6 +292,17 @@ def _contract(action: Any):
 OPEN_RECORD_WRITE_ACTIONS = frozenset({"hubspot.deals.update"})
 
 
+# HubSpot's default deal read omits the closed flags, so the governed re-read asks for them.
+OPEN_RECORD_READ_PROPERTIES = ("dealstage", "hs_is_closed", "hs_is_closed_won")
+
+
+def _record_read_params(contract: Any, connector_id: str, record: Any) -> dict[str, Any]:
+    params: dict[str, Any] = {"connector_id": connector_id, contract.read_record_param: record}
+    if contract.action in OPEN_RECORD_WRITE_ACTIONS:
+        params["properties"] = list(OPEN_RECORD_READ_PROPERTIES)
+    return params
+
+
 def _objective_run(ctx: Any) -> bool:
     """Whether the dispatching run serves an Objective. An unreadable run is treated as one."""
     known = getattr(ctx, "objective_run", None)
@@ -411,7 +422,7 @@ def bind_governed_write_input(
                           environment_name=scope.environment_name, connector_id=connector_id)
         try:
             result = invoke_compiled_read(ctx, contract.read_action,
-                                          {"connector_id": connector_id, contract.read_record_param: record})
+                                          _record_read_params(contract, connector_id, record))
         except ToolError as exc:
             raise CapabilityBindingRequired("The connected system did not confirm the selected record") from exc
         if (not getattr(result, "success", False) or getattr(result, "connector_id", None) != connector_id
@@ -872,7 +883,7 @@ def verify_governed_write_before_dispatch(ctx: Any, params: dict[str, Any], mark
         return
     try:
         result = invoke_compiled_read(ctx, contract.read_action,
-                                      {"connector_id": connector_id, contract.read_record_param: record})
+                                      _record_read_params(contract, connector_id, record))
     except ToolError as exc:
         raise refuse("record", "The connected system did not confirm the approved record before the write") from exc
     if (not getattr(result, "success", False) or getattr(result, "connector_id", None) != connector_id
