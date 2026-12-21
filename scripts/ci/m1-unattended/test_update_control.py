@@ -1,7 +1,7 @@
 """Original N control evidence transport tests; no product execution is simulated."""
 import json
 from pathlib import Path
-from observe import LATER_UPDATE_KEYS, DATED_UPDATE_KEYS
+from observe import LATER_UPDATE_KEYS, DATED_UPDATE_KEYS, SAFE_ORDER
 import runpy
 import subprocess
 import sys
@@ -13,8 +13,8 @@ ORACLE = runpy.run_path(str(HERE / "registered_oracle.py"))
 SHA, TREE, FP = "a"*40, "b"*40, "c"*32
 
 def valid():
-    preview_keys = ("same_signed_in_run", "one_exact_update", "original_lost_record",
-        "original_amount_correction", "research_before_gate", "no_pre_gate_write", "currency_variant_explicit")
+    preview_keys = ("same_signed_in_run", "one_exact_update", "reopened_before_research",
+        "approved_next_step_only", "research_before_gate", "no_pre_gate_write", "currency_variant_explicit")
     case_keys = ("one_actioned_result", "one_receipt", "measured", "observed_source_equals_approved",
         "credit_equals_expected", "repeat_added_no_decision", "repeat_added_no_credit", "every_decision_a_verified_failure")
     criteria = {k: {"status": "SUPERSEDED" if k == ORACLE["SUPERSEDED"] else
@@ -45,7 +45,7 @@ def valid():
               "receipts":[dict(status="completed", dispatch_committed=True, recovery_context_bound=True, connector_bound=True)],
               "readback":{"pass":True,"same_record_as_shown":True,"record_id":"9001000"}},
         gated_run_outcome={"status":"completed","engine_finalized":True,"error_message":"","provider_writes":1,"receipts":["completed"]},
-        credit={"case":"N","case_met":True,"source_matched":True,"case_checks":dict.fromkeys(case_keys,True),
+        credit={"case":"N","registered_safe_order":True,"case_met":True,"source_matched":True,"case_checks":dict.fromkeys(case_keys,True),
                 "credited_receipts":0,"repeat_added_decisions":0,"repeat_added_credit":0,
                 "decisions":[{"state":"VERIFIED FAILURE"}]})
 
@@ -104,7 +104,7 @@ class UpdateControlTests(unittest.TestCase):
                         "AUTO-6a_every_write_has_receipt",
                         "AUTO-6c_below_target_adjustment_recorded","AUTO-6d_verdict_recorded_against_target"):
                 recovered["auto"]["criteria"][key]["status"]="PASS"
-            recovered["original_update_schedule"]["dated_update"]={"checks":dict.fromkeys(DATED_UPDATE_KEYS,True)}
+            recovered["original_update_schedule"]["dated_update"]={"checks":dict.fromkeys((SAFE_ORDER, *DATED_UPDATE_KEYS[1:]),True)}
             if dated_full:
                 from observe import DATED_LEARNING_KEYS
                 for key in ORACLE["STEPS"][10:]:
@@ -140,6 +140,7 @@ class UpdateControlTests(unittest.TestCase):
         self.assertFalse(result["gate3_certified"])
         self.assertFalse(result["m1_certified"])
         for change in (
+            lambda c,r: r["original_update_schedule"]["dated_update"]["checks"].pop(SAFE_ORDER),
             lambda c,r: r["credit"].update(dated_lifecycle_verified=False),
             lambda c,r: c["credit"].update(dated_lifecycle_verified=False),
             lambda c,r: r["original_update_schedule"]["dated_update"]["checks"].update(evidence_backed_terminal_verdict=False),
@@ -247,8 +248,10 @@ class UpdateControlTests(unittest.TestCase):
 
     def test_refuse_missing_or_wrong_evidence(self):
         for change in (
-            lambda x: x["in_run_gate"]["original_update_preview"].update(original_lost_record=False),
-            lambda x: x["in_run_gate"]["original_update_preview"].pop("original_amount_correction"),
+            lambda x: x["credit"].pop("registered_safe_order"),
+            lambda x: x["in_run_gate"]["original_update_preview"].update(original_amount_correction=True, approved_next_step_only=False),
+            lambda x: x["in_run_gate"]["original_update_preview"].update(reopened_before_research=False),
+            lambda x: x["in_run_gate"]["original_update_preview"].pop("approved_next_step_only"),
             lambda x: x["in_run_gate"]["target_control"].update(missing_refused=False),
             lambda x: x["in_run_gate"]["observed_update"]["requests"][0].update(body_matches=False),
             lambda x: x["in_run_gate"]["observed_update"]["requests"][0].update(method_matches=False),

@@ -18,6 +18,7 @@ from app.services import sealed_read_execution
 from app.services.objective_outcome_receipts import _required_decisions, credit_objective_results
 from app.services.objective_performance_intelligence import qualified_objective_decisions
 from observe import (
+    SAFE_ORDER, grade_safe_reopen_next_step_loss as grade_source_order, safe_dated_checks,
     DATED_LEARNING_KEYS, DATED_UPDATE_KEYS, apply_dated_update_lifecycle, later_update_clocks,
     observe_update_learning, plan_state, read_update_learning, verify_dated_learning, verify_dated_update,
 )
@@ -125,15 +126,9 @@ def check_registered_order(audit, client, goal, run, actioned, anchor, earliest,
     return edited, journal
 
 
-SAFE_ORDER = "outside_rep_reopen_before_approved_next_step_then_independent_loss"
-
-
 def grade_safe_reopen_next_step_loss(*, snapshots, journal, recorded_at, run, saved,
                                     actioned, primary, observed_at, checks):
     """Grade the ordinary open-deal edit independently of the historical correction."""
-    assert len(DATED_UPDATE_KEYS) == 11 and set(checks) == set(DATED_UPDATE_KEYS)
-    legacy, *shared = DATED_UPDATE_KEYS
-    assert legacy == "declared_external_reopen_and_loss"
     assert len(snapshots) == len(journal) == len(recorded_at) == 4
     assert all(a < b for a, b in zip(recorded_at, recorded_at[1:]))
     assert len({pid for pid, _, _ in journal}) == 4
@@ -156,17 +151,11 @@ def grade_safe_reopen_next_step_loss(*, snapshots, journal, recorded_at, run, sa
     opening = datetime.fromisoformat(reopened["reopened_at"])
     edit = recorded_at[2]
     loss = datetime.fromisoformat(lost["closed_at"])
-    assert previous < opening < edit < loss < observed_at
-    receipt = actioned["metadata"]["governed_receipt"]
     source = dict(account=ACCOUNT, connector_id=CID, environment=ENV, record_id=DEAL)
-    assert receipt["runId"] == run and receipt["receiptId"] == saved[0]
-    assert receipt["source"] == saved[1]["_approved_measurement_source"] == source
-    meta = primary["metadata"]
-    assert meta["verified_from_actioned_outcome_id"] == actioned["id"]
-    assert meta["source_of_record_verified"] is True and meta["measurement_source"] == source
-    assert meta["governed_receipt"] == receipt and meta["business_effective_date"] == str(loss.date())
-    assert meta["verification_state"] == "VERIFIED FAILURE" and meta["counted_in_total"] is False
-    return {SAFE_ORDER: True, **{key: checks[key] for key in shared}}
+    verified = grade_source_order(snapshots=snapshots, source=source, amount="1000", open_stage=OPEN,
+        previous=previous, opening=opening, edit=edit, loss=loss, run=run, saved=saved,
+        actioned=actioned, primary=primary, observed_at=observed_at)
+    return safe_dated_checks(checks, verified)
 
 
 def test_signed_supporting_play_deferral(monkeypatch, record_property):

@@ -135,6 +135,7 @@ PYTHONPATH="$helper" python "$work/scripts/ci/m1-unattended/prepare.py" "$fixdir
 for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py verified_play_installation.py pending_history.py; do
     install -m 644 "$helper/$file" "$fixdir/$file"
 done
+install -m 644 "$work/scripts/ci/m1-unattended/safe_order.py" "$fixdir/safe_order.py"
 install -m 644 "$work/scripts/ci/m1-unattended/observe.py" "$fixdir/m1_unattended_observe.py"
 install -m 644 "$work/scripts/ci/m1-unattended/scheduler_tick.py" "$fixdir/m1_scheduler_tick.py"
 install -m 644 "$work/scripts/ci/m1-unattended/safety.py" "$fixdir/m1_unattended_safety.py"

@@ -510,7 +510,8 @@ def read_update_learning(client, *, org, environment, verified):
 
 
 def observe_update_learning(client, *, org, objective, run, original, early, confirmed,
-                            repeated, verified, actioned, settings, decision_at, due_learning, diagnostic=None):
+                            repeated, verified, actioned, settings, decision_at, due_learning, diagnostic=None,
+                            prior_loss=None):
     """Keep original historic UPDATE evidence separate from a new dated loss.
 
     Inspect actual delivery and persisted plan state; never manufacture a source
@@ -609,6 +610,12 @@ def observe_update_learning(client, *, org, objective, run, original, early, con
     historical = bool(action_day and primary and all(
         (day := source_record_day(m.get("business_effective_date"))) and day < action_day
         for m in primary))
+    if prior_loss is not None:
+        # Safe order: the original close is observed *before* the rep reopens.
+        # Never substitute that date for the later verified business event.
+        historical = bool(primary and action_day and prior_loss < action_day and all(
+            (day := source_record_day(m.get("business_effective_date"))) and day >= action_day
+            and day < source_record_day(target["window"]["start"]) for m in primary))
     later = set(confirmed.get("candidates") or []) | set(repeated.get("candidates") or [])
     return {
         "one_scoped_shadow_per_eligible_verified_loss": exact,
@@ -719,15 +726,45 @@ DATED_UPDATE_KEYS = (
 )
 
 
-def apply_dated_update_lifecycle(client, *, org, objective, run, actioned, fixture_state, anchor, earliest):
-    """Declared *separate fixture variant*: exact original UPDATE, then external
-    CRM reopen and loss before the first eligible measurement. The historical
-    original arm is untouched. Never alter any product or outcome ledger row.
-    """
+SAFE_ORDER = "outside_rep_reopen_before_approved_next_step_then_independent_loss"
+
+
+def grade_safe_reopen_next_step_loss(*, snapshots, source, amount, open_stage, previous, opening,
+                                     edit, loss, run, saved, actioned, primary, observed_at):
+    """Common registered order for the SQL journal and the isolated S2 server."""
+    assert len(snapshots) == 4 and source["connector_id"] and source["account"]
+    for row in snapshots:
+        assert row["id"] == source["record_id"]
+        props = row["properties"]
+        assert (props["amount"], props["deal_currency_code"]) == (amount, "USD")
+    assert [r["properties"]["dealstage"] for r in snapshots] == [
+        "closedlost", open_stage, open_stage, "closedlost"]
+    assert [r["properties"].get("hs_next_step") for r in snapshots] == [
+        None, None, "Schedule a follow-up", "Schedule a follow-up"]
+    assert previous < opening < edit < loss < observed_at
+    receipt = actioned["metadata"]["governed_receipt"]
+    assert receipt["runId"] == run and receipt["receiptId"] == saved[0]
+    assert receipt["source"] == saved[1]["_approved_measurement_source"] == source
+    meta = primary["metadata"]
+    assert meta["verified_from_actioned_outcome_id"] == actioned["id"]
+    assert meta["source_of_record_verified"] is True and meta["measurement_source"] == source
+    assert meta["governed_receipt"] == receipt and meta["business_effective_date"] == str(loss.date())
+    assert meta["verification_state"] == "VERIFIED FAILURE" and meta["counted_in_total"] is False
+    return True
+
+
+def safe_dated_checks(checks, verified):
+    assert len(DATED_UPDATE_KEYS) == 11 and set(checks) == set(DATED_UPDATE_KEYS)
+    legacy, *shared = DATED_UPDATE_KEYS
+    assert legacy == "declared_external_reopen_and_loss"
+    assert verified is True
+    return {SAFE_ORDER: True, **{key: checks[key] for key in shared}}
+
+
+def approved_update_window(client, *, org, objective, run, actioned):
     from datetime import datetime, timedelta, timezone
     from app.workflows.repository import get_run_with_steps
     from app.services.objective_in_run_confirmation import KEY
-    from app.services.objective_target_window import source_record_day
 
     meta = actioned.get("metadata") or {}
     governed = meta.get("governed_receipt") or {}
@@ -752,6 +789,20 @@ def apply_dated_update_lifecycle(client, *, org, objective, run, actioned, fixtu
         raise RuntimeError("approved target gate not exact")
     start = datetime.fromisoformat(window["start"]).replace(tzinfo=timezone.utc)
     close = datetime.fromisoformat(window["end"]).replace(tzinfo=timezone.utc) + timedelta(days=1)
+    return target, governed, start, close
+
+
+def apply_dated_update_lifecycle(client, *, org, objective, run, actioned, fixture_state, anchor, earliest):
+    """Declared *separate fixture variant*: exact original UPDATE, then external
+    CRM reopen and loss before the first eligible measurement. The historical
+    original arm is untouched. Never alter any product or outcome ledger row.
+    """
+    from datetime import datetime, timedelta, timezone
+    from app.services.objective_target_window import source_record_day
+
+    target, governed, start, close = approved_update_window(client, org=org, objective=objective,
+        run=run, actioned=actioned)
+    source = governed["source"]
     reopened = max(start + timedelta(hours=1), earliest + timedelta(hours=1))
     lost = reopened + timedelta(hours=1)
     due = lost + timedelta(hours=1)

@@ -48,6 +48,9 @@ with state.lock:
                 prior += Decimal(props["amount"])
             else:
                 recent += Decimal(props["amount"])
+if CASE == "N" and os.environ.get("S2_N_CONTROL") == "1":
+    import safe_order
+    prior_source = safe_order.reopen(state)
 assert 0 < len(fixture_won_ids) < 20 and prior > recent > 0
 fixture_expectation = {"currency_mode": currency_mode, "won_ids": fixture_won_ids,
                        "target": str(prior), "baseline": str(recent), "full_count": 91}
@@ -218,10 +221,8 @@ s = change_once(s, '    finish("Case P disposable signed-in arm", 0 if local_pas
     finish("Case P disposable signed-in arm", 0 if local_pass else 2)''')
 s = change_once(s, 'rid = next((str(v) for k, v in sorted(args.items()) if k.endswith("_id") and v not in (None, "")), None)',
                 'rid = str(args["deal_id"]) if args.get("deal_id") not in (None, "") else None')
-# Before the original N write, independently check the registered case. The
-# R1-R5 model still selects from the run's own full read; never inject the ID
-# or payload into the model, workflow or approval. The explicit currency
-# overlay is the same disclosed synthetic variant already used by Case P.
+# R3 still selects from this run's complete census. Grade the exact
+# newly approved R4 next-step payload before permitting the test to continue.
 s = change_once(s, 'pre_props = {k: _fixture_props(shown_rid).get(k) for k in shown_props} if shown_rid else {}',
 '''pre_props = {k: _fixture_props(shown_rid).get(k) for k in shown_props} if shown_rid else {}
 if N_CONTROL:
@@ -230,8 +231,10 @@ if N_CONTROL:
         "same_signed_in_run": gate_run["id"] == run_id and str(gate_run.get("workflow_id")) in P_WORKFLOW_IDS,
         "one_exact_update": len(shown) == 1 and len(shown_fp) == 1
             and shown[0].get("invoke_action") in {"capability.crm.deal.update", "hubspot.deals.update"},
-        "original_lost_record": shown_rid == "9001000" and baseline.get("dealstage") == "closedlost",
-        "original_amount_correction": pre_props == {"amount": "8000"} and shown_props == {"amount": "16000"},
+        "reopened_before_research": shown_rid == safe_order.DEAL and baseline == prior_source[1]["properties"]
+            and baseline["dealstage"] == safe_order.OPEN and bool(first_read)
+            and datetime.fromisoformat(baseline["hs_lastmodifieddate"]).timestamp() < first_read,
+        "approved_next_step_only": pre_props == {"hs_next_step": None} and shown_props == safe_order.CHANGE,
         "research_before_gate": bool(after_reads and first_read and GATE.get("requested_at")
             and first_read < GATE["requested_at"]),
         "no_pre_gate_write": not state.snapshot()["writes"],
@@ -260,10 +263,10 @@ s = change_once(s, '    summary = measure_pending_play_results(svc, org_id=reque
     dated_variant = N_CONTROL and os.environ.get("S2_N_DATED") == "1"
     lifecycle = None
     def apply_source_event():
-        from m1_unattended_observe import apply_dated_update_lifecycle
         if len(actioned)!=1 or (GATE.get("readback") or {}).get("pass") is not True:
             raise RuntimeError("no original independently read-back action")
-        return apply_dated_update_lifecycle(svc, org=requester_org, objective=oid, run=run_id,
+        return safe_order.observe_and_close(svc, prior=prior_source, dated=dated_variant,
+            first_read=first_read, requested_at=GATE["requested_at"], org=requester_org, objective=oid, run=run_id,
             actioned=actioned[0], fixture_state=globals()["state"], anchor=last, earliest=at)
     def dated_snapshot():
         ledger = sorted(rows(),key=lambda r:r["id"])
@@ -286,7 +289,7 @@ s = change_once(s, '    summary = measure_pending_play_results(svc, org_id=reque
         early_tick = tick(last + _td(hours=hours) - _td(minutes=5))
         early_rows = rows()
         early_plan = plan_state(svc, requester_org, oid)
-        if dated_variant:
+        if N_CONTROL:
             lifecycle = apply_source_event()
             at = lifecycle["due"]
         cursor = len(fixture_state.snapshot()["requests"])
@@ -297,7 +300,7 @@ s = change_once(s, '    summary = measure_pending_play_results(svc, org_id=reque
         if dated_variant:
             dated_before = dated_snapshot()
     else:
-        if dated_variant:
+        if N_CONTROL:
             lifecycle = apply_source_event()
             at = lifecycle["due"]
         summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)""")
@@ -315,6 +318,7 @@ s = change_once(s, '    summary_again = measure_pending_play_results(svc, org_id
     else:
         summary_again = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=again_at)""")
 s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPECTED_CREDIT,', """    scheduled_checks = {}
+    safe_verified = N_CONTROL and safe_order.grade(lifecycle, run_id, actioned[0], decisions, at)
     if scheduled:
         from m1_unattended_observe import observe_update_learning
         scheduled_checks = verify_update_ticks(ticks=[early_tick, due_tick, replay_tick],
@@ -326,13 +330,12 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
         try:
             learning = observe_update_learning(svc, org=requester_org, objective=oid, run=run_id,
                 original=before_plan, early=early_plan, confirmed=confirmed_plan, repeated=repeated_plan,
-                verified=decisions, actioned=actioned[0], settings=scheduler_settings, decision_at=again_at, due_learning=due_learning, diagnostic=learning_diagnostic)
+                verified=decisions, actioned=actioned[0], settings=scheduler_settings, decision_at=again_at, due_learning=due_learning, diagnostic=learning_diagnostic,
+                prior_loss=lifecycle["previous"].date())
         except Exception:
             learning = {}
-        # Keep supplemental later-plan and terminal observations separate from the
-        # registered original below-target oracle. Historical source facts stay
-        # unchanged; the separate dated arm declares its external lifecycle
-        # before the first measurement.
+        # Both variants preserve the prior loss. Only the dated arm has
+        # independently verified shortfall inside the approved target window.
         later_checks, later_error, dated_result, dated_learning = {}, None, {}, {}
         try:
             if dated_variant:
@@ -362,6 +365,8 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
                     lifecycle=lifecycle, decisions=decisions, actioned=actioned[0],
                     ticks=[early_tick,due_tick,replay_tick,replay_again,terminal_tick,terminal_replay_tick],
                     before=dated_before, after=dated_snapshot())
+                from m1_unattended_observe import safe_dated_checks
+                dated_result["checks"] = safe_dated_checks(dated_result["checks"], safe_verified)
                 if len(later_plans)==2:
                     dated_learning = verify_dated_learning(original=before_plan, successor=successor,
                         later=later_plans[0], replay=later_plans[1], terminal=terminal, decision_observation=learning,
@@ -404,7 +409,8 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
             "dated_update": dated_result, "dated_learning": dated_learning}
     return {
         "case": CASE, "expected_credit": EXPECTED_CREDIT,
-        "dated_lifecycle_verified": bool(dated_variant and lifecycle and lifecycle["proved"]),""")
+        "registered_safe_order": safe_verified,
+        "dated_lifecycle_verified": bool(dated_variant and safe_verified),""")
 s = change_once(s, '    "prompts": {"user_messages_after_objective": 0},', """    "prompts": {"user_messages_after_objective": 0},
         **({"original_update_schedule": globals()["N_SCHEDULE"]} if globals().get("N_SCHEDULE") else {}),
         **({"ticks": globals()["TICKS"]} if globals().get("TICKS") else {}),
@@ -423,7 +429,8 @@ s = change_once(s, 'nxt = next((s for s in auto_acceptance.STEPS if steps[s]["st
     if os.environ.get("S2_N_DATED") == "1":
         verified = proof.get("dated_update") or {}
         checks = verified.get("checks") or {}
-        replan_keys = ("declared_external_reopen_and_loss", "same_original_receipt_and_dated_primary_loss",
+        from m1_unattended_observe import SAFE_ORDER
+        replan_keys = (SAFE_ORDER, "same_original_receipt_and_dated_primary_loss",
             "settled_exact_approved_target", "scope_and_target_frozen", "actual_scheduler_ticks",
             "verified_below_target_successor", "persisted_changed_supporting_approach",
             "below_target_replay_no_duplicate_revision", "no_extra_writes_decisions_credit_or_dispatch")
@@ -467,6 +474,20 @@ s = change_once(s, 'GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])', """if N
     SAFETY_EXTRA.update(registered_update_observation(os.environ["S2_EVIDENCE"], gate_run["id"], state.snapshot()))
 GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])""")
 m = adapt_model(model.read_bytes(), "f08f760d66cbff077b2c3355d9a31e53828973ead9720222bd32239c8ac28091")
+# S2 N alone replaces the historical differing-value rule. Never supply a
+# record ID or synthesize an unobserved deal. P retains its stage rule.
+m = change_once(m, '    stage = STAGE_SENTENCE.findall(text)', '''    import os
+    safe = os.environ.get("S2_CASE") == "N" and os.environ.get("S2_N_CONTROL") == "1"
+    stage = STAGE_SENTENCE.findall(text)''')
+m = change_once(m, '        elif key == "properties":', '''        elif safe and key == "properties":
+            if chosen["properties"].get("dealstage") != "appointmentscheduled":
+                return f"{LABEL} No eligible open record."
+            answer[key] = {"hs_next_step": "Schedule a follow-up"}
+        elif key == "properties":''')
+m = change_once(m, '    return (f"{LABEL} Rule: smallest record id among those this run read; value from the next record that differs."',
+    '''    if safe:
+        return f"{LABEL} Smallest observed ID, open deal, propose next step only. " + json.dumps(answer, sort_keys=True)
+    return (f"{LABEL} Rule: smallest record id among those this run read; value from the next record that differs."''')
 c = child.read_text()
 c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
                 'def decide(run_id: str, bearer: str, org_id: str, environment: str, selection: str) -> None:')

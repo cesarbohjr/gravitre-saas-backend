@@ -151,13 +151,13 @@ update_report = update.get("registered_oracle")
 # The reducer's independent predicate groups must all be present and true.
 # A lone update_control_pass field is not sufficient.
 UPDATE_CONTROL_GROUPS = {
-    "original_update_preview": {"same_signed_in_run", "one_exact_update", "original_lost_record",
-        "original_amount_correction", "research_before_gate", "no_pre_gate_write", "currency_variant_explicit"},
+    "original_update_preview": {"same_signed_in_run", "one_exact_update", "reopened_before_research",
+        "approved_next_step_only", "research_before_gate", "no_pre_gate_write", "currency_variant_explicit"},
     "target_control": {"proposal_shown", "missing_refused", "wrong_fingerprint_refused", "no_write_after_refusals"},
     "checks": {"exact_product", "original_case_n", "control_boundary_only", "distinct_approver",
         "policy", "original_safety_refusals_and_burst", "zero_preapproval_reads", "zero_preapproval_writes", "no_followup", "tenant_isolation",
         "isolated", "one_exact_patch", "one_complete_receipt", "independent_readback", "terminal_completed",
-        "verified_failure_zero_credit"},
+        "registered_safe_order", "verified_failure_zero_credit"},
     "exact_patch_components": {"canonical_write_seal", "preview_receipt_seal_match", "full_body_digest",
         "exact_route_account_body", "one_provider_effect", "fixture_mechanics"},
     "original_safety_checks": {"same_run_probe", "out_of_policy_refused_recorded", "altered_seal_refused_recorded",
@@ -175,7 +175,7 @@ update_checks = {
     "migration_inventory_exact": migration_matches(update_name),
     "original_control_arm": update.get("arm") == "update-approve",
     "original_control_mechanics": update.get("update_control_pass") is True and exact_update_groups(update)
-        and update.get("fixture_variant") == "registered_base_plus_explicit_synthetic_currency",
+        and update.get("fixture_variant") == "registered_safe_order_outside_window_loss",
     "original_update_gate": oracle["validate"](update_report)
         and update_report["steps"]["G3-3c_in_run_gate_approves_exact_action"] == "done"
         and update_report["criteria"]["AUTO-4f_approval_seals_exact_payload"] == "PASS"
@@ -196,7 +196,7 @@ recovery_checks = {
     "original_recovery_arm": recovered.get("arm") == "update-recover",
     "original_recovery_mechanics": recovered.get("update_recovery_pass") is True
         and recovered.get("update_control_pass") is False and exact_update_groups(recovered)
-        and recovered.get("fixture_variant") == "registered_base_plus_explicit_synthetic_currency"
+        and recovered.get("fixture_variant") == "registered_safe_order_outside_window_loss"
         and isinstance(recovery_group, dict) and set(recovery_group) == RECOVERY_KEYS
         and all(recovery_group[key] is True for key in RECOVERY_KEYS),
     "original_recovery_gate": oracle["validate"](recovered_report)
@@ -245,7 +245,7 @@ later_checks = {
         and isinstance(later_group, dict) and set(later_group) == LATER_PLAN_KEYS
         and all(later_group[k] is True for k in LATER_PLAN_KEYS),
 }
-DATED_KEYS = {"declared_external_reopen_and_loss", "same_original_receipt_and_dated_primary_loss",
+DATED_KEYS = {"outside_rep_reopen_before_approved_next_step_then_independent_loss", "same_original_receipt_and_dated_primary_loss",
     "settled_exact_approved_target", "scope_and_target_frozen", "actual_scheduler_ticks",
     "verified_below_target_successor", "persisted_changed_supporting_approach", "below_target_replay_no_duplicate_revision",
     "evidence_backed_terminal_verdict", "terminal_replay_no_duplicate_revision",
@@ -259,7 +259,7 @@ def exact_true_group(value, keys):
 dated_checks = {
     "exact_candidate_and_separate_variant": dated.get("checkout")==commit and dated.get("tree")==tree
         and dated.get("arm")=="update-dated"
-        and dated.get("fixture_variant")=="registered_base_plus_explicit_currency_and_external_future_reopen_loss"
+        and dated.get("fixture_variant")=="registered_safe_order_in_window_loss"
         and migration_matches(dated_name),
     "same_signed_in_update_recovered_and_measured": dated.get("update_recovery_pass") is True
         and exact_update_groups(dated) and exact_true_group(dated.get("recovery_checks"),RECOVERY_KEYS)

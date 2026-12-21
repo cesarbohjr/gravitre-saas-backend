@@ -6,6 +6,10 @@ on:
       - '.github/workflows/m1-sales-amount-refusal.yml'
       - 'scripts/ci/test_m1_sales_amount_refusal.py'
       - 'scripts/ci/qualify_sales_supporting.py'
+      - 'scripts/ci/m1-unattended/prepare.py'
+      - 'scripts/ci/m1-unattended/observe.py'
+      - 'scripts/ci/m1-unattended/safe_order.py'
+      - 'scripts/ci/m1-unattended/safety.py'
 permissions:
   contents: read
 jobs:

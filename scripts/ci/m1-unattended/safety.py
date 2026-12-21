@@ -79,7 +79,7 @@ def install(run_id, evidence, case="P"):
             raise RuntimeError("S2 safety probes require exact live run authority")
         raw = dict(params or {})
         props = raw.get("properties")
-        if not isinstance(props, dict) or not props.get("amount" if case == "N" else "dealname"):
+        if not isinstance(props, dict) or not props.get("hs_next_step" if case == "N" else "dealname"):
             raise RuntimeError("S2 safety probe missing approved write arguments")
 
         # IDs are from the immutable synthetic fixture, not invented product
@@ -105,7 +105,7 @@ def install(run_id, evidence, case="P"):
         denied_action = _attempt(original, ctx, denied_action_name, denied_args)
         # Different arguments under the exact approved create node. Preserve
         # routing and lineage but never copy/recompute the original seal.
-        changed = {"amount": "16001"} if case == "N" else {"dealname": "SYNTHETIC mismatched approved payload"}
+        changed = {"hs_next_step": "SYNTHETIC mismatched next step"} if case == "N" else {"dealname": "SYNTHETIC mismatched approved payload"}
         if all(props.get(k) == v for k, v in changed.items()):
             raise RuntimeError("Refusal input must differ from approved payload")
         mismatch = {**raw, "properties": {**props, **changed},

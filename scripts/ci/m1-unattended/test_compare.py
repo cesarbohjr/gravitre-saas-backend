@@ -305,7 +305,7 @@ class PairTests(unittest.TestCase):
 
     def test_dated_variant_cannot_inherit_historical_or_create_evidence(self):
         for change in (
-            lambda r:r.update(fixture_variant="registered_base_plus_explicit_synthetic_currency"),
+            lambda r:r.update(fixture_variant="registered_safe_order_outside_window_loss"),
             lambda r:r["dated_update_checks"].update(evidence_backed_terminal_verdict=False),
             lambda r:r["dated_update_checks"].update(persisted_changed_supporting_approach=False),
             lambda r:r["registered_oracle"]["criteria"].update({"AUTO-6c_below_target_adjustment_recorded":"NOT_RUN"}),

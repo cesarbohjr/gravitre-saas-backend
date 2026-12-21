@@ -184,7 +184,7 @@ if case_id == "N":
     # equate that design with a full Gate3 PASS, or accept other failures.
     gate = x.get("in_run_gate") or {}
     preview = booleans(gate.get("original_update_preview") or {}, (
-        "same_signed_in_run", "one_exact_update", "original_lost_record", "original_amount_correction",
+        "same_signed_in_run", "one_exact_update", "reopened_before_research", "approved_next_step_only",
         "research_before_gate", "no_pre_gate_write", "currency_variant_explicit"))
     target = booleans(gate.get("target_control") or {}, (
         "proposal_shown", "missing_refused", "wrong_fingerprint_refused", "no_write_after_refusals"))
@@ -258,6 +258,7 @@ if case_id == "N":
             and readback.get("record_id") == "9001000",
         "terminal_completed": terminal.get("status") == "completed" and terminal.get("engine_finalized") is True
             and terminal.get("error_message") == "",
+        "registered_safe_order": credit.get("registered_safe_order") is True,
         "verified_failure_zero_credit": credit.get("case") == "N" and credit.get("case_met") is True
             and credit.get("source_matched") is True and all(case_checks.values())
             and exact_int(credit.get("credited_receipts"), 0) and exact_int(credit.get("repeat_added_decisions"), 0)
@@ -323,6 +324,7 @@ if case_id == "N":
             "no_duplicate_audit_or_credit": exact_int(restart.get("duplicate_audit_rows"), 0)
                 and exact_int(restart.get("duplicate_credit_rows"), 0),
             "identical_measurement_inputs_zero_credit": comparison.get("inputs_identical") is True
+                and control_credit.get("registered_safe_order") is True
                 and comparison.get("control_case_met") is True and exact_int(comparison.get("control_credited_receipts"), 0)
                 and bool(credit.get("inputs")) and credit["inputs"] == control_credit.get("inputs")
                 and comparison.get("recovered_inputs") == credit["inputs"] == comparison.get("control_inputs"),
@@ -367,7 +369,7 @@ if case_id == "N":
         scheduled_pass = passed and all(scheduler_checks.values())
         if dated_variant:
             dated_checks = booleans((schedule.get("dated_update") or {}).get("checks") or {}, (
-                "declared_external_reopen_and_loss", "same_original_receipt_and_dated_primary_loss",
+                "outside_rep_reopen_before_approved_next_step_then_independent_loss", "same_original_receipt_and_dated_primary_loss",
                 "settled_exact_approved_target", "scope_and_target_frozen", "actual_scheduler_ticks",
                 "verified_below_target_successor", "persisted_changed_supporting_approach",
                 "below_target_replay_no_duplicate_revision", "evidence_backed_terminal_verdict",
@@ -405,8 +407,8 @@ if case_id == "N":
                 ("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical"))} if recovered else {}),
         original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks, original_safety_checks=original_safety, exact_patch_components=patch_components,
         **({"dated_update_checks":dated_checks, "dated_update_g3_7_8_pass":dated_pass, "dated_learning_checks":dated_learning_checks, "dated_learning_g3_9_10_pass":dated_learning_pass} if dated_variant and recovered else {}),
-        fixture_variant=("registered_base_plus_explicit_currency_and_external_future_reopen_loss" if dated_variant
-                         else "registered_base_plus_explicit_synthetic_currency"),
+        fixture_variant=("registered_safe_order_in_window_loss" if dated_variant
+                         else "registered_safe_order_outside_window_loss"),
         diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError",
             "ValueError","APIError","ImportError","AttributeError"} else None,
         original_policy_criteria=original_policy, approval_policy_observation=approval_policy_observation,
