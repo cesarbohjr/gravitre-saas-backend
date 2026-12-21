@@ -1,4 +1,4 @@
-"""Two distinct boundaries: actual compiled read, and concurrent RPC with staged open data."""
+"""Requested-fields-only GET, proposed projection, and staged concurrent confirmation."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Lock
@@ -13,11 +13,18 @@ from qualify_hubspot_confirm_full import setup, case, db, client, oauth, verify_
 import qualify_hubspot_confirm_full as signed
 
 
-@pytest.mark.parametrize("setup",["projection"],indirect=True)
+@pytest.mark.parametrize("setup",["projection","projected","closed"],indirect=True)
 def test_requested_only(setup,monkeypatch):
     c=setup
-    # Undo the staged record read for this case. Only provider I/O remains synthetic.
-    monkeypatch.setattr(sealed_read_execution,"invoke_compiled_read",compiled)
+    fields=["dealstage","hs_is_closed","hs_is_closed_won"]
+    def proposed(ctx,action,params):
+        # Test-only request change, before the real compiler. Never add data to its answer.
+        assert action=="hubspot.deals.get" and params["connector_id"]==c.cid and params["deal_id"]==signed.DEAL
+        if "properties" in params:
+            assert sorted(params["properties"])==sorted(fields)
+        return compiled(ctx,action,dict(params,properties=fields))
+    monkeypatch.setattr(sealed_read_execution,"invoke_compiled_read",
+                        compiled if c.mode=="projection" else proposed)
     app=c.http.app
     settings=app.dependency_overrides[signed.goals.get_settings]().model_copy(update=vars(c.settings))
     app.dependency_overrides[signed.goals.get_settings]=lambda:settings
@@ -41,16 +48,34 @@ def test_requested_only(setup,monkeypatch):
         verify_value(current,"winner")
         if current["access_token"]!=access_token or version[:2]!=c.version[:2] or version[2]==c.version[2]:
             pytest.fail("different credential or unpublished observation",pytrace=False)
+        # Record the enriched generation at the GET. Issuance must independently
+        # reopen that exact version, credential and installation before publishing.
+        c.version=version
         slots=params["properties"].split(",")
         reads.append(slots)
         available={"dealstage":"appointmentscheduled","hs_is_closed":"false","hs_is_closed_won":"false"}
+        if c.mode=="projection":
+            # A provider can withhold open-state evidence even when requested.
+            available.pop("hs_is_closed")
+            available.pop("hs_is_closed_won")
+        elif c.mode=="closed":
+            available.update(dealstage="closedlost",hs_is_closed="true")
         return {"id":signed.DEAL,"properties":{k:available[k] for k in slots if k in available}}
 
     monkeypatch.setattr(oauth,"introspect_hubspot_access_token",introspect)
     monkeypatch.setattr(hubspot,"_request",requested)
     result=c.send()
     assert checked==[True]
-    assert reads==[["dealname","dealstage","amount","closedate","pipeline"]]
+    assert len(reads)==1
+    legacy=["dealname","dealstage","amount","closedate","pipeline"]
+    assert sorted(reads[0])==sorted(fields) or (c.mode=="projection" and reads[0]==legacy)
+    if c.mode=="projected":
+        assert result["status"]=="prepared" and c.published==1
+        revision=result["revisionId"]
+        assert c.send()==dict(result,status="replayed")
+        assert c.published==1 and len(reads)==1 and checked==[True]
+        signed.snapshot(c,revision,revision)
+        return
     assert result["status"]=="clarification_required"
     assert result["reason"]=="The connected system did not confirm the selected record is open"
     assert c.published==0
@@ -103,4 +128,7 @@ def test_signed_concurrent(setup,monkeypatch):
     revision=answers[0]["revisionId"]
     signed.snapshot(c,revision,revision)
     assert c.send()["revisionId"]==revision and len(published)==2
+    assert c.send(c.other)["status"]=="clarification_required"
+    signed.rotate(c)
+    assert c.send()["status"]=="clarification_required" and len(published)==2
     signed.snapshot(c,revision,revision)

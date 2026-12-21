@@ -100,7 +100,8 @@ jobs:
                          "changed_field","scope","portal","spoof","fault","fields"))
           batch=sys.argv[3]
           if batch=="boundary":
-              expected={"test_requested_only[projection]","test_signed_concurrent[race]"}
+              expected={"test_requested_only[projection]","test_requested_only[projected]",
+                        "test_requested_only[closed]","test_signed_concurrent[race]"}
           if batch=="prior":
               expected={"test_prior_delete","test_prior_mode"}
           if batch=="guard":
