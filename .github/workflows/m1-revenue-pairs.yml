@@ -27,9 +27,14 @@ jobs:
           test "$GITHUB_REF" = refs/heads/development
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          # Historical attribution independently reviewed at c69f905d898362118ae426520c960b195b965d78.
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD:backend)" = 'a9a5f435008458b73eb870828df5f6e756ad6964'
+          test "$(git rev-parse HEAD:scripts)" = 'ed968d02a6f5a91f6930d2d68873285cb351bc05'
+          test "$(git rev-parse HEAD:supabase)" = 'a39b846815675953f49dac232097cf6815d20bff'
           test -x /usr/lib/postgresql/16/bin/initdb
           mkdir sales-evidence
-          git rev-parse HEAD HEAD^{tree} HEAD:supabase/migrations | tee sales-evidence/source.txt
+          git rev-parse HEAD HEAD^{tree} HEAD:supabase/migrations HEAD:backend HEAD:scripts HEAD:supabase | tee sales-evidence/source.txt
           python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
           python -m pip check
           git diff --exit-code --quiet
