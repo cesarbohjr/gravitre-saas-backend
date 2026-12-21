@@ -1,0 +1,28 @@
+name: M1 SLA intake synthetic controls
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m1-sla-intake.yml'
+      - 'scripts/ci/check_sla_intake.py'
+      - 'scripts/ci/test_sla_intake.py'
+      - 'docs/delivery/m1-sla-review.csv'
+permissions:
+  contents: read
+jobs:
+  template:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the empty template and excluded synthetic rows only
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD HEAD^{tree}
+          env -i PATH=/usr/bin:/bin python3 -E -s -B scripts/ci/test_sla_intake.py
