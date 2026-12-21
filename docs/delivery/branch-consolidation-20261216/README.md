@@ -9033,3 +9033,10 @@ Verdict: **finding 2 fixed. No defect.**
 - **NOT RUN:** `qualify_hubspot_binding_boundary.py` (projected, closed and projection cases). It imports `msp_local_config`, which is not in the repository, so neither Core nor Nexus can run it locally. It is covered by the hosted `m1-hubspot-confirm-full.yml`. Hosted CI: NOT RUN by Nexus.
 - **Reachability note:** this read happens after `_scope_for_governed_write`, which still refuses native HubSpot OAuth (no `auth_provider=managed`). For real HubSpot the code is dormant until the native sign-in safeguards are proven, as the founder ruled.
 - `deals_won` and MTTR W1/W2: **NOT RUN**. No pin. M1: **NOT CERTIFIED**.
+
+### Nexus — 2026-12-21 — residual on the 17823c5c7 review: dispatch wiring is not covered by committed tests
+
+- Integration confirms that removing the `invoke_tool` call to `refuse_unprepared_objective_write` leaves all 135 binding tests passing. The committed tests exercise the function, not its wiring into dispatch.
+- Only the Nexus disposable probe (uncommitted) caught that knockout. Until Core commits an `invoke_tool`-level test, the wiring that blocks self-credit is unprotected against regression.
+- Expected Core test: ordinary Goal execute proposes `dealstage: closedwon`; it must be refused with `objective_write_contract`, with 0 provider writes, no committed receipt and no `deals_won` credit. Nexus will review it with the same knockout.
+- The verdict on 17823c5c7 behaviour stands (no defect). Salesforce and Pipedrive bindings of `crm.deal.update` remain outside the HubSpot-only scope.
