@@ -358,6 +358,20 @@ def test_run_link_cannot_verify_a_pending_request(state):
     assert (dto["sections"].get("verification") or {}).get("verified") is not True
 
 
+def test_readback_does_not_hide_durable_confirmation_pending():
+    run = str(uuid4())
+    outcome = project_business_outcome(
+        org_id=ORG, run={"id": run, "status": "verifying"},
+        execution_result={"success": True, "result_url": f"/runs/{run}",
+                          "structured": {"durable_confirmation_pending": True,
+                                         "verification": {"required": True, "verified": True}}},
+    ).to_dict()
+    assert outcome["status"] == "verifying"
+    assert "verified" not in outcome["lifecycleStatesReached"]
+    section = outcome["sections"]["verification"]
+    assert section["verified"] is False and section["method"] == "durable_run_confirmation_pending"
+
+
 def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
     sha = os.environ["GRAVITRE_JOINED_SOURCE_SHA"]
     folder = Path(os.environ["GRAVITRE_PLAY_JOIN_DIR"])

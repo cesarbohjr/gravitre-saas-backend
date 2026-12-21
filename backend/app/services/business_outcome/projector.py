@@ -281,7 +281,7 @@ def _verification(
 ) -> VerificationSection | None:
     # A queued run already has a /runs/... link. It identifies the request,
     # but cannot verify work still awaiting approval, execution or readback.
-    if str(status).lower() in {"pending_approval", "awaiting_approval", "running", "verifying"}:
+    if str(status).lower() in {"pending_approval", "awaiting_approval"}:
         return None
     if str(status).lower() in {"failed", "error", "cancelled"}:
         return VerificationSection(
@@ -370,6 +370,11 @@ def _verification(
                 "Retry the populate action if the list is still empty after settle.",
             ],
         )
+
+    # Keep the explicit pending or failed checks above. A result URL alone
+    # is never evidence that an in-flight operation has finished.
+    if str(status).lower() in {"running", "verifying"}:
+        return None
 
     effect = str(
         params.get("outcome_effect")

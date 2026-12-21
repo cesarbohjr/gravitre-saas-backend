@@ -72,7 +72,7 @@ jobs:
           import sys, xml.etree.ElementTree as ET
           from pathlib import Path
           voice = Path(sys.argv[1], "voice.json").is_file()
-          for name, count in (("core", 5), ("web", 18 + int(voice))):
+          for name, count in (("core", 6), ("web", 18 + int(voice))):
               cases = ET.parse(f"{sys.argv[1]}/{name}.xml").findall(".//testcase")
               assert voice, "missing signed in-flight verification capture"
               assert len(cases) == count and all(
