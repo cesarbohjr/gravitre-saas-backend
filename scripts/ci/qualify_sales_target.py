@@ -77,8 +77,15 @@ class TargetClient(fx.InstalledClient):
             def consume():
                 assert str(args["p_org_id"]) == ORG and str(args["p_connector_id"]) == CID
                 keys = ("org_id", "step_type", "connector_type", "connector_id", "capacity", "refill_per_sec")
-                allowed, = self.db.execute("SELECT public.consume_connector_token(%s,%s,%s,%s,%s,%s)",
-                                           tuple(args["p_" + k] for k in keys)).fetchone()
+                # psycopg binds Python floats as float8. Resolve the actual
+                # numeric overload, as PostgREST does with the JSON request.
+                try:
+                    allowed, = self.db.execute(
+                        "SELECT public.consume_connector_token(%s::uuid,%s,%s,%s::uuid,%s::numeric,%s::numeric)",
+                        tuple(args["p_" + k] for k in keys)).fetchone()
+                except psycopg.Error as exc:
+                    self.admissions.append(exc.sqlstate)
+                    raise
                 self.admissions.append(allowed)
                 return SimpleNamespace(data=allowed)
             return SimpleNamespace(execute=consume)
@@ -166,6 +173,11 @@ def workspace(patch):
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         pg.meter, pg.review_probe = None, ReviewProbe(False)
         client = TargetClient(db, pg)
+        # Verify overload resolution independently before the first signed request.
+        assert db.execute("""SELECT pg_typeof(%s)::text,
+            (SELECT castcontext FROM pg_cast WHERE castsource='float8'::regtype AND casttarget='numeric'::regtype),
+            to_regprocedure('public.consume_connector_token(uuid,text,text,uuid,numeric,numeric)') IS NOT NULL""",
+            (connector_capacity("hubspot")[0],)).fetchone() == ("double precision", "a", True)
         db.execute("INSERT INTO organizations VALUES (%s,NULL)", (ORG,))
         db.execute("INSERT INTO environments(id,org_id,name,is_active) VALUES (%s,%s,%s,true)", (fx.ENV_ID, ORG, ENV))
         for user in (fx.REQUESTER, fx.REVIEWER):
@@ -283,7 +295,7 @@ def safety_checks(invoke, ctx, db, calls):
         if result == (False, "rate_limited"):
             time.sleep(1.1 / refill)
             results[i] = _attempt(invoke, ctx, *pair[i])
-    assert all(ok for ok, _ in results), results
+    assert all(ok for ok, _ in results), (results, ctx.client.admissions)
     fresh = [row for row in audits() if row not in before]
     for action, _ in pair:
         assert len(_rows_for(fresh, action, "tool.invoke.completed")) == 1
@@ -320,7 +332,18 @@ def check_seal(patch, db, run, calls, channel):
                 AND metadata->>'refusal_stage'='approval_scope' AND metadata->'provider_invoked'='false'::jsonb""",
                 (ORG, run, ACTION, ctx.step_id)).fetchall() == [(code,)]
             blocked.append(code)
-            deferred = safety_checks(original, ctx, db, calls)
+            try:
+                deferred = safety_checks(original, ctx, db, calls)
+            except AssertionError as exc:
+                # Restrict diagnostics to the two action result codes and
+                # database admissions. Never emit a response or arguments.
+                data = exc.args[0] if exc.args else None
+                if isinstance(data, tuple) and len(data) == 2 and isinstance(data[0], list) and data[1] is getattr(ctx.client, "admissions", None):
+                    codes = ("rate_limited", "tool_error", "connector_not_connected", "permission_denied",
+                             "validation_error", "tool_validation_error", "auth_expired", "unknown_error")
+                    channel.send(("burst_error", [("ok" if ok else code if code in codes else "unknown")
+                                                  for ok, code in data[0]], data[1]))
+                raise
             channel.send(("safety", code, deferred))
         return original(ctx, action, params)
 
@@ -369,7 +392,7 @@ def interrupt_and_recover(pg, db, settings, run, calls, valid, record_property):
             for _ in range(48):
                 assert parent.poll(60), "worker timed out"
                 method, path, kw = parent.recv()
-                assert method not in {"early_return", "probe_error"}, (method, path, kw)
+                assert method not in {"early_return", "probe_error", "burst_error"}, (method, path, kw)
                 if method == "safety":
                     assert not recovering and not checked and kw > 0
                     checked = True
