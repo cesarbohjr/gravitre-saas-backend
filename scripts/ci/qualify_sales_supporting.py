@@ -14,6 +14,7 @@ from app.plays.outcomes import list_play_business_results
 from app.services import objective_capability_composer as composer
 from app.services import outcome_attribution_service as attribution
 from app.services import strategy_performance_ledger as ranking
+from app.services import sealed_read_execution
 from app.services.objective_outcome_receipts import credit_objective_results
 from observe import DATED_UPDATE_KEYS, apply_dated_update_lifecycle, later_update_clocks, plan_state, verify_dated_update
 from qualify_crm_grant_boundary import receipt
@@ -309,16 +310,32 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
 
         assert audit.info.backend_pid != db.info.backend_pid
         initial_logs = measurement_logs(audit)
-        tool_ids, per_tick = [], []
+        tool_ids, per_tick, calls = [], [], []
+        # One compiled read fetches the deal and its normalized evidence.
+        # Observe the real invocation and its two deal GETs independently.
+        invoke = sealed_read_execution.invoke_compiled_read
+
+        def observe_read(ctx, action, params, **kwargs):
+            start = len(reads)
+            result = invoke(ctx, action, params, **kwargs)
+            calls.append((ctx.actor_id, ctx.org_id, ctx.environment_name, ctx.connector_id,
+                          action, params.get("deal_id"), params.get("include_evidence"),
+                          result.success, len(reads) - start))
+            return result
+
+        patch.setattr(sealed_read_execution, "invoke_compiled_read", observe_read)
 
         def tick(clock):
             previous = measurement_logs(audit)
-            prior_reads_count = len(reads)
+            start = len(calls)
             step = asyncio.run(run_product_tick(client=client, org_id=ORG, clock=clock, settings=settings))
             assert all(step[k] for k in ("loop_completed", "measurement_completed_once", "replan_completed_once")), (
                 clock, step["summary"].get("errors"), step["summary"].get("learning_pending"))
             assert step["summary"]["verified"] == 0 and step["replan"]["scanned"] == 1
-            count = len(reads) - prior_reads_count
+            count = len(calls) - start
+            for observed in calls[start:]:
+                assert observed == ("outcome-measurement", ORG, ENV, CID, "hubspot.deals.get",
+                                    DEAL, True, True, 2)
             tool_ids.extend(verify_measurement_delta(previous, measurement_logs(audit), count))
             per_tick.append(count)
             return step
@@ -434,13 +451,14 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             before=before, after=evidence())["checks"]
         assert read_source(audit) == (closed_deal, journal)
         assert lifecycle_audits(audit, goal, run, proof, confirmation) == stamps
-        assert sum(per_tick) == len(reads) > 0 and per_tick[0] == 0
-        assert len(set(tool_ids)) == 2 * len(reads)
-        assert verify_measurement_delta(initial_logs, measurement_logs(audit), len(reads)) == tool_ids
+        assert sum(per_tick) == len(calls) > 0 and per_tick[0] == 0
+        assert len(reads) == 2 * len(calls)
+        assert len(set(tool_ids)) == 2 * len(calls)
+        assert verify_measurement_delta(initial_logs, measurement_logs(audit), len(calls)) == tool_ids
         assert not audit.execute("""SELECT 1 FROM audit_events WHERE resource_id=%s
             AND action LIKE 'tool.invoke.%%' AND metadata->>'action'='hubspot.deals.get'""", (ORG,)).fetchall()
         record_property("measurement_audit", json.dumps(dict(
-            reads_by_tick=per_tick, log_ids=tool_ids, lifecycle=stamps), sort_keys=True))
+            reads_by_tick=per_tick, deal_gets=len(reads), log_ids=tool_ids, lifecycle=stamps), sort_keys=True))
         # The separate rep reopened BEFORE the edit. Never supply a substitute "proved" flag.
         record_property("checks", json.dumps(checks, sort_keys=True))
         assert checks["declared_external_reopen_and_loss"] is False
