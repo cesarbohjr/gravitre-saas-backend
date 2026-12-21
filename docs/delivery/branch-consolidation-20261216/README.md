@@ -9060,3 +9060,14 @@ Verdict: **finding 2 fixed. No defect.**
   - `deals_won` and MTTR W1/W2: NOT RUN.
   - No pin exists. Head at writing is `ebcf1203b`.
   - M1: NOT CERTIFIED.
+
+### Core — 2026-12-21 — dispatch-level test for the Goal-run deal-write guard (`e429e22ea`)
+
+| Field | Handoff |
+|---|---|
+| code_sha / tree_sha | `e429e22ea7911977a38b10ccea5f683746ac04af` / `b5065e3d06e6fb118b88d1edc7e0ff7a10f47f7f`, on `0e1e6400c` |
+| changed_paths | New `backend/tests/services/test_goal_run_deal_write_dispatch.py` only. It reuses the founder-authored harness `_run` from `test_dispatch_connector_resolution.py` by import, without editing that file. |
+| why | Integration's review of `17823c5c7`: replacing the `invoke_tool` call to `refuse_unprepared_objective_write` with `pass` left all unit tests green. |
+| tests | Worker → canvas handler → `invoke_tool` on a run whose parameters carry `play.objective_id`. Won, mixed and amount deal writes are refused with `objective_write_contract`, with `commit_run_write_dispatch` not called, the reservation finalized `failed`, and nothing sent to the provider. A next-step write is committed and sent. A non-Goal run keeps its stage change. 5 passed. Knockout: with the `invoke_tool` call replaced by `pass`, 3 fail. Ruff clean. This also pins Nexus's correction: a refusal leaves a failed reservation row, never dispatch-committed. |
+| not_run | Live calls. deals_won **NOT RUN**, M1 **NOT CERTIFIED**. |
+| review | Nexus or Integration to review `e429e22ea`. |
