@@ -3,17 +3,60 @@ import json
 
 import psycopg
 
+import qualify_crm_deal_preflight as fixture
+from qualify_revenue_recurrence import GOAL, EvidenceClient, ranking, read_plan, response
+
 from qualify_crm_deal_preflight import ACCOUNT, CID, DEAL, ENV, OPEN, ORG, fx, signed_goal
 
 pytestmark = fx.requires_pg
 PRIMARY = ("pipeline-progression", "stalled-deal-recovery")
 
 
+def bind_intake_reader(monkeypatch):
+    """Bind before signed_goal issues its first POST. Never open the default HTTP client."""
+    build = fixture.application
+    reads = []
+
+    def application(patch, client, settings):
+        http = build(patch, client, settings)
+        reader = EvidenceClient(client.db, client.pg)
+
+        def scoped(profile):
+            if profile is not settings:
+                raise AssertionError("Unexpected strategy reader profile")
+            reads.append(profile)
+            return reader
+
+        patch.setattr(ranking, "_ledger", None)
+        patch.setattr(ranking, "get_supabase_client", scoped)
+        return http
+
+    monkeypatch.setattr(fixture, "application", application)
+    return reads
+
+
+def check_intake(steps, impact, state, samples):
+    rows = impact["strategyComparison"]["candidates"]
+    assert [r["playKey"] for r in rows] == [s["playKey"] for s in steps]
+    assert rows and all((r["evidenceState"], r["decidedSamples"], r["observedWinRate"])
+                        == (state, samples, None) for r in rows)
+    if samples == 0:
+        assert impact["strategySelection"]["evidenceUsed"] is False
+        assert impact["strategySelection"]["decisionAt"]
+        assert all(s["strategyEvidence"]["decidedSamples"] == 0 and
+                   s["strategyEvidence"]["winRate"] is None for s in steps)
+    else:
+        assert "strategySelection" not in impact
+        assert all("strategyEvidence" not in s for s in steps)
+    print("INTAKE", state, "samples", samples, "candidates", len(rows), flush=True)
+
+
 def test_signed_revenue_primary_eligibility(monkeypatch, record_property):
     # The existing fixture creates the signed Goal and a 40-day inactive, open deal.
     # Never install, execute, approve, settle or feed outcomes to the planner here.
+    reads = bind_intake_reader(monkeypatch)
     with signed_goal(monkeypatch, dated_sales=True) as case:
-        db, _, _, http, member, _, _, route, goal, plan = case
+        db, _, settings, http, member, _, _, route, goal, plan = case
         with db.transaction(), psycopg.connect(db.info.dsn) as observer:
             db.execute("SET TRANSACTION READ ONLY")
             observer.read_only = True
@@ -77,3 +120,29 @@ def test_signed_revenue_primary_eligibility(monkeypatch, record_property):
             assert counts == (0,) * 8
             assert not (impact.get("strategySelection") or {}).get("learningCandidateIds")
             record_property("counts", json.dumps(counts))
+
+            assert reads and all(p is settings for p in reads)
+            check_intake(steps, impact, "insufficient", 0)
+
+        # A failed read must not be recorded as a successful zero-sample observation.
+        attempts = []
+
+        def unavailable(profile):
+            attempts.append(profile)
+            raise ConnectionError("disposable reader unavailable")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(ranking, "get_supabase_client", unavailable)
+            created = response(http.post(route, headers=member, json={**GOAL, "definitionConfirmed": True}))
+        assert attempts and all(p is settings for p in attempts)
+        other = created["objectiveId"]
+        assert other != goal
+        other_view = response(http.get(f"{route}/{other}/progress", headers=member))
+        with psycopg.connect(db.info.dsn) as observer:
+            observer.read_only = True
+            _, missing, stored = read_plan(observer, other, created["revisionId"])
+            assert other_view["plan"] == missing
+            check_intake(missing, stored, "unavailable", None)
+            assert [{k: v for k, v in s.items() if k != "strategyEvidence"} for s in steps] == missing
+            assert observer.execute("SELECT count(*) FROM strategy_performance_records").fetchone() == (0,)
+            assert observer.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
