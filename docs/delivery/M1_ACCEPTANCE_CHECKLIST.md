@@ -1,10 +1,9 @@
 # M1 acceptance checklist
 
-## Mandatory M1 task: pre-breach SLA decision effectiveness
+## Mandatory M1 task: pre-breach SLA decision verification
 
-- [ ] **Nexus / NEXUS-LEARN-001, F7.** Demonstrate that the real ticket decision path issues a useful warning before the original SLA deadline. Use at least **60 nonsynthetic, source-linked labels independently reviewed by a human**, and an independent chronological holdout scored using only features available at the decision time. Bind each decision to the authorized workspace, ticket, original deadline, observation time, source, consent and model version. Compare warning lead time and false alerts against a fixed baseline, with the scoring criteria fixed before evaluation. Independently review the result on the M1 candidate and retain the source-linked, privacy-safe evidence.
-- **Status: OPEN.** The signed diagnostic and no-feature abstention checks are not this acceptance proof. This task is required for M1 sign-off. It does not authorize new access, paid or live provider calls, production changes, or enabling learning.
-
+- [ ] **Nexus / NEXUS-LEARN-001, F7. Synthetic engineering acceptance.** On the exact M1 development candidate, exercise the pre-breach decision and warning path with at least 60 deterministic, source-traceable synthetic ticket cases in a locked chronological holdout. Bind each decision to workspace, ticket, original deadline, observation time, source, consent and model version; use only pre-decision features. Independently review the exact run, reproducible labels and frozen baseline. Require no extra missed breaches or false alerts, an improvement on at least one preset warning metric, safe abstention/refusal and no replay duplicates. The [80-case synthetic v2 pass](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50759354725) is scoped disposable-candidate evidence; it does not by itself show the shipped path on the final M1 build or certify Gate 4.
+- **Real-world effectiveness: DEFERRED by founder direction, not passed.** Retain the requirement for at least 60 independently human-reviewed, source-linked nonsynthetic ticket labels and a chronological holdout before claiming real-world effectiveness. This is no longer an M1 engineering certification prerequisite. No new access, paid or live provider activity, production changes, or learning activation authorized; all other M1 criteria and independent sign-off are unchanged.
 
 **Status:** NOT CERTIFIED. **M1 owner:** Nexus. **Repository:** `cesarbohjr/gravitre-saas-backend`. **[Current independent review handoff](branch-consolidation-20261216/README.md#m1-closeout-evidence-matrix--2026-12-20).** Issue #638 is historical.
 
