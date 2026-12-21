@@ -1,0 +1,65 @@
+name: M1 Nexus SLA availability audit
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m1-nexus-sla-availability.yml'
+      - 'scripts/ci/qualify_nexus_sla_availability.py'
+permissions:
+  contents: read
+jobs:
+  sla-availability:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Pin development and prepare isolated PostgreSQL and PostgREST
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          mkdir "$RUNNER_TEMP/proof"
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/proof/source.txt"
+          sha256sum backend/app/ml/genome_coverage_manifest.json > "$RUNNER_TEMP/proof/register.sha256"
+          curl -fsSL --retry 3 https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz -o "$RUNNER_TEMP/postgrest.tar.xz"
+          (cd "$RUNNER_TEMP" && echo '335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  postgrest.tar.xz' | sha256sum --check && tar -xJf postgrest.tar.xz postgrest)
+          test "$("$RUNNER_TEMP/postgrest" --version)" = 'PostgREST 16.6'
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r backend/requirements-dev.txt
+      - name: Check executable registrations and signed support abstention without network access
+        run: |
+          set -euo pipefail
+          git diff --exit-code --quiet HEAD -- backend scripts/ci
+          proof="$RUNNER_TEMP/proof"
+          sudo unshare --net -- bash -ec 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" \
+            env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/venv/bin:/usr/bin:/bin" CI=true \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin GRAVITRE_POSTGREST_BIN="$RUNNER_TEMP/postgrest" \
+              APP_ENV=test PYTHONPATH=. REPORT="$proof/result.xml" \
+              bash -euo pipefail -c '
+                cd backend
+                timeout 150 python -m pytest -p tests.conftest -q -s --tb=short --show-capture=no \
+                  --junitxml="$REPORT" ../scripts/ci/qualify_nexus_sla_availability.py
+              '
+          python -I - "$proof/result.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          assert len(cases) == 2 and {case.get("name") for case in cases} == {
+              "test_register_and_executable_routes", "test_signed_sla_diagnostic_is_not_a_ticket_alert"}
+          assert all(case.find(tag) is None for case in cases for tag in ("skipped", "error", "failure"))
+          print("SLA availability checks only. No alert accuracy, learning benefit or certification.")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: nexus-sla-availability-${{ github.sha }}
+          path: ${{ runner.temp }}/proof/
+          retention-days: 7
+          if-no-files-found: error
