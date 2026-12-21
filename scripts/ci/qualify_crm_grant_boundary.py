@@ -5,6 +5,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from app.outcome_packs.registry import get_recipe
 from app.services import objective_capability_binding as binding
 from app.services import stale_run_recovery, write_connector_readiness
 from app.services.tool_types import ToolValidationError
@@ -226,13 +227,17 @@ def check_outcomes(db, client, settings, guard, run, original, monkeypatch, read
         WHERE workflow_run_id=%s AND metadata->>'verification_state'='ACTIONED'""", (run,)).fetchall()
     assert meta["governed_receipt"]["receiptId"] == identity
     assert meta["governed_receipt"]["source"] == SOURCE
+    assert db.execute("SELECT count(*) FROM strategy_performance_records").fetchone() == (0,)
+    assert db.execute("SELECT count(*) FROM intelligence_learning_signals").fetchone() == (0,)
+    before = revisions(db, guard.scope.objective_id)
     raw = hubspot._request
     def observation(method, path, *args, **kwargs):
         assert method == "GET"
         row = raw(method, path, *args, **kwargs)
         if path == "/crm/v3/objects/deals/" + DEAL:
             assert row["properties"]["hs_next_step"] == CHANGE["hs_next_step"]
-            row["properties"].update(dealstage="closedwon", hs_is_closed="true", hs_is_closed_won="true")
+            if simulate_transition:
+                row["properties"].update(dealstage="closedwon", hs_is_closed="true", hs_is_closed_won="true")
         return row
     monkeypatch.setattr(hubspot, "_request", observation)
     reader = fx.measurement.tool_reader(client, ORG, settings, environment_name=ENV, connector_id=CID)
@@ -241,23 +246,33 @@ def check_outcomes(db, client, settings, guard, run, original, monkeypatch, read
         "SELECT parent::text,generation,changed_at FROM fixture_automation").fetchall()
     assert (parent, generation) == (identity, original[2]) and committed <= at < committed + timedelta(hours=25)
     effect = (parent, generation)
+    metrics = {"crm-deal-progress": "deals_won", "crm-deal-close-timing": "average_deal_size"}
+
     def filtered(recipe, record, windows):
         guard(ACTION, ARGS, scope=guard.scope, require_open=False)
         current = reader(recipe, record, windows)
-        if recipe.key != "crm-deal-progress":
-            return current
         assert record == DEAL and current["measurement_source"] == SOURCE
-        assert current["current"]["evidence"]["stage_outcome"] == "won"
-        vote, = [c for c in recipe.contributions if c.metric_key == "deals_won"]
-        # Pure evaluation only. Never send the raw win to persistence.
-        raw_decision = fx.measurement.evaluate_contribution(vote, current, authority_action=ACTION)
+        stage = current["current"]["evidence"]["stage_outcome"]
+        if stage == "open":
+            return current
+        # A single receipt can feed multiple recipes. No consumer gets a
+        # self-triggered or unresolved transition, even for another metric.
+        assert stage == "won" and recipe.key in metrics
+        contribution, = [c for c in recipe.contributions if c.metric_key == metrics[recipe.key]]
+        raw_decision = fx.measurement.evaluate_contribution(contribution, current, authority_action=ACTION)
         assert raw_decision.decision == "success"
-        if effect == (identity, original[2]):
-            observed.append("self")
-        else:
-            # No supported independent issuer in this fixture. Unknown cannot qualify.
-            observed.append("unknown")
+        cause = "self" if effect == (identity, original[2]) else "unknown"
+        observed.append((recipe.key, cause))
         return {}
+
+    # The guard admits an unchanged, observed open record. Do not score it.
+    simulate_transition = False
+    for recipe_key in metrics:
+        _, recipe = get_recipe(recipe_key)
+        record = filtered(recipe, DEAL, {fx.measurement.READ_EXPECTED_SOURCE: SOURCE})
+        assert record["current"]["evidence"]["stage_outcome"] == "open"
+    assert not observed
+    simulate_transition = True
     for hours, cause in ((25, "self"), (26, "unknown"), (27, "unknown")):
         if cause == "unknown":
             effect = None
@@ -265,15 +280,19 @@ def check_outcomes(db, client, settings, guard, run, original, monkeypatch, read
         summary = fx.measurement.measure_pending_play_results(
             client, org_id=ORG, settings=settings, reader=filtered, now=committed + timedelta(hours=hours))
         assert summary["scanned"] == 1 and not summary["errors"]
-        assert reads and observed[-1] == cause
+        assert reads and sorted(observed[-2:]) == sorted((name, cause) for name in metrics)
         assert any(g["outcomeId"] == action_id and g["message"].startswith("deals_won:")
                    and g["kind"] == "evidence_gap" for g in summary["exceptions"])
         assert db.execute("""SELECT count(*) FROM intelligence_outcome_events WHERE
             metadata->>'verified_from_actioned_outcome_id'=%s AND metadata->>'metric_key'='deals_won'""",
             (action_id,)).fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM strategy_performance_records").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM intelligence_learning_signals").fetchone() == (0,)
+        assert db.execute("""SELECT count(*) FROM intelligence_outcome_events WHERE
+            metadata->>'verified_from_actioned_outcome_id'=%s""", (action_id,)).fetchone() == (0,)
+        assert revisions(db, guard.scope.objective_id) == before
         assert receipt(db, run) == original
-    assert observed == ["self", "unknown", "unknown"]
+    assert len(observed) == 6
 
 
 @pytest.mark.parametrize("key", PLAYS)
@@ -377,5 +396,5 @@ def test_ordinary(monkeypatch, record_property, key, mode):
             check_outcomes(audit, client, settings, guard, run, saved, monkeypatch, reads)
             assert sent == ["PATCH"]
             record_property("boundary", "ordinary only; two approvers; one PATCH/receipt; 13 recovery vetoes; "
-                            "automatic and unknown + replay no credit; reconciliation=" + result.state)
+                            "both recipes raw success, automatic/unknown/replay zero results/signals/votes; reconciliation=" + result.state)
             assert result.state == "applied" and result.resource_id == DEAL
