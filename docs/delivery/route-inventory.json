@@ -300,6 +300,11 @@
     "name": "get_operational_resource_plan"
   },
   {
+    "method": "POST",
+    "path": "/api/admin/intelligence/predictive-ops/support/tickets/{ticket_id}/warning",
+    "name": "ticket_sla_warning"
+  },
+  {
     "method": "GET",
     "path": "/api/admin/intelligence/process-conformance",
     "name": "get_process_conformance_admin"

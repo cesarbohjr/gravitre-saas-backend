@@ -7,6 +7,8 @@ on:
       - '.github/workflows/m1-unattended-adaptive.yml'
       - '.github/workflows/m1-backend-startup.yml'
       - 'scripts/ci/qualify_backend_startup.py'
+      - 'docs/delivery/route-inventory.json'
+      - 'backend/tests/billing/test_route_entitlement_registry.py'
       - 'backend/app/**/*.py'
       - 'backend/tests/offline_network_guard.py'
       - 'backend/requirements*.txt'
@@ -56,6 +58,28 @@ jobs:
           assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
           values = {p.get("name"): p.get("value") for p in tree.iter("property")}
           assert int(values["tracked_app_files"]) > 0 and values["encoder_loads_through_shutdown"] == "0"
+          PY
+      - name: Match the saved HTTP inventory and tier decisions to the registered application
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" \
+            APP_ENV=test PYTHONPATH=. DISABLE_AI=true HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+            SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+            SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt \
+            "$(command -v python)" -m pytest -q -rs --tb=short --show-capture=no \
+              -p tests.offline_network_guard --junitxml=startup-evidence/routes.xml \
+              tests/billing/test_route_entitlement_registry.py::test_every_route_has_explicit_tier_classification \
+              tests/billing/test_route_entitlement_registry.py::test_no_route_in_codebase_lacks_explicit_tier_decision \
+              tests/billing/test_route_entitlement_registry.py::test_runtime_inventory_matches_saved_snapshot
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          tree = ET.parse("startup-evidence/routes.xml")
+          assert sorted(c.get("name") for c in tree.iter("testcase")) == [
+              "test_every_route_has_explicit_tier_classification",
+              "test_no_route_in_codebase_lacks_explicit_tier_decision",
+              "test_runtime_inventory_matches_saved_snapshot",
+          ]
+          assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
