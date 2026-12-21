@@ -1,4 +1,4 @@
-"""Host-only bridge to a disposable Supabase socket. No Docker or admin
+"""Runner-only bridge to the disposable database container. No Docker or admin
 access in pytest. The single bootstrap accepts only fixed typed pins, exits,
 and cannot be requested again. Every trial opens a new restricted login.
 """
@@ -17,10 +17,14 @@ LOGIN = "qa_sla_harness"
 
 def socket_sql(user, query):
     assert user in (ADMIN, LOGIN)
+    # Provision through the existing local admin socket. The fixture login
+    # has no OS peer mapping. Use only the existing in-container IPv4 loopback
+    # client path for it. No authentication edits, passwords or fallback.
+    host = "/var/run/postgresql" if user == ADMIN else "127.0.0.1"
     proc = subprocess.run([
         "docker", "exec", "-i", "-e", "PGPASSFILE=/dev/null", "-e", "PGPASSWORD=",
         "supabase_db_stack", "psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
-        "-h", "/var/run/postgresql", "-U", user, "-d", "postgres",
+        "-h", host, "-p", "5432", "-U", user, "-d", "postgres",
     ], input=query, text=True, capture_output=True, timeout=30)
     if proc.returncode:
         # Never echo SQL, identifiers from the database, or a connection string.
@@ -64,7 +68,8 @@ def restricted(op, data):
     # The login has no inherited access. Test denials separately from SET ROLE.
     prefix = """BEGIN;
 SET LOCAL statement_timeout = '12s';
-SELECT session_user,current_user,inet_client_addr() IS NULL,
+SELECT session_user,current_user,inet_client_addr()='127.0.0.1'::inet
+    AND inet_server_addr()='127.0.0.1'::inet AND current_database()='postgres',
     pg_has_role(session_user,'qa_caller','SET'),pg_has_role(session_user,'qa_insert','SET'),
     has_schema_privilege(session_user,'qa_step','USAGE');
 """
@@ -127,7 +132,13 @@ def main():
                     reply = "ready"
                 else:
                     assert op in ("writer", "peer", "direct", "trial")
-                    reply = restricted(op, data)
+                    try:
+                        reply = restricted(op, data)
+                    except RuntimeError:
+                        # Let the isolated test finalize its failed JUnit case.
+                        print("unavailable", file=test.stdin, flush=True)
+                        test.stdout.read()
+                        raise
                     print("fence: restricted", op, reply, flush=True)
                 print(reply, file=test.stdin, flush=True)
         finally:
