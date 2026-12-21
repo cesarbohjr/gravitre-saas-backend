@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from app.routers import business_outcomes as outcomes, pipecat_voice as voice
+from app.services.business_outcome.projector import project_business_outcome
 from app.services.verified_play_learning import deliver_verified_play_learning
 from tests.db import test_installed_sla_rescue_pg as sla
 from tests.db.test_installed_sla_rescue_pg import (
@@ -196,6 +197,18 @@ def capture(http, headers, run):
     assert dto["id"] == run
     return dto
 
+@pytest.mark.parametrize("state", ["pending_approval", "awaiting_approval"])
+def test_run_link_cannot_verify_a_pending_request(state):
+    run = str(uuid4())
+    dto = project_business_outcome(
+        org_id=ORG, run={"id": run, "status": state, "approval_status": "pending"},
+        execution_result={"success": False, "result_url": f"/runs/{run}"},
+    ).to_dict()
+    assert dto["status"] == state
+    assert "verified" not in dto["lifecycleStatesReached"]
+    assert (dto["sections"].get("verification") or {}).get("verified") is not True
+
+
 def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
     sha = os.environ["GRAVITRE_JOINED_SOURCE_SHA"]
     folder = Path(os.environ["GRAVITRE_PLAY_JOIN_DIR"])
@@ -267,6 +280,7 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
             assert reservations == [([run],)] and not votes() and not calls and source() == ("open", 0)
             assert not reader.execute("SELECT 1 FROM intelligence_outcome_events").fetchall()
             pending = capture(http, owner, run)
+            assert pending["title"] != "Completed work"
             report = dict(schema="gravitre.voice-play-pending.v1", sourceSha=sha, pcmBytes=count,
                           playReservations=len(reservations), approvalVotes=len(votes()),
                           businessOutcome="NOT_MEASURED", pendingOutcome=pending)
@@ -298,6 +312,8 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
             assert verification == "ACTIONED"
             assert deliver_verified_play_learning(client, ORG, event) == "ineligible"
             completed = capture(http, owner, run)
+            assert completed["status"] == "completed"
+            assert "verified" in completed["lifecycleStatesReached"]
             final = dict(schema="gravitre.voice-play-verified.v1", sourceSha=sha, pending=pending, completed=completed,
                          separateApprovalVotes=len(votes()), externalFixtureEffects=source()[1],
                          independentReadback=True, nexusAdmission="rejected_no_governed_measurement")

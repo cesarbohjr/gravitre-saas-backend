@@ -61,7 +61,7 @@ jobs:
               '
           python - "$out" <<'PY'
           import sys, xml.etree.ElementTree as ET
-          for name, count in (("core", 1), ("web", 7)):
+          for name, count in (("core", 3), ("web", 7)):
               cases = ET.parse(f"{sys.argv[1]}/{name}.xml").findall(".//testcase")
               assert len(cases) == count and all(
                   all(case.find(tag) is None for tag in ("skipped", "failure", "error")) for case in cases)

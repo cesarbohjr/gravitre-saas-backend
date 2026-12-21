@@ -114,9 +114,10 @@ def _project_from_run(
         if isinstance(params.get("population_verify"), dict)
         else None
     )
+    fallback_title = "Awaiting approval" if run_status in {"pending_approval", "awaiting_approval"} else "Completed work"
     execution_result = {
         "success": run_status in {"completed", "success", "succeeded"},
-        "title": params.get("label") or run_payload.get("error_message") or "Completed work",
+        "title": params.get("label") or run_payload.get("error_message") or fallback_title,
         "body": summary,
         "result_url": result_url,
         "external_url": verified.get("external_url"),
