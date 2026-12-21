@@ -10,6 +10,7 @@ on:
       - 'scripts/ci/fixtures/hubspot_cleanup.patch'
       - 'scripts/ci/fixtures/hubspot_cleanup.sql'
       - 'scripts/ci/qualify_hubspot_cleanup.py'
+      - 'scripts/ci/qualify_hubspot_binding_boundary.py'
       - '.github/workflows/m1-hubspot-confirm-full.yml'
 permissions:
   contents: read
@@ -98,6 +99,8 @@ jobs:
           expected.update(f"test_no_commit[{m}]" for m in ("rotate","revoke","foreign","wrong_connector","expired",
                          "changed_field","scope","portal","spoof","fault","fields"))
           batch=sys.argv[3]
+          if batch=="boundary":
+              expected={"test_requested_only[projection]","test_signed_concurrent[race]"}
           if batch=="prior":
               expected={"test_prior_delete","test_prior_mode"}
           if batch=="guard":
@@ -123,7 +126,7 @@ jobs:
               if status!="passed":
                   ET.SubElement(out,status)
                   err=c.find(status).text or ""
-                  print("frames:",re.findall(r"(qualify_hubspot_cleanup|qualify_hubspot_confirm_full|goals|objective_capability_binding|dependencies|qualify_hubspot_rotation_full)\.py:(\d+)",err)[-6:],
+                  print("frames:",re.findall(r"(qualify_hubspot_binding_boundary|qualify_hubspot_cleanup|qualify_hubspot_confirm_full|goals|objective_capability_binding|dependencies|qualify_hubspot_rotation_full)\.py:(\d+)",err)[-6:],
                         "types:",sorted(set(re.findall(r"\b[A-Za-z]{2,36}Error\b",err)))[:6],
                         "codes:", re.findall(r"['\"]code['\"]:\s*['\"]([A-Z0-9]{5,9})['\"]",err)[:3],
                         "db:",re.findall(r"psycopg.errors.([A-Za-z]{1,48})",err)[:2],
@@ -135,9 +138,17 @@ jobs:
           PY
           return "$rc"
           }
+          boundary_only=false
+          if [[ "$(git rev-parse HEAD^)" == "$PRIOR" ]] && ! git diff --quiet HEAD^ HEAD -- scripts/ci/qualify_hubspot_binding_boundary.py &&
+              git diff --quiet HEAD^ HEAD -- backend supabase scripts/ci \
+                 ':!scripts/ci/qualify_hubspot_binding_boundary.py' ':!scripts/ci/hubspot_confirm_runner.py'; then
+            boundary_only=true
+          fi
           # Keep prior evidence on its own SHA for an incremental cleanup-only
           # or runner file-mode repair. Recheck both baselines on shared source change.
-          if [[ "$(git rev-parse HEAD^)" != "$PRIOR" ]] || ! git diff --quiet HEAD^ HEAD -- \
+          if [[ "$boundary_only" == true ]]; then
+            echo 'Incremental projection and overlap only. No new baseline verdict.'
+          elif [[ "$(git rev-parse HEAD^)" != "$PRIOR" ]] || ! git diff --quiet HEAD^ HEAD -- \
               backend supabase scripts/ci ':!scripts/ci/fixtures/hubspot_cleanup.*' ':!scripts/ci/qualify_hubspot_cleanup.py'; then
             run_cases signed ../scripts/ci/qualify_hubspot_confirm_full.py
             run_cases prior ../scripts/ci/qualify_hubspot_cleanup.py -k test_prior_
@@ -149,7 +160,10 @@ jobs:
           sha256sum "$d/backend/app/connectors/platform.py" | sed 's| .*/|  |' | tee reservation-evidence/cleanup.txt
           docker exec -i supabase_db_stack psql -Xqw -h /var/run/postgresql -U postgres -d postgres \
             -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate < "$d/scripts/ci/fixtures/hubspot_cleanup.sql"
-          run_cases guard ../scripts/ci/qualify_hubspot_cleanup.py -k test_guard_
+          if [[ "$boundary_only" != true ]]; then
+            run_cases guard ../scripts/ci/qualify_hubspot_cleanup.py -k test_guard_
+          fi
+          run_cases boundary ../scripts/ci/qualify_hubspot_binding_boundary.py
           denied=0
           for fw in iptables ip6tables; do
             packets=$(sudo "$fw" -nvxL GOALFIXTURE | awk '$3=="REJECT"{n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')

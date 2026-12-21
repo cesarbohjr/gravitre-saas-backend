@@ -10,8 +10,8 @@ import sla_insert_runner as runner
 
 
 def handle(op, args):
-    assert op in {"publish", "inspect"}
-    login = runner.LOGIN = "qa_hs_publish" if op == "publish" else "qa_hs_read"
+    assert op in {"publish", "publish_once", "inspect"}
+    login = runner.LOGIN = "qa_hs_publish" if op != "inspect" else "qa_hs_read"
     prefix = f"""BEGIN;
     SET LOCAL statement_timeout='5s';
     SELECT session_user='{login}' AND current_user=session_user AND NOT pg_has_role(session_user,'qa_hs_guard','SET');"""
@@ -32,6 +32,10 @@ def handle(op, args):
         values = ",".join("'" + args[k] + "'" for k in fields)
         query = f"""INSERT INTO qa_hs.marker({','.join(fields)},portal,record,expires)
              VALUES ({values},'23501','9001000',to_timestamp({args['until']}::numeric/1000000));"""
+        if op=="publish_once":
+            # Identical signed confirmations share the first immutable observation.
+            # Never renew its deadline or overwrite the original generation.
+            query=query.removesuffix(";")+" ON CONFLICT DO NOTHING;"
     result = runner.socket_sql(login, prefix + query + " COMMIT;")
     assert result[0]=="t"
     return result[1:]
