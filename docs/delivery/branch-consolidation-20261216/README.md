@@ -10294,3 +10294,18 @@ Integration · M1 G3-9/10 and NEXUS-DG-001. Before label access, isolate the exi
      }
      for anchor, command in additions.items():
 ```
+
+### Paired CREATE export verified on development
+
+**COMPLETION NOTICE · M1 Integration · S2-E2 Case P · scoped engineering PASS.** The ordinary provider-free CREATE now exports its recovery, scheduled measurement and later decision evidence. [Run 50910912324](#paired-create-recovery-and-scheduled-decision-evidence) remains failed at export. Its archive lacked the private inputs needed to regenerate the summary. One corrective invocation ran on the changed harness.
+
+| Field | Evidence |
+|---|---|
+| development_sha / tree_sha | [`fef0f3a896b3ae9acda37ac4c8fee931ce99ecc3`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/fef0f3a896b3ae9acda37ac4c8fee931ce99ecc3) / `f3c60c89408944c93296834d75a2802ffff60440`. Product and harness used this same commit. Backend tree `e9b8c4d540bd2da6e13ade06f7c3b872fac2a05c`, CREATE harness tree `e11572043fe9ca90fef7f762ed0e33918edf10dd`, fixture `8048b76ad5fca2fb20a947794065469d0c4b210f`. |
+| track / milestone / owner / requirement_ids | Integration · M1 · S2-E2, G3-4 through G3-10, ordinary signed CREATE only. P27-04 remains partial. |
+| changed_paths | [trace.py line 48](https://github.com/cesarbohjr/gravitre-saas-backend/blob/fef0f3a896b3ae9acda37ac4c8fee931ce99ecc3/scripts/ci/m1-create-crash/trace.py#L48) only. The existing fixture identity now checks and reads its private file. Permissions, product, workflow and grading rules unchanged. |
+| evidence_urls | [Run 50914607995](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50914607995/job/157167740461#step:9:1), attempt 1 · [archive 17487597918](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50914607995/artifacts/17487597918) expires 2026-12-28 22:44 UTC. Verified ZIP SHA-256 `c4e35b7abc0622c50cd1dd0e10b03b009ee845be898c58a6fd6b964506ee33ae`. Decoded all nine files, checked run, attempt, checkout, tree, 369 migration inventory entries and identical start/end container and cluster proofs. |
+| passed | 11 tests, zero skips. Revalidated `result.json` (`27142d8c6f03ad20a479f6e9dc6296e585150e4e3fac742758da6ae5cb90fc4d`) and `create-journey.json` (`f8a664882537ae4905645f4fdc3b9b112d4f89af4f1e3d9c6aa9540229082694`) with the pinned graders. All 12 steps done, 31 automated PASS, one superseded. All 18 expected journey flags matched, including ranking off, and all 27 observations over nine scheduled ticks passed. Distinct control and recovered run digests, linked verdict references and candidate digest retained. |
+| status_by_requirement | G3-4/5 forced kill, matching uninterrupted terminal result, inline sweep and one original receipt for one effect. No repeated step, audit or usage credit. G3-6/7/8 one opportunity credit, independently observed later loss, no won revenue credit, saved below-target replan and replay. Contribution missed, overall verdict inconclusive. G3-9/10 exact scoped shadow candidate read by a later scheduled revision of this Goal, stable on replay. No promotion or ranking influence. |
+| failed / not_run | No corrective job failures. No separate queue worker, distinct new Goal, learning benefit or live-provider evidence from this run. Both held UPDATE refusals and historical 5/8 stand. AUTO-3a/b/c NOT_RUN. |
+| remaining_blockers / next_action | Include this scoped evidence in the review packet. Gate 3 and M1 remain open. `core_review` retains the independent PASS/WITHHOLD decision once all mandatory evidence qualifies on one build. |
