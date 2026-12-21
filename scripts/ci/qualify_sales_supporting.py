@@ -424,8 +424,8 @@ def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, p
             return step
 
         prior = plan()
+        assert prior["id"] == revision and prior["environment"] == fx.ENV_ID and not prior["candidates"]
         initial, = revisions()
-        actioned, = [row for row in events() if row["id"] == event]
         assert prior["contract"]["metricKey"] == "won_revenue" and prior["contract"]["target"].get("value") is None
         actioned, = [row for row in events() if row["metadata"].get("verification_state") == "ACTIONED"]
         event = actioned["id"]
