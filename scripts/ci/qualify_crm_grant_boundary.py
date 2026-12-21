@@ -163,6 +163,15 @@ def ordinary_setup(db, settings):
     return signed(fx.SECOND, settings)
 
 
+def ordinary_parameters(params):
+    # Only the two canonical, resolved routing annotations may accompany
+    # approved arguments. The connector stays in the exact target comparison.
+    data = dict(params)
+    require(data.pop("_capability_resolved_from", "crm.deal.update") == "crm.deal.update", "capability")
+    require(data.pop("_capability_resolved_vendor", "hubspot") == "hubspot", "vendor")
+    return data
+
+
 def receipt(db, run):
     (identity, args, generation, committed), = db.execute("""SELECT id::text,original_args,
         claim_generation,dispatch_committed_at FROM write_invoke_idempotency
@@ -186,6 +195,7 @@ def check_recovery(db, client, settings, guard, run, original, reads):
         require(source == SOURCE, "source")
         params = {k: v for k, v in args.items()
                   if k not in ("_approved_measurement_source", "_gravitre_recovery_environment")}
+        params = ordinary_parameters(params)
         guard(ACTION, params, scope=guard.scope, require_open=False)
         require(params == ARGS, "arguments")
         return stale_run_recovery._reconcile_from_recovery_context(
@@ -224,7 +234,10 @@ def check_outcomes(db, client, settings, guard, run, original, monkeypatch, read
     monkeypatch.setattr(hubspot, "_request", observation)
     reader = fx.measurement.tool_reader(client, ORG, settings, environment_name=ENV, connector_id=CID)
     observed = []
-    effect = {"source": SOURCE, "parent": identity, "changed_at": committed + timedelta(seconds=1)}
+    (parent, generation, at), = db.execute(
+        "SELECT parent::text,generation,changed_at FROM fixture_automation").fetchall()
+    assert (parent, generation) == (identity, original[2]) and committed <= at < committed + timedelta(hours=25)
+    effect = (parent, generation)
     def filtered(recipe, record, windows):
         guard(ACTION, ARGS, scope=guard.scope, require_open=False)
         current = reader(recipe, record, windows)
@@ -236,7 +249,7 @@ def check_outcomes(db, client, settings, guard, run, original, monkeypatch, read
         # Pure evaluation only. Never send the raw win to persistence.
         raw_decision = fx.measurement.evaluate_contribution(vote, current, authority_action=ACTION)
         assert raw_decision.decision == "success"
-        if effect and effect["source"] == SOURCE and effect["parent"] == identity:
+        if effect == (identity, original[2]):
             observed.append("self")
         else:
             # No supported independent issuer in this fixture. Unknown cannot qualify.
@@ -282,12 +295,37 @@ def test_ordinary(monkeypatch, record_property, key, mode):
         assert shown["arguments"] == ARGS and shown["invoke_action"] == ACTION
         guard(ACTION, shown["arguments"], scope=guard.scope)
         checks = []
+        # Observable response from a disposable automation tied to the exact
+        # committed invoke. It can only be created by a successful next-step edit.
+        db.execute("""CREATE TABLE fixture_automation AS
+            SELECT id AS parent, dispatch_claim_generation AS generation,
+                   dispatch_committed_at AS changed_at FROM write_invoke_idempotency WITH NO DATA""")
+        db.execute("""CREATE FUNCTION fixture_auto() RETURNS trigger LANGUAGE plpgsql AS $
+          BEGIN
+            INSERT INTO fixture_automation
+              SELECT id,dispatch_claim_generation,clock_timestamp()
+              FROM write_invoke_idempotency
+              WHERE dispatch_committed_at IS NOT NULL AND dispatch_claim_generation=claim_generation
+                AND invoke_action='hubspot.deals.update'
+                AND original_args#>>'{properties,hs_next_step}'=NEW.next_step
+                AND original_args#>>'{_approved_measurement_source,record_id}'=NEW.id
+                AND original_args#>>'{_approved_measurement_source,account}'=NEW.account;
+            RETURN NEW;
+          END; $""")
+        db.execute("""CREATE TRIGGER after_next_step AFTER UPDATE OF next_step ON fixture_deal
+            FOR EACH ROW WHEN (NEW.next_step IS DISTINCT FROM OLD.next_step) EXECUTE FUNCTION fixture_auto()""")
         original = write_connector_readiness.assert_write_connector_ready
         def checked(ctx, action, params):
             try:
                 require(str(ctx.run_id) == run and str(ctx.org_id) == ORG and ctx.environment_name == ENV, "context")
-                guard(action, params, scope=guard.scope)
-                require(params == shown["arguments"], "approved")
+                data = ordinary_parameters(params)
+                claim = data.pop("_gravitre_idempotency_key", None)
+                require(bool(claim) and db.execute("""SELECT count(*) FROM write_invoke_idempotency
+                    WHERE org_id=%s AND authority_run_id=%s AND invoke_action=%s AND connector_id=%s
+                    AND idempotency_key=%s AND dispatch_committed_at IS NULL""",
+                    (ORG, run, ACTION, CID, claim)).fetchone() == (1,), "claim")
+                guard(action, data, scope=guard.scope)
+                require(data == shown["arguments"], "approved")
             except Refused as exc:
                 checks.append(str(exc))
                 raise ToolValidationError("fixture refusal", code="fixture_refused") from exc
@@ -312,6 +350,7 @@ def test_ordinary(monkeypatch, record_property, key, mode):
         completed = http.post(path + "/resume", json=decision, headers=approver)
         with psycopg.connect(db.info.dsn, autocommit=True) as audit:
             if mode == "revoke":
+                assert audit.execute("SELECT count(*) FROM fixture_automation").fetchone() == (0,)
                 assert checks == ["grant"] and not sent
                 assert audit.execute("SELECT writes,next_step FROM fixture_deal").fetchall() == [(0, None)]
                 assert audit.execute("""SELECT count(*) FROM write_invoke_idempotency
@@ -319,6 +358,7 @@ def test_ordinary(monkeypatch, record_property, key, mode):
                 assert audit.execute("SELECT count(*) FROM intelligence_outcome_events WHERE metadata ? 'governed_receipt'").fetchone() == (0,)
                 record_property("boundary", "revoked after proposal; precommit veto; zero PATCH/dispatch/receipt")
                 return
+            assert checks == ["valid"]
             assert completed.status_code == 200 and completed.json()["status"] == "completed"
             assert checks == ["valid"] and sent == ["PATCH"]
             sealed, = parameters()[fx.APPROVAL_SCOPE_KEY][fx.GATE_SEALS_KEY]
