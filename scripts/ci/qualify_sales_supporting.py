@@ -222,10 +222,10 @@ def test_signed_supporting_play_deferral(monkeypatch, record_property):
             assert actor == fx.SECOND and proof["evidenceFingerprint"] == offer["evidenceFingerprint"]
             assert proof["target"]["value"] == 12000 and proof["target"]["currency"] == "USD"
             record_property("origin", f"goal={goal} revision={rev} decision={decision} run={run} receipt={saved[0]}")
-            observe(db, audit, pg, settings, goal, rev, run, saved, proof, prior_reads, record_property)
+            observe(db, audit, pg, settings, goal, rev, run, saved, actor, proof, prior_reads, record_property)
 
 
-def observe(db, audit, pg, settings, goal, revision, run, saved, proof, prior_reads, record_property):
+def observe(db, audit, pg, settings, goal, revision, run, saved, actor, proof, prior_reads, record_property):
     with pytest.MonkeyPatch.context() as patch:
         db.execute("SET request.jwt.claim.role='service_role'")
         client, observer = MeasurementClient(db, pg), _ReadClient(audit)
