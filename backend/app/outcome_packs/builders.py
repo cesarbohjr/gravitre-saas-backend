@@ -112,6 +112,10 @@ def play(
     steps = list(evidence_steps or [])
     steps.append(agent_step(f"{key}-analyze", f"{name} analysis", agent_seed, task,
                             select=select, select_members=select_members, select_stage=select_stage))
+    from app.outcome_packs.deal_targeting import TARGET_POLICIES
+
+    if key in TARGET_POLICIES:
+        steps[-1]["metadata"]["deal_target_policy"] = TARGET_POLICIES[key]
     steps.extend(action_steps_after or [])
     return {
         "key": key,

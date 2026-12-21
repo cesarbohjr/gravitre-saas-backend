@@ -247,6 +247,26 @@ async def execute_agent_step_with_handoff(
             step_outputs=step_outputs,
         )
 
+    # Only newly declared ordinary sales analyses opt in. No inference from
+    # task prose or client parameters. Never move an edit to a different record.
+    target = None
+    if "deal_target_policy" in metadata:
+        from app.outcome_packs.deal_targeting import choose_deal, matches_proposal
+
+        members = metadata.get("select_members")
+        read_key = members.get("deal_id") if isinstance(members, dict) else None
+        read = (step_outputs or {}).get(read_key) if isinstance(read_key, str) else None
+        if not isinstance(read, dict):
+            raise ValueError("Missing declared deal read")
+        # The opportunity adapter has its own record and evidence contract.
+        if read.get("invoke_action") != "salesforce.query":
+            target = choose_deal(metadata["deal_target_policy"], read, now=datetime.now(timezone.utc))
+            if target is None or next_agent_id or not source_briefing:
+                raise ValueError("No verified deal target for this analysis")
+            source_briefing["deal"] = target
+            task += (f"\nThe only eligible deal_id is {target['id']}. Return just a JSON object for "
+                     "that record with a nonblank hs_next_step as the only property, or abstain.")
+
     source_output = await run_agent_task(
         settings,
         org_id=org_id,
@@ -257,6 +277,9 @@ async def execute_agent_step_with_handoff(
         actor_id=user_id,
         run_id=run_id,
     )
+
+    if target is not None and not matches_proposal(source_output.get("answer"), target):
+        raise ValueError("Deal proposal does not match the verified next-step target")
 
     output: dict[str, Any] = {
         "source_agent_id": agent_id,

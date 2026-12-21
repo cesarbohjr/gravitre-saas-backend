@@ -21,8 +21,31 @@ def filter_open_pipeline(census: dict[str, Any], pipelines: Any) -> dict[str, An
             return None
         return (str(props.get("pipeline") or ""), str(props.get("dealstage") or ""))
 
-    return filter_confirmed_open_records(census, states, record_id=lambda row: row.get("id"),
-                                         record_stage=record_stage)
+    result = filter_confirmed_open_records(
+        census, states, record_id=lambda row: row.get("id"), record_stage=record_stage,
+    )
+    # Preserve an explicit stage probability only for deals in this open read.
+    # It never decides whether a stage is open. Duplicate source keys are ambiguous.
+    raw = pipelines.get("results") if isinstance(pipelines, dict) else pipelines
+    probabilities: dict[tuple[str, str], list[Any]] = {}
+    for pipeline in (raw if isinstance(raw, list) else ()):
+        if not isinstance(pipeline, dict) or not isinstance(pipeline.get("stages"), list):
+            continue
+        for stage in pipeline["stages"]:
+            if isinstance(stage, dict):
+                key = (str(pipeline.get("id", "")).strip(), str(stage.get("id", "")).strip())
+                meta = stage.get("metadata")
+                value = meta.get("probability") if isinstance(meta, dict) else None
+                probabilities.setdefault(key, []).append(value)
+    observed = {}
+    for record in result["results"]:
+        identity = record_stage(record)
+        matches = probabilities.get(identity, []) if identity is not None else []
+        if len(matches) == 1 and type(matches[0]) in (int, float, str):
+            observed[str(record["id"])] = str(matches[0])
+    if observed:
+        result["stage_win_probability_by_deal"] = observed
+    return result
 
 
 def filter_confirmed_open_records(
