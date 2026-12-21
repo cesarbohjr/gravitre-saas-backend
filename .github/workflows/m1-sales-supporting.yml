@@ -55,7 +55,7 @@ jobs:
           assert case.get("name") == "test_signed_supporting_play_deferral"
           assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
           props = list(case.iter("property"))
-          assert Counter(x.get("name") for x in props) == Counter(("origin","loss","deferral","result"))
+          assert Counter(x.get("name") for x in props) == Counter(("origin","registered","source","loss","deferral","checks","result"))
           for p in props:
               print(p.get("name"), p.get("value"))
           PY
