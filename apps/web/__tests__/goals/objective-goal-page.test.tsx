@@ -538,3 +538,26 @@ describe("load failures read plainly (7658146021)", () => {
     expect(retryButton()).toBeDefined()
   })
 })
+
+describe("explicit Goal start", () => {
+  it("retries only the named revision and decision after an uncertain start", async () => {
+    mocks.progress.mockResolvedValue(progress({ revisionId: "rev", singlePlayDecisions: { collect: "decision" } }))
+    mocks.execute.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    mocks.execute.mockResolvedValueOnce({ objectiveId: "goal-1", started: [],
+      steps: [{ playKey: "collect", state: "existing_execution" }] })
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    const click = async (label: string) => {
+      const button = Array.from(document.querySelectorAll("button")).find(b => b.textContent === label)
+      expect(button).toBeDefined()
+      await act(async () => { button!.click(); await new Promise(r => setTimeout(r, 0)) })
+    }
+    await click("Start only this Play")
+    await click("Start selected Play")
+    await click("Retry only Collect overdue invoices")
+    await click("Start selected Play")
+    expect(mocks.execute).toHaveBeenCalledTimes(2)
+    expect(mocks.execute.mock.calls[0]).toEqual(["goal-1", { orgId: "org-a", environment: "production" },
+      expect.any(String), { revisionId: "rev", playKey: "collect", decisionId: "decision" }])
+    expect(mocks.execute.mock.calls[1]).toEqual(mocks.execute.mock.calls[0])
+  })
+})

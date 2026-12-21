@@ -541,6 +541,12 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                   ) : null}
                   <div id="plan-actions" className="mt-4">
                     {researchReview ? <><ObjectiveResearchAction progress={data} scope={scope} onChanged={() => void mutate()} /><p>Research review required before starting another plan.</p></> : <ObjectivePlanActions
+                      key={JSON.stringify([identity?.userId, identity?.workspace, data.objectiveId, data.revisionId])}
+                      choices={data.plan.flatMap(step => {
+                        const decisionId = data.singlePlayDecisions?.[step.playKey]
+                        return typeof decisionId === "string" && decisionId && data.revisionId && step.status === "ready"
+                          ? [{ name: step.name, playKey: step.playKey, revisionId: data.revisionId, decisionId }] : []
+                      })}
                       objectiveId={data.objectiveId}
                       revisionId={data.revisionId}
                       strategyReviewRequired={data.strategyReviewRequired}

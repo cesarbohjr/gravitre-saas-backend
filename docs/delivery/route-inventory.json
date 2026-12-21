@@ -2386,6 +2386,11 @@
   },
   {
     "method": "POST",
+    "path": "/api/goals/objectives/{objective_id}/execute-one",
+    "name": "execute_one_objective_play"
+  },
+  {
+    "method": "POST",
     "path": "/api/goals/objectives/{objective_id}/inputs/confirm",
     "name": "confirm_objective_inputs"
   },

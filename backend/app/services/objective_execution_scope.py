@@ -61,6 +61,7 @@ class ObjectivePlayClaim:
     request_digest: str
     index: int
     intervention_slot: str | None = None
+    single: bool = False
 
     @property
     def run_id(self) -> str:
@@ -76,7 +77,7 @@ class ObjectivePlayClaim:
         ))))
 
     def marker(self) -> dict[str, Any]:
-        return {"version": 1, "environment_id": self.environment_id, "revision": self.revision,
+        return {"version": 1, **({"mode": "single"} if self.single else {}), "environment_id": self.environment_id, "revision": self.revision,
                 "request_digest": self.request_digest, "index": self.index, "key_digest": self.key_digest,
                 **({"intervention_slot": self.intervention_slot} if self.intervention_slot else {})}
 
@@ -134,6 +135,8 @@ def existing_objective_claim(client: Any, claim: ObjectivePlayClaim, *, play_key
            != {k: v for k, v in claim.marker().items() if k != "key_digest"}
     ):
         raise ObjectiveClaimConflict("Idempotency key does not match the saved objective execution")
+    if claim.single and len(row.get("workflow_run_ids") or []) != 1:
+        raise ObjectiveClaimConflict("The selected start is unresolved. Check your runs before retrying.")
     return row
 
 
@@ -157,9 +160,16 @@ def revision_step_run(client: Any, claim: ObjectivePlayClaim, *, play_key: str) 
 
 def reserve_objective_play(client: Any, row: dict, claim: ObjectivePlayClaim) -> dict | None:
     """A confirmed insert owns this dispatch. A duplicate may only read status."""
+    if claim.single:
+        # No fallback to an ordinary insert on an older database. The column and
+        # mandatory competing-writer guard are installed in one transaction.
+        row = {**row, "selected_goal_revision": claim.revision}
     try:
         written = _rows(client.table("play_runs").insert(row))
     except APIError as exc:
+        if ((exc.code == "23514" and exc.message == "Goal selection conflict")
+                or (claim.single and exc.code in {"PGRST204", "42703"})):
+            raise ObjectiveClaimConflict("This revision cannot start that Play. Refresh the plan and check runs.") from exc
         if exc.code != "23505":
             raise
         replay = existing_objective_claim(client, claim, play_key=row["play_key"])

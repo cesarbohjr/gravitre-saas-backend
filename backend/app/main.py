@@ -79,6 +79,7 @@ from app.routers import (
     optimization,
     optimization_suggestions,
     goals,
+    goal_play_selection,
     health,
     org,
     lite,
@@ -872,6 +873,7 @@ app.include_router(watcher_agents.router)
 app.include_router(rag_enhanced.router)
 app.include_router(optimization.router)
 app.include_router(goals.router)
+app.include_router(goal_play_selection.router)
 app.include_router(scim.router)
 app.include_router(ml_models.router)
 app.include_router(llm_models.router)

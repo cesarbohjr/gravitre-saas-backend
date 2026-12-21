@@ -15,7 +15,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { TYPE } from "@/lib/design-system"
-import { objectivesApi, type ObjectiveExecution, type ObjectiveStrategyProposal } from "@/lib/api"
+import { objectivesApi, type ObjectiveExecution, type ObjectivePlayChoice, type ObjectiveStrategyProposal } from "@/lib/api"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { executionHeadline, executionStepView, outcomeUnknown, refusalMessage, stepName } from "@/lib/goals/execution-steps"
 
@@ -28,7 +28,10 @@ function newAttemptKey(): string {
 
 const TONE = { ok: "text-foreground", wait: "text-foreground", stop: "text-danger-text" } as const
 
+type Choice = ObjectivePlayChoice & { name: string }
+
 type Props = {
+  choices?: Choice[]
   objectiveId: string
   revisionId?: string | null
   strategyReviewRequired?: boolean
@@ -44,13 +47,14 @@ type Props = {
  * step. One Idempotency-Key names one attempt and is reused only when that attempt's outcome is
  * unknown, so Core answers with the first result instead of starting runs twice. No auto-retry.
  */
-export function ObjectivePlanActions({ objectiveId, revisionId, strategyReviewRequired, scope, hasReadyStep, onChanged }: Props) {
+export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, strategyReviewRequired, scope, hasReadyStep, onChanged }: Props) {
   const [proposal, setProposal] = useState<ObjectiveStrategyProposal | null>(null)
   const pending = proposal && strategyReviewRequired && proposal.revisionId === revisionId ? proposal : null
   const [busy, setBusy] = useState<"replan" | "execute" | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [execution, setExecution] = useState<ObjectiveExecution | null>(null)
+  const [choice, setChoice] = useState<Choice | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [unknownOutcome, setUnknownOutcome] = useState(false)
   const lock = useRef(false)
@@ -96,7 +100,11 @@ export function ObjectivePlanActions({ objectiveId, revisionId, strategyReviewRe
     setError(null)
     setMessage(null)
     try {
-      const result = await objectivesApi.execute(objectiveId, scope, attemptKey.current)
+      const result = choice
+        ? await objectivesApi.execute(objectiveId, scope, attemptKey.current, {
+            revisionId: choice.revisionId, playKey: choice.playKey, decisionId: choice.decisionId,
+          })
+        : await objectivesApi.execute(objectiveId, scope, attemptKey.current)
       attemptKey.current = null
       setUnknownOutcome(false)
       setExecution(result)
@@ -124,7 +132,7 @@ export function ObjectivePlanActions({ objectiveId, revisionId, strategyReviewRe
         Act on this plan
       </h3>
       <p className={TYPE.bodyMuted}>
-        Starting creates a Play run for each ready step. Writes to your systems still pause for approval, and nothing counts as progress until your systems confirm it.
+        {choices.length ? "Start ready steps runs every eligible step. You can also choose a single Play below." : "Starting creates a Play run for each ready step."} Writes to your systems still pause for approval, and nothing counts as progress until your systems confirm it.
       </p>
       {strategyReviewRequired ? (
         <p className={TYPE.bodyMuted}>A member must review any strategy change. Progress alone does not show that the plan improved.</p>
@@ -154,29 +162,45 @@ export function ObjectivePlanActions({ objectiveId, revisionId, strategyReviewRe
           </div>
         </section>
       ) : null}
+      {choices.length > 0 && !unknownOutcome && !execution && !strategyReviewRequired ? (
+        <div className="space-y-2">
+          {choices.map(item => (
+            <div key={item.playKey} className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm">{item.name}</span>
+              <Button type="button" variant="outline" disabled={!scope || busy !== null}
+                aria-label={`Start only this Play: ${item.name}`}
+                onClick={() => { setChoice(item); setConfirmOpen(true) }}>
+                Start only this Play
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
           <AlertDialogTrigger asChild>
-            <Button type="button" disabled={!scope || busy !== null || !hasReadyStep || execution !== null}>
-              {busy === "execute" ? "Starting…" : unknownOutcome ? "Try starting again" : "Start ready steps"}
+            <Button type="button" onClick={() => { if (!unknownOutcome) setChoice(null) }}
+              disabled={!scope || busy !== null || !hasReadyStep || execution !== null}>
+              {busy === "execute" ? "Starting…" : unknownOutcome ? choice ? `Retry only ${choice.name}` : "Try starting again" : "Start ready steps"}
             </Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Start the ready steps?</AlertDialogTitle>
+              <AlertDialogTitle>{choice ? `Start only ${choice.name}?` : "Start the ready steps?"}</AlertDialogTitle>
               <AlertDialogDescription>
                 {unknownOutcome
                   ? "The last attempt may already have started some steps. Trying again repeats that same attempt, so Core won't start a step twice."
+                  : choice ? "This revision will run only this Play. Other steps will stay unstarted. Run and write approvals still apply."
                   : "Gravitre will start the ready steps and skip advice. Any step that writes to your systems pauses for approval first."}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={() => void execute()}>Start steps</AlertDialogAction>
+              <AlertDialogAction onClick={() => void execute()}>{choice ? "Start selected Play" : "Start steps"}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-        <Button type="button" variant="outline" onClick={() => void replan()} disabled={!scope || busy !== null}>
+        <Button type="button" variant="outline" onClick={() => void replan()} disabled={!scope || busy !== null || unknownOutcome}>
           {busy === "replan" ? "Checking…" : "Re-check plan"}
         </Button>
       </div>

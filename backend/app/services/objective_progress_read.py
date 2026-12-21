@@ -114,6 +114,19 @@ def read_objective_progress(
             progress.get("verifiedWithoutReceipt") or progress.get("attributionUnavailable")
         ):
             progress["attributionStatus"] = "partial"
+    # Offer only currently eligible choices. A failed optional discovery
+    # must never change the persisted progress or its read authorization.
+    from app.config import get_settings
+    settings = get_settings()
+    if (getattr(settings, "app_env", None) in {"dev", "test"} and not progress.get("researchLifecycle")
+            and progress.get("revisionId") and progress["revisionId"] == (goal.get("plan") or {}).get("id")):
+        from app.services.objective_member_selection import selection_options
+        try:
+            options, _ = selection_options(client, settings, org_id, environment_name, goal)
+        except Exception:
+            options = {}
+        if options:
+            progress["singlePlayDecisions"] = options
     return progress
 
 

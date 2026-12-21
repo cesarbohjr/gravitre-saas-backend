@@ -2882,7 +2882,10 @@ export type ObjectiveStrategyProposal = {
   executionAuthorized: false
 }
 
+export type ObjectivePlayChoice = { revisionId: string; playKey: string; decisionId: string }
+
 export type ObjectiveProgress = {
+  singlePlayDecisions?: Record<string, string>
   strategyReviewRequired?: boolean
   revisionId?: string | null
   researchControl?: ObjectiveResearchControl
@@ -3026,11 +3029,11 @@ export const objectivesApi = {
       workspaceScope,
     ),
   /** `idempotencyKey` names one start attempt; send the same key only to retry that attempt. */
-  execute: async (objectiveId: string, workspaceScope: RequestWorkspaceScope, idempotencyKey: string) => {
-    const response = await apiFetch(objectivePath(objectiveId, "/execute"), {
+  execute: async (objectiveId: string, workspaceScope: RequestWorkspaceScope, idempotencyKey: string, choice?: ObjectivePlayChoice) => {
+    const response = await apiFetch(objectivePath(objectiveId, choice ? "/execute-one" : "/execute"), {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
-      body: "{}",
+      body: JSON.stringify(choice ?? {}),
       workspaceScope,
     })
     if (!response.ok) {
