@@ -39,7 +39,7 @@ jobs:
           deps=$!
           pnpm --dir apps/web install --frozen-lockfile
           wait "$deps"
-      - name: Signed PCM to PostgreSQL and both unchanged render assertions
+      - name: Signed PCM through measurement, replay and the unchanged Web consumers
         run: |
           set -euo pipefail
           git diff --exit-code --quiet HEAD -- backend apps/web scripts/ci
@@ -47,7 +47,7 @@ jobs:
           out="$RUNNER_TEMP/join"
           sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" \
             env -i HOME="$RUNNER_TEMP" PATH="$path" CI=true PYTHONPATH=. GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
-              GRAVITRE_JOINED_SOURCE_SHA="$GITHUB_SHA" GRAVITRE_PLAY_JOIN_DIR="$out" \
+              GRAVITRE_JOINED_SOURCE_SHA="$GITHUB_SHA" GRAVITRE_PLAY_JOIN_DIR="$out" M1_JOINED_FIXTURE="$out/continuity.json" \
               GRAVITRE_PLAY_PCM_EVIDENCE="$out/pending.json" GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE="$out/final.json" \
               bash -euo pipefail -c '
                 cd backend
@@ -55,16 +55,29 @@ jobs:
                   --junitxml="$GRAVITRE_PLAY_JOIN_DIR/core.xml" ../scripts/ci/test_voice_play_pcm_join.py
                 test -s "$GRAVITRE_PLAY_PCM_EVIDENCE"
                 test -s "$GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE"
+                test -s "$M1_JOINED_FIXTURE"
                 cd ../apps/web
-                node node_modules/vitest/vitest.mjs run __tests__/gravitre/voice-play-pending-front.test.tsx \
+                tests=(__tests__/gravitre/voice-play-pending-front.test.tsx __tests__/gravitre/m1-consumer-view.test.ts)
+                if test -s "$GRAVITRE_PLAY_JOIN_DIR/voice.json"; then
+                  export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$GRAVITRE_JOINED_SOURCE_SHA"
+                  export GRAVITRE_VOICE_FRONT_EVIDENCE="$GRAVITRE_PLAY_JOIN_DIR/voice.json"
+                  tests+=(__tests__/gravitre/voice-core-business-outcome-proof.test.tsx)
+                else
+                  echo "Voice verifying-to-completed NOT RUN: no original verifying response"
+                fi
+                node node_modules/vitest/vitest.mjs run "${tests[@]}" \
                   --reporter=verbose --reporter=junit --outputFile.junit="$GRAVITRE_PLAY_JOIN_DIR/web.xml"
               '
           python - "$out" <<'PY'
           import sys, xml.etree.ElementTree as ET
-          for name, count in (("core", 3), ("web", 7)):
+          from pathlib import Path
+          voice = Path(sys.argv[1], "voice.json").is_file()
+          for name, count in (("core", 3), ("web", 18 + int(voice))):
               cases = ET.parse(f"{sys.argv[1]}/{name}.xml").findall(".//testcase")
               assert len(cases) == count and all(
                   all(case.find(tag) is None for tag in ("skipped", "failure", "error")) for case in cases)
+              if name == "web":
+                  assert any("holds every M1 rule on the same run" in case.get("name") for case in cases)
               for case in cases:
                   print(case.get("name"))
           PY

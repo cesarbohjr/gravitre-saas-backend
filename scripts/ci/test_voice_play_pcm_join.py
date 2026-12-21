@@ -98,9 +98,19 @@ def pcm_request(patch, http, headers, path, client, settings):
 
     patch.setattr(agent_intelligence, "get_agent_intelligence", SpokenPlanner)
     url = f"/api/voice/pipecat/ws?org_id={ORG}&conversation_id={conversation}"
-    with http.websocket_connect(url) as ws:
-        assert ws.receive_json()["error_class"] == "auth"
-    assert not builds
+    denied = []
+    for case, target, auth, error in (
+        ("missing_token", url, {}, "auth"),
+        ("invalid_token", url, {"Authorization": "Bearer invalid"}, "auth"),
+        ("expired_token", url, signed(REQUESTER, settings, age=3600), "auth"),
+        ("wrong_org", url.replace(ORG, sla.OTHER_ORG), {**headers, "x-org-id": sla.OTHER_ORG}, "forbidden"),
+    ):
+        with http.websocket_connect(target, headers=auth) as ws:
+            assert ws.receive_json()["error_class"] == error
+            close = ws.receive()
+            assert close["type"] == "websocket.close" and close["code"] == 1008
+        assert not builds and not committed
+        denied.append(case)
     with http.websocket_connect(url, headers=headers) as ws:
         assert ws.receive_json()["type"] == "session.ready"
         assert not committed
@@ -111,7 +121,8 @@ def pcm_request(patch, http, headers, path, client, settings):
         response = result.result(timeout=25)
     assert builds == [(REQUESTER, ORG, conversation)] and committed == [conversation]
     assert response.status_code == 200 and response.json()["started"] == [PLAY], response.status_code
-    return audio.STATE["pcm_bytes_in"]
+    return audio.STATE["pcm_bytes_in"], dict(route=voice.pipecat_voice_ws.__name__, acceptedSessions=len(builds),
+                                               deniedBeforePipeline=denied, membership="disposable_postgresql")
 
 
 def setup(patch, client, settings):
@@ -147,25 +158,27 @@ def setup(patch, client, settings):
     return app
 
 
-def signed(actor, settings):
-    now = int(time.time())
+def signed(actor, settings, *, age=0):
+    now = int(time.time()) - age
     token = jwt.encode({"sub": actor, "aud": settings.jwt_audience, "iss": settings.jwt_issuer,
                         "iat": now, "exp": now + 300}, settings.supabase_jwt_secret, algorithm="HS256")
     return {"Authorization": "Bearer " + token, "x-org-id": ORG, "x-environment": ENVIRONMENT}
 
 
-def sdk(db, reader, calls):
+def sdk(db, reader, calls, before_readback):
     def observe(ctx, params, action):
         assert (ctx.org_id, str(ctx.connector_id), params["ticket_id"]) == (ORG, CONNECTOR, "42")
         calls.append(action)
 
     def read(ctx, params):
         observe(ctx, params, READ)
-        account, ticket, state, due = reader.execute(
-            "SELECT account,ticket,state,due_by FROM fixture_source WHERE connector=%s AND ticket=%s",
+        if calls == [READ, ACTIVITY, WRITE, READ]:
+            before_readback()
+        account, ticket, state, due, resolved = reader.execute(
+            "SELECT account,ticket,state,due_by,resolved_at FROM fixture_source WHERE connector=%s AND ticket=%s",
             (ctx.connector_id, params["ticket_id"])).fetchone()
         return sla.NormalizedResult(True, READ, {"ticket": {
-            "id": ticket, "status": state, "due_by": due.isoformat(), "stats": {"resolved_at": None}}},
+            "id": ticket, "status": state, "due_by": due.isoformat(), "stats": {"resolved_at": resolved.isoformat() if resolved else None}}},
             connector_id=ctx.connector_id, measurement_source={"account": account, "connector_id": str(ctx.connector_id),
                                                              "environment": ctx.environment_name, "record_id": ticket})
 
@@ -188,6 +201,98 @@ def sdk(db, reader, calls):
         readiness=lambda _client, org, row, *_a, **_k: org == ORG and str(row["id"]) == CONNECTOR,
         measurement_identity=lambda _client, org, row: ACCOUNT if (
             org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
+
+
+def continuity(http, owner, client, settings, reader, goal, run, sha, folder, calls):
+    """Record signed HTTP responses and independent PG evidence without enriching either body."""
+    from datetime import UTC, datetime, timedelta
+
+    scope = {"orgId": ORG, "environment": ENV_ID}
+    progress = f"/api/goals/objectives/{goal}/progress"
+    readout = f"/api/business-outcomes/{run}"
+    stages = []
+    refusals = []
+    # Match the existing installed SLA fixture's measurement clock. Store real
+    # UTC capture times separately from the simulated scheduler's as-of input.
+    assert reader.execute("SELECT id::text FROM environments WHERE org_id=%s AND name=%s AND is_active",
+                          (ORG, ENVIRONMENT)).fetchall() == [(ENV_ID,)]
+
+    def get(path, *, org=ORG):
+        request = str(uuid4())
+        response = http.get(path, headers={**owner, "x-org-id": org, "x-request-id": request})
+        sent = response.request
+        assert sent.headers["x-request-id"] == request and sent.headers["x-environment"] == ENVIRONMENT
+        assert sent.headers["authorization"] == owner["Authorization"]
+        ctx = dict(captureId=str(uuid4()), requestId=sent.headers["x-request-id"], recordedBy="signed-pcm-sla",
+                   transport="http", timeZone="UTC", authenticated=True, orgId=sent.headers["x-org-id"],
+                   environment=ENV_ID, method=sent.method, path=sent.url.path,
+                   capturedAt=datetime.now(UTC).isoformat(timespec="milliseconds"))
+        if org != ORG:
+            assert response.status_code == 403
+            refusals.append(dict(case="wrong_workspace", capture=dict(
+                context=ctx, status=response.status_code, body=response.json())))
+            return
+        assert response.status_code == 200, response.status_code
+        body = response.json()
+        item = dict(context=ctx, status=response.status_code, body=body)
+        if path == readout:
+            item.update(answerKind="outcome_readout", body=body["businessOutcome"])
+        return item
+
+    def stage(phase):
+        time.sleep(.005)  # Front compares millisecond timestamps.
+        main = get(progress)
+        voice = get(readout)
+        assert main["body"]["objectiveId"] == goal
+        assert voice["body"]["runId"] == run
+        total = main["body"]["attributedToObjective"].get(sla.METRIC)
+        assert total == (None if phase == "before_measurement" else 1), (phase, total)
+        print("continuity", phase, "total", total, "links", "linkedRecords" in main["body"],
+              "readout goal", "objectiveId" in voice["body"], "receipt", "receiptId" in voice["body"])
+        stages.append(dict(label=phase, scope=scope, originatingGoalId=goal, runId=run, metricKey=sla.METRIC,
+                           goals={goal: main["body"]}, voiceOutcome=voice["body"],
+                           evidence=dict(phase=phase, goal=main, voice=voice)))
+
+    def events():
+        return [r[0] for r in reader.execute(
+            "SELECT to_jsonb(e.*) FROM intelligence_outcome_events e WHERE org_id=%s AND workflow_run_id=%s "
+            "ORDER BY id", (ORG, run)).fetchall()]
+
+    action, = events()
+    receipt = action["metadata"]["governed_receipt"]
+    assert receipt["runId"] == run
+    assert reader.execute("SELECT id::text FROM write_invoke_idempotency WHERE org_id=%s "
+                          "AND authority_run_id=%s AND status='completed' AND dispatch_claim_generation=claim_generation",
+                          (ORG, run)).fetchall() == [(receipt["receiptId"],)]
+    for path in (progress, readout):
+        get(path, org=sla.OTHER_ORG)
+    stage("before_measurement")
+    tick = datetime.now(UTC) + timedelta(hours=3)
+    reread = sla.measurement.tool_reader(client, ORG, settings=settings, environment_name=ENVIRONMENT,
+                                         connector_id=CONNECTOR)
+
+    def measure():
+        return sla.measurement.measure_actioned_row(client, ORG, action, reader=reread, now=tick).as_dict()
+
+    # The approved status change cannot establish when the ticket resolved.
+    n = len(calls)
+    assert measure()["verified"] == 0 and calls[n:] == [READ] and events() == [action]
+    assert reader.execute("UPDATE fixture_source SET resolved_at=clock_timestamp() WHERE connector=%s "
+                          "AND account=%s AND ticket='42' AND state='resolved' AND writes=1 AND resolved_at IS NULL",
+                          (CONNECTOR, ACCOUNT)).rowcount == 1
+    n = len(calls)
+    assert measure()["verified"] == 1 and calls[n:] == [READ]
+    settled = events()
+    decision, = [e for e in settled if e["metadata"]["verification_state"] == "VERIFIED SUCCESS"]
+    assert len(settled) == 2 and decision["metadata"]["governed_receipt"] == receipt
+    assert decision["metadata"]["verified_from_actioned_outcome_id"] == action["id"]
+    stage("after_attestation")
+    assert measure()["verified"] == 0 and events() == settled
+    stage("after_replay")
+    assert calls.count(WRITE) == 1
+    evidence = dict(provenance="joined", source=sha, timeZone="UTC", measurementAsOf=tick.isoformat(),
+                    stages=stages, refusals=refusals)
+    (folder / "continuity.json").write_text(json.dumps(evidence))
 
 
 def capture(http, headers, run):
@@ -243,7 +348,8 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
             app = setup(monkeypatch, client, settings)
             http = TestClient(app)
             calls = []
-            sdk(db, reader, calls)
+            observed = []
+            sdk(db, reader, calls, lambda: observed.append(capture(http, owner, run)))
             owner, reviewer = signed(REQUESTER, settings), signed(REVIEWER, settings)
             created = http.post("/api/goals/objectives", headers=owner,
                                 json={"statement": "Improve SLA compliance", "definitionConfirmed": True})
@@ -269,7 +375,7 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
                                       "AND ticket='42'", (CONNECTOR, ACCOUNT)).fetchone()
 
             assert not links() and not votes() and source() == ("open", 0)
-            count = pcm_request(monkeypatch, http, owner, f"/api/goals/objectives/{goal}/execute",
+            count, voice_auth = pcm_request(monkeypatch, http, owner, f"/api/goals/objectives/{goal}/execute",
                                 client, settings)
             (run, state, params, installed), = reader.execute(
                 "SELECT id::text,status,parameters,workflow_version_id::text FROM workflow_runs WHERE org_id=%s",
@@ -319,3 +425,14 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
                          independentReadback=True, nexusAdmission="rejected_no_governed_measurement")
             (folder / "final.json").write_text(json.dumps(final))
             print("Separate reviewer, sealed write confirmation, one verified readback, replay refused, no learning")
+            waiting, = observed
+            print("Source readback boundary", waiting["status"],
+                  (waiting.get("sections", {}).get("verification") or {}).get("verified"),
+                  voice_auth["deniedBeforePipeline"])
+            if waiting["status"] == "verifying":
+                voice_report = dict(sourceSha=sha, providerMode="synthetic", voiceIngress="pcm_websocket",
+                                    voiceAuth=voice_auth, pending=waiting, completed=completed,
+                                    nexusAdmission=final["nexusAdmission"])
+                (folder / "voice.json").write_text(json.dumps(voice_report))
+            continuity(http, owner, client, settings, reader, goal, run, sha, folder, calls)
+            assert links() == reservations and votes() == [(run, REVIEWER)] and source() == ("resolved", 1)
