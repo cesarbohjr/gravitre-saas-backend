@@ -9968,3 +9968,24 @@ The [fresh database](https://github.com/cesarbohjr/gravitre-saas-backend/blob/1c
 | failed / not_run | No new failures. Source review only. No history generation, comparison registration, execution or reruns. Earlier stops stand. |
 | status_by_requirement | G3-9 partial. G3-10 separate changed comparable decision unverified. Both Nexus gates remain open. |
 | remaining_blockers / next_action | First establish both primary steps on the same saved signed revenue Goal with the full candidate list, matching account, recipe, approval and open stalled record. No dispatch needed for that check. A primary needs its own five qualifying observations. Independent review remains outstanding. |
+
+#### Signed revenue eligibility on one saved Goal
+
+**The two primary Plays are eligible together at planning time.** The [ordinary signed fixture](https://github.com/cesarbohjr/gravitre-saas-backend/blob/82fc0e7fcfb0942fbbbdfcd9427b26c2d72af465/scripts/ci/qualify_crm_deal_preflight.py#L153-L218) created a disposable signed Goal for USD 10,000 in won revenue next week. The member’s GET of its progress and a separate read-only PostgreSQL connection agreed on revision `bf98f9ea-3e31-4d1b-ae84-8ff8e04484f4` of Goal `3b1c1c9e-bed9-483c-8f38-986747704a15` in workspace `a00e4232-d4cc-4072-8537-2215afde2fde`. The workspace had one active fixture connector and an open deal inactive for more than 30 days. No prior outcome was needed.
+
+| Position in unfiltered plan | Primary Play | Measurement | Required approvals |
+|---|---|---|---|
+| 1 | Pipeline Progression | won_revenue · crm-deal-progress · receipt_required | crm.deal.update and approve-stage-change, always |
+| 2 | Stalled Deal Recovery | won_revenue · crm-deal-progress · receipt_required | crm.deal.update and approve-next-step, always |
+
+Both steps resolved to `hubspot.deals.search` and `hubspot.deals.update`. The remaining order was Deal Risk Review, Forecast Hygiene, Meeting Next Step Coach and Meeting to Opportunity. The account and deal are fixture context. Planning did not pin an execution record or authorize a change. The deal retained zero writes and no next step. SQL found zero installations, Play runs, workflow runs, approvals, write idempotency rows, outcome events, learning signals and strategy records. No selection candidate IDs were saved.
+
+| Field | Disposition |
+|---|---|
+| development_sha / tree_sha | [82fc0e7fcfb0942fbbbdfcd9427b26c2d72af465](https://github.com/cesarbohjr/gravitre-saas-backend/commit/82fc0e7fcfb0942fbbbdfcd9427b26c2d72af465) / `f4c22582168b2d9e8759b151fc7896518e374707` |
+| track / milestone / requirement_ids / owner | Integration / M1 / G3-10, NEXUS-DG-001, NEXUS-LEARN-001 / Integration Lead |
+| changed_paths | [Test](https://github.com/cesarbohjr/gravitre-saas-backend/blob/82fc0e7fcfb0942fbbbdfcd9427b26c2d72af465/scripts/ci/qualify_revenue_eligibility.py) and [isolated workflow](https://github.com/cesarbohjr/gravitre-saas-backend/blob/82fc0e7fcfb0942fbbbdfcd9427b26c2d72af465/.github/workflows/m1-revenue-eligibility.yml). Documentation in this ledger, acceptance checklist, gap ledger and concurrent candidate crosswalk. No product or policy change. |
+| evidence_urls / passed | [50836046894 · job 156895482363](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50836046894/job/156895482363), attempt 1. [JUnit and source](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50836046894/artifacts/17454010390) · GitHub digest `sha256:9da256990d62df154ded8b2a90eadd5ff62343bb442cea7042c049c569cfa35b`. `test_signed_revenue_primary_eligibility` passed, zero skips, one pytest warning about the deprecated Starlette HTTP 422 constant. |
+| failed / not_run | No failure. No installation, dispatch, measurement, history generation, comparison, registration or live calls. No earlier study result changed. |
+| status_by_requirement | G3-10 configuration verified only. Later comparable saved change, Decision Genome benefit, learning qualification and M1 remain open. |
+| remaining_blockers / next_action | Retain the full plan and five-observation requirement per Play. The earlier supporting receipt cannot supply either primary's history. Independent review is needed before a separate evaluation. No authorization to run one follows from eligibility. |
