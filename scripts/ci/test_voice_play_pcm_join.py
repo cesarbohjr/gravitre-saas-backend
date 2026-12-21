@@ -35,12 +35,12 @@ pytestmark = sla.requires_pg
 COMMAND = "Run the SLA rescue play for ticket forty two and ask for approval"
 
 
-def pcm_request(patch, app, http, headers, path, client, settings):
+def pcm_request(patch, http, headers, path, client, settings):
     from app.operators import agent_intelligence
     from app.services import shared_turn_preparation as turns
     from app.services.pipecat_voice import pipeline
     from app.services.pipecat_voice.stt_factory import STT_FLUX
-    from app.services.speculative_execution import is_speculative
+    from app.services.speculative_execution import block_if_speculative, is_speculative
     from tests.e2e import pipecat_voice_harness_server as audio
 
     result = Future()
@@ -49,6 +49,7 @@ def pcm_request(patch, app, http, headers, path, client, settings):
     patch.setattr(audio, "USER_ID", REQUESTER)
     patch.setattr(audio, "USER_UTTERANCE", COMMAND)
     patch.setattr(audio, "STATE", {"pcm_bytes_in": 0})
+    patch.setattr(sla.repository, "get_supabase_client", lambda _: client)
     patch.setattr(voice, "get_settings", lambda: settings)
     patch.setattr(voice, "get_supabase_client", lambda _: client)
     patch.setattr(voice, "assert_voice_org_enabled", lambda *_a, **_k: {})
@@ -74,6 +75,9 @@ def pcm_request(patch, app, http, headers, path, client, settings):
 
     class SpokenPlanner:
         async def execute_task_streaming(self, **kw):
+            # Decline speculative planning before touching the result channel.
+            # The normal coordinator must deliver a committed turn instead.
+            block_if_speculative("start installed Play")
             try:
                 assert not is_speculative() and kw["spoken_mode"]
                 assert (kw["user_id"], kw["org_id"], kw["conversation_id"]) == (REQUESTER, ORG, conversation)
@@ -206,6 +210,7 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
             pg.meter = pg.review_probe = None
             client = sla.InstalledClient(db, pg)
             db.execute("SET request.jwt.claim.role='service_role'")
+            db.execute("CREATE TABLE IF NOT EXISTS conversations(id uuid, org_id uuid, user_id uuid,last_summary text)")
             db.execute("INSERT INTO organizations VALUES (%s,NULL)", (ORG,))
             db.execute("INSERT INTO environments VALUES (%s,%s,%s,true)", (ENV_ID, ORG, ENVIRONMENT))
             for actor in (REQUESTER, REVIEWER):
@@ -251,7 +256,7 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
                                       "AND ticket='42'", (CONNECTOR, ACCOUNT)).fetchone()
 
             assert not links() and not votes() and source() == ("open", 0)
-            count = pcm_request(monkeypatch, app, http, owner, f"/api/goals/objectives/{goal}/execute",
+            count = pcm_request(monkeypatch, http, owner, f"/api/goals/objectives/{goal}/execute",
                                 client, settings)
             (run, state, params, installed), = reader.execute(
                 "SELECT id::text,status,parameters,workflow_version_id::text FROM workflow_runs WHERE org_id=%s",
