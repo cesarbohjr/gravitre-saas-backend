@@ -35,12 +35,20 @@ MAX_ARGUMENT_BYTES = 16_384
 # catalog, the assistant or write routing. A spec that has its own schema always wins.
 OBJECTIVE_WRITE_INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     # NEXUS deals_won preflight: member confirmation v2 for pipeline-progression and
-    # stalled-deal-recovery. Closed, and an update must change at least one property.
+    # stalled-deal-recovery. Founder ruling (2026-12-21): only the approved next-step field.
+    # No stage, amount, close date, pipeline or any other property: a Play can never mark
+    # its own deal won; a win counts only from a later independent read of the same deal.
     "hubspot.deals.update": {
         "type": "object",
         "properties": {
             "deal_id": {"type": "string"},
-            "properties": {"type": "object", "minProperties": 1},
+            "properties": {
+                "type": "object",
+                "properties": {"hs_next_step": {"type": "string", "pattern": r"\S", "maxLength": 2000}},
+                "required": ["hs_next_step"],
+                "additionalProperties": False,
+                "minProperties": 1,
+            },
             "connector_id": {"type": "string"},
         },
         "required": ["deal_id", "properties"],
@@ -152,6 +160,29 @@ def _no_placeholder(value: Any) -> bool:
     return value is None or isinstance(value, (bool, int, float))
 
 
+def _check_object(name: str, value: dict[str, Any], declared: dict[str, Any]) -> None:
+    """One nested level: declared field types, required fields, closure and text patterns."""
+    import re
+
+    fields = declared["properties"]
+    if declared.get("additionalProperties") is False and set(value) - set(fields):
+        raise WriteContractUnavailable(f"{name} may only set: " + ", ".join(sorted(fields)))
+    for field in declared.get("required") or []:
+        if field not in value:
+            raise WriteContractUnavailable(f"{name} must set {field}")
+    for field, item in value.items():
+        spec = fields.get(field)
+        if not isinstance(spec, dict):
+            continue
+        if "type" in spec and not _type_ok(item, spec["type"]):
+            raise WriteContractUnavailable(f"{name}.{field} has the wrong type")
+        if isinstance(item, str):
+            if "pattern" in spec and not re.search(spec["pattern"], item):
+                raise WriteContractUnavailable(f"{name}.{field} must be a confirmed value")
+            if "maxLength" in spec and len(item) > int(spec["maxLength"]):
+                raise WriteContractUnavailable(f"{name}.{field} is too long")
+
+
 def validate_arguments(contract: WriteContract, arguments: Any, *, connector_id: str) -> dict[str, Any]:
     """Literal arguments that satisfy the action's input schema, bound to ``connector_id``.
 
@@ -186,6 +217,8 @@ def validate_arguments(contract: WriteContract, arguments: Any, *, connector_id:
             raise WriteContractUnavailable(f"{key} must be a confirmed value")
         if isinstance(value, dict) and len(value) < int(declared.get("minProperties") or 0):
             raise WriteContractUnavailable(f"{key} must not be empty")
+        if isinstance(value, dict) and isinstance(declared.get("properties"), dict):
+            _check_object(key, value, declared)
     missing = [key for key in schema.get("required") or [] if bound.get(key) in (None, "")]
     if contract.record_param and bound.get(contract.record_param) in (None, ""):
         missing.append(contract.record_param)

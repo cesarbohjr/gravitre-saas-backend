@@ -288,6 +288,21 @@ def _contract(action: Any):
         raise CapabilityBindingRequired(str(exc)) from exc
 
 
+# The deal write may only add a next step to a deal HubSpot reports open (founder ruling 2026-12-21).
+OPEN_RECORD_WRITE_ACTIONS = frozenset({"hubspot.deals.update"})
+
+
+def _record_open(contract: Any, data: dict[str, Any]) -> bool:
+    """For the deal write: HubSpot affirmatively reports the deal open. Anything else refuses."""
+    if contract.action not in OPEN_RECORD_WRITE_ACTIONS:
+        return True
+    deal = data.get("deal") if isinstance(data, dict) else None
+    props = deal.get("properties") if isinstance(deal, dict) else None
+    return (isinstance(props, dict) and str(props.get("hs_is_closed")).lower() == "false"
+            and str(props.get("hs_is_closed_won") or "false").lower() == "false"
+            and str((deal or {}).get("id") or "") != "")
+
+
 def _scope_for_governed_write(client: Any, scope: BindingScope, connector_id: str, contract: Any) -> str:
     """The connector revision this binding pins, after every authority check."""
     actor = _one(client.table("organization_members").select("org_id,user_id,role")
@@ -361,6 +376,8 @@ def bind_governed_write_input(
         if (not getattr(result, "success", False) or getattr(result, "connector_id", None) != connector_id
                 or not isinstance(getattr(result, "data", None), dict) or not result.data):
             raise CapabilityBindingRequired("The connected system did not confirm the selected record")
+        if not _record_open(contract, result.data):
+            raise CapabilityBindingRequired("The connected system did not confirm the selected record is open")
         observed = digest_plan_args({"read_action": contract.read_action, "data": result.data})
     if _scope_for_governed_write(client, scope, connector_id, contract) != revision:
         raise CapabilityBindingRequired("Connector authority changed during verification")
@@ -820,3 +837,5 @@ def verify_governed_write_before_dispatch(ctx: Any, params: dict[str, Any], mark
     if (not getattr(result, "success", False) or getattr(result, "connector_id", None) != connector_id
             or not isinstance(getattr(result, "data", None), dict) or not result.data):
         raise refuse("record", "The connected system did not confirm the approved record before the write")
+    if not _record_open(contract, result.data):
+        raise refuse("record", "The approved record is no longer open")

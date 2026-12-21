@@ -85,9 +85,13 @@ def test_arguments_are_typed_closed_literal_and_bound_to_the_selected_connector(
             validate_arguments(contract, bad, connector_id=CONNECTOR)
 
 
+NEXT = {"hs_next_step": "Schedule a follow-up"}
+
+
 def test_deal_update_has_an_objective_only_contract_bound_to_its_deal_reread():
     # NEXUS deals_won preflight: member confirmation v2 refused hubspot.deals.update before any
-    # authority check, read, approval or receipt. Founder approved this one action only.
+    # authority check, read, approval or receipt. Founder approved this one action only, and
+    # (2026-12-21) only the approved next-step field: no stage change of any kind.
     from app.connectors.action_catalog.registry import get_action_spec
     from app.services.objective_write_contract import OBJECTIVE_WRITE_INPUT_SCHEMAS
 
@@ -96,26 +100,42 @@ def test_deal_update_has_an_objective_only_contract_bound_to_its_deal_reread():
     contract = resolve_write_contract("hubspot.deals.update")
     assert (contract.vendor, contract.record_param, contract.read_action, contract.read_record_param,
             contract.recipe_key) == ("hubspot", "deal_id", "hubspot.deals.get", "deal_id", "crm-deal-progress")
-    ok = validate_arguments(contract, {"deal_id": "9001", "properties": {"dealstage": "closedwon"}},
-                            connector_id=CONNECTOR)
-    assert ok == {"deal_id": "9001", "properties": {"dealstage": "closedwon"}, "connector_id": CONNECTOR}
+    ok = validate_arguments(contract, {"deal_id": "9001", "properties": NEXT}, connector_id=CONNECTOR)
+    assert ok == {"deal_id": "9001", "properties": NEXT, "connector_id": CONNECTOR}
     assert record_id(contract, ok) == "9001"
     # The resolved contract is a copy: a caller cannot widen the shared schema.
     contract.input_schema["properties"]["owner"] = {"type": "string"}
-    assert "owner" not in resolve_write_contract("hubspot.deals.update").input_schema["properties"]
-    for bad in (
-        {"deal_id": "9001"},                                          # nothing to update
-        {"deal_id": "9001", "properties": {}},                        # a no-op update earns no receipt
-        {"properties": {"dealstage": "closedwon"}},                   # missing the deal it changes
-        {"deal_id": 9001, "properties": {"dealstage": "closedwon"}},  # typed: string id
-        {"deal_id": "9001", "properties": "closedwon"},               # typed: property map
-        {"deal_id": "9001", "properties": {"dealstage": "closedwon"}, "stage": "x"},  # closed schema
-        {"deal_id": "$DEAL_ID", "properties": {"dealstage": "closedwon"}},            # placeholder
-        {"deal_id": "9001", "properties": {"dealstage": "$STAGE"}},                  # nested placeholder
-        {"deal_id": "9001", "properties": {"dealstage": "closedwon"}, "connector_id": OTHER},
-    ):
-        with pytest.raises(WriteContractUnavailable):
-            validate_arguments(contract, bad, connector_id=CONNECTOR)
+    contract.input_schema["properties"]["properties"]["properties"]["dealstage"] = {"type": "string"}
+    fresh = resolve_write_contract("hubspot.deals.update").input_schema["properties"]
+    assert "owner" not in fresh and set(fresh["properties"]["properties"]) == {"hs_next_step"}
+
+
+@pytest.mark.parametrize("arguments", [
+    {"deal_id": "9001"},                                             # nothing to update
+    {"deal_id": "9001", "properties": {}},                           # a no-op update earns no receipt
+    {"deal_id": "9001", "properties": {"dealstage": "closedwon"}},   # terminal stage
+    {"deal_id": "9001", "properties": {"dealstage": "closedlost"}},
+    {"deal_id": "9001", "properties": {"dealstage": "qualifiedtobuy"}},  # any stage change
+    {"deal_id": "9001", "properties": {**NEXT, "dealstage": "closedwon"}},  # mixed
+    {"deal_id": "9001", "properties": {"amount": "50"}},
+    {"deal_id": "9001", "properties": {"closedate": "2026-12-21"}},
+    {"deal_id": "9001", "properties": {"pipeline": "other"}},
+    {"deal_id": "9001", "properties": {"hs_next_step": " "}},        # blank
+    {"deal_id": "9001", "properties": {"hs_next_step": 5}},          # not text
+    {"deal_id": "9001", "properties": {"hs_next_step": "x" * 2001}},
+    {"deal_id": "9001", "properties": {"hs_next_step": "$STEP"}},    # nested placeholder
+    {"properties": NEXT},                                            # missing the deal it changes
+    {"deal_id": 9001, "properties": NEXT},                           # typed: string id
+    {"deal_id": "9001", "properties": "Schedule"},                   # typed: property map
+    {"deal_id": "9001", "properties": NEXT, "stage": "x"},           # closed schema
+    {"deal_id": "$DEAL_ID", "properties": NEXT},                     # placeholder
+    {"deal_id": "9001", "properties": NEXT, "connector_id": OTHER},
+], ids=["no-properties", "empty", "won", "lost", "open-stage", "mixed", "amount", "close-date", "pipeline",
+        "blank", "non-text", "too-long", "nested-placeholder", "no-deal", "int-deal", "map-type", "closed",
+        "placeholder", "other-connector"])
+def test_deal_update_accepts_only_the_approved_next_step_field(arguments):
+    with pytest.raises(WriteContractUnavailable):
+        validate_arguments(resolve_write_contract("hubspot.deals.update"), arguments, connector_id=CONNECTOR)
 
 
 def test_a_catalog_schema_always_wins_over_the_objective_contract():
@@ -142,7 +162,8 @@ def _chain(rows):
     return m
 
 
-def _world(*, role="admin", vendor="freshservice", action=UPDATE, status="active", updated=REVISION, auth="managed"):
+def _world(*, role="admin", vendor="freshservice", action=UPDATE, status="active", updated=REVISION, auth="managed",
+           config=None):
     tables = {
         "organization_members": [{"org_id": ORG, "user_id": ACTOR, "role": role}],
         "environments": [{"id": ENV, "org_id": ORG, "name": "synthetic", "created_at": "2026-12-01T00:00:00+00:00"}],
@@ -153,7 +174,8 @@ def _world(*, role="admin", vendor="freshservice", action=UPDATE, status="active
         {"playKey": "play-1", "capabilityActions": {"w": action}, "capabilityVendors": {"w": action.split(".")[0]}},
     ]}}
     connector = {"id": CONNECTOR, "org_id": ORG, "environment": "synthetic", "vendor": vendor, "status": status,
-                 "created_at": "2026-12-02T00:00:00+00:00", "updated_at": updated, "config": {"auth_provider": auth}}
+                 "created_at": "2026-12-02T00:00:00+00:00", "updated_at": updated,
+                 "config": config if config is not None else {"auth_provider": auth}}
     patches = [
         patch.object(binding, "load_objective", return_value=objective),
         patch.object(binding, "objective_environment_id", return_value=ENV),
@@ -194,22 +216,75 @@ def test_bind_a_create_needs_no_record_read():
     assert (out.record_id, out.read_action, out.observed_digest) == (None, None, None)
 
 
-def test_bind_a_deal_update_rereads_the_deal_on_the_selected_connector():
-    deal = "hubspot.deals.update"
-    world = _world(vendor="hubspot", action=deal)
-    read = lambda ctx, action, params: SimpleNamespace(
-        success=True, connector_id=CONNECTOR, data={"deal": {"id": "9001", "dealstage": "appointmentscheduled"}})
-    out, reader = _bind(binding.GovernedWriteInput(
-        CONNECTOR, deal, {"deal_id": "9001", "properties": {"dealstage": "closedwon"}}), world=world, read=read)
+DEAL = "hubspot.deals.update"
+MANAGED = {"auth_provider": "managed"}
+# The connector row the native HubSpot OAuth callback stores. It stays refused for every governed
+# write until grant evidence and the confirmation RPC can prove the same account and authority.
+NATIVE = {"auth_type": "oauth", "oauth_provider": "hubspot", "oauth_environment": "synthetic", "hub_id": "23501"}
+
+
+def _deal(stage="appointmentscheduled", closed="false", won="false", deal_id="9001"):
+    return lambda ctx, action, params: SimpleNamespace(success=True, connector_id=CONNECTOR, data={"deal": {
+        "id": deal_id, "properties": {"dealstage": stage, "hs_is_closed": closed, "hs_is_closed_won": won}}})
+
+
+def _bind_deal(*, config=None, read=None, **world_kw):
+    world_kw.setdefault("vendor", "hubspot")
+    world = _world(action=DEAL, config=dict(MANAGED) if config is None else config, **world_kw)
+    return _bind(binding.GovernedWriteInput(CONNECTOR, DEAL, {"deal_id": "9001", "properties": NEXT}),
+                 world=world, read=read or _deal())
+
+
+def test_bind_a_deal_update_rereads_the_open_deal():
+    out, reader = _bind_deal()
     _, action, params = reader.call_args.args
     assert action == "hubspot.deals.get" and params == {"connector_id": CONNECTOR, "deal_id": "9001"}
-    assert (out.action, out.record_id, out.read_action) == (deal, "9001", "hubspot.deals.get")
+    assert (out.action, out.record_id, out.read_action, out.connector_revision) == (
+        DEAL, "9001", "hubspot.deals.get", REVISION)
+    assert out.arguments == {"deal_id": "9001", "properties": NEXT, "connector_id": CONNECTOR}
     assert len(out.observed_digest) == 64
-    # Authority is unchanged: a member, or a connector for another system, still cannot bind it.
-    for kw in ({"role": "member"}, {"vendor": "freshservice"}):
-        with pytest.raises(binding.CapabilityBindingRequired):
-            _bind(binding.GovernedWriteInput(CONNECTOR, deal, {"deal_id": "9001", "properties": {"a": 1}}),
-                  world=_world(action=deal, **kw), read=read)
+
+
+@pytest.mark.parametrize(("change", "kw"), [
+    ("member", {"role": "member"}),
+    ("other-system", {"vendor": "freshservice"}),
+    ("inactive", {"status": "disconnected"}),
+    ("api-key", {"config": {"auth_provider": "api_key"}}),
+    ("closed-won", {"read": _deal("closedwon", "true", "true")}),
+    ("closed-lost", {"read": _deal("closedlost", "true")}),
+    ("open-unknown", {"read": _deal(closed=None)}),
+    ("won-flag", {"read": _deal(won="true")}),
+    ("no-deal-id", {"read": _deal(deal_id="")}),
+], ids=lambda v: v if isinstance(v, str) else "")
+def test_bind_refuses_a_deal_update_outside_its_safeguards(change, kw):
+    with pytest.raises(binding.CapabilityBindingRequired):
+        _bind_deal(**kw)
+
+
+@pytest.mark.parametrize("config", [
+    NATIVE,
+    {**NATIVE, "auth_provider": "oauth"},
+    {**NATIVE, "oauth_environment": "production"},
+], ids=["native-oauth", "oauth-provider-label", "other-workspace"])
+@pytest.mark.parametrize("action", [DEAL, CREATE])
+def test_native_oauth_stays_refused_before_any_read(config, action):
+    args = {"deal_id": "9001", "properties": NEXT} if action == DEAL else {"email": "a@example.test"}
+    world = _world(vendor="hubspot", action=action, config=dict(config))
+    with pytest.raises(binding.CapabilityBindingRequired, match="authorized managed connector"):
+        _bind(binding.GovernedWriteInput(CONNECTOR, action, args), world=world,
+              read=lambda *a: pytest.fail("no record read before connector authority"))
+
+
+def test_a_connection_change_during_confirmation_withholds_the_binding():
+    client, patches, connector = _world(vendor="hubspot", action=DEAL, config=dict(MANAGED))
+
+    def read(ctx, action, params):
+        connector["updated_at"] = "2026-12-05T00:00:00+00:00"  # e.g. reconnected to another account
+        return _deal()(ctx, action, params)
+
+    with pytest.raises(binding.CapabilityBindingRequired):
+        _bind(binding.GovernedWriteInput(CONNECTOR, DEAL, {"deal_id": "9001", "properties": NEXT}),
+              world=(client, patches, connector), read=read)
 
 
 @pytest.mark.parametrize("read", [
@@ -447,6 +522,55 @@ def test_dispatch_verify_refuses_before_anything_is_sent(kw, code):
                 binding.verify_governed_write_before_dispatch(ctx, params, _marker())
         else:
             _verify(params, **kw)
+    assert exc.value.code == f"governed_binding_{code}"
+
+
+def _deal_marker(properties=None):
+    args = {"deal_id": "9001", "properties": properties or NEXT, "connector_id": CONNECTOR}
+    return {"version": 2, "scope": {"org_id": ORG, "environment_name": "synthetic"}, "action": DEAL,
+            "connectorRevision": REVISION, "arguments": args, "recordId": "9001",
+            "readAction": "hubspot.deals.get", "observedDigest": "a" * 64}
+
+
+def _verify_deal(*, params=None, config=None, read=None, marker=None, **connector_kw):
+    connector = {"id": CONNECTOR, "org_id": ORG, "environment": "synthetic", "vendor": "hubspot",
+                 "status": "active", "updated_at": REVISION, "config": dict(MANAGED) if config is None else config,
+                 **connector_kw}
+    ctx = SimpleNamespace(client=MagicMock(), org_id=ORG, environment_name="synthetic")
+    with patch.object(binding, "get_connector", return_value=connector), _read(read or _deal()) as reader:
+        binding.verify_governed_write_before_dispatch(
+            ctx, params or {"deal_id": "9001", "properties": NEXT, "connector_id": CONNECTOR},
+            marker or _deal_marker())
+    return reader
+
+
+def test_dispatch_verify_passes_a_deal_update_and_rereads_the_open_deal():
+    reader = _verify_deal()
+    assert reader.call_args.args[1:] == ("hubspot.deals.get", {"connector_id": CONNECTOR, "deal_id": "9001"})
+
+
+@pytest.mark.parametrize(("kw", "code"), [
+    ({"updated_at": "2026-12-05T00:00:00+00:00"}, "connector"),            # connection revision moved
+    ({"environment": "production"}, "connector"),
+    ({"config": dict(NATIVE)}, "connector"),                                # native OAuth stays refused
+    ({"config": {**NATIVE, "auth_provider": "oauth"}}, "connector"),
+    ({"read": _deal("closedwon", "true", "true")}, "record"),               # closed since approval
+    ({"read": _deal("closedlost", "true")}, "record"),
+    ({"read": _deal(closed=None)}, "record"),
+    ({"params": {"deal_id": "9001", "properties": {"hs_next_step": "Other"}, "connector_id": CONNECTOR}},
+     "arguments"),
+    # A retry or tampered seal that sets a stage fails the contract before anything is sent.
+    ({"params": {"deal_id": "9001", "properties": {"dealstage": "closedwon"}, "connector_id": CONNECTOR},
+      "marker": _deal_marker({"dealstage": "closedwon"})}, "contract"),
+    ({"params": {"deal_id": "9001", "properties": {**NEXT, "dealstage": "x"}, "connector_id": CONNECTOR},
+      "marker": _deal_marker({**NEXT, "dealstage": "x"})}, "contract"),
+    ({"params": {"deal_id": "9001", "properties": {"amount": "12"}, "connector_id": CONNECTOR},
+      "marker": _deal_marker({"amount": "12"})}, "contract"),
+], ids=["revision", "workspace", "native-oauth", "oauth-label", "closed-won", "closed-lost", "open-unknown",
+        "arguments", "sealed-stage", "sealed-mixed", "sealed-amount"])
+def test_dispatch_verify_refuses_a_deal_update_before_anything_is_sent(kw, code):
+    with pytest.raises(ToolValidationError) as exc:
+        _verify_deal(**kw)
     assert exc.value.code == f"governed_binding_{code}"
 
 
