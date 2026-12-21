@@ -1,0 +1,61 @@
+--- a/backend/app/services/objective_capability_binding.py
++++ b/backend/app/services/objective_capability_binding.py
+@@ -303,7 +303,7 @@
+             and str((deal or {}).get("id") or "") != "")
+ 
+ 
+-def _scope_for_governed_write(client: Any, scope: BindingScope, connector_id: str, contract: Any) -> str:
++def _scope_for_governed_write(client: Any, scope: BindingScope, connector_id: str, contract: Any, *, fixture_confirm=False) -> str:
+     """The connector revision this binding pins, after every authority check."""
+     actor = _one(client.table("organization_members").select("org_id,user_id,role")
+                  .eq("org_id", scope.org_id).eq("user_id", scope.actor_id))
+@@ -336,7 +336,11 @@
+         raise CapabilityBindingRequired("Select a connected account for this write in this workspace")
+     config = connector.get("config")
+     if not isinstance(config, dict) or config.get("auth_provider") != "managed":
+-        raise CapabilityBindingRequired("Select an authorized managed connector")
++        if not (fixture_confirm and isinstance(config, dict) and config.get("auth_provider") is None
++                and config.get("auth_type") == "oauth" and config.get("oauth_provider") == "hubspot"
++                and config.get("oauth_environment") == scope.environment_name and str(config.get("hub_id")) == "23501"
++                and contract.action == "hubspot.deals.update"):
++            raise CapabilityBindingRequired("Select an authorized managed connector")
+     return _stamp(connector.get("updated_at")).isoformat()
+ 
+ 
+@@ -363,7 +367,7 @@
+         record = record_id(contract, arguments)
+     except WriteContractUnavailable as exc:
+         raise CapabilityBindingRequired(str(exc)) from exc
+-    revision = _scope_for_governed_write(client, scope, connector_id, contract)
++    revision = _scope_for_governed_write(client, scope, connector_id, contract, fixture_confirm=True)
+     observed = None
+     if record is not None:
+         ctx = ToolContext(client=client, settings=settings, org_id=scope.org_id, actor_id=scope.actor_id,
+@@ -379,7 +383,7 @@
+         if not _record_open(contract, result.data):
+             raise CapabilityBindingRequired("The connected system did not confirm the selected record is open")
+         observed = digest_plan_args({"read_action": contract.read_action, "data": result.data})
+-    if _scope_for_governed_write(client, scope, connector_id, contract) != revision:
++    if _scope_for_governed_write(client, scope, connector_id, contract, fixture_confirm=True) != revision:
+         raise CapabilityBindingRequired("Connector authority changed during verification")
+     return GovernedWriteBinding(scope, contract.action, connector_id, revision, arguments, record,
+                                 contract.read_action, observed)
+@@ -393,6 +397,9 @@
+                                 or binding.action != selected.action):
+         raise CapabilityBindingRequired("Verified input does not match the confirmation")
+     selection = digest_plan_args({"version": 2, "scope": asdict(scope), "selected": asdict(selected)})
++    if binding is not None and binding.action == "hubspot.deals.update":
++        import hubspot_fixture_issuer
++        hubspot_fixture_issuer.check(binding, selection)
+     try:
+         result = client.rpc("confirm_objective_governed_write_binding", {
+             "p_org": scope.org_id, "p_actor": scope.actor_id, "p_env": scope.environment_id,
+@@ -401,6 +408,8 @@
+             "p_binding": binding.seal() if binding is not None else None,
+         }).execute().data
+     except APIError as exc:
++        if exc.code in {"P7701", "P7702", "P7703"}:
++            raise CapabilityBindingRequired("Fixture authority unavailable: " + exc.code) from exc
+         # As for version 1: a concurrent replan may win the predecessor's successor slot.
+         if exc.code == "23505" and "goal_plans_one_revision_successor" in str(exc):
+             return None
