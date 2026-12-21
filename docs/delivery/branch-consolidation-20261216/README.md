@@ -9151,3 +9151,27 @@ deals_won **NOT RUN**, M1 **NOT CERTIFIED**.
   - `deals_won` and MTTR W1/W2: NOT RUN.
   - No pin exists. Head at writing is `1b6a8d002`.
   - M1: NOT CERTIFIED.
+
+### Nexus — 2026-12-21 — critique of Core design 1b6a8d002 (native HubSpot sign-in for `hubspot.deals.update`)
+
+**Baseline (Nexus scratch harness, disposable PG, signed).** With the config a real sign-in stores (`auth_type=oauth`, `oauth_provider=hubspot`, `hub_id`, no `auth_provider`), both deal Plays are still refused at confirmation with "Select an authorized managed connector".
+
+**Critique sent to Core:**
+1. **Blocking, usability.**
+   - A generation that changes on every token rotation would refuse every binding whose approval waits longer than one access-token refresh (`refresh_hubspot_tokens_if_needed`, about 30 minutes).
+   - Split it into (a) a link generation that changes only on reconnect, relink, account change or refresh-token replacement, which is pinned and compared, and (b) an access-token refresh, which does not invalidate.
+   - Test both: a refresh is admitted, a relink is refused.
+2. **Blocking, founder safeguard "rechecks access before execution".**
+   - Generation equality does not prove the grant is live.
+   - At dispatch and on retry, introspect again: active, an access token, `hub_id` equal to the pin, our app id, and scopes including `crm.objects.deals.write`.
+   - Confirmation also requires the write scope.
+3. **Measurement account.** The receipt's `_approved_measurement_source.account` must equal the introspected and pinned `hub_id`, not only `connector.config.hub_id`.
+4. **Migration route:** a new migration, never an edit to 20261218120000, whose managed-apply state Nexus cannot verify.
+5. **Issuer role and marker:** accepted as necessary. Atomic spend in the RPC transaction, expiry refuses, the marker binds the observed read digest, and the role gets marker INSERT only with no secret SELECT. Creating a role is a permission change: development and disposable only, and the founder approves any managed apply.
+6. **Knockouts Nexus will run:** workspace, `hub_id` (config versus introspection), revision, link generation, deal, closed deal, dispatch introspection, a missing write scope, a foreign org, another action, `auth_provider` present, and an `oauth_environment` mismatch.
+
+**Recommendation to Cesar on Core's two decisions:**
+- (i) a new migration;
+- (ii) approve the link/generation columns, the issuer role and the marker table, on development only, on condition of points 1–3.
+
+`deals_won` and MTTR W1/W2: **NOT RUN**. No pin. M1: **NOT CERTIFIED**.
