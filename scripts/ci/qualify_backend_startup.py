@@ -12,11 +12,15 @@ import pytest
 
 # CH-02 removed only the duplicate completion. Analytics property helpers stay live.
 RETIRED = "complete_google_analytics_oauth_connection"
+RETIRED_MODULE = "app/connectors/google_analytics_oauth.py"
 
 
 def retired_references(source, path):
+    # Python joins adjacent literals, so raw source need not contain the full name.
     for node in ast.walk(ast.parse(source, filename=path)):
-        if ((isinstance(node, ast.ImportFrom) and any(a.name == RETIRED for a in node.names))
+        restored = (path == RETIRED_MODULE and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name == RETIRED)
+        if (restored or (isinstance(node, ast.ImportFrom) and any(a.name == RETIRED for a in node.names))
                 or (isinstance(node, ast.Attribute) and node.attr == RETIRED)
                 or (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                     and node.func.id == "getattr" and len(node.args) >= 2
@@ -25,12 +29,20 @@ def retired_references(source, path):
 
 
 def test_no_import_of_retired_analytics_completion(record_testsuite_property):
-    for probe in (
+    probes = (
         f"def later():\n    from .google_analytics_oauth import {RETIRED} as complete",
         f"from app.connectors import google_analytics_oauth as ga\nga.{RETIRED}()",
         f"getattr(module, '{RETIRED}')",
-    ):
+        "getattr(module, 'complete_google_' 'analytics_oauth_connection')",
+    )
+    for probe in probes:
         assert list(retired_references(probe, "negative"))
+    kinds = ("def", "async def")
+    for kind in kinds:
+        restored = f"{kind} {RETIRED}(): pass"
+        assert list(retired_references(restored, RETIRED_MODULE)) == [f"{RETIRED_MODULE}:1"]
+    assert not list(retired_references(
+        f"# Removed {RETIRED}\ndef link_ga4_property(): pass", RETIRED_MODULE))
     assert not list(retired_references(
         "from app.connectors.google_analytics_oauth import link_ga4_property\n"
         "from app.connectors.google_vendor_oauth import complete_google_vendor_oauth_connection", "live"))
@@ -41,10 +53,11 @@ def test_no_import_of_retired_analytics_completion(record_testsuite_property):
         path = Path(name)
         assert path.is_file() and not path.is_symlink()
         source = path.read_text(encoding="utf-8")
-        if RETIRED in source:
-            violations.extend(retired_references(source, name))
+        violations.extend(retired_references(source, name))
     assert not violations, violations
     record_testsuite_property("tracked_app_files", len(paths))
+    record_testsuite_property("retired_reference_probes", len(probes))
+    record_testsuite_property("restored_definition_probes", len(kinds))
 
 
 class EncoderFence:
