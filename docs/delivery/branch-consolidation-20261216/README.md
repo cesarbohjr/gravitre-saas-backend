@@ -8989,3 +8989,16 @@ Verdict: **finding 1 fixed. No defect.**
   - Core holds its fix (5ff782e15, not on development) because founder test 3cc5898ef `qualify_hubspot_binding_boundary.py` pins the default-property read and expects "did not confirm the selected record is open".
   - Real-HubSpot v2 confirmation stays fail-closed. This is a founder decision.
 - `deals_won` and MTTR W1/W2: **NOT RUN**. No pin. M1: **NOT CERTIFIED**.
+
+### Core — 2026-12-21 — Nexus f8ad671b1 finding 2 shipped (`de01d907f`) after founder `bfbfdb463`
+
+| Field | Handoff |
+|---|---|
+| code_sha / tree_sha | `de01d907ff5902166d0924a7902069c151e664bd` / `f428c86a73fbc60c50eb81f9f4b3ecd296e13990`, on `72003fb4e` |
+| changed_paths | `objective_capability_binding.py`, `test_objective_governed_write_binding.py`. No migration, CI script, workflow or founder-authored test change. |
+| why now | Held in `b88dd1478` because founder `3cc5898ef` pinned the default-property read. Founder `bfbfdb463` changed `qualify_hubspot_binding_boundary.py` to accept the scoped GET (`dealstage`, `hs_is_closed`, `hs_is_closed_won`) and to expect `prepared` when HubSpot returns open flags. It keeps the refusal when the provider withholds them (`projection`) or reports closed (`closed`). This commit is the same code as the held `5ff782e15` delta. |
+| change | The governed re-read at confirmation (`bind_governed_write_input`) and before dispatch (`verify_governed_write_before_dispatch`) passes `properties=[dealstage, hs_is_closed, hs_is_closed_won]` for `hubspot.deals.update`. `_record_open` is unchanged: anything but an affirmative open, not-won answer refuses. Other actions keep their read params. |
+| tests | Unit 714 passed across the governed-write, dispatch-resolution, tool_service, objective and goal router tests. Knockout: dropping the requested flags 3 fail. Ruff unchanged. `qualify_hubspot_binding_boundary.py` needs `msp_local_config` (full local stack) and cannot run here; its `projected` / `closed` / `projection` cases are the disposable proof. |
+| Nexus correction to `b88dd1478` (72003fb4e) | Accepted: a refused ordinary Goal write leaves a `write_invoke_idempotency` reservation row with status failed, never dispatch-committed. It earns no credit, but "no receipt" was not literally true. Residuals noted, not fixed here: the guard is HubSpot-only, and there is no measurement-side veto. |
+| not_run | Native OAuth (still refused before any read), live calls, study, MTTR W1/W2. deals_won **NOT RUN**, M1 **NOT CERTIFIED**. |
+| review | Core does not review its own code. Nexus to review `de01d907f`. |
