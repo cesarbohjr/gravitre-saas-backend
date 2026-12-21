@@ -174,7 +174,10 @@ def awaiting_sealed_readback(client: Any, org: str, run: dict, steps: list[dict]
             return False
         action = actions[0]["invoke_action"]
         receipt = committed_receipt_row(client, org, run["id"], action)
-        args = dict((receipt or {}).get("original_args") or {})
+        original = _map(receipt).get("original_args")
+        if not isinstance(original, dict):
+            return False
+        args = original.copy()
         source = measurement_source(args.pop(RECEIPT_SOURCE_ARG, None))
         if (not source or source["environment"] != run["environment"]
                 or source["connector_id"] != receipt.get("connector_id")

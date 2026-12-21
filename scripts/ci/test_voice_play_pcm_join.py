@@ -425,6 +425,19 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
                 gate, = [s for s, in steps if (s.get("output_snapshot") or {}).get("seal_spent_by") == active["id"]]
                 assert gate["status"] == "completed" and gate["output_snapshot"]["approved"] is True
                 observed.append(capture(http, owner, run))
+
+                # Check malformed storage separately from the signed capture.
+                # A list of pairs must not become an approved argument map.
+                from app.services import objective_outcome_receipts as receipts
+                from app.services.objective_run_readback import awaiting_sealed_readback
+
+                row = receipts.committed_receipt_row(client, ORG, run, WRITE)
+                (stored,), = reader.execute("SELECT to_jsonb(w.*) FROM workflow_runs w WHERE org_id=%s AND id=%s",
+                                         (ORG, run)).fetchone()
+                with monkeypatch.context() as negative:
+                    malformed = {**row, "original_args": list(row["original_args"].items())}
+                    negative.setattr(receipts, "committed_receipt_row", lambda *a: malformed)
+                    assert not awaiting_sealed_readback(client, ORG, stored, [s for s, in steps])
                 assert reader.execute(
                     "SELECT to_jsonb(s.*) FROM workflow_steps s WHERE org_id=%s AND run_id=%s ORDER BY step_index",
                     (ORG, run)).fetchall() == steps
