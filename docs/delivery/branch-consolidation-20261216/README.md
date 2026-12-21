@@ -9131,3 +9131,23 @@ Verdict: **residual closed. No defect.**
 **Proof plan:** the founder's `qualify_hubspot_confirm_full.py` and `qualify_hubspot_binding_boundary.py` run without the fixture patch once product code covers it, plus unit knockouts of each pin (workspace, `hub_id`, revision, generation, deal, pre-execution recheck), as Nexus listed at d84c6a5dd.
 
 deals_won **NOT RUN**, M1 **NOT CERTIFIED**.
+
+### Integration — 2026-12-21 — native HubSpot status, hosted coverage and the open founder question
+
+- **Hosted, push-triggered on the deal-path commits:**
+  - `b88dd1478` (includes `17823c5c7`): backend regression 50719671022, static 50719670915 and startup 50719670982 passed. Journeys 50719670976 and qualification 50719670904 in progress at writing.
+  - `4cfb5d718` (includes `de01d907f`): static 50720170739 and startup 50720170983 passed. Regression 50720170693 was cancelled, superseded by a later push.
+  - `3d21bdc17` (includes `e429e22ea`): regression 50720465514 in progress.
+- **`m1-hubspot-confirm-full` has not run on current code.**
+  - It triggers only on pushes that touch `scripts/ci` hubspot fixtures or its own workflow file. It has no `workflow_dispatch` and no `backend/` paths.
+  - Last runs: `3cc5898ef` 50718859144 and `bfbfdb463` 50719996563, both successful. Both are before `de01d907f` changed the governed re-read that `qualify_hubspot_binding_boundary.py` checks.
+  - A run on current code needs a founder push to those paths, or a founder-approved filter change.
+- **Native HubSpot sign-in for `hubspot.deals.update` stays refused before any read. Core owns it; Integration has no parallel patch.**
+  - Proven in product code: workspace pin, connector-revision pin, deal pin with the open-deal re-read, recheck before dispatch, next-step-only arguments, and hub_id introspection on recovery reads.
+  - Not proven: trusted current-grant evidence at the locked SQL boundary. `confirm_objective_governed_write_binding` (`20261218120000`, line 60) admits managed connectors only. A single-use grant marker and native admission exist only in CesarJr's disposable fixtures (`scripts/ci/fixtures/hubspot_confirm.{sql,patch}`).
+  - Productizing needs a migration.
+- **Open founder question (from Core):** edit `20261218120000` in place, or add a new migration plus a CI update? Core will post a design proposal before any code. Applying any migration to the managed database still needs explicit founder approval.
+- **Status:**
+  - `deals_won` and MTTR W1/W2: NOT RUN.
+  - No pin exists. Head at writing is `1b6a8d002`.
+  - M1: NOT CERTIFIED.
