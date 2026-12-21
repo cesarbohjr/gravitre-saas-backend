@@ -8913,3 +8913,21 @@ Verdict: **two findings, one of them a blocker for the founder's integrity rule.
   - `deals_won` and MTTR W1/W2: NOT RUN.
   - No pin exists. Head at writing is `6bab2f43f`.
   - M1: NOT CERTIFIED.
+
+### Signed HubSpot confirmation on disposable storage
+
+| Field | Evidence |
+|---|---|
+| development_sha / tree_sha | `6bab2f43f8f447707a4e14edd238bf532cecdd55` / `0ea666d160e7da2f8d1dd56a9237730110f58797` |
+| track / milestone / requirement_ids / owner | Integration and Core · M1 Gate 4 · NEXUS-DG-001 / NEXUS-LEARN-001 · Integration owns this disposable proof |
+| evidence_urls | [Source](https://github.com/cesarbohjr/gravitre-saas-backend/commit/6bab2f43f8f447707a4e14edd238bf532cecdd55) · [50715462547](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50715462547/job/156495475821#step:6:1) attempt 1, job `156495475821` · [sanitized artifact 17402352243](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50715462547/artifacts/17402352243) GitHub digest `sha256:e294d6196aced95c0f05683c980b69d1663f061cb4d785c5b7936b07d5577db0`, no independent ZIP rehash |
+| changed_paths | `.github/workflows/m1-hubspot-confirm-full.yml`, `scripts/ci/{hubspot_confirm_runner.py,qualify_hubspot_confirm_full.py,fixtures/hubspot_confirm.patch,fixtures/hubspot_confirm.sql}` |
+| passed / failed | 14 passed, 0 failed, 0 skipped. PostgreSQL 17, 369/369 versions with no extra, missing or duplicate version. No IPv4 or IPv6 packet denied for the fenced test process. |
+| status_by_requirement | Both open. Independent read-only review returned scoped PASS on this signed proof and separately on the 10-case rotation candidate [50713301360](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50713301360). Neither review grants cutover or M1 approval. |
+| not_run | Real issuer, actual requested-fields-only open-deal GET, alternate Play, parallel retry, expiry during lock wait, dispatch, approval, recovery, independent outcome attribution, deals_won study and MTTR W1/W2. Original comparison remains inconclusive. |
+
+[Signed cases](https://github.com/cesarbohjr/gravitre-saas-backend/blob/6bab2f43f8f447707a4e14edd238bf532cecdd55/scripts/ci/qualify_hubspot_confirm_full.py#L206-L259) entered POST `/api/goals/objectives/{id}/inputs/confirm` using synthetic signed admins and a staged pipeline-progression predecessor. The real member lookup and INVOKER RPC used loopback PostgREST. The private publisher and reader each used separate restricted database logins. Independent SQL reads found the marker used by the one non-dispatchable revision and its audit. Exact sequential replay kept both IDs and counts. A forced audit failure after consumption and insertion rolled back both, leaving an unused marker. Expiry before RPC, late membership change, credential rotation, foreign actor, wrong connector, field drift, missing observation, scope loss, account drift, disallowed fields and direct service-role marker insertion all refused. The managed Freshservice prepare/retry control passed.
+
+The temporary binding module SHA-256 was `40b17ff060105bc208f7a6ce95152df6e598e5a4b4a7107878382b167a6b3af5`. Privileged bootstrap installed the scratch overlay. The marker trigger covers only fixture-marked inserts. The issuer response and deal read were staged. No proof that the actual GET and issuer used the same token, that all writers must consume a marker, or that a provider will supply the two open flags. Core owns the separate ordinary unprepared write, attribution and projection findings at `f8ad671b1`.
+
+**Remaining blockers and next action.** Integration will exercise delayed legacy deletion and auth-provider config invalidation in the disposable stack. Review lock order for secret and connector, then bind callbacks to redirect-time installation state. Before considering native permission, require the same credential through read and observation, mandatory guarded saves, overlapping retry, and a no-effect two-approval dispatch check. Shipping code and managed policy are unchanged. No release pin or certification.
