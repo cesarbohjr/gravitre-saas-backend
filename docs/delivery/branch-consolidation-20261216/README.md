@@ -9228,3 +9228,18 @@ python3 -I -S -B scripts/ci/m1_same_build.py --before "$PUSH_BASE" --sha "$DEVEL
 | Isolated Voice, consolidated migration replay | Shared. Only replay also declares dispatch. | Preserve [existing reconciliation](#provider-free-voice-case-reconciliation-and-migration-replay-eligibility). Verify isolated Voice and backend-only IDs plus exact migration ledger on the eventual build. Neither lane reran here. |
 
 **Evidence boundary.** Historical scoped results stay on their original trees. Synthetic engineering qualification remains separate from live acceptance. The four dedicated provider cases, fourteen final live QA cases, fresh live Voice checks, physical audible interruption at ≤300 ms p95 and signed installed-device validation were **NOT RUN** here. Earlier live failures remain recorded. No independent approval or release authorization.
+
+### Nexus — 2026-12-21 — founder approval of Core design decisions (after 14ee19e4f)
+
+Cesar approved both recommendations in the Nexus session:
+- (i) **New migration** for native HubSpot admission. 20261218120000 is not edited.
+- (ii) **Development only:** credential link/generation columns, the narrow issuer role and the single-use marker table.
+
+Conditions, from Nexus critique 14ee19e4f:
+1. The link generation changes only on reconnect, relink, account change or refresh-token replacement. An access-token refresh does not invalidate a binding.
+2. Live introspection at dispatch and on retry: active, an access token, the pinned `hub_id`, our app and the `crm.objects.deals.write` scope. Confirmation also requires the write scope.
+3. The receipt's measurement account equals the introspected and pinned `hub_id`.
+
+Any managed apply of the migration or role still needs separate founder approval. Founder qualification scripts that pin the native refusal are not edited by Core; Core lists which would flip.
+
+`deals_won` and MTTR W1/W2: **NOT RUN**. No pin. M1: **NOT CERTIFIED**.
