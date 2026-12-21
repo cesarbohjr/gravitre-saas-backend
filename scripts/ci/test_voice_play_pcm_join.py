@@ -13,6 +13,7 @@ import os
 import struct
 import time
 from concurrent.futures import Future
+from itertools import islice
 from pathlib import Path
 from uuid import uuid4
 
@@ -203,7 +204,25 @@ def sdk(db, reader, calls, before_readback):
             org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
 
 
-def continuity(http, owner, client, settings, reader, goal, run, sha, folder, calls):
+class EvidenceClient(sla.InstalledClient):
+    """Add the bounded PostgREST IN read using the same disposable SQL transport."""
+
+    def table(self, name):
+        query = super().table(name)
+        if name == "intelligence_outcome_events":
+            def in_(column, values):
+                assert query.row is None and not query.ordering and not query.cap
+                batch = sla._PgQuery(self.db, name, lambda: None)
+                for key, op, value in query.filters:
+                    assert op == "="
+                    batch.eq(key, value)
+                return batch.in_(column, values)
+
+            query.in_ = in_
+        return query
+
+
+def continuity(http, owner, client, settings, reader, goal, run, sha, folder, calls, patch):
     """Record signed HTTP responses and independent PG evidence without enriching either body."""
     from datetime import UTC, datetime, timedelta
 
@@ -249,6 +268,26 @@ def continuity(http, owner, client, settings, reader, goal, run, sha, folder, ca
         assert total == (None if phase == "before_measurement" else 1), (phase, total)
         print("continuity", phase, "total", total, "links", "linkedRecords" in main["body"],
               "readout goal", "objectiveId" in voice["body"], "receipt", "receiptId" in voice["body"])
+        records = main["body"]["linkedRecords"]
+        assert records["status"] == "available" and records["truncated"] is False
+        print("Linked readback", phase, main["body"]["attributionStatus"], len(records["runs"]))
+        link, = records["runs"]
+        assert link["runId"] == run and link["approvalStatus"] == "approved"
+        assert reader.execute("SELECT id::text FROM play_runs WHERE org_id=%s AND %s=ANY(workflow_run_ids)",
+                              (ORG, run)).fetchall() == [(link["playRunId"],)]
+        assert voice["body"]["objectiveId"] == goal and voice["body"]["environmentId"] == ENV_ID
+        if phase == "before_measurement":
+            assert link["verifiedOutcomes"] is None and "receiptId" not in voice["body"]
+        else:
+            if main["body"]["attributionStatus"] != "available":
+                from app.services.objective_performance_intelligence import qualified_objective_decisions
+                _, reasons = qualified_objective_decisions(
+                    client, ORG, ENVIRONMENT, ENV_ID, {goal}, events(), tick - timedelta(days=1), tick)
+                print("Receipt exclusions", sorted(reasons))
+            assert main["body"]["attributionStatus"] == "available"
+            effect, = link["verifiedOutcomes"]
+            assert effect["result"] == "success" and effect["outcomeId"] == decision["id"]
+            assert voice["body"]["receiptId"] == effect["receiptId"] == receipt["receiptId"]
         stages.append(dict(label=phase, scope=scope, originatingGoalId=goal, runId=run, metricKey=sla.METRIC,
                            goals={goal: main["body"]}, voiceOutcome=voice["body"],
                            evidence=dict(phase=phase, goal=main, voice=voice)))
@@ -267,7 +306,11 @@ def continuity(http, owner, client, settings, reader, goal, run, sha, folder, ca
     for path in (progress, readout):
         get(path, org=sla.OTHER_ORG)
     stage("before_measurement")
+    from app.services import objective_run_readback
+
     tick = datetime.now(UTC) + timedelta(hours=3)
+    # Evaluate the reader at the same simulated observation time as the scheduler.
+    patch.setattr(objective_run_readback, "_now", lambda: tick)
     reread = sla.measurement.tool_reader(client, ORG, settings=settings, environment_name=ENVIRONMENT,
                                          connector_id=CONNECTOR)
 
@@ -303,7 +346,7 @@ def capture(http, headers, run):
     assert dto["id"] == run
     return dto
 
-@pytest.mark.parametrize("state", ["pending_approval", "awaiting_approval"])
+@pytest.mark.parametrize("state", ["pending_approval", "awaiting_approval", "running", "verifying"])
 def test_run_link_cannot_verify_a_pending_request(state):
     run = str(uuid4())
     dto = project_business_outcome(
@@ -327,7 +370,10 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
         config = dict(host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True)
         with psycopg.connect(**config) as db, psycopg.connect(**config) as reader:
             pg.meter = pg.review_probe = None
-            client = sla.InstalledClient(db, pg)
+            client = EvidenceClient(db, pg)
+            db.execute("ALTER TABLE run_approvals ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now()")
+            for statement in islice(sla.projection_schema(), 4):
+                db.execute(statement)
             db.execute("SET request.jwt.claim.role='service_role'")
             db.execute("CREATE TABLE IF NOT EXISTS conversations(id uuid, org_id uuid, user_id uuid,last_summary text)")
             db.execute("INSERT INTO organizations VALUES (%s,NULL)", (ORG,))
@@ -357,7 +403,17 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
                     (ORG, run)).fetchall()
                 print("Receipt boundary", states, reader.execute(
                     "SELECT status FROM workflow_steps WHERE run_id=%s ORDER BY step_index", (run,)).fetchall())
+                assert states == [("completed", True, True)]
+                steps = reader.execute(
+                    "SELECT to_jsonb(s.*) FROM workflow_steps s WHERE org_id=%s AND run_id=%s ORDER BY step_index",
+                    (ORG, run)).fetchall()
+                active, = [s for s, in steps if s["status"] == "running"]
+                gate, = [s for s, in steps if (s.get("output_snapshot") or {}).get("seal_spent_by") == active["id"]]
+                assert gate["status"] == "completed" and gate["output_snapshot"]["approved"] is True
                 observed.append(capture(http, owner, run))
+                assert reader.execute(
+                    "SELECT to_jsonb(s.*) FROM workflow_steps s WHERE org_id=%s AND run_id=%s ORDER BY step_index",
+                    (ORG, run)).fetchall() == steps
 
             sdk(db, reader, calls, read_during_verification)
             owner, reviewer = signed(REQUESTER, settings), signed(REVIEWER, settings)
@@ -439,10 +495,14 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
             print("Source readback boundary", waiting["status"],
                   (waiting.get("sections", {}).get("verification") or {}).get("verified"),
                   voice_auth["deniedBeforePipeline"])
+            assert "verified" not in waiting["lifecycleStatesReached"]
+            assert (waiting["sections"].get("verification") or {}).get("verified") is not True
+            assert waiting["title"] != "Completed work"
             if waiting["status"] == "verifying":
                 voice_report = dict(sourceSha=sha, providerMode="synthetic", voiceIngress="pcm_websocket",
                                     voiceAuth=voice_auth, pending=waiting, completed=completed,
                                     nexusAdmission=final["nexusAdmission"])
                 (folder / "voice.json").write_text(json.dumps(voice_report))
-            continuity(http, owner, client, settings, reader, goal, run, sha, folder, calls)
+            continuity(http, owner, client, settings, reader, goal, run, sha, folder, calls, monkeypatch)
             assert links() == reservations and votes() == [(run, REVIEWER)] and source() == ("resolved", 1)
+            assert waiting["status"] == "verifying"

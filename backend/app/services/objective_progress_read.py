@@ -86,7 +86,7 @@ def read_objective_progress(
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import objective_progress
 
-    authorize_objective_read(client, org_id, environment_name, objective_id)
+    goal = authorize_objective_read(client, org_id, environment_name, objective_id)
     progress = objective_progress(client, org_id, objective_id)
     if progress is None:
         raise ObjectiveReadRefused(NOT_FOUND)
@@ -106,6 +106,14 @@ def read_objective_progress(
             "Supporting rolling workspace metrics are context only, not evidence of this target. "
             "Unknown is never zero. A progress read grants no execution or approval authority."
         )
+    if ((goal.get("success_metrics") or {}).get("contract") or {}).get("environmentId"):
+        from app.services.objective_run_readback import linked_progress
+
+        progress.update(linked_progress(client, org_id, environment_name, goal))
+        if progress["attributionStatus"] == "available" and (
+            progress.get("verifiedWithoutReceipt") or progress.get("attributionUnavailable")
+        ):
+            progress["attributionStatus"] = "partial"
     return progress
 
 

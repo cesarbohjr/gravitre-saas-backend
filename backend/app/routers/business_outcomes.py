@@ -114,7 +114,20 @@ def _project_from_run(
         if isinstance(params.get("population_verify"), dict)
         else None
     )
-    fallback_title = "Awaiting approval" if run_status in {"pending_approval", "awaiting_approval"} else "Completed work"
+    binding = {}
+    if params.get("_core_objective_environment"):
+        from app.services.objective_run_readback import awaiting_sealed_readback, readout_binding
+
+        binding = readout_binding(client, org_id, environment_name, run_id, params)
+        if binding and awaiting_sealed_readback(client, org_id, run_payload, steps):
+            # A read model only. The workflow remains running until the handler
+            # records the result of its independent source check.
+            run_status = "verifying"
+            run_payload = {**run_payload, "status": run_status}
+    fallback_title = {
+        "pending_approval": "Awaiting approval", "awaiting_approval": "Awaiting approval",
+        "running": "Work in progress", "verifying": "Verifying the update",
+    }.get(run_status, "Completed work")
     execution_result = {
         "success": run_status in {"completed", "success", "succeeded"},
         "title": params.get("label") or run_payload.get("error_message") or fallback_title,
@@ -149,7 +162,7 @@ def _project_from_run(
             notification_emitted=notification_emitted,
         )
     )
-    return outcome.to_dict()
+    return {**outcome.to_dict(), **binding}
 
 
 @router.get("/{outcome_id}")

@@ -280,8 +280,8 @@ def _verification(
     params: dict[str, Any] | None = None,
 ) -> VerificationSection | None:
     # A queued run already has a /runs/... link. It identifies the request,
-    # but cannot verify work that is still waiting for approval.
-    if str(status).lower() in {"pending_approval", "awaiting_approval"}:
+    # but cannot verify work still awaiting approval, execution or readback.
+    if str(status).lower() in {"pending_approval", "awaiting_approval", "running", "verifying"}:
         return None
     if str(status).lower() in {"failed", "error", "cancelled"}:
         return VerificationSection(
