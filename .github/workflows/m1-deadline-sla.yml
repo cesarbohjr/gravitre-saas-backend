@@ -1,0 +1,75 @@
+name: M1 synthetic deadline comparison v2
+on:
+  push:
+    branches: [development]
+    paths: ['docs/delivery/m1-synthetic-sla-v2.md']
+permissions:
+  contents: read
+jobs:
+  synthetic-sla:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Only evaluate on initial protocol addition
+        run: |
+          test "$(git diff --diff-filter=A --name-only HEAD^ HEAD -- docs/delivery/m1-synthetic-sla-v2.md)" = docs/delivery/m1-synthetic-sla-v2.md
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Pin development and prepare isolated PostgreSQL and PostgREST
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          mkdir "$RUNNER_TEMP/proof"
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/proof/source.txt"
+          echo '4dc6d1e0f627cad3f483c997346186f0eff3a9afc70d87eaf68136b9c15077c3  scripts/ci/qualify_deadline_sla.py' | sha256sum --check
+          sha256sum scripts/ci/{synthetic_sla_cohort,qualify_synthetic_sla,qualify_deadline_sla}.py docs/delivery/m1-synthetic-sla-v2.md > "$RUNNER_TEMP/proof/protocol.sha256"
+          curl -fsSL --retry 3 https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz -o "$RUNNER_TEMP/postgrest.tar.xz"
+          (cd "$RUNNER_TEMP" && echo '335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  postgrest.tar.xz' | sha256sum --check && tar -xJf postgrest.tar.xz postgrest)
+          test "$("$RUNNER_TEMP/postgrest" --version)" = 'PostgREST 16.6'
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r backend/requirements-dev.txt
+      - name: Evaluate sealed synthetic tickets offline
+        run: |
+          set -euo pipefail
+          git diff --exit-code --quiet HEAD -- backend scripts/ci
+          proof="$RUNNER_TEMP/proof"
+          sudo unshare --net -- bash -ec 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" \
+            env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/venv/bin:/usr/bin:/bin" CI=true \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin GRAVITRE_POSTGREST_BIN="$RUNNER_TEMP/postgrest" \
+              APP_ENV=test PYTHONPATH=.:../scripts/ci OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 REPORT="$proof/result.xml" \
+              bash -euo pipefail -c '
+                cd backend
+                timeout 150 python -m pytest -p tests.conftest -q -s --tb=short --show-capture=no \
+                  --junitxml="$REPORT" ../scripts/ci/qualify_deadline_sla.py
+              '
+          python -I - "$proof/result.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          assert len(cases) == 2 and {c.get("name") for c in cases} == {
+              "test_disagreements", "test_locked_deadline_policy"}
+          assert all(c.find(t) is None for c in cases for t in ("skipped", "failure", "error"))
+          PY
+          python -I - "$proof/synthetic-report.json" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1]) as report:
+              r = json.load(report)
+          verdict = "MET" if r["synthetic_usefulness"] else "NOT MET"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(f"**Synthetic usefulness {verdict}**. Engineering execution only. Zero real labels.", file=out)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: synthetic-sla-v2-${{ github.sha }}
+          path: ${{ runner.temp }}/proof/
+          retention-days: 7
+          if-no-files-found: error
