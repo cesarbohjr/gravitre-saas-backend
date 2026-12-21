@@ -1,0 +1,309 @@
+"""Provider-free Gate 3. Use the ordinary installed Play and the real in-run target gate."""
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+import multiprocessing
+import os
+from types import SimpleNamespace
+
+import psycopg
+from psycopg import sql
+from psycopg.types.json import Jsonb
+
+from app.services.objective_in_run_confirmation import KEY as TARGET
+from app.services.write_authority import current_write_authority
+from tests.db import test_continuing_objective_save_pg as consent
+from qualify_sales_next_step_restart import (
+    ACCOUNT, ACTION, CHANGE, CID, DEAL, ENV, OPEN, ORG, PLAY, ReviewProbe, application,
+    durable_outputs, durable_snapshot, execute, fx, hubspot, install, journal_storage,
+    ordinary_setup, plan_decision_id, replay, signed, snapshot, transport,
+)
+from safety import _attempt
+
+pytestmark = fx.requires_pg
+STATEMENT = "Increase sales next month"
+BASE = "/api/goals/objectives"
+
+
+class TargetClient(fx.InstalledClient):
+    """Implement the two missing PostgREST operations on the ordinary SQL transport."""
+
+    def table(self, name):
+        query = super().table(name)
+        if name == "play_runs":
+            def contains(column, value):
+                assert column == "metadata"
+                query.scan_filters.append((sql.SQL("metadata @> %s::jsonb"), Jsonb(value)))
+                return query
+            query.contains = contains
+        return query
+
+    def rpc(self, name, args):
+        if name != "save_continuing_objective":
+            return super().rpc(name, args)
+
+        def save():
+            with self.db.transaction():
+                self.db.execute("SET LOCAL ROLE service_role")
+                values = [Jsonb(v) if k in {"p_contract", "p_steps", "p_approval_gates", "p_impact"} else v
+                          for k, v in args.items()]
+                bindings = sql.SQL(",").join(sql.SQL("{} => %s").format(sql.Identifier(k)) for k in args)
+                query = sql.SQL("SELECT to_jsonb(r) FROM public.save_continuing_objective({}) r").format(bindings)
+                return SimpleNamespace(data=[r[0] for r in self.db.execute(query, values)])
+        return SimpleNamespace(execute=save)
+
+
+def schema():
+    # Start with the unchanged save fixture (native text[] columns and its original
+    # service-role access only on its own tables), then compose the ordinary run tables.
+    first, *rest = fx.s1._schema()
+    yield consent.SCHEMA
+    yield """ALTER TABLE environments ADD COLUMN name text;
+             ALTER TABLE goal_plans ADD COLUMN created_at timestamptz DEFAULT now();"""
+    yield first[first.index("CREATE TABLE play_runs("):]
+    for item in rest:
+        yield item.replace("CREATE TABLE organization_members(", "CREATE TABLE IF NOT EXISTS organization_members(")
+    yield fx.SCHEMA_ADDITIONS
+    yield fx.SCHEMA
+    for migration in ("20261116160849_atomic_workflow_run_parameters.sql",
+                      "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
+                      "20261206202000_bind_workflow_run_environment_at_insert.sql",
+                      "20261012024141_domain_event_outbox.sql", "20261013020000_domain_event_claim_handled_types.sql",
+                      "20261207050000_objective_play_key_replay_fence.sql"):
+        yield (fx.MIGRATIONS / migration).read_text()
+    yield consent.MIGRATION.read_text()
+    yield from fx.projection_schema()
+    yield from ReviewProbe.schema()
+    yield """CREATE TABLE IF NOT EXISTS org_metric_definitions(org_id uuid, metric_key text);
+             ALTER TABLE organization_members ADD COLUMN created_at timestamptz DEFAULT now();"""
+
+
+@contextmanager
+def workspace(patch):
+    with fx.pg_cluster(*schema()) as pg, psycopg.connect(
+            host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
+        pg.meter, pg.review_probe = None, ReviewProbe(False)
+        client = TargetClient(db, pg)
+        db.execute("INSERT INTO organizations VALUES (%s,NULL)", (ORG,))
+        db.execute("INSERT INTO environments(id,org_id,name,is_active) VALUES (%s,%s,%s,true)", (fx.ENV_ID, ORG, ENV))
+        for user in (fx.REQUESTER, fx.REVIEWER):
+            db.execute("INSERT INTO auth.users(id) VALUES (%s)", (user,))
+            db.execute("INSERT INTO organization_members(org_id,user_id,role) VALUES (%s,%s,'admin')", (ORG, user))
+        db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status,config) "
+                   "VALUES (%s,%s,%s,'hubspot','hubspot','active',%s)",
+                   (CID, ORG, ENV, Jsonb({"hub_id": ACCOUNT, "auth_provider": "oauth"})))
+        db.execute("SET request.jwt.claim.role='service_role'")
+        settings = fx.Settings(app_env="test", supabase_url="http://127.0.0.1:1", supabase_anon_key="fixture",
+                               supabase_service_role_key="fixture", supabase_jwt_secret="disposable-local-signing-fixture-only",
+                               connector_secrets_encryption_key="a"*64, hubspot_client_id="fixture",
+                               hubspot_client_secret="fixture", disable_execute=False, disable_connectors=False,
+                               objective_verified_reuse_qualification_enabled=True,
+                               objective_verified_reuse_qualification_org_id=ORG,
+                               objective_verified_reuse_qualification_environment_id=fx.ENV_ID,
+                               objective_source_research_qualification_enabled=True,
+                               objective_source_research_org_id=ORG, objective_source_research_environment_id=fx.ENV_ID)
+        assert not settings.objective_initial_continuation_enabled
+        with application(patch, client, settings) as http:
+            transport(patch, db)
+            journal_storage(patch, db)
+            durable_outputs(patch, client)
+            yield db, pg, client, settings, http, ordinary_setup(db, settings)
+
+
+def sales_source(patch):
+    # One prior and one recent win in distinct trailing month-sized windows.
+    # Keep the current open opportunity as the only possible edit.
+    original = hubspot._request
+    history, calls = {}, []
+    for rid, days, amount in (("9001011", 42, "12000"), ("9001012", 8, "7000")):
+        closed = datetime.now(UTC) - timedelta(days=days)
+        created = (closed - timedelta(days=7)).isoformat()
+        history[rid] = {"id": rid, "createdAt": created, "updatedAt": closed.isoformat(), "properties": {
+            "dealname": "Historical fixture", "dealstage": "closedwon", "pipeline": "default",
+            "createdate": created, "closedate": closed.isoformat(), "amount": amount,
+            "hs_is_closed": "true", "hs_is_closed_won": "true", "deal_currency_code": "USD"}}
+
+    def request(method, path, *args, **kw):
+        calls.append((method, path))
+        for rid, row in history.items():
+            if path == f"/crm/v3/objects/deals/{rid}":
+                assert method == "GET"
+                return deepcopy(row)
+        data = original(method, path, *args, **kw)
+        if method == "POST" and path == "/crm/v3/objects/deals/search" and not kw["json_body"].get("filterGroups"):
+            return {"results": data["results"] + deepcopy(list(history.values())), "total": 3}
+        return data
+
+    patch.setattr(hubspot, "_request", request)
+    return calls, history
+
+
+def pristine(db):
+    assert db.execute("SELECT account,id,stage,writes,next_step FROM fixture_deal").fetchall() == [
+        (ACCOUNT, DEAL, OPEN, 0, None)]
+    assert db.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (0,)
+
+
+def check_seal(patch, db, run, calls):
+    # As in the registered safety control, use the actual invoke context after approval.
+    original, blocked = fx.handlers.invoke_tool, []
+
+    def probe(ctx, action, params=None):
+        if action in ("capability.crm.deal.update", ACTION) and str(ctx.run_id) == run:
+            authority = current_write_authority()
+            assert (authority.kind, str(authority.ref)) == ("run", run)
+            assert not blocked and params["properties"] == CHANGE
+            before = list(calls)
+            altered = {**params, "_capability_resolved_from": "crm.deal.update",
+                       "_capability_resolved_vendor": "hubspot",
+                       "properties": {"hs_next_step": "Different follow-up"}}
+            ok, code = _attempt(original, ctx, ACTION, altered)
+            assert not ok and code in {"approval_scope_args_mismatch", "approval_scope_args_unsealed"}
+            assert calls == before
+            pristine(db)
+            assert db.execute("""SELECT metadata->>'error_code' FROM audit_events
+                WHERE org_id=%s AND action='tool.invoke.failed' AND resource_id=%s
+                AND metadata->>'action'=%s AND metadata->>'step_id'=%s
+                AND metadata->>'refusal_stage'='approval_scope' AND metadata->'provider_invoked'='false'::jsonb""",
+                (ORG, run, ACTION, ctx.step_id)).fetchall() == [(code,)]
+            blocked.append(code)
+        return original(ctx, action, params)
+
+    patch.setattr(fx.handlers, "invoke_tool", probe)
+    return blocked
+
+
+def test_targetless_sales_approval(monkeypatch, record_property):
+    with workspace(monkeypatch) as (db, pg, client, settings, http, approver):
+        dsn = db.info.dsn
+        member, reviewer = signed(fx.REQUESTER, settings), signed(fx.REVIEWER, settings)
+        workflow = install(db, client, http, member, PLAY, None)
+        calls, history = sales_source(monkeypatch)
+        request = {"statement": STATEMENT, "continuation": "unattended"}
+        assert http.post(BASE, json=request).status_code == 401
+        assert http.post(BASE, json=request, headers={**member, "x-org-id": fx.OTHER_ORG}).status_code == 403
+        created = http.post(BASE, json=request, headers=member)
+        assert created.status_code == 200, created.json().get("detail")
+        goal, rev = (created.json()[k] for k in ("objectiveId", "revisionId"))
+        assert created.json()["continuation"]["definitionConfirmedBy"] == "auto"
+        url = f"{BASE}/{goal}"
+        (metrics,), = db.execute("SELECT success_metrics FROM goals WHERE org_id=%s AND id=%s", (ORG, goal)).fetchall()
+        contract = metrics["contract"]
+        assert (contract["metricKey"], contract["verificationRecipe"], contract["sourceSystem"],
+                contract["environmentId"]) == ("won_revenue", "crm-deal-progress", "hubspot", fx.ENV_ID)
+        target = contract["target"]
+        assert target.get("value") is None and target.get("requested") is None and not target.get("relative")
+        assert target["window"]["timezone"] == "UTC" and target["period"] == "month"
+        assert metrics["continuation"]["actorId"] == fx.REQUESTER
+        progress = http.get(url + "/progress", headers=member)
+        assert progress.status_code == 200
+        shown, = [s for s in progress.json()["plan"] if s["playKey"] == PLAY]
+        assert shown["movesPrimary"] and shown["measurementEligibility"] == "receipt_required"
+        decision = plan_decision_id(org_id=ORG, objective_id=goal, revision_id=rev, step_key=PLAY)
+        body = {"revisionId": rev, "decisionId": decision}
+        started, step = execute(http, url, member, body)
+        assert started == [PLAY] and step["state"] == "started"
+        play = step["playRunId"]
+        (run, status), = db.execute("SELECT id::text,status FROM workflow_runs").fetchall()
+        assert status == "pending_approval"
+        path = f"/api/workflows/runs/{run}"
+        assert http.post(path + "/approve", headers=member, json={}).status_code == 403
+        assert calls == []
+        pristine(db)
+        record_property("intake", f"goal={goal} revision={rev} decision={decision} play={play} run={run}")
+        first = http.post(path + "/approve", headers=reviewer, json={})
+        assert first.status_code == 200 and first.json()["status"] == "awaiting_approval"
+        research = first.json().get("objectiveResearch") or {}
+        packet = research.get("targetResearch") or {}
+        assert packet.get("status") == "proposal", (packet.get("reason"), len(calls))
+        assert (research["objectiveId"], research["revisionId"], research["environmentId"]) == (goal, rev, fx.ENV_ID)
+        assert db.execute("""SELECT actor_id::text,metadata FROM audit_events WHERE org_id=%s
+            AND resource_id=%s AND action='objective.approved_research'""", (ORG, run)).fetchall() == [
+                (fx.REVIEWER, research)]
+        assert packet["executionAuthorized"] is False
+        assert Decimal(packet["baseline"]["value"]) == 7000
+        assert Decimal(packet["referencePeriod"]["value"]) == Decimal(packet["target"]["value"]) == 12000
+        assert packet["target"]["start"] == target["window"]["start"]
+        assert packet["currency"] == "USD" and len(packet["evidenceFingerprint"]) == 64
+        assert all(calls.count(("GET", f"/crm/v3/objects/deals/{rid}")) == 1 for rid in history)
+
+        def presented():
+            response = http.get(path, headers=approver)
+            assert response.status_code == 200
+            row = response.json()["run"]
+            assert row["status"] == "awaiting_approval"
+            return row["parameters"]["_graph_execution"]["approval_context"]
+
+        gate = presented()
+        offer = gate[TARGET]
+        assert offer == dict(status="proposal", gateId=offer["gateId"], objectiveId=goal, revisionId=rev,
+                             environmentId=fx.ENV_ID, evidenceFingerprint=packet["evidenceFingerprint"],
+                             target=packet["target"], currency="USD")
+        proposed, = gate["proposed_writes"]
+        assert proposed["invoke_action"] == ACTION and CHANGE == {"hs_next_step": "Schedule a follow-up"}
+        assert proposed["arguments"] == {"connector_id": CID, "deal_id": DEAL, "properties": CHANGE}
+        record_property("proposal", f"USD 12000 vs 7000, gate={offer['gateId']} fingerprint={offer['evidenceFingerprint']}")
+        selection = {k: offer[k] for k in ("gateId", "evidenceFingerprint")}
+        approve = {"decision": "approved"}
+        valid = {**approve, "targetConfirmation": selection}
+        assert http.post(path + "/resume", headers=member, json=valid).status_code == 403
+        before = list(calls)
+        for choice in (None, {**selection, "evidenceFingerprint": "0"*64}, {**selection, "gateId": "other"}):
+            reply = http.post(path + "/resume", headers=approver,
+                              json=approve if choice is None else {**approve, "targetConfirmation": choice})
+            assert reply.status_code == 400 and reply.json()["detail"] == "Explicit research target confirmation required"
+            assert presented() == gate and calls == before
+            pristine(db)
+            assert not db.execute("SELECT id FROM audit_events WHERE action='objective.in_run_target_confirmed'").fetchall()
+        record_property("refusals", "missing, wrong fingerprint, wrong gate: HTTP 400, requester 403, pending unchanged")
+        blocked = check_seal(monkeypatch, db, run, calls)
+        final = http.post(path + "/resume", headers=approver, json=valid)
+        assert final.status_code == 200, final.json().get("detail")
+        assert final.json()["status"] == "completed", (blocked, [(r.get("error_code"),r.get("status"))
+                                                                for r in final.json().get("steps", [])])
+        assert len(blocked) == 1
+        assert [p for m, p in calls if m == "PATCH"] == [f"/crm/v3/objects/deals/{DEAL}"]
+        assert all(calls.count(("GET", f"/crm/v3/objects/deals/{rid}")) == 2 for rid in history)
+        assert not any(m == "PATCH" for m, p in before)
+        record_property("altered", blocked[0] + " before transport and receipt")
+        with psycopg.connect(dsn, autocommit=True) as audit:
+            audit.execute("SET default_transaction_read_only=on")
+            params, = audit.execute("SELECT parameters FROM workflow_runs WHERE id=%s", (run,)).fetchone()
+            seal, = params[fx.APPROVAL_SCOPE_KEY][fx.GATE_SEALS_KEY]
+            assert all(seal[k] == proposed[k] for k in ("invoke_action", "arguments", "fingerprint"))
+            (actor, proof), = audit.execute("""SELECT actor_id::text,metadata FROM audit_events
+                WHERE org_id=%s AND resource_id=%s AND action='objective.in_run_target_confirmed'""",
+                (ORG, run)).fetchall()
+            assert actor == fx.SECOND and proof["executionAuthorized"] is False
+            assert (proof["objectiveId"], proof["parentRevisionId"], proof["runId"], proof["environmentId"],
+                    proof["gateId"], proof["evidenceFingerprint"]) == (
+                goal, rev, run, fx.ENV_ID, offer["gateId"], packet["evidenceFingerprint"])
+            assert proof["target"]["value"] == 12000 and proof["target"]["currency"] == "USD"
+            assert audit.execute("SELECT success_metrics->'contract' FROM goals WHERE id=%s", (goal,)).fetchone() == (contract,)
+        args = (dsn, goal, body, play, workflow, run)
+        original = snapshot(*args)
+        terminal = durable_snapshot(dsn, run, workflow, recovered=False)
+        assert http.post(path + "/resume", headers=approver, json=valid).status_code == 400
+        assert snapshot(*args) == original
+        http.close()
+        db.close()
+        pg.restart()
+        ctx = multiprocessing.get_context("spawn")
+        reader, writer = ctx.Pipe(duplex=False)
+        child = ctx.Process(target=replay, args=(pg.host, pg.port, settings, (ORG, fx.REQUESTER, fx.SECOND),
+                                                url, body, play, run, writer))
+        child.start()
+        writer.close()
+        child.join(90)
+        if child.is_alive():
+            child.terminate()
+            child.join(5)
+            raise AssertionError("replay did not complete")
+        assert child.exitcode == 0 and reader.poll() and reader.recv() == child.pid != os.getpid()
+        reader.close()
+        assert snapshot(*args) == original and durable_snapshot(dsn, run, workflow, recovered=False) == terminal
+        with psycopg.connect(dsn, autocommit=True) as check:
+            assert check.execute("""SELECT metadata FROM audit_events WHERE action='objective.in_run_target_confirmed'
+                                    AND resource_id=%s""", (run,)).fetchall() == [(proof,)]
+        record_property("replay", f"one next-step edit and receipt={original[0][0]} event={original[1]}, stable after restart")
