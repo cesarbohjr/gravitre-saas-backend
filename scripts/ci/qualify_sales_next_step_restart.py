@@ -1,4 +1,5 @@
 """Ordinary signed sales Play only. No selector, experiment, or native preparation."""
+import asyncio
 import multiprocessing
 import os
 import signal
@@ -12,6 +13,12 @@ from psycopg.types.json import Jsonb
 
 from tests.db.test_stale_run_committed_write_recovery_pg import SWEEP_COLUMNS, _service_rpc
 
+from app.core.durable_insert import outcome_delivery_id
+from app.schedulers import stale_run_recovery_scheduler as scheduler
+from app.services import outcome_attribution_service as attribution
+from app.services.execution_outcome import _write_audit as terminal_audit, _record_learning as terminal_observation
+from app.workflows import audit as audit_writer
+from app.workflows.audit import write_audit_event
 from app.services.objective_decision_lineage import plan_decision_id
 from app.services import stale_run_recovery
 from qualify_crm_deal_preflight import (
@@ -74,6 +81,7 @@ def replay(host, port, settings, actors, url, body, play, run, done):
             unexpected = Mock(side_effect=AssertionError("unexpected transport during replay"))
             patch.setattr(hubspot, "_request", unexpected)
             with application(patch, client, settings) as http:
+                durable_outputs(patch, client)
                 member = {**signed(requester, settings), "x-org-id": org}
                 repeated, step = execute(http, url, member, body)
                 assert repeated == [] and step["state"] == "existing_execution"
@@ -90,6 +98,9 @@ def journal_storage(monkeypatch, db):
     # The ordinary fixture acknowledges journal_graph_dispatch without persisting it.
     # Use the repository SQL for this crash test. Never construct the journal by hand.
     db.execute(SWEEP_COLUMNS)
+    v8 = (fx.MIGRATIONS / "20260708161000_outcome_dependency_optimization_v8_v10.sql").read_text()
+    assert "-- v10: optimization_suggestions" in v8
+    db.execute(v8.split("-- v10: optimization_suggestions", 1)[0])
     for name in ("20261107235500_p27_graph_recovery_leases.sql",
                  "20261215200000_graph_recovery_owner_fence.sql"):
         db.execute((fx.MIGRATIONS / name).read_text())
@@ -116,6 +127,101 @@ def journal_storage(monkeypatch, db):
     monkeypatch.setattr(fx.InstalledClient, "rpc", rpc)
 
 
+def durable_outputs(patch, client):
+    # Restore the real writers after application() installs its delivery sinks.
+    # Only the database transport is local. No SIEM export or notification delivery.
+    patch.setattr(fx.terminal, "_write_audit", terminal_audit)
+    patch.setattr(fx.terminal, "_record_learning", terminal_observation)
+    patch.setattr(audit_writer, "write_audit_event", write_audit_event)
+    patch.setattr(audit_writer, "_schedule_siem_dispatch", lambda *a, **kw: None)
+    patch.setattr(attribution, "get_supabase_client", lambda _: client)
+
+
+def baseline_row(db, run):
+    (row,), = db.execute("SELECT to_jsonb(a) FROM agent_action_outcomes a").fetchall()
+    assert (row["org_id"], row["workflow_run_id"], row["action_type"]) == (ORG, run, ACTION)
+    assert (row["target_entity_type"], row["target_entity_id"]) == ("deal", DEAL)
+    assert (row["metric_name"], row["metric_value_before"]) == ("deal_amount", 1000)
+    assert row["attribution_window_days"] == 14 and row["action_taken_at"]
+    assert row["metric_value_after"] is None and row["measured_at"] is None
+    return row
+
+
+def durable_snapshot(dsn, run, workflow):
+    with psycopg.connect(dsn, autocommit=True) as audit:
+        audit.execute("SET default_transaction_read_only=on")
+        baseline = baseline_row(audit, run)
+        (step,), = audit.execute("""SELECT id::text FROM workflow_steps WHERE run_id=%s AND org_id=%s
+            AND status='completed' AND output_snapshot->>'recovered_by'='stale_run_recovery'""",
+            (run, ORG)).fetchall()
+        # The reconciliation actor is a system name, so the contract audit_logs
+        # projection is authoritative here. A UUID actor is required for audit_events.
+        (reconciled,), = audit.execute("""SELECT to_jsonb(l) FROM audit_logs l
+            WHERE action='workflow.run.write_reconciled'""").fetchall()
+        assert (reconciled["org_id"], reconciled["resource_type"], reconciled["resource_id"]) == (
+            ORG, "workflow_run", run)
+        details = reconciled["details"]
+        assert (details["step_id"], details["invoke_action"], details["settlement"]) == (
+            step, ACTION, "reconciliation")
+        assert details["continued"] is True and details["continued_via"] == "inline"
+        delivery = outcome_delivery_id(ORG, run, "completed", "audit")
+        (log,), = audit.execute("""SELECT to_jsonb(l) FROM audit_logs l
+            WHERE action='workflow.execute.completed'""").fetchall()
+        (event,), = audit.execute("""SELECT to_jsonb(e) FROM audit_events e
+            WHERE action='workflow.execute.completed'""").fetchall()
+        for row, column in ((log, "details"), (event, "metadata")):
+            assert (row["id"], row["org_id"], row["actor_id"], row["resource_type"], row["resource_id"]) == (
+                delivery, ORG, fx.REQUESTER, "workflow_run", run)
+            assert row[column]["status"] == "completed"
+        (outcome,), = audit.execute("""SELECT to_jsonb(o) FROM intelligence_outcome_events o
+            WHERE outcome_event='workflow_executed'""").fetchall()
+        assert (outcome["org_id"], outcome["workflow_run_id"], outcome["workflow_id"]) == (ORG, run, workflow)
+        assert outcome["id"] == outcome_delivery_id(ORG, run, "completed", "learning")
+        assert outcome["metadata"]["terminal_status"] == "completed"
+        # A successful edit on an open deal is neither a measured win nor a training signal.
+        assert audit.execute("""SELECT
+            (SELECT count(*) FROM intelligence_outcome_events WHERE metadata ? 'verified_from_actioned_outcome_id'
+                OR metadata->>'counted_in_total'='true'),
+            (SELECT count(*) FROM intelligence_learning_signals),
+            (SELECT count(*) FROM strategy_performance_records)""").fetchone() == (0, 0, 0)
+        return baseline, reconciled, log, event, outcome
+
+
+async def automatic_pickup(patch, client, settings):
+    # The app's scheduler supplies the scan, thresholds, worker thread and repeat
+    # ticks. No run identifier is given to it. Only this fixture's clock advances.
+    config = settings.model_copy(update={"stale_run_recovery_enabled": True,
+                                         "stale_run_recovery_interval_seconds": 1})
+    patch.setattr(scheduler, "get_settings", lambda: config)
+    patch.setattr(scheduler, "shared_service_client", lambda *_: client)
+    scans = []
+    candidates = stale_run_recovery._candidates
+
+    def observe_scan(store, cutoff):
+        found = candidates(store, cutoff)
+        scans.append(len(found))
+        return found
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + (timedelta(hours=2) if scans else timedelta())
+
+    patch.setattr(stale_run_recovery, "_candidates", observe_scan)
+    patch.setattr(stale_run_recovery, "datetime", Clock)
+    task = scheduler.start_stale_run_recovery_scheduler()
+    assert task is not None
+    try:
+        async with asyncio.timeout(40):
+            while len(scans) < 3:
+                assert not task.done()
+                await asyncio.sleep(0.05)
+    finally:
+        await scheduler.stop_stale_run_recovery_scheduler(task)
+    assert scans == [0, 1, 0], scans
+    return scans
+
+
 def worker(channel, pg, settings, run, recover):
     # Fork only to retain the fixture's random identities and local mocks.
     # Never use the parent's connection. Only the supervisor serves the deal.
@@ -128,6 +234,7 @@ def worker(channel, pg, settings, run, recover):
         db.execute("SET request.jwt.claim.role='service_role'")
         client = fx.InstalledClient(db, pg)
         with pytest.MonkeyPatch.context() as patch, application(patch, client, settings) as http:
+            durable_outputs(patch, client)
             patch.setattr(hubspot, "_request", request)
             if not recover:
                 result = http.post(f"/api/workflows/runs/{run}/resume", headers=signed(fx.SECOND, settings),
@@ -144,12 +251,9 @@ def worker(channel, pg, settings, run, recover):
                 return result
 
             patch.setattr(stale_run_recovery, "_settle_committed_write", trace)
-            now = datetime.now(UTC) + timedelta(hours=2)
-            first = stale_run_recovery.recover_stale_runs(client, dry_run=False, settings=settings, now=now)
-            channel.send(("sweep", first["by_outcome"], observed))
-            assert first["by_outcome"] == {"continued": 1} and observed == [("continued", "inline")]
-            again = stale_run_recovery.recover_stale_runs(client, dry_run=False, settings=settings, now=now)
-            assert again["candidates"] == again["applied"] == 0
+            scans = asyncio.run(automatic_pickup(patch, client, settings))
+            channel.send(("sweep", scans, observed))
+            assert observed == [("continued", "inline")]
             channel.send(("done", os.getpid(), None))
 
 
@@ -172,7 +276,10 @@ def interrupted_receipt(dsn, run):
             WHERE r.id=%s AND r.org_id=%s""", (run, ORG)).fetchall() == [
                 ("running", "running", "executor_in_flight", "run_receipt")]
         assert audit.execute("SELECT count(*) FROM intelligence_outcome_events WHERE metadata ? 'governed_receipt'").fetchone() == (0,)
-        return identity, gen, committed
+        baseline = baseline_row(audit, run)
+        assert audit.execute("""SELECT count(*) FROM audit_logs
+            WHERE action IN ('workflow.run.write_reconciled','workflow.execute.completed')""").fetchone() == (0,)
+        return identity, gen, committed, baseline
 
 
 def interrupt_and_recover(pg, db, settings, run, reads, record_property):
@@ -187,8 +294,8 @@ def interrupt_and_recover(pg, db, settings, run, reads, record_property):
                 assert parent.poll(60), "worker timed out"
                 method, path, kw = parent.recv()
                 if method == "sweep":
-                    record_property("checkpoint", f"sweep={path} settlement={kw}")
-                    assert recovering and path == {"continued": 1}
+                    record_property("checkpoint", f"scheduler_scans={path} settlement={kw}")
+                    assert recovering and path == [0, 1, 0] and kw == [("continued", "inline")]
                     continue
                 if method == "done":
                     assert recovering and path == proc.pid and path != killed
@@ -236,7 +343,8 @@ def interrupt_and_recover(pg, db, settings, run, reads, record_property):
         SELECT id::text,claim_generation,dispatch_committed_at,status,result->>'settlement',
                result#>>'{data,reconciliation,matched}' FROM write_invoke_idempotency
     """).fetchall()
-    assert (rid, gen, committed) == original
+    assert (rid, gen, committed) == original[:3]
+    assert baseline_row(db, run) == original[3]
     assert (state, settlement, match) == ("completed", "reconciliation", "true")
     assert db.execute("""SELECT status,output_snapshot->>'recovered_by' FROM workflow_steps
         WHERE run_id=%s AND output_snapshot->>'reconciled'='true'""", (run,)).fetchall() == [
@@ -258,6 +366,7 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         db.execute((fx.MIGRATIONS / "20261207050000_objective_play_key_replay_fence.sql").read_text())
         if interrupt:
             journal_storage(monkeypatch, db)
+            durable_outputs(monkeypatch, client)
         approver = ordinary_setup(db, settings)
         url = f"{route}/{goal}"
         progress = http.get(url + "/progress", headers=member)
@@ -309,6 +418,8 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         assert all(seal[k] == shown[k] for k in ("invoke_action", "arguments", "fingerprint"))
         before = snapshot(dsn, goal, body, play, workflow, run)
         saved, event, _ = before
+        if interrupt:
+            stored = durable_snapshot(dsn, run, workflow)
         reads.clear()
         result = stale_run_recovery._reconcile_from_recovery_context(
             {"id": run, "org_id": ORG, "environment": ENV, "triggered_by": fx.REQUESTER},
@@ -324,6 +435,8 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         db.close()
         pg.restart()
         assert snapshot(dsn, goal, body, play, workflow, run) == before
+        if interrupt:
+            assert durable_snapshot(dsn, run, workflow) == stored
         ctx = multiprocessing.get_context("spawn")
         reader, writer = ctx.Pipe(duplex=False)
         child = ctx.Process(target=replay, args=(pg.host, pg.port, settings, (ORG, fx.REQUESTER, fx.SECOND),
@@ -338,4 +451,9 @@ def sales_journey(monkeypatch, record_property, *, interrupt):
         assert child.exitcode == 0 and reader.poll() and reader.recv() == child.pid != os.getpid()
         reader.close()
         assert snapshot(dsn, goal, body, play, workflow, run) == before
+        if interrupt:
+            assert durable_snapshot(dsn, run, workflow) == stored
+            record_property("checkpoint", f"stable recovery_log={stored[1]['id']} terminal_audit={stored[2]['id']} "
+                            f"attribution={stored[0]['id']} workflow_observation={stored[4]['id']} "
+                            "no measured result, learning signal or strategy vote")
         record_property("evidence", "database restart, fresh process, existing_execution, repeat resume 400, unchanged source and receipt")

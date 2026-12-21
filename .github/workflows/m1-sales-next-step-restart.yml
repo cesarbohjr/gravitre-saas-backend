@@ -32,7 +32,7 @@ jobs:
           git rev-parse HEAD HEAD^{tree} HEAD:supabase/migrations | tee sales-evidence/source.txt
           python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
           python -m pip check
-      - name: Interrupt the signed write after effect and before acknowledgement, recover and replay
+      - name: Verify automatic pickup, audit and attribution after signed write interruption
         working-directory: backend
         run: |
           set -euo pipefail
@@ -58,7 +58,7 @@ jobs:
                   print(p.get("value"))
           assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
           assert sum(p.get("name") == "evidence" for p in case.iter("property")) == 3
-          assert sum(p.get("name") == "checkpoint" for p in case.iter("property")) == 2
+          assert sum(p.get("name") == "checkpoint" for p in case.iter("property")) == 3
           print("One signed in-flight restart case passed. Registered Case N remains separate.")
           PY
           exit "$rc"
