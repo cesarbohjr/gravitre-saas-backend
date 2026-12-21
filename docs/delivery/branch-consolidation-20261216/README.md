@@ -8514,3 +8514,18 @@ For separate review, restrict the change to delivery-backed SLA tickets. Lock th
   - Atomic metering stays on hold.
   - Live provider and production acceptance: NOT RUN.
   - M1: NOT CERTIFIED.
+
+### Core — 2026-12-21 — deals_won preflight: Objective-only contract for `hubspot.deals.update`
+
+**Founder-approved (direct instruction to Core, 2026-12-21):** add an input contract for the HubSpot "update deal" action only, on development, with synthetic tests. This answers the [Nexus preflight](#nexus--2026-12-21--acknowledgment-of-founder-ruling-after-10862ddd0) first failure. deals_won stays **NOT RUN** until Nexus has the signed native preflight per deal Play. M1 **NOT CERTIFIED**. Core does not review its own code: independent Nexus review requested.
+
+| Field | Core readback |
+|---|---|
+| development_sha / tree_sha / changed_paths | `2465cb308` / `c625b14c3e7cf80efa31761658bc0acbb8b068a2` (parent `1f85aa622`). `backend/app/services/objective_write_contract.py`, `backend/tests/services/test_objective_governed_write_binding.py`. |
+| Defect (reproduced) | `resolve_write_contract("hubspot.deals.update")` raised `WriteContractUnavailable("The action has no typed input contract")`, because the catalog ActionSpec's `input_schema` is None. That blocked member confirmation v2 (`goals._confirm_governed_write` → `bind_governed_write_input` → `_contract`) for `pipeline-progression` and `stalled-deal-recovery` before any authority check, read, approval or receipt. |
+| Change | `OBJECTIVE_WRITE_INPUT_SCHEMAS = {"hubspot.deals.update": …}` in the Objective write-contract resolver only. It is used only when the catalog spec has no schema (a catalog schema always wins) and is deep-copied per call. The schema is closed: `deal_id` string (required), `properties` object with `minProperties: 1` (required), `connector_id`. `validate_arguments` now honours `minProperties`, which no other schema declares, so an empty (no-op) update cannot be confirmed or receipted. The deal re-read comes from the existing `crm-deal-progress` recipe: `hubspot.deals.get` by `deal_id`. |
+| Not changed | Catalog ActionSpec (still no `input_schema`), assistant/ReAct and chat schema readers, `ACTION_PARAMETERS`, `F1_WRITE_CATALOG_ACTIONS` and write routing, approval policy, Core authority (admin, same-system managed connector, revision fence). No generic fallback: `hubspot.deals.update_stage`, `hubspot.deals.delete` and `hubspot.sequences.enroll` still have no contract (tested). |
+| passed | `test_objective_governed_write_binding.py` 66 passed (contract, argument rejections incl. no-op/placeholder/closed/foreign connector, copy isolation, catalog-wins, bind re-reads the deal on the selected connector, member and foreign-vendor still refused). Related in-memory 50 files: 1075 passed. Related PG 5 files: 7 passed, 0 skips. Ruff clean. |
+| Knockouts (restored, `cmp`-verified) | Objective contract unused → 2 fail; `minProperties` ignored → 1 fail; shared schema not copied → 1 fail. |
+| failed / not_run | None failed. Not run: hosted CI on this commit, the signed native deals_won preflight (Nexus), any live/paid HubSpot call, real-world benefit. |
+| next_action | Nexus: independent review, then signed native preflight for `pipeline-progression` and `stalled-deal-recovery`, reporting the next gap if any. Integration: record; this moves the development head (no pin exists). No deployment, managed change or certification. |
