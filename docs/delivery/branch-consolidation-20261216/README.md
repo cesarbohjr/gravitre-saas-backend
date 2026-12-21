@@ -10313,3 +10313,18 @@ Integration · M1 G3-9/10 and NEXUS-DG-001. Before label access, isolate the exi
 ### Independent CREATE review
 
 `core_review` accepted the [Case P evidence](#paired-create-export-verified-on-development) and decoded all nine files and verified hashes for run 50914607995. AUTO-3a/b/c withheld. [M1 hold and owners](../m1-gap-ledger.md#m1-checkpoint-for-december-21-vancouver). Final review and owner acceptance pending.
+
+### CH-23 retired Analytics reference guard
+
+**COMPLETION NOTICE · Integration · M1 engineering check only · 2026-12-21 UTC.** The startup check now detects a reference split across adjacent Python literals and a restored synchronous or asynchronous definition of the retired Analytics completion. No such reference or definition was found in the application. Runtime behavior is unchanged.
+
+| Field | Evidence |
+| --- | --- |
+| development_sha / tree_sha | [b1cd7647cdcd5202e5bf4a2fd62337ae257c5e2c](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b1cd7647cdcd5202e5bf4a2fd62337ae257c5e2c) / `65a6393eef21c137c9ceefd7ca97869a6289cd87` |
+| track / milestone / requirement_ids / owner | Code health · M1 Gate 4 · CH-23, CH-02 · Integration |
+| changed_paths | [`scripts/ci/qualify_backend_startup.py`](https://github.com/cesarbohjr/gravitre-saas-backend/blob/b1cd7647cdcd5202e5bf4a2fd62337ae257c5e2c/scripts/ci/qualify_backend_startup.py) parses every tracked application Python file. The definition check applies only to the original `app/connectors/google_analytics_oauth.py` module. |
+| failed | On `08b74c5a198c99508264d4b949b992398d9dae66` the isolated scanner missed three of six controls. A raw substring filter skipped the split literal in `getattr`. The parser did not check either definition type. The existing direct import check worked. |
+| passed | Same six in-memory controls passed after correction, including the live shared completion and comment controls. Hosted startup 2/2 and route inventory 3/3, zero skips, failures or errors. The scan covered all 1,584 tracked application Python files with four reference probes and two definition probes. AI-disabled startup through shutdown recorded zero encoder loads, no clustering backend loaded and two restored query clusters. |
+| evidence_urls | [run 50928138862](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50928138862/job/157213387885#step:5:1) · [route inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50928138862/job/157213387885#step:6:1) · [JUnit archive](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50928138862/artifacts/17493280223). Verified the archive SHA-256 `921e82220be35fd94d340e6d3f95e0193e0f489c8fc2b45b383ddd51b9c9f220`, both source identifiers in `source.txt` and both XML reports. |
+| status_by_requirement | CH-02 removal preserved. CH-23 guard implemented and tested on development, overall PARTIAL. Independent review and certification pending. |
+| not_run / remaining_blockers / next_action | Other retirements, dynamically computed names and other heavyweight initialization paths remain outside this proof. Integration should carry this check into the eventual same-build qualification. The [M1 hold](../m1-gap-ledger.md#m1-checkpoint-for-december-21-vancouver) remains in force. |
