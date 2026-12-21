@@ -256,7 +256,7 @@ def continuity(http, owner, client, settings, reader, goal, run, sha, folder, ca
     def events():
         return [r[0] for r in reader.execute(
             "SELECT to_jsonb(e.*) FROM intelligence_outcome_events e WHERE org_id=%s AND workflow_run_id=%s "
-            "ORDER BY id", (ORG, run)).fetchall()]
+            "AND outcome_event='play_business_result' ORDER BY id", (ORG, run)).fetchall()]
 
     action, = events()
     receipt = action["metadata"]["governed_receipt"]
@@ -288,6 +288,7 @@ def continuity(http, owner, client, settings, reader, goal, run, sha, folder, ca
     assert decision["metadata"]["verified_from_actioned_outcome_id"] == action["id"]
     stage("after_attestation")
     assert measure()["verified"] == 0 and events() == settled
+    assert calls[-1] == READ
     stage("after_replay")
     assert calls.count(WRITE) == 1
     evidence = dict(provenance="joined", source=sha, timeZone="UTC", measurementAsOf=tick.isoformat(),
@@ -349,7 +350,16 @@ def test_signed_pcm_to_separately_verified_play(monkeypatch, pack_definition):
             http = TestClient(app)
             calls = []
             observed = []
-            sdk(db, reader, calls, lambda: observed.append(capture(http, owner, run)))
+            def read_during_verification():
+                states = reader.execute(
+                    "SELECT status,dispatch_committed_at IS NOT NULL,dispatch_claim_generation=claim_generation "
+                    "FROM write_invoke_idempotency WHERE org_id=%s AND authority_run_id=%s",
+                    (ORG, run)).fetchall()
+                print("Receipt boundary", states, reader.execute(
+                    "SELECT status FROM workflow_steps WHERE run_id=%s ORDER BY step_index", (run,)).fetchall())
+                observed.append(capture(http, owner, run))
+
+            sdk(db, reader, calls, read_during_verification)
             owner, reviewer = signed(REQUESTER, settings), signed(REVIEWER, settings)
             created = http.post("/api/goals/objectives", headers=owner,
                                 json={"statement": "Improve SLA compliance", "definitionConfirmed": True})
