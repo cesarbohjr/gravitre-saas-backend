@@ -4,7 +4,8 @@ The existing signed SDK application uses its own reduced database. Its actual
 server-generated inputs are the sole test vector for the full-schema operation.
 No live work, approvals, billing or release path.
 """
-from pathlib import Path
+import json
+import sys
 from copy import deepcopy
 
 import psycopg
@@ -18,7 +19,16 @@ from qualify_scoped_ticket import existing
 from qualify_ticket_intent import fx, pack_definition  # noqa: F401
 
 pytestmark = fx.requires_pg
-TRIAL = "SELECT qa_step.trial(%s,%s,%s,%s)"
+
+
+def socket_check(op, data, expected):
+    # Original streams are piped to the fixed host test runner. No connection
+    # password, admin session, shell command or test-supplied SQL crosses it.
+    print("\nSLA_SOCKET " + json.dumps([op, data]), file=sys.__stdout__, flush=True)
+    result = sys.__stdin__.readline().strip()
+    assert result == expected, (op, expected, result)
+
+
 FIELDS = ("id org_id workflow_id workflow_version_id environment environment_id run_type status "
           "approval_status triggered_by trigger_type parameters definition_snapshot run_hash "
           "required_approvals approver_roles").split()
@@ -47,31 +57,14 @@ def setup(db, trigger, claim, row, snapshot):
             "env": claim.environment_id, "snapshot_digest": digest(db, snapshot),
             "payload_digest": digest(db, trigger.admission(claim)["payload"]),
             "ingress": trigger.event.event_id + ":" + wf}
-    statement = Path(__file__).with_name("sla_insert_fixture.sql").read_text()
-    for name, value in pins.items():
-        statement = statement.replace("{" + name + "}", sql.Literal(value).as_string(db))
     before = existing(db)
-    prefix, boundary, rest = statement.partition("-- UPDATE on one column")
-    assert boundary
-    with db.transaction():
-        db.execute(prefix)
-        db.execute("REVOKE ALL ON FUNCTION qa_step.enforce() FROM PUBLIC,anon,authenticated,service_role")
-    return before, boundary + rest
-
-
-def prepare_writer(db, before, statement, emit):
-    # Do not try SET ROLE, transfer ownership, or install any DML grants
-    # without existing authority for both sides of the test contract.
-    check = db.execute("""SELECT pg_has_role(current_user,'qa_insert','SET'),
-        pg_has_role(current_user,'qa_caller','SET'),
-        has_schema_privilege('qa_insert','qa_step','CREATE'),
-        has_schema_privilege('qa_insert','qa_step','USAGE')""").fetchone()
-    emit("effective fixture capabilities SET writer / SET caller / schema CREATE / schema USAGE " + str(check))
-    assert before == existing(db)
-    assert check[0] and check[1], "fixture SET ROLE unavailable"
-    assert check[2] and check[3], "function ownership transfer unavailable"
-    with db.transaction():
-        db.execute(statement)
+    memberships = "SELECT roleid,member,grantor,admin_option,inherit_option,set_option FROM pg_auth_members ORDER BY 1,2,3"
+    prior = db.execute(memberships).fetchall()
+    assert db.execute("SELECT session_user,current_user").fetchone() == ("postgres","postgres")
+    socket_check("bootstrap", pins, "ready")
+    assert db.execute(memberships.replace(" ORDER", " WHERE member<>'qa_sla_harness'::regrole ORDER")).fetchall() == prior
+    assert db.execute("""SELECT nspowner='qa_insert'::regrole FROM pg_namespace
+                         WHERE nspname='qa_step'""").fetchone() == (True,)
     assert len(before) == 3 and before == existing(db)
     assert db.execute("""SELECT count(*) FROM pg_roles r
         WHERE rolname IN ('qa_insert','qa_caller')
@@ -82,11 +75,8 @@ def prepare_writer(db, before, statement, emit):
         AND proconfig=ARRAY['search_path=pg_catalog']
         AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
                         WHERE a.grantee=0 AND a.privilege_type='EXECUTE')""").fetchone() == (1,)
-    with db.transaction(force_rollback=True):
-        db.execute("SET LOCAL ROLE qa_insert")
-        for table in ("domain_event_outbox", "webhook_event_receipts", "play_runs",
-                      "play_installations", "environments", "organization_members", "workflow_runs"):
-            assert db.execute("SELECT row_security_active(%s::regclass)", (table,)).fetchone() == (True,), table
+    assert db.execute("""SELECT count(*) FROM pg_stat_activity
+        WHERE usename='supabase_admin' AND state='active' AND application_name='psql'""").fetchone() == (0,)
 
 
 def hint(exc):
@@ -107,8 +97,9 @@ def refused(db, code, query, args):
 
 
 def qualify(pg, trigger, claim, row, snapshot, emit):
-    with full.full() as admin, full.full() as legacy, full.full() as reader, full.full() as caller:
-        before, writer = setup(admin, trigger, claim, row, snapshot)
+    with full.full() as admin, full.full() as legacy, full.full() as reader:
+        setup(admin, trigger, claim, row, snapshot)
+        emit("bootstrap exited before runtime, actual postgres fixture identity, existing memberships and service ACL unchanged")
         full.as_writer(legacy)
         # The shipping service writer still admits legitimate work. No blanket
         # enqueue block. Stop at the exact post-reservation storage boundary.
@@ -128,23 +119,17 @@ def qualify(pg, trigger, claim, row, snapshot, emit):
         refused(legacy, "P7670", statement, (Jsonb(snapshot),))
         full.readback(reader, bindings, event, 1)
         emit("leased legacy insert also refused, original queue receipt and reservation intact, no workflow or charge")
-        prepare_writer(admin, before, writer, emit)
-        caller.execute("SET ROLE qa_caller")
-        assert caller.execute("SELECT current_user").fetchone() == ("qa_caller",)
-        assert caller.execute("""SELECT proname FROM pg_proc WHERE pronamespace='qa_step'::regnamespace
-            AND has_function_privilege(oid,'EXECUTE')""").fetchall() == [("trial",)]
-        assert not caller.execute("""SELECT relname FROM pg_class
-            WHERE relnamespace='public'::regnamespace AND relkind='r'
-            AND (has_any_column_privilege(oid,'INSERT,UPDATE') OR has_table_privilege(oid,'DELETE,TRUNCATE'))""").fetchall()
-        emit("nonowner nonbypass functions and RLS checked, caller no table DML, existing grants unchanged")
+        socket_check("writer", None, "42501")
+        socket_check("peer", None, "42501")
+        socket_check("direct", None, "42501")
+        emit("dedicated local login denied writer and direct function use, caller has no table DML or schema CREATE")
         assert not legacy.execute("""SELECT 1 FROM pg_proc WHERE pronamespace=(
             SELECT oid FROM pg_namespace WHERE nspname='qa_step') AND proname='trial'
             AND has_function_privilege(oid,'EXECUTE')""").fetchall()
-        refused(caller, "42501", statement, (Jsonb(snapshot),))
+        full.readback(reader, bindings, event, 1)
 
         def attempt(lease, code, snap=snapshot, generation=None):
-            refused(caller, code, TRIAL,
-                    (event, lease["lease_owner"], generation or lease["attempts"], Jsonb(snap)))
+            socket_check("trial", [event, lease["lease_owner"], generation or lease["attempts"], snap], code)
             full.readback(reader, bindings, event, 1)
 
         admin.execute("""UPDATE domain_event_outbox SET lease_expires_at=clock_timestamp()-interval '1 second'

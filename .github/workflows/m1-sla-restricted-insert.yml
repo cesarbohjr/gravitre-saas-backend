@@ -6,6 +6,7 @@ on:
       - '.github/workflows/m1-sla-restricted-insert.yml'
       - 'scripts/ci/qualify_sla_workflow_insert.py'
       - 'scripts/ci/sla_insert_fixture.sql'
+      - 'scripts/ci/sla_insert_runner.py'
 permissions:
   contents: read
 jobs:
@@ -61,12 +62,13 @@ jobs:
           sudo iptables -A GOALFIXTURE -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport 54322 -j ACCEPT
           for fw in iptables ip6tables; do sudo "$fw" -A GOALFIXTURE -j REJECT; done
           rc=0
-          (cd "$d/backend" && sudo -u goalfixture env -i PATH=/usr/bin:/bin HOME="$d/proof" APP_ENV=test \
+          (cd "$d/backend" && python -I "$GITHUB_WORKSPACE/scripts/ci/sla_insert_runner.py" \
+            sudo -n -u goalfixture env -i PATH=/usr/bin:/bin HOME="$d/proof" APP_ENV=test \
             LC_ALL=C.UTF-8 PYTHONPATH="$d/backend:$d/backend/tests/integration:$d/scripts/ci" PYTHONDONTWRITEBYTECODE=1 \
             GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin MSP_LOCAL_CONFIG="$d/config/local.json" \
             SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
             SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
-            "$d/probe/bin/python" -m pytest -q -rs -o junit_family=legacy --tb=short --show-capture=no \
+            "$d/probe/bin/python" -m pytest -q -rs --capture=sys -o junit_family=legacy --tb=short --show-capture=no \
             -p tests.offline_network_guard -p no:cacheprovider --junitxml="$d/proof/join.xml" ../scripts/ci/qualify_sla_workflow_insert.py) || rc=$?
           # Keep libpq on the single allowed local DB port. The existing offline
           # plugin also stops HTTP and resolver fallbacks before network I/O.

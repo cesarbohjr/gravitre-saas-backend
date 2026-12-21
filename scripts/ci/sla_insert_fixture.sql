@@ -2,9 +2,12 @@
 -- workflow insert, so a partial pending workflow can never be published.
 CREATE ROLE qa_insert NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
 CREATE ROLE qa_caller NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
-CREATE SCHEMA qa_step;
-REVOKE ALL ON SCHEMA qa_step FROM PUBLIC;
-GRANT USAGE ON SCHEMA qa_step TO qa_insert,qa_caller;
+CREATE ROLE qa_sla_harness LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB;
+GRANT qa_caller TO qa_sla_harness WITH INHERIT FALSE, SET TRUE;
+CREATE SCHEMA qa_step AUTHORIZATION qa_insert;
+REVOKE ALL ON SCHEMA qa_step FROM PUBLIC,anon,authenticated,service_role;
+GRANT USAGE ON SCHEMA qa_step TO qa_caller;
+GRANT USAGE ON SCHEMA public TO qa_insert;
 
 -- Only the captured signed ticket is subject to this test. Intake and other
 -- workflow inserts are untouched. Authorize by effective role, not a setting.
@@ -51,6 +54,8 @@ CREATE POLICY qa_workflow ON public.workflow_runs TO qa_insert USING (org_id={or
 
 -- The two digests are fixture pins derived from the authenticated preflight,
 -- never a caller-supplied indication of authority. No generic JSON writer.
+SET LOCAL ROLE qa_insert;
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 CREATE FUNCTION qa_step.trial(p_event uuid,p_owner text,p_generation int,p_snapshot jsonb)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE
@@ -59,6 +64,11 @@ DECLARE
     until_time timestamptz;
     inserted uuid;
 BEGIN
+    IF session_user <> 'qa_sla_harness' OR current_user <> 'qa_insert'
+       OR EXISTS (SELECT 1 FROM unnest(ARRAY['domain_event_outbox','webhook_event_receipts',
+           'play_runs','play_installations','organization_members','environments','workflow_runs']) AS t(n)
+           WHERE NOT row_security_active(('public.'||n)::regclass))
+       THEN RAISE SQLSTATE 'P7678'; END IF;
     IF encode(sha256(convert_to(p_snapshot::text,'UTF8')),'hex') IS DISTINCT FROM {snapshot_digest}
        THEN RAISE SQLSTATE 'P7671'; END IF;
     w := jsonb_populate_record(NULL::public.workflow_runs,p_snapshot);
@@ -108,6 +118,23 @@ BEGIN
     IF NOT FOUND OR until_time<=clock_timestamp() THEN RAISE SQLSTATE 'P7676'; END IF;
     RAISE SQLSTATE 'P7679' USING MESSAGE='Exact insert observed, force rollback before publication';
 END $$;
-ALTER FUNCTION qa_step.trial(uuid,text,int,jsonb) OWNER TO qa_insert;
+RESET ROLE;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA qa_step FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION qa_step.trial(uuid,text,int,jsonb) TO qa_caller;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('qa_insert','qa_caller','qa_sla_harness')
+               AND (rolsuper OR rolbypassrls OR rolinherit OR rolcreaterole OR rolcreatedb OR rolreplication
+                    OR rolcanlogin IS DISTINCT FROM (rolname='qa_sla_harness')))
+       OR EXISTS (SELECT 1 FROM pg_auth_members m
+                  JOIN pg_roles r ON r.oid=m.member JOIN pg_roles g ON g.oid=m.roleid
+                  WHERE (r.rolname IN ('qa_insert','qa_caller','qa_sla_harness')
+                     OR g.rolname IN ('qa_insert','qa_caller','qa_sla_harness'))
+                    AND NOT (r.rolname='qa_sla_harness' AND g.rolname='qa_caller' AND m.set_option
+                         AND NOT m.admin_option AND NOT m.inherit_option))
+       OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL
+           aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+           WHERE p.pronamespace='qa_step'::regnamespace AND a.grantee<>p.proowner
+           AND NOT (p.proname='trial' AND a.grantee='qa_caller'::regrole AND NOT a.is_grantable))
+       THEN RAISE SQLSTATE 'P7680'; END IF;
+END $$;
