@@ -173,9 +173,10 @@ def durable_snapshot(dsn, run, workflow, *, recovered):
             WHERE action='workflow.execute.completed'""").fetchall()
         (event,), = audit.execute("""SELECT to_jsonb(e) FROM audit_events e
             WHERE action='workflow.execute.completed'""").fetchall()
+        # Inline completion runs under the signed resumer. Recovery restores the initiator.
         for row, column in ((log, "details"), (event, "metadata")):
             assert (row["id"], row["org_id"], row["actor_id"], row["resource_type"], row["resource_id"]) == (
-                delivery, ORG, fx.REQUESTER, "workflow_run", run)
+                delivery, ORG, fx.REQUESTER if recovered else fx.SECOND, "workflow_run", run)
             assert row[column]["status"] == "completed"
         (outcome,), = audit.execute("""SELECT to_jsonb(o) FROM intelligence_outcome_events o
             WHERE outcome_event='workflow_executed'""").fetchall()
@@ -474,6 +475,18 @@ def sales_journey(monkeypatch, record_property, *, interrupt, dated=False):
 def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, dated, record_property):
     """External loss after replay. Only the source changes, never product evidence."""
     from scheduler_tick import run_product_tick
+    from app.plays.outcomes import list_play_business_results
+    from app.services.objective_outcome_receipts import credit_objective_results
+    from app.services.objective_performance_intelligence import qualified_objective_decisions
+    from tests.db.test_nexus_signed_goal_decision_proof_pg import _ReadClient
+
+    class SalesEvidenceClient(fx.InstalledClient):
+        def table(self, name):
+            # Dated pace joins verified rows to their parents by ID. The basic
+            # event adapter lacks PostgREST in_(). Preserve every SQL predicate.
+            if name in {"intelligence_outcome_events", "intelligence_learning_signals", "strategy_performance_records"}:
+                return _ReadClient(self.db).table(name)
+            return super().table(name)
 
     metric = "won_revenue" if dated else "deals_won"
     anchor = datetime.now(UTC)
@@ -482,7 +495,7 @@ def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, da
             pytest.MonkeyPatch.context() as patch:
         audit.execute("SET default_transaction_read_only=on")
         app_db.execute("SET request.jwt.claim.role='service_role'")
-        client = fx.InstalledClient(app_db, pg)
+        client = SalesEvidenceClient(app_db, pg)
         app_db.execute("ALTER TABLE fixture_deal ADD COLUMN closed_at timestamptz")
         reads = transport(patch, app_db, reread=True)
         patch.setattr(attribution, "get_supabase_client", lambda _: client)
@@ -531,7 +544,14 @@ def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, da
                 FROM strategy_performance_records ORDER BY id""").fetchall()
             return signals, votes
 
+        def credit():
+            events = list_play_business_results(client, ORG, limit=5000, max_limit=5000, paginate=True)
+            balances = credit_objective_results(events, goal)
+            assert balances["creditedReceipts"] == balances["verifiedWithoutReceipt"] == 0
+            return balances
+
         tick(anchor + timedelta(hours=1))
+        credit()
         assert not decisions() and deliveries() == ([], []) and not reads
         with psycopg.connect(dsn, autocommit=True) as source:
             assert source.execute("""UPDATE fixture_deal SET stage='closedlost',closed_at=%s
@@ -549,12 +569,23 @@ def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, da
             assert meta["counted_in_total"] is False and meta["recipe_key"] == "crm-deal-progress"
             assert meta["play_key"] == PLAY and meta["objective_id"] == goal
         (result, primary), = [r for r in rows if r[1]["metric_key"] == metric]
+        balances = credit()
+        # The open/won-only pipeline-value contribution has no failure predicate.
+        assert balances["measurementsClosedWithoutCredit"] == len(rows) == 3
+        assert {m["metric_key"] for _, m in rows} == {"opportunities_created", "deals_won", "won_revenue"}
+        matching, excluded = qualified_objective_decisions(
+            client, ORG, ENV, fx.ENV_ID, {goal}, list_play_business_results(client, ORG, limit=5000, max_limit=5000),
+            datetime.min.replace(tzinfo=UTC), lost + timedelta(hours=1))
+        assert not excluded, excluded
+        assert {d["resultId"] for d in matching} == set(dict(rows))
+        assert all(d["receiptId"] == saved[0] and d["revisionId"] == revision and d["workflowRunId"] == run
+                   and d["won"] is False for d in matching)
         signals, votes = deliveries()
         for items, polarity in ((signals, "negative"), (votes, "loss")):
             assert all(p == polarity and rid in dict(rows) for _, p, rid in items)
-            assert len({rid for _, _, rid in items}) == len(items)
+            assert len(items) == len(rows) and {rid for _, _, rid in items} == set(dict(rows))
         record_property("outcome", f"receipt={saved[0]} result={result} metric={metric} "
-                        f"verified_losses={len(rows)} positive_credit=0 signals={len(signals)} votes={len(votes)}")
+                        f"pending={balances['measurementsAwaitingVerification']} verified_losses={len(rows)} positive_credit=0 signals={len(signals)} votes={len(votes)}")
         successor = plan_state()
         assert successor[2] == contract
         tick(lost + timedelta(hours=2))
@@ -579,7 +610,7 @@ def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, da
             verdict = terminal[1]["datedVerdict"]
             assert verdict["verdict"] == "inconclusive" and verdict["contributionStatus"] == "missed"
             assert verdict["window"] == window and verdict["evidence"]["evidenceRefs"] == refs
-        assert decisions() == rows and deliveries() == (signals, votes)
+        assert decisions() == rows and deliveries() == (signals, votes) and credit() == balances
         assert audit.execute("SELECT account,id,stage,writes,next_step,closed_at FROM fixture_deal").fetchall() == [
             (ACCOUNT, DEAL, "closedlost", 1, CHANGE["hs_next_step"], lost)]
         assert audit.execute("""SELECT id::text,original_args,claim_generation,dispatch_committed_at
