@@ -667,3 +667,67 @@ def test_endpoint_refuses_mixed_shapes_and_missing_arguments():
 def test_endpoint_rejects_malformed_action_names(action):
     response, *_ = _post({**BASE, "action": action, "arguments": {"a": 1}})
     assert response.status_code == 422
+
+
+def _run_ctx(parameters=None, *, rows=None, error=False):
+    client = MagicMock()
+    chain = _chain(rows if rows is not None else [{"parameters": parameters or {}}])
+    if error:
+        chain.execute.side_effect = RuntimeError("unavailable")
+    client.table.return_value = chain
+    return SimpleNamespace(client=client, run_id="run-1", org_id=ORG), client
+
+
+GOAL_RUN = {"play": {"key": "stalled-deal-recovery", "objective_id": GOAL}}
+ORDINARY_ARGS = {"deal_id": "9001", "connector_id": CONNECTOR, "_capability_resolved_from": "crm.deal.update",
+                 "_capability_resolved_vendor": "hubspot", "_gravitre_idempotency_key": "k"}
+
+
+@pytest.mark.parametrize("properties", [
+    {"dealstage": "closedwon"}, {**NEXT, "dealstage": "closedwon"}, {"amount": "12"}, {"hs_next_step": " "}, {},
+], ids=["won", "mixed", "amount", "blank", "empty"])
+@pytest.mark.parametrize("run", [{"parameters": GOAL_RUN}, {"rows": []}, {"error": True}],
+                         ids=["goal-run", "run-missing", "run-unreadable"])
+def test_an_unprepared_goal_deal_write_may_only_add_the_next_step(properties, run):
+    ctx, _ = _run_ctx(**run)
+    with pytest.raises(ToolValidationError) as exc:
+        binding.refuse_unprepared_objective_write(ctx, DEAL, {**ORDINARY_ARGS, "properties": properties})
+    assert exc.value.code == "objective_write_contract"
+
+
+def test_an_unprepared_goal_deal_write_with_the_next_step_passes():
+    ctx, _ = _run_ctx(GOAL_RUN)
+    binding.refuse_unprepared_objective_write(ctx, DEAL, {**ORDINARY_ARGS, "properties": NEXT})
+
+
+def test_other_runs_and_actions_keep_their_deal_writes():
+    ctx, _ = _run_ctx({"play": {"key": "pipeline-hygiene"}})
+    binding.refuse_unprepared_objective_write(ctx, DEAL, {**ORDINARY_ARGS, "properties": {"dealstage": "closedwon"}})
+    ctx, client = _run_ctx(GOAL_RUN)
+    binding.refuse_unprepared_objective_write(ctx, CREATE, {"email": "a@example.test"})
+    client.table.assert_not_called()
+
+
+def test_the_step_context_flag_decides_without_a_read():
+    ctx, client = _run_ctx(GOAL_RUN)
+    ctx.objective_run = False
+    binding.refuse_unprepared_objective_write(ctx, DEAL, {**ORDINARY_ARGS, "properties": {"dealstage": "closedwon"}})
+    ctx.objective_run = True
+    with pytest.raises(ToolValidationError):
+        binding.refuse_unprepared_objective_write(ctx, DEAL, {**ORDINARY_ARGS, "properties": {"dealstage": "x"}})
+    client.table.assert_not_called()
+
+
+@pytest.mark.parametrize(("parameters", "run_id", "expected"), [
+    ({"play": {"key": "p", "objective_id": GOAL}}, "run-1", True),
+    ({"play": {"key": "p", "objective_id": None}}, "run-1", False),
+    ({"_autonomous_run": True}, "run-1", False),
+    ({"play": {"objective_id": GOAL}}, None, None),
+])
+def test_tool_context_carries_whether_the_run_serves_an_objective(parameters, run_id, expected):
+    from app.services.tool_service import tool_context_from_step
+
+    step = SimpleNamespace(parameters=parameters, run_id=run_id, settings=None, client=None, org_id=ORG,
+                           user_id="u", environment_name="synthetic", step_id="s", step_type="invoke_tool",
+                           config={})
+    assert tool_context_from_step(step).objective_run is expected

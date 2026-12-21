@@ -6013,6 +6013,13 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 from app.services.write_connector_readiness import assert_write_connector_ready
 
                 assert_write_connector_ready(ctx, action, params)
+                if prepared_binding is None:
+                    # An ordinary Play step on a Goal run meets the same deal-write contract.
+                    from app.services.objective_capability_binding import (
+                        refuse_unprepared_objective_write,
+                    )
+
+                    refuse_unprepared_objective_write(ctx, action, params)
                 admit_write_before_dispatch(ctx, action, params, executor)
                 # Current policy and approve-capable roles, re-checked by the commit under the
                 # run lock with membership, approvals and run status (Nexus N4 gaps 1-3).
@@ -6332,6 +6339,8 @@ def tool_context_from_step(context: Any) -> ToolContext:
         # An autonomous workflow must retain strict atomic approval/claim fencing
         # when crossing the workflow handler -> shared provider invoke boundary.
         autonomous_write_guarded=bool(params.get("_autonomous_run") and context.run_id),
+        objective_run=(bool(isinstance(params.get("play"), dict) and params["play"].get("objective_id"))
+                       if context.run_id else None),
     )
 
 

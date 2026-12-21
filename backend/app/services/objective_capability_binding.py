@@ -292,6 +292,47 @@ def _contract(action: Any):
 OPEN_RECORD_WRITE_ACTIONS = frozenset({"hubspot.deals.update"})
 
 
+def _objective_run(ctx: Any) -> bool:
+    """Whether the dispatching run serves an Objective. An unreadable run is treated as one."""
+    known = getattr(ctx, "objective_run", None)
+    if isinstance(known, bool):  # set from the run's stored parameters when the step context was built
+        return known
+    try:
+        rows = (ctx.client.table("workflow_runs").select("parameters").eq("id", str(ctx.run_id))
+                .eq("org_id", str(ctx.org_id)).limit(1).execute().data)
+    except Exception:  # noqa: BLE001 - fail closed
+        return True
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return True
+    parameters = rows[0].get("parameters")
+    play = parameters.get("play") if isinstance(parameters, dict) else None
+    return isinstance(play, dict) and bool(play.get("objective_id"))
+
+
+def refuse_unprepared_objective_write(ctx: Any, action: str, params: dict[str, Any]) -> None:
+    """An Objective run's deal write without a v2 prepared binding meets the same contract.
+
+    The prepared path is checked by ``verify_governed_write_before_dispatch``. An ordinary Play
+    step on a Goal run may still only add the approved next step: never a stage or another field
+    (founder ruling 2026-12-21). Runs before the dispatch commit, so a refusal sends nothing.
+    """
+    from app.services.objective_write_contract import (
+        WriteContractUnavailable,
+        validate_arguments,
+    )
+    from app.services.tool_types import ToolValidationError
+
+    if action not in OPEN_RECORD_WRITE_ACTIONS or not _objective_run(ctx):
+        return
+    arguments = {key: value for key, value in (params or {}).items()
+                 if not (isinstance(key, str) and key.startswith("_"))}
+    try:
+        validate_arguments(_contract(action), arguments, connector_id=str((params or {}).get("connector_id") or ""))
+    except (CapabilityBindingRequired, WriteContractUnavailable) as exc:
+        raise ToolValidationError("This Goal write may only add the approved next step; nothing was sent",
+                                  code="objective_write_contract") from exc
+
+
 def _record_open(contract: Any, data: dict[str, Any]) -> bool:
     """For the deal write: HubSpot affirmatively reports the deal open. Anything else refuses."""
     if contract.action not in OPEN_RECORD_WRITE_ACTIONS:
