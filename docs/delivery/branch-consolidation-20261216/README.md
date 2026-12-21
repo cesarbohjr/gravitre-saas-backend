@@ -8491,3 +8491,26 @@ For separate review, restrict the change to delivery-backed SLA tickets. Lock th
 - Multi-thread Buying Committee: ineligible. MTTR W1/W2: **NOT RUN**.
 - Core specifies the smallest fix for `hubspot.deals.update` only, with no broader HubSpot write access. Before any comparison, Nexus needs one signed native preflight per deal Play.
 - `bfd67c1df` is a baseline only: not pinned, and the six workflows are not started there. Cesar pins one development commit after the required fixes land and names the checks still needed on it. Nexus waits for that pin. M1: NOT CERTIFIED.
+### Integration — 2026-12-21 — founder decisions: deals_won NOT RUN, no pin on bfd67c1df
+
+- **deals_won: NOT RUN.**
+  - The newer CRM tests show the two deal Plays execute in the disposable harness. They do not fix the missing typed contract for `hubspot.deals.update` on the native Goal path.
+  - Multi-thread Buying Committee still does not qualify.
+  - MTTR W1/W2 stay NOT RUN.
+- **Next step for the comparison:**
+  - Core specifies the smallest fix for `hubspot.deals.update` only, without broadening HubSpot write access.
+  - The comparison does not start until there is signed native preflight proof.
+- **No pin on `bfd67c1df`:**
+  - It is a baseline, not the final candidate.
+  - All seven hosted checks on it passed: static 50669770735, startup 50669770717, saved-decision 50669770708, provenance 50669770692, regression 50669770711, journeys 50669770704, qualification 50669770697.
+  - The six gap workflows are not started there.
+- **Final candidate:**
+  - The founder will pin one development commit after the required fixes land.
+  - The founder will then name the checks still required on it.
+  - Integration will assemble the same-build evidence on that pin only.
+  - Development head at writing: `05b4d9c10`.
+- **Unchanged:**
+  - Migration `20261220090000` is unapplied.
+  - Atomic metering stays on hold.
+  - Live provider and production acceptance: NOT RUN.
+  - M1: NOT CERTIFIED.
