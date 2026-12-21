@@ -84,7 +84,7 @@ jobs:
             m1-s2-evidence/stack-proof-start.json
             m1-s2-evidence/stack-proof.json
             m1-s2-evidence/spine-proof.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 7
 
   signed-in-s1:
@@ -172,12 +172,12 @@ jobs:
         with:
           name: m1-unattended-spine-summary
           path: ${{ runner.temp }}/spine-pair.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: m1-unattended-pair-summary
           path: ${{ runner.temp }}/unattended-pair.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 7

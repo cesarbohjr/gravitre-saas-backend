@@ -4,6 +4,7 @@ on:
   push:
     branches: [development]
     paths:
+      - '.github/workflows/m1-unattended-adaptive.yml'
       - '.github/workflows/m1-backend-startup.yml'
       - 'scripts/ci/qualify_backend_startup.py'
       - 'backend/app/**/*.py'

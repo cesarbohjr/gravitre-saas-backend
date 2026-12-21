@@ -34,6 +34,19 @@ class QualificationPlan(unittest.TestCase):
                          "replay", "voice-core-nexus", "compare", "complete-inventory"} <= jobs)
         self.assertNotIn("provider-sandbox", jobs)
 
+    def test_same_build_push_reaches_eligible_groups(self):
+        # Saved-decision bundles a stopped study. Owner qualification already
+        # runs through the backend inventory, so avoid a second direct run.
+        nested_or_held = {"msp-owner-create-qualification", "m1-nexus-saved-decision"}
+        for name in m.JOBS:
+            with self.subTest(name=name):
+                source = m.git("show", f"HEAD:.github/workflows/{name}.yml")
+                row = m.plan(name, source, [m.SHARED], self.sha)
+                self.assertEqual(bool(row["matched_filters"]), name not in nested_or_held)
+        adaptive = m.git("show", "HEAD:" + m.SHARED)
+        self.assertEqual(adaptive.count("if-no-files-found: error"), 4)
+        self.assertNotIn("if-no-files-found: ignore", adaptive)
+
     def test_wrong_commit_or_tree(self):
         for sha, tree in ((self.tree, self.tree), (self.sha, self.sha)):
             with self.assertRaisesRegex(ValueError, "candidate mismatch"):

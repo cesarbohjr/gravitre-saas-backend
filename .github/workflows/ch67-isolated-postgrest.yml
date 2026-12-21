@@ -3,6 +3,7 @@ on:
   push:
     branches: [development]
     paths:
+      - '.github/workflows/m1-unattended-adaptive.yml'
       - '.github/workflows/ch67-isolated-postgrest.yml'
       - 'backend/tests/db/test_goal_draft_signed_inventory_pg.py'
       - 'backend/tests/db/test_workflow_forecasts_signed_pg.py'

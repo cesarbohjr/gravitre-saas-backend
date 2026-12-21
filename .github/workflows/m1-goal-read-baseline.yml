@@ -4,6 +4,7 @@ on:
   push:
     branches: [development]
     paths:
+      - '.github/workflows/m1-unattended-adaptive.yml'
       - '.github/workflows/m1-goal-read-baseline.yml'
       - 'scripts/ci/measure_goal_reads.py'
 

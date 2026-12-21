@@ -4,6 +4,7 @@ on:
   push:
     branches: [development]
     paths:
+      - '.github/workflows/m1-unattended-adaptive.yml'
       - '.github/workflows/m1-signed-goal-browser.yml'
       - 'scripts/ci/m1_signed_goal_browser.py'
       - 'scripts/ci/m1-signed-goal-browser.cjs'

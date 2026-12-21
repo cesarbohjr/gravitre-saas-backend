@@ -3,6 +3,7 @@ on:
   push:
     branches: [development]
     paths:
+      - '.github/workflows/m1-unattended-adaptive.yml'
       - '.github/workflows/msp-browser-journey.yml'
       - 'scripts/ci/msp-browser-journey.sh'
       # The journey reuses this bootstrap and replays every migration.
