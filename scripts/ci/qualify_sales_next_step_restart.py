@@ -475,6 +475,11 @@ def sales_journey(monkeypatch, record_property, *, interrupt, dated=False):
 def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, dated, record_property):
     """External loss after replay. Only the source changes, never product evidence."""
     from scheduler_tick import run_product_tick
+    from observe import observe_update_learning, plan_state as observed_plan, read_update_learning
+    from app.services import strategy_performance_ledger as ranking
+    from app.services.objective_outcome_receipts import _required_decisions
+    from app.services.play_outcome_measurement import claim_key
+    from app.outcome_packs.registry import get_recipe
     from app.plays.outcomes import list_play_business_results
     from app.services.objective_outcome_receipts import credit_objective_results
     from app.services.objective_performance_intelligence import qualified_objective_decisions
@@ -496,6 +501,15 @@ def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, da
         audit.execute("SET default_transaction_read_only=on")
         app_db.execute("SET request.jwt.claim.role='service_role'")
         client = SalesEvidenceClient(app_db, pg)
+        # Use the existing isolated settings and reopened DB for implicit
+        # delivery and explicit planner reads. Never supply candidates or ranks.
+        patch.setattr(ranking, "_ledger", None)
+        patch.setattr(ranking, "get_settings", lambda: settings)
+        patch.setattr(ranking, "get_supabase_client", lambda profile: client if profile is settings else None)
+        observer = _ReadClient(audit)
+        prior = observed_plan(observer, ORG, goal)
+        assert prior["id"] == revision and prior["environment"] == fx.ENV_ID
+        assert not prior["candidates"]
         app_db.execute("ALTER TABLE fixture_deal ADD COLUMN closed_at timestamptz")
         reads = transport(patch, app_db, reread=True)
         patch.setattr(attribution, "get_supabase_client", lambda _: client)
@@ -552,6 +566,8 @@ def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, da
 
         tick(anchor + timedelta(hours=1))
         credit()
+        early = observed_plan(observer, ORG, goal)
+        assert early == prior
         assert not decisions() and deliveries() == ([], []) and not reads
         with psycopg.connect(dsn, autocommit=True) as source:
             assert source.execute("""UPDATE fixture_deal SET stage='closedlost',closed_at=%s
@@ -586,10 +602,42 @@ def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, da
             assert len(items) == len(rows) and {rid for _, _, rid in items} == set(dict(rows))
         record_property("outcome", f"receipt={saved[0]} result={result} metric={metric} "
                         f"pending={balances['measurementsAwaitingVerification']} verified_losses={len(rows)} positive_credit=0 signals={len(signals)} votes={len(votes)}")
+        def source_events():
+            return [r for (r,) in audit.execute("""
+                SELECT to_jsonb(e) FROM intelligence_outcome_events e
+                WHERE org_id=%s AND workflow_run_id=%s ORDER BY id""", (ORG, run))]
+
+        actioned, = [r for r in source_events() if r["id"] == event]
+        verified = [r for r in source_events() if r["id"] in dict(rows)]
+        assert len(verified) == len(rows)
+        required = _required_decisions(event, actioned["metadata"])
+        pending = required - {m["decision_key"] for _, m in rows}
+        unresolved = []
+        for candidate in actioned["metadata"]["source_record_candidates"]:
+            recipe = get_recipe(candidate["recipe_key"])[1]
+            for contribution in recipe.contributions:
+                key = claim_key(contribution.metric_key, candidate["system"],
+                                candidate["record_type"], str(candidate["record_id"]))
+                if f"{event}|{key}" in pending:
+                    unresolved.append(f"{recipe.key}/{contribution.metric_key}")
+        record_property("pending", f"unsettled={sorted(set(unresolved))}")
+        assert len(pending) == balances["measurementsAwaitingVerification"] and len(unresolved) >= len(pending)
+        due_learning = read_update_learning(observer, org=ORG, environment=fx.ENV_ID, verified=verified)
+        confirmed = observed_plan(observer, ORG, goal)
         successor = plan_state()
         assert successor[2] == contract
         tick(lost + timedelta(hours=2))
         assert plan_state() == successor
+        repeated = observed_plan(observer, ORG, goal)
+        diagnostic = {}
+        learning = observe_update_learning(
+            observer, org=ORG, objective=goal, run=run, original=prior, early=early,
+            confirmed=confirmed, repeated=repeated, verified=verified, actioned=actioned,
+            settings=settings, decision_at=lost + timedelta(hours=1),
+            due_learning=due_learning, diagnostic=diagnostic)
+        assert learning["one_scoped_shadow_per_eligible_verified_loss"], diagnostic["by_metric"]
+        assert learning["learning_replay_identical"] and repeated == confirmed
+        record_property("shadow", f"shadows={len(due_learning)} exact_receipt_revision=True replay=stable")
         if dated:
             assert primary["currency"] == "USD" and primary["business_effective_date"] == lost.date().isoformat()
             tick(end - timedelta(hours=1))
@@ -610,6 +658,26 @@ def verify_loss(dsn, pg, settings, goal, revision, run, saved, event, stored, da
             verdict = terminal[1]["datedVerdict"]
             assert verdict["verdict"] == "inconclusive" and verdict["contributionStatus"] == "missed"
             assert verdict["window"] == window and verdict["evidence"]["evidenceRefs"] == refs
+            candidate, = [r["metadata"]["learning_candidate"]["id"] for r in due_learning
+                          if r["metadata"]["verified_result_id"] == result]
+            assert learning["later_saved_plan_references_candidate"]
+            assert confirmed["strategy"]["learningCandidateIds"] == [candidate]
+            assert candidate not in confirmed["stale_candidates"]
+            assert confirmed["strategy"]["evidenceUsed"] is False
+            review = confirmed["shortfall_review"]
+            before_order = [step[0] for step in prior["approach"]]
+            after_order = [step[0] for step in confirmed["approach"]]
+            if review:
+                assert review["executionAuthorized"] is False and review["causalSuperiorityEstablished"] is False
+                assert review["evidenceFingerprint"] == pace["evidenceFingerprint"]
+                assert PLAY in review["deferredPlayKeys"] and review["alternativePlayKeys"]
+                assert PLAY not in review["alternativePlayKeys"]
+            record_property("review", f"successor={confirmed['id']} candidate={candidate} "
+                            f"order_changed={before_order != after_order} "
+                            f"review_only={review.get('executionAuthorized') is False} terminal={terminal[0]}")
+            assert confirmed["id"] == last[0] and confirmed["signal"] == "dated:behind:" + pace["evidenceFingerprint"]
+            assert verdict["evidenceFingerprint"] == pace["evidenceFingerprint"]
+        assert read_update_learning(observer, org=ORG, environment=fx.ENV_ID, verified=verified) == due_learning
         assert decisions() == rows and deliveries() == (signals, votes) and credit() == balances
         assert audit.execute("SELECT account,id,stage,writes,next_step,closed_at FROM fixture_deal").fetchall() == [
             (ACCOUNT, DEAL, "closedlost", 1, CHANGE["hs_next_step"], lost)]

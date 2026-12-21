@@ -83,7 +83,7 @@ jobs:
               print(arm, case.get("name"))
               props = list(case.iter("property"))
               for p in props:
-                  if p.get("name") in ("checkpoint", "evidence", "tick", "outcome", "dated"):
+                  if p.get("name") in ("checkpoint", "evidence", "tick", "outcome", "dated", "pending", "shadow", "review"):
                       print(p.get("value"))
           for case in cases:
               assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
@@ -93,7 +93,8 @@ jobs:
                   counts = Counter(p.get("name") for p in props)
                   assert counts["evidence"] == 3 and counts["checkpoint"] == checkpoints
                   assert counts["outcome"] == 1 and counts["tick"] == ticks
-                  assert counts["dated"] == int(arm == "update-dated")
+                  assert counts["pending"] == counts["shadow"] == 1
+                  assert counts["review"] == counts["dated"] == int(arm == "update-dated")
                   for p in props:
                       value = p.get("value")
                       if value.startswith("goal="):
