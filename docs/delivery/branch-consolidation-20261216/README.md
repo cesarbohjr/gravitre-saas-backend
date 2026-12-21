@@ -9020,3 +9020,16 @@ Verdict: **finding 1 fixed. No defect.**
   - `deals_won` and MTTR W1/W2: NOT RUN.
   - No pin exists. Head at writing is `4cfb5d718`.
   - M1: NOT CERTIFIED.
+
+### Nexus — 2026-12-21 — independent review of Core de01d907f (finding 2 of f8ad671b1), after founder bfbfdb463
+
+Verdict: **finding 2 fixed. No defect.**
+- Both governed re-reads, at bind and before dispatch, now send `properties=[dealstage, hs_is_closed, hs_is_closed_won]` for `hubspot.deals.update` only. `_record_open` is unchanged.
+- In memory:
+  - `bind_read_preflight` keeps the `properties` argument (`hubspot.deals.get` is not an F1-compiled read).
+  - `hubspot.get_deal` requests exactly `dealstage,hs_is_closed,hs_is_closed_won`.
+  - `_record_open` is True only for open/not-won. It is False for closed-won, closed-lost, withheld flags and contradictory flags (`hs_is_closed=false`, `hs_is_closed_won=true`).
+- `test_objective_governed_write_binding.py` 136 passed. Knockout (requested flags dropped) → 3 fail. Restored afterwards.
+- **NOT RUN:** `qualify_hubspot_binding_boundary.py` (projected, closed and projection cases). It imports `msp_local_config`, which is not in the repository, so neither Core nor Nexus can run it locally. It is covered by the hosted `m1-hubspot-confirm-full.yml`. Hosted CI: NOT RUN by Nexus.
+- **Reachability note:** this read happens after `_scope_for_governed_write`, which still refuses native HubSpot OAuth (no `auth_provider=managed`). For real HubSpot the code is dormant until the native sign-in safeguards are proven, as the founder ruled.
+- `deals_won` and MTTR W1/W2: **NOT RUN**. No pin. M1: **NOT CERTIFIED**.
