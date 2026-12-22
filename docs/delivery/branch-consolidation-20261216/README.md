@@ -10690,3 +10690,14 @@ M1 · Integration · [Intent confidence fallback on 3eec7aba](../m1-gap-ledger.m
 COMPLETION NOTICE · M1 engineering only · Integration · [Gate 4 withdrawal and audit](../m1-gap-ledger.md#saved-learning-withdrawal-and-capability-audit). Scoped independent PASS. M1 open.
 
 M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-create) · dfb12c0f / 50999826531. Synthetic denial and approved CREATE verified. Production proof open.
+
+### CH-13 inventory ownership · 2026-12-22 UTC
+
+| Field | Recorded result |
+| --- | --- |
+| development_sha / tree_sha | [`d0eaee1e270f102b99f6864418cdaf2ded7cc62c`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/d0eaee1e270f102b99f6864418cdaf2ded7cc62c) / `b395aca51b28ea9d7406678b4e8b05e22c49cd5f` verified on development |
+| track / milestone / requirement_ids / owner | Integration · M1 Gate 4 · CH-13 · Nexus maintains the audit inventory per founder decision |
+| changed_paths / evidence_urls | [Register](../m1-code-health-register.md#L26), [checklist](../M1_ACCEPTANCE_CHECKLIST.md), [decision and evidence](../m1-gap-ledger.md#ch-13-learning-layer-inventory), this ledger. Documentation only. |
+| passed / failed / not_run | 18/18 populated module mappings matched. Separate private swap regression failed before and passed after. No fresh CI or runtime execution. Validator patch remains unpublished. |
+| status_by_requirement | CH-13 HELD for audit only. No runtime consumer required. All 117 individual capability gates remain BLOCKED. |
+| remaining_blockers / next_action | Nexus maintains source mappings. Preserve individual evidence requirements and separate review for NEXUS-LEARN-001, NEXUS-DG-001, code health and M1. Production learning stays off. |
