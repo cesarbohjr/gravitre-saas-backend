@@ -161,3 +161,7 @@ M1 · Integration / Nexus · [Gate 4](m1-gap-ledger.md#gate-4-inventory-and-deci
 ### M1 closure matrix and original-source reconciliation · 2026-12-22
 
 [M1 closure matrix](m1-gap-ledger.md#m1-closure-matrix--2026-12-22) · [28 inventory controls](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51157589955/job/157994090245) at `d6b41c9c09c3e585afacd4d9ccbe7c0db5419e5c` / `8024696bf101175a0c132f567b77785dbe290d1a` and [two unscored SLA controls](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51158658938/job/157997804442) at `3bda19dea7bf18145d0980c75148a088fe6e2350` / `bc15218bd8b7d66e93647c51753ccac208cc7457`. Integration matched all 117 existing capability IDs and rechecked 115 distinct [code-health IDs](m1-code-health-register.md#code-health-evidence-crosswalk--2026-12-22) without repeating their suites. [Five finding references](master-qa-remediation-program.md#m1-crosswalk-addendum--2026-12-22) retain the original acceptance boundaries. The reviewed explanation is still private. [F7 R2](m1-f7-protocol-r2.md) remains unscored. M1 remains open.
+
+### NEXUS-LEARN-001 F3 · 2026-12-22
+
+Integration owns [the private signed workspace correction](m1-gap-ledger.md#f3-signed-workspace-verification) on `e2f4a8727022a3dbb2692d4e648d51e63ea27069` / `e628625b5aff565d9c4a084b45aec1dcf979d784`. PostgreSQL and Redis evidence covers current opt-in and withdrawal only. The reviewer accepted the stale-save repair. Publication and exact-build acceptance remain open. No change to the 117 individual dispositions.

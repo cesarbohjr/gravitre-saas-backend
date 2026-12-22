@@ -10800,3 +10800,14 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | failed / passed | Ten failures before the patch. Reviewer identified a further cache-hit withdrawal gap, reproduced and corrected. 24 local cases plus one separate ranker control passed. Scoped independent re-review accepted the cache fix. |
 | status_by_requirement / not_run | F3 decision resolved. Consumer patch NOT INTEGRATED. Signed opt-in, PostgreSQL/Redis and hosted verification NOT RUN. |
 | remaining_blockers / next_action | Integration must establish a permitted publication window for the full backend and historical provenance triggers and verify the supported enrollment source with Nexus before acceptance. No production activation. |
+
+### F3 signed opt-in and withdrawal · 2026-12-22
+
+| Field | Checkpoint |
+| --- | --- |
+| development_sha / tree_sha | `e2f4a8727022a3dbb2692d4e648d51e63ea27069` / `e628625b5aff565d9c4a084b45aec1dcf979d784` · private patch SHA-256 `5d34629a292fb662d69e353d6b3ba542b56d4edaa6a542b14988dca04f69034b` |
+| track / milestone / owner / requirement_ids | Integration and Nexus · M1 · Integration · NEXUS-LEARN-001 F3 |
+| changed_paths / evidence_urls | Delivery records only. [Signed verification and recovery details](../m1-gap-ledger.md#f3-signed-workspace-verification) include exact test IDs, artifact digests and publication triggers. |
+| failed / passed | Silent HTTP 200 and stale consent restoration reproduced. 27 local passes, zero skipped. Separate SQL writer preserved withdrawal after the fix. `core_review` accepted that correction in scope. |
+| status_by_requirement / not_run | F3 patch NOT INTEGRATED. Hosted checks and consolidated schema replay NOT RUN. No gate or deployment approval. |
+| remaining_blockers / next_action | Integration must confirm migration review and a permitted window for the automatically triggered integrated, regression and provenance jobs. Keep production learning off. |

@@ -771,3 +771,7 @@ The [M1 closure matrix](m1-gap-ledger.md#m1-closure-matrix--2026-12-22) binds Ga
 - **FAIL** for the original combined crash grade. Preserve AUTO-3a/b/c as NOT RUN in that automated report. Independent shared-stage and SDK observations retain their own scope.
 - **NOT RUN** for a final common build, integrated PostgreSQL/Web/Voice explanation, audible proof, [R2 scoring](m1-f7-protocol-r2.md) and independent final verdict. Require fresh independent labels and traces after the one permitted opening. Do not reuse either spent cohort.
 - **DEFERRED** for real-world F7 effectiveness and separately deferred provider cases only within their existing scope. Keep all other unverified requirements open. The [engineering crosswalk](m1-code-health-register.md#code-health-evidence-crosswalk--2026-12-22) and release evidence are separate.
+
+#### NEXUS-LEARN-001 F3 signed workspace check · 2026-12-22
+
+[Private verification on e2f4a872](m1-gap-ledger.md#f3-signed-workspace-verification) passed 27 local cases including signed withdrawal with a warm Redis cache and a stale concurrent writer. The separate-column correction passed scoped review. NOT INTEGRATED. Require eligible publication, migration replay, hosted verification and review before crediting an integrated build. Preserve all individual learning gates.
