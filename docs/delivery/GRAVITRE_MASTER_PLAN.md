@@ -1417,3 +1417,7 @@ The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd
 ### M1 local candidate evidence · 2026-12-22
 
 The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) resolves the missing signed replan import on the complete private source. Independent review accepted the two explanations, offline speech output, bounded CH-21 measurements and synthetic receipt/credit controls. Warm p95 and p99 increased in both pairings. No proof of better model decisions. Core and Integration require approved isolated hosted replay before this source can qualify. Independent M1 WITHHOLD. No activation or release.
+
+### M1 · 2026-12-22 · Empirical ranking test
+
+[Decision and latency evidence](m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). The verified Play learner changed a saved recommendation through one attributable outcome. The four-pair benefit test failed its frozen strict comparison. No replay or regrading. Nexus owns the unresolved benefit criterion. Core and Integration need an approved isolated hosted F3 route. Keep CH-21 open and production learning off. Independent M1 WITHHOLD.

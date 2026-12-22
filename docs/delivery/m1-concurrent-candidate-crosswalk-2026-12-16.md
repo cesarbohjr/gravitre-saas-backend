@@ -173,3 +173,7 @@ See the [private candidate review](m1-gap-ledger.md#private-candidate-review-004
 ### Local qualification follow-up · 2026-12-22
 
 The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) adds scoped independent evidence for NEXUS-DG-001, P27-07 and CH-21 on 00481dd5. Private fixture isolation fixed the second health-read check. No implementation integrated. Preserve F3 rollback and the 117 capability dispositions. Exact-build hosted qualification remains open.
+
+### Contribution comparison on 00481dd5 · 2026-12-22
+
+[Decision and latency evidence](m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). New synthetic outcome-linked selection verified in local scope, benefit FAIL. CH-21 timing characterization only. No change to the 117 dispositions, historical qualified builds, original 43 release grades or F7. No product change integrated.

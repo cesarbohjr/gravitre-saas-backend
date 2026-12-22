@@ -10831,3 +10831,13 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | changed_paths / evidence_urls | [Local qualification and supplement hashes](../m1-gap-ledger.md#local-qualification-00481dd5). Delivery docs only. Private test diff for `backend/tests/db/test_nexus_signed_goal_decision_proof_pg.py` NOT INTEGRATED. |
 | passed / failed / not_run | Signed PG 2/2 and joined Web and offline speech 2/2. Four matched CH-21 blocks with worse candidate tails. Freshservice 1/2 then 2/2 with per-database health cache. No hosted or physical run. |
 | status_by_requirement / remaining_blockers / next_action | Scoped independent acceptance by core_review. M1 WITHHOLD. Core and Integration need approved isolated hosted source qualification without held arms. Model benefit and final code-health grades remain open. No owner acceptance. |
+
+## 2026-12-22 · Verified Play ranking contribution and CH-21 timing
+
+| Field | Record |
+| --- | --- |
+| track / milestone / owner / requirement_ids | Integration, Nexus and Core · M1 · G3-9/10, NEXUS-DG-001, CH-21 and NEXUS-LEARN-001 F3 |
+| development_sha / tree_sha | `51069a964a675d2894199e312d6dbada74051be9` / `2b8966f822dc9fba95ee0ce5a35efbf7fb915fd5`. Private `00481dd515d8a32bedb3746659e016c3e1e042b5` / `eeb92f3c806594e94aa0bb1f666bb86ad7c5a7b6`. |
+| changed_paths / evidence_urls | Delivery documents only. [Full registration digest, cases, private supplement, reviewer and CI dependency](../m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). External fixture scripts remain private. |
+| passed / failed / not_run | Local decision contribution and replay observed. Synthetic benefit FAIL, USD 2,000 each. Fresh four pairs spent. CH-21 probe corrected the count of control statements. Higher tail latency unresolved. F3 hosted execution NOT RUN. |
+| status_by_requirement / remaining_blockers / next_action | Read-only core_review confirmed the tie and limits. Nexus needs a defensible improvement. Integration needs matched timing diagnostics and an approved hosted route. No product publication, owner acceptance or M1 certification. |

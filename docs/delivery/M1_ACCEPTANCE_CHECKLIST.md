@@ -783,3 +783,7 @@ The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd
 ### Local replan and measurement evidence on 00481dd5
 
 2026-12-22 · [local qualification](m1-gap-ledger.md#local-qualification-00481dd5). Independent scope accepted for signed PG readback, Web and Voice explanation consistency, offline PCM playback, Freshservice one-credit and missing-source controls and the CH-21 workload. Separate local harness correction after a failed health-read assertion. Keep NEXUS-DG-001 open for model contribution and measured decision benefit. Hosted F3 replay and common-build Gates 1–4 NOT RUN. No device, F7, release or owner credit.
+
+### Gate 4 · verified Play ranking and performance on private 00481dd5
+
+[Decision and latency evidence](m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). G3-9/10 attribution and saved choice observed in the local fixture. NEXUS-DG-001 benefit FAIL on four fresh paired choices. Verified USD 2,000 each, no safer fallback. Cohort spent. CH-21 slower tails unresolved. Hosted F3 and common-build grade NOT RUN. Prior scoped passes unchanged. Gates remain unchecked.

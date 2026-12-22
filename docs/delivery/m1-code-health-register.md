@@ -282,3 +282,11 @@ See the [closure matrix](m1-gap-ledger.md#m1-closure-matrix--2026-12-22) and [or
 | Parent B | 12068.87 | 23.00 | 29.19 | 30.10 |
 
 Both candidate tails were slower. No speed cutoff was registered. Four bounded blocks cannot isolate a cause or establish production capacity. Keep wider method coverage and independent final-build review open.
+
+### CH-21 tail investigation 00481dd5
+
+**OPEN · Integration · 2026-12-22.** [Decision and latency evidence](m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). Verified the four existing JUnit hashes. The [496 pairs](#ch-21-private-candidate-00481dd5) retained the slower p95 and p99. Each candidate block's four slowest requests occurred together in one wave, zero-based 18 and 0 respectively. The original clocks cover entire journeys and cannot distinguish SQL, queueing and runtime time.
+
+A single diagnostic workload added client SQL, HTTP and GC timing and monitored functions from changed modules. First capture failed because it expected 256 SQL operations across the entire fixture. Corrected instrumentation counts 256 in the original workload and three in the later control requests. `inspect/after-trace.xml` passed all original correctness and count assertions. The slowest six warm pairs averaged 49.649 ms (13.129 in client SQL calls and 36.520 outside). The fastest 50 averaged 28.596 ms (5.720 and 22.876). Warm GC pauses were at most 0.581 ms. No monitored function defined in a changed application module started during capture. The standard library dataclass wrapper did. List and detail use the unchanged Goal records service.
+
+The read-only reviewer accepted the diagnostic limits. Client elapsed time includes waiting. The sample cannot assign the earlier increase to one module, GC or database contention. No code fix or replacement benchmark justified. Integration needs paired request scheduling, server execution and client timing on an eligible stable runner before attributing the effect. Keep the original thresholds and verdict.
