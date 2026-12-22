@@ -6,6 +6,8 @@ on:
       - '.github/workflows/m1-unattended-adaptive.yml'
       - '.github/workflows/m1-web-code-health.yml'
       - 'scripts/ci/m1-web-joined-evidence.py'
+      - 'apps/web/package.json'
+      - 'apps/web/pnpm-lock.yaml'
       - 'apps/web/fonts/geist.ts'
       - 'apps/web/fonts/geist/**'
       # Include the signed Goal surfaces and the shared response types they consume.
@@ -59,6 +61,7 @@ jobs:
           deps=$!
           pnpm --dir apps/web install --frozen-lockfile
           wait "$deps"
+          pnpm --dir apps/web why cross-spawn > "$RUNNER_TEMP/join/cross-spawn.txt"
       - name: Capture signed PCM, approval, Core readback and Goal replay on disposable PostgreSQL
         run: |
           set -euo pipefail
