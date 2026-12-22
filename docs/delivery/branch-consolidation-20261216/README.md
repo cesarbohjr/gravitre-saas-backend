@@ -10672,3 +10672,7 @@ Both archives expire on 2027-03-22 at 05:51 UTC.
 ## Isolated research disposition on 54485bfe
 
 Integration · M1 · OPEN / NOT RUN. [Named inventory and prior evidence](../m1-gap-ledger.md#isolated-research-inventory-on-54485bfe) for `54485bfe50309acefd36817311959ba5dc6fccc8` / `27813b24c27aed0e033fae553d3dd1a93c966644`. The job requires the development event SHA and includes held CRM transport and authorization tests among 113 selectors. No dispatch. Retain SDK and target Front separately. Independent review still needs both complete jobs in one eligible run and attempt. Seven groups open. F7 sealed.
+
+## F7 and integrated build compatibility
+
+M1 · Integration · OPEN. [Exact hashes and trigger check](../m1-gap-ledger.md#final-scoring-and-integrated-build-compatibility) for [54485bfe50309acefd36817311959ba5dc6fccc8](https://github.com/cesarbohjr/gravitre-saas-backend/commit/54485bfe50309acefd36817311959ba5dc6fccc8) / `27813b24c27aed0e033fae553d3dd1a93c966644`. Reverified ten integrated archives and all 13 frozen inputs. The required first marker addition creates a new tree. It cannot score this existing commit. No rerun or scoring. Seven groups, independent review and owner acceptance remain open.

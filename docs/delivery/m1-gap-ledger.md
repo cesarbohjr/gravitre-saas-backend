@@ -758,3 +758,26 @@ The ten files named for research in the final invocation contain 56 test definit
 | [tests/services/test_objective_research_intervention_policy.py](https://github.com/cesarbohjr/gravitre-saas-backend/blob/54485bfe50309acefd36817311959ba5dc6fccc8/backend/tests/services/test_objective_research_intervention_policy.py) | 4 |
 
 **Disposition.** Both retained artifact IDs, source/runner names and Actions digests matched the prior records. Neither expired at inspection. No new execution or aggregate pass. The canonical group needs one eligible development event containing both jobs and all required cases within approved scope. Keep all seven manifest groups open and F7 sealed.
+
+## Final scoring and integrated build compatibility
+
+| Field | Independent review handoff |
+|---|---|
+| development_sha / tree_sha | Integrated [54485bfe50309acefd36817311959ba5dc6fccc8](https://github.com/cesarbohjr/gravitre-saas-backend/commit/54485bfe50309acefd36817311959ba5dc6fccc8) / `27813b24c27aed0e033fae553d3dd1a93c966644`. Reviewed [development 2f531cc8af18f630cffbfce5cf9912f13ee62173](https://github.com/cesarbohjr/gravitre-saas-backend/compare/54485bfe50309acefd36817311959ba5dc6fccc8...2f531cc8af18f630cffbfce5cf9912f13ee62173) / `5c63fd8d182ce6ab762842752cc7fb347624bec7` was ten commits ahead. The seven changed files were four records and three isolated workflow wrappers. Product code is unchanged. The commits and trees differ. |
+| track / milestone / requirement_ids / owner | Integration · M1 Gates 1–4 · AUTO-3 and NEXUS-LEARN-001 F7 · Integration. No final review request. |
+| passed / evidence_urls | Preserved [50980742125 attempt 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50980742125) with all nine jobs successful. Recomputed SHA-256 on each of ten retained original ZIPs and matched all ten to Actions by ID, digest and source SHA. [Prior independent scope](branch-consolidation-20261216/README.md#auto-3-review-and-backend-preflight-on-54485bfe) unchanged. |
+| F7 integrity | Recomputed all 13 [locked SHA-256 values](https://github.com/cesarbohjr/gravitre-saas-backend/blob/2f531cc8af18f630cffbfce5cf9912f13ee62173/docs/delivery/m1-f7-protocol.md#pinned-files) on the reviewed head. All matched. The protocol digest `8ad172b6a1a98d83521e33ab126dc9892126b0eac7efbe179a808863e72c7c47` matched the reconciled scratch marker. No final marker in the tree or its development history. No reserved features, decisions or labels generated. |
+| status_by_requirement / failed / not_run | OPEN. No new CI, scoring, deployment or test verdict. [Seven remaining groups](#msp-and-nexus-preflight-dependencies-on-54485bfe) include [bundled research](#isolated-research-inventory-on-54485bfe). All holds and mandatory criteria remain in force. |
+| changed_paths | Ledger, gap ledger, checklist and crosswalk only. |
+
+**Why the build cannot be completed in place.** Verified the 15 manifest workflow blobs and the F7 workflow against the integrated Git tree, then evaluated their development push filters offline with the [existing planner](https://github.com/cesarbohjr/gravitre-saas-backend/blob/2f531cc8af18f630cffbfce5cf9912f13ee62173/scripts/ci/m1_same_build.py#L35-L101). These counts describe path matches, never execution.
+
+| Proposed change evaluated only in memory | Matches among the 15 definitions | F7 |
+|---|---:|---|
+| Final marker alone | 0 | Selects the scoring workflow, subject to its guards |
+| Shared qualification workflow path alone | 13, including the integrated suite | No |
+| Documentation checkpoint | 0 | No |
+
+The [MSP owner job](https://github.com/cesarbohjr/gravitre-saas-backend/blob/2f531cc8af18f630cffbfce5cf9912f13ee62173/.github/workflows/m1-backend-sharded-health.yml) runs under backend. The [saved-decision job](https://github.com/cesarbohjr/gravitre-saas-backend/blob/2f531cc8af18f630cffbfce5cf9912f13ee62173/.github/workflows/m1-nexus-saved-decision.yml#L1-L16) has no shared trigger and bundles a held comparison. Changing the shared path would repeat the integrated suite and start other held groups. No trigger was added.
+
+**remaining_blockers / next_action.** The [locked protocol](https://github.com/cesarbohjr/gravitre-saas-backend/blob/2f531cc8af18f630cffbfce5cf9912f13ee62173/docs/delivery/m1-f7-protocol.md#run-control) requires the first addition of a parent-bound marker on the reviewed qualification commit. That necessarily changes the tree. The [one-commit rule](https://github.com/cesarbohjr/gravitre-saas-backend/blob/2f531cc8af18f630cffbfce5cf9912f13ee62173/docs/delivery/M1_ACCEPTANCE_CHECKLIST.md#certification) prevents carrying the original integration verdict to that child. Preserve the original archives. Resolve held coverage first, then obtain a decision on allowing one fresh integrated qualification on an eligible successor before scheduling its one-shot F7 evaluation. No mixing of pins. Independent review and owner acceptance remain outstanding.
