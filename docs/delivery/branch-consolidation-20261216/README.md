@@ -10742,3 +10742,13 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 | changed_paths / evidence_urls | `backend/app/services/intelligence_orchestrator.py`, `backend/tests/services/test_intelligence_orchestrator.py`, register, checklist, gap ledger and crosswalk. [Evidence](../m1-gap-ledger.md#ch-10-active-goal-corrections) · [shard 2](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51126216455/artifacts/17576386438) · [inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51126216455/artifacts/17575923021) |
 | passed / failed / not_run | Local reproduction saved a second advisory plan. Hosted correction produced zero advisory saves, standalone and unrelated advice one each. All ten shards and MSP passed, 22,809 checks, zero skips. Static, startup and Nexus jobs passed. Four provider cases deferred. Signed durable single-revision proof not run. |
 | status_by_requirement / remaining_blockers / next_action | CH-10 duplicate advisory save FIXED. Core and Nexus to disposition remaining planner callers and sunset criteria. Gate 4 learning, Decision Genome, full code health and independent same-build M1 acceptance remain open. Production learning unchanged. |
+
+### CH-10 signed Goal boundary · 2026-12-22 UTC
+
+| Field | Result |
+| --- | --- |
+| development_sha / tree_sha | [`9a20d7a8`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/9a20d7a8fe209de1290543f71100d7cee3b43b47) / `f0fdac3d0b8d1a150a933fef2ae2a5f754968451` |
+| track / milestone / owner / requirement_ids | Integration / M1 / Core / CH-10 |
+| changed_paths / evidence_urls | Documentation only. [Exact local test, source and observations](../m1-gap-ledger.md#ch-10-signed-goal-correction-boundary). Private scratch harness NOT INTEGRATED. |
+| passed / failed / not_run | Signed creation, independent SQLite readback and one linked plain replan passed. Correction returned 422 with no change. No advisory saves or execution observed. Hosted database and signed chat-to-saved-Goal correction not qualified. |
+| status_by_requirement / remaining_blockers / next_action | PARTIAL. Define the saved-Goal correction contract before claiming a durable audience revision. No change to approvals, production learning or M1 status. |
