@@ -28,7 +28,8 @@ def rows(vendor):
 
 def raw(vendor):
     if vendor == "freshservice":
-        return {"sla_scope":{"objective_id":OBJ},"run":{"id":RUN,"org_id":ORG}}
+        return {"sla_scope": {"objective_id": OBJ},
+                "run": {"id": RUN, "org_id": ORG, "objective_id": OBJ}}
     return {"steps":{"G3-1_submit_objective":{"reason":f"objective {OBJ} saved"}},
             "gated_run_outcome":{"run_id":RUN},"research":{"approved_run":{"id":APPROVAL}}}
 
@@ -41,6 +42,17 @@ class SpineTraceTests(unittest.TestCase):
             self.assertEqual(set(report["checks"]), set(trace.SITES))
             self.assertNotIn(OBJ, json.dumps(report))
             self.assertNotIn(trace.ident(RUN), json.dumps(report))
+
+    def test_clean_run_requires_original_goal_and_organization(self):
+        records = rows("freshservice")
+        self.assertTrue(trace.summarize("s1-clean", raw("freshservice"), records)["all_stages"])
+        for field in ("org_id", "objective_id"):
+            for value in (None, "unknown", APPROVAL):
+                with self.subTest(field=field, value=value):
+                    evidence = raw("freshservice")
+                    evidence["run"][field] = value
+                    with self.assertRaises(ValueError):
+                        trace.summarize("s1-clean", evidence, records)
 
     def test_no_cross_run_scope_provider_or_unrelated_plan(self):
         for stage, field, bad in (

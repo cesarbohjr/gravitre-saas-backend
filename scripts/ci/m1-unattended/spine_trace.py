@@ -238,7 +238,12 @@ def _read_trace(directory):
 def scenario_ids(scenario, raw):
     if scenario == "s1-clean":
         scope, run = raw["sla_scope"], raw["run"]
-        return ident(scope["objective_id"]), ident(run["id"]), ident(run["id"]), ident(run["org_id"])
+        # The signed S1 driver supplies both bindings from the persisted run.
+        # Missing organization evidence must never fall back to the observed trace.
+        objective, org = ident(scope["objective_id"]), ident(run["org_id"])
+        if not org or not objective or ident(run.get("objective_id")) != objective:
+            raise ValueError("incomplete or inconsistent S1 run scope")
+        return objective, ident(run["id"]), ident(run["id"]), org
     # The original immutable oracle binds the submitted objective by ID in its
     # registered step. Never infer it from an unrelated plan or control journey.
     reason = raw["steps"]["G3-1_submit_objective"]["reason"]
