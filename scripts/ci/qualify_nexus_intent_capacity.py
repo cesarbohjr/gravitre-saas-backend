@@ -183,6 +183,7 @@ def test_intent_routes_measurable_support_forecast(signed, monkeypatch):
     loads, capacities, checks = [], [], []
     approved = training_consent.training_is_approved
     predict = CapacityForecaster.predict_structured
+    observations = []
 
     async def audit_consent(org_id, name, settings):
         value = await approved(org_id, name, settings)
@@ -197,7 +198,13 @@ def test_intent_routes_measurable_support_forecast(signed, monkeypatch):
 
     async def observe(model, **kwargs):
         capacities.append(kwargs["org_id"])
-        return await predict(model, **kwargs)
+        try:
+            result = await predict(model, **kwargs)
+        except Exception as failure:
+            observations.append(type(failure).__name__)
+            raise
+        observations.append(result.get("status"))
+        return result
 
     monkeypatch.setattr(training_consent, "training_is_approved", audit_consent)
     monkeypatch.setattr(registry.get_model_registry(), "_download_artifact", download)
@@ -239,6 +246,14 @@ def test_intent_routes_measurable_support_forecast(signed, monkeypatch):
         if arm == "approved":
             assert (CAPACITY, True) in checks and (CAPACITY, 1) in loads
             assert capacities == [ORG]
+            if len(sources) != 1:
+                pack = answer["enrichments"].get("prediction") or {}
+                statuses = {k: v.get("status") for k, v in pack.get("predictions", {}).items()}
+                raise AssertionError(
+                    f"Expected one forecast source, got {len(sources)}. "
+                    f"Predictor={observations}, pack={pack.get('status')}/{pack.get('reason')}, "
+                    f"models={statuses}, action={cls.get('requires_action')}, elapsed_ms={elapsed // 10**6}"
+                )
             [source] = sources
             assert source["advisory_only"] and source["data"] == answer["enrichments"]["prediction"]
             pack = source["data"]
