@@ -88,6 +88,10 @@ def test_one_run_two_observations_not_two_benchmarks():
     assert [o["archive"]["artifact"] for o in observed] == [17521529332, 17523495503]
     assert [len(o["archive"]["cases"]) for o in observed] == [1, 3]
     assert rows["ml_catalog:sla_breach_predictor"]["review_basis"] == "reconcile_fixture_with_unwired_source"
+    cluster = [rows[k]["observations"][0] for k in
+               ("ml_catalog:query_clusterer", "architecture_registry:tabular_bandit_v3")]
+    assert {o["archive"]["artifact"] for o in cluster} == {17575614327}
+    assert [len(o["archive"]["cases"]) for o in cluster] == [6, 7]
     assert all(rows[k]["gate"] == rows[k]["historical"]["gate"] for k in rows)
 
 
@@ -126,3 +130,35 @@ def test_observations_reject_crossed_or_reassigned_shards(fault):
         shards[b][fault] = shards[a][fault]
     with pytest.raises(ValueError):
         validate_shards(proof, set(shards))
+
+
+def test_two_reviewed_modules_share_one_job_without_double_counting():
+    index = json.loads(INDEX.read_text())
+    proof = index["runs"]["cluster_selection"]
+    keys = {"ml_catalog:query_clusterer", "architecture_registry:tabular_bandit_v3"}
+    validate_shards(proof, keys)
+    assert proof["artifact"] == 17575614327
+    assert proof["shared_shard"]["job"] == 157884583980
+    assert sorted(len(m["cases"]) for m in proof["shared_shard"]["modules"].values()) == [6, 7]
+
+
+@pytest.mark.parametrize("fault", ["lost", "renamed", "job", "archive", "both", "claim"])
+def test_shared_job_requires_exact_reviewed_mapping(fault):
+    proof = json.loads(INDEX.read_text())["runs"]["cluster_selection"]
+    shared = proof["shared_shard"]
+    keys = set(shared["modules"])
+    module = shared["modules"]["ml_catalog:query_clusterer"]
+    if fault == "lost":
+        module["cases"].pop()
+    elif fault == "renamed":
+        module["harness"] = "backend/tests/unrelated.py"
+    elif fault == "job":
+        shared["job"] += 1
+    elif fault == "archive":
+        proof["artifact"] += 1
+    elif fault == "both":
+        proof["shards"] = {}
+    else:
+        keys.remove("architecture_registry:tabular_bandit_v3")
+    with pytest.raises(ValueError):
+        validate_shards(proof, keys)

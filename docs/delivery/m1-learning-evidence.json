@@ -248,6 +248,62 @@
           ]
         }
       }
+    },
+    "cluster_selection": {
+      "run": 51126216455,
+      "attempt": 1,
+      "commit": "7f6aa5645f2564465987ef1f5d59041d10ecccee",
+      "tree": "8c8607c2d36192633c2bf528093ae6f69487fe4a",
+      "job_group": ".github/workflows/m1-backend-sharded-health.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17575614327,
+      "digest": "sha256:548522562fe168d67f48892a8305e64b1c13787d7ccbe4c4314a90c1bda97c6c",
+      "harness": "backend/tests/services/test_nexus_query_clusterer_influence.py",
+      "dataset": "One synthetic org. Scripted cluster rows, ledger statistics and consent. No model fitting or provider.",
+      "observed": "Six cluster influence tests and seven segment tests assigned and executed once in one archived job. Exact matches with sufficient evidence changed the tier. Direct v3 and v2 ledger examples both chose llm:fast.",
+      "limits": "Selector and segment paths only. No signed tenant isolation, live model substitution, weight update, measured outcome or promotion.",
+      "harness_blob": "854c1c282000f94fb4b9ae606e4a57799c4f602a",
+      "declared_files": {
+        "backend/tests/services/test_bandit_v3_cluster_segment.py": "6ff9411a72ad12ad14d351b4eb276b33d2e0b28a",
+        "backend/app/ml/clustering.py": "063454a7a2d7ef66ade3d61e302fd6a65d06a187",
+        "backend/app/services/learning_strategy_keys.py": "a5115bb0a4dc844b670558ac9f8c8040e2f63cad",
+        "backend/app/services/model_selector.py": "289d1687a41fd21c0a884e8a157545946157a2aa",
+        "backend/app/services/strategy_performance_ledger.py": "4ece885ae0edbb04cb90a3ed7f99041311613c91",
+        "backend/app/services/knowledge_intelligence_service.py": "7371860b43557950a9596f52b2276d249017f751",
+        "backend/app/ml/training_consent.py": "c383c7b791a1497a2279b80c8062e635007b875e",
+        "backend/app/services/chat_intelligence_facade.py": "55c3f93b209590f7e7d4dafbe84ff75809d4e984",
+        "backend/app/services/intelligence_router.py": "51bb8e24073dee0d8ba67e671db4232441c97b74"
+      },
+      "shared_shard": {
+        "job": 157884583980,
+        "modules": {
+          "ml_catalog:query_clusterer": {
+            "harness": "backend/tests/services/test_nexus_query_clusterer_influence.py",
+            "cases": [
+              "test_with_rows_and_cluster_evidence_the_decision_changes",
+              "test_with_rows_but_no_cluster_evidence_falls_back_and_nothing_changes",
+              "test_an_unrelated_query_matches_no_cluster_without_calling_a_provider",
+              "test_after_consent_is_revoked_persisted_clusters_no_longer_steer_selection",
+              "test_cached_cluster_classification_cannot_bypass_revocation",
+              "test_revoked_cluster_enrichment_does_not_return_cached_attribution"
+            ]
+          },
+          "architecture_registry:tabular_bandit_v3": {
+            "harness": "backend/tests/services/test_bandit_v3_cluster_segment.py",
+            "cases": [
+              "test_parse_segment_key_with_cluster",
+              "test_parse_base_segment_key_from_cluster_segment",
+              "test_build_cluster_segment_key",
+              "test_ledger_v3_selects_cluster_segment_when_evidence",
+              "test_ledger_v3_falls_back_to_v2_when_cluster_under_gated",
+              "test_resolve_query_cluster_exact_match",
+              "test_enrich_classification_with_query_cluster"
+            ]
+          }
+        },
+        "node_ids_sha256": "83963e2415c9bf82aa9248acc70b27fc58639302112738adc9fcb107def9fb4e"
+      }
     }
   },
   "scopes": {
@@ -371,6 +427,24 @@
       "condition": "Observed workflow features and synthetic detector consent. Terminal labels excluded from the four input features.",
       "disposition": "Advisory only. Both slow runs were flagged and neither ordinary run was flagged, across one success and failure per duration. No risk score from the detector. Only an explicit test risk of 0.65 reached the alert threshold.",
       "missing": "Independent bottleneck adjudication and matched usefulness assessment. Do not translate anomaly scores into warnings or award decision credit."
+    },
+    "ml_catalog:query_clusterer": {
+      "runs": [
+        "cluster_selection"
+      ],
+      "adapter": "app/services/knowledge_intelligence_service.py",
+      "condition": "Exact synthetic query match, training consent and sufficient cluster-specific ledger samples.",
+      "disposition": "Persisted-row fixture changed the ModelSelector segment and tier versus withheld rows. Revoked consent removed cached attribution. Rows without decision evidence did not change the tier.",
+      "missing": "Fitted artifact influence, authenticated multi-tenant readback, downstream decision quality, cost and latency."
+    },
+    "architecture_registry:tabular_bandit_v3": {
+      "runs": [
+        "cluster_selection"
+      ],
+      "adapter": "app/services/model_selector.py",
+      "condition": "Cluster-specific ledger evidence versus insufficient samples.",
+      "disposition": "v3 chose the cluster segment above the evidence floor. v2 fallback retained the same winning llm:fast key below it. No winning-model change demonstrated.",
+      "missing": "Actual consumer effect beyond segment choice, verified outcome, consented tenant isolation and approved adapter disposition."
     }
   }
 }

@@ -59,7 +59,7 @@ jobs:
           import xml.etree.ElementTree as ET
           from pathlib import Path
           cases = list(ET.parse("evidence/audit.xml").iter("testcase"))
-          assert len(cases) == 21 and len({c.get("name") for c in cases}) == 21
+          assert len(cases) == 28 and len({c.get("name") for c in cases}) == 28
           assert not any(c.find(t) is not None for c in cases for t in ("error", "failure", "skipped"))
           data = json.loads(Path("evidence/inventory.json").read_text())
           commit, tree, backend, manifest = Path("evidence/source.txt").read_text().splitlines()
@@ -74,6 +74,10 @@ jobs:
           ))
           assert data["counts"]["changed_since_observation"] == affected
           assert all(r["gate"] == r["historical"]["gate"] for r in rows.values())
+          shared = [rows[k]["observations"][0]["archive"] for k in (
+              "ml_catalog:query_clusterer", "architecture_registry:tabular_bandit_v3")]
+          assert {(s["job"], s["artifact"]) for s in shared} == {(157884583980, 17575614327)}
+          assert [len(s["cases"]) for s in shared] == [6, 7]
           assert not data["m1_certified"] and data["historical_results_only"]
           PY
           sha256sum docs/delivery/m1-learning-evidence.json scripts/ci/*m1_learning_evidence.py evidence/inventory.json | tee evidence/checksums.txt

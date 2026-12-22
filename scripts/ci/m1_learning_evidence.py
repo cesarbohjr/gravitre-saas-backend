@@ -64,6 +64,7 @@ def changed_capabilities(rows):
 # which capability each job, ZIP, test list and source belongs to. Add a pin
 # only after checking the original archive digest and assigned/executed IDs.
 SHARD_RECEIPTS = {
+    (51126216455, 1): "3afa070e76e28eba811976fe57e898a8bf5a948ecb5366e904a22ecb64693096",
     (50999826421, 1): "e860a657cefa2c50ccc88a541e4c627e009151463151f35a67509086e2930b6a",
 }
 
@@ -71,6 +72,25 @@ SHARD_RECEIPTS = {
 def validate_shards(proof, linked):
     # One backend run can have separate archives for different caller fixtures.
     # The reviewer checks the archive bytes and executed IDs independently.
+    # Check the complete reviewed record before resolving either archive layout.
+    verified = SHARD_RECEIPTS.get((proof["run"], proof["attempt"]))
+    payload = json.dumps(proof, sort_keys=True, separators=(",", ":")).encode()
+    require(verified == hashlib.sha256(payload).hexdigest(), "unreviewed shard binding")
+    if "shared_shard" in proof:
+        shared = proof["shared_shard"]
+        modules = shared["modules"]
+        require("shards" not in proof and set(modules) == linked, "shared archive binding")
+        nodes = []
+        for module_case in modules.values():
+            path = module_case["harness"]
+            require(path in {proof["harness"], *proof["declared_files"]}, "unbound module")
+            nodes.extend(f"{path.removeprefix('backend/')}::{name}" for name in module_case["cases"])
+        encoded = ("\n".join(sorted(nodes)) + "\n").encode()
+        require(len(nodes) == len(set(nodes)) and
+                hashlib.sha256(encoded).hexdigest() == shared["node_ids_sha256"],
+                "shared archive test identity")
+        return
+
     shards = proof.get("shards")
     require(isinstance(shards, dict) and set(shards) == linked, "missing shard binding")
     harnesses = set()
@@ -88,9 +108,14 @@ def validate_shards(proof, linked):
         require(len({s[key] for s in shards.values()}) == len(shards), f"duplicate shard {key}")
     require((proof["harness"], proof["artifact"], proof["digest"]) in harnesses,
             "primary archive mismatch")
-    verified = SHARD_RECEIPTS.get((proof["run"], proof["attempt"]))
-    payload = json.dumps(proof, sort_keys=True, separators=(",", ":")).encode()
-    require(verified == hashlib.sha256(payload).hexdigest(), "unreviewed shard binding")
+
+
+def archive_for(proof, ident):
+    if "shared_shard" in proof:
+        shared = proof["shared_shard"]
+        return {"job": shared["job"], "artifact": proof["artifact"], "digest": proof["digest"],
+                **shared["modules"][ident]}
+    return proof["shards"][ident]
 
 
 def review_basis(item, scope, observations):
@@ -122,7 +147,7 @@ def reconcile(manifest, index, blobs):
                 all(re.fullmatch("[0-9a-f]{40}", p[k]) for k in ("commit", "tree", "harness_blob")) and
                 re.fullmatch("sha256:[0-9a-f]{64}", p["digest"]) and
                 all(p[k].strip() for k in ("observed", "limits", "dataset")), f"incomplete provenance {run_name}")
-        if ((p["run"], p["attempt"]) in SHARD_RECEIPTS or "shards" in p
+        if ((p["run"], p["attempt"]) in SHARD_RECEIPTS or "shards" in p or "shared_shard" in p
                 or p.get("job_group") == ".github/workflows/m1-backend-sharded-health.yml"):
             validate_shards(p, {key for key, s in scopes.items() if run_name in s["runs"]})
     rows = {}
@@ -140,7 +165,7 @@ def reconcile(manifest, index, blobs):
                 require(bound <= p["declared_files"].keys(), f"missing observed file for {ident} {name}")
                 changed = sorted(path for path in bound if blobs.get(path) != p["declared_files"][path])
                 observations.append({"reference": name, "changed_declared_sources": changed,
-                                     **({"archive": p["shards"][ident]} if "shards" in p else {}),
+                                     **({"archive": archive_for(p, ident)} if "shards" in p or "shared_shard" in p else {}),
                                      "run_dependency_drift": changes[name],
                                      "harness_changed": blobs.get(p["harness"]) != p["harness_blob"]})
         rows[ident] = {
