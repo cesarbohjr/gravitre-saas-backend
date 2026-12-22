@@ -279,6 +279,13 @@ dated_checks = {
 actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name, update_name, recovery_name)}
 actions_run_exact = all(identity is not None for identity in actions_runs.values())
 stack_proofs = {name: stack_proof(name, identity) for name, identity in actions_runs.items()}
+paired = runpy.run_path(str(Path(__file__).with_name("paired_create.py")))
+try:
+    create_digest = paired["verify"](b, stack_proofs[s2_names[1]], commit, tree,
+                                     expected_run_id, os.environ.get("GITHUB_RUN_ATTEMPT", ""))
+except (KeyError, TypeError, ValueError, AttributeError):
+    # Preserve the registered oracle and other diagnostics when the pair is invalid.
+    create_digest = None
 stack_proof_checks = {name: proof is not None for name, proof in stack_proofs.items()}
 # A different container backed by the same cloned/reused database is not
 # sufficient evidence of separate fresh disposable clusters.
@@ -330,7 +337,8 @@ same_pin = all(checks.values()) and all(s1_checks.values())
 sdk_cases = connector["read_verified"](
     root / s1_names[0] / "connector-cases.json", commit, tree, actions_runs[s1_names[0]])
 review_inputs = (sdk_cases is not None and set(result_digests) == {*actions_runs, dated_name})
-print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
+print(json.dumps(dict(paired_create_verified=create_digest is not None, paired_create_sha256=create_digest,
+    checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
     connector_case_evidence=sdk_cases, journey_result_sha256=result_digests,
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
     rejection_checks=reject_checks, registered_rejection_same_pin=all(reject_checks.values()),
@@ -375,10 +383,10 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     actions_run_exact=actions_run_exact, actions_run_evidence=actions_runs,
     registered_oracle_sub_invariants={arm: report["criteria"] if oracle_checks[arm] else {} for arm, report in reports.items()},
     registered_oracle_complete_same_pin=same_pin and all(reject_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks,
-    registered_original_crash_gate3_pass=same_pin and actions_run_exact and distinct_stacks
+    registered_original_crash_gate3_pass=create_digest is not None and same_pin and actions_run_exact and distinct_stacks
     and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values())
     and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if review_inputs and same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and dated_unattended_pass and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+sys.exit(0 if create_digest is not None and review_inputs and same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and dated_unattended_pass and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
 

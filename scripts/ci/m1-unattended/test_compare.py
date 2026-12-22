@@ -13,6 +13,7 @@ ORACLE = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))
 
 SCRIPT = Path(__file__).with_name("compare.py")
 CONNECTOR = runpy.run_path(str(SCRIPT.with_name("connector_evidence.py")))
+PAIRED = runpy.run_path(str(SCRIPT.with_name("paired_create.py")))
 COMMIT, TREE, MIGRATION = "a"*40, "b"*40, "c"*40
 INVENTORY = b"candidate inventory\n"
 HASH = hashlib.sha256(INVENTORY).hexdigest()
@@ -71,6 +72,17 @@ class PairTests(unittest.TestCase):
                        "fixture": {"manifest_sha256": ORACLE["MANIFEST_SHA256"],
                                    "dataset_sha256": ORACLE["DATASET_SHA256"]}}
                 result["registered_oracle"] = ORACLE["extract"](raw)
+            if name == "m1-unattended-crash":
+                stack = json.loads((directory / "stack-proof.json").read_bytes())
+                report = dict(
+                    checks={k: k != "ranking_used" for k in PAIRED["JOURNEY"]["CHECKS"]},
+                    ticks={phase: dict.fromkeys(PAIRED["JOURNEY"]["TICK_KEYS"], True)
+                           for phase in PAIRED["JOURNEY"]["PHASES"]},
+                    policy="verified-play-ranking/v1", verdict="inconclusive",
+                    control_digest="1"*64, run_digest="2"*64, candidate_digest="3"*64,
+                    verdict_refs_digest="4"*64)
+                driver = dict(driver_exit=0, reached={k: k != "continuation" for k in PAIRED["SITES"]})
+                result["paired_create"] = PAIRED["bind"](result, stack, driver, report)
             if name == "m1-unattended-update-approve":
                 from test_update_control import UpdateControlTests
                 status, result = UpdateControlTests().run_case()
@@ -92,12 +104,13 @@ class PairTests(unittest.TestCase):
             if mutator:
                 mutator(root)
             process = subprocess.run([sys.executable, str(SCRIPT), str(root), COMMIT, TREE, MIGRATION, HASH],
-                                     capture_output=True, text=True, env={**os.environ, "GITHUB_RUN_ID": "123456"})
+                                     capture_output=True, text=True, env={**os.environ, "GITHUB_RUN_ID": "123456", "GITHUB_RUN_ATTEMPT": "1"})
             return process.returncode, json.loads(process.stdout)
 
     def test_four_same_pin_arms_do_not_certify_m1(self):
         code, result = self.run_case()
         self.assertEqual(code, 0)
+        self.assertTrue(result["paired_create_verified"])
         self.assertTrue(result["registered_journeys_same_pin"])
         self.assertTrue(result["registered_rejection_same_pin"])
         self.assertTrue(result["original_update_control_same_pin"])
@@ -385,11 +398,73 @@ class PairTests(unittest.TestCase):
             result["registered_oracle"]["criteria"]["AUTO-4d_rate_limit_burst_absorbed"] = "FAIL"
             path.write_text(json.dumps(result))
         code, result = self.run_case(mutate)
-        # Composite mechanics remain distinguishable from the original grader.
-        self.assertEqual(code, 0)
+        # Preserve mechanical success and the failed original grade, but fail the pair.
+        self.assertTrue(result["paired_mechanics_and_adaptation"])
+        self.assertFalse(result["paired_create_verified"])
+        self.assertEqual(code, 1)
         self.assertEqual(result["registered_oracle_status_by_auto"]["crash"]["AUTO-4"], "FAIL")
         self.assertEqual(result["registered_oracle_sub_invariants"]["crash"]["AUTO-4d_rate_limit_burst_absorbed"], "FAIL")
         self.assertFalse(result["gate3_certified"])
+
+    def test_missing_or_foreign_paired_create_is_rejected(self):
+        for field in ("missing", "foreign_stack", "stale_binding", "wrong_attempt"):
+            with self.subTest(field=field):
+                def mutate(root):
+                    folder = root / NAMES[1]
+                    path = folder / "result.json"
+                    row = json.loads(path.read_bytes())
+                    if field == "missing":
+                        row.pop("paired_create")
+                    elif field == "stale_binding":
+                        row["paired_create"]["create-journey.json"]["control_digest"] = "5"*64
+                    else:
+                        stack = json.loads((folder / "stack-proof.json").read_bytes())
+                        if field == "wrong_attempt":
+                            stack["attempt"] = 2
+                            (folder / "actions-run-attempt.txt").write_text("2")
+                            pair = row.pop("paired_create")
+                            row["paired_create"] = PAIRED["bind"](
+                                row, stack, pair["create-exit.json"], pair["create-journey.json"])
+                        else:
+                            stack["cluster_digest"] = "9"*64
+                        for filename in ("stack-proof.json", "stack-proof-start.json"):
+                            (folder / filename).write_text(json.dumps(stack))
+                    path.write_text(json.dumps(row))
+                code, result = self.run_case(mutate)
+                self.assertEqual(code, 1)
+                self.assertFalse(result["paired_create_verified"])
+                self.assertFalse(result["gate3_certified"])
+
+    def test_paired_create_requires_original_checks_even_with_valid_binding(self):
+        for key in (*PAIRED["APPROVAL"]["CHECKS"], "kill", "receipt", "repeat", "replay", "rank", "same"):
+            with self.subTest(key=key):
+                def mutate(root):
+                    folder = root / NAMES[1]
+                    path = folder / "result.json"
+                    row = json.loads(path.read_bytes())
+                    stack = json.loads((folder / "stack-proof.json").read_bytes())
+                    pair = row.pop("paired_create")
+                    driver, journey = pair["create-exit.json"], pair["create-journey.json"]
+                    if key == "kill":
+                        driver["reached"]["kill_sent"] = False
+                    elif key == "receipt":
+                        journey["checks"]["original_receipt_recovered"] = False
+                    elif key == "repeat":
+                        journey["ticks"]["due_replay"]["measurement_completed_once"] = False
+                    elif key == "replay":
+                        journey["checks"]["replay_stable"] = False
+                    elif key == "rank":
+                        journey["checks"]["ranking_used"] = True
+                    elif key == "same":
+                        journey["control_digest"] = journey["run_digest"]
+                    else:
+                        row["registered_oracle"]["criteria"][key] = "NOT_RUN"
+                    row["paired_create"] = PAIRED["bind"](row, stack, driver, journey)
+                    path.write_text(json.dumps(row))
+                code, result = self.run_case(mutate)
+                self.assertEqual(code, 1)
+                self.assertFalse(result["paired_create_verified"])
+                self.assertFalse(result["registered_original_crash_gate3_pass"])
 
     def test_mixed_actions_runs_rejected_even_when_commit_and_tree_match(self):
         for file, value in (("actions-run-id.txt", "123457"), ("actions-run-attempt.txt", "0")):
