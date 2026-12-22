@@ -36,8 +36,8 @@ from qualify_deadline_sla import history, REF, SUMMARY, policy as frozen_policy
 
 # Each 80-ticket window is followed by 13 excluded refusal controls.
 WINDOWS = {
-    "scratch": (385, "8b761ee3374b746391e688bc8056293d2844f27848136973373adf8ae02175f0"),
-    "final": (478, "9198f570c61c4a78e5f099cb4f3267ce257d3e742af2e44d924c20ca27011969"),
+    "scratch": (571, "86b03db8ce4b222370f322940436298f91bca842abbef256461fa2a65dfd8c5e"),
+    "final": (664, "446f3095a50a49c5d652224707b05dc8afc5fae99d8c678748fd4c52786db790"),
 }
 WORKSPACE = "00000000-0000-4000-8000-000000000092"
 PATH = "/api/admin/intelligence/predictive-ops/support/tickets/{}/warning"
@@ -96,12 +96,13 @@ def test_registered_ticket_warning(storage, monkeypatch, tmp_path):
     mode = os.environ["F7_MODE"]
     if mode == "final":
         # Never open the reserved window in a standalone or scratch invocation.
-        marker = Path(__file__).resolve().parents[2] / "docs/delivery/m1-f7-final.lock"
-        assert os.environ.get("CI") == "true" and marker.is_file()
+        marker = Path(__file__).resolve().parents[2] / "docs/delivery/m1-f7-r2-final.lock"
+        assert os.environ.get("CI") == "true" and marker.is_file() and not marker.is_symlink()
+        assert os.environ["F7_MARKER"] == "docs/delivery/m1-f7-r2-final.lock"
         assert (proof / "source.txt").read_text().split()[0] == os.environ["F7_CANDIDATE"]
     start, lock = WINDOWS[mode]
     indices = range(start, start + HOLDOUT)
-    assert indices.start > 384 and WINDOWS["scratch"][0] + HOLDOUT + 13 == WINDOWS["final"][0]
+    assert indices.start > 570 and WINDOWS["scratch"][0] + HOLDOUT + 13 == WINDOWS["final"][0]
     sql, db, url = storage
     org = ORG
     foreign, admin, member = (str(uuid4()) for _ in range(3))

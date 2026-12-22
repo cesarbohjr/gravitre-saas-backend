@@ -2,7 +2,7 @@ name: M1 registered synthetic ticket warnings
 on:
   push:
     branches: [development]
-    paths: ['docs/delivery/m1-f7-scratch.lock', 'docs/delivery/m1-f7-scratch-ch23.lock', 'docs/delivery/m1-f7-final.lock']
+    paths: ['docs/delivery/m1-f7-scratch.lock', 'docs/delivery/m1-f7-scratch-ch23.lock', 'docs/delivery/m1-f7-final.lock', 'docs/delivery/m1-f7-r2-scratch.lock', 'docs/delivery/m1-f7-r2-final.lock']
 permissions:
   contents: read
 jobs:
@@ -22,10 +22,16 @@ jobs:
           test "$GITHUB_REF" = refs/heads/development
           test "$(git rev-parse HEAD^)" = "${{ github.event.before }}"
           original=docs/delivery/m1-f7-scratch.lock
-          scratch=docs/delivery/m1-f7-scratch-ch23.lock
-          final=docs/delivery/m1-f7-final.lock
-          manifest=docs/delivery/m1-f7-protocol.md
-          git diff --quiet HEAD^ HEAD -- "$manifest" "$original"
+          previous=docs/delivery/m1-f7-scratch-ch23.lock
+          spent=docs/delivery/m1-f7-final.lock
+          scratch=docs/delivery/m1-f7-r2-scratch.lock
+          final=docs/delivery/m1-f7-r2-final.lock
+          manifest=docs/delivery/m1-f7-protocol-r2.md
+          git diff --quiet HEAD^ HEAD -- "$manifest" "$original" "$previous" "$spent" docs/delivery/m1-f7-protocol.md
+          old_digest=8ad172b6a1a98d83521e33ab126dc9892126b0eac7efbe179a808863e72c7c47
+          echo "$old_digest  docs/delivery/m1-f7-protocol.md" | sha256sum --check -
+          echo "ec8c5a96fb082ce6ab8922230737d568377c4cea $old_digest" | cmp - "$previous"
+          echo "02be9f6a4ec9405b0ce387f8034df31e267e6c98 $old_digest" | cmp - "$spent"
           # Preserve the initial preflight and its exact manifest binding after CH-23.
           printf '%s\n' '49fbcbafb7a8e77aa6b58004b0af9b996ffeee65 2033814d062ff927491ee4db08c4d7fb14995a2d1f1b8c328861cf74277f454a' | cmp - "$original"
           case "$(git diff --name-only HEAD^ HEAD -- "$scratch" "$final")" in
@@ -53,7 +59,7 @@ jobs:
           test -x /usr/lib/postgresql/16/bin/initdb
           mkdir "$RUNNER_TEMP/proof"
           git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/proof/source.txt"
-          git show HEAD^:docs/delivery/m1-f7-protocol.md | sed -n '/^[0-9a-f]\{64\}  /p' > "$RUNNER_TEMP/proof/locked.sha256"
+          git show HEAD^:docs/delivery/m1-f7-protocol-r2.md | sed -n '/^[0-9a-f]\{64\}  /p' > "$RUNNER_TEMP/proof/locked.sha256"
           test "$(wc -l < "$RUNNER_TEMP/proof/locked.sha256")" -eq 13
           sha256sum --check "$RUNNER_TEMP/proof/locked.sha256"
           test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
@@ -69,7 +75,7 @@ jobs:
           git diff --exit-code --quiet HEAD -- backend scripts/ci
           proof="$RUNNER_TEMP/proof"
           sudo unshare --net -- bash -ec 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" \
-            env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/venv/bin:/usr/bin:/bin" CI=true F7_MODE="$F7_MODE" F7_CANDIDATE="$GITHUB_SHA" \
+            env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/venv/bin:/usr/bin:/bin" CI=true F7_MARKER="$F7_MARKER" F7_MODE="$F7_MODE" F7_CANDIDATE="$GITHUB_SHA" \
               GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin GRAVITRE_POSTGREST_BIN="$RUNNER_TEMP/postgrest" \
               APP_ENV=test PYTHONPATH=.:../scripts/ci OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 REPORT="$proof/result.xml" \
               bash -euo pipefail -c '
