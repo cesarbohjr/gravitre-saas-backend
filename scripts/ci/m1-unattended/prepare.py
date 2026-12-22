@@ -3,6 +3,7 @@ No application module is rewritten; the child receives the signed-in workspace.
 """
 from pathlib import Path
 import hashlib
+import os
 import sys
 
 from prepare_m1_targeted_signed_in_entry import adapt_driver, adapt_model, change_once
@@ -13,6 +14,24 @@ model = root / "s2_stand_in_model.py"
 child = root / "s2_child.py"
 scheduler = root / "s2_case_p_scheduler.py"
 s = adapt_driver(driver.read_bytes())
+overlays = []
+if os.environ.get("UNATTENDED_ARM") in {"update-recover", "update-dated"}:
+    # Both members of the restart pair use the pinned test_s2_fixture.py
+    # deal-read profile. Keep its metadata local to the synthetic requester.
+    server = root / "s2_crm_fixture_server.py"
+    raw = server.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != "e03da8abde858f5bc02d51d91ad5cd2bf0c56e6c984af6d9cc90575ae8b30328":
+        raise ValueError("CRM fixture server pin mismatch")
+    stub = change_once(raw.decode(), "self.scopes: list[str] = []",
+                       "self.scopes_by_tenant = {tenant: [] for tenant in self.data}")
+    stub = change_once(stub, 'if body.get("scopes"):\n                        state.scopes = list(body["scopes"])',
+                       'state.scopes_by_tenant[tenant] = list(body.get("scopes") or [])')
+    stub = change_once(stub, "list(state.scopes)", "list(state.scopes_by_tenant[tenant])")
+    overlays.append((server, stub))
+    s = change_once(s, 'json={"tenant": tenant}).json()["code"]',
+                    'json={"tenant": tenant, "scopes": ["crm.objects.deals.read"] '
+                    'if tenant == "acme" else []}).json()["code"]')
+
 s=change_once(s,'server, state = fixture.start(as_of=AS_OF, tokens={"seed-acme": "acme", "seed-other": "other"}, case=CASE)',
 '''server, state = fixture.start(as_of=AS_OF, tokens={"seed-acme": "acme", "seed-other": "other"}, case=CASE)
 # Full primary tenant source inventory retained, including open/lost deals.
@@ -524,11 +543,14 @@ s = change_once(s, '    out = Path(w.logfile).read_text(errors="replace")', ''' 
         # and whether this sweep reached the original deal, without changing access.
         sweep_requests = state.snapshot()["requests"][reads_before_sweep:]
         RESTART["readback_trace"] = {
-            "fixture_reported_deal_read": "crm.objects.deals.read" in state.scopes,
+            "fixture_reported_deal_read": state.scopes_by_tenant["acme"] == ["crm.objects.deals.read"],
+            "other_tenant_unscoped": state.scopes_by_tenant["other"] == [],
             "fixture_account_checked": any(r.get("kind") == "oauth_introspect" and r.get("status") == 200
                 and r.get("tenant") == "acme" for r in sweep_requests),
             "original_deal_get": any(r.get("method") == "GET" and r.get("object_type") == "deals"
-                and r.get("tenant") == "acme" and safe_order.DEAL in (r.get("record_ids") or [])
+                and r.get("tenant") == "acme" and r.get("status") == 200
+                and r.get("path") == f"/crm/v3/objects/deals/{safe_order.DEAL}"
+                and r.get("record_ids") == [safe_order.DEAL]
                 for r in sweep_requests),
         }
         RESTART["settlement_codes"] = [x.removeprefix("S2_SWEEP_CODE ") for x in out.splitlines()
@@ -608,7 +630,7 @@ q = q[:begin] + """    from m1_scheduler_tick import run_product_tick
         ticks.append(observed["loop_completed"])  # preserve the registered P observer; N grades the additional evidence
 
 """ + q[end:]
-for f,t in ((driver,s),(model,m),(child,c),(scheduler,q)):
+for f,t in ((driver,s),(model,m),(child,c),(scheduler,q),*overlays):
     compile(t,str(f),"exec")
     f.write_text(t)
 
