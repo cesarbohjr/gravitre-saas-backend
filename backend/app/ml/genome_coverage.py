@@ -125,6 +125,12 @@ def validate(
             errors.append(f"{label}: rationale required")
 
         source = entry["source"]
+        if registry == "learning_layer" and source is not None:
+            from app.learning_layer_registry import LEARNING_LAYER_REGISTRY
+
+            expected = LEARNING_LAYER_REGISTRY.get(cap, {}).get("module")
+            if expected is not None and source != expected:
+                errors.append(f"{label}: source drifted from registry {expected!r} to {source!r}")
         if source is not None and not _module_path(source).is_file():
             errors.append(f"{label}: source module {source} not found")
         if source is None and state not in {"unverified", "retired"}:
