@@ -1,4 +1,5 @@
 name: M1 registered signed-in journeys and unattended adaptive evidence
+run-name: "M1 registered signed-in journeys and unattended adaptive evidence · ${{ github.sha }}"
 on:
   push:
     branches: [development]

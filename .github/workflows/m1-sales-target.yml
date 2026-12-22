@@ -1,4 +1,5 @@
 name: M1 ordinary sales target and approval
+run-name: "M1 ordinary sales target and approval · ${{ github.sha }}"
 on:
   push:
     branches: [development]

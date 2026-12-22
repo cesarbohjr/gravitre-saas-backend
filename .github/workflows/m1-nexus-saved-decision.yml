@@ -1,4 +1,5 @@
 name: M1 Nexus signed saved-decision comparison
+run-name: "M1 Nexus signed saved-decision comparison · ${{ github.sha }}"
 
 on:
   push:

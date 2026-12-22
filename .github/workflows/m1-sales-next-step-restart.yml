@@ -1,4 +1,5 @@
 name: M1 sales qualification · signed next step and required amount refusal
+run-name: "M1 sales qualification · signed next step and required amount refusal · ${{ github.sha }}"
 on:
   push:
     branches: [development]

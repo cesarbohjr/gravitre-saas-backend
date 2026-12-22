@@ -1,4 +1,5 @@
 name: M1 sales positive — rep reopen, approved next step and dated loss
+run-name: "M1 sales positive — rep reopen, approved next step and dated loss · ${{ github.sha }}"
 on:
   push:
     branches: [development]
