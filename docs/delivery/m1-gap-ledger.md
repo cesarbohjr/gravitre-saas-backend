@@ -997,3 +997,11 @@ The [run-bound verifier](https://github.com/cesarbohjr/gravitre-saas-backend/blo
 | reject | `9b72730d152768d7a0a9cb4cecc1ce49aeb73221a9b4364172946efa4a0b9721` |
 | approve | `e9a149e08ddc6475f46fb2a19a822e55c31426c1cb14b774b38e86fd68f91a81` |
 | crash | `f4a6d8474fc969f99aaf96cd162a47436873cb42899f526e5d5c3a44e0718e66` |
+
+## CH-13 learning layer inventory
+
+**2026-12-22 · Founder decision · HELD · Maintainer: Nexus.** Retain [`LEARNING_LAYER_REGISTRY`](https://github.com/cesarbohjr/gravitre-saas-backend/blob/38ad70008420ff588e7559375bcc0c8a653034dc/backend/app/learning_layer_registry.py) exclusively as an audit inventory. This resolves the [CH-13](m1-code-health-register.md#L26) ownership and purpose question. No runtime reader is required. Nexus maintains the declared keys, modules and statuses alongside their manifest mappings. An `active` declaration cannot select a model, enable learning, establish runtime use or satisfy a capability gate.
+
+The [manifest regression](https://github.com/cesarbohjr/gravitre-saas-backend/blob/38ad70008420ff588e7559375bcc0c8a653034dc/backend/tests/ml/test_genome_coverage_manifest.py#L25-L26) calls [`validate`, which reads the registry via `live_registries`](https://github.com/cesarbohjr/gravitre-saas-backend/blob/38ad70008420ff588e7559375bcc0c8a653034dc/backend/app/ml/genome_coverage.py#L51-L92). At `38ad70008420ff588e7559375bcc0c8a653034dc` / tree `5bb51f785c96b8b68509dc0f7bbc66a95a4007a4`, all 18 learning-layer module paths matched their populated [manifest sources](https://github.com/cesarbohjr/gravitre-saas-backend/blob/38ad70008420ff588e7559375bcc0c8a653034dc/backend/app/ml/genome_coverage_manifest.json) by ID. Each of the 117 capability gates remains BLOCKED. Each still requires its own evidence under the existing criteria.
+
+**Separate private validator review.** `core_review` accepted detection of swapped module paths in patch SHA-256 `6405e3f6df7d4231bbafb8ec6bdded0a476d9b7368e3ec636d44056ebff66210`. Exchanging two valid module paths was missed before the fix (one regression failed) and flagged for both keys afterward (one passed, zero skips). Null sources remain permitted for unverified and retired entries. The patch is unpublished. No service execution, learning benefit or M1 approval follows from this audit.
