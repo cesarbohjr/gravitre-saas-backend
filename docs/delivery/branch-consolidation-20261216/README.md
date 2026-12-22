@@ -10711,3 +10711,14 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 | changed_paths / evidence_urls | `backend/app/ml/genome_coverage.py`, `backend/tests/ml/test_learning_layer_source.py`. [Reviewed scope and exact CI evidence](../m1-gap-ledger.md#ch-13-validator-verification). Register, checklist and crosswalk updated. |
 | passed / failed / not_run | The private swapping regression failed before the patch. [Isolated shard 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539499/job/157854125315) passed 2,476 with zero skips including the new regression exactly once. All 32 existing manifest cases passed. No live-provider run. |
 | status_by_requirement / remaining_blockers / next_action | Validator FIXED. CH-13 remains HELD for audit only. No runtime consumption or acceptance inferred. All capability gates, broader code health and M1 remain open. Next open dependency item is CH-75. |
+
+### CH-75 dependency reconciliation and CH-13 inventory · 2026-12-22 UTC
+
+| Field | Result |
+| --- | --- |
+| development_sha / tree_sha | [`b36170c77a23c180b78f684e22dc61bd2041c7f6`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b36170c77a23c180b78f684e22dc61bd2041c7f6) / `556dc6657d45c61337286d7ee750f86283f5ea94` read back on development |
+| track / milestone / requirement_ids / owner | Integration / Front · M1 · CH-75, plus CH-13 inventory follow-up for Nexus |
+| changed_paths / evidence_urls | Root `package.json`, `package-lock.json`, `pnpm-lock.yaml` and Web `apps/web/package.json`, `apps/web/pnpm-lock.yaml`. [Install and process tests](../m1-gap-ledger.md#ch-75-cross-spawn-installation). Register, gap ledger, checklist and crosswalk updated. |
+| passed / failed / not_run | CH-75 local Linux checks passed 3/3 installs, 10/10 resolutions and 6/6 execa calls. No failures. No full Web or cross-platform run on this commit. |
+| status_by_requirement | CH-75 dependency gap FIXED. CH-13 at `d79cd7a1` only: [Backend inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539499/artifacts/17573682863) ENGINEERING_QUALIFIED, 22,792 general + 14 MSP, zero skips, four dedicated provider cases DEFERRED. |
+| remaining_blockers / next_action | Keep both pins distinct. Qualify the affected Web build on the integrated candidate. Preserve the Nexus audit-only hold and all individual capability requirements. Broader code health, learning and independent M1 acceptance remain open. |

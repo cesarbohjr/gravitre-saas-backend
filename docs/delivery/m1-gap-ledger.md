@@ -1012,3 +1012,18 @@ The [validator](https://github.com/cesarbohjr/gravitre-saas-backend/blob/d79cd7a
 
 - [Isolated backend shard 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539499/job/157854125315) passed 2,476 tests with zero skips. The [shard report](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539499/artifacts/17573645872) contains the regression ID `04836883c78dca648c6d850a8cbdd24686b1cef556916830316bc65d5b96e6b0` once each in assigned and executed IDs.
 - [Nexus](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539433/artifacts/17570929642) passed all 32 manifest tests within 195 attribution cases, zero skips. Both artifacts match the commit and tree above. [Static checks](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539382) and [startup checks](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539337) passed.
+- [Backend inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539499/artifacts/17573682863) on `d79cd7a1` reported ENGINEERING_QUALIFIED across all ten shards and MSP. 22,792 general + 14 MSP = 22,806 engineering passes, zero skips. Four dedicated provider cases remain DEFERRED. Production acceptance and M1 certification remain false.
+
+### CH-75 cross-spawn installation
+
+**2026-12-22 · Integration / Front · FIXED.** [`b36170c77a23c180b78f684e22dc61bd2041c7f6`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b36170c77a23c180b78f684e22dc61bd2041c7f6) / tree `556dc6657d45c61337286d7ee750f86283f5ea94`. Adapted the five dependency changes from [#611](https://github.com/cesarbohjr/gravitre-saas-backend/pull/611) to the verified development input. Before the change all three lockfiles resolved `cross-spawn` 7.0.6. Root npm and pnpm, and Web pnpm, now pin 7.1.0. Reversing only those entries and their integrity values reproduced the five original Git blobs.
+
+Isolated Linux checks used Node 24.24.0 with lifecycle scripts disabled. The installed inputs matched all five published blobs after installation. Root and Web pnpm used separate project directories. Each dependency test resolved `cross-spawn` from the installed parent, checked version 7.1.0 and exercised a Node child with a spaced argument and a nonzero exit. A separate call through each execa version returned stdout `ch 75` and exit code 7 with `reject: false`.
+
+| Clean install | Installed parents resolving 7.1.0 | Direct checks | execa calls |
+| --- | --- | --- | --- |
+| Root npm 11.21.3, `npm ci --ignore-scripts` | @modelcontextprotocol/sdk 1.29.0, execa 5.1.1 and 9.6.1 | 3/3 | 2/2 |
+| Root pnpm 10.34.10, `pnpm install --frozen-lockfile --ignore-scripts` | @modelcontextprotocol/sdk 1.29.0, execa 5.1.1 and 9.6.1 | 3/3 | 2/2 |
+| Web pnpm 10.34.10, same frozen command in `apps/web` | @modelcontextprotocol/sdk 1.27.1, eslint 9.39.4, execa 5.1.1 and 9.6.1 | 4/4 | 2/2 |
+
+This covers local dependency resolution and process invocation. The Web build and cross-platform behavior were not qualified on this commit. The earlier backend evidence belongs to `d79cd7a1`.
