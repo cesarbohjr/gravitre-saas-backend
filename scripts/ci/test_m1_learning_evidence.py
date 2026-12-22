@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from m1_learning_evidence import INDEX, coverage, reconcile
+from m1_learning_evidence import INDEX, changed_capabilities, coverage, declared_paths, reconcile, validate_shards
 
 KEY = "learning_layer:strategy_performance_ledger"
 
@@ -67,3 +67,47 @@ def test_run_drift_is_visible_even_with_unchanged_individual_sources(case, chang
     assert not observed["changed_declared_sources"] and not observed["harness_changed"]
     assert observed["run_dependency_drift"] == [path]
     assert row["gate"] == "BLOCKED"
+    assert changed_capabilities({KEY: row}) == [KEY]
+    assert row["review_basis"] == "historical_observation_with_drift"
+
+
+def test_one_run_two_observations_not_two_benchmarks():
+    index = json.loads(INDEX.read_text())
+    manifest = coverage.load_manifest()
+    blobs = {index["source"]: index["source_blob"]}
+    for proof in index["runs"].values():
+        blobs.update(proof["declared_files"])
+        blobs[proof["harness"]] = proof["harness_blob"]
+    for item in manifest["capabilities"]:
+        for path in declared_paths(item):
+            blobs.setdefault("backend/" + path, "a" * 40)
+    rows = reconcile(manifest, index, blobs)
+    observed = [rows["ml_catalog:" + k]["observations"][0] for k in
+                ("retrieval_ranker", "workflow_anomaly_detector")]
+    assert {o["reference"] for o in observed} == {"backend_ablation"}
+    assert [o["archive"]["artifact"] for o in observed] == [17521529332, 17523495503]
+    assert [len(o["archive"]["cases"]) for o in observed] == [1, 3]
+    assert rows["ml_catalog:sla_breach_predictor"]["review_basis"] == "reconcile_fixture_with_unwired_source"
+    assert all(rows[k]["gate"] == rows[k]["historical"]["gate"] for k in rows)
+
+
+@pytest.mark.parametrize("fault", ["binding", "harness", "cases", "digest", "primary", "duplicate"])
+def test_backend_observation_cannot_lose_archive_identity(fault):
+    index = json.loads(INDEX.read_text())
+    proof = index["runs"]["backend_ablation"]
+    linked = set(proof["shards"])
+    shard = proof["shards"]["ml_catalog:retrieval_ranker"]
+    if fault == "binding":
+        linked.remove("ml_catalog:workflow_anomaly_detector")
+    elif fault == "harness":
+        shard["harness"] = "backend/tests/other.py"
+    elif fault == "cases":
+        shard["cases"] *= 2
+    elif fault == "duplicate":
+        proof["shards"]["ml_catalog:workflow_anomaly_detector"] = dict(shard)
+    elif fault == "digest":
+        shard["digest"] = "unknown"
+    else:
+        proof["artifact"] += 1
+    with pytest.raises(ValueError):
+        validate_shards(proof, linked)

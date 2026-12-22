@@ -51,6 +51,46 @@ def run_drift(proof, blobs):
     return sorted(path for path, sha in pins.items() if blobs.get(path) != sha)
 
 
+def changed_capabilities(rows):
+    """Report any changed declared input, including upstream and shared harnesses."""
+    return sorted(k for k, row in rows.items() if any(
+        o["run_dependency_drift"] or o["changed_declared_sources"] or o["harness_changed"]
+        for o in row["observations"]
+    ))
+
+
+def validate_shards(proof, linked):
+    # One backend run can have separate archives for different caller fixtures.
+    # The reviewer checks the archive bytes and executed IDs independently.
+    shards = proof.get("shards")
+    require(isinstance(shards, dict) and set(shards) == linked, "missing shard binding")
+    harnesses = set()
+    for shard in shards.values():
+        require(set(shard) == {"job", "artifact", "digest", "harness", "cases"}
+                and all(type(shard[k]) is int and shard[k] > 0 for k in ("job", "artifact"))
+                and re.fullmatch("sha256:[0-9a-f]{64}", shard["digest"])
+                and shard["harness"].startswith("backend/tests/")
+                and shard["harness"] in {proof["harness"], *proof["declared_files"]}
+                and isinstance(shard["cases"], list) and shard["cases"]
+                and all(re.fullmatch(r"test_\w+", name) for name in shard["cases"])
+                and len(shard["cases"]) == len(set(shard["cases"])), "invalid shard provenance")
+        harnesses.add((shard["harness"], shard["artifact"], shard["digest"]))
+    require(len(harnesses) == len(shards), "duplicate archive binding")
+    require((proof["harness"], proof["artifact"], proof["digest"]) in harnesses,
+            "primary archive mismatch")
+
+
+def review_basis(item, scope, observations):
+    # Keep caller evidence separate from the historical deployment assessment.
+    if not scope:
+        return "manifest_only"
+    if item["wiring"] == "unwired":
+        return "reconcile_fixture_with_unwired_source"
+    if any(o["run_dependency_drift"] for o in observations):
+        return "historical_observation_with_drift"
+    return "historical_observation_only"
+
+
 def reconcile(manifest, index, blobs):
     require(index["schema"] == "gravitre.m1.learning-evidence/v1", "unsupported evidence schema")
     require(index["source"] == str(coverage.MANIFEST_PATH.relative_to(ROOT))
@@ -63,12 +103,14 @@ def reconcile(manifest, index, blobs):
     require({name for link in scopes.values() for name in link["runs"]} == set(runs), "unbound run")
     require(len({p["run"] for p in runs.values()}) == len(runs), "duplicate run")
     changes = {key: run_drift(p, blobs) for key, p in runs.items()}
-    for key, p in runs.items():
+    for run_name, p in runs.items():
         require(p["branch"] == "development" and p["conclusion"] == "success" and
                 all(type(p[k]) is int and p[k] > 0 for k in ("run", "attempt", "artifact")) and
                 all(re.fullmatch("[0-9a-f]{40}", p[k]) for k in ("commit", "tree", "harness_blob")) and
                 re.fullmatch("sha256:[0-9a-f]{64}", p["digest"]) and
-                all(p[k].strip() for k in ("observed", "limits", "dataset")), f"incomplete provenance {key}")
+                all(p[k].strip() for k in ("observed", "limits", "dataset")), f"incomplete provenance {run_name}")
+        if p.get("job_group") == ".github/workflows/m1-backend-sharded-health.yml" or "shards" in p:
+            validate_shards(p, {key for key, s in scopes.items() if run_name in s["runs"]})
     rows = {}
     for ident, item in entries.items():
         paths = declared_paths(item)
@@ -84,11 +126,13 @@ def reconcile(manifest, index, blobs):
                 require(bound <= p["declared_files"].keys(), f"missing observed file for {ident} {name}")
                 changed = sorted(path for path in bound if blobs.get(path) != p["declared_files"][path])
                 observations.append({"reference": name, "changed_declared_sources": changed,
+                                     **({"archive": p["shards"][ident]} if "shards" in p else {}),
                                      "run_dependency_drift": changes[name],
                                      "harness_changed": blobs.get(p["harness"]) != p["harness_blob"]})
         rows[ident] = {
             "audit_owner": index["owner"], "registry_custodian": manifest["custodian"],
             "historical": item, "gate": item["gate"],
+            "review_basis": review_basis(item, scope, observations),
             "versions": {"backend/" + path: blobs["backend/" + path] for path in sorted(paths)},
             "scoped_evidence": scope, "observations": observations,
             "missing_for_acceptance": [coverage.WIRING[item["wiring"]], "runtime_owner_confirmation",
@@ -115,8 +159,8 @@ def main():
         "registered_adapters": sum(bool(c["historical"]["decision_adapter"]) for c in rows.values()),
         "learning_declared": sum(c["historical"]["learning_disposition"] != "unverified" for c in rows.values()),
         "observed": sum(bool(c["observations"]) for c in rows.values()),
-        "changed_since_observation": sorted({k for k, c in rows.items()
-            if any(o["changed_declared_sources"] or o["harness_changed"] for o in c["observations"])}),
+        "changed_since_observation": changed_capabilities(rows),
+        "review_basis": dict(Counter(c["review_basis"] for c in rows.values())),
         "run_dependency_drift": {k: run_drift(v, blobs) for k, v in index["runs"].items()},
         "gate": dict(Counter(c["gate"] for c in rows.values())),
     }

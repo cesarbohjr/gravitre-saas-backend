@@ -199,6 +199,55 @@
         "backend/app/services/predictive_operations_engine.py": "1a3b7bad3e414cd630a8ca6e93e488d15b8584e4",
         "backend/tests/services/test_workflow_duration_caller_ablation.py": "34b6a801c1d9db32d28f9e7d5a11e94c724af11e"
       }
+    },
+    "backend_ablation": {
+      "run": 50999826421,
+      "attempt": 1,
+      "commit": "dfb12c0f569f64659ff0af22bce1c16ef05f1577",
+      "tree": "8b8355b5febadaf2bfc6a6913410d0bc89674039",
+      "job_group": ".github/workflows/m1-backend-sharded-health.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17521529332,
+      "digest": "sha256:39749c897e427281ceb383869325c87ee10ebacdaf8574bbbb1d251ed5135797",
+      "harness": "backend/tests/services/test_rag_service.py",
+      "dataset": "Synthetic three-candidate retrieval order and four prelabelled completed workflows. Separate fixtures from one backend regression.",
+      "observed": "Shard 4 measured consent-dependent ordering and reversion after revocation. Shard 5 checked anomaly flags versus terminal labels, disabled consent and the explicit alert threshold.",
+      "limits": "Bundled source drift covers both shards. No independent relevance gain, early-warning lead time, saved Goal influence, training or business outcome credit.",
+      "harness_blob": "686b1ed8ec38be632df79f682f368006615d9315",
+      "declared_files": {
+        "backend/app/ml/learning_to_rank.py": "6dcb18777fabfed7dc2d17f38dc37e63d854a45c",
+        "backend/app/services/rag_service.py": "a46ff8382603427cf716fd04decaa0c3ebe9350a",
+        "backend/app/ml/training_consent.py": "c383c7b791a1497a2279b80c8062e635007b875e",
+        "backend/app/routers/ml_admin.py": "31d9e3f44fa931e951d18f7d492a52359a83f1ef",
+        "backend/tests/services/test_workflow_anomaly_caller_ablation.py": "c7260b5e09df18829e87f34d2fc82cc11e3882ce",
+        "backend/app/ml/anomaly.py": "e9914326aa100c6e92b97474d8c66ebc3bee2c67",
+        "backend/app/ml/feature_extraction.py": "db8b0e85695f57c992092ed2edb14c702cc081bb",
+        "backend/app/services/predictive_operations_engine.py": "1a3b7bad3e414cd630a8ca6e93e488d15b8584e4",
+        "backend/app/ml/intelligence_training.py": "2f005e7c1c2a2b0381741137b59891bdf53a5743"
+      },
+      "shards": {
+        "ml_catalog:retrieval_ranker": {
+          "job": 157449978540,
+          "artifact": 17521529332,
+          "digest": "sha256:39749c897e427281ceb383869325c87ee10ebacdaf8574bbbb1d251ed5135797",
+          "harness": "backend/tests/services/test_rag_service.py",
+          "cases": [
+            "test_retrieval_ranker_consent_changes_same_candidate_order"
+          ]
+        },
+        "ml_catalog:workflow_anomaly_detector": {
+          "job": 157449978679,
+          "artifact": 17523495503,
+          "digest": "sha256:101eabbfe150a095563e2b76f4fe3ca91d7472d9079e7d9cf9ecbd8cb6879049",
+          "harness": "backend/tests/services/test_workflow_anomaly_caller_ablation.py",
+          "cases": [
+            "test_same_workflow_with_detector_consent_enabled_and_disabled",
+            "test_held_out_terminal_labels_are_independent_of_anomaly_flags",
+            "test_alert_boundary_requires_explicit_risk_even_for_a_flagged_run"
+          ]
+        }
+      }
     }
   },
   "scopes": {
@@ -304,6 +353,24 @@
       "condition": "Signed member replan with verified in-scope outcomes matched to org, workspace, Play, metric and time. Minimum five decided observations.",
       "disposition": "Stateful selection via strategy_evidence and recommend_plan. Verified Play ranking v1 shadow IDs were observed in paired, not required by withdraw. No weight update.",
       "missing": "Model selection, neural RL, broader consent and promotion controls are outside these Play tests."
+    },
+    "ml_catalog:retrieval_ranker": {
+      "runs": [
+        "backend_ablation"
+      ],
+      "adapter": "app/services/rag_service.py",
+      "condition": "Same three candidates. Synthetic consent and registry, locally trained ranker and in-memory cache.",
+      "disposition": "Approved B/A/C at 0.35. After revocation A/B/C at 0.15, including a cache hit, without another registry lookup or download. This covers the RAG consumer only.",
+      "missing": "Independent relevance labels against the fixed baseline, deployment evidence, tenant controls and the declared adaptive router path."
+    },
+    "ml_catalog:workflow_anomaly_detector": {
+      "runs": [
+        "backend_ablation"
+      ],
+      "adapter": "app/services/predictive_operations_engine.py",
+      "condition": "Observed workflow features and synthetic detector consent. Terminal labels excluded from the four input features.",
+      "disposition": "Advisory only. Both slow runs were flagged and neither ordinary run was flagged, across one success and failure per duration. No risk score from the detector. Only an explicit test risk of 0.65 reached the alert threshold.",
+      "missing": "Independent bottleneck adjudication and matched usefulness assessment. Do not translate anomaly scores into warnings or award decision credit."
     }
   }
 }
