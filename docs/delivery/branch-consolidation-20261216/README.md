@@ -10732,3 +10732,13 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 | changed_paths / evidence_urls | `.github/workflows/m1-web-code-health.yml`, register, gap ledger, checklist and crosswalk. [Job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51123917119/job/157876515769) · [ZIP](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51123917119/artifacts/17575272781) · [checks](../m1-gap-ledger.md#ch-75-isolated-web-qualification) |
 | passed / failed / not_run | 7.1.0 resolved. Six producer cases, 3,167 Web tests including five joined checks, guards, lint, typecheck and build passed. No failures or skips. No live or production action. |
 | status_by_requirement / remaining_blockers / next_action | CH-75 Web PASS. Check CH-10 for duplicate plans on an active objective revision. Learning, code health and independent M1 approval remain open. |
+
+### CH-10 active Goal corrections · 2026-12-22 UTC
+
+| Field | Result |
+| --- | --- |
+| development_sha / tree_sha | [`7f6aa5645f2564465987ef1f5d59041d10ecccee`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/7f6aa5645f2564465987ef1f5d59041d10ecccee) / `8c8607c2d36192633c2bf528093ae6f69487fe4a`, read back on development |
+| track / milestone / owner / requirement_ids | Integration / M1 / Core / CH-10. Independent reviewer `core_review` accepted the correction at source level and the earlier CH-75 Web job in scope. |
+| changed_paths / evidence_urls | `backend/app/services/intelligence_orchestrator.py`, `backend/tests/services/test_intelligence_orchestrator.py`, register, checklist, gap ledger and crosswalk. [Evidence](../m1-gap-ledger.md#ch-10-active-goal-corrections) · [shard 2](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51126216455/artifacts/17576386438) · [inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51126216455/artifacts/17575923021) |
+| passed / failed / not_run | Local reproduction saved a second advisory plan. Hosted correction produced zero advisory saves, standalone and unrelated advice one each. All ten shards and MSP passed, 22,809 checks, zero skips. Static, startup and Nexus jobs passed. Four provider cases deferred. Signed durable single-revision proof not run. |
+| status_by_requirement / remaining_blockers / next_action | CH-10 duplicate advisory save FIXED. Core and Nexus to disposition remaining planner callers and sunset criteria. Gate 4 learning, Decision Genome, full code health and independent same-build M1 acceptance remain open. Production learning unchanged. |
