@@ -10591,3 +10591,25 @@ GitHub retention starts expiring on 2026-12-29 at 05:33 UTC.
 | remaining_blockers / next_action | A new push changes the event SHA. To retain this candidate, the smallest next step is a reviewed runner for static and startup that verifies both revisions, uses the original parent and candidate tree and retains unmodified checks. Full regression needs separately cleared scope. No indirect trigger or CRM replay. |
 
 **Remaining same-build checklist.** Keep the [original evidence map](#evidence-for-one-independent-m1-review-build). Obtain the missing SDK negative, research and target-front checks, full Web with five joined assertions, signed Goal and MSP browser evidence, synthetic Voice, static and startup, regression with nested MSP, CH-67, disposable migration replay and paired Goal reads. Reconcile the additional sales controls, Nexus provenance and saved decisions, the learning register, historical audit and code-health requirements. Keep held work separate. F7 remains sealed until eligible. Live, device and deferred provider evidence retain their own dispositions. Final independent review and owner acceptance remain open.
+
+## Static and startup qualification on 54485bfe
+
+**COMPLETION NOTICE · Integration · M1 engineering checks passed.** The original static checks and offline application startup ran once against the [reviewed candidate](#auto-3-review-and-backend-preflight-on-54485bfe). GitHub records this run on a separate workflow commit.
+
+| Field | Evidence |
+|---|---|
+| development_sha / tree_sha | Tested [54485bfe50309acefd36817311959ba5dc6fccc8](https://github.com/cesarbohjr/gravitre-saas-backend/commit/54485bfe50309acefd36817311959ba5dc6fccc8) / `27813b24c27aed0e033fae553d3dd1a93c966644`. Runner [508788be23096fbc9a7ea8804b1348d097e87542](https://github.com/cesarbohjr/gravitre-saas-backend/commit/508788be23096fbc9a7ea8804b1348d097e87542) / `2570b048ed03a6afdcb8ac6f3e7ede8248813838`. |
+| track / milestone / owner / requirement_ids | Integration / M1 / Integration · CH-20 and CH-23 scoped checks. |
+| changed_paths | Only [m1-reviewed-backend-checks.yml](https://github.com/cesarbohjr/gravitre-saas-backend/blob/508788be23096fbc9a7ea8804b1348d097e87542/.github/workflows/m1-reviewed-backend-checks.yml) changed in the runner commit. Its development push filter selected only this file. No changes to product code, original workflows, tests, thresholds or settings. |
+| evidence_urls / passed | [50984822963 attempt 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50984822963) · 2/2 jobs successful. Verified the event revision, product checkout and tree, original parent `ee16890aa431f1c8353b64cc89ce264adfa6cd59`, run, attempt and job in both ZIPs. All 12 input hashes per archive matched pinned sources including the runner. The plan matches all 15 definitions and the four changed files of the original candidate. |
+| CH-20 / static | Seven manifest tests passed in 0.121s. The controls rejected F821, F822, F823 and both invalid Goal calls. Ruff 0.14.1 reported zero selected name errors in 1,584 tracked app Python files. Strict mypy 1.17.1 passed both Goal contract files. |
+| CH-23 / deferred loads | No model imports at module load, on empty input or with either switch off. The on-demand blocked import was observed. The synthetic path constructed one model for two predictions. Startup and retired-reference tests passed 2/2 in 21.31s with one warning. Seven retired-reference probes, two restored-definition probes and 1,584 files checked. Zero encoder loads through shutdown. Seven ensemble constructors stayed lazy. Risk calibration and clustering remained unloaded at shutdown. Two query clusters restored. |
+| Routes / failed / not_run | All three route classification, coverage and saved-inventory tests passed in 5.87s with two warnings. JUnit confirms the exact five expected startup and route names with no failures, errors or skips. No skipped CI steps. No full regression, CRM rerun, held work, F7 scoring, live provider or deployment. |
+| status_by_requirement / remaining_blockers / next_action | Scoped static and startup checks PASS. The [same-build checklist](#evidence-for-one-independent-m1-review-build) still requires separate regression and inventory evidence with nested MSP, other same-build groups and independent acceptance. Keep the supplemental SDK negative open on this candidate. F7 stays sealed. No full code-health or M1 certification. |
+
+Both archives expire on 2027-03-22 at 05:51 UTC.
+
+| Job | Evidence | ZIP SHA-256 |
+|---|---|---|
+| [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50984822963/job/157401232492) | [17515493152](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50984822963/artifacts/17515493152) | `c888ec82c6d78a4721bade9e088b3b0263ed1699f261f0b51bd4237d7146535b` |
+| [backend-static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50984822963/job/157401233158) | [17516975056](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50984822963/artifacts/17516975056) | `459a276b0bfe65440b935d8883472d62bf1854e7161a33982a8d0771a8146f5a` |
