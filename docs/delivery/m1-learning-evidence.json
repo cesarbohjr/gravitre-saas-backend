@@ -1,0 +1,263 @@
+{
+  "schema": "gravitre.m1.learning-evidence/v1",
+  "owner": "Integration",
+  "source": "backend/app/ml/genome_coverage_manifest.json",
+  "source_blob": "68a65b355cf5ddad195548f27707d5affb0442cc",
+  "runs": {
+    "withdraw": {
+      "run": 51021905644,
+      "attempt": 1,
+      "commit": "6f5283d13f4d0c415cbca4654fdca27c41ff5019",
+      "tree": "5987f2b751aecb3dec3eaa2311ff6b2e7ebd6618",
+      "job_group": ".github/workflows/m1-saved-learning-rollback.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17531931566,
+      "digest": "sha256:5d9a2d928560dd61eca362da9afc7302d4123444bc2230da0ea41c718b93cb52",
+      "harness": "scripts/ci/qualify_saved_learning_rollback.py",
+      "dataset": "5 attested synthetic SLA misses, ticket indices 71–75 in each fresh database",
+      "observed": "After receipt or organization erasure, saved recommendations return to stable order with 4 or 0 eligible observations. Measurement, delivery and erasure replay preserve both revisions.",
+      "limits": "Signed replan only. Direct erasure helper. No execution or evidence of a model update.",
+      "harness_blob": "f501412b1a85bc0dcf68ea2581a3dcfdf45ba9c9",
+      "declared_files": {
+        "backend/app/services/strategy_performance_ledger.py": "4ece885ae0edbb04cb90a3ed7f99041311613c91",
+        "backend/app/services/objective_capability_composer.py": "2c86eb29df20aab512676ab01c5afb75ad55aca4"
+      }
+    },
+    "paired": {
+      "run": 50874713536,
+      "attempt": 1,
+      "commit": "454a28c8f9f4bffb4779f7bad74193cc06e4b432",
+      "tree": "30edf47fd3b43eeb56a71fb6a34bdd4c32376c39",
+      "job_group": ".github/workflows/m1-revenue-pairs.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17469833689,
+      "digest": "sha256:21dc645efeee213587ed94c7ac5b73f9f5441e83e79f17b83c248108337dc64d",
+      "harness": "scripts/ci/qualify_revenue_pairs.py",
+      "dataset": "5 separately approved training losses and 4 locked synthetic pairs, spent",
+      "observed": "The selected deal changed. Independent subsequent settlement scored USD 3000 vs 1000 on the synthetic schedule. Eight receipts and no duplicate votes.",
+      "limits": "Database-clone-local identities. No customer uplift or generalization. Generic measurement audit omissions remain separate.",
+      "harness_blob": "38a4eb5af41fa67364e77d1f641239caf2187508",
+      "declared_files": {
+        "backend/app/services/strategy_performance_ledger.py": "4ece885ae0edbb04cb90a3ed7f99041311613c91",
+        "backend/app/services/objective_capability_composer.py": "2c86eb29df20aab512676ab01c5afb75ad55aca4"
+      }
+    },
+    "confidence": {
+      "run": 51014461434,
+      "attempt": 1,
+      "commit": "3eec7aba790ce68aa63ef68ee4e9d314393eebad",
+      "tree": "66d8760e5173c0ff5dece939cea1bd9f52430690",
+      "job_group": ".github/workflows/m1-intent-abstention.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17528202567,
+      "digest": "sha256:71c17d6ed836eb6d8877e301f98b9f0748d1758119a91a24af504093f7bb09ed",
+      "harness": "scripts/ci/qualify_intent_abstention.py",
+      "dataset": "Strong, weak, missing and revoked synthetic intent deployment",
+      "observed": "Weak loaded result 0.5692124105 used rules with zero analytics calls. A strong result made one call. Threshold 0.65 inclusive.",
+      "limits": "Advisory routing only. No Goal step or saved learning signal.",
+      "harness_blob": "0b82d4785082ebf2d13c08af1b8a5007f5a2a8fb",
+      "declared_files": {
+        "backend/app/ml/classifiers.py": "a1570e03d59990da05771ea1117bbaf7afa1dff1",
+        "backend/app/services/task_classifier.py": "be41ab4d774ea099438ec4fde6fe69b775af6b6e",
+        "backend/app/services/intelligence_router.py": "51bb8e24073dee0d8ba67e671db4232441c97b74"
+      }
+    },
+    "support": {
+      "run": 51010527001,
+      "attempt": 1,
+      "commit": "625bfec1fc2b226c93986aa30c501961c86f0e7c",
+      "tree": "3cc49c651e7d4825b5323bfda020e905e49b63a8",
+      "job_group": ".github/workflows/m1-nexus-intent-capacity.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17525654232,
+      "digest": "sha256:0c484252fb55c3f6b8962eb3feda82029fa3f821a570a1cee1f07cbaf213686e",
+      "harness": "scripts/ci/qualify_nexus_intent_capacity.py",
+      "dataset": "Intent v1 trained on 60 examples, capacity v1 on 28 completed days. December 22–28 synthetic arrivals, spent.",
+      "observed": "Intent availability changed forecast coverage from 0/7 to 7/7. Independently counted 583 arrivals. Capacity MAE 2.0471 vs persistence 7.2857 tickets/day.",
+      "limits": "One synthetic series. No error assigned on abstention, no Goal attribution, no free-text quality claim.",
+      "single_request_ms": {
+        "approved": 42.62,
+        "missing": 96.17,
+        "revoked": 5.35,
+        "unrelated": 35.22,
+        "capacity_revoked": 37.96
+      },
+      "harness_blob": "14e683ccec4425d866c257268ce84bb76a1b5cc3",
+      "declared_files": {
+        "backend/app/services/task_classifier.py": "d96a57852c6db999c876ff42b4a7a5945dd0b89b",
+        "backend/app/ml/classifiers.py": "a1570e03d59990da05771ea1117bbaf7afa1dff1",
+        "backend/app/services/predictive_operations_engine.py": "1a3b7bad3e414cd630a8ca6e93e488d15b8584e4",
+        "backend/app/services/intelligence_router.py": "51bb8e24073dee0d8ba67e671db4232441c97b74",
+        "backend/app/ml/predictive_ops_models.py": "dd166b906cd2380f823931da120c7a045278f253"
+      }
+    },
+    "workflow": {
+      "run": 50572376561,
+      "attempt": 1,
+      "commit": "a2006f9d69135dd3f27cdef31d2b732f57469b00",
+      "tree": "537988ed4cafc23a9fe07b514c365db12369bbb0",
+      "job_group": ".github/workflows/ch67-isolated-postgrest.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17343159623,
+      "digest": "sha256:b3538548f6e3f2825812a7df75a8bc9bab8f93cd6676f4c35d9f715fe6a14b03",
+      "harness": "backend/tests/db/test_workflow_forecasts_signed_pg.py",
+      "dataset": "40 synthetic runs per model, version 1. Matched completed-run evidence.",
+      "observed": "Duration and success enrichment appeared with consent and complete measurements. Revocation removed both. Reapproval restored both. The answer did not change.",
+      "limits": "Executed inference only. Duration, errors and retries preclude prospective use as currently wired.",
+      "harness_blob": "b45f6ec5c137a049c62ef990333fd64dda236c92",
+      "declared_files": {
+        "backend/app/services/intelligence_router.py": "51bb8e24073dee0d8ba67e671db4232441c97b74",
+        "backend/app/services/predictive_operations_engine.py": "1a3b7bad3e414cd630a8ca6e93e488d15b8584e4",
+        "backend/app/ml/forecasting.py": "9833eb8377845c0e6bdf8c2cc7272e7ca2a76301"
+      }
+    },
+    "sla": {
+      "run": 50999827863,
+      "attempt": 1,
+      "commit": "dfb12c0f569f64659ff0af22bce1c16ef05f1577",
+      "tree": "8b8355b5febadaf2bfc6a6913410d0bc89674039",
+      "job_group": ".github/workflows/m1-registered-ticket-sla.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17522770954,
+      "digest": "sha256:9db85171c2ee39db8be34019f0b56092b59a6e4127dd2ccd85f09672623237c2",
+      "harness": "scripts/ci/qualify_registered_ticket_sla.py",
+      "dataset": "F7 tickets 478–557, spent. Snapshot SHA-256 9198f570c61c4a78e5f099cb4f3267ce257d3e742af2e44d924c20ca27011969",
+      "observed": "80 stored decisions, 80 distinct traces, 80 replays. 30 synthetic breaches. Misses 12 to 8, false alerts 13 to 13, mean lead 24.80 to 34.53 minutes.",
+      "limits": "Deadline plus model policy vs deadline-only. No isolated causal model estimate, production store or real-label validation.",
+      "harness_blob": "9f9539e3df55c3b1e223436718c4e6f245fd3684",
+      "declared_files": {
+        "backend/app/services/ticket_sla_warning.py": "0645efc3f240603ced2a0dc1d344b4d1633a2e76",
+        "backend/app/ml/predictive_ops_models.py": "dd166b906cd2380f823931da120c7a045278f253",
+        "backend/app/services/predictive_operations_engine.py": "1a3b7bad3e414cd630a8ca6e93e488d15b8584e4"
+      }
+    },
+    "saved": {
+      "run": 50999826419,
+      "attempt": 1,
+      "commit": "dfb12c0f569f64659ff0af22bce1c16ef05f1577",
+      "tree": "8b8355b5febadaf2bfc6a6913410d0bc89674039",
+      "job_group": ".github/workflows/m1-nexus-saved-decision.yml",
+      "conclusion": "success",
+      "branch": "development",
+      "artifact": 17522507927,
+      "digest": "sha256:f884e6692af806fdb9cafc6480937dc58bc123897cd5134dcbcf959246c11331",
+      "harness": "scripts/ci/qualify_nexus_saved_decision.py",
+      "dataset": "Matched scratch snapshots with 4 vs 5 verified synthetic SLA misses",
+      "observed": "Signed replanning drops the repeatedly failing Play below an eligible alternative at five. Four samples remain neutral.",
+      "limits": "Approval remains separate. The fixture rival has no proven efficacy.",
+      "harness_blob": "3aed53e59775bd241a00b74625ded1e8f9218f23",
+      "declared_files": {
+        "backend/app/services/strategy_performance_ledger.py": "4ece885ae0edbb04cb90a3ed7f99041311613c91",
+        "backend/app/services/objective_capability_composer.py": "2c86eb29df20aab512676ab01c5afb75ad55aca4"
+      }
+    }
+  },
+  "scopes": {
+    "ml_catalog:intent_classifier": {
+      "runs": [
+        "confidence",
+        "support"
+      ],
+      "adapter": "app/services/task_classifier.py",
+      "condition": "Signed administrator asking about support demand, same organization and valid consented deployment. Rules on abstention.",
+      "disposition": "Routing contribution only. The capacity model owns forecast error.",
+      "missing": "Versioned downstream feedback or owner disposition for this advisory use."
+    },
+    "orchestration:task_classifier": {
+      "runs": [
+        "confidence",
+        "support"
+      ],
+      "adapter": "app/services/task_classifier.py",
+      "condition": "Signed administrator asking about support demand, same organization and valid consented deployment. Rules on abstention.",
+      "disposition": "Routing contribution only. The capacity model owns forecast error.",
+      "missing": "Versioned downstream feedback or owner disposition for this advisory use."
+    },
+    "orchestration:intelligence_router": {
+      "runs": [
+        "confidence",
+        "support",
+        "workflow"
+      ],
+      "adapter": "app/services/intelligence_router.py",
+      "condition": "Administrator ask, same organization and eligible operation domain.",
+      "disposition": "Routes approved inferences and distinguishes rules fallback.",
+      "missing": "Per-capability matched quality, cost and latency controls."
+    },
+    "ml_catalog:capacity_forecaster": {
+      "runs": [
+        "support"
+      ],
+      "adapter": "app/services/predictive_operations_engine.py",
+      "condition": "Support domain, permitted organization, eligible dated volume history and approved artifact.",
+      "disposition": "Forecast contributes dated estimates to a response.",
+      "missing": "Separate prospective outcome reuse and learning lineage."
+    },
+    "ml_catalog:sla_breach_predictor": {
+      "runs": [
+        "sla"
+      ],
+      "adapter": "app/services/ticket_sla_warning.py",
+      "condition": "Signed administrator, matching org, workspace, ticket and current model, approved training and injected ticket store. Absent store returns 404.",
+      "disposition": "Gated advisory route. Reconciles the historical unwired finding only for the disposable store.",
+      "missing": "Policy benefit was measured jointly. Individual model contribution and learning disposition are unproven."
+    },
+    "learning_layer:predictive_operations_engine": {
+      "runs": [
+        "support",
+        "workflow",
+        "sla"
+      ],
+      "adapter": "app/services/predictive_operations_engine.py",
+      "condition": "Scoped administrator, approved artifact and eligible snapshot per domain.",
+      "disposition": "Emits support evidence and risk advisories.",
+      "missing": "Other domains, benefit attribution and learner contract."
+    },
+    "ml_catalog:workflow_duration_forecaster": {
+      "runs": [
+        "workflow"
+      ],
+      "adapter": "app/services/predictive_operations_engine.py",
+      "condition": "Same-workspace observed completed run and consented deployment, fail closed without snapshot.",
+      "disposition": "Advisory enrichment of observed runs.",
+      "missing": "A pre-execution decision needs independently available features and held-out outcomes."
+    },
+    "ml_catalog:workflow_success_predictor": {
+      "runs": [
+        "workflow"
+      ],
+      "adapter": "app/services/predictive_operations_engine.py",
+      "condition": "Same-workspace observed completed run and consented deployment, fail closed without snapshot.",
+      "disposition": "Advisory enrichment of observed runs.",
+      "missing": "A pre-execution decision needs independently available features and held-out outcomes."
+    },
+    "learning_layer:strategy_performance_ledger": {
+      "runs": [
+        "saved",
+        "paired",
+        "withdraw"
+      ],
+      "adapter": "app/services/objective_capability_composer.py",
+      "condition": "Signed member replan with verified in-scope outcomes matched to org, workspace, Play, metric and time. Minimum five decided observations.",
+      "disposition": "Stateful selection via strategy_evidence and recommend_plan. Verified Play ranking v1 shadow IDs were observed in paired, not required by withdraw. No weight update.",
+      "missing": "Model selection, neural RL, broader consent and promotion controls are outside these Play tests."
+    },
+    "architecture_registry:reinforcement_learning": {
+      "runs": [
+        "saved",
+        "paired",
+        "withdraw"
+      ],
+      "adapter": "app/services/objective_capability_composer.py",
+      "condition": "Signed member replan with verified in-scope outcomes matched to org, workspace, Play, metric and time. Minimum five decided observations.",
+      "disposition": "Stateful selection via strategy_evidence and recommend_plan. Verified Play ranking v1 shadow IDs were observed in paired, not required by withdraw. No weight update.",
+      "missing": "Model selection, neural RL, broader consent and promotion controls are outside these Play tests."
+    }
+  }
+}

@@ -1,0 +1,121 @@
+"""Materialize the current five-registry audit with explicitly historical observations.
+
+From backend with PYTHONPATH=. run python ../scripts/ci/m1_learning_evidence.py OUTPUT.json.
+No training, scoring, network or production data access. Only the canonical
+manifest owns a gate verdict. Historical matches never promote a row.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from collections import Counter
+
+from app.ml import genome_coverage as coverage
+
+ROOT = coverage.BACKEND_ROOT.parent
+INDEX = ROOT / "docs/delivery/m1-learning-evidence.json"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def module(name):
+    return name.split(":")[0].replace(".", "/") + ".py"
+
+
+def declared_paths(row):
+    paths = set(row["runtime_callers"])
+    paths.update(item.split(":")[0] for item in row["wiring_evidence"])
+    for key in ("source", "learner", "decision_adapter"):
+        if row[key]:
+            paths.add(module(row[key]))
+    return paths
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def reconcile(manifest, index, blobs):
+    require(index["schema"] == "gravitre.m1.learning-evidence/v1", "unsupported evidence schema")
+    require(index["source"] == str(coverage.MANIFEST_PATH.relative_to(ROOT))
+            and index["source_blob"] == blobs[index["source"]], "reconcile manifest revision")
+    runs = index["runs"]
+    scopes = index["scopes"]
+    entries = {f'{c["registry"]}:{c["id"]}': c for c in manifest["capabilities"]}
+    require(len(entries) == len(manifest["capabilities"]), "duplicate capability")
+    require(scopes.keys() <= entries.keys(), "unregistered capability")
+    require({name for link in scopes.values() for name in link["runs"]} == set(runs), "unbound run")
+    require(len({p["run"] for p in runs.values()}) == len(runs), "duplicate run")
+    for key, p in runs.items():
+        require(p["branch"] == "development" and p["conclusion"] == "success" and
+                all(type(p[k]) is int and p[k] > 0 for k in ("run", "attempt", "artifact")) and
+                all(re.fullmatch("[0-9a-f]{40}", p[k]) for k in ("commit", "tree", "harness_blob")) and
+                re.fullmatch("sha256:[0-9a-f]{64}", p["digest"]) and
+                all(p[k].strip() for k in ("observed", "limits", "dataset")), f"incomplete provenance {key}")
+    rows = {}
+    for ident, item in entries.items():
+        paths = declared_paths(item)
+        scope = scopes.get(ident)
+        observations = []
+        if scope is not None:
+            require(set(scope) == {"runs", "adapter", "condition", "disposition", "missing"}
+                    and all(scope.values()), f"incomplete or overriding scope {ident}")
+            paths.add(scope["adapter"])
+            for name in scope["runs"]:
+                p = runs[name]
+                bound = {"backend/" + path for path in (scope["adapter"], module(item["source"]))}
+                require(bound <= p["declared_files"].keys(), f"missing observed file for {ident} {name}")
+                changed = sorted(path for path in bound if blobs.get(path) != p["declared_files"][path])
+                observations.append({"reference": name, "changed_declared_sources": changed,
+                                     "harness_changed": blobs.get(p["harness"]) != p["harness_blob"]})
+        rows[ident] = {
+            "audit_owner": index["owner"], "registry_custodian": manifest["custodian"],
+            "historical": item, "gate": item["gate"],
+            "versions": {"backend/" + path: blobs["backend/" + path] for path in sorted(paths)},
+            "scoped_evidence": scope, "observations": observations,
+            "missing_for_acceptance": [coverage.WIRING[item["wiring"]], "runtime_owner_confirmation",
+                                       "per_outcome_cost_and_latency", "integrated_review"]
+            + ([] if item["source"] else ["implementation"])
+            + ([] if item["decision_adapter"] else ["registered_decision_adapter"])
+            + (["learning_disposition"] if item["learning_disposition"] == "unverified" else [])
+            + ([scope["missing"]] if scope else ["current_eligibility_scope_and_outcome_review"]),
+        }
+    return rows
+
+
+def main():
+    require(not git("diff", "--name-only", "HEAD"), "tracked working tree differs from HEAD")
+    blobs = {line.split("\t", 1)[1]: line.split()[2] for line in
+             git("ls-tree", "-r", "HEAD", "--", "backend", "scripts/ci").splitlines()}
+    manifest = coverage.load_manifest()
+    errors = coverage.validate(manifest)
+    require(not errors, errors)
+    index = json.loads(INDEX.read_text())
+    rows = reconcile(manifest, index, blobs)
+    counts = {
+        "registry": dict(Counter(c["historical"]["registry"] for c in rows.values())),
+        "registered_adapters": sum(bool(c["historical"]["decision_adapter"]) for c in rows.values()),
+        "learning_declared": sum(c["historical"]["learning_disposition"] != "unverified" for c in rows.values()),
+        "observed": sum(bool(c["observations"]) for c in rows.values()),
+        "changed_since_observation": sorted({k for k, c in rows.items()
+            if any(o["changed_declared_sources"] or o["harness_changed"] for o in c["observations"])}),
+        "gate": dict(Counter(c["gate"] for c in rows.values())),
+    }
+    report = {"schema": "gravitre.m1.learning-inventory/v1", "commit": git("rev-parse", "HEAD"),
+              "tree": git("rev-parse", "HEAD^{tree}"), "backend": git("rev-parse", "HEAD:backend"),
+              "requirements": {p: v for p, v in blobs.items() if p.startswith("backend/requirements")
+                               and p.endswith(".txt")},
+              "manifest": index["source_blob"], "counts": counts, "references": index["runs"],
+              "capabilities": rows, "m1_certified": False, "historical_results_only": True}
+    print(json.dumps(counts, sort_keys=True), file=sys.stderr)
+    Path(sys.argv[1]).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+
+
+if __name__ == "__main__":
+    main()
