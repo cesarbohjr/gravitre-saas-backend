@@ -30,15 +30,15 @@
       "wiring": "gated",
       "wiring_evidence": [
         "app/ml/model_catalog.py:568",
-        "app/services/task_classifier.py:225",
-        "app/services/task_classifier.py:230",
-        "app/services/task_classifier.py:140",
+        "app/services/task_classifier.py:224",
+        "app/services/task_classifier.py:229",
+        "app/services/task_classifier.py:139",
         "app/operators/agent_intelligence.py:3456",
         "app/services/company_intelligence_orchestrator.py:102"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): gated. TaskClassifier.classify (chat turn POST /api/assistant/chat via agent_intelligence.py:3456, also /api/intelligence/ask) calls IntentClassifier.predict_text only when a consented, deployed org artifact is loaded; otherwise rule-based classify_query decides intent. Its prediction would set intent and thus requires_prediction/causal/graph routing flags; the router catalog path is separately unreachable. Gate: app/ml/model_catalog.py:568 — load_org_trained_catalog_model returns an untrained instance unless org training consent (training_is_approved) is approved — default not approved (explicit owner opt-in). Blocker: intentional gate. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Historical wiring audit on dbd679090. TaskClassifier uses the organization's consented, deployed text artifact for query routing. Without it, classify_query supplies the rules result. Follow-up on 625bfec1, run 51010527001, independently verified signed /api/intelligence/ask forecast coverage of 7/7 versus 0/7 without intent deployment. Numerical accuracy belongs to the capacity forecast. Weak-score controls are in scripts/ci/qualify_intent_abstention.py. See docs/delivery/m1-gap-ledger.md#intent-classifier-confidence-fallback for the exact results. No saved Goal attribution, learning disposition or owner approval is established. The separate catalog adapter remains unverified."
     },
     {
       "id": "workflow_anomaly_detector",

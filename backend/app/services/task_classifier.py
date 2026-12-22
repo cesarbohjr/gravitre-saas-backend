@@ -107,14 +107,13 @@ def _intent_artifact_ready(classifier: Any) -> bool:
 
 
 def _confidence_from_probs(probs: list[dict[str, float]] | None, label: str) -> float:
-    if not probs:
+    """Only the nominated label's own probability can support its route."""
+    if not probs or not isinstance(probs[0], dict):
         return 0.0
-    row = probs[0] or {}
-    if label in row:
-        return float(row[label])
-    if row:
-        return float(max(row.values()))
-    return 0.0
+    value = probs[0].get(label)
+    if type(value) not in (int, float) or not 0 <= value <= 1:
+        return 0.0
+    return float(value)
 
 
 class TaskClassifier:
@@ -230,18 +229,22 @@ class TaskClassifier:
                 preds, probs = await classifier.predict_text(
                     [request], return_probabilities=True
                 )
-                if preds:
-                    predicted = str(preds[0] or category)
-                    category = predicted
-                    intent = _CATEGORY_TO_INTENT.get(predicted, predicted)
-                    if intent not in TASK_TYPE_PIPELINE_MAP:
-                        intent = _CATEGORY_TO_INTENT.get(predicted, "question_answering")
-                    confidence = _confidence_from_probs(probs, predicted)
-                    if confidence <= 0:
-                        confidence = 0.55
-                    source = CONFIDENCE_SOURCE_MODEL
-                    confidence_is_estimate = False
-                    live_path = LIVE_PATH_LOADED_ARTIFACT
+                if preds and isinstance(preds[0], str) and preds[0]:
+                    from app.services.clarification_engine import ClarificationEngine
+
+                    predicted = preds[0]
+                    score = _confidence_from_probs(probs, predicted)
+                    # Keep the complete rule result below the router's ambiguity
+                    # threshold. Loading a model and using its label are distinct.
+                    if score >= ClarificationEngine.CLARIFICATION_THRESHOLD:
+                        category = predicted
+                        intent = _CATEGORY_TO_INTENT.get(predicted, predicted)
+                        if intent not in TASK_TYPE_PIPELINE_MAP:
+                            intent = "question_answering"
+                        confidence = score
+                        source = CONFIDENCE_SOURCE_MODEL
+                        confidence_is_estimate = False
+                        live_path = LIVE_PATH_LOADED_ARTIFACT
         except Exception:  # noqa: BLE001
             pass
 
