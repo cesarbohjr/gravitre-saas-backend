@@ -1,0 +1,200 @@
+name: M1 reviewed backend static and startup checks
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/m1-reviewed-backend-checks.yml']
+
+permissions:
+  contents: read
+
+# The event identifies the runner. The reviewed source and its original
+# change range are fixed separately for both jobs.
+env:
+  M1_CANDIDATE: '54485bfe50309acefd36817311959ba5dc6fccc8'
+  M1_TREE: '27813b24c27aed0e033fae553d3dd1a93c966644'
+  PUSH_BASE: 'ee16890aa431f1c8353b64cc89ce264adfa6cd59'
+
+defaults:
+  run:
+    working-directory: candidate
+
+jobs:
+  backend-static:
+    if: &development github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - &runner
+        name: Identify the workflow revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: runner
+          sparse-checkout: .github/workflows
+      - &candidate
+        name: Check out the reviewed commit and its parent
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          fetch-depth: 2
+          path: candidate
+          persist-credentials: false
+      - &verify
+        name: Bind the workflow, candidate, parent and original checks to this job
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git -C ../runner rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C ../runner diff --quiet HEAD
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          test "$(git rev-parse HEAD^)" = "$PUSH_BASE"
+          test "$(git write-tree)" = "$M1_TREE"
+          git diff --quiet HEAD
+          {
+            echo "runner $GITHUB_SHA $(git -C ../runner rev-parse HEAD^{tree})"
+            echo "candidate $M1_CANDIDATE $M1_TREE"
+            echo "parent $PUSH_BASE"
+            echo "run $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_JOB"
+            sha256sum ../runner/.github/workflows/m1-reviewed-backend-checks.yml \
+              .github/workflows/m1-backend-{static,startup}.yml \
+              scripts/ci/{test_m1_same_build,m1_same_build,m1-backend-static,m1-rerank-initialization,qualify_backend_startup}.py \
+              backend/requirements-dev.txt backend/tests/offline_network_guard.py \
+              backend/tests/billing/test_route_entitlement_registry.py docs/delivery/route-inventory.json
+          } | tee "$RUNNER_TEMP/provenance.txt"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify source and pin static tooling outside the app environment
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          mkdir static-evidence
+          cp "$RUNNER_TEMP/provenance.txt" static-evidence/
+          git rev-parse HEAD HEAD^{tree} | tee static-evidence/source.txt
+          python -m venv "$RUNNER_TEMP/checks"
+          source "$RUNNER_TEMP/checks/bin/activate"
+          python -m pip install --only-binary=:all: --no-deps ruff==0.14.1 mypy==1.17.1 \
+            mypy-extensions==1.1.0 pathspec==0.12.1 typing-extensions==4.15.0
+          python -m pip check
+          python -m pip freeze | tee static-evidence/tools.txt
+      - name: Check development trigger coverage and plan the same-build evidence
+        run: |
+          set -euo pipefail
+          python -I -S -B scripts/ci/test_m1_same_build.py 2>&1 | tee static-evidence/plan-tests.txt
+          grep -Eq '^Ran 7 tests in ' static-evidence/plan-tests.txt
+          grep -Fx 'OK' static-evidence/plan-tests.txt
+          python -I -S -B scripts/ci/m1_same_build.py --sha "$M1_CANDIDATE" \
+            --tree "$(git rev-parse HEAD^{tree})" --before "$PUSH_BASE" \
+            > static-evidence/qualification-plan.json
+          python -I -S -B - <<'PY'
+          import json
+          with open("static-evidence/qualification-plan.json") as f:
+              plan = json.load(f)
+          import os
+          assert (plan["sha"], plan["tree"], plan["before"]) == (
+              os.environ["M1_CANDIDATE"], os.environ["M1_TREE"], os.environ["PUSH_BASE"])
+          assert plan["changed_count"] == 4 and plan["status"] == "PLAN_ONLY"
+          print("Manifest:", plan["sha"], plan["tree"], plan["changed_count"], plan["status"])
+          for row in plan["workflows"]:
+              hits = row["matched_filters"]
+              print(row["workflow"], "unknown" if hits is None else len(hits))
+          PY
+      - name: Check scope and Goal contracts with network disabled
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" \
+            PATH="$RUNNER_TEMP/checks/bin:/usr/bin:/bin" \
+            "$RUNNER_TEMP/checks/bin/python" -I ../scripts/ci/m1-backend-static.py \
+            | tee ../static-evidence/checks.txt
+      - name: Verify lazy cross-encoder initialization in a clean offline process
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i PATH=/usr/bin:/bin \
+            "$RUNNER_TEMP/checks/bin/python" -I -S -B ../scripts/ci/m1-rerank-initialization.py \
+            | tee ../static-evidence/rerank.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: backend-static-${{ env.M1_CANDIDATE }}
+          path: candidate/static-evidence/
+          if-no-files-found: error
+
+  startup:
+    if: *development
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: candidate/backend
+    steps:
+      - *runner
+      - *candidate
+      - *verify
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Check the candidate and install existing test requirements
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          mkdir startup-evidence
+          cp "$RUNNER_TEMP/provenance.txt" startup-evidence/
+          git rev-parse HEAD HEAD^{tree} | tee startup-evidence/source.txt
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+      - name: Check retired references and boot the registered app offline
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" \
+            APP_ENV=test PYTHONPATH=. DISABLE_AI=true HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+            SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+            SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt \
+            "$(command -v python)" -m pytest -q -rs --tb=short --show-capture=no \
+              -p tests.offline_network_guard --junitxml=startup-evidence/startup.xml \
+              ../scripts/ci/qualify_backend_startup.py
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          tree = ET.parse("startup-evidence/startup.xml")
+          assert sorted(c.get("name") for c in tree.iter("testcase")) == [
+              "test_no_import_of_retired_analytics_completion", "test_registered_startup_keeps_reranker_lazy"]
+          assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
+          values = {p.get("name"): p.get("value") for p in tree.iter("property")}
+          assert int(values["tracked_app_files"]) > 0 and values["encoder_loads_through_shutdown"] == "0"
+          PY
+      - name: Match the saved HTTP inventory and tier decisions to the registered application
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" \
+            APP_ENV=test PYTHONPATH=. DISABLE_AI=true HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+            SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+            SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt \
+            "$(command -v python)" -m pytest -q -rs --tb=short --show-capture=no \
+              -p tests.offline_network_guard --junitxml=startup-evidence/routes.xml \
+              tests/billing/test_route_entitlement_registry.py::test_every_route_has_explicit_tier_classification \
+              tests/billing/test_route_entitlement_registry.py::test_no_route_in_codebase_lacks_explicit_tier_decision \
+              tests/billing/test_route_entitlement_registry.py::test_runtime_inventory_matches_saved_snapshot
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          tree = ET.parse("startup-evidence/routes.xml")
+          assert sorted(c.get("name") for c in tree.iter("testcase")) == [
+              "test_every_route_has_explicit_tier_classification",
+              "test_no_route_in_codebase_lacks_explicit_tier_decision",
+              "test_runtime_inventory_matches_saved_snapshot",
+          ]
+          assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: startup-${{ env.M1_CANDIDATE }}
+          path: candidate/backend/startup-evidence/
+          if-no-files-found: error
