@@ -30,12 +30,15 @@ from app.routers import admin_intelligence
 from app.services.predictive_operations_engine import PredictiveOperationsEngine
 from app.services.ticket_sla_warning import MODEL, TicketWindow, warning_reason
 from tests.db.test_workflow_forecasts_signed_pg import storage  # noqa: F401
-from synthetic_sla_cohort import HOLDOUT, ORG, digest, encoded, outcome, snapshot
+from synthetic_sla_cohort import HOLDOUT, ORG, digest, encoded, snapshot
 from qualify_synthetic_sla import minutes, score
 from qualify_deadline_sla import history, REF, SUMMARY, policy as frozen_policy
 
-FRESH = range(292, 372)
-LOCK = "1e5ecff7190ae6d4312213d51a6885a61615f249d25f246d9d9418d826622390"
+# Each 80-ticket window is followed by 13 excluded refusal controls.
+WINDOWS = {
+    "scratch": (385, "8b761ee3374b746391e688bc8056293d2844f27848136973373adf8ae02175f0"),
+    "final": (478, "9198f570c61c4a78e5f099cb4f3267ce257d3e742af2e44d924c20ca27011969"),
+}
 WORKSPACE = "00000000-0000-4000-8000-000000000092"
 PATH = "/api/admin/intelligence/predictive-ops/support/tickets/{}/warning"
 
@@ -90,6 +93,15 @@ def test_disagreements():
 
 def test_registered_ticket_warning(storage, monkeypatch, tmp_path):
     proof = Path(os.environ["REPORT"]).parent if "REPORT" in os.environ else tmp_path
+    mode = os.environ["F7_MODE"]
+    if mode == "final":
+        # Never open the reserved window in a standalone or scratch invocation.
+        marker = Path(__file__).resolve().parents[2] / "docs/delivery/m1-f7-final.lock"
+        assert os.environ.get("CI") == "true" and marker.is_file()
+        assert (proof / "source.txt").read_text().split()[0] == os.environ["F7_CANDIDATE"]
+    start, lock = WINDOWS[mode]
+    indices = range(start, start + HOLDOUT)
+    assert indices.start > 384 and WINDOWS["scratch"][0] + HOLDOUT + 13 == WINDOWS["final"][0]
     sql, db, url = storage
     org = ORG
     foreign, admin, member = (str(uuid4()) for _ in range(3))
@@ -145,12 +157,12 @@ def test_registered_ticket_warning(storage, monkeypatch, tmp_path):
         CREATE TABLE sla_decisions(org text,environment text,id text,decision jsonb,PRIMARY KEY(org,environment,id))
     """)
     sql.execute("INSERT INTO sla_history VALUES (%s,%s,'local',1,%s)", (org, WORKSPACE, Jsonb(peers)))
-    held = [snapshot(i) for i in FRESH]
+    held = [snapshot(i) for i in indices]
     assert len(held) == HOLDOUT == len({r["entity_id"] for r in held}) == len({r["source_ref"] for r in held}) == 80
-    assert digest(held) == LOCK and max(r[2] for r in peers) < held[0]["observed_at"]
+    assert digest(held) == lock and max(r[2] for r in peers) < held[0]["observed_at"]
     assert all(a["observed_at"] < b["observed_at"] for a, b in zip(held, held[1:]))
-    version = dict(synthetic=True, protocol="registered-deadline-v2", history_sha=dataset,
-                   snapshots_sha=LOCK, workspace=WORKSPACE, model_sha=artifact, registry=REF,
+    version = dict(synthetic=True, protocol="registered-deadline-v2", cohort=mode, history_sha=dataset,
+                   snapshots_sha=lock, workspace=WORKSPACE, model_sha=artifact, registry=REF,
                    consent=disclosure["scope_digest"], baseline_minutes=60, threshold=.65,
                    neighbors=10, margin_minutes=10)
     assert PredictiveOperationsEngine.RISK_THRESHOLD == .65
@@ -174,7 +186,7 @@ def test_registered_ticket_warning(storage, monkeypatch, tmp_path):
     app.include_router(admin_intelligence.router)
     app.dependency_overrides[get_settings] = lambda: settings
     headers = signed(admin)
-    challenges = [snapshot(i) for i in range(372, 385)]
+    challenges = [snapshot(i) for i in range(indices.stop, indices.stop + 13)]
     for row in challenges:
         at = datetime.fromisoformat(row["observed_at"])
         row["original_deadline_at"] = (at + timedelta(minutes=60)).isoformat()
@@ -279,18 +291,29 @@ def test_registered_ticket_warning(storage, monkeypatch, tmp_path):
         traces = {d["trace_id"] for d in decisions}
         assert len(logs) == len(traces) == HOLDOUT
         assert {p["execution_evidence"]["trace_id"] for _, _, _, p in logs} == traces
-    assert digest(held) == LOCK and digest(decisions) == sealed
+    assert digest(held) == lock and digest(decisions) == sealed
     print("SLA controls passed, 80 scoped decisions, 80 stored executions, 80 replays", flush=True)
+    evidence = dict(cohort=mode, synthetic=True, real_labels=0, decisions_sha=sealed,
+                    exact_replays=len(decisions), execution_rows=len(logs), trace_ids=sorted(traces))
+    (proof / "readback.json").write_bytes(encoded(evidence))
+    if mode == "scratch":
+        print("Scratch transport and SQL controls only. No evaluation labels opened.", flush=True)
+        return
+
+    assert mode == "final"
+    from synthetic_sla_cohort import outcome
+
     # Single label opening, after the two aligned decision vectors and eligibility controls.
     print("SLA open labels", sealed, flush=True)
-    labels = [outcome(i) for i in FRESH]
+    labels = [outcome(i) for i in indices]
+    assert all(label["synthetic"] is True for label in labels)
     (proof / "synthetic-outcomes.json").write_bytes(encoded(labels))
     baseline = score(decisions, labels, "baseline")
     actual = score(decisions, labels, "warning")
     safe = actual["misses"] <= baseline["misses"] and actual["false_alerts"] <= baseline["false_alerts"]
     gain = (actual["mean_lead_minutes"] > baseline["mean_lead_minutes"]
             or actual["misses"] < baseline["misses"] or actual["false_alerts"] < baseline["false_alerts"])
-    report = dict(synthetic=True, protocol=version["protocol"], baseline=baseline, advisory=actual,
+    report = dict(synthetic=True, cohort=mode, protocol=version["protocol"], baseline=baseline, advisory=actual,
                   synthetic_usefulness=safe and gain, holdout_abstentions=0, excluded_controls=[r for r, _ in negative] + ['expired', 'stale', 'model_version', 'history'],
                   deadline_only=sum(d["baseline"] and not d["model_warning"] for d in decisions),
                   overlap=sum(d["baseline"] and d["model_warning"] for d in decisions),

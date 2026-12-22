@@ -2,7 +2,7 @@ name: M1 registered synthetic ticket warnings
 on:
   push:
     branches: [development]
-    paths: ['docs/delivery/m1-registered-ticket-sla-lock.md']
+    paths: ['docs/delivery/m1-f7-scratch.lock', 'docs/delivery/m1-f7-final.lock']
 permissions:
   contents: read
 jobs:
@@ -16,9 +16,29 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 2
-      - name: Only evaluate on initial protocol addition
+      - name: Require one new marker bound to the frozen parent
         run: |
-          test "$(git diff --diff-filter=A --name-only HEAD^ HEAD -- docs/delivery/m1-registered-ticket-sla-lock.md)" = docs/delivery/m1-registered-ticket-sla-lock.md
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD^)" = "${{ github.event.before }}"
+          scratch=docs/delivery/m1-f7-scratch.lock
+          final=docs/delivery/m1-f7-final.lock
+          manifest=docs/delivery/m1-f7-protocol.md
+          git diff --quiet HEAD^ HEAD -- "$manifest"
+          case "$(git diff --name-only HEAD^ HEAD -- "$scratch" "$final")" in
+            "$scratch") mode=scratch; test ! -e "$final" ;;
+            "$final") mode=final; test -f "$scratch" ;;
+            *) exit 1 ;;
+          esac
+          marker="docs/delivery/m1-f7-$mode.lock"
+          test "$(git diff --diff-filter=A --name-only HEAD^ HEAD -- "$marker")" = "$marker"
+          test -f "$marker" && test ! -L "$marker" || exit 1
+          digest=$(sha256sum "$manifest" | cut -d' ' -f1)
+          printf '%s %s\n' "$(git rev-parse HEAD^)" "$digest" | cmp - "$marker"
+          if [[ "$mode" == final ]]; then
+            test "$(cut -d' ' -f2 "$scratch")" = "$digest"
+          fi
+          echo "F7_MODE=$mode" >> "$GITHUB_ENV"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12.16'
@@ -30,11 +50,11 @@ jobs:
           test -x /usr/lib/postgresql/16/bin/initdb
           mkdir "$RUNNER_TEMP/proof"
           git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/proof/source.txt"
-          git show HEAD^:docs/delivery/m1-registered-ticket-sla.md | sed -n '/^[0-9a-f]\{64\}  /p' > "$RUNNER_TEMP/proof/locked.sha256"
-          test "$(wc -l < "$RUNNER_TEMP/proof/locked.sha256")" -eq 7
+          git show HEAD^:docs/delivery/m1-f7-protocol.md | sed -n '/^[0-9a-f]\{64\}  /p' > "$RUNNER_TEMP/proof/locked.sha256"
+          test "$(wc -l < "$RUNNER_TEMP/proof/locked.sha256")" -eq 13
           sha256sum --check "$RUNNER_TEMP/proof/locked.sha256"
           test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
-          sha256sum scripts/ci/{synthetic_sla_cohort,qualify_synthetic_sla,qualify_deadline_sla}.py docs/delivery/m1-registered-ticket-sla-lock.md > "$RUNNER_TEMP/proof/protocol.sha256"
+          sha256sum scripts/ci/{synthetic_sla_cohort,qualify_synthetic_sla,qualify_deadline_sla}.py docs/delivery/m1-f7-protocol.md "docs/delivery/m1-f7-$F7_MODE.lock" > "$RUNNER_TEMP/proof/protocol.sha256"
           curl -fsSL --retry 3 https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz -o "$RUNNER_TEMP/postgrest.tar.xz"
           (cd "$RUNNER_TEMP" && echo '335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  postgrest.tar.xz' | sha256sum --check && tar -xJf postgrest.tar.xz postgrest)
           test "$("$RUNNER_TEMP/postgrest" --version)" = 'PostgREST 16.6'
@@ -46,7 +66,7 @@ jobs:
           git diff --exit-code --quiet HEAD -- backend scripts/ci
           proof="$RUNNER_TEMP/proof"
           sudo unshare --net -- bash -ec 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" \
-            env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/venv/bin:/usr/bin:/bin" CI=true \
+            env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/venv/bin:/usr/bin:/bin" CI=true F7_MODE="$F7_MODE" F7_CANDIDATE="$GITHUB_SHA" \
               GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin GRAVITRE_POSTGREST_BIN="$RUNNER_TEMP/postgrest" \
               APP_ENV=test PYTHONPATH=.:../scripts/ci OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 REPORT="$proof/result.xml" \
               bash -euo pipefail -c '
@@ -61,10 +81,19 @@ jobs:
               "test_disagreements", "test_registered_ticket_warning"}
           assert all(c.find(t) is None for c in cases for t in ("skipped", "failure", "error"))
           PY
+          if [[ "$F7_MODE" == scratch ]]; then
+            test ! -e "$proof/synthetic-outcomes.json"
+            test ! -e "$proof/synthetic-report.json"
+            test -s "$proof/readback.json"
+            echo "F7 scratch only. No holdout score. Acceptance OPEN." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$F7_MODE" = final
           python -I - "$proof/synthetic-report.json" <<'PY'
           import json, os, sys
           with open(sys.argv[1]) as report:
               r = json.load(report)
+          assert r["cohort"] == "final" and r["synthetic_usefulness"] is True
           verdict = "MET" if r["synthetic_usefulness"] else "NOT MET"
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
               print(f"**Synthetic usefulness {verdict}**. Engineering execution only. Zero real labels.", file=out)
@@ -72,7 +101,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: registered-sla-${{ github.sha }}
+          name: registered-sla-${{ env.F7_MODE }}-${{ github.sha }}
           path: ${{ runner.temp }}/proof/
           retention-days: 14
           if-no-files-found: error
