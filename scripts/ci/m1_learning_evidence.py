@@ -41,6 +41,16 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def run_drift(proof, blobs):
+    """A matching individual model says nothing about the rest of its journey."""
+    expected = proof["declared_files"]
+    require(expected and proof["harness"] not in expected and
+            all(re.fullmatch("[0-9a-f]{40}", sha) for sha in expected.values()),
+            "invalid declared dependencies")
+    pins = {**expected, proof["harness"]: proof["harness_blob"]}
+    return sorted(path for path, sha in pins.items() if blobs.get(path) != sha)
+
+
 def reconcile(manifest, index, blobs):
     require(index["schema"] == "gravitre.m1.learning-evidence/v1", "unsupported evidence schema")
     require(index["source"] == str(coverage.MANIFEST_PATH.relative_to(ROOT))
@@ -52,6 +62,7 @@ def reconcile(manifest, index, blobs):
     require(scopes.keys() <= entries.keys(), "unregistered capability")
     require({name for link in scopes.values() for name in link["runs"]} == set(runs), "unbound run")
     require(len({p["run"] for p in runs.values()}) == len(runs), "duplicate run")
+    changes = {key: run_drift(p, blobs) for key, p in runs.items()}
     for key, p in runs.items():
         require(p["branch"] == "development" and p["conclusion"] == "success" and
                 all(type(p[k]) is int and p[k] > 0 for k in ("run", "attempt", "artifact")) and
@@ -73,6 +84,7 @@ def reconcile(manifest, index, blobs):
                 require(bound <= p["declared_files"].keys(), f"missing observed file for {ident} {name}")
                 changed = sorted(path for path in bound if blobs.get(path) != p["declared_files"][path])
                 observations.append({"reference": name, "changed_declared_sources": changed,
+                                     "run_dependency_drift": changes[name],
                                      "harness_changed": blobs.get(p["harness"]) != p["harness_blob"]})
         rows[ident] = {
             "audit_owner": index["owner"], "registry_custodian": manifest["custodian"],
@@ -105,6 +117,7 @@ def main():
         "observed": sum(bool(c["observations"]) for c in rows.values()),
         "changed_since_observation": sorted({k for k, c in rows.items()
             if any(o["changed_declared_sources"] or o["harness_changed"] for o in c["observations"])}),
+        "run_dependency_drift": {k: run_drift(v, blobs) for k, v in index["runs"].items()},
         "gate": dict(Counter(c["gate"] for c in rows.values())),
     }
     report = {"schema": "gravitre.m1.learning-inventory/v1", "commit": git("rev-parse", "HEAD"),
@@ -112,7 +125,9 @@ def main():
               "requirements": {p: v for p, v in blobs.items() if p.startswith("backend/requirements")
                                and p.endswith(".txt")},
               "manifest": index["source_blob"], "counts": counts, "references": index["runs"],
-              "capabilities": rows, "m1_certified": False, "historical_results_only": True}
+              "capabilities": rows, "m1_certified": False, "historical_results_only": True,
+              "scope": "Declared dependencies only. Neither matching files nor archive metadata "
+                       "establish exact-build execution. ZIP bytes are not verified by this collector."}
     print(json.dumps(counts, sort_keys=True), file=sys.stderr)
     Path(sys.argv[1]).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 

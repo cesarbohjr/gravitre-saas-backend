@@ -59,12 +59,13 @@ jobs:
           import xml.etree.ElementTree as ET
           from pathlib import Path
           cases = list(ET.parse("evidence/audit.xml").iter("testcase"))
-          assert len(cases) == 6 and len({c.get("name") for c in cases}) == 6
+          assert len(cases) == 8 and len({c.get("name") for c in cases}) == 8
           assert not any(c.find(t) is not None for c in cases for t in ("error", "failure", "skipped"))
           data = json.loads(Path("evidence/inventory.json").read_text())
           commit, tree, backend, manifest = Path("evidence/source.txt").read_text().splitlines()
           assert [data[k] for k in ("commit", "tree", "backend", "manifest")] == [commit, tree, backend, manifest]
           assert len(data["capabilities"]) == 117 and len(data["counts"]["registry"]) == 5
+          assert set(data["counts"]["run_dependency_drift"]) == set(data["references"])
           assert not data["m1_certified"] and data["historical_results_only"]
           PY
           sha256sum docs/delivery/m1-learning-evidence.json scripts/ci/*m1_learning_evidence.py evidence/inventory.json | tee evidence/checksums.txt

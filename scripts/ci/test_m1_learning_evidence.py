@@ -50,3 +50,20 @@ def test_evidence_must_be_scoped(case, fault):
         index["runs"]["withdraw"]["declared_files"] = {}
     with pytest.raises(ValueError):
         reconcile(*case)
+
+
+@pytest.mark.parametrize("change", ["different", "missing"])
+def test_run_drift_is_visible_even_with_unchanged_individual_sources(case, change):
+    manifest, index, blobs = case
+    ref = "withdraw"
+    path = "backend/app/services/verified_play_learning.py"
+    assert blobs[path] == index["runs"][ref]["declared_files"][path]
+    if change == "different":
+        blobs[path] = "c" * 40
+    else:
+        del blobs[path]
+    row = reconcile(manifest, index, blobs)[KEY]
+    observed = next(o for o in row["observations"] if o["reference"] == ref)
+    assert not observed["changed_declared_sources"] and not observed["harness_changed"]
+    assert observed["run_dependency_drift"] == [path]
+    assert row["gate"] == "BLOCKED"
