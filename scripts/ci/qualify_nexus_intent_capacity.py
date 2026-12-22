@@ -20,7 +20,7 @@ from app.auth import dependencies
 from app.config import get_settings
 from psycopg.types.json import Jsonb
 
-from app.ml import intelligence_training, model_catalog, registry, training_consent
+from app.ml import bound_training_data, intelligence_training, model_catalog, registry, training_consent
 from app.ml.capacity_series import load_daily_capacity_series
 from app.ml.causal_analysis import CausalImpactAnalyzer
 from app.ml.classifiers import IntentClassifier
@@ -175,6 +175,11 @@ def test_intent_routes_measurable_support_forecast(signed, monkeypatch):
     db = client.db
     for module in (registry, model_catalog, training_consent):
         monkeypatch.setattr(module, "get_supabase_client", lambda _: client)
+    # Support-pack siblings also inspect model bindings through their own
+    # imported repository. Resolve them on this same scratch database so a
+    # nonexistent REST service cannot consume the shared enrichment timeout.
+    bound_store = Mock(return_value=client)
+    monkeypatch.setattr(bound_training_data, "get_supabase_client", bound_store)
     db.execute("INSERT INTO organizations VALUES (%s,%s)", (ORG, policy()))
     history = json.loads((ROOT / "history.json").read_bytes())
     payloads = asyncio.run(models(client, history))
@@ -224,6 +229,7 @@ def test_intent_routes_measurable_support_forecast(signed, monkeypatch):
         access = training_consent.load_training_consents(ORG, get_settings())
         assert training_consent.consent_is_approved(access, CAPACITY) == (arm != "capacity_revoked")
         question = UNRELATED if arm == "unrelated" else QUESTION
+        bound_store.reset_mock()
         loads.clear()
         capacities.clear()
         checks.clear()
@@ -242,6 +248,7 @@ def test_intent_routes_measurable_support_forecast(signed, monkeypatch):
         expected = active and arm != "unrelated"
         assert cls["intent"] == ("data_analysis" if expected else "question_answering")
         assert cls["requires_prediction"] is expected
+        assert bound_store.called is expected
         sources = [s for s in answer["sources"] if s.get("type") == "prediction"]
         if arm == "approved":
             assert (CAPACITY, True) in checks and (CAPACITY, 1) in loads
@@ -267,7 +274,7 @@ def test_intent_routes_measurable_support_forecast(signed, monkeypatch):
                 assert (CAPACITY, False) in checks
         results[arm] = dict(origin=history["origin"], question=question, response=answer, elapsed_ns=elapsed,
                             registry_reads=list(loads), consent=list(checks), model_sha256=hashes,
-                            capacity_calls=len(capacities))
+                            capacity_calls=len(capacities), binding_reads=bound_store.call_count)
     assert datetime.now(UTC).date().isoformat() == history["origin"]
     with (ROOT / "sealed.json").open("x") as stream:
         json.dump(results, stream, sort_keys=True, allow_nan=False)
