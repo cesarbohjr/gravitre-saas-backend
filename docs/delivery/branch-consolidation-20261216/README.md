@@ -10762,3 +10762,24 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 | changed_paths / evidence_urls | [Index](../m1-learning-evidence.json), [collector](../../../scripts/ci/m1_learning_evidence.py), [tests](../../../scripts/ci/test_m1_learning_evidence.py), [isolated workflow](../../../.github/workflows/m1-learning-evidence.yml), [hosted result](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51139643429/job/157931637446), [archive](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51139643429/artifacts/17581571630). |
 | passed / failed / not_run | 21 passed, zero failed or skipped. Reproduced three omitted drift flags and crossed evidence assignments before correction. `core_review` accepted the bounded correction. [Reviewed evidence and remaining checks](../m1-gap-ledger.md#gate-4-inventory-and-decision-evidence). No broad run, spent cohorts, activation or production changes. |
 | status_by_requirement / remaining_blockers / next_action | Gate 4 BLOCKED. Keep the signed 422 and the earlier synthetic benefit separate. The reviewed Web and Voice patch cannot land while its push triggers held cases. Require the remaining per-ID proof, integrated signed readback, code-health dispositions and one qualifying build for independent and owner review. |
+
+### Integration · M1 consumer evidence and F7 scratch verification · 2026-12-22
+
+**COMPLETION NOTICE** for the scoped collector repair and original-ticket replay preflight only. These checks let reviewers distinguish observed Nexus decision behavior from catalog registration and verify warning provenance before any scoring. No gate or release approval.
+
+| Field | Evidence |
+| --- | --- |
+| development_sha | `3bda19dea7bf18145d0980c75148a088fe6e2350` · inventory `d6b41c9c09c3e585afacd4d9ccbe7c0db5419e5c` |
+| tree_sha | `bc15218bd8b7d66e93647c51753ccac208cc7457` · inventory `8024696bf101175a0c132f567b77785dbe290d1a` |
+| track | Integration with Nexus, Core, Front and Voice |
+| milestone | M1 |
+| owner | Integration, sole implementation owner. Independent review remains with `core_review`. |
+| requirement_ids | NEXUS-LEARN-001, NEXUS-DG-001, F7, CH-01/07/10/13/24/30–33/79/80 |
+| changed_paths | `docs/delivery/m1-learning-evidence.json`, `scripts/ci/m1_learning_evidence.py`, `scripts/ci/test_m1_learning_evidence.py`, `.github/workflows/m1-learning-evidence.yml`, `scripts/ci/qualify_registered_ticket_sla.py`, `.github/workflows/m1-registered-ticket-sla.yml`, `docs/delivery/m1-f7-protocol-r2.md`, `docs/delivery/m1-f7-r2-scratch.lock` and `m1-gap-ledger.md`, `m1-code-health-register.md`, `GRAVITRE_MASTER_PLAN.md`, `M1_ACCEPTANCE_CHECKLIST.md`, `master-qa-remediation-program.md`, `m1-concurrent-candidate-crosswalk-2026-12-16.md`, `README.md` |
+| evidence_urls | [Matrix](../m1-gap-ledger.md#m1-closure-matrix--2026-12-22), [28 controls](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51157589955/job/157994090245), [inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51157589955/artifacts/17588313461), [F7 scratch](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51158658938/job/157997804442), [decisions](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51158658938/artifacts/17591040074), [health crosswalk](../m1-code-health-register.md#code-health-evidence-crosswalk--2026-12-22) |
+| passed | 28/28 and 2/2, no skips. Independent scoped acceptance of the 13 historical selector checks and unscored scratch path. 80 input/SQL joins and 80 exact replays. |
+| failed | Shared archive initially rejected with missing shard binding, corrected. Preserve the original crash conjunction failure and independent M1 WITHHOLD. |
+| not_run | Eligible integrated candidate, signed PostgreSQL and audible explanation, R2 scoring, final approval and release work |
+| status_by_requirement | LEARN 14 observed of 117, all gates retained. DG synthetic scope only. F7 scratch PASS. Code health 115 historical IDs confirmed. See matrix for individual limits. |
+| remaining_blockers | Individual decisions and consumer proof, matched quality and operating limits, held co-triggers and original code-health requirements |
+| next_action | Nexus and Cesar to establish aggregate consent scope and individual dispositions. Integration to verify permitted publication triggers before any common-build run. Preserve the sealed holdout. |

@@ -159,3 +159,17 @@ These four updates preserve the original [43 finding records](master-qa-remediat
 | P27-07 | Private review 3 on base `a80ee4db474e47ce19a896b04559831f94964822`. Signed SQLite, Web and Voice text only. | Integration, common build, V0–V7, device and human acceptance. Audible explanation NOT RUN. |
 
 The equivalent additive JSON patch against `23e710182850fad0ef47c6acb87c419fd5d2b155` remains private, SHA-256 `347a9c84f6f6a80ca3669d9aca9f7f0360ba595ac92be003ab9412e63ca18b27`. Its 24 inserted lines add evidence only. Both [integrated](../../.github/workflows/m1-unattended-adaptive.yml) and [research](../../.github/workflows/m1-isolated-research-qualification.yml) jobs watch the JSON path. Keep it out of the branch while held checks are excluded. Production and release evidence remain separately required.
+
+### M1 crosswalk addendum · 2026-12-22
+
+See the [M1 closure matrix](m1-gap-ledger.md#m1-closure-matrix--2026-12-22) and [historical test ID digests and artifacts](m1-code-health-register.md#code-health-evidence-crosswalk--2026-12-22). F refers to `7f6aa5645f2564465987ef1f5d59041d10ecccee` / `8c8607c2d36192633c2bf528093ae6f69487fe4a`, [run 51126216455](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51126216455).
+
+| Finding | Additional engineering evidence | Remaining original condition |
+| --- | --- | --- |
+| ECO-006 | [117 source and consumer records](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51157589955/artifacts/17588313461) on `d6b41c9c09c3e585afacd4d9ccbe7c0db5419e5c` / `8024696bf101175a0c132f567b77785dbe290d1a`. 28 controls, zero skips. | Architecture owner must disposition legacy consumers and demonstrate the remaining effective paths. |
+| DEC-020 | F [shard 4](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51126216455/artifacts/17575614327) supplied 13 reviewed selector cases. Revocation removed cached attribution. | Actual runtime traces across callers including Front, RPC and workers. |
+| ECO-010 | F CH-30–33 retain their verified-input and replay controls. | Complete durable workflow, outbox and consumer chain joined to the same outcome. |
+| DEC-008 | F CH-79 tests the audit trail fixture. | Prove the original audit-store consumer contract including persisted reads. |
+| P27-07 | Rechecked private review 3 hashes and preimages. | Integrated PostgreSQL and audible output remain NOT RUN. |
+
+No change to the 43 dispositions or production approval. The JSON register is watched by workflows containing held cases. Keep evidence in this program pending eligible publication. Release readbacks and rollback remain separate.
