@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import pickle
 import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from sklearn.calibration import CalibratedClassifierCV
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.utils.validation import check_is_fitted
 from sklearn.ensemble import GradientBoostingClassifier
@@ -15,6 +14,9 @@ from sklearn.metrics import accuracy_score, mean_absolute_error, roc_auc_score, 
 
 from app.config import Settings, get_settings
 from app.ml.base import BaseMLModel, ModelMetrics, ModelStatus, ModelType
+
+if TYPE_CHECKING:
+    from sklearn.calibration import CalibratedClassifierCV
 
 MIN_SLA_TICKET_SAMPLES = 60
 MIN_DEAL_LOSS_LABELS = 25
@@ -74,6 +76,9 @@ def _fit_binary_risk(rows: list[dict], y: Any, keys: list[str], minimum: int, tr
             raise ValueError("Calibration must follow training without overlapping samples")
     if any(len(set(y_train[a])) != 2 or len(set(y_train[b])) != 2 for a, b in folds):
         raise ValueError("Both classes required in each temporal calibration fold")
+    # Catalog registration and rejected training requests do not need calibration.
+    from sklearn.calibration import CalibratedClassifierCV
+
     model = CalibratedClassifierCV(estimator=GradientBoostingClassifier(random_state=42),
                                    method="sigmoid", cv=folds, ensemble=True, n_jobs=1)
     model.fit(x_train, y_train)
@@ -94,6 +99,8 @@ def _load_risk_artifact(data: bytes, expected: tuple[str, ...]) -> tuple[Any, li
     artifact = pickle.loads(data)
     if not isinstance(artifact, dict) or artifact.get("feature_names") != list(expected):
         raise ValueError("Risk artifact feature schema mismatch")
+    from sklearn.calibration import CalibratedClassifierCV
+
     model = artifact.get("model")
     if not isinstance(model, (GradientBoostingClassifier, LogisticRegression, CalibratedClassifierCV)):
         raise ValueError("Fitted risk classifier required")

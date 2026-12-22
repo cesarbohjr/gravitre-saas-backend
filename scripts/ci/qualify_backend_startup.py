@@ -110,7 +110,34 @@ def test_registered_startup_keeps_reranker_lazy(monkeypatch, record_testsuite_pr
         fence.require_lazy()
     fence.require_lazy()
     record_testsuite_property("encoder_loads_through_shutdown", len(fence.loads))
+    check_risk_registration(record_testsuite_property)
     check_query_clustering(record_testsuite_property)
+
+
+def check_risk_registration(record):
+    """Risk models need calibration only for a valid fit or an artifact restore."""
+    import asyncio
+
+    catalog = sys.modules["app.ml.model_catalog"]
+    risk = sys.modules["app.ml.predictive_ops_models"]
+    assert "sklearn.calibration" not in sys.modules, "calibration loaded during application startup"
+    record("risk_calibration_at_shutdown", "absent")
+
+    async def exercise():
+        for name, cls, keys in (
+            ("sla_breach_predictor", risk.SlaBreachPredictor, risk.SLA_FEATURE_KEYS),
+            ("deal_loss_scorer", risk.DealLossScorer, risk.DEAL_FEATURE_KEYS),
+        ):
+            model = catalog.get_model_instance(name)
+            assert type(model) is cls
+            result = await model.predict_structured()
+            assert result["status"] == "not_trained" and result["advisory_only"] is True
+            with pytest.raises(ValueError, match=f"Need at least {cls.MIN_TRAINING_EXAMPLES} examples"):
+                await model.train([dict.fromkeys(keys, 1.0)], [1])
+            assert "sklearn.calibration" not in sys.modules
+            record(f"{name}_before_fit", "deferred")
+
+    asyncio.run(exercise())
 
 
 def check_query_clustering(record):
