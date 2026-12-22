@@ -10789,3 +10789,14 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 ### F3 founder decision · 2026-12-22 20:27 UTC
 
 Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace-opt-in-decision) for private-outcome aggregates in calibration, selection and source reliability. No sharing across workspaces. Fall back neutrally on missing or withdrawn consent. Integration owns consumer verification. Decision recorded against `a3dbde2e186bcc9e0d2cb489267e332efc895f32` / `2e369eeb91fe07c67f47128cc2d1edb51cb56cf7`. Implementation and review pending. All individual gates remain in force.
+
+### F3 scoped consumer review · 2026-12-22
+
+| Field | Checkpoint |
+| --- | --- |
+| development_sha / tree_sha | `b5d2538642725117547115621075bedbf00baaa2` / `4052b44a6cf7ca2b6bb30caa567af77f20ad6bc0` · decision recorded. Private code only. |
+| track / milestone / owner / requirement_ids | Integration and Nexus · M1 · Integration · NEXUS-LEARN-001 F3 |
+| changed_paths / evidence_urls | [Decision and private verification](../m1-gap-ledger.md#f3-private-consumer-verification). Only the two delivery ledgers were published. |
+| failed / passed | Ten failures before the patch. Reviewer identified a further cache-hit withdrawal gap, reproduced and corrected. 24 local cases plus one separate ranker control passed. Scoped independent re-review accepted the cache fix. |
+| status_by_requirement / not_run | F3 decision resolved. Consumer patch NOT INTEGRATED. Signed opt-in, PostgreSQL/Redis and hosted verification NOT RUN. |
+| remaining_blockers / next_action | Integration must establish a permitted publication window for the full backend and historical provenance triggers and verify the supported enrollment source with Nexus before acceptance. No production activation. |
