@@ -10668,3 +10668,7 @@ Both archives expire on 2027-03-22 at 05:51 UTC.
 | passed / failed / not_run | 0 new runs, 0 test verdicts, all four groups NOT RUN. No runner revision or archive to credit. F7 sealed. No change to independent review. |
 
 **status_by_requirement / remaining_blockers / next_action.** [Exact workflow and source checks for all seven groups](../m1-gap-ledger.md#msp-and-nexus-preflight-dependencies-on-54485bfe). The MSP browser and migration replay require the actual development event SHA and the same scratch privilege revocation. Review that bootstrap and source contract before dispatch. Nexus provenance requires a fixture grant. Saved decisions bundle the held CRM comparison. No exclusions taken. The other three groups remain isolated research beyond target Front and SDK, full backend with nested MSP and inventory, and CH-67 including application-role cases.
+
+## Isolated research disposition on 54485bfe
+
+Integration · M1 · OPEN / NOT RUN. [Named inventory and prior evidence](../m1-gap-ledger.md#isolated-research-inventory-on-54485bfe) for `54485bfe50309acefd36817311959ba5dc6fccc8` / `27813b24c27aed0e033fae553d3dd1a93c966644`. The job requires the development event SHA and includes held CRM transport and authorization tests among 113 selectors. No dispatch. Retain SDK and target Front separately. Independent review still needs both complete jobs in one eligible run and attempt. Seven groups open. F7 sealed.
