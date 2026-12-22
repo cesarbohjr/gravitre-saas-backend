@@ -191,11 +191,7 @@ def test_execution_confidence_blends_context_and_rag():
     assert "confidence" in result["reason"].lower() or "Confidence" in result["reason"]
 
 
-@pytest.mark.asyncio
-async def test_intelligence_orchestrator_prepare_turn():
-    from app.services.intelligence_orchestrator import IntelligenceOrchestrator
-
-    orchestrator = IntelligenceOrchestrator()
+async def _prepare_turn(orchestrator, query, intent, task_state):
     mock_retrieval = SimpleNamespace(
         rag_sources=[{"content": "doc", "score": 0.8}],
         rag_section="<knowledge_base>doc</knowledge_base>",
@@ -224,10 +220,6 @@ async def test_intelligence_orchestrator_prepare_turn():
         "collect_signals",
         AsyncMock(return_value={"signals": []}),
     ), patch.object(
-        orchestrator._planning,
-        "should_plan",
-        AsyncMock(return_value=False),
-    ), patch.object(
         orchestrator._registry,
         "list_connected_integrations",
         return_value=["hubspot"],
@@ -238,15 +230,25 @@ async def test_intelligence_orchestrator_prepare_turn():
             org_id="org-1",
             user_id="user-1",
             conversation_id="conv-1",
-            query="Search HubSpot for Acme",
-            classification={"intent": "crm_lookup", "department": "sales", "classification_confidence": 0.7},
+            query=query,
+            classification={"intent": intent, "department": "sales", "classification_confidence": 0.7},
             client=MagicMock(),
             agent_id=None,
             environment_name="default",
             engine_settings=IntelligenceEngineSettings(max_chunks=8, validation_enabled=False),
-            task_state={},
+            task_state=task_state,
             persona={},
         )
+    return turn, mock_retrieval
+
+
+@pytest.mark.asyncio
+async def test_intelligence_orchestrator_prepare_turn():
+    from app.services.intelligence_orchestrator import IntelligenceOrchestrator
+
+    orchestrator = IntelligenceOrchestrator()
+    with patch.object(orchestrator._planning, "should_plan", AsyncMock(return_value=False)):
+        turn, mock_retrieval = await _prepare_turn(orchestrator, "Search HubSpot for Acme", "crm_lookup", {})
 
     assert turn.retrieval is mock_retrieval
     assert turn.context_profile.get("sourcesUsed")
@@ -263,3 +265,55 @@ async def test_intelligence_orchestrator_prepare_turn():
     assert "long_term" in turn.working_memory
     assert isinstance(turn.operational_envelope, dict)
     assert turn.operational_envelope.get("whatHappened")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "active, correction",
+    [(True, True), (False, True), (True, False)],
+    ids=["goal-revision", "standalone-advice", "unrelated-advice"],
+)
+async def test_goal_revision_does_not_stage_another_conversation_plan(active, correction):
+    from app.outcome_packs.memory_store import MemoryStore
+    from app.services import objective_capability_composer as composer
+    from app.services.intelligence_orchestrator import IntelligenceOrchestrator
+
+    query = (
+        "Actually, make that Canadian MSPs with 20–100 employees. Draft a plan."
+        if correction else "Draft a plan for our partner programme roadmap."
+    )
+    store = MemoryStore()
+    state = {}
+    revision = active and correction
+    assert not composer.looks_like_objective(query)
+    with patch("app.capabilities.registry.connected_vendors", return_value={"hubspot"}), patch(
+        "app.services.capability_availability.web_research_available", return_value=True
+    ):
+        if active:
+            first = composer.plan_objective(store, "org-1", "Help me generate 150 qualified leads per month.")
+            state["active_objective"] = composer.objective_state(first)
+        assert composer.is_objective_revision(query, state.get("active_objective")) is revision
+        if revision:
+            revised = composer.revise_objective(store, "org-1", state["active_objective"], query)
+            assert revised["contract"]["constraints"]["geography"] == ["Canada"]
+            assert revised["contract"]["target"]["value"] == 150
+            assert revised["contract"]["metricKey"] == "qualified_leads"
+            assert revised["plan"]["steps"]
+
+    orchestrator = IntelligenceOrchestrator()
+    planning = orchestrator._planning
+    with patch.object(orchestrator._advisor, "generate_brief", AsyncMock(return_value={})), patch.object(
+        orchestrator._explainability, "explain_turn", AsyncMock(return_value={})
+    ), patch.object(planning._planner._decision, "_client", return_value=store), patch.object(
+        planning._decision, "recommend_next_action", AsyncMock(return_value={"recommendations": []})
+    ), patch.object(planning._planner._state, "update_task_state", AsyncMock()) as save:
+        turn, _ = await _prepare_turn(orchestrator, query, "research", state)
+
+    if revision:
+        save.assert_not_awaited()
+        assert turn.strategic_plan is None
+    else:
+        save.assert_awaited_once()
+        assert save.await_args.args[2]["current_plan"]["steps"]
+        assert turn.strategic_plan["advisory_only"] is True
+        assert turn.strategic_plan["requires_confirmation"] is True

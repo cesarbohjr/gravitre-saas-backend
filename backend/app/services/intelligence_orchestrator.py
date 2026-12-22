@@ -626,6 +626,14 @@ class IntelligenceOrchestrator:
         async def _strategic_plan() -> Any:
             if not await self._planning.should_plan(classification, query):
                 return None
+            # Corrections can omit the metric and still ask for a plan. The kernel
+            # revises the active objective, so don't persist a second current_plan.
+            active = task_state.get("active_objective") if isinstance(task_state, dict) else None
+            if active:
+                from app.services.objective_capability_composer import is_objective_revision
+
+                if is_objective_revision(query, active):
+                    return None
             try:
                 return await self._planning.create_plan(
                     org_id,
