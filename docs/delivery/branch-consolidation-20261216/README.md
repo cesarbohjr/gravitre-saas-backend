@@ -10686,3 +10686,5 @@ M1 · Integration · NEXUS-LEARN-001 · [0c6b08c0, run 51005577235 and next depe
 M1 · Integration · [Signed support routing and independent counts on 625bfec1](../m1-gap-ledger.md#signed-intent-routing-and-measured-support-volume). Scoped review accepted. Gate 4 remains open.
 
 M1 · Integration · [Intent confidence fallback on 3eec7aba](../m1-gap-ledger.md#intent-classifier-confidence-fallback). Six passed, scoped review accepted. Gate 4 open.
+
+COMPLETION NOTICE · M1 engineering only · Integration · [Gate 4 withdrawal and audit](../m1-gap-ledger.md#saved-learning-withdrawal-and-capability-audit). Scoped independent PASS. M1 open.
