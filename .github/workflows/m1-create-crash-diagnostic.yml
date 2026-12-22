@@ -69,6 +69,21 @@ jobs:
           test -s m1-s2-evidence/result.json
           printf '%s\n' "$GITHUB_RUN_ID" > m1-s2-evidence/actions-run-id.txt
           printf '%s\n' "$GITHUB_RUN_ATTEMPT" > m1-s2-evidence/actions-run-attempt.txt
+      - name: Verify paired CREATE export and record its source and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          for checkout in . candidate bootstrap; do
+            test "$(git -C "$checkout" rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$(git -C "$checkout" rev-parse HEAD^{tree})" = "$M1_TREE"
+          done
+          printf 'Paired CREATE source %s tree %s\n' "$GITHUB_SHA" "$M1_TREE"
+          cd m1-s2-evidence
+          for file in result.json create-exit.json create-journey.json migration-{tree,inventory}.txt \
+                      actions-run-{id,attempt}.txt stack-proof{,-start}.json; do
+            test -s "$file"
+            sha256sum "$file"
+          done
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
