@@ -1413,3 +1413,7 @@ The [signed workspace evidence](m1-gap-ledger.md#f3-signed-workspace-verificatio
 #### M1 private verification · 2026-12-22
 
 The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd5) records NEXUS-LEARN-001 F3 and NEXUS-DG-001 local results. Integration owns the full-source disposable replay and surface handoff. No promotion or activation. Independent M1 WITHHOLD. Prior synthetic evidence remains at its own pin.
+
+### M1 local candidate evidence · 2026-12-22
+
+The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) resolves the missing signed replan import on the complete private source. Independent review accepted the two explanations, offline speech output, bounded CH-21 measurements and synthetic receipt/credit controls. Warm p95 and p99 increased in both pairings. No proof of better model decisions. Core and Integration require approved isolated hosted replay before this source can qualify. Independent M1 WITHHOLD. No activation or release.

@@ -779,3 +779,7 @@ The [M1 closure matrix](m1-gap-ledger.md#m1-closure-matrix--2026-12-22) binds Ga
 #### Private consent and revision verification · 2026-12-22
 
 The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd5) is NOT INTEGRATED. Preserve scoped F3 and PostgreSQL storage evidence only. Independent M1 WITHHOLD. Keep Gates 1–4 unchecked, F7 R2 unopened and earlier deferrals separate. No new hosted grades or owner acceptance.
+
+### Local replan and measurement evidence on 00481dd5
+
+2026-12-22 · [local qualification](m1-gap-ledger.md#local-qualification-00481dd5). Independent scope accepted for signed PG readback, Web and Voice explanation consistency, offline PCM playback, Freshservice one-credit and missing-source controls and the CH-21 workload. Separate local harness correction after a failed health-read assertion. Keep NEXUS-DG-001 open for model contribution and measured decision benefit. Hosted F3 replay and common-build Gates 1–4 NOT RUN. No device, F7, release or owner credit.

@@ -177,3 +177,7 @@ No change to the 43 dispositions or production approval. The JSON register is wa
 ### P27-07 local PostgreSQL storage · 2026-12-22
 
 The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd5) adds paired saved-revision readback and stable predecessor evidence. It does not prove the signed replan through Web and audible Voice. Keep P27-07 open. All 43 original records retain their criteria, engineering owners, production readback and release rollback requirements. No release approval.
+
+### P27-07 signed local explanation · 2026-12-22
+
+See [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) for independently reviewed signed PostgreSQL replan, Goal page, Voice tool and 24 kHz offline playback evidence. Confirmed insufficiency and unknown cause remain distinct. The test used a bundled page and offline synthesis. Preserve the original production readback, trace, physical evidence and rollback requirements where applicable. No release-grade closure or change to the 43 dispositions.

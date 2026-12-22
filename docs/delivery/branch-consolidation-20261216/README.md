@@ -10821,3 +10821,13 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | changed_paths / evidence_urls | [private candidate review](../m1-gap-ledger.md#private-candidate-review-00481dd5) including private Git pack, test IDs and workflow blockers. No product files integrated. |
 | passed / failed / not_run | Scoped independent PASS for signed two-workspace consent with warm rollback and paired PostgreSQL storage. Signed replan failed on an incomplete local source. Hosted replay, surface verification and common-build gates NOT RUN. |
 | status_by_requirement / remaining_blockers / next_action | Independent M1 WITHHOLD. Integration needs full-source isolated qualification without the held UPDATE arms or comparison preflight. Owner acceptance outstanding. Keep learning off. |
+
+## 2026-12-22 · Signed replan, Freshservice attribution and matched Goal reads
+
+| Field | Record |
+| --- | --- |
+| track / milestone / owner / requirement_ids | Integration · M1 · Core, Nexus, Front, Voice · NEXUS-LEARN-001 F3, NEXUS-DG-001, CH-21, P27-07 |
+| development_sha / tree_sha | Preflight `b2a9da974b421e35f55cbebb64e9c50e4326ad72` / `64709cbaaf752bdee97194c2ffa565ff07905196`. Private `00481dd515d8a32bedb3746659e016c3e1e042b5` / `eeb92f3c806594e94aa0bb1f666bb86ad7c5a7b6`. Fallback `4097d5069acee9f035df6edbc0106674764b3e5b` / `ecc8e9804b7f573d51975073b79e6cc94271d54c`. |
+| changed_paths / evidence_urls | [Local qualification and supplement hashes](../m1-gap-ledger.md#local-qualification-00481dd5). Delivery docs only. Private test diff for `backend/tests/db/test_nexus_signed_goal_decision_proof_pg.py` NOT INTEGRATED. |
+| passed / failed / not_run | Signed PG 2/2 and joined Web and offline speech 2/2. Four matched CH-21 blocks with worse candidate tails. Freshservice 1/2 then 2/2 with per-database health cache. No hosted or physical run. |
+| status_by_requirement / remaining_blockers / next_action | Scoped independent acceptance by core_review. M1 WITHHOLD. Core and Integration need approved isolated hosted source qualification without held arms. Model benefit and final code-health grades remain open. No owner acceptance. |

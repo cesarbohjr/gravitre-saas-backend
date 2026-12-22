@@ -269,3 +269,16 @@ The named lane is accountable for the technical evidence. Integration remains th
 | CH-69, CH-76–77 | Core / release owner | Separate live portal, deploy image and Docker/gVisor dependencies. No production or live test authorization here. |
 
 See the [closure matrix](m1-gap-ledger.md#m1-closure-matrix--2026-12-22) and [original release criteria](master-qa-remediation-program.md). No blanket closure or retirement.
+
+### CH-21 private candidate 00481dd5
+
+**2026-12-22 · Integration.** The independent reviewer accepted the bounded matched measurements in the [local qualification](m1-gap-ledger.md#local-qualification-00481dd5). Compare af2976a1 with its private child 00481dd5 on one machine in both orders, fresh processes and identical dependencies. The protocol hash is `bd22dcc601432963d3d2a9c4e9d98aa1c63a91f1bb7f03a93e621e80efeb32f2`. Two workspaces each contain eight active, eight paused and eight completed synthetic Goals. Four signed concurrent readers checked ordered list and detail agreement on every ID. Each block had 124 pairs including 100 warm samples, zero errors, 256 SQL operations including 200 warm, zero monitored router or adapter starts and one detected offline adapter control. The private supplement includes raw JUnit, first-use, wall, CPU, peak RSS and dependency records under `ch21/`.
+
+| Block in execution order | Cold wall ms | Warm p50 ms | Warm p95 ms | Warm p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Parent A | 12032.56 | 30.80 | 39.55 | 40.97 |
+| Candidate A | 13687.80 | 35.54 | 48.92 | 51.98 |
+| Candidate B | 11446.14 | 28.84 | 42.81 | 78.29 |
+| Parent B | 12068.87 | 23.00 | 29.19 | 30.10 |
+
+Both candidate tails were slower. No speed cutoff was registered. Four bounded blocks cannot isolate a cause or establish production capacity. Keep wider method coverage and independent final-build review open.

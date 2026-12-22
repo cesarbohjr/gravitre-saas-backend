@@ -169,3 +169,7 @@ Integration owns [the private signed workspace correction](m1-gap-ledger.md#f3-s
 ### Private pair 00481dd5 and 4097d506 · 2026-12-22
 
 See the [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd5) for both trees, test IDs and first unmet condition. Local F3 rollback and paired storage received scoped acceptance. NOT INTEGRATED. All candidate hosted grades remain NOT RUN or previously deferred. No change to the 117 gates or the 55 code-health dispositions.
+
+### Local qualification follow-up · 2026-12-22
+
+The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) adds scoped independent evidence for NEXUS-DG-001, P27-07 and CH-21 on 00481dd5. Private fixture isolation fixed the second health-read check. No implementation integrated. Preserve F3 rollback and the 117 capability dispositions. Exact-build hosted qualification remains open.
