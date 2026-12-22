@@ -1421,3 +1421,7 @@ The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) resolve
 ### M1 · 2026-12-22 · Empirical ranking test
 
 [Decision and latency evidence](m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). The verified Play learner changed a saved recommendation through one attributable outcome. The four-pair benefit test failed its frozen strict comparison. No replay or regrading. Nexus owns the unresolved benefit criterion. Core and Integration need an approved isolated hosted F3 route. Keep CH-21 open and production learning off. Independent M1 WITHHOLD.
+
+### Decision Genome · predictive evidence prerequisite
+
+[Benefit diagnosis](m1-gap-ledger.md#decision-genome-benefit-diagnosis-00481dd5). Nexus owns the remaining measurable decision benefit. The prior synthetic comparison assigned outcomes independently of the available predictors. Validate an independent predictive relationship on development fixtures before freezing a new protocol for independent review. No change to the gate or production learning.

@@ -787,3 +787,7 @@ The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd
 ### Gate 4 · verified Play ranking and performance on private 00481dd5
 
 [Decision and latency evidence](m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). G3-9/10 attribution and saved choice observed in the local fixture. NEXUS-DG-001 benefit FAIL on four fresh paired choices. Verified USD 2,000 each, no safer fallback. Cohort spent. CH-21 slower tails unresolved. Hosted F3 and common-build grade NOT RUN. Prior scoped passes unchanged. Gates remain unchecked.
+
+### NEXUS-DG-001 · Tie diagnosis on 00481dd5
+
+[Benefit diagnosis](m1-gap-ledger.md#decision-genome-benefit-diagnosis-00481dd5). Nine unlabeled local controls passed. The original strict benefit test remains failed and spent. No demonstrated product defect or new comparison. Independent protocol and input review required before any future held-out evaluation.

@@ -177,3 +177,7 @@ The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) adds sc
 ### Contribution comparison on 00481dd5 · 2026-12-22
 
 [Decision and latency evidence](m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). New synthetic outcome-linked selection verified in local scope, benefit FAIL. CH-21 timing characterization only. No change to the 117 dispositions, historical qualified builds, original 43 release grades or F7. No product change integrated.
+
+### Decision Genome · independent-source prerequisite
+
+[Benefit diagnosis](m1-gap-ledger.md#decision-genome-benefit-diagnosis-00481dd5). The nine offline unit controls support correct ranking and targeting in their scope only. Preserve the existing independent failure disposition and spent cohort. No change to capability or release grades.

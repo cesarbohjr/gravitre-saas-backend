@@ -10841,3 +10841,13 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | changed_paths / evidence_urls | Delivery documents only. [Full registration digest, cases, private supplement, reviewer and CI dependency](../m1-gap-ledger.md#decision-contribution-and-tail-latency-00481dd5). External fixture scripts remain private. |
 | passed / failed / not_run | Local decision contribution and replay observed. Synthetic benefit FAIL, USD 2,000 each. Fresh four pairs spent. CH-21 probe corrected the count of control statements. Higher tail latency unresolved. F3 hosted execution NOT RUN. |
 | status_by_requirement / remaining_blockers / next_action | Read-only core_review confirmed the tie and limits. Nexus needs a defensible improvement. Integration needs matched timing diagnostics and an approved hosted route. No product publication, owner acceptance or M1 certification. |
+
+## Decision Genome · independent-source prerequisite
+
+| Field | Record |
+| --- | --- |
+| track / milestone / owner / requirement_ids | Nexus and Integration · M1 · NEXUS-DG-001, G3-9/10 |
+| development_sha / tree_sha | Preflight `a2652bf1bd81adcc18b1accd3eab79f8d49647de` / `ca8fedba0465b4e7ad3c874f758342f71205765b`. Private product `00481dd515d8a32bedb3746659e016c3e1e042b5` / `eeb92f3c806594e94aa0bb1f666bb86ad7c5a7b6`. |
+| changed_paths / evidence_urls | Delivery documents only. [Nine local controls, digest and retained verdict](../m1-gap-ledger.md#decision-genome-benefit-diagnosis-00481dd5). |
+| passed / failed / not_run | 9/9 local controls passed. Benefit FAIL unchanged. No new holdout or workflow. |
+| status_by_requirement / remaining_blockers / next_action | OPEN. Nexus must justify a predictive source independent of the selection rule. Require independent preregistration and frozen-input approval before scoring. No new sign-off. |
