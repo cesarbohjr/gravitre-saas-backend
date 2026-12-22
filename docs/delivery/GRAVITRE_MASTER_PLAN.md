@@ -1409,3 +1409,7 @@ Treat this document as the single authoritative backlog and acceptance contract.
 ### NEXUS-LEARN-001 F3 implementation checkpoint · 2026-12-22
 
 The [signed workspace evidence](m1-gap-ledger.md#f3-signed-workspace-verification) on the private delta against `e2f4a8727022a3dbb2692d4e648d51e63ea27069` covers withdrawal across calibration, selection and source reliability. The reviewed stale-save repair is pending eligible integration and hosted qualification. Gate 4 remains open and production learning remains off.
+
+#### M1 private verification · 2026-12-22
+
+The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd5) records NEXUS-LEARN-001 F3 and NEXUS-DG-001 local results. Integration owns the full-source disposable replay and surface handoff. No promotion or activation. Independent M1 WITHHOLD. Prior synthetic evidence remains at its own pin.

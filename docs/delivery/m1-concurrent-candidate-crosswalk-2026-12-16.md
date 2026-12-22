@@ -165,3 +165,7 @@ M1 · Integration / Nexus · [Gate 4](m1-gap-ledger.md#gate-4-inventory-and-deci
 ### NEXUS-LEARN-001 F3 · 2026-12-22
 
 Integration owns [the private signed workspace correction](m1-gap-ledger.md#f3-signed-workspace-verification) on `e2f4a8727022a3dbb2692d4e648d51e63ea27069` / `e628625b5aff565d9c4a084b45aec1dcf979d784`. PostgreSQL and Redis evidence covers current opt-in and withdrawal only. The reviewer accepted the stale-save repair. Publication and exact-build acceptance remain open. No change to the 117 individual dispositions.
+
+### Private pair 00481dd5 and 4097d506 · 2026-12-22
+
+See the [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd5) for both trees, test IDs and first unmet condition. Local F3 rollback and paired storage received scoped acceptance. NOT INTEGRATED. All candidate hosted grades remain NOT RUN or previously deferred. No change to the 117 gates or the 55 code-health dispositions.

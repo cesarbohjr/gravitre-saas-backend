@@ -775,3 +775,7 @@ The [M1 closure matrix](m1-gap-ledger.md#m1-closure-matrix--2026-12-22) binds Ga
 #### NEXUS-LEARN-001 F3 signed workspace check · 2026-12-22
 
 [Private verification on e2f4a872](m1-gap-ledger.md#f3-signed-workspace-verification) passed 27 local cases including signed withdrawal with a warm Redis cache and a stale concurrent writer. The separate-column correction passed scoped review. NOT INTEGRATED. Require eligible publication, migration replay, hosted verification and review before crediting an integrated build. Preserve all individual learning gates.
+
+#### Private consent and revision verification · 2026-12-22
+
+The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd5) is NOT INTEGRATED. Preserve scoped F3 and PostgreSQL storage evidence only. Independent M1 WITHHOLD. Keep Gates 1–4 unchecked, F7 R2 unopened and earlier deferrals separate. No new hosted grades or owner acceptance.

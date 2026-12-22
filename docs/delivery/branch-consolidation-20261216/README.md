@@ -10811,3 +10811,13 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | failed / passed | Silent HTTP 200 and stale consent restoration reproduced. 27 local passes, zero skipped. Separate SQL writer preserved withdrawal after the fix. `core_review` accepted that correction in scope. |
 | status_by_requirement / not_run | F3 patch NOT INTEGRATED. Hosted checks and consolidated schema replay NOT RUN. No gate or deployment approval. |
 | remaining_blockers / next_action | Integration must confirm migration review and a permitted window for the automatically triggered integrated, regression and provenance jobs. Keep production learning off. |
+
+## 2026-12-22 · Private F3 and saved explanation review
+
+| Field | Record |
+| --- | --- |
+| track / milestone / owner / requirement_ids | Integration · M1 · Core, Nexus, Front and Voice · NEXUS-LEARN-001 F3, NEXUS-DG-001, P27-07 |
+| development_sha / tree_sha | `af2976a12744ce6c8dd295f82ad19d1ee866726c` / `5158ca9582b81393acb771c4e72de1fa28a120ab` before documentation. Private candidate `00481dd515d8a32bedb3746659e016c3e1e042b5` / `eeb92f3c806594e94aa0bb1f666bb86ad7c5a7b6`. Rollback `4097d5069acee9f035df6edbc0106674764b3e5b` / `ecc8e9804b7f573d51975073b79e6cc94271d54c`. |
+| changed_paths / evidence_urls | [private candidate review](../m1-gap-ledger.md#private-candidate-review-00481dd5) including private Git pack, test IDs and workflow blockers. No product files integrated. |
+| passed / failed / not_run | Scoped independent PASS for signed two-workspace consent with warm rollback and paired PostgreSQL storage. Signed replan failed on an incomplete local source. Hosted replay, surface verification and common-build gates NOT RUN. |
+| status_by_requirement / remaining_blockers / next_action | Independent M1 WITHHOLD. Integration needs full-source isolated qualification without the held UPDATE arms or comparison preflight. Owner acceptance outstanding. Keep learning off. |

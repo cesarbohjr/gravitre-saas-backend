@@ -173,3 +173,7 @@ See the [M1 closure matrix](m1-gap-ledger.md#m1-closure-matrix--2026-12-22) and 
 | P27-07 | Rechecked private review 3 hashes and preimages. | Integrated PostgreSQL and audible output remain NOT RUN. |
 
 No change to the 43 dispositions or production approval. The JSON register is watched by workflows containing held cases. Keep evidence in this program pending eligible publication. Release readbacks and rollback remain separate.
+
+### P27-07 local PostgreSQL storage · 2026-12-22
+
+The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd5) adds paired saved-revision readback and stable predecessor evidence. It does not prove the signed replan through Web and audible Voice. Keep P27-07 open. All 43 original records retain their criteria, engineering owners, production readback and release rollback requirements. No release approval.
