@@ -5,7 +5,6 @@ import pickle
 from typing import Any
 
 import numpy as np
-from sklearn.ensemble import IsolationForest
 from sklearn.neighbors import LocalOutlierFactor
 from sklearn.preprocessing import StandardScaler
 
@@ -36,6 +35,8 @@ class AnomalyDetector(BaseMLModel):
 
     def _create_model(self):
         if self.algorithm == "isolation_forest":
+            from sklearn.ensemble import IsolationForest
+
             return IsolationForest(
                 contamination=self.contamination,
                 n_estimators=self.kwargs.get("n_estimators", 100),

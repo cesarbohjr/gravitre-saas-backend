@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.utils.validation import check_is_fitted
-from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, mean_absolute_error, roc_auc_score, log_loss, brier_score_loss
 
@@ -17,6 +16,7 @@ from app.ml.base import BaseMLModel, ModelMetrics, ModelStatus, ModelType
 
 if TYPE_CHECKING:
     from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.ensemble import GradientBoostingClassifier
 
 MIN_SLA_TICKET_SAMPLES = 60
 MIN_DEAL_LOSS_LABELS = 25
@@ -78,6 +78,7 @@ def _fit_binary_risk(rows: list[dict], y: Any, keys: list[str], minimum: int, tr
         raise ValueError("Both classes required in each temporal calibration fold")
     # Catalog registration and rejected training requests do not need calibration.
     from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.ensemble import GradientBoostingClassifier
 
     model = CalibratedClassifierCV(estimator=GradientBoostingClassifier(random_state=42),
                                    method="sigmoid", cv=folds, ensemble=True, n_jobs=1)
@@ -100,6 +101,7 @@ def _load_risk_artifact(data: bytes, expected: tuple[str, ...]) -> tuple[Any, li
     if not isinstance(artifact, dict) or artifact.get("feature_names") != list(expected):
         raise ValueError("Risk artifact feature schema mismatch")
     from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.ensemble import GradientBoostingClassifier
 
     model = artifact.get("model")
     if not isinstance(model, (GradientBoostingClassifier, LogisticRegression, CalibratedClassifierCV)):

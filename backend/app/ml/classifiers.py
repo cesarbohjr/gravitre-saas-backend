@@ -5,7 +5,6 @@ import pickle
 from typing import Any, Literal
 
 import numpy as np
-from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -49,6 +48,8 @@ class SklearnClassifier(BaseMLModel):
         if self.classifier_type == "logistic":
             return LogisticRegression(max_iter=1000, class_weight="balanced", **self.hyperparameters)
         if self.classifier_type == "random_forest":
+            from sklearn.ensemble import RandomForestClassifier
+
             return RandomForestClassifier(
                 n_estimators=self.hyperparameters.get("n_estimators", 100),
                 max_depth=self.hyperparameters.get("max_depth", 10),
@@ -58,6 +59,8 @@ class SklearnClassifier(BaseMLModel):
                 **{k: v for k, v in self.hyperparameters.items() if k not in ["n_estimators", "max_depth"]},
             )
         if self.classifier_type == "gradient_boosting":
+            from sklearn.ensemble import GradientBoostingClassifier
+
             return GradientBoostingClassifier(
                 n_estimators=self.hyperparameters.get("n_estimators", 100),
                 max_depth=self.hyperparameters.get("max_depth", 5),

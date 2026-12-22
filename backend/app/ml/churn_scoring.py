@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import pickle
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, roc_auc_score
@@ -14,6 +13,9 @@ from sklearn.pipeline import Pipeline, make_pipeline
 
 from app.ml.base import BaseMLModel, ModelMetrics, ModelStatus, ModelType
 from app.ml.splits import time_split
+
+if TYPE_CHECKING:
+    from sklearn.ensemble import GradientBoostingClassifier
 
 FEATURE_KEYS = (
     "days_since_last_activity",
@@ -68,6 +70,8 @@ class ChurnRiskScorer(BaseMLModel):
     def _fit(self, x_train: np.ndarray, y_train: np.ndarray) -> None:
         """Fit on a prepared matrix. Optional features go through a median imputer
         with missing-indicator columns, so "no evidence" stays distinguishable."""
+        from sklearn.ensemble import GradientBoostingClassifier
+
         optional = self.has_optional_features()
 
         def _wrap(estimator: Any) -> Any:

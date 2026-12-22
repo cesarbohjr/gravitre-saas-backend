@@ -15,16 +15,42 @@ RETIRED = "complete_google_analytics_oauth_connection"
 RETIRED_MODULE = "app/connectors/google_analytics_oauth.py"
 
 
+def is_retired_key(node):
+    """Match only literal strings and their concatenation. Never execute application code."""
+    if isinstance(node, ast.Constant):
+        return node.value == RETIRED
+    if not isinstance(node, ast.BinOp) or not isinstance(node.op, ast.Add):
+        return False
+    parts = []
+    pending = [node]
+    while pending:
+        part = pending.pop()
+        if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Add):
+            pending.extend((part.right, part.left))
+        elif isinstance(part, ast.Constant) and isinstance(part.value, str):
+            parts.append(part.value)
+        else:
+            return False
+    return "".join(parts) == RETIRED
+
+
 def retired_references(source, path):
-    # Python joins adjacent literals, so raw source need not contain the full name.
     for node in ast.walk(ast.parse(source, filename=path)):
-        restored = (path == RETIRED_MODULE and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and node.name == RETIRED)
-        if (restored or (isinstance(node, ast.ImportFrom) and any(a.name == RETIRED for a in node.names))
-                or (isinstance(node, ast.Attribute) and node.attr == RETIRED)
-                or (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id == "getattr" and len(node.args) >= 2
-                    and isinstance(node.args[1], ast.Constant) and node.args[1].value == RETIRED)):
+        if path == RETIRED_MODULE and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            retired = node.name == RETIRED
+        elif path == RETIRED_MODULE and isinstance(node, ast.Name):
+            retired = node.id == RETIRED and isinstance(node.ctx, ast.Load)
+        elif isinstance(node, ast.ImportFrom):
+            retired = any(a.name == RETIRED for a in node.names)
+        elif isinstance(node, ast.Attribute):
+            retired = node.attr == RETIRED
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+            retired = len(node.args) >= 2 and is_retired_key(node.args[1])
+        elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute):
+            retired = node.value.attr == "__dict__" and is_retired_key(node.slice)
+        else:
+            continue
+        if retired:
             yield f"{path}:{node.lineno}"
 
 
@@ -34,9 +60,16 @@ def test_no_import_of_retired_analytics_completion(record_testsuite_property):
         f"from app.connectors import google_analytics_oauth as ga\nga.{RETIRED}()",
         f"getattr(module, '{RETIRED}')",
         "getattr(module, 'complete_google_' 'analytics_oauth_connection')",
+        "getattr(module, 'complete_google_' + 'analytics_oauth_connection')",
+        f"ga.__dict__['{RETIRED}']",
     )
     for probe in probes:
         assert list(retired_references(probe, "negative"))
+    alias = f"complete = {RETIRED}"
+    assert list(retired_references(alias, RETIRED_MODULE)) == [f"{RETIRED_MODULE}:1"]
+    assert not list(retired_references(alias, "unrelated.py"))
+    assert not list(retired_references(
+        f"record['{RETIRED}']\ngetattr(ga, 'link_' + 'ga4_property')", RETIRED_MODULE))
     kinds = ("def", "async def")
     for kind in kinds:
         restored = f"{kind} {RETIRED}(): pass"
@@ -56,7 +89,7 @@ def test_no_import_of_retired_analytics_completion(record_testsuite_property):
         violations.extend(retired_references(source, name))
     assert not violations, violations
     record_testsuite_property("tracked_app_files", len(paths))
-    record_testsuite_property("retired_reference_probes", len(probes))
+    record_testsuite_property("retired_reference_probes", len(probes) + 1)
     record_testsuite_property("restored_definition_probes", len(kinds))
 
 
@@ -110,8 +143,24 @@ def test_registered_startup_keeps_reranker_lazy(monkeypatch, record_testsuite_pr
         fence.require_lazy()
     fence.require_lazy()
     record_testsuite_property("encoder_loads_through_shutdown", len(fence.loads))
+    check_ensemble_registration(record_testsuite_property)
     check_risk_registration(record_testsuite_property)
     check_query_clustering(record_testsuite_property)
+
+
+def check_ensemble_registration(record):
+    """Listing and constructing registered models must not load their ensemble estimators."""
+    catalog = sys.modules["app.ml.model_catalog"]
+    assert "sklearn.ensemble" not in sys.modules, "ensemble loaded during application startup"
+    record("ensemble_at_shutdown", "absent")
+    names = (
+        "intent_classifier", "workflow_anomaly_detector", "workflow_duration_forecaster",
+        "workflow_success_predictor", "churn_risk_scorer", "sla_breach_predictor", "deal_loss_scorer",
+    )
+    for name in names:
+        assert catalog.get_model_instance(name) is not None
+        assert "sklearn.ensemble" not in sys.modules, name
+    record("ensemble_deferred_constructors", len(names))
 
 
 def check_risk_registration(record):
@@ -135,6 +184,7 @@ def check_risk_registration(record):
             with pytest.raises(ValueError, match=f"Need at least {cls.MIN_TRAINING_EXAMPLES} examples"):
                 await model.train([dict.fromkeys(keys, 1.0)], [1])
             assert "sklearn.calibration" not in sys.modules
+            assert "sklearn.ensemble" not in sys.modules
             record(f"{name}_before_fit", "deferred")
 
     asyncio.run(exercise())

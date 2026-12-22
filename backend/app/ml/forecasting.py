@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np
-from sklearn.ensemble import GradientBoostingClassifier, GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
@@ -38,6 +37,8 @@ class WorkflowForecaster(BaseMLModel):
 
     def _create_model(self):
         if self.algorithm == "gradient_boosting":
+            from sklearn.ensemble import GradientBoostingRegressor
+
             return GradientBoostingRegressor(
                 n_estimators=self.kwargs.get("n_estimators", 100),
                 max_depth=self.kwargs.get("max_depth", 5),
@@ -45,6 +46,8 @@ class WorkflowForecaster(BaseMLModel):
                 random_state=42,
             )
         if self.algorithm == "random_forest":
+            from sklearn.ensemble import RandomForestRegressor
+
             return RandomForestRegressor(
                 n_estimators=self.kwargs.get("n_estimators", 100),
                 max_depth=self.kwargs.get("max_depth", 10),
@@ -212,6 +215,7 @@ class WorkflowSuccessPredictor(WorkflowForecaster):
     async def train(self, X: np.ndarray | list[dict], y: np.ndarray | list[bool], **kwargs: Any) -> ModelMetrics:
         _ = kwargs
         import time
+        from sklearn.ensemble import GradientBoostingClassifier
         from sklearn.metrics import accuracy_score, precision_score, recall_score, roc_auc_score
         from sklearn.model_selection import train_test_split
 
