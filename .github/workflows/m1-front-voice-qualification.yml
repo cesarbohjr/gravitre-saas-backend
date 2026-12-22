@@ -10,8 +10,8 @@ permissions:
 # GITHUB_SHA is always the runner commit. All tests and evidence use the
 # separately checked out, reviewed development candidate.
 env:
-  M1_CANDIDATE: 'e95f706ee0f5e12f91f870522a123df22d97f1d0'
-  M1_TREE: '2af25b37d6348ea9b34fc555d3584cbee551b7da'
+  M1_CANDIDATE: '54485bfe50309acefd36817311959ba5dc6fccc8'
+  M1_TREE: '27813b24c27aed0e033fae553d3dd1a93c966644'
 
 defaults:
   run:
