@@ -146,3 +146,16 @@ Voice's competitive product mandate is [voice-parity-standard.md](voice-parity-s
 ## Umbrella plan and resume authority
 
 [Gravitre Master Plan — Voice, Core and Nexus](GRAVITRE_MASTER_PLAN.md) is the canonical cross-project entry point and resume checkpoint. Follow its dependency-first sequence and refresh live branch/CI evidence. This document retains its detailed scope and acceptance obligations.
+
+## 2026-12-22 scoped engineering evidence
+
+These four updates preserve the original [43 finding records](master-qa-remediation-register.v2.json), owners and closure rules. None qualifies for `fix_verified`. The [M1 evidence ledger](m1-gap-ledger.md#gate-4-inventory-and-decision-evidence) records trees, provenance and the independent review boundary.
+
+| Finding | Verified engineering evidence | Still required |
+| --- | --- | --- |
+| ECO-002 including consolidated ECO-001 | [Shard 2](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51126216455/artifacts/17576386438) on `7f6aa5645f2564465987ef1f5d59041d10ecccee`. Three selector cases confirm no duplicate advisory save on an active Goal revision and preserve two ordinary advice paths. | Full routing, outcome, independent readback and latency criteria. No durable audience edit. |
+| ECO-006 | [117-entry inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51139643429/artifacts/17581571630) on `23e710182850fad0ef47c6acb87c419fd5d2b155`. 21 controls passed. Seven observed entries have a changed file or dependency. | Active caller and consumer ownership, parity and approved retirement dispositions. No retirement inferred. |
+| ECO-010 | [Paired evidence](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50874713536/artifacts/17469833689) on `454a28c8f9f4bffb4779f7bad74193cc06e4b432`. Eight separately approved synthetic effects and outcomes with no duplicate vote on replay. | Verify terminal fanout to every required consumer after approval, denial and interruption. |
+| P27-07 | Private review 3 on base `a80ee4db474e47ce19a896b04559831f94964822`. Signed SQLite, Web and Voice text only. | Integration, common build, V0–V7, device and human acceptance. Audible explanation NOT RUN. |
+
+The equivalent additive JSON patch against `23e710182850fad0ef47c6acb87c419fd5d2b155` remains private, SHA-256 `347a9c84f6f6a80ca3669d9aca9f7f0360ba595ac92be003ab9412e63ca18b27`. Its 24 inserted lines add evidence only. Both [integrated](../../.github/workflows/m1-unattended-adaptive.yml) and [research](../../.github/workflows/m1-isolated-research-qualification.yml) jobs watch the JSON path. Keep it out of the branch while held checks are excluded. Production and release evidence remain separately required.

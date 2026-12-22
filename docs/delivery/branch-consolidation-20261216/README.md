@@ -10752,3 +10752,13 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 | changed_paths / evidence_urls | Documentation only. [Exact local test, source and observations](../m1-gap-ledger.md#ch-10-signed-goal-correction-boundary). Private scratch harness NOT INTEGRATED. |
 | passed / failed / not_run | Signed creation, independent SQLite readback and one linked plain replan passed. Correction returned 422 with no change. No advisory saves or execution observed. Hosted database and signed chat-to-saved-Goal correction not qualified. |
 | status_by_requirement / remaining_blockers / next_action | PARTIAL. Define the saved-Goal correction contract before claiming a durable audience revision. No change to approvals, production learning or M1 status. |
+
+### Gate 4 inventory evidence and decision attribution · 2026-12-22
+
+| Field | Result |
+| --- | --- |
+| development_sha / tree_sha | `23e710182850fad0ef47c6acb87c419fd5d2b155` / `800e2e5e962b2fba3168cdba3258ec920605d0d2` |
+| track / milestone / owner / requirement_ids | Integration / M1 / Nexus, Core, Front, Voice / NEXUS-LEARN-001, NEXUS-DG-001, CH-10, CH-13 |
+| changed_paths / evidence_urls | [Index](../m1-learning-evidence.json), [collector](../../../scripts/ci/m1_learning_evidence.py), [tests](../../../scripts/ci/test_m1_learning_evidence.py), [isolated workflow](../../../.github/workflows/m1-learning-evidence.yml), [hosted result](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51139643429/job/157931637446), [archive](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51139643429/artifacts/17581571630). |
+| passed / failed / not_run | 21 passed, zero failed or skipped. Reproduced three omitted drift flags and crossed evidence assignments before correction. `core_review` accepted the bounded correction. [Reviewed evidence and remaining checks](../m1-gap-ledger.md#gate-4-inventory-and-decision-evidence). No broad run, spent cohorts, activation or production changes. |
+| status_by_requirement / remaining_blockers / next_action | Gate 4 BLOCKED. Keep the signed 422 and the earlier synthetic benefit separate. The reviewed Web and Voice patch cannot land while its push triggers held cases. Require the remaining per-ID proof, integrated signed readback, code-health dispositions and one qualifying build for independent and owner review. |
