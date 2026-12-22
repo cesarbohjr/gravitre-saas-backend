@@ -10785,3 +10785,7 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 | next_action | Nexus and Cesar to establish aggregate consent scope and individual dispositions. Integration to verify permitted publication triggers before any common-build run. Preserve the sealed holdout. |
 
 **Remote readback.** Integration verified [`6b165bc1663194f9a2d7a7d895598a8ed905d2b3`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/6b165bc1663194f9a2d7a7d895598a8ed905d2b3) / tree `09c8a35cff613d1901ce62a1d26e1bb8ef307247` on development. All seven delivery files and eight inventory and SLA qualification files matched the expected contents. The docs push returned no push workflow runs. Only the isolated inventory and scratch jobs ran on their respective changes. The [matrix](../m1-gap-ledger.md#m1-closure-matrix--2026-12-22) distinguishes the 43-finding engineering obligations from release checks. No production or held work authorized.
+
+### F3 founder decision · 2026-12-22 20:27 UTC
+
+Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace-opt-in-decision) for private-outcome aggregates in calibration, selection and source reliability. No sharing across workspaces. Fall back neutrally on missing or withdrawn consent. Integration owns consumer verification. Decision recorded against `a3dbde2e186bcc9e0d2cb489267e332efc895f32` / `2e369eeb91fe07c67f47128cc2d1edb51cb56cf7`. Implementation and review pending. All individual gates remain in force.
