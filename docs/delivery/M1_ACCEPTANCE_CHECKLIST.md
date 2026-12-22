@@ -754,3 +754,5 @@ M1 AUTO-3c / AUTO-2/4/5 • Integration / Core • **Restricted SLA workflow ins
 **M1 · CH-13 · 2026-12-22.** [Validator verification](m1-gap-ledger.md#ch-13-validator-verification) on `d79cd7a1` confirms swapped module detection and 32 existing manifest cases. Nexus retains the registry for audit only. All individual gates are unchanged.
 
 **M1 · CH-75 · 2026-12-22.** [Root and Web dependency fix](m1-gap-ledger.md#ch-75-cross-spawn-installation) on `b36170c7` passed three local clean installs, ten consumer checks and six execa calls. [Backend inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539499/artifacts/17573682863) qualified 22,806 engineering checks on the earlier CH-13 commit only. Four provider checks deferred. Same-build acceptance remains open.
+
+**M1 · CH-75 Web qualification PASS.** [`b823b3dd` · isolated CI](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51123917119/job/157876515769) passed all 3,167 Web tests including five joined checks, six producer cases, guards, lint, typecheck and build. [Scope and artifact](m1-gap-ledger.md#ch-75-isolated-web-qualification). M1 remains open.

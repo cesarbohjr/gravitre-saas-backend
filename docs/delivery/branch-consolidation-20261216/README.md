@@ -10722,3 +10722,13 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 | passed / failed / not_run | CH-75 local Linux checks passed 3/3 installs, 10/10 resolutions and 6/6 execa calls. No failures. No full Web or cross-platform run on this commit. |
 | status_by_requirement | CH-75 dependency gap FIXED. CH-13 at `d79cd7a1` only: [Backend inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539499/artifacts/17573682863) ENGINEERING_QUALIFIED, 22,792 general + 14 MSP, zero skips, four dedicated provider cases DEFERRED. |
 | remaining_blockers / next_action | Keep both pins distinct. Qualify the affected Web build on the integrated candidate. Preserve the Nexus audit-only hold and all individual capability requirements. Broader code health, learning and independent M1 acceptance remain open. |
+
+### CH-75 Web qualification · 2026-12-22 UTC
+
+| Field | Result |
+| --- | --- |
+| development_sha / tree_sha | [`b823b3ddb81111d1704f17d3ec3bf2b2d0c940ca`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b823b3ddb81111d1704f17d3ec3bf2b2d0c940ca) / `abc399db52f2bc02ea59904e3faf991e3e332f29`, read back on development |
+| track / milestone / owner / requirement_ids | Integration / M1 / Front / CH-75 |
+| changed_paths / evidence_urls | `.github/workflows/m1-web-code-health.yml`, register, gap ledger, checklist and crosswalk. [Job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51123917119/job/157876515769) · [ZIP](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51123917119/artifacts/17575272781) · [checks](../m1-gap-ledger.md#ch-75-isolated-web-qualification) |
+| passed / failed / not_run | 7.1.0 resolved. Six producer cases, 3,167 Web tests including five joined checks, guards, lint, typecheck and build passed. No failures or skips. No live or production action. |
+| status_by_requirement / remaining_blockers / next_action | CH-75 Web PASS. Check CH-10 for duplicate plans on an active objective revision. Learning, code health and independent M1 approval remain open. |

@@ -1027,3 +1027,11 @@ Isolated Linux checks used Node 24.24.0 with lifecycle scripts disabled. The ins
 | Web pnpm 10.34.10, same frozen command in `apps/web` | @modelcontextprotocol/sdk 1.27.1, eslint 9.39.4, execa 5.1.1 and 9.6.1 | 4/4 | 2/2 |
 
 This covers local dependency resolution and process invocation. The Web build and cross-platform behavior were not qualified on this commit. The earlier backend evidence belongs to `d79cd7a1`.
+
+### CH-75 isolated Web qualification
+
+**Integration / Front · 2026-12-22 · Web engineering PASS.** The existing Web workflow missed both dependency inputs on `b36170c7`. [`b823b3ddb81111d1704f17d3ec3bf2b2d0c940ca`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b823b3ddb81111d1704f17d3ec3bf2b2d0c940ca) / `abc399db52f2bc02ea59904e3faf991e3e332f29` adds the Web manifest and lockfile to its development path filter and records `pnpm why cross-spawn`. The original tests, build and thresholds are unchanged.
+
+[Job 157876515769](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51123917119/job/157876515769) installed the frozen Web lockfile, captured six passing signed producer cases against disposable PostgreSQL and passed 3,167 Web tests with zero skips. All five required joined assertions ran exactly once. Source guards, lint, typecheck and the production build passed in isolation. The [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51123917119/artifacts/17575272781) SHA-256 `b9e9ad3d0f5c17ce3771b13b1a7634ba3676e194d2a1e3ae61b17c3a47689c51` was verified. The dependency report shows `cross-spawn@7.1.0`. Rechecking the original reports with the pinned verifier confirmed the exact commit, tree, shared run and all input hashes.
+
+No production deployment, physical device or cross-platform claim. The backend inventory at `d79cd7a1` is separate. Gate 4 and final independent acceptance remain open.

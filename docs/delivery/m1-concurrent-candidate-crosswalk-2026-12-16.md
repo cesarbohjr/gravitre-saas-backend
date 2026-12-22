@@ -149,3 +149,5 @@ M1 · Integration / Core · [P27-04 approval evidence](m1-gap-ledger.md#p27-04-d
 M1 · Nexus / Integration · [CH-13 validator](m1-gap-ledger.md#ch-13-validator-verification) · [`d79cd7a1`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/d79cd7a17713fa0d55aa43d5a27806eed52a0565) / `8237621ea3da981d2d0a17c1cccc626caaf7af06`. Audit inventory HELD by founder decision. Validator integrated and tested. No capability promoted.
 
 M1 · Front / Integration · [CH-75](m1-gap-ledger.md#ch-75-cross-spawn-installation) · [`b36170c7`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b36170c77a23c180b78f684e22dc61bd2041c7f6) / `556dc6657d45c61337286d7ee750f86283f5ea94`. Reconciled five #611 dependency files with three clean installs. No Web build claim on this commit.
+
+M1 · Front / Integration · [CH-75 Web build](m1-gap-ledger.md#ch-75-isolated-web-qualification) · [`b823b3dd`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b823b3ddb81111d1704f17d3ec3bf2b2d0c940ca) / `abc399db52f2bc02ea59904e3faf991e3e332f29`. Hosted build and joined assertions passed with cross-spawn 7.1.0.
