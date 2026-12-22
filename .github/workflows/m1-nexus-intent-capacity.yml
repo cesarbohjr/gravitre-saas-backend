@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/m1-nexus-intent-capacity.yml'
       - 'scripts/ci/qualify_nexus_intent_capacity.py'
+      - 'scripts/ci/intent_capacity_source.py'
 permissions:
   contents: read
 jobs:
@@ -33,7 +34,13 @@ jobs:
           python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
           python -m pip check
           git diff --exit-code --quiet
-      - name: Check signed question handoff without egress
+      - name: Pin synthetic source and prepare only the 28 completed days
+        run: |
+          set -euo pipefail
+          sha256sum scripts/ci/{intent_capacity_source,qualify_nexus_intent_capacity}.py | tee evidence/protocol.sha256
+          python -I scripts/ci/intent_capacity_source.py prepare evidence
+          sha256sum evidence/history.json | tee evidence/history.sha256
+      - name: Observe signed advisory responses without egress
         working-directory: backend
         run: |
           set -euo pipefail
@@ -48,14 +55,27 @@ jobs:
               "$4" -m pytest -q -rs -o junit_family=legacy --tb=short -p no:cacheprovider --show-capture=no \
               --junitxml=../evidence/observer.xml ../scripts/ci/qualify_nexus_intent_capacity.py
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
-      - name: Require the signed actor regression without skips
+      - name: Verify both checks and seal the original responses
         run: |
+          set -euo pipefail
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          [case] = ET.parse("evidence/observer.xml").iter("testcase")
-          assert case.get("name") == "test_signed_ask_passes_the_requesting_member"
-          assert all(case.find(tag) is None for tag in ("failure", "error", "skipped"))
+          cases = list(ET.parse("evidence/observer.xml").iter("testcase"))
+          assert sorted(c.get("name") for c in cases) == [
+              "test_intent_routes_measurable_support_forecast", "test_signed_ask_passes_the_requesting_member"
+          ]
+          assert all(c.find(tag) is None for c in cases for tag in ("failure", "error", "skipped"))
           PY
+          test ! -e evidence/future.json
+          sha256sum -c evidence/protocol.sha256
+          sha256sum -c evidence/history.sha256
+          sha256sum evidence/sealed.json | tee evidence/responses.sha256
+      - name: Compare delivered dates against independent synthetic arrivals
+        run: |
+          set -euo pipefail
+          sha256sum -c evidence/responses.sha256
+          python -I scripts/ci/intent_capacity_source.py score evidence
+          sha256sum -c evidence/responses.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

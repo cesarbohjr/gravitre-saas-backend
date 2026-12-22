@@ -76,7 +76,7 @@ async def intelligence_ask(
     user: Annotated[tuple, Depends(require_admin)],
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    user_id = str(user[0].get("sub") or user[0].get("id") or "admin")
+    user_id = str(user[0].get("user_id") or user[0].get("sub") or user[0].get("id") or "admin")
     return await get_intelligence_router(settings).route(
         org_id,
         user_id,
