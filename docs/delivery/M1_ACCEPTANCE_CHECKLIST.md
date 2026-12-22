@@ -750,3 +750,5 @@ M1 AUTO-3c / AUTO-2/4/5 • Integration / Core • **Restricted SLA workflow ins
 **M1 · QA20 · [P27-04](m1-gap-ledger.md#p27-04-denial-and-approved-create) OPEN.** [dfb12c0f / 50999826531](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50999826531/job/157462413136#step:5:1) recorded no fixture effects on rejection and one exact approved CREATE with a matching receipt after recovery. Production readback, rollback and owner approval remain outstanding.
 
 **M1 · Gate 4 · [CH-13](m1-gap-ledger.md#ch-13-learning-layer-inventory) · HELD by founder decision, 2026-12-22.** Nexus maintains `LEARNING_LAYER_REGISTRY` for audit only. The inventory carries no runtime authority or acceptance credit. All 117 capability gates remain BLOCKED. Code health, NEXUS-LEARN-001, NEXUS-DG-001 and M1 remain open.
+
+**M1 · CH-13 · 2026-12-22.** [Validator verification](m1-gap-ledger.md#ch-13-validator-verification) on `d79cd7a1` confirms swapped module detection and 32 existing manifest cases. Nexus retains the registry for audit only. All individual gates are unchanged.

@@ -10701,3 +10701,13 @@ M1 · Integration · [P27-04](../m1-gap-ledger.md#p27-04-denial-and-approved-cre
 | passed / failed / not_run | 18/18 populated module mappings matched. Separate private swap regression failed before and passed after. No fresh CI or runtime execution. Validator patch remains unpublished. |
 | status_by_requirement | CH-13 HELD for audit only. No runtime consumer required. All 117 individual capability gates remain BLOCKED. |
 | remaining_blockers / next_action | Nexus maintains source mappings. Preserve individual evidence requirements and separate review for NEXUS-LEARN-001, NEXUS-DG-001, code health and M1. Production learning stays off. |
+
+### CH-13 validator integration · 2026-12-22 UTC
+
+| Field | Result |
+| --- | --- |
+| development_sha / tree_sha | [`d79cd7a17713fa0d55aa43d5a27806eed52a0565`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/d79cd7a17713fa0d55aa43d5a27806eed52a0565) / `8237621ea3da981d2d0a17c1cccc626caaf7af06`, verified on development |
+| track / milestone / requirement_ids / owner | Integration · M1 Gate 4 · CH-13 · Nexus maintains the audit inventory |
+| changed_paths / evidence_urls | `backend/app/ml/genome_coverage.py`, `backend/tests/ml/test_learning_layer_source.py`. [Reviewed scope and exact CI evidence](../m1-gap-ledger.md#ch-13-validator-verification). Register, checklist and crosswalk updated. |
+| passed / failed / not_run | The private swapping regression failed before the patch. [Isolated shard 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51117539499/job/157854125315) passed 2,476 with zero skips including the new regression exactly once. All 32 existing manifest cases passed. No live-provider run. |
+| status_by_requirement / remaining_blockers / next_action | Validator FIXED. CH-13 remains HELD for audit only. No runtime consumption or acceptance inferred. All capability gates, broader code health and M1 remain open. Next open dependency item is CH-75. |
