@@ -1425,3 +1425,7 @@ The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) resolve
 ### Decision Genome · predictive evidence prerequisite
 
 [Benefit diagnosis](m1-gap-ledger.md#decision-genome-benefit-diagnosis-00481dd5). Nexus owns the remaining measurable decision benefit. The prior synthetic comparison assigned outcomes independently of the available predictors. Validate an independent predictive relationship on development fixtures before freezing a new protocol for independent review. No change to the gate or production learning.
+
+### Decision Genome · timing and selection
+
+[Development diagnostic](m1-gap-ledger.md#decision-genome-timing-signal-00481dd5). The synthetic update-age signal reversed across buying processes. The empirical selector lost 105 won selections in negotiation. NEXUS-DG-001 stays open. Nexus must address decision uncertainty and preserve useful switching before a new comparison is considered. No new grade or runtime change.

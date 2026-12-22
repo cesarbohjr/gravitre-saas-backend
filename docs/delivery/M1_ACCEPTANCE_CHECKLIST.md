@@ -791,3 +791,7 @@ The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd
 ### NEXUS-DG-001 · Tie diagnosis on 00481dd5
 
 [Benefit diagnosis](m1-gap-ledger.md#decision-genome-benefit-diagnosis-00481dd5). Nine unlabeled local controls passed. The original strict benefit test remains failed and spent. No demonstrated product defect or new comparison. Independent protocol and input review required before any future held-out evaluation.
+
+### NEXUS-DG-001 · Development timing diagnostic
+
+[Development diagnostic](m1-gap-ledger.md#decision-genome-timing-signal-00481dd5). The 30-day clock control and in-memory decision phases passed locally. Synthetic pooled advantage remains uncertain and one subgroup lost. G3-9/10 and Decision Genome benefit remain open. Retain the failed spent comparison and require independent review before scoring new inputs.

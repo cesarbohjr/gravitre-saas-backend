@@ -181,3 +181,7 @@ The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) adds sc
 ### Decision Genome · independent-source prerequisite
 
 [Benefit diagnosis](m1-gap-ledger.md#decision-genome-benefit-diagnosis-00481dd5). The nine offline unit controls support correct ranking and targeting in their scope only. Preserve the existing independent failure disposition and spent cohort. No change to capability or release grades.
+
+### NEXUS-DG-001 · G3-9/10 · Timing signal
+
+[Development diagnostic](m1-gap-ledger.md#decision-genome-timing-signal-00481dd5). Engineering evidence only on private 00481dd5. Independent review accepted the loss decomposition and stop. No product integration, capability disposition, original 43-finding release grade or M1 acceptance changed.

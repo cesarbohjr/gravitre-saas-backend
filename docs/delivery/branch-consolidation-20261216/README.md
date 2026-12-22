@@ -10851,3 +10851,13 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | changed_paths / evidence_urls | Delivery documents only. [Nine local controls, digest and retained verdict](../m1-gap-ledger.md#decision-genome-benefit-diagnosis-00481dd5). |
 | passed / failed / not_run | 9/9 local controls passed. Benefit FAIL unchanged. No new holdout or workflow. |
 | status_by_requirement / remaining_blockers / next_action | OPEN. Nexus must justify a predictive source independent of the selection rule. Require independent preregistration and frozen-input approval before scoring. No new sign-off. |
+
+## Decision Genome · timing signal on 00481dd5
+
+| Field | Record |
+| --- | --- |
+| track / milestone / owner / requirement_ids | M1 · Nexus and Integration · NEXUS-DG-001, G3-9/10 |
+| development_sha / tree_sha | Preflight `f3243b661e4620224cd62041dad288072ba6f187` / `36d81122e2366baff62b6a77cd2dbb6c3137ecca`. Private product `00481dd515d8a32bedb3746659e016c3e1e042b5` / `eeb92f3c806594e94aa0bb1f666bb86ad7c5a7b6`. |
+| changed_paths / evidence_urls | Delivery documents only. [Diagnostic, private evidence digest and review](../m1-gap-ledger.md#decision-genome-timing-signal-00481dd5). |
+| passed / failed / not_run | Timing control and two offline clock phases passed. Negotiation lost 105 wins versus control. Previous benefit FAIL stands. No new signed study or CI. |
+| status_by_requirement / remaining_blockers / next_action | OPEN. Read-only core_review accepted the diagnosis and stop only. Nexus to predeclare uncertainty, retained strategy, harm, null and switch coverage. Independent approval of protocol and frozen inputs required before scoring. |
