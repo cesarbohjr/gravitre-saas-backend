@@ -234,6 +234,7 @@ class PairTests(unittest.TestCase):
             lambda r: r.update(update_recovery_pass=False),
             lambda r: r.update(arm="crash"),
             lambda r: r["recovery_checks"].update(paired_control_qualified=False),
+            lambda r: r["recovery_checks"].pop("scoped_original_record_read"),
             lambda r: r["recovery_checks"].pop("identical_measurement_inputs_zero_credit"),
             lambda r: r["registered_oracle"]["criteria"].update({"AUTO-5b_resumed_after_restart": "NOT_RUN"}),
         ):
@@ -306,6 +307,7 @@ class PairTests(unittest.TestCase):
     def test_dated_variant_cannot_inherit_historical_or_create_evidence(self):
         for change in (
             lambda r:r.update(fixture_variant="registered_safe_order_outside_window_loss"),
+            lambda r:r["recovery_checks"].update(scoped_original_record_read=False),
             lambda r:r["dated_update_checks"].update(evidence_backed_terminal_verdict=False),
             lambda r:r["dated_update_checks"].update(persisted_changed_supporting_approach=False),
             lambda r:r["registered_oracle"]["criteria"].update({"AUTO-6c_below_target_adjustment_recorded":"NOT_RUN"}),

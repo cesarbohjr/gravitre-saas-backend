@@ -186,7 +186,8 @@ recovery_name = "m1-unattended-update-recover"
 recovered = read(recovery_name)
 recovered_report = recovered.get("registered_oracle")
 RECOVERY_KEYS = {"paired_control_qualified", "distinct_signed_in_runs", "same_build_fixture_stack",
-    "kill_after_one_write_before_response", "durable_dispatch_before_kill", "sweep_readback_reconciled",
+    "kill_after_one_write_before_response", "durable_dispatch_before_kill", "scoped_original_record_read",
+    "sweep_readback_reconciled",
     "all_original_recovery_conditions", "terminal_continuation_matches", "no_duplicate_audit_or_credit",
     "identical_measurement_inputs_zero_credit", "original_recovery_oracle"}
 recovery_group = recovered.get("recovery_checks")
