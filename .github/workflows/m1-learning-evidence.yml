@@ -59,7 +59,7 @@ jobs:
           import xml.etree.ElementTree as ET
           from pathlib import Path
           cases = list(ET.parse("evidence/audit.xml").iter("testcase"))
-          assert len(cases) == 15 and len({c.get("name") for c in cases}) == 15
+          assert len(cases) == 21 and len({c.get("name") for c in cases}) == 21
           assert not any(c.find(t) is not None for c in cases for t in ("error", "failure", "skipped"))
           data = json.loads(Path("evidence/inventory.json").read_text())
           commit, tree, backend, manifest = Path("evidence/source.txt").read_text().splitlines()

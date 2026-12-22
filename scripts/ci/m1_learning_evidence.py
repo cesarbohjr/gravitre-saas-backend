@@ -6,6 +6,7 @@ manifest owns a gate verdict. Historical matches never promote a row.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -59,6 +60,14 @@ def changed_capabilities(rows):
     ))
 
 
+# Canonical JSON of the historical run record checked against both ZIPs. This pins
+# which capability each job, ZIP, test list and source belongs to. Add a pin
+# only after checking the original archive digest and assigned/executed IDs.
+SHARD_RECEIPTS = {
+    (50999826421, 1): "e860a657cefa2c50ccc88a541e4c627e009151463151f35a67509086e2930b6a",
+}
+
+
 def validate_shards(proof, linked):
     # One backend run can have separate archives for different caller fixtures.
     # The reviewer checks the archive bytes and executed IDs independently.
@@ -75,9 +84,13 @@ def validate_shards(proof, linked):
                 and all(re.fullmatch(r"test_\w+", name) for name in shard["cases"])
                 and len(shard["cases"]) == len(set(shard["cases"])), "invalid shard provenance")
         harnesses.add((shard["harness"], shard["artifact"], shard["digest"]))
-    require(len(harnesses) == len(shards), "duplicate archive binding")
+    for key in ("job", "artifact", "harness", "digest"):
+        require(len({s[key] for s in shards.values()}) == len(shards), f"duplicate shard {key}")
     require((proof["harness"], proof["artifact"], proof["digest"]) in harnesses,
             "primary archive mismatch")
+    verified = SHARD_RECEIPTS.get((proof["run"], proof["attempt"]))
+    payload = json.dumps(proof, sort_keys=True, separators=(",", ":")).encode()
+    require(verified == hashlib.sha256(payload).hexdigest(), "unreviewed shard binding")
 
 
 def review_basis(item, scope, observations):
@@ -109,7 +122,8 @@ def reconcile(manifest, index, blobs):
                 all(re.fullmatch("[0-9a-f]{40}", p[k]) for k in ("commit", "tree", "harness_blob")) and
                 re.fullmatch("sha256:[0-9a-f]{64}", p["digest"]) and
                 all(p[k].strip() for k in ("observed", "limits", "dataset")), f"incomplete provenance {run_name}")
-        if p.get("job_group") == ".github/workflows/m1-backend-sharded-health.yml" or "shards" in p:
+        if ((p["run"], p["attempt"]) in SHARD_RECEIPTS or "shards" in p
+                or p.get("job_group") == ".github/workflows/m1-backend-sharded-health.yml"):
             validate_shards(p, {key for key, s in scopes.items() if run_name in s["runs"]})
     rows = {}
     for ident, item in entries.items():

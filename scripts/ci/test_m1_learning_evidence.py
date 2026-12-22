@@ -111,3 +111,18 @@ def test_backend_observation_cannot_lose_archive_identity(fault):
         proof["artifact"] += 1
     with pytest.raises(ValueError):
         validate_shards(proof, linked)
+
+
+@pytest.mark.parametrize("fault", ["swap", "artifact", "job", "digest", "cases", "source"])
+def test_observations_reject_crossed_or_reassigned_shards(fault):
+    proof = json.loads(INDEX.read_text())["runs"]["backend_ablation"]
+    shards = proof["shards"]
+    a, b = "ml_catalog:retrieval_ranker", "ml_catalog:workflow_anomaly_detector"
+    if fault == "swap":
+        shards[a], shards[b] = shards[b], shards[a]
+    elif fault == "source":
+        proof["tree"] = "b" * 40
+    else:
+        shards[b][fault] = shards[a][fault]
+    with pytest.raises(ValueError):
+        validate_shards(proof, set(shards))
