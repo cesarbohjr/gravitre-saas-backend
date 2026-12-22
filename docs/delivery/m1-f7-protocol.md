@@ -21,7 +21,7 @@ Scratch stops before any evaluation outcome or score. For the final cohort only,
 
 ## Run control
 
-Only the initial addition of one marker bound to the immediate parent and this manifest can select a mode on development. Scratch uses `docs/delivery/m1-f7-scratch.lock`. The reserved marker must be absent until the approved, reviewed integrated candidate is assembled. On that parent only, include the resulting file with the same exact candidate commit as the required qualification triggers. From the repository root with the verified parent checked out, prepare it once with
+Only the initial addition of one marker bound to the immediate parent and this manifest can select a mode on development. The [original scratch run](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50939141471) and its `docs/delivery/m1-f7-scratch.lock` stay immutable. [CH-23](https://github.com/cesarbohjr/gravitre-saas-backend/commit/925e6f04cac78e8c0fa9148e3cac7dbd9af23efe) moved one ensemble import in the pinned predictor. Recheck only the existing unlabeled scratch partition under `docs/delivery/m1-f7-scratch-ch23.lock`. The final trigger requires this reconciled scratch digest. The original cohort ranges, controls, generator, training, policy and scoring are unchanged. The reserved marker must be absent until the approved, reviewed integrated candidate is assembled. On that parent only, include the resulting file with the same exact candidate commit as the required qualification triggers. From the repository root with the verified parent checked out, prepare it once with
 
 ```bash
 test ! -e docs/delivery/m1-f7-final.lock && printf '%s %s\n' "$(git rev-parse HEAD)" "$(sha256sum docs/delivery/m1-f7-protocol.md | cut -d' ' -f1)" > docs/delivery/m1-f7-final.lock
@@ -35,7 +35,7 @@ Never remove and re-add a marker. If any frozen input changes, stop before evalu
 24246711a6752eda326c28a1c5ad7c0843f9d96c0c46ab53d5c6be3eee3e864c  backend/app/routers/admin_intelligence.py
 c5177cdf48e419f5e88b39faf3e705d13b4840d1aa8c8c25b2058f3c50acaec9  backend/app/services/ticket_sla_warning.py
 9c7d139c7704e4c6bdf505b5ca650251a137d116d5e2fb53e2f91b7f644cda50  backend/app/services/predictive_operations_engine.py
-929d7cbebc618fc26884ac4d13620860d2ac66c8b3262556ae535757a61d90ab  backend/app/ml/predictive_ops_models.py
+1fdb378583b4d1b4e4a03001aed7221db67fa7dc1f0afc9764c1ccffeb0136e7  backend/app/ml/predictive_ops_models.py
 52d86aa0dca82dfdc527ce0627dc195c9a9c4fc169b85cde74d7ab3f8c5eeebb  backend/app/ml/model_catalog.py
 12a2e153f07ab31c24ac9b6d2e4282f5822a3230e9c6640cdea04e6324f28003  backend/app/ml/bound_risk_training.py
 332429f1689bddd665d08d96648c3e33baa7571cbf064e25e93ed48dca331b47  backend/app/ml/training_consent.py
@@ -44,5 +44,5 @@ c5177cdf48e419f5e88b39faf3e705d13b4840d1aa8c8c25b2058f3c50acaec9  backend/app/se
 1113457a736110d8db5b9cfb1df39b7009522bec3b82b381d1ec8418a1e55162  scripts/ci/synthetic_sla_cohort.py
 fd7b1229b0bbd9cc66fc1f4922b9e10ab5aab909c6a4fcfaf8f124b0a313eb86  scripts/ci/qualify_synthetic_sla.py
 4dc6d1e0f627cad3f483c997346186f0eff3a9afc70d87eaf68136b9c15077c3  scripts/ci/qualify_deadline_sla.py
-70426e70a11654732ae16c3ceead956af2ec75695c41eee4dbcfea7c0442eea0  .github/workflows/m1-registered-ticket-sla.yml
+a5d3a11b7878d07d41c4220556bc32306edaf95dd69f9c5eabbd635732244071  .github/workflows/m1-registered-ticket-sla.yml
 ```

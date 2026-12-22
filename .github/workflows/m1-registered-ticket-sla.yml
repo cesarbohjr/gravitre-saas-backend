@@ -2,7 +2,7 @@ name: M1 registered synthetic ticket warnings
 on:
   push:
     branches: [development]
-    paths: ['docs/delivery/m1-f7-scratch.lock', 'docs/delivery/m1-f7-final.lock']
+    paths: ['docs/delivery/m1-f7-scratch.lock', 'docs/delivery/m1-f7-scratch-ch23.lock', 'docs/delivery/m1-f7-final.lock']
 permissions:
   contents: read
 jobs:
@@ -21,16 +21,18 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/development
           test "$(git rev-parse HEAD^)" = "${{ github.event.before }}"
-          scratch=docs/delivery/m1-f7-scratch.lock
+          original=docs/delivery/m1-f7-scratch.lock
+          scratch=docs/delivery/m1-f7-scratch-ch23.lock
           final=docs/delivery/m1-f7-final.lock
           manifest=docs/delivery/m1-f7-protocol.md
-          git diff --quiet HEAD^ HEAD -- "$manifest"
+          git diff --quiet HEAD^ HEAD -- "$manifest" "$original"
+          # Preserve the initial preflight and its exact manifest binding after CH-23.
+          printf '%s\n' '49fbcbafb7a8e77aa6b58004b0af9b996ffeee65 2033814d062ff927491ee4db08c4d7fb14995a2d1f1b8c328861cf74277f454a' | cmp - "$original"
           case "$(git diff --name-only HEAD^ HEAD -- "$scratch" "$final")" in
-            "$scratch") mode=scratch; test ! -e "$final" ;;
-            "$final") mode=final; test -f "$scratch" ;;
+            "$scratch") mode=scratch; marker=$scratch; test ! -e "$final" ;;
+            "$final") mode=final; marker=$final; test -f "$scratch" && test ! -L "$scratch" || exit 1 ;;
             *) exit 1 ;;
           esac
-          marker="docs/delivery/m1-f7-$mode.lock"
           test "$(git diff --diff-filter=A --name-only HEAD^ HEAD -- "$marker")" = "$marker"
           test -f "$marker" && test ! -L "$marker" || exit 1
           digest=$(sha256sum "$manifest" | cut -d' ' -f1)
@@ -38,6 +40,7 @@ jobs:
           if [[ "$mode" == final ]]; then
             test "$(cut -d' ' -f2 "$scratch")" = "$digest"
           fi
+          echo "F7_MARKER=$marker" >> "$GITHUB_ENV"
           echo "F7_MODE=$mode" >> "$GITHUB_ENV"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -54,7 +57,7 @@ jobs:
           test "$(wc -l < "$RUNNER_TEMP/proof/locked.sha256")" -eq 13
           sha256sum --check "$RUNNER_TEMP/proof/locked.sha256"
           test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
-          sha256sum scripts/ci/{synthetic_sla_cohort,qualify_synthetic_sla,qualify_deadline_sla}.py docs/delivery/m1-f7-protocol.md "docs/delivery/m1-f7-$F7_MODE.lock" > "$RUNNER_TEMP/proof/protocol.sha256"
+          sha256sum scripts/ci/{synthetic_sla_cohort,qualify_synthetic_sla,qualify_deadline_sla}.py docs/delivery/m1-f7-protocol.md "$F7_MARKER" > "$RUNNER_TEMP/proof/protocol.sha256"
           curl -fsSL --retry 3 https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz -o "$RUNNER_TEMP/postgrest.tar.xz"
           (cd "$RUNNER_TEMP" && echo '335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  postgrest.tar.xz' | sha256sum --check && tar -xJf postgrest.tar.xz postgrest)
           test "$("$RUNNER_TEMP/postgrest" --version)" = 'PostgREST 16.6'
