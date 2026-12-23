@@ -10871,3 +10871,13 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | changed_paths / evidence_urls | Under docs/delivery, m1-code-health-register.md, [m1-gap-ledger.md](../m1-gap-ledger.md#ch-11-dormant-nexus-functions), M1_ACCEPTANCE_CHECKLIST.md, GRAVITRE_MASTER_PLAN.md, m1-concurrent-candidate-crosswalk-2026-12-16.md and this README. |
 | passed / failed / not_run | Caller evidence reconciled. No new test verdict. No CI, training, research or activation. |
 | status_by_requirement / remaining_blockers / next_action | CH-11 HELD by Cesar on 2026-12-23 at 10:19 Pacific. All three functions are dormant and noncritical. Nexus must show need and obtain separate approval before activating or retiring any one. Individual capability gates are unchanged. Independent M1 acceptance remains open. |
+
+## CH-75 retained Web inputs
+
+| Field | Record |
+| --- | --- |
+| track / milestone / requirement_ids / owner | Front / M1 Gate 4 / CH-75 / Integration |
+| development_sha / tree_sha | Reviewed `6f45b9e6dc8047a7de59ed54b4fa81479e21521d` / `cbf5c0f2735f22afc43a6f207fc97b29e0f6f763`. Original job `b823b3ddb81111d1704f17d3ec3bf2b2d0c940ca` / `abc399db52f2bc02ea59904e3faf991e3e332f29`. |
+| changed_paths / evidence_urls | Delivery docs only. Code-health register, [gap ledger](../m1-gap-ledger.md#ch-75-retained-web-inputs), checklist, Master Plan, crosswalk and this README. |
+| passed / failed / not_run | Existing frozen install, 7.1.0 resolution, six producer and 3,167 Web cases, five joined assertions and build accepted in scope. ZIP and seven input hashes match. No new failure or CI run. |
+| status_by_requirement / remaining_blockers / next_action | CH-75 FIXED. Preserve the existing scoped Web verdict. Backend changed. Qualify one eligible integrated build separately before independent M1 review. |
