@@ -803,3 +803,7 @@ The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd
 **2026-12-23 · CH-75.** [Retained Web inputs](m1-gap-ledger.md#ch-75-retained-web-inputs) match development `6f45b9e6`. Credit the original frozen install and build on `b823b3dd` only. Final integrated acceptance remains open.
 
 **Gate 4 · 2026-12-23 · OPEN.** [Private capability reconciliation](m1-gap-ledger.md#private-capability-reconciliation) on the private overlay of `95889d51` covers the inventory contract and its dependencies. It adds no same-build journey, learner benefit, calibration, promotion or release credit. Keep the failed `00481dd5` comparison and prior scoped results at their original pins.
+
+### M1 acceptance delta · 2026-12-23 · b428b70f
+
+For [b428b70f](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b428b70f3f623bf5116914d75c3d1c5fd38d54a1) / `9ccf47197f33b00b8f0d4c495a35e4c92a05c5d4`, use the [qualification matrix](m1-gap-ledger.md#provider-free-qualification-b428b70f). Keep every original box and threshold. S1 and CREATE passed their scoped paths, including approval, refusal, interrupted recovery and independent outcome checks. UPDATE approval and recovery remain held. Dated UPDATE depends on the held path. Full S2, AUTO-3a/b/c in the joined grader, Gate 3 conjunction and matched Decision Genome benefit remain unproven. Hosted backend, isolated research and inventory reporting failed. Local diagnostic results do not replace those grades. No independent verdict or owner acceptance for this tree.

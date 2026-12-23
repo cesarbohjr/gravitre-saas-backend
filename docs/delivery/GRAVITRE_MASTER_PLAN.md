@@ -1435,3 +1435,7 @@ The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) resolve
 **M1 · CH-75 · 2026-12-23.** [Dependency and Web build evidence](m1-gap-ledger.md#ch-75-retained-web-inputs) covers the Web tree retained through `6f45b9e6`. The integrated build still requires independent qualification.
 
 **M1 Gate 4 · NEXUS-LEARN-001 / NEXUS-DG-001 · 2026-12-23.** [Private capability reconciliation](m1-gap-ledger.md#private-capability-reconciliation) identifies two uses of one Play feedback update and four consumers that do not themselves update a learner. These six proposed classifications are pending independent review. All individual gates remain open. The combined product and audit changes are NOT INTEGRATED. Preserve the existing production learning hold.
+
+### M1 development qualification · 2026-12-23
+
+[b428b70f](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b428b70f3f623bf5116914d75c3d1c5fd38d54a1) / `9ccf47197f33b00b8f0d4c495a35e4c92a05c5d4` integrates the reviewed private-workspace consent path, saved-revision explanations, guarded strategy ordering and capability reconciliation. The founder authorized separation of the two held CRM cases. See the [qualification matrix](m1-gap-ledger.md#provider-free-qualification-b428b70f) for the one hosted batch, failed checks and scoped local corrections. No held action, blind comparison, F7 rescore, production change or release. Gates 1–4, independent approval and owner acceptance remain open.

@@ -10891,3 +10891,17 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | changed_paths / evidence_urls | Remote documentation only. See [inventory changes, private source identities and regression hashes](../m1-gap-ledger.md#private-capability-reconciliation). Product, tests and workflow delta NOT INTEGRATED. |
 | passed / failed / not_run | Local manifest and workflow inputs 33 passed. Collector 26 passed and 2 failed before repair. Affected collector 29 passed after repair, zero skips. No hosted run or new comparison. |
 | status_by_requirement / remaining_blockers / next_action | Both gates open. Nexus must obtain evidence or owner dispositions per capability. Integration needs an authorized exact-source qualification that isolates held jobs, followed by independent review. No paid tests or activation. |
+
+### Provider-free M1 development batch · 2026-12-23
+
+| Field | Evidence |
+| --- | --- |
+| development_sha / tree_sha | `b428b70f3f623bf5116914d75c3d1c5fd38d54a1` / `9ccf47197f33b00b8f0d4c495a35e4c92a05c5d4` |
+| track / milestone / owner | Integration, Nexus, Core, Front and Voice / M1 / Integration |
+| requirement_ids | S1, S2, AUTO-1–6, G3-1–10, F3, NEXUS-LEARN-001, NEXUS-DG-001, CH-21/22/23/67/70/75, F7 |
+| changed_paths | [37 integrated paths](https://github.com/cesarbohjr/gravitre-saas-backend/compare/faec0f44b16ce5864864b531c8c65a40bb86831b...b428b70f3f623bf5116914d75c3d1c5fd38d54a1) including the additive migration, planner, consent consumers, Web/Voice, inventory and CI separation. Subsequent evidence files are outside the tested tree. |
+| evidence_urls / status_by_requirement | [15 workflow records and scoped results](../m1-gap-ledger.md#provider-free-qualification-b428b70f) |
+| passed | 12 workflows including migration, Web, Voice and scoped journeys. Signed F3 passed in a failed backend group. |
+| failed | Backend, research and inventory reporting. Four locally checked corrections retained separately. |
+| not_run | Held UPDATE approval/recovery, dated dependency, full comparison, new blinded cohort, F7 rescore, live/paid and production acceptance. |
+| remaining_blockers / next_action | Integration and Nexus review the six changed paths in the retained patches before the next authorized build. Keep both holds and the independent reviewer boundary. No same-build certification. |
