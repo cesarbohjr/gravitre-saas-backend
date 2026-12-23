@@ -100,3 +100,20 @@ def test_approval_rules_reject_bad_sla(env):
         update_approval_rules_route({"sla": "2d"}, ADMIN, MagicMock())
     assert exc.value.status_code == 400
     assert orgs.saved == []
+
+
+@pytest.mark.parametrize(
+    "raw,other", [('{"timezone":"Europe/London","other":42}', 42), ("invalid", None), (["malformed"], None)]
+)
+def test_stored_workspace_preferences_normalize(env, raw, other):
+    orgs, _ = env
+    orgs.settings = raw
+    before = get_workspace_defaults_route({"user_id": "u"}, "org-1", MagicMock())
+    if other is not None:
+        assert before["workspace"]["timeZone"] == "Europe/London"
+    out = update_workspace_defaults_route(
+        WorkspaceDefaultsUpdateRequest(timeZone="America/Vancouver"), ADMIN, MagicMock()
+    )
+    assert out["workspace"]["timeZone"] == "America/Vancouver"
+    assert orgs.settings.get("other") == other
+    assert "privateOutcomeOptIn" not in out["workspace"]

@@ -1324,7 +1324,9 @@ def _guard_strategy_order(plan: dict[str, Any], previous: list[dict[str, Any]]) 
     from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
 
     prior = {}
-    if previous:
+    # A previously blocked or unclassified step has no saved ready position
+    # to protect. Use the ordinary eligible order until evidence supports a move.
+    if previous and previous[0].get("status") == "ready":
         incumbent = previous[0]["playKey"]
         supported = set()
         for step in previous:

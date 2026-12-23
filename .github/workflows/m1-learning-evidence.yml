@@ -59,7 +59,38 @@ jobs:
           import xml.etree.ElementTree as ET
           from pathlib import Path
           cases = list(ET.parse("evidence/audit.xml").iter("testcase"))
-          assert len(cases) == 28 and len({c.get("name") for c in cases}) == 28
+          expected = {
+              "test_source_match_never_certifies_and_drift_is_visible",
+              "test_evidence_must_be_scoped[manifest]",
+              "test_evidence_must_be_scoped[orphan]",
+              "test_evidence_must_be_scoped[verdict]",
+              "test_evidence_must_be_scoped[artifact]",
+              "test_evidence_must_be_scoped[binding]",
+              "test_run_drift_is_visible_even_with_unchanged_individual_sources[different]",
+              "test_run_drift_is_visible_even_with_unchanged_individual_sources[missing]",
+              "test_current_learner_identity_is_mandatory",
+              "test_one_run_two_observations_not_two_benchmarks",
+              "test_backend_observation_cannot_lose_archive_identity[binding]",
+              "test_backend_observation_cannot_lose_archive_identity[harness]",
+              "test_backend_observation_cannot_lose_archive_identity[cases]",
+              "test_backend_observation_cannot_lose_archive_identity[digest]",
+              "test_backend_observation_cannot_lose_archive_identity[primary]",
+              "test_backend_observation_cannot_lose_archive_identity[duplicate]",
+              "test_observations_reject_crossed_or_reassigned_shards[swap]",
+              "test_observations_reject_crossed_or_reassigned_shards[artifact]",
+              "test_observations_reject_crossed_or_reassigned_shards[job]",
+              "test_observations_reject_crossed_or_reassigned_shards[digest]",
+              "test_observations_reject_crossed_or_reassigned_shards[cases]",
+              "test_observations_reject_crossed_or_reassigned_shards[source]",
+              "test_two_reviewed_modules_share_one_job_without_double_counting",
+              "test_shared_job_requires_exact_reviewed_mapping[lost]",
+              "test_shared_job_requires_exact_reviewed_mapping[renamed]",
+              "test_shared_job_requires_exact_reviewed_mapping[job]",
+              "test_shared_job_requires_exact_reviewed_mapping[archive]",
+              "test_shared_job_requires_exact_reviewed_mapping[both]",
+              "test_shared_job_requires_exact_reviewed_mapping[claim]",
+          }
+          assert len(cases) == len(expected) == 29 and {c.get("name") for c in cases} == expected
           assert not any(c.find(t) is not None for c in cases for t in ("error", "failure", "skipped"))
           data = json.loads(Path("evidence/inventory.json").read_text())
           commit, tree, backend, manifest = Path("evidence/source.txt").read_text().splitlines()

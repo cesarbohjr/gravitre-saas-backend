@@ -201,3 +201,18 @@ def test_unobserved_incumbent_loses_its_basis_when_only_rival_loses_support(desk
     desk.stats.update(a=observation("a", 0, 4))
     assert desk.replan("requested")["changed"]
     assert desk.db.goal["plan"]["proposed_steps"][0]["playKey"] == "a"
+
+
+@pytest.mark.parametrize("saved_status,first", [(None, "a"), ("degraded", "a"), ("ready", "b")])
+def test_retention_needs_a_previously_ready_incumbent(desk, saved_status, first):
+    previous = desk.db.goal["plan"]["proposed_steps"]
+    previous.reverse()
+    if saved_status is None:
+        previous[0].pop("status")
+    else:
+        previous[0]["status"] = saved_status
+    desk.stats.update(a=observation("a", 0, 0), b=observation("b", 1, 2))
+    result = desk.replan("requested")
+    assert result["plan"]["steps"][0]["playKey"] == first
+    assert result["plan"]["strategySelection"]["evidenceUsed"] is False
+    assert result["plan"]["strategyComparison"]["candidates"][0]["playKey"] == first

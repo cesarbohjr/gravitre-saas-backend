@@ -140,6 +140,14 @@ async def test_hybrid_retrieval_reads_run_off_the_event_loop_and_together(servic
     threads: dict[str, int] = {}
     both_started = threading.Barrier(2, timeout=2)
 
+    # Time the actual offloaded reads without a PostgREST retry against a dummy host.
+    def opted_out(_self, workspace):
+        threads["workspace"] = threading.get_ident()
+        workspaces.append(workspace)
+        return None
+
+    workspaces: list[str] = []
+
     def embed(*_a, **_k):
         threads["embed"] = threading.get_ident()
         return [0.1] * 1536, "openai"
@@ -164,7 +172,10 @@ async def test_hybrid_retrieval_reads_run_off_the_event_loop_and_together(servic
 
     tick_task = asyncio.create_task(ticker())
     try:
-        with patch("app.services.rag_service.embed_with_failover", side_effect=embed), patch(
+        with patch(
+            "app.services.org_learning_profile_service.OrgLearningProfileService.private_outcome_opt_in",
+            new=opted_out,
+        ), patch("app.services.rag_service.embed_with_failover", side_effect=embed), patch(
             "app.services.rag_service.search_chunks", side_effect=search
         ), patch("app.services.rag_service.fetch_bm25_corpus", side_effect=corpus), patch(
             "app.services.rag_service.rerank_rows", side_effect=lambda q, rows, **_k: (rows, "disabled")
@@ -179,6 +190,8 @@ async def test_hybrid_retrieval_reads_run_off_the_event_loop_and_together(servic
         tick_task.cancel()
     assert time.perf_counter() - started < 2
     assert rows and metrics["semantic_candidates"] == 1
+    assert workspaces == ["org-1"]
+    assert set(threads) == {"workspace", "embed", "search", "corpus"}
     assert all(ident != loop_thread for ident in threads.values()), threads
     assert ticks > 0
 

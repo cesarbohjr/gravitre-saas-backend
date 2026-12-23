@@ -16,6 +16,7 @@ from app.core.db import shared_service_client
 from app.auth.dependencies import get_current_user, get_org_context, require_admin, require_capability
 from app.config import Settings, get_settings
 from app.core.org_state_cache import invalidate_org_state
+from app.core.safe_dict import safe_normalize_stored_dict
 from app.core.supabase_response import response_error
 from app.services.org_member_invite_service import invite_org_member_by_email
 from app.services.org_learning_profile_service import PRIVATE_OUTCOME_KEY, private_outcome_stamp
@@ -1198,7 +1199,7 @@ def _workspace_defaults(org_id: str, row: dict[str, Any]) -> dict[str, Any]:
     from app.services.branding_service import DEFAULT_BRANDING, get_org_branding
     from app.services.org_approval_rules import timezone_from_settings
 
-    org_settings = row.get("settings") or {}
+    org_settings = safe_normalize_stored_dict(row, key="settings")
     color = str(get_org_branding(org_settings).get("primaryColor") or "")
     if not _HEX_COLOR.match(color) or color.lower() == str(DEFAULT_BRANDING["primaryColor"]).lower():
         color = DEFAULT_ACCENT_COLOR
@@ -1233,7 +1234,7 @@ def update_workspace_defaults_route(
     client = shared_service_client(settings, create_client)
     requested = "privateOutcomeOptIn" in body.model_fields_set
     row = _workspace_row(client, org_id, require_choice=requested)
-    org_settings = dict(row.get("settings") or {})
+    org_settings = safe_normalize_stored_dict(row, key="settings")
     changed: dict[str, Any] = {}
     if body.accentColor is not None:
         color = body.accentColor.strip()
