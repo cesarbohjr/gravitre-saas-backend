@@ -1,0 +1,89 @@
+name: M1 b428b70f failure diagnostic only
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/m1-b428b70f-failure-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  repaired-cases:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.event.before == '25162d6e761ec8ae9c3e567cd23e9cebb2c75e17'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BASE: 25162d6e761ec8ae9c3e567cd23e9cebb2c75e17
+      PRODUCT: 17eb95a6aa8b8a6cb9949ded3b84e847e7fc3ec7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify sole runner change and reconstruct the six corrected files
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$(git diff --name-only "$BASE" HEAD)" = '.github/workflows/m1-b428b70f-failure-diagnostic.yml'
+          test "$(git rev-parse "$BASE^{tree}")" = 1f1da0b37ddf43c958774bdb42d788e5f9702fa6
+          echo "Runner $GITHUB_SHA $(git rev-parse HEAD^{tree})"
+          git checkout --detach "$BASE"
+          dir=docs/delivery/branch-consolidation-20261216
+          git apply --index --whitespace=error \
+            "$dir/m1-inventory-reporter-b428b70f.patch" \
+            "$dir/m1-retrieval-fixture-b428b70f.patch" \
+            "$dir/m1-ready-incumbent-b428b70f.patch" \
+            "$dir/m1-workspace-normalization-b428b70f.patch"
+          test "$(git write-tree)" = "$PRODUCT"
+          git diff --exit-code --quiet
+          echo "Development base $BASE, patched diagnostic tree $PRODUCT. No integrated grade."
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Install the registered backend dependencies
+        run: |
+          set -euo pipefail
+          test -x /usr/lib/postgresql/16/bin/initdb
+          python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
+          python -m pip check
+      - name: Run only the three failed node IDs with disposable PostgreSQL
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          test "$(git write-tree)" = "$PRODUCT"
+          git diff --exit-code --quiet
+          ids=(
+            'tests/db/test_nexus_decision_genome_chain_pg.py::test_scheduled_tick_measures_then_persists_one_scoped_revision[fresh_shortfall]'
+            'tests/services/test_rag_service.py::test_hybrid_retrieval_reads_run_off_the_event_loop_and_together'
+            'tests/lint/test_no_unguarded_dict_coercion.py::test_backend_has_no_unguarded_dict_get_or_string_key_subscript_coercions'
+          )
+          report="$RUNNER_TEMP/failure-only.xml"
+          rc=0
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test DISABLE_AI=true \
+              PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+              "$4" -m pytest -p tests.offline_network_guard -p pytest_asyncio.plugin -p no:cacheprovider \
+              -q --tb=short --show-capture=no -o junit_family=legacy --junitxml="$5" "${@:6}"
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)" "$report" "${ids[@]}" || rc=$?
+          test -s "$report"
+          python - "$report" "${ids[@]}" <<'PY'
+          import sys
+          from xml.etree import ElementTree as ET
+          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+          actual = [c.attrib["file"] + "::" + c.attrib["name"] for c in cases]
+          if len(actual) != 3 or sorted(actual) != sorted(sys.argv[2:]):
+              raise SystemExit("Unexpected or incomplete selection")
+          for case, node in zip(cases, actual):
+              if any(case.find(tag) is not None for tag in ("skipped", "error", "failure")):
+                  raise SystemExit("Nonpassing case " + node)
+          PY
+          test "$rc" = 0
+          test "$(git write-tree)" = "$PRODUCT"
+          git diff --exit-code --quiet
+          printf 'Diagnostic only. No workflow or M1 regrade.\nRunner %s\nBase %s\nCorrected tree %s\n' "$GITHUB_SHA" "$BASE" "$PRODUCT" >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- PASS `%s`\n' "${ids[@]}" >> "$GITHUB_STEP_SUMMARY"
