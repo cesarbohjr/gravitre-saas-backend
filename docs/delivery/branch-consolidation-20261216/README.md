@@ -10881,3 +10881,13 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | changed_paths / evidence_urls | Delivery docs only. Code-health register, [gap ledger](../m1-gap-ledger.md#ch-75-retained-web-inputs), checklist, Master Plan, crosswalk and this README. |
 | passed / failed / not_run | Existing frozen install, 7.1.0 resolution, six producer and 3,167 Web cases, five joined assertions and build accepted in scope. ZIP and seven input hashes match. No new failure or CI run. |
 | status_by_requirement / remaining_blockers / next_action | CH-75 FIXED. Preserve the existing scoped Web verdict. Backend changed. Qualify one eligible integrated build separately before independent M1 review. |
+
+## Nexus capability reconciliation on 95889d51
+
+| Field | Record |
+| --- | --- |
+| development_sha / tree_sha | `95889d51d7be7120350d9a9148a023bae87ba979` / `14332130c59b4e9eade1a29a0bfdd8576d1fb9c9` |
+| track / milestone / requirement_ids / owner | Integration and Nexus · M1 Gate 4 · NEXUS-LEARN-001 and NEXUS-DG-001 |
+| changed_paths / evidence_urls | Remote documentation only. See [inventory changes, private source identities and regression hashes](../m1-gap-ledger.md#private-capability-reconciliation). Product, tests and workflow delta NOT INTEGRATED. |
+| passed / failed / not_run | Local manifest and workflow inputs 33 passed. Collector 26 passed and 2 failed before repair. Affected collector 29 passed after repair, zero skips. No hosted run or new comparison. |
+| status_by_requirement / remaining_blockers / next_action | Both gates open. Nexus must obtain evidence or owner dispositions per capability. Integration needs an authorized exact-source qualification that isolates held jobs, followed by independent review. No paid tests or activation. |

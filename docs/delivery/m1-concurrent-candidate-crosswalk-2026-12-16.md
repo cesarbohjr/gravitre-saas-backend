@@ -189,3 +189,5 @@ The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) adds sc
 **CH-11 · 2026-12-23 · Nexus · HELD.** [Function-level retention and caller evidence](m1-gap-ledger.md#ch-11-dormant-nexus-functions). Owner disposition complete for these three functions only. No runtime, release or capability acceptance.
 
 **CH-75 · Front / Integration · 2026-12-23.** [Verified unchanged Web tree and retained archive](m1-gap-ledger.md#ch-75-retained-web-inputs). Scoped Web PASS remains on `b823b3dd`. No new run or release credit.
+
+**Integration / Nexus · NEXUS-LEARN-001 + NEXUS-DG-001 · 2026-12-23.** [Private capability reconciliation](m1-gap-ledger.md#private-capability-reconciliation) covers 117 rows, eight revised mappings, 108 unverified learning dispositions and zero gate promotions. Local audit delta only. Product NOT INTEGRATED. No new acceptance evidence for ECO-001, ECO-002 or ECO-011.

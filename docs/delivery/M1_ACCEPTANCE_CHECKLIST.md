@@ -801,3 +801,5 @@ The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd
 **HELD by founder decision.** [Nexus retains the three dormant functions](m1-gap-ledger.md#ch-11-dormant-nexus-functions) as noncritical to current operation. Only their owner disposition is resolved. No capability gate or M1 acceptance status changed.
 
 **2026-12-23 · CH-75.** [Retained Web inputs](m1-gap-ledger.md#ch-75-retained-web-inputs) match development `6f45b9e6`. Credit the original frozen install and build on `b823b3dd` only. Final integrated acceptance remains open.
+
+**Gate 4 · 2026-12-23 · OPEN.** [Private capability reconciliation](m1-gap-ledger.md#private-capability-reconciliation) on the private overlay of `95889d51` covers the inventory contract and its dependencies. It adds no same-build journey, learner benefit, calibration, promotion or release credit. Keep the failed `00481dd5` comparison and prior scoped results at their original pins.
