@@ -795,3 +795,7 @@ The [private candidate review](m1-gap-ledger.md#private-candidate-review-00481dd
 ### NEXUS-DG-001 · Development timing diagnostic
 
 [Development diagnostic](m1-gap-ledger.md#decision-genome-timing-signal-00481dd5). The 30-day clock control and in-memory decision phases passed locally. Synthetic pooled advantage remains uncertain and one subgroup lost. G3-9/10 and Decision Genome benefit remain open. Retain the failed spent comparison and require independent review before scoring new inputs.
+
+### CH-11 · 2026-12-23
+
+**HELD by founder decision.** [Nexus retains the three dormant functions](m1-gap-ledger.md#ch-11-dormant-nexus-functions) as noncritical to current operation. Only their owner disposition is resolved. No capability gate or M1 acceptance status changed.

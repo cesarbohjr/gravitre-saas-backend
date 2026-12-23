@@ -185,3 +185,5 @@ The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) adds sc
 ### NEXUS-DG-001 · G3-9/10 · Timing signal
 
 [Development diagnostic](m1-gap-ledger.md#decision-genome-timing-signal-00481dd5). Engineering evidence only on private 00481dd5. Independent review accepted the loss decomposition and stop. No product integration, capability disposition, original 43-finding release grade or M1 acceptance changed.
+
+**CH-11 · 2026-12-23 · Nexus · HELD.** [Function-level retention and caller evidence](m1-gap-ledger.md#ch-11-dormant-nexus-functions). Owner disposition complete for these three functions only. No runtime, release or capability acceptance.

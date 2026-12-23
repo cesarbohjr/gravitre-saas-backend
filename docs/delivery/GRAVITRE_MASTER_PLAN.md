@@ -1429,3 +1429,5 @@ The [local qualification](m1-gap-ledger.md#local-qualification-00481dd5) resolve
 ### Decision Genome · timing and selection
 
 [Development diagnostic](m1-gap-ledger.md#decision-genome-timing-signal-00481dd5). The synthetic update-age signal reversed across buying processes. The empirical selector lost 105 won selections in negotiation. NEXUS-DG-001 stays open. Nexus must address decision uncertainty and preserve useful switching before a new comparison is considered. No new grade or runtime change.
+
+**M1 Gate 4 · 2026-12-23 · CH-11 HELD.** [Cesar assigned three dormant functions to Nexus](m1-gap-ledger.md#ch-11-dormant-nexus-functions). Each remains noncritical and requires demonstrated need and separate approval before activation or retirement. No learning credit or scope exception.

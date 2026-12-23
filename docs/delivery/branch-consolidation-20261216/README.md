@@ -10861,3 +10861,13 @@ Cesar chose [explicit current workspace opt-in](../m1-gap-ledger.md#f3-workspace
 | changed_paths / evidence_urls | Delivery documents only. [Diagnostic, private evidence digest and review](../m1-gap-ledger.md#decision-genome-timing-signal-00481dd5). |
 | passed / failed / not_run | Timing control and two offline clock phases passed. Negotiation lost 105 wins versus control. Previous benefit FAIL stands. No new signed study or CI. |
 | status_by_requirement / remaining_blockers / next_action | OPEN. Read-only core_review accepted the diagnosis and stop only. Nexus to predeclare uncertainty, retained strategy, harm, null and switch coverage. Independent approval of protocol and frozen inputs required before scoring. |
+
+## CH-11 dormant Nexus functions
+
+| Field | Record |
+| --- | --- |
+| track / milestone / requirement_ids / owner | Nexus · M1 Gate 4 · CH-11 · Nexus owns the retained functions. Integration records the decision. |
+| development_sha / tree_sha | Reviewed source `a0e119d41c8d054c6fb921ab557b660d32f4343f` / `4ddb82f69eb93d363767cccea26cb78f22939379`. |
+| changed_paths / evidence_urls | Under docs/delivery, m1-code-health-register.md, [m1-gap-ledger.md](../m1-gap-ledger.md#ch-11-dormant-nexus-functions), M1_ACCEPTANCE_CHECKLIST.md, GRAVITRE_MASTER_PLAN.md, m1-concurrent-candidate-crosswalk-2026-12-16.md and this README. |
+| passed / failed / not_run | Caller evidence reconciled. No new test verdict. No CI, training, research or activation. |
+| status_by_requirement / remaining_blockers / next_action | CH-11 HELD by Cesar on 2026-12-23 at 10:19 Pacific. All three functions are dormant and noncritical. Nexus must show need and obtain separate approval before activating or retiring any one. Individual capability gates are unchanged. Independent M1 acceptance remains open. |
