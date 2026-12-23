@@ -28,6 +28,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.objective_revision_copy import SPOKEN_EXPLANATIONS
+
 GOAL_PROGRESS_TOOL_KEYS = frozenset({"assistantobjectiveprogress", "getobjectiveprogress", "objectiveprogress"})
 
 
@@ -206,6 +208,10 @@ def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | N
         if current is not None:
             against = f", against a target of {target}" if target is not None else ""
             parts.append(f"Measured independently, {metric} stands at {current}{against}.")
+    # Keep the current turn's saved reason separate from the measured result.
+    explanation = result.get("planRevisionExplanation")
+    if isinstance(explanation, str) and explanation in SPOKEN_EXPLANATIONS:
+        parts.append(explanation)
     statement = str(result.get("statement") or "").strip()
     lead = f"On {statement.rstrip('.')}: " if statement else ""
     return lead + " ".join(parts)

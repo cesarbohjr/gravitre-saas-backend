@@ -80,6 +80,15 @@ def plan(name, source, changed, sha):
             if f"        {key}: [{values}]\n" not in source:
                 raise ValueError(f"review matrix for {job}")
             matrix[job] = {key: values.split(", ")}
+    held = {}
+    if name == "m1-unattended-adaptive":
+        exclusions = re.findall(r"^          - arm: (.+)$", source, re.M)
+        if exclusions != ["update-approve", "update-recover", "update-dated"] or "        exclude:\n" not in source:
+            raise ValueError("review CRM hold matrix")
+        held = {"update-approve": "held", "update-recover": "held", "update-dated": "depends on restart pair"}
+        matrix["signed-in-s2"]["arm"] = [arm for arm in matrix["signed-in-s2"]["arm"] if arm not in held]
+    if name == "m1-nexus-saved-decision":
+        held = {"CRM comparison and preflight": "held"}
     # Capture upload names only. Download names do not establish a producer.
     uploads = []
     for section in source.split("uses: actions/upload-artifact@")[1:]:
@@ -87,19 +96,22 @@ def plan(name, source, changed, sha):
         artifact = re.search(r"^          name: (.+)$", step, re.M)
         if not artifact:
             raise ValueError(f"review artifact for {name}")
+        if name == "m1-unattended-adaptive" and artifact[1] == "m1-unattended-spine-summary":
+            continue
         uploads.append(artifact[1].replace("$" + "{{ github.sha }}", sha))
     if not uploads and name != "m1-web-code-health":
         raise ValueError(f"missing upload for {name}")
     hits = None if changed is None else [p for p in paths if any(matches(p, f) for f in changed)]
     boundary = {
-        "m1-nexus-saved-decision": "HOLD for study scope review",
+        "m1-nexus-saved-decision": "Signed replan and review controls only. CRM study held.",
+        "m1-unattended-adaptive": "Five eligible journeys only. Full pair and spine unavailable.",
         "m1-backend-sharded-health": "Verify provider job remains deferred before any run",
         "msp-owner-create-qualification": "Use nested backend job, no duplicate dispatch",
         "m1-consolidated-migration-qualification": "Disposable replay only",
         "m1-voice-platform-isolated": "Synthetic only",
     }.get(name, "Check existing evidence first")
     return dict(workflow=f".github/workflows/{name}.yml", jobs=jobs, matrix=matrix,
-                boundary=boundary,
+                boundary=boundary, held=held,
                 upload_names=uploads, require_job_logs=True, push_filters=paths,
                 matched_filters=hits, shared_path=SHARED in paths,
                 dispatch_declared="\n  workflow_dispatch:" in source,
@@ -126,7 +138,7 @@ def manifest(sha, tree, before):
                     "Require same SHA/tree, run and attempt per group, successful jobs, logs and artifacts.",
                     "Keep eight signed arms and both summaries together. Independent review still required.",
                     "Count MSP once under backend. Require ENGINEERING_QUALIFIED with all ten shards.",
-                    "Hold signed-replan pending scope review. Never restart a stopped study from this plan.",
+                    "CRM comparison and UPDATE arms held. Require separate full evidence for certification.",
                     "No live providers, provider sandbox, device qualification or deployment.",
                 ])
 

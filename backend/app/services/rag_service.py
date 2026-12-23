@@ -22,7 +22,7 @@ from app.rag.hybrid_rerank import (
     rrf_merge,
 )
 from app.ml.learning_to_rank import get_weight_for_org
-from app.ml.source_reliability import apply_reliability_adjustment, fetch_source_reliability_scores
+from app.ml.source_reliability import RELIABILITY_WEIGHT, apply_reliability_adjustment, fetch_source_reliability_scores
 from app.rag.contextual_enrichment import build_document_synopsis
 from app.rag.retrieval import fetch_bm25_corpus, search_chunks
 from app.services.model_router import TaskType, get_model_router
@@ -30,6 +30,7 @@ from app.services.rag_outcome_tracking import record_retrieval_outcomes
 from app.services.cache_service import get_cache_service
 from app.services.latency_tracking import log_pipeline_latency
 from app.services.rag_cache_helpers import EMBEDDING_TTL_SECONDS, RETRIEVAL_TTL_SECONDS, retrieval_cache_parts
+from app.services.org_learning_profile_service import get_org_learning_profile_service
 from app.workflows.repository import get_supabase_client
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.core.io_pool import run_io
@@ -156,11 +157,22 @@ class RAGService:
             org_id, self.settings
         )
         # A permission or artifact change can change the final ordering before TTL expiry.
-        learned_weight = await get_weight_for_org(org_id, self.settings, client)
-        cache_parts += ("reliability_weight", str(learned_weight))
+        profile = get_org_learning_profile_service(self.settings)
+        stamp = await profile.current_private_outcome_opt_in(org_id)
+        learned_weight = await get_weight_for_org(org_id, self.settings, client) if stamp else RELIABILITY_WEIGHT
+        neutral_parts = cache_parts + ("private_outcomes", "off", "reliability_weight", str(RELIABILITY_WEIGHT))
+        cache_parts = (
+            cache_parts + ("private_outcomes", stamp, "reliability_weight", str(learned_weight))
+            if stamp else neutral_parts
+        )
         cached_payload = cache.get_sync("retrieval", *cache_parts)
         if isinstance(cached_payload, dict) and cached_payload.get("rows") is not None:
             await cache.record_hit("retrieval")
+            # Hit accounting yields. Never deliver an earlier enrollment's ordering.
+            if stamp and stamp != await profile.current_private_outcome_opt_in(org_id):
+                stamp, learned_weight, cache_parts = None, RELIABILITY_WEIGHT, neutral_parts
+                cached_payload = None
+        if isinstance(cached_payload, dict) and cached_payload.get("rows") is not None:
             cached_metrics = safe_normalize_stored_dict(cached_payload, key='metrics')
             cached_metrics["cache_hit"] = True
             if message_id:
@@ -300,7 +312,12 @@ class RAGService:
                 *rerank_cache_parts,
             )
         rerank_ms = int((time.monotonic() - rerank_started) * 1000)
-        reliability_scores = await fetch_source_reliability_scores(org_id, client)
+        # The retrieval may have outlived consent while the embedding was running.
+        reliability_scores = {}
+        if stamp and stamp == await profile.current_private_outcome_opt_in(org_id):
+            reliability_scores = await fetch_source_reliability_scores(org_id, client)
+        if stamp and stamp != await profile.current_private_outcome_opt_in(org_id):
+            reliability_scores, learned_weight, cache_parts = {}, RELIABILITY_WEIGHT, neutral_parts
         reranked = apply_reliability_adjustment(reranked, reliability_scores, learned_weight)
         retrieval_latency_ms = int((time.monotonic() - retrieval_started) * 1000)
         if message_id:

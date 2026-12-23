@@ -194,8 +194,11 @@ def assistant_objective_progress(
         progress = read_objective_progress(client, org_id, environment_name, objective)
     except ObjectiveReadRefused as refused:
         return {"error": _REFUSALS[refused.code], "refusal": refused.code, "scope": scope}
+    history = progress.get("planHistory") or []
+    explanation = history[0].get("explanation") if history else None
     return {
         "objectiveId": progress["objectiveId"],
+        **({"planRevisionExplanation": explanation} if explanation else {}),
         "statement": progress["statement"],
         "status": progress["status"],
         "metricKey": progress["metricKey"],

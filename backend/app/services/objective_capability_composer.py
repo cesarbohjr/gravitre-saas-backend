@@ -1152,7 +1152,7 @@ def strategy_comparison(plan: dict[str, Any]) -> dict[str, Any]:
             item["historicalInterval95"] = [max(0.0, center-half), min(1.0, center+half)]
         candidates.append(item)
     return {
-        "policy": "readiness_then_primary_metric_then_qualified_observed_rate_then_stable_key",
+        "policy": plan.get("strategyPolicy", "readiness_then_primary_metric_then_qualified_observed_rate_then_stable_key"),
         "candidates": candidates,
         "blockedAlternatives": [u["playKey"] for u in plan.get("unlocks") or []],
         "forecast": None,
@@ -1165,6 +1165,7 @@ def strategy_comparison(plan: dict[str, Any]) -> dict[str, Any]:
 def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                    evidence: dict[str, dict[str, Any]] | None = None,
                    source_evidence: dict[str, Any] | None = None,
+                   previous_steps: list[dict[str, Any]] | None = None,
                    without_result: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
     """Strongest achievable plan: direct, ready Plays first; no evidence overrides readiness.
 
@@ -1174,6 +1175,10 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
     them, so the caller sees an unchanged approach and records that instead.
     """
     order = {"ready": 0, "degraded": 1, "blocked": 2}
+    scoped = bool(contract.get("metricKey") and evidence and any(
+        isinstance(v, dict) and "segment" in v for v in evidence.values()))
+    if scoped and not _complete_history(contract, resources, evidence):
+        scoped, evidence = False, None
     include_evidence = evidence is not None
     evidence = evidence or {}
     packet = source_evidence or {}
@@ -1246,7 +1251,13 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
         **({"triedWithoutResult": [{"playKey": r["playKey"], "name": r["name"]} for r in tried]} if tried else {}),
     }
 
+    # Unscoped analytics can still inspect the raw rate ranking. Goal plans
+    # admit only complete, metric-bound ledger reads, or the no-reuse control.
+    if scoped or not include_evidence:
+        result["strategyPolicy"] = "verified_play_wilson_retention_v1"
     result["strategyComparison"] = strategy_comparison(result)
+    if scoped:
+        _guard_strategy_order(result, previous_steps or [])
     return result
 
 
@@ -1269,6 +1280,96 @@ def _has_rankable_evidence(plan: dict[str, Any]) -> bool:
     return False
 
 
+def _complete_history(contract: dict, resources: list[dict], evidence: dict) -> bool:
+    return (bool(evidence) and set(evidence) == {r["playKey"] for r in resources}
+            and all(_applicable_history(contract.get("metricKey"), key, row)
+                    for key, row in evidence.items()))
+
+
+def _applicable_history(metric: str, key: str, item: dict[str, Any]) -> bool:
+    """Require the same bindings and rounded proportions as the verified reader."""
+    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
+    from app.services.strategy_performance_ledger import VERIFIED_COHORT_LIMIT
+
+    if (not metric or not isinstance(item, dict) or item.get("stale")
+            or item.get("strategyKey") != play_strategy_key(key)
+            or item.get("segment") != objective_segment_key(metric)):
+        return False
+    count, rate = item.get("decidedSamples"), item.get("winRate")
+    if type(count) is not int or not 0 <= count <= VERIFIED_COHORT_LIMIT:
+        return False
+    if not count:
+        return rate is None
+    if type(rate) not in (int, float) or not 0 <= rate <= 1:
+        return False
+    observed = round(rate * count) / count
+    return rate in (observed, round(observed, 4))
+
+
+def _guard_strategy_order(plan: dict[str, Any], previous: list[dict[str, Any]]) -> None:
+    """Guard a complete, scoped proposal before the Goal can adopt its order."""
+    steps = plan["steps"]
+    selection = plan["strategySelection"]
+    selection["evidenceUsed"] = False
+    if len(steps) < 2:
+        return
+
+    def tier(step):
+        direct = step["movesPrimary"] or step.get("measurementEligibility") == "advisory"
+        return step["status"] != "ready", not direct
+
+    rows = {r["playKey"]: r for r in plan["strategyComparison"]["candidates"]}
+    # An observed decline below the evidence floor ends the old preference.
+    # Never explain the decline as revocation or expiry without provenance.
+    from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
+
+    prior = {}
+    if previous:
+        incumbent = previous[0]["playKey"]
+        supported = set()
+        for step in previous:
+            count = (step.get("strategyEvidence") or {}).get("decidedSamples")
+            if (step.get("movesPrimary") and step.get("status") == "ready"
+                    and type(count) is int and count >= MIN_SAMPLES_FOR_UCB):
+                supported.add(step["playKey"])
+        # An empty reference can have led only because the observed peers
+        # lost. In that case the supporting history belongs to those peers.
+        basis = {incumbent} if incumbent in supported else supported
+        if (incumbent in rows and rows[incumbent]["readiness"] == "ready"
+                and all(rows.get(k, {}).get("evidenceState") == "qualified" for k in basis)):
+            prior = {step["playKey"]: i for i, step in enumerate(previous)}
+    grounding = plan.get("sourceGrounding")
+    grounded = set((grounding or {}).get("rankedPlayKeys", []))
+    # Restore the saved order only among peers. Availability and explicit
+    # removal of a failed approach take precedence over historical results.
+    steps.sort(key=lambda s: (tier(s), prior.get(s["playKey"], len(prior)),
+                              s["playKey"] not in grounded, s["playKey"]))
+    peers = [s for s in steps if tier(s) == (False, False)]
+    if len(peers) >= 2 and all(s["movesPrimary"] and s.get("measurementEligibility") in (None, "receipt_required")
+                               for s in peers):
+        bounds = {}
+        for step in peers:
+            key = step["playKey"]
+            row = rows[key]
+            if row["evidenceState"] == "qualified":
+                bounds[key] = row["historicalInterval95"]
+            elif row["decidedSamples"] == 0:
+                # The existing empty-history reference is neutral, never a measured win.
+                bounds[key] = (0.5, 0.5)
+            else:
+                break
+        else:
+            leader = max(peers, key=lambda s: bounds[s["playKey"]][0])
+            if (leader is not peers[0] and bounds[leader["playKey"]][0] >
+                    max(bounds[s["playKey"]][1] for s in peers if s is not leader)):
+                steps.remove(leader)
+                steps.insert(0, leader)
+                selection["evidenceUsed"] = True
+    if grounding:
+        grounding["rankedPlayKeys"] = [s["playKey"] for s in steps if s["playKey"] in grounded]
+    plan["strategyComparison"] = strategy_comparison(plan)
+
+
 def plan_objective(
     client: Any,
     org_id: str,
@@ -1282,6 +1383,7 @@ def plan_objective(
     constraints: dict[str, Any] | None = None,
     planning_context: Any = None,
     existing_contract: dict[str, Any] | None = None,
+    previous_steps: list[dict[str, Any]] | None = None,
     target_window: Any = _WINDOW_UNSET,
     target_currency: str | None = None,
     research_actor_id: str | None = None,
@@ -1340,9 +1442,9 @@ def plan_objective(
                 environment_name=environment_name, environment_id=workspace_id, settings=settings,
                 decision_at=decision_at,
             )
-            evidence_complete = bool(evidence) and set(evidence) == {r["playKey"] for r in resources}
+            evidence_complete = _complete_history(contract, resources, evidence)
             plan = recommend_plan(contract, resources, evidence=evidence if evidence_complete else None,
-                                  without_result=without_result,
+                                  without_result=without_result, previous_steps=previous_steps,
                                   **({"source_evidence": source_packet} if source_packet is not None else {}))
         else:
             plan = recommend_plan(contract, resources, without_result=without_result)
@@ -1840,6 +1942,84 @@ def _revision_id(plan: Any) -> str | None:
         return None
 
 
+def _saved_ranking_explanation(plans: list[dict], environment: str | None) -> str | None:
+    """Describe a recorded input change without re-ranking or inferring why evidence disappeared."""
+    current = plans[0].get("estimated_impact") or {}
+    reason = current.get("reason")
+    if reason not in ("requested", "scheduled", "verified_strategy_change"):
+        return None
+    from app.services import objective_revision_copy as copy
+
+    unknown = copy.SCHEDULED_REVIEW if reason == "scheduled" else copy.UNKNOWN_REVISION
+    if len(plans) < 2 or not _revision_id(plans[0]) or not environment or current.get("environmentId") != environment:
+        return unknown
+    previous = plans[1].get("estimated_impact") or {}
+    # Unconfirmed or unsupported definitions have no frozen identity. Two omissions
+    # do not establish comparability. Accept only the digest written by this contract.
+    contract_id = current.get("performanceContractId")
+    if not isinstance(contract_id, str) or not re.fullmatch(r"[0-9a-f]{64}", contract_id):
+        return unknown
+    if (not _revision_id(plans[1]) or current.get("predecessorId") != _revision_id(plans[1])
+            or previous.get("environmentId") != environment
+            or previous.get("performanceContractId") != contract_id
+            or type(previous.get("revision")) is not int or type(current.get("revision")) is not int
+            or current["revision"] != previous["revision"] + 1):
+        return unknown
+
+    from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
+
+    def snapshot(impact: dict) -> tuple[dict[str, int], bool] | None:
+        comparison = impact.get("strategyComparison")
+        selection = impact.get("strategySelection")
+        if (not isinstance(comparison, dict) or not isinstance(selection, dict)
+                or comparison.get("decisionAuthority") != "recommendation_only"
+                or selection.get("source") != "strategy_performance_ledger"):
+            return None
+        rows = comparison.get("candidates")
+        if not isinstance(rows, list) or not rows:
+            return None
+        counts = {}
+        for rank, row in enumerate(rows, 1):
+            if not isinstance(row, dict):
+                return None
+            key, samples = row.get("playKey"), row.get("decidedSamples")
+            if (not isinstance(key, str) or not key or key in counts
+                    or type(row.get("rank")) is not int or row["rank"] != rank
+                    or row.get("readiness") != "ready" or row.get("movesPrimary") is not True
+                    or row.get("shortfallReview") is not None
+                    or type(samples) is not int or samples < 0
+                    or row.get("evidenceState") not in ("qualified", "insufficient")):
+                return None
+            # "Insufficient" can also mean malformed rate data at or above the floor.
+            if (samples >= MIN_SAMPLES_FOR_UCB) != (row["evidenceState"] == "qualified"):
+                return None
+            rate = row.get("observedWinRate")
+            if row["evidenceState"] == "qualified" and (type(rate) not in (float, int) or not 0 <= rate <= 1):
+                return None
+            counts[key] = samples
+        if selection.get("evidenceUsed") is True and any(r["evidenceState"] == "qualified" for r in rows):
+            return counts, True
+        if selection.get("evidenceUsed") is False and all(r["evidenceState"] == "insufficient" for r in rows):
+            return counts, False
+        return None
+
+    before, after = snapshot(previous), snapshot(current)
+    if not before or not after:
+        return unknown
+    old_counts, old_used = before
+    new_counts, new_used = after
+    policy = current["strategyComparison"].get("policy")
+    if not policy or policy != previous["strategyComparison"].get("policy") or old_counts.keys() != new_counts.keys():
+        return unknown
+    if list(old_counts) == list(new_counts):
+        return copy.UNCHANGED_ORDER
+    if old_used and not new_used and any(new_counts[k] < n for k, n in old_counts.items()):
+        return copy.FEWER_SAMPLES
+    if new_used and not old_used and any(new_counts[k] > n for k, n in old_counts.items()):
+        return copy.ENOUGH_SAMPLES
+    return unknown
+
+
 def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
     rows = (
         client.table("goals").select("*").eq("org_id", org_id).eq("id", objective_id).eq("category", GOAL_CATEGORY).limit(1).execute().data
@@ -1864,6 +2044,10 @@ def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any
         {"revision": (p.get("estimated_impact") or {}).get("revision"), "reason": (p.get("estimated_impact") or {}).get("reason")}
         for p in plans
     ]
+    if plans:
+        explanation = _saved_ranking_explanation(plans, (metrics.get("contract") or {}).get("environmentId"))
+        if explanation:
+            goal["planHistory"][0]["explanation"] = explanation
     return goal
 
 
@@ -2207,7 +2391,7 @@ def replan_objective(
             environment_name=environment_name,
             settings=settings,
             constraints=contract.get("constraints"),
-            existing_contract=contract, decision_at=decision_at,
+            existing_contract=contract, decision_at=decision_at, previous_steps=previous,
             **({"without_result": without_result} if without_result else {}),
         )
     prior_verdict = previous_impact.get("datedVerdict") or {}

@@ -5,33 +5,9 @@ on:
   push:
     branches: [development]
     paths:
-      - '.github/workflows/msp-owner-create-qualification.yml'
-      - 'scripts/ci/qualify-msp-first-client.sh'
+      # All other original push inputs are covered by the mandatory nested
+      # msp-stack job. Keep the standalone source-helper trigger.
       - 'scripts/ci/msp-qualification-source.sh'
-      - 'backend/app/services/msp_program.py'
-      - 'backend/app/routers/msp_program.py'
-      - 'backend/app/billing/msp_billing.py'
-      - 'backend/tests/integration/test_msp_owner_create.py'
-      - 'backend/tests/integration/test_msp_database_security.py'
-      - 'backend/tests/integration/test_msp_rest_isolation.py'
-      - 'backend/tests/integration/test_msp_live_acceptance.py'
-      - 'backend/tests/integration/test_msp_local_config.py'
-      - 'backend/tests/integration/msp_local_config.py'
-      - 'backend/tests/integration/msp_qualification_nodeids.py'
-      - 'backend/tests/integration/seed_msp_test_organizations.py'
-      - 'backend/app/routers/msp_delegations.py'
-      - 'backend/app/services/msp_delegat*.py'
-      - 'backend/app/services/msp_org_context.py'
-      # Core's workspace transaction: registered route test and PostgreSQL controls.
-      - 'backend/tests/integration/test_workspace_creation_registered.py'
-      - 'backend/tests/integration/test_voice_assignment_registered.py'
-      - 'backend/app/services/conversational_execution_service.py'
-      - 'backend/app/operators/agent_jobs.py'
-      - 'backend/tests/db/test_atomic_workspace_creation_pg.py'
-      - 'backend/tests/db/pg_harness.py'
-      - 'backend/app/routers/org.py'
-      # A new migration changes the replayed ledger, so rerun the qualification.
-      - 'supabase/migrations/**'
 permissions:
   contents: read
 jobs:

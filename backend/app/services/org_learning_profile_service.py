@@ -10,6 +10,31 @@ from app.core.io_pool import run_io
 from app.workflows.repository import get_supabase_client
 
 
+PRIVATE_OUTCOME_KEY = "private_outcome_consent"
+
+
+def private_outcome_stamp(org_id: str, choice: Any) -> str | None:
+    """Only an explicit workspace choice covers aggregate use, never training or upgrades."""
+    if (
+        not isinstance(choice, dict)
+        or choice.get("org_id") != org_id
+        or choice.get("enabled") is not True
+        or not isinstance(choice.get("actor_id"), str)
+        or not choice["actor_id"].strip()
+        or choice.get("revoked_at") is not None
+        or choice.get("disabled_at") is not None
+    ):
+        return None
+    try:
+        stamp = choice.get("changed_at")
+        changed = datetime.fromisoformat(stamp)
+    except (ValueError, TypeError):
+        return None
+    if changed.tzinfo is None or changed > datetime.now(timezone.utc):
+        return None
+    return stamp
+
+
 class OrgLearningProfileService:
     SETTINGS_KEY = "learning_profile"
 
@@ -39,6 +64,25 @@ class OrgLearningProfileService:
             return profile
         except Exception:  # noqa: BLE001
             return {"segments": {}}
+
+    def private_outcome_opt_in(self, org_id: str) -> str | None:
+        """Read the current workspace enrollment before using private data or cached results."""
+        if not isinstance(org_id, str) or not org_id or org_id.strip() != org_id:
+            return None
+        try:
+            rows = (
+                self._client().table("organizations")
+                .select(f"id, {PRIVATE_OUTCOME_KEY}")
+                .eq("id", org_id).limit(1).execute().data
+            )
+            if len(rows) != 1 or rows[0]["id"] != org_id:
+                return None
+            return private_outcome_stamp(org_id, rows[0].get(PRIVATE_OUTCOME_KEY))
+        except Exception:  # Missing, malformed or unavailable settings are neutral.
+            return None
+
+    async def current_private_outcome_opt_in(self, org_id: str) -> str | None:
+        return await run_io(self.private_outcome_opt_in, org_id)
 
     async def update_segment_weight(
         self,

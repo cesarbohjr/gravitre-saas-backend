@@ -251,6 +251,9 @@ async def test_retrieval_ranker_consent_changes_same_candidate_order(mock_settin
         patch("app.services.rag_service.fetch_source_reliability_scores", AsyncMock(
             return_value={"one": 0.0, "two": 1.0, "three": 0.5}
         )),
+        # Aggregate reuse is a separate prerequisite. Vary only ranker training consent.
+        patch("app.services.org_learning_profile_service.OrgLearningProfileService.private_outcome_opt_in",
+              new=lambda self, key: "2026-01-01T00:00:00+00:00" if key == org else None),
         patch("app.ml.training_consent.get_supabase_client", return_value=consent_db),
         patch("app.ml.learning_to_rank.get_model_registry", return_value=registry),
     ):

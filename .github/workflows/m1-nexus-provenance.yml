@@ -102,6 +102,7 @@ on:
       - 'backend/app/services/strategy_performance_ledger.py'
       - 'backend/app/services/task_classifier.py'
       - 'backend/app/services/tool_connector_selector.py'
+      - 'backend/app/services/ticket_sla_warning.py'
       - 'backend/app/services/tool_registry.py'
       - 'backend/app/services/tool_result_summarizer.py'
       - 'backend/app/services/training_signal_service.py'

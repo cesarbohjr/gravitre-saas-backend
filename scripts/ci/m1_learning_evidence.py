@@ -168,6 +168,8 @@ def reconcile(manifest, index, blobs):
                                      **({"archive": archive_for(p, ident)} if "shards" in p or "shared_shard" in p else {}),
                                      "run_dependency_drift": changes[name],
                                      "harness_changed": blobs.get(p["harness"]) != p["harness_blob"]})
+        missing = sorted("backend/" + path for path in paths if "backend/" + path not in blobs)
+        require(not missing, f"missing current capability source for {ident} {missing}")
         rows[ident] = {
             "audit_owner": index["owner"], "registry_custodian": manifest["custodian"],
             "historical": item, "gate": item["gate"],

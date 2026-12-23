@@ -10,6 +10,9 @@ import os
 oracle = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))
 connector = runpy.run_path(str(Path(__file__).with_name("connector_evidence.py")))
 
+limited = sys.argv[1:2] == ["--freshservice-create-only"]
+if limited:
+    del sys.argv[1]
 if (len(sys.argv) != 6
         or any(not re.fullmatch(r"[a-f0-9]{40}", value) for value in sys.argv[2:5])
         or not re.fullmatch(r"[a-f0-9]{64}", sys.argv[5])):
@@ -337,6 +340,35 @@ same_pin = all(checks.values()) and all(s1_checks.values())
 sdk_cases = connector["read_verified"](
     root / s1_names[0] / "connector-cases.json", commit, tree, actions_runs[s1_names[0]])
 review_inputs = (sdk_cases is not None and set(result_digests) == {*actions_runs, dated_name})
+if limited:
+    # Separate evidence class. Never emit a full pair or a shared-engine verdict.
+    allowed = {*s1_names, *s2_names, reject_name}
+    present = {p.name for p in root.iterdir()}
+    verified_stacks = [stack_proofs[n] for n in sorted(allowed) if stack_proofs[n]]
+    scoped = {
+        "exact_artifact_set": present == allowed == set(result_digests),
+        "same_attempt": all(actions_runs[n] and str(actions_runs[n]["attempt"]) ==
+                            os.environ.get("GITHUB_RUN_ATTEMPT") for n in allowed),
+        "distinct_stacks": all(len({p[k] for p in verified_stacks}) == len(allowed)
+                               for k in ("container_digest", "cluster_digest")),
+        "signed_create_and_freshservice": same_pin,
+        "rejection": all(reject_checks.values()),
+        "policy": all(policy_checks.values()),
+        "registered_oracles": all(oracle_checks.values()),
+        "paired_create": create_digest is not None,
+        "connector_controls": sdk_cases is not None,
+    }
+    print(json.dumps(dict(scope="freshservice-create-only", candidate=commit, tree=tree,
+        run_id=expected_run_id, attempt=os.environ.get("GITHUB_RUN_ATTEMPT"),
+        held=["update-approve", "update-recover"], not_run=["update-dated", "full_compare", "spine"],
+        m1_certified=False, gate3_certified=False, same_engine_certified=False,
+        checks=scoped, create_checks=checks, s1_checks=s1_checks, rejection_checks=reject_checks,
+        approval_policy_checks=policy_checks, paired_create_sha256=create_digest,
+        registered_oracle_checks=oracle_checks, registered_oracle_status_by_auto=oracle_summary,
+        registered_oracle_sub_invariants={k: reports[k]["criteria"] if oracle_checks[k] else {} for k in reports},
+        connector_case_evidence=sdk_cases, journey_result_sha256=result_digests), sort_keys=True))
+    sys.exit(0 if all(scoped.values()) else 1)
+
 print(json.dumps(dict(paired_create_verified=create_digest is not None, paired_create_sha256=create_digest,
     checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
     connector_case_evidence=sdk_cases, journey_result_sha256=result_digests,

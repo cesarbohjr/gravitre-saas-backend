@@ -21,6 +21,7 @@ from app.services.domain_routing_policy import apply_model_selection_policy
 
 from app.services.nexus_planner_decision import PlannerDecision, issue_planner_decision
 from app.services.nexus_scoped_llm_reader import LLMReadScope, read_scoped_llm_choice
+from app.services.org_learning_profile_service import get_org_learning_profile_service
 from app.workflows.repository import get_supabase_client
 
 logger = logging.getLogger(__name__)
@@ -204,6 +205,10 @@ class ModelSelector:
         segment_key: str,
         fallback_segment_key: str,
     ) -> str:
+        profile = get_org_learning_profile_service(self.settings)
+        stamp = await profile.current_private_outcome_opt_in(org_id)
+        if not stamp:
+            return default_model
         keys = [build_model_strategy_key(name) for name in deployed]
         default_key = build_model_strategy_key(default_model)
         pref = await get_strategy_performance_ledger(self.settings).choose_preferred_strategy(
@@ -213,6 +218,8 @@ class ModelSelector:
             segment_key=segment_key,
             fallback_segment_key=fallback_segment_key,
         )
+        if stamp != await profile.current_private_outcome_opt_in(org_id):
+            return default_model
         selected = str(pref.get("selected_key") or default_key)
         if selected.startswith("model:"):
             model_name = selected.split(":", 1)[1]
@@ -236,6 +243,11 @@ class ModelSelector:
         candidate_keys = [f"llm:{tier}" for tier in tiers]
         provider_keys = list(PROVIDER_STRATEGY_KEYS)
         default_provider = str(getattr(self.settings, "preferred_ai_provider", "openai") or "openai")
+        baseline = {**base, "preferred_provider": default_provider, "segment_key": segment_key}
+        profile = get_org_learning_profile_service(self.settings)
+        stamp = await profile.current_private_outcome_opt_in(org_id)
+        if not stamp:
+            return baseline
         ledger = get_strategy_performance_ledger(self.settings)
         # The tier and provider preferences are independent ledger reads.
         pref, provider_pref = await asyncio.gather(
@@ -280,6 +292,8 @@ class ModelSelector:
                 classification=classification,
             )
             base = meta.apply_model_soft_prior(base, guidance, ledger_reason=str(pref.get("reason") or ""))
+        if stamp != await profile.current_private_outcome_opt_in(org_id):
+            return baseline
         return base
 
     async def _org_has_deployed_model(self, org_id: str, catalog_name: str) -> bool:

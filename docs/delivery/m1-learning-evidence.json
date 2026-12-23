@@ -2,7 +2,7 @@
   "schema": "gravitre.m1.learning-evidence/v1",
   "owner": "Integration",
   "source": "backend/app/ml/genome_coverage_manifest.json",
-  "source_blob": "68a65b355cf5ddad195548f27707d5affb0442cc",
+  "source_blob": "31c7d90c79c757210e67416592627322fc6dab3c",
   "runs": {
     "withdraw": {
       "run": 51021905644,

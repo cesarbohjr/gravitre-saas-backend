@@ -1,13 +1,15 @@
 """Phase 15: Settings API."""
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
+from postgrest.exceptions import APIError
 from supabase import create_client
 from app.core.db import shared_service_client
 
@@ -16,6 +18,7 @@ from app.config import Settings, get_settings
 from app.core.org_state_cache import invalidate_org_state
 from app.core.supabase_response import response_error
 from app.services.org_member_invite_service import invite_org_member_by_email
+from app.services.org_learning_profile_service import PRIVATE_OUTCOME_KEY, private_outcome_stamp
 from app.services.model_policy_service import load_org_model_policy, normalize_model_policy, save_org_model_policy
 from app.services.memory_entity_embeddings_settings import (
     load_memory_entity_embeddings_settings,
@@ -1159,6 +1162,23 @@ DEFAULT_ACCENT_COLOR = "#2E9E5B"
 class WorkspaceDefaultsUpdateRequest(BaseModel):
     accentColor: str | None = None
     timeZone: str | None = None
+    privateOutcomeOptIn: StrictBool = False
+
+
+def _workspace_row(client: Any, org_id: str, *, require_choice: bool = False) -> dict[str, Any]:
+    try:
+        rows = (client.table("organizations").select(f"id, settings, {PRIVATE_OUTCOME_KEY}")
+                .eq("id", org_id).limit(1).execute().data or [])
+    except APIError as exc:
+        if exc.code not in {"42703", "PGRST204"} or PRIVATE_OUTCOME_KEY not in str(exc):
+            raise
+        # While the additive column is absent, existing workspace defaults still work.
+        if require_choice:
+            raise HTTPException(status_code=503, detail="Workspace choice unavailable") from exc
+        return {"settings": _org_settings_row(client, org_id)}
+    if len(rows) != 1 or rows[0].get("id") != org_id:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return rows[0]
 
 
 def _org_settings_row(client: Any, org_id: str) -> dict[str, Any]:
@@ -1174,14 +1194,18 @@ def _save_org_settings(client: Any, org_id: str, org_settings: dict[str, Any]) -
     invalidate_org_state(org_id)
 
 
-def _workspace_defaults(org_settings: dict[str, Any]) -> dict[str, Any]:
+def _workspace_defaults(org_id: str, row: dict[str, Any]) -> dict[str, Any]:
     from app.services.branding_service import DEFAULT_BRANDING, get_org_branding
     from app.services.org_approval_rules import timezone_from_settings
 
+    org_settings = row.get("settings") or {}
     color = str(get_org_branding(org_settings).get("primaryColor") or "")
     if not _HEX_COLOR.match(color) or color.lower() == str(DEFAULT_BRANDING["primaryColor"]).lower():
         color = DEFAULT_ACCENT_COLOR
-    return {"accentColor": color.upper(), "timeZone": timezone_from_settings(org_settings)}
+    result: dict[str, Any] = {"accentColor": color.upper(), "timeZone": timezone_from_settings(org_settings)}
+    if PRIVATE_OUTCOME_KEY in row:
+        result["privateOutcomeOptIn"] = private_outcome_stamp(org_id, row[PRIVATE_OUTCOME_KEY]) is not None
+    return result
 
 
 @router.get("/workspace")
@@ -1193,7 +1217,7 @@ def get_workspace_defaults_route(
     if org_id is None:
         raise HTTPException(status_code=403, detail="Organization context required")
     client = shared_service_client(settings, create_client)
-    return {"workspace": _workspace_defaults(_org_settings_row(client, org_id))}
+    return {"workspace": _workspace_defaults(org_id, _workspace_row(client, org_id))}
 
 
 @router.patch("/workspace")
@@ -1207,7 +1231,9 @@ def update_workspace_defaults_route(
 
     user, org_id = admin
     client = shared_service_client(settings, create_client)
-    org_settings = _org_settings_row(client, org_id)
+    requested = "privateOutcomeOptIn" in body.model_fields_set
+    row = _workspace_row(client, org_id, require_choice=requested)
+    org_settings = dict(row.get("settings") or {})
     changed: dict[str, Any] = {}
     if body.accentColor is not None:
         color = body.accentColor.strip()
@@ -1223,8 +1249,31 @@ def update_workspace_defaults_route(
             raise HTTPException(status_code=400, detail="timeZone must be an IANA time zone like America/Vancouver")
         org_settings["timezone"] = tz
         changed["timeZone"] = tz
+    # Keep the consent generation independent of whole-document preference writers.
+    payload: dict[str, Any] = {"settings": org_settings} if changed else {}
+    if requested:
+        enabled = body.privateOutcomeOptIn
+        previous = row.get(PRIVATE_OUTCOME_KEY)
+        active = private_outcome_stamp(org_id, previous) is not None
+        if enabled != active or not isinstance(previous, dict) or previous.get("enabled") is not enabled:
+            payload[PRIVATE_OUTCOME_KEY] = {
+                "org_id": org_id, "actor_id": user["user_id"], "enabled": enabled,
+                "changed_at": datetime.now(timezone.utc).isoformat(),
+            }
+            changed["privateOutcomeOptIn"] = enabled
     if changed:
-        _save_org_settings(client, org_id, org_settings)
+        query = client.table("organizations").update(payload).eq("id", org_id)
+        for key in payload:
+            old = row.get(key)
+            if old is None:
+                query = query.is_(key, "null")
+            else:
+                query = query.eq(key, json.dumps(old, sort_keys=True, separators=(",", ":")))
+        saved = query.execute().data
+        if not saved:
+            raise HTTPException(status_code=409, detail="Workspace settings changed. Reload and retry.")
+        row = saved[0]
+        invalidate_org_state(org_id)
         write_audit_event(
             client,
             org_id=org_id,
@@ -1234,7 +1283,7 @@ def update_workspace_defaults_route(
             resource_id=str(org_id),
             metadata=changed,
         )
-    return {"workspace": _workspace_defaults(org_settings)}
+    return {"workspace": _workspace_defaults(org_id, row)}
 
 
 @router.get("/approval-rules")

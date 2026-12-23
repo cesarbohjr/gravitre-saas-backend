@@ -2,7 +2,7 @@ name: M1 complete backend regression on the shared candidate
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-provider-sandbox-readonly.yml', 'scripts/ci/m1-provider-sandbox-readonly.py', 'scripts/ci/test_m1_provider_sandbox_readonly.py', '.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh', 'scripts/ci/test_m1_backend_regression.py', 'scripts/ci/qualify-msp-first-client.sh', 'backend/tests/integration/msp_qualification_nodeids.py', 'backend/app/**', 'backend/tests/**', 'supabase/migrations/**']
+    paths: ['.github/workflows/msp-owner-create-qualification.yml', '.github/workflows/m1-provider-sandbox-readonly.yml', 'scripts/ci/m1-provider-sandbox-readonly.py', 'scripts/ci/test_m1_provider_sandbox_readonly.py', '.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh', 'scripts/ci/test_m1_backend_regression.py', 'scripts/ci/qualify-msp-first-client.sh', 'backend/tests/integration/msp_qualification_nodeids.py', 'backend/app/**', 'backend/tests/**', 'supabase/migrations/**']
 permissions:
   contents: read
 concurrency:
@@ -73,6 +73,40 @@ jobs:
           "$RUNNER_TEMP/m1-backend/bin/pip" check
           mkdir -p "$RUNNER_TEMP/tiktoken"
           TIKTOKEN_CACHE_DIR="$RUNNER_TEMP/tiktoken" "$RUNNER_TEMP/m1-backend/bin/python" -c 'import tiktoken; tiktoken.encoding_for_model("gpt-4o-mini"); tiktoken.get_encoding("cl100k_base")'
+      - name: Signed F3 workspace lifecycle on disposable PostgreSQL and Redis
+        if: matrix.shard == 0
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          timeout 180 sudo unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/m1-backend/bin:/usr/bin:/bin" \
+              APP_ENV=test DISABLE_AI=true PYTHONPATH=. GRAVITRE_PG_LOOPBACK=1 \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin RANK_REDIS_BIN=/usr/bin/redis-server \
+              GRAVITRE_POSTGREST_BIN="$2/m1-postgrest/postgrest" \
+              "$2/m1-backend/bin/python" -m pytest -q --tb=short --show-capture=no \
+              tests/db/f3_workspace_probe.py --junitxml="$2/f3.xml"
+          ' _ "$(id -un)" "$RUNNER_TEMP"
+          python - "$RUNNER_TEMP" <<'PYTHON'
+          import json,os,sys,xml.etree.ElementTree as ET
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          [case] = ET.parse(root / "f3.xml").iter("testcase")
+          if case.get("name") != "test_signed_workspace_aggregate_lifecycle" or any(
+                  case.find(key) is not None for key in ("skipped", "failure", "error")):
+              raise SystemExit("Expected one signed F3 lifecycle with no skips")
+          (root / "f3-summary.json").write_text(json.dumps(dict(
+              test=case.get("name"), candidate=os.environ["M1_CANDIDATE"], tree=os.environ["M1_TREE"],
+              run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"], passed=1)))
+          PYTHON
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.shard == 0
+        with:
+          name: m1-f3-signed-workspace
+          path: ${{ runner.temp }}/f3-summary.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Run the backend test shard without external networking
         working-directory: candidate/backend
         env:

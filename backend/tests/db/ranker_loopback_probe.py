@@ -40,8 +40,10 @@ def test_loopback(mock_settings, tmp_path, artifact_delay_ms):
     schema = f"""
     CREATE ROLE fixture_api LOGIN NOINHERIT; CREATE ROLE anon; CREATE ROLE service_role;
     GRANT anon,service_role TO fixture_api;
-    CREATE TABLE organizations(id uuid PRIMARY KEY, settings jsonb NOT NULL);
-    INSERT INTO organizations VALUES ('{org}', '{{}}');
+    CREATE TABLE organizations(id uuid PRIMARY KEY, settings jsonb NOT NULL, private_outcome_consent jsonb);
+    INSERT INTO organizations VALUES ('{org}', '{{}}',
+        jsonb_build_object('enabled', true, 'org_id', '{org}', 'actor_id', '{admin}',
+                           'changed_at', '2020-01-01T00:00:00+00:00'));
     CREATE TABLE organization_members(org_id uuid,user_id uuid,role text,created_at timestamptz DEFAULT now());
     INSERT INTO organization_members(org_id,user_id,role) VALUES ('{org}','{admin}','admin'),('{org}','{member}','member');
     CREATE TABLE platform_admins(user_id uuid);
@@ -72,7 +74,8 @@ def test_loopback(mock_settings, tmp_path, artifact_delay_ms):
             time.sleep(.05)
         else: raise RuntimeError("PostgREST startup failed")
         service_token = jwt.encode({"role":"service_role","exp":int(time.time())+600},secret,algorithm="HS256")
-        db = stack.enter_context(SyncPostgrestClient(url,headers={"Authorization":"Bearer "+service_token}))
+        local = httpx.Client(base_url=url, trust_env=False, headers={"Authorization":"Bearer "+service_token})
+        db = stack.enter_context(SyncPostgrestClient(url, http_client=local))
         settings = mock_settings.model_copy(update={"supabase_url":url,"supabase_jwt_secret":secret,"redis_url":f"redis://127.0.0.1:{redisport}/0"})
         cache = CacheService(settings)
         assert cache._redis and cache._redis.ping()
@@ -91,6 +94,7 @@ def test_loopback(mock_settings, tmp_path, artifact_delay_ms):
         substitute("app.services.rag_service.get_settings",settings)
         substitute("app.services.rag_service.get_model_router",None)
         substitute("app.services.rag_service.get_supabase_client",db)
+        substitute("app.services.org_learning_profile_service.get_supabase_client", db)
         substitute("app.services.rag_service.get_cache_service",cache)
         rows=[{"id":k,"document_id":k,"score":s} for k,s in zip("ABC",[.8,.6,.3])]
         substitute("app.services.rag_service.embed_with_failover",([.1],"fixture"))

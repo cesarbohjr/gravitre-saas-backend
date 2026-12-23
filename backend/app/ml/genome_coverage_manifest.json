@@ -321,7 +321,7 @@
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.predictive_ops_models",
-      "audited_state": "dormant",
+      "audited_state": "partial",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -330,16 +330,22 @@
         "app/services/business_digital_twin_engine.py",
         "app/services/intelligence_semantics.py",
         "app/services/predictive_operations_engine.py",
-        "app/services/training_signal_service.py"
+        "app/services/training_signal_service.py",
+        "app/services/ticket_sla_warning.py"
       ],
-      "wiring": "unwired",
+      "wiring": "gated",
       "wiring_evidence": [
-        "app/services/predictive_operations_engine.py:112",
-        "app/services/predictive_operations_engine.py:118"
+        "app/services/predictive_operations_engine.py:118",
+        "app/routers/admin_intelligence.py:525",
+        "app/routers/admin_intelligence.py:531",
+        "app/services/ticket_sla_warning.py:123",
+        "app/services/ticket_sla_warning.py:146",
+        "app/services/ticket_sla_warning.py:163",
+        "app/services/ticket_sla_warning.py:172"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): unwired. Only production path is PredictiveOperationsEngine._predict_model, which for PER_ENTITY_FEATURE_MODELS returns 'no_features' without calling predict (predictive_operations_engine.py:112-121); no other app/ caller (business_digital_twin_engine.py:49 is a label). Training via automatic_training is consent-gated. Blocker: missing wiring. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Private 66ae0bde, based on 00481dd5. The domain summary still returns no_features. The separate signed administrator warning route calls catalog inference only with the injected ticket store, current workspace, approved training, pinned deployment and dated features. No configured store returns 404. Run 50999827863 measured the combined synthetic policy, including the deadline fallback. Individual model benefit and learner updates remain unverified. No production source or activation inferred."
     },
     {
       "id": "deal_loss_scorer",
@@ -969,18 +975,24 @@
         "tests/ml/test_nexus_ablation.py",
         "tests/services/test_nexus_objective_learning_spine.py"
       ],
-      "learning_disposition": "unverified",
-      "learner": null,
+      "learning_disposition": "learner_update",
+      "learner": "app.services.verified_play_learning",
       "runtime_callers": [
         "app/services/objective_capability_composer.py"
       ],
       "wiring": "runtime",
       "wiring_evidence": [
-        "app/services/objective_capability_composer.py:1234"
+        "app/services/verified_play_learning.py:506",
+        "app/services/verified_play_learning.py:612",
+        "app/services/verified_play_learning.py:649",
+        "app/services/strategy_performance_ledger.py:289",
+        "app/services/objective_capability_composer.py:1083",
+        "app/services/objective_capability_composer.py:1309",
+        "app/services/objective_capability_composer.py:1165"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Preregistered matched ablation NEXUS-DG-001/plan-ranking/strategy-ledger/v1 on a frozen synthetic cohort (200 cases, sha256 a5d882f7…): removing the ledger's verified-outcome evidence changes the first Play in 60% of cases and lowers top-1 accuracy from 0.65 to 0.375 (verdict contributes; negative control no_value). Synthetic, branch-level, single decision. Still BLOCKED: no exact-head integrated run, no customer evidence, production learning off, learning disposition not independently verified. Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Objective planning reads the ledger's verified-outcome evidence to rank Plays. Blocker: missing evidence."
+      "rationale": "Private 66ae0bde, based on 00481dd5. For verified Plays, delivery writes a receipt-linked win or loss with a deterministic strategy ID. The Goal planner reads the eligible metric and environment cohort. The two inventory rows share one empirical update, never two credits. The signed 66ae0bde developer history retained twelve votes across replay. The earlier paired 50874713536 result and the failed 00481dd5 tie do not establish benefit for the uncertainty guard. This is scoped statistical reuse, with no evidence of neural training or promotion."
     },
     {
       "id": "multimodal_capabilities",
@@ -1684,53 +1696,53 @@
       "registry": "learning_layer",
       "declared_status": "active",
       "source": "app.services.strategy_performance_ledger",
-      "audited_state": "unverified",
-      "decision_adapter": null,
+      "audited_state": "partial",
+      "decision_adapter": "app.services.objective_capability_composer:strategy_evidence",
       "influence_evidence": [],
-      "learning_disposition": "unverified",
-      "learner": null,
+      "learning_disposition": "learner_update",
+      "learner": "app.services.verified_play_learning",
       "runtime_callers": [],
       "wiring": "runtime",
       "wiring_evidence": [
-        "app/services/model_selector.py:242",
-        "app/services/model_selector.py:249",
-        "app/services/model_selector.py:209",
-        "app/routers/admin_intelligence.py:454",
-        "app/services/intelligence_outcome_coordinator.py:134"
+        "app/services/verified_play_learning.py:506",
+        "app/services/verified_play_learning.py:612",
+        "app/services/verified_play_learning.py:649",
+        "app/services/strategy_performance_ledger.py:289",
+        "app/services/objective_capability_composer.py:1083",
+        "app/services/objective_capability_composer.py:1309",
+        "app/services/model_selector.py:248"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. A production decision reads it every chat turn: POST /api/assistant/chat -> resolve_chat_model (agent_intelligence.py:5864 -> chat_intelligence_facade.py:210) -> ModelSelector.select -> choose_preferred_strategy can change llm_tier and preferred_provider (model_selector.py:242-265); this generic read has no consent gate (only cluster segments pass enforce_query_cluster_consent at model_selector.py:105). uncertain: whether production writes win/loss rows by default — the coordinator writes only 'neutral' consensus rows (intelligence_outcome_coordinator.py:134), meta_learning writes are behind domain_adaptive_learning_enabled default False (config.py:129-130), and aggregator writes need a strategy_key that the identified production writers do not pass, so selection likely stays at default_insufficient_evidence. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Private 66ae0bde, based on 00481dd5. For verified Plays, delivery writes a receipt-linked win or loss with a deterministic strategy ID. The Goal planner reads the eligible metric and environment cohort. The two inventory rows share one empirical update, never two credits. The signed 66ae0bde developer history retained twelve votes across replay. The earlier paired 50874713536 result and the failed 00481dd5 tie do not establish benefit for the uncertainty guard. The generic provider and tier chooser has a separate signal path. No benefit or permission is inferred for that path."
     },
     {
       "id": "confidence_calibrator",
       "registry": "learning_layer",
       "declared_status": "active",
       "source": "app.services.confidence_calibrator",
-      "audited_state": "unverified",
-      "decision_adapter": null,
+      "audited_state": "partial",
+      "decision_adapter": "app.services.confidence_calibrator:ConfidenceCalibrator.get_multiplier",
       "influence_evidence": [],
-      "learning_disposition": "unverified",
+      "learning_disposition": "non_learning",
       "learner": null,
       "runtime_callers": [],
       "wiring": "runtime",
       "wiring_evidence": [
-        "app/services/ai_trust_layer.py:234",
-        "app/services/chat_intelligence_facade.py:114",
-        "app/operators/agent_intelligence.py:6643",
-        "app/services/confidence_scorer.py:54",
-        "app/services/ml_upgrade_service.py:146"
+        "app/services/confidence_calibrator.py:26",
+        "app/services/confidence_calibrator.py:35",
+        "app/services/confidence_scorer.py:54"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. POST /api/assistant/chat builds trust metadata (agent_intelligence.py:6643 -> chat_intelligence_facade.py:114 -> ai_trust_layer.py:234), multiplying confidence by 0.85-1.15 from 30 days of intelligence_learning_signals; the calibrated_confidence is returned in the trust envelope and confidence_scorer.py:54 applies it in IntelligenceRouter (POST /api/intelligence/ask). It writes nothing itself (cache only); it reads learned signals written in production, and that read is not consent-gated (confidence_calibrator.py:33-55 has no consent check). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Private 66ae0bde, based on 00481dd5. Reads existing workspace signals and caches a bounded multiplier. Current opt-in is checked before use and after computation. Missing consent returns the neutral multiplier. Signal creation belongs to other modules. Matched calibration remains open. Signed F3 controls apply to aggregate consent, not causal benefit, production enablement or a training grant."
     },
     {
       "id": "org_learning_profile_service",
       "registry": "learning_layer",
       "declared_status": "active",
       "source": "app.services.org_learning_profile_service",
-      "audited_state": "unverified",
+      "audited_state": "partial",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -1738,15 +1750,16 @@
       "runtime_callers": [],
       "wiring": "runtime",
       "wiring_evidence": [
-        "app/services/strategy_performance_ledger.py:475",
-        "app/services/learning_signal_aggregator.py:104",
-        "app/services/ml_upgrade_service.py:72",
-        "app/services/meta_learning_service.py:47",
-        "app/services/adaptive_learning_service.py:42"
+        "app/routers/settings.py:1207",
+        "app/routers/settings.py:1257",
+        "app/services/org_learning_profile_service.py:16",
+        "app/services/org_learning_profile_service.py:68",
+        "app/services/org_learning_profile_service.py:87",
+        "app/services/ml_upgrade_service.py:81"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. A production decision reads it: load_profile supplies segment strategy_weights to every chat model-selection bandit call (strategy_performance_ledger.py:475, reached from POST /api/assistant/chat via model_selector.py:242), with no consent gate. uncertain: whether production writes weights — update_segment_weight is only called from aggregator.ingest when a strategy_key with non-neutral polarity arrives (learning_signal_aggregator.py:104), which no identified production writer supplies; separately, F4: admin POST /api/admin/intelligence/ml-upgrades/run now reports effective adaptation and readiness without writing consent. The prior upgrade could enable adaptation at 50 outcomes. No historical grants were changed. Signed regression: scripts/ci/qualify_nexus_upgrade_consent.py. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Private 66ae0bde, based on 00481dd5. The signed settings path persists an explicit organization choice. The profile reader rejects invalid or absent choices. The upgrade routine cannot grant adaptation. Separate segment weight updates still need independent outcome and use evidence. Signed F3 controls apply to aggregate consent, not causal benefit, production enablement or a training grant."
     },
     {
       "id": "intelligence_outcome_coordinator",
@@ -1796,44 +1809,44 @@
       "registry": "learning_layer",
       "declared_status": "active",
       "source": "app.services.source_reliability_resolver",
-      "audited_state": "unverified",
-      "decision_adapter": null,
+      "audited_state": "partial",
+      "decision_adapter": "app.services.source_reliability_resolver:resolve_average_source_reliability",
       "influence_evidence": [],
-      "learning_disposition": "unverified",
+      "learning_disposition": "non_learning",
       "learner": null,
       "runtime_callers": [],
       "wiring": "runtime",
       "wiring_evidence": [
-        "app/services/intelligence_router.py:725",
-        "app/services/research_service.py:246",
-        "app/services/decision_intelligence_service.py:155"
+        "app/services/source_reliability_resolver.py:32",
+        "app/services/source_reliability_resolver.py:36",
+        "app/services/rag_service.py:172",
+        "app/services/rag_service.py:319"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Averages learned rag_chunk_outcomes helpfulness per document (fetch_source_reliability_scores, app/ml/source_reliability.py:38-44) into the source_reliability input of the calibrated confidence on POST /api/intelligence/ask (intelligence_router.py:725 -> 735), and into research finding credibility (research_service.py:246); POST /api/intelligence/recommend passes only graph rows, so it gets the constant 0.75 (decision_intelligence_service.py:154-155). The module writes nothing, and the read is not consent-gated (the training_is_approved check at rag_outcome_tracking.py:51 gates only feature freezing, not the reads). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Private 66ae0bde, based on 00481dd5. Reads reliability scores only during the same consent interval and falls back to typed defaults. The resolver performs no outcome write. Cached retrieval ordering has its own consent checks. Independent relevance quality remains open. Signed F3 controls apply to aggregate consent, not causal benefit, production enablement or a training grant."
     },
     {
       "id": "predictive_operations_engine",
       "registry": "learning_layer",
       "declared_status": "active",
       "source": "app.services.predictive_operations_engine",
-      "audited_state": "unverified",
-      "decision_adapter": null,
+      "audited_state": "partial",
+      "decision_adapter": "app.services.ticket_sla_warning:evaluate_ticket",
       "influence_evidence": [],
-      "learning_disposition": "unverified",
+      "learning_disposition": "non_learning",
       "learner": null,
       "runtime_callers": [],
       "wiring": "runtime",
       "wiring_evidence": [
         "app/routers/admin_intelligence.py:513",
-        "app/services/business_signals_engine.py:100",
-        "app/services/intelligence_router.py:630",
-        "app/routers/admin_intelligence.py:525",
-        "app/services/business_signals_engine.py:106"
+        "app/services/predictive_operations_engine.py:238",
+        "app/services/ticket_sla_warning.py:160",
+        "app/services/ticket_sla_warning.py:163"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. Domain prediction packs are returned by GET /api/admin/intelligence/predictive-ops/domain/{domain} and feed business signals on GET /api/assistant/business-signals (assistant.py:1882 -> business_signals_engine.py:100) and router predictive enrichment (intelligence_router.py:630). Reads of trained-model state are consent-gated: workflow models check training_is_approved (predictive_operations_engine.py:176-177), others return dormant on runtime_status (line 104), and PLANNED/DISABLED catalog entries return planned (lines 85-88); the resource plan (line 226) is deterministic telemetry. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Private 66ae0bde, based on 00481dd5. The advisory engine consumes a precomputed support risk card for the ticket path. It supplies an alert to warning_reason, which retains the deadline fallback. This consumer does not fit a model or apply an outcome update. Its synthetic policy result cannot establish individual model contribution or coverage of all domains."
     },
     {
       "id": "research_monitor_scheduler",
@@ -2029,22 +2042,22 @@
       "registry": "orchestration",
       "declared_status": "live",
       "source": "app.services.model_selector",
-      "audited_state": "unverified",
-      "decision_adapter": null,
+      "audited_state": "partial",
+      "decision_adapter": "app.services.model_selector:ModelSelector.select",
       "influence_evidence": [],
-      "learning_disposition": "unverified",
+      "learning_disposition": "non_learning",
       "learner": null,
       "runtime_callers": [],
       "wiring": "runtime",
       "wiring_evidence": [
-        "app/services/intelligence_router.py:345",
-        "app/services/chat_intelligence_facade.py:210",
-        "app/operators/agent_intelligence.py:5864",
-        "app/services/model_router.py:1281"
+        "app/services/model_selector.py:209",
+        "app/services/model_selector.py:221",
+        "app/services/model_selector.py:248",
+        "app/services/model_selector.py:295"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. On POST /api/intelligence/ask, model_selection feeds ml_confidence and strategy_key in the response (intelligence_router.py:345, 727-730). In chat, resolve_chat_model calls it (chat_intelligence_facade.py:210), but its llm_model is always overridden by routing_control.model, which is always set (agent_intelligence.py:5874-5880; assistant_routing_tier.py:304). Only its metadata reaches route_metadata and the outcome tracker (agent_intelligence.py:5882, 6908). Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Private 66ae0bde, based on 00481dd5. Internal model and language model preference consumers recheck current enrollment and discard obsolete preferences. The selector reads other learners and applies policy. It performs no strategy update itself. No downstream chat quality claim. Signed F3 controls apply to aggregate consent, not causal benefit, production enablement or a training grant."
     },
     {
       "id": "agent_selector",

@@ -5,6 +5,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.ml.source_reliability import compute_source_reliability, fetch_source_reliability_scores
+from app.services.org_learning_profile_service import get_org_learning_profile_service
 from app.workflows.repository import get_supabase_client
 
 GRAPH_SOURCE_DEFAULT = 0.75
@@ -26,6 +27,15 @@ def _extract_document_id(source: dict[str, Any]) -> str | None:
     return None
 
 
+async def _current_scores(org_id: str, settings: Settings) -> dict[str, float]:
+    profile = get_org_learning_profile_service(settings)
+    stamp = await profile.current_private_outcome_opt_in(org_id)
+    if not stamp:
+        return {}
+    scores = await fetch_source_reliability_scores(org_id, get_supabase_client(settings))
+    return scores if stamp == await profile.current_private_outcome_opt_in(org_id) else {}
+
+
 async def resolve_average_source_reliability(
     org_id: str,
     sources: list[dict[str, Any]] | None,
@@ -36,8 +46,7 @@ async def resolve_average_source_reliability(
         return None
     active = settings or get_settings()
     try:
-        client = get_supabase_client(active)
-        reliability_scores = await fetch_source_reliability_scores(org_id, client)
+        reliability_scores = await _current_scores(org_id, active)
     except Exception:  # noqa: BLE001
         reliability_scores = {}
     values: list[float] = []
@@ -74,15 +83,13 @@ async def resolve_source_credibility(
             if source_type in {"knowledge_graph", "graph"}:
                 return GRAPH_SOURCE_DEFAULT
             active = settings or get_settings()
-            client = get_supabase_client(active)
-            scores = await fetch_source_reliability_scores(org_id, client)
+            scores = await _current_scores(org_id, active)
             if source_ref in scores:
                 return round(float(scores[source_ref]), 4)
             return RAG_SOURCE_DEFAULT
         if source_ref.startswith("http"):
             active = settings or get_settings()
-            client = get_supabase_client(active)
-            scores = await fetch_source_reliability_scores(org_id, client)
+            scores = await _current_scores(org_id, active)
             if source_ref in scores:
                 return round(float(scores[source_ref]), 4)
             return RAG_SOURCE_DEFAULT

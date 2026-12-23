@@ -56,7 +56,10 @@ def test_evidence_must_be_scoped(case, fault):
 def test_run_drift_is_visible_even_with_unchanged_individual_sources(case, change):
     manifest, index, blobs = case
     ref = "withdraw"
-    path = "backend/app/services/verified_play_learning.py"
+    # Exercise a dependency of the journey outside the individual capability.
+    # The delivery writer itself now also has a mandatory current source pin.
+    path = "backend/app/routers/goals.py"
+    assert path.removeprefix("backend/") not in declared_paths(manifest["capabilities"][0])
     assert blobs[path] == index["runs"][ref]["declared_files"][path]
     if change == "different":
         blobs[path] = "c" * 40
@@ -69,6 +72,23 @@ def test_run_drift_is_visible_even_with_unchanged_individual_sources(case, chang
     assert row["gate"] == "BLOCKED"
     assert changed_capabilities({KEY: row}) == [KEY]
     assert row["review_basis"] == "historical_observation_with_drift"
+
+
+def test_current_learner_identity_is_mandatory(case):
+    manifest, index, blobs = case
+    path = "backend/app/services/verified_play_learning.py"
+    assert manifest["capabilities"][0]["learner"] == "app.services.verified_play_learning"
+    assert blobs[path] == index["runs"]["withdraw"]["declared_files"][path]
+    blobs[path] = "c" * 40
+    row = reconcile(*case)[KEY]
+    record = next(o for o in row["observations"] if o["reference"] == "withdraw")
+    assert record["run_dependency_drift"] == [path]
+    assert row["versions"][path] == blobs[path]
+    assert row["review_basis"] == "historical_observation_with_drift"
+    assert row["gate"] == "BLOCKED"
+    del blobs[path]
+    with pytest.raises(ValueError, match="missing current capability source.*verified_play_learning"):
+        reconcile(*case)
 
 
 def test_one_run_two_observations_not_two_benchmarks():
@@ -87,7 +107,19 @@ def test_one_run_two_observations_not_two_benchmarks():
     assert {o["reference"] for o in observed} == {"backend_ablation"}
     assert [o["archive"]["artifact"] for o in observed] == [17521529332, 17523495503]
     assert [len(o["archive"]["cases"]) for o in observed] == [1, 3]
-    assert rows["ml_catalog:sla_breach_predictor"]["review_basis"] == "reconcile_fixture_with_unwired_source"
+    sla = rows["ml_catalog:sla_breach_predictor"]
+    assert sla["historical"]["wiring"] == "gated"
+    assert sla["gate"] == "BLOCKED"
+    assert sla["scoped_evidence"]["adapter"] == "app/services/ticket_sla_warning.py"
+    assert sla["review_basis"] == "historical_observation_only"
+    # Preserve the former unwired-source control independently of current wiring.
+    from copy import deepcopy
+    unwired = deepcopy(manifest)
+    entry = next(row for row in unwired["capabilities"] if row["id"] == "sla_breach_predictor")
+    entry.update(wiring="unwired", audited_state="dormant")
+    prior = reconcile(unwired, index, blobs)["ml_catalog:sla_breach_predictor"]
+    assert prior["review_basis"] == "reconcile_fixture_with_unwired_source"
+    assert prior["gate"] == "BLOCKED"
     cluster = [rows[k]["observations"][0] for k in
                ("ml_catalog:query_clusterer", "architecture_registry:tabular_bandit_v3")]
     assert {o["archive"]["artifact"] for o in cluster} == {17575614327}

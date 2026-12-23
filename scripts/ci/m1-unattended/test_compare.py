@@ -23,8 +23,10 @@ NAMES = ("m1-unattended-approve", "m1-unattended-crash",
 
 
 class PairTests(unittest.TestCase):
-    def setup(self, root):
+    def setup(self, root, available_only=False):
         for index, name in enumerate((*NAMES,"m1-unattended-update-dated")):
+            if available_only and name.startswith("m1-unattended-update-"):
+                continue
             directory = root / name
             directory.mkdir()
             (directory / "actions-run-id.txt").write_text("123456\n")
@@ -106,6 +108,42 @@ class PairTests(unittest.TestCase):
             process = subprocess.run([sys.executable, str(SCRIPT), str(root), COMMIT, TREE, MIGRATION, HASH],
                                      capture_output=True, text=True, env={**os.environ, "GITHUB_RUN_ID": "123456", "GITHUB_RUN_ATTEMPT": "1"})
             return process.returncode, json.loads(process.stdout)
+
+    def test_available_scope_cannot_replace_full_grade(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.setup(root, available_only=True)
+            def collect(limited=True):
+                args = ["--freshservice-create-only"] if limited else []
+                proc = subprocess.run([sys.executable, str(SCRIPT), *args, str(root), COMMIT, TREE, MIGRATION, HASH],
+                    capture_output=True, text=True, env={**os.environ, "GITHUB_RUN_ID": "123456", "GITHUB_RUN_ATTEMPT": "1"})
+                self.assertIn(proc.returncode, (0, 1), proc.stderr)
+                return proc.returncode, json.loads(proc.stdout)
+            self.assertEqual(collect(False)[0], 1)
+            status, result = collect()
+            self.assertEqual(status, 0, result)
+            self.assertEqual(result["held"], ["update-approve", "update-recover"])
+            self.assertFalse(any(result[key] for key in ("m1_certified", "gate3_certified", "same_engine_certified")))
+            self.assertEqual(len(result["journey_result_sha256"]), 5)
+            extra = root / "m1-unattended-update-approve"
+            extra.mkdir()
+            self.assertEqual(collect()[0], 1)
+            extra.rmdir()
+            for folder in root.iterdir():
+                path = folder / "actions-run-attempt.txt"
+                path.write_text("2")
+                self.assertEqual(collect()[0], 1)
+                path.write_text("1")
+                data = folder / "result.json"
+                old = data.read_bytes()
+                data.write_text("{}")
+                self.assertEqual(collect()[0], 1)
+                data.write_bytes(old)
+            crash = root / "m1-unattended-crash" / "result.json"
+            raw = json.loads(crash.read_bytes())
+            raw.pop("paired_create")
+            crash.write_text(json.dumps(raw))
+            self.assertEqual(collect()[0], 1)
 
     def test_four_same_pin_arms_do_not_certify_m1(self):
         code, result = self.run_case()

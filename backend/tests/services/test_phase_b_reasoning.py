@@ -79,6 +79,8 @@ async def test_causal_fallback_insufficient_data():
 
 
 @pytest.mark.asyncio
+@patch("app.services.org_learning_profile_service.OrgLearningProfileService.private_outcome_opt_in",
+       new=lambda self, org: "2026-01-01T00:00:00+00:00" if org == "org-1" else None)
 async def test_resolve_average_source_reliability_from_rag_scores():
     sources = [{"type": "rag", "document_id": "doc-1"}, {"type": "knowledge_graph"}]
     with patch(
@@ -91,6 +93,8 @@ async def test_resolve_average_source_reliability_from_rag_scores():
 
 
 @pytest.mark.asyncio
+@patch("app.services.org_learning_profile_service.OrgLearningProfileService.private_outcome_opt_in",
+       new=lambda self, org: "2026-01-01T00:00:00+00:00" if org == "org-1" else None)
 async def test_resolve_source_credibility_uses_org_scores():
     with patch(
         "app.services.source_reliability_resolver.fetch_source_reliability_scores",

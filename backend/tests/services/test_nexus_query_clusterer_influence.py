@@ -70,6 +70,11 @@ def _install(monkeypatch, *, cluster_evidence: bool, consent: bool = True):
     def forbidden(*_a, **_k):
         raise AssertionError("the live cluster consumer must not load a model artifact or call an embedding provider")
 
+    # Hold private outcome use fixed while independently varying cluster consent.
+    monkeypatch.setattr(
+        "app.services.org_learning_profile_service.OrgLearningProfileService.private_outcome_opt_in",
+        lambda self, org: "2026-01-01T00:00:00+00:00" if org == ORG else None,
+    )
     monkeypatch.setattr(spl.StrategyPerformanceLedger, "rank_strategies", rank)
     monkeypatch.setattr("app.services.org_learning_profile_service.OrgLearningProfileService.load_profile", no_profile)
     monkeypatch.setattr("app.services.meta_learning_service.MetaLearningService.is_enabled", lambda self: False)

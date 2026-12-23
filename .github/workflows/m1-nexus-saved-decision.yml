@@ -1,5 +1,5 @@
 name: M1 Nexus signed saved-decision comparison
-run-name: "M1 Nexus signed saved-decision comparison · ${{ github.sha }}"
+run-name: "M1 Nexus saved-decision controls only (CRM study held) · ${{ github.sha }}"
 
 on:
   push:
@@ -137,7 +137,11 @@ jobs:
           assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
           print("CH-22 passed with zero skips", names)
           PY
+      - name: Record the CRM hold before collecting scoped artifacts
+        run: |
+          echo 'CRM preflight and frozen study NOT RUN. No study or full gate credit.' | tee qualification-evidence/HELD.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Check signed CRM deal updates and later independent observation without egress
+        if: ${{ false }}
         run: |
           set -euo pipefail
           failed=0
@@ -164,6 +168,7 @@ jobs:
               print("CRM receipt preflight passed with zero skips", key)
           PY
       - name: Refuse signed Goal execution for task and contact advice without a deal receipt path
+        if: ${{ false }}
         run: |
           set -euo pipefail
           sudo unshare --net -- bash -c '
@@ -185,6 +190,7 @@ jobs:
           assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
           PY
       - name: Record native CRM selection and apply the frozen comparison stopping rule
+        if: ${{ false }}
         run: |
           set -euo pipefail
           sudo unshare --net -- bash -c '
@@ -214,6 +220,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: signed-saved-decision-${{ github.sha }}
+          name: signed-replan-controls-only-${{ github.sha }}
           path: backend/qualification-evidence/
           if-no-files-found: error

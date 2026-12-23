@@ -47,6 +47,16 @@ class QualificationPlan(unittest.TestCase):
         self.assertEqual(adaptive.count("if-no-files-found: error"), 4)
         self.assertNotIn("if-no-files-found: ignore", adaptive)
 
+    def test_scope_is_reported_without_full_acceptance(self):
+        source = m.git("show", "HEAD:" + m.SHARED)
+        row = m.plan("m1-unattended-adaptive", source, [m.SHARED], self.sha)
+        self.assertEqual(row["matrix"]["signed-in-s2"]["arm"], ["approve", "crash", "reject"])
+        self.assertEqual(set(row["held"]), {"update-approve", "update-recover", "update-dated"})
+        self.assertNotIn("m1-unattended-spine-summary", row["upload_names"])
+        self.assertIn("m1-available-journeys-only", row["upload_names"])
+        with self.assertRaisesRegex(ValueError, "hold matrix"):
+            m.plan("m1-unattended-adaptive", source.replace("          - arm: update-recover", ""), [], self.sha)
+
     def test_wrong_commit_or_tree(self):
         for sha, tree in ((self.tree, self.tree), (self.sha, self.sha)):
             with self.assertRaisesRegex(ValueError, "candidate mismatch"):

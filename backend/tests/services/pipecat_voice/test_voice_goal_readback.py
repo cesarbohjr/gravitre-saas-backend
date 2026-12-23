@@ -240,3 +240,25 @@ def test_currency_qualified_goal_readback_never_compares_different_money():
                                        conversation_id=CONV)
     assert "combined verified total for won revenue is unavailable" in unavailable
     assert "Nothing has been verified" not in unavailable
+
+
+@pytest.mark.parametrize("message", [
+    "The order changed. Too few eligible outcomes remained to rank the Plays by past results. "
+    "The reason for the drop is unknown.",
+    "The order changed. Enough eligible outcomes were available to use past results for ranking.",
+    "The review kept the same Play order.",
+    "The saved plan does not establish why it was revised.",
+    "Scheduled review",
+])
+def test_current_saved_revision_is_said_once_after_the_measurement(message):
+    read = _read(current=3, planRevisionExplanation=message)
+    base = render_goal_progress(_read(current=3), conversation_id=CONV)
+    assert base
+    assert render_goal_progress(read, conversation_id=CONV) == base + " " + message
+    assert render_goal_progress(read, conversation_id="other") is None
+
+
+@pytest.mark.parametrize("other", [None, [], {"reason": "unknown"}, "Expired", "Scheduled review plus text"])
+def test_no_unrecognized_revision_text_is_spoken(other):
+    read = _read(planRevisionExplanation=other)
+    assert render_goal_progress(read, conversation_id=CONV) == render_goal_progress(_read(), conversation_id=CONV)

@@ -86,7 +86,11 @@ async def test_ledger_choose_preferred_strategy_switches_on_evidence():
     assert result["reason"] == "ledger_win_rate"
 
 
-def test_confidence_calibrator_default_when_insufficient_signals():
+def test_confidence_calibrator_default_when_insufficient_signals(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.org_learning_profile_service.OrgLearningProfileService.private_outcome_opt_in",
+        lambda self, org: "2026-01-01T00:00:00+00:00" if org == "org-1" else None,
+    )
     calibrator = ConfidenceCalibrator()
     mock_client = MagicMock()
     mock_client.table.return_value.select.return_value.eq.return_value.gte.return_value.limit.return_value.execute.return_value.data = []

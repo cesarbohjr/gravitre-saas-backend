@@ -215,6 +215,20 @@ describe("verified attribution", () => {
 })
 
 describe("goal plan revisions", () => {
+  it("shows Core's current explanation only on the current revision", async () => {
+    const explanation = "The order changed. Too few eligible outcomes remained to rank the Plays by past results. The reason for the drop is unknown."
+    mocks.progress.mockResolvedValue(progress({
+      planHistory: [
+        { revision: 2, reason: "requested", explanation },
+        { revision: 1, reason: "initial" },
+      ],
+    }))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    const rows = host.querySelectorAll(".gl-revisions li")
+    expect(rows[0]?.textContent).toBe(`Revision 2: ${explanation} (current)`)
+    expect(rows[1]?.textContent).toBe("Revision 1: First plan")
+  })
+
   it("shows verified shortfalls and ranking changes using Core's recorded reasons", async () => {
     mocks.progress.mockResolvedValue(progress({
       planHistory: [

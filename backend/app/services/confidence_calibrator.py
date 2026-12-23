@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.services.org_learning_profile_service import get_org_learning_profile_service
 from app.workflows.repository import get_supabase_client
 
 MIN_MULTIPLIER = 0.85
@@ -15,18 +16,24 @@ DEFAULT_MULTIPLIER = 1.0
 class ConfidenceCalibrator:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self._cache: dict[str, tuple[float, datetime]] = {}
+        self._cache: dict[tuple[str, str, str], tuple[float, datetime]] = {}
 
     def _client(self) -> Any:
         return get_supabase_client(self.settings)
 
     def get_multiplier(self, org_id: str, surface: str = "default", *, ttl_seconds: int = 60) -> float:
-        cache_key = f"{org_id}:{surface}"
+        profile = get_org_learning_profile_service(self.settings)
+        stamp = profile.private_outcome_opt_in(org_id)
+        if stamp is None:
+            return DEFAULT_MULTIPLIER
+        cache_key = (org_id, surface, stamp)
         cached = self._cache.get(cache_key)
         now = datetime.now(timezone.utc)
         if cached and (now - cached[1]).total_seconds() < ttl_seconds:
             return cached[0]
         multiplier = self._compute_multiplier(org_id, surface)
+        if stamp != profile.private_outcome_opt_in(org_id):
+            return DEFAULT_MULTIPLIER
         self._cache[cache_key] = (multiplier, now)
         return multiplier
 

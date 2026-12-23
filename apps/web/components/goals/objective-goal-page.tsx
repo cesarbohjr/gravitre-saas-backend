@@ -532,7 +532,8 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                         {data.planHistory.map((entry, index) => (
                           <li key={`${entry.revision ?? "unknown"}-${index}`}>
                             {typeof entry.revision === "number" ? `Revision ${entry.revision}` : "Revision not numbered"}:{" "}
-                            {(entry.reason && REVISION_REASON[entry.reason]) || "Reason not recorded"}
+                            {(index === 0 && entry.explanation) ||
+                              (entry.reason && REVISION_REASON[entry.reason]) || "Reason not recorded"}
                             {index === 0 ? " (current)" : ""}
                           </li>
                         ))}
