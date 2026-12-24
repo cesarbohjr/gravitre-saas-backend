@@ -1,0 +1,112 @@
+name: M1 signed Goal browser on c8cb2d14
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/m1-signed-goal-c8cb2d14.yml']
+
+permissions:
+  contents: read
+
+# GITHUB_SHA is always the runner commit. All tests and evidence use the
+# separately checked out, reviewed development candidate.
+env:
+  M1_CANDIDATE: 'c8cb2d1450b80c012f6cd39ffceddd13c3394441'
+  M1_TREE: '3a59d16a9b0d0d358842b20f4640a5409bb0ce55'
+
+defaults:
+  run:
+    working-directory: candidate
+
+jobs:
+  signed-goal:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Identify the workflow revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: runner
+          sparse-checkout: .github/workflows
+      - name: Check out the exact product candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - name: Check both revisions and record the job identity
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git -C ../runner rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          git diff --exit-code --quiet HEAD
+          {
+            echo "runner $GITHUB_SHA $(git -C ../runner rev-parse HEAD^{tree})"
+            echo "candidate $M1_CANDIDATE $M1_TREE"
+            echo "run $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_JOB"
+            sha256sum ../runner/.github/workflows/m1-signed-goal-c8cb2d14.yml
+          } | tee "$RUNNER_TEMP/provenance.txt"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.22.0'
+      - name: Pin the development checkout and prepare existing dependencies
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          df -Ph / /tmp
+          mkdir backend/goal-evidence
+          cp "$RUNNER_TEMP/provenance.txt" backend/goal-evidence/
+          git rev-parse HEAD HEAD^{tree} | tee backend/goal-evidence/source.txt
+          python -m pip install --no-cache-dir --no-compile -q -r backend/requirements-dev.txt
+          python -m pip check
+          npm install -g --silent pnpm@10.28.0
+          pnpm install --frozen-lockfile --ignore-scripts --silent
+          pnpm --dir apps/web install --frozen-lockfile --ignore-scripts --silent
+          node node_modules/@playwright/test/cli.js install --with-deps chromium
+          node --check scripts/ci/m1-signed-goal-browser.cjs
+          git diff --exit-code --quiet
+      - name: Check Goal advice, start and member-review controls without egress
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" CI=true NODE_ENV=test \
+            pnpm --dir apps/web exec vitest run __tests__/goals/objective-goal-page.test.tsx
+      - name: Compare the signed Goal view with committed SQL before and after replay
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 \
+              APP_ENV=test GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$4" -m pytest -p tests.conftest -q -rs --tb=short --show-capture=no \
+                --junitxml=goal-evidence/result.xml ../scripts/ci/m1_signed_goal_browser.py::test_signed_goal_successor_in_chromium
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          cases = list(ET.parse("goal-evidence/result.xml").iter("testcase"))
+          assert [case.get("name") for case in cases] == ["test_signed_goal_successor_in_chromium"]
+          assert all(cases[0].find(tag) is None for tag in ("skipped", "failure", "error"))
+          report = json.loads(Path("goal-evidence/browser.json").read_text())
+          assert report["stable_after_replay"] is True and report["browser_reads"] == 2
+          print("One signed Chromium case passed with zero skips")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-goal-view-${{ env.M1_CANDIDATE }}-runner-${{ github.sha }}
+          path: candidate/backend/goal-evidence/
+          if-no-files-found: error
