@@ -1,0 +1,48 @@
+name: Nexus QA hosted two-checkpoint rehearsal
+# Use the registered bound-source Goal path, not its refusal control.
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/nexus-qa-hosted-checkpoints.yml']
+permissions:
+  contents: read
+jobs:
+  signed-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    environment: acceptance
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development' && github.run_attempt == 1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify source and install existing backend test dependencies
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git show -s --format='%H %T' HEAD
+          python -m pip install --no-cache-dir --no-compile -q -r backend/requirements-dev.txt
+      - name: Prepare an unprivileged evidence worker
+        run: |
+          set -euo pipefail
+          sudo useradd --create-home --user-group --shell /bin/bash nexuscheck
+          sudo -u nexuscheck test -r "$GITHUB_WORKSPACE/backend/requirements-dev.txt"
+          sudo -u nexuscheck "$(command -v python)" -c 'import httpx,pytest,psycopg'
+      - name: Verify scoped hosted reviewer, native checkpoints, and fixture cleanup
+        env:
+          E2E_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          E2E_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY }}
+          E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.E2E_SUPABASE_SERVICE_ROLE_KEY }}
+          NEXUS_DUMMY_AUTH_ID: "b3fd89ce-e890-480c-9aea-bebb4f247ecf"
+          NEXUS_DUMMY_WORKSPACE_ID: "deb879b6-a7a2-44e4-9fa9-14e236137a0d"
+          NEXUS_ARMED_TRIGGER_SHA256: "bcd7e7a8b0e094834d562fa0e7dbe231cb8c93bcfb21123020e8c3965e468f5c"
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$GITHUB_WORKSPACE/scripts/ci/nexus_qa_reviewer"
+          python -B scripts/ci/nexus_qa_hosted_signin.py preflight
+          python -B scripts/ci/nexus_qa_hosted_signin.py test
