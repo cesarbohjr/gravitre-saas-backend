@@ -296,3 +296,34 @@ The read-only reviewer accepted the diagnostic limits. Client elapsed time inclu
 [b428b70f](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b428b70f3f623bf5116914d75c3d1c5fd38d54a1) / `9ccf47197f33b00b8f0d4c495a35e4c92a05c5d4`. [Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51445969144) passed frozen installation, 3,168 cases with all five joined assertions and zero skips, lint, typecheck and build. Retain CH-75's original dependency evidence. [Startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51445969302) and [static checks](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51445968930) passed within scope. [CH-21](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51445968994) measured two 100-pair warm samples with p99 10.0806 and 10.3013 ms. This is a bounded read baseline. The separate representative matched tail and wait attribution requirement remains open. Do not pool the earlier traces.
 
 Full backend and selected research remain **FAIL**. The [qualification matrix](m1-gap-ledger.md#provider-free-qualification-b428b70f) distinguishes the hosted results from the local fixture, planner, settings and inventory corrections. No register-wide pass.
+
+### CH-21 independent review c8cb2d14
+
+**PASS · 2026-12-24 · bounded synthetic engineering evidence only.** Independent review by a separate Claude session, designated by Cesar. This is not `core_review` sign-off or owner acceptance. No recorded CH-21 criterion is unmet for this candidate. This closes the representative matched tail and wait attribution requirement above for this pin. Earlier entries stay as recorded.
+
+| Item | Evidence |
+| --- | --- |
+| Candidate | [c8cb2d14](https://github.com/cesarbohjr/gravitre-saas-backend/commit/c8cb2d1450b80c012f6cd39ffceddd13c3394441) / `3a59d16a9b0d0d358842b20f4640a5409bb0ce55` |
+| Baseline | [b428b70f](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b428b70f3f623bf5116914d75c3d1c5fd38d54a1) / `9ccf47197f33b00b8f0d4c495a35e4c92a05c5d4` |
+| Runner | [f938390f](https://github.com/cesarbohjr/gravitre-saas-backend/commit/f938390f5a144b6f7f357eb974459bbc43f5e66f), two workflow files beyond the candidate |
+| Run | [51479795376](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51479795376), attempt 1 |
+| Artifact | [17723788253](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51479795376/artifacts/17723788253), ZIP SHA-256 `369c5f651e5b7676b5dae8c8ac129172f7bcf73087486635c2dce6520fb51efc` |
+| `before-A.xml` SHA-256 | `c771b942e4de42e8dad057f256ee0ac10f6c0b7282ee80aaa95beab94c958eba` |
+| `after-A.xml` SHA-256 | `573762027ec5df7555119c70e6c5207e01fa141d03605a3b1ecaa047ec73250b` |
+| `after-B.xml` SHA-256 | `013353a5f9319d86e90c1ee9ccfd0ad696bcafed9d0d20a1086eddbfbb3c0263` |
+| `before-B.xml` SHA-256 | `8a18cccd6dbbbed806e3e58a7f2ff5f46d8f473f7c2ee742baacb5929b565b70` |
+
+Percentiles recomputed from all four raw JUnit files match `summary.json`. Same runner, fresh processes and 244 identical packages in both orders. Four signed readers, two workspaces, 24 Goals in each.
+
+| Block in execution order | Cold wall ms | Warm p50 / p95 / p99 ms | Warm CPU ms | Peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline A | 15352.17 | 28.4736 / 30.6373 / 31.4538 | 770.34 | 394828 |
+| Candidate A | 15021.54 | 28.5387 / 30.9889 / 32.1026 | 769.14 | 394200 |
+| Candidate B | 14831.01 | 28.4372 / 30.4379 / 30.8106 | 765.71 | 394216 |
+| Baseline B | 14783.36 | 27.8453 / 29.9128 / 31.2165 | 745.59 | 394760 |
+
+Each block recorded 256 SQL reads including 200 warm, zero monitored router or adapter starts, one detected adapter control, zero errors and zero skips. All 992 responses returned 200 with the expected content. The 401, 404 and 403 controls passed.
+
+**Tails.** p95 rose 0.3516 and 0.5251 ms. p99 moved +0.6488 and -0.4059 ms. Not attributed to the candidate. Its two changed application files, `settings.py` and `objective_capability_composer.py`, are not called by the measured reads. Identical builds differed by 0.72 ms (baseline) and 0.55 ms (candidate) at p95. The mean time increase was outside SQL in order A and inside client SQL calls in order B. p99 is the second-slowest of 100 journeys in correlated waves of four. The exact cause is unproven and a small slowdown is not ruled out.
+
+**Limits.** No speed threshold registered or added. No speedup or production capacity claim. Two cold starts per build. App time includes thread and interpreter waits, and SQL time is client-observed. Direct SDK calls outside the monitored methods were checked by reading the route, sign-in and registered middleware code only. The two changed functions were not timed. Later product changes need their own check. M1 and the code-health gate remain open.
