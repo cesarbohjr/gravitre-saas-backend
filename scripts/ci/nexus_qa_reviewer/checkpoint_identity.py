@@ -9,25 +9,21 @@ from reviewer_access import Denied
 TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 
 
-class ReservedIdentityReader:
+class ScopedReviewerReader:
     """Use the already pinned Acceptance requester; never accept caller-provided paths."""
 
-    def __init__(self, request, read_rows, *, subject, workspace, bearer, anon, admin):
+    def __init__(self, request, read_rows, *, subject, workspace, anon, admin):
         self.subject = UUID(subject)
         self.workspace = UUID(workspace)
-        if not isinstance(bearer, str) or not TOKEN.fullmatch(bearer) or len(bearer) > 8192:
-            raise ValueError("bad fixture bearer")
         if not anon or not admin or anon == admin:
             raise ValueError("bad fixture keys")
-        self._bearer = bearer
         self._anon = anon
         self._admin = admin
         self._request = request
         self._read_rows = read_rows
 
     def identity(self, bearer):
-        if (not isinstance(bearer, str) or len(bearer) != len(self._bearer)
-                or not TOKEN.fullmatch(bearer) or not compare_digest(bearer, self._bearer)):
+        if not isinstance(bearer, str) or len(bearer) > 8192 or not TOKEN.fullmatch(bearer):
             raise Denied("reserved identity refused")
         try:
             code, raw = self._request("GET", "/auth/v1/user", self._anon, bearer=bearer)
@@ -53,3 +49,21 @@ class ReservedIdentityReader:
         except Exception:
             pass
         return None
+
+
+
+class ReservedIdentityReader(ScopedReviewerReader):
+    """Legacy CI dummy: in addition to scope, pin one temporary fixture bearer."""
+
+    def __init__(self, request, read_rows, *, subject, workspace, bearer, anon, admin):
+        if not isinstance(bearer, str) or len(bearer) > 8192 or not TOKEN.fullmatch(bearer):
+            raise ValueError("bad fixture bearer")
+        super().__init__(request, read_rows, subject=subject, workspace=workspace,
+                         anon=anon, admin=admin)
+        self._bearer = bearer
+
+    def identity(self, bearer):
+        if (not isinstance(bearer, str) or len(bearer) != len(self._bearer)
+                or not TOKEN.fullmatch(bearer) or not compare_digest(bearer, self._bearer)):
+            raise Denied("reserved identity refused")
+        return super().identity(bearer)

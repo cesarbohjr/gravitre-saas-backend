@@ -24,7 +24,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$GITHUB_REF" = refs/heads/development
           git show -s --format='%H %T' HEAD
-          python -m pip install --quiet 'httpx==0.28.1' 'starlette==1.10.0' 'pytest==9.2.0'
+          python -m pip install --quiet 'httpx==0.28.1' 'starlette==1.10.0' 'pytest==9.2.0' 'uvicorn==0.56.0'
           python -m pip check
       - name: Test reviewer access and both checkpoints with no network
         working-directory: scripts/ci/nexus_qa_reviewer
@@ -39,4 +39,18 @@ jobs:
           assert len(cases) == 41, len(cases)
           assert all(case.find(tag) is None for case in cases for tag in ("error", "failure", "skipped"))
           print("41 QA reviewer controls passed; hosted rehearsal and real identity not exercised.")
+          PY
+      - name: Verify the private Unix socket and manual witness session
+        working-directory: scripts/ci/nexus_qa_reviewer
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i PATH="$PATH" HOME="$HOME" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            "$(command -v python)" -B -m pytest --import-mode=prepend -p no:cacheprovider -q -rs --junitxml="$RUNNER_TEMP/nexus-manual-session.xml" checkpoint_identity_checks.py manual_session_checks.py
+          python - "$RUNNER_TEMP/nexus-manual-session.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree as ET
+          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+          assert len(cases) == 9, len(cases)
+          assert all(case.find(tag) is None for case in cases for tag in ("error", "failure", "skipped"))
+          print("Nine scoped identity and private manual socket checks passed; no hosted sign-in.")
           PY

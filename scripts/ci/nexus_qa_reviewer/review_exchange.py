@@ -120,6 +120,12 @@ class ReviewExchange:
                 raise Denied("checkpoint not active")
             self.close()
 
+    def require_complete(self):
+        with self._cv:
+            self._live()
+            if self._acks != {"pre", "post"}:
+                raise Denied("both reviewer checkpoints required")
+
     def await_verified(self,phase,ordered_digests):
         """Return to the supervisor only for the exact accepted pair."""
         with self._cv:

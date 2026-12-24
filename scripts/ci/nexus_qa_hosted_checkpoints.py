@@ -23,6 +23,7 @@ from tests.db.test_nexus_signed_goal_decision_proof_pg import FreshserviceTrigge
 from acceptance_auth import AcceptanceIdentity, CurrentMembership
 from connected_view import create_connected_view
 from review_exchange import ReviewExchange
+from manual_session import run_manual_session
 from reviewer_access import ACCEPTANCE_ORIGIN, Binding
 
 class NativeProbe(FreshserviceTriggerProbe):
@@ -153,28 +154,67 @@ class NativeProbe(FreshserviceTriggerProbe):
         finally:
             auth.close()
 
+def run_native_goal(monkeypatch, probe):
+    installed.run_installed_sla_rescue(
+        monkeypatch, interrupt=True, triggered=True, restart=False, review_probe=probe,
+        dated_goal={"statement": "Rescue 3 tickets per week", "metricKey": "tickets_rescued",
+                    "definitionConfirmed": True, "target": 3, "period": "week"},
+    )
+    assert probe.checked
+    assert probe.post_payload is not None, "registered native bound path never reached post-action readback"
+
+
+def isolated_probe(monkeypatch):
+    assert os.environ["APP_ENV"] == "test"
+    assert os.environ["NEXUS_COMBINED"] == "1"
+    assert [i["ifname"] for i in json.loads(subprocess.check_output(["ip", "-j", "link"]))] == ["lo"]
+    monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
+    return NativeProbe()
+
+
+def close_probe(probe):
+    if hasattr(probe, "observer"):
+        probe.observer.close()
+        probe.application.close()
+
+
+def run_manual_native_witness(monkeypatch):
+    """Dedicated QA entry point; never falls back to the CI-controlled witness."""
+    if os.environ.get("NEXUS_TOKEN_FILE"):
+        raise ValueError("manual witness must not receive a reviewer token")
+    probe = isolated_probe(monkeypatch)
+    probe.sid = UUID(os.environ["NEXUS_REVIEW_SESSION"])
+    probe.operator = UUID(os.environ["NEXUS_OPERATOR_SUBJECT"])
+    custodian = UUID(os.environ["NEXUS_CUSTODIAN_SUBJECT"])
+    if len({probe.reviewer, probe.operator, custodian}) != 3:
+        raise ValueError("reviewer, operator, and custodian must be separate")
+    bind = Binding("qa", ACCEPTANCE_ORIGIN, ACCEPTANCE_ORIGIN, True, probe.reviewer,
+                   probe.operator, custodian, probe.workspace, probe.sid)
+    reads = CheckpointReads(os.environ["NEXUS_SOCKET"])
+
+    def produce(exchange):
+        probe.exchange = exchange
+        run_native_goal(monkeypatch, probe)
+
+    try:
+        run_manual_session(binding=bind, auth_reads=reads,
+                           directory=os.environ["NEXUS_WITNESS_DIRECTORY"], produce=produce)
+    finally:
+        close_probe(probe)
+
+
 @requires_pg
 def test_hosted_acceptance_identity_crosses_both_native_checkpoints(monkeypatch):
-    assert os.environ["APP_ENV"]=="test"
-    assert os.environ["NEXUS_COMBINED"]=="1"
-    assert [i["ifname"] for i in json.loads(subprocess.check_output(["ip","-j","link"]))]==["lo"]
-    monkeypatch.setattr(installed,"ENVIRONMENT","staging")
-    probe=NativeProbe()
-    probe.exchange=ReviewExchange(probe.sid,probe.reviewer,150)
-    bind=Binding("qa",ACCEPTANCE_ORIGIN,ACCEPTANCE_ORIGIN,True,probe.reviewer,probe.operator,
-                 uuid4(),probe.workspace,probe.sid)
+    probe = isolated_probe(monkeypatch)
+    probe.exchange = ReviewExchange(probe.sid, probe.reviewer, 150)
+    bind = Binding("qa", ACCEPTANCE_ORIGIN, ACCEPTANCE_ORIGIN, True, probe.reviewer, probe.operator,
+                   uuid4(), probe.workspace, probe.sid)
     with ThreadPoolExecutor(max_workers=1) as worker:
-        witness=worker.submit(probe.witness,bind)
+        witness = worker.submit(probe.witness, bind)
         try:
-            installed.run_installed_sla_rescue(monkeypatch,interrupt=True,triggered=True,restart=False,
-                review_probe=probe,dated_goal={"statement":"Rescue 3 tickets per week","metricKey":"tickets_rescued",
-                                             "definitionConfirmed":True,"target":3,"period":"week"})
-            assert probe.checked
-            assert probe.post_payload is not None, "registered native bound path never reached post-action readback"
-            assert witness.result(timeout=5)==[*probe.pre_frames,*probe.post_payload]
-            assert probe.exchange._acks=={"pre","post"}
+            run_native_goal(monkeypatch, probe)
+            assert witness.result(timeout=5) == [*probe.pre_frames, *probe.post_payload]
+            probe.exchange.require_complete()
         finally:
             probe.exchange.close()
-            if hasattr(probe,"observer"):
-                probe.observer.close()
-                probe.application.close()
+            close_probe(probe)
