@@ -128,3 +128,27 @@ def test_reservation_and_readiness_bind_to_one_named_sandbox():
         return httpx.Response(200, text="100:" + "a" * 40)
     with httpx.Client(transport=httpx.MockTransport(see), follow_redirects=False) as client:
         supervisor.ready(client, {**data, "not_after": int(supervisor.time.time())+600}, env)
+
+
+def test_automation_requires_exact_consumed_dummy_signup_reservation():
+    data = fixture()
+    session = data["session"].replace("-", "")
+    data.update(relay_origin=f"https://nexus-qa-{session}.up.railway.app", dummy_trigger_sha256="b"*64)
+    assert supervisor.reservation(data, now=1000) == data
+    subject=data["reviewer"]
+    env={"GITHUB_RUN_ID":"7","GITHUB_SHA":"a"*40}
+    prev={"tag":supervisor.FIXTURE}
+    marker={"tag":"nexus-viewer-dummy-"+subject, "armed":False, "auth_id":subject,
+            "email":"nexus-viewer-"+subject+"@example.test","trigger_sha256":"b"*64,
+            "run_id":"7","head_sha":"a"*40,"expires_epoch":1120}
+    def org(m):
+        return {"id":supervisor.WORKSPACE,"settings":{
+            "nexus_reviewer_dummy":m,"nexus_reviewer_dummy_previous":prev,
+        }}
+    assert supervisor.scoped_marker(org(marker),data,env,dummy=True,now=1000)
+    assert not supervisor.scoped_marker(org(marker),data,env,dummy=False,now=1000)
+    for change in ({"armed":True},{"expires_epoch":999},{"run_id":"8"},{"head_sha":"c"*40},
+                   {"auth_id":str(uuid4())},{"trigger_sha256":"d"*64}):
+        assert not supervisor.scoped_marker(org({**marker,**change}),data,env,dummy=True,now=1000)
+    with pytest.raises(ValueError):
+        supervisor.reservation({**data, "relay_origin":"https://eco001-fastapi-qa.up.railway.app"}, now=1000)

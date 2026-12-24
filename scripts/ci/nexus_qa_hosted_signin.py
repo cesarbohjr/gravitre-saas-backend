@@ -118,7 +118,7 @@ def reconcile_created(admin, anon, subject, email, tag, session):
     return True
 
 
-def run(mode):
+def run(mode, witness=None):
     check(mode in {"preflight", "test"} and os.environ.get("GITHUB_REF") == "refs/heads/development"
           and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
           and os.environ.get("GITHUB_REPOSITORY") == "cesarbohjr/gravitre-saas-backend"
@@ -176,8 +176,11 @@ def run(mode):
         user=auth_user(verified)
         check(user.get("role")=="authenticated" and owner_flags(user, subject, email, tag),"verified identity mismatch")
         stage = "both native checkpoints with real Acceptance Auth"
-        from nexus_qa_hosted_runner import run_witness
-        run_witness(request, rest, subject, workspace, session, anon, admin)
+        if witness is None:
+            from nexus_qa_hosted_runner import run_witness
+            run_witness(request, rest, subject, workspace, session, anon, admin)
+        else:
+            witness(session)
     except Exception as exc:
         raise Refused(stage + (": "+str(exc) if isinstance(exc,Refused) else "")) from None
     finally:
