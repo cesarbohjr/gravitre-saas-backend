@@ -45,3 +45,68 @@ def test_loss_of_relay_cannot_grade_native_result(monkeypatch):
     supervisor.joint_result(Runner(0),Runner(None),Path("/tmp/pinned.xml"),deadline=future)
     with pytest.raises(RuntimeError,match="relay closed"):
         supervisor.joint_result(Runner(0),Runner(1),Path("/tmp/pinned.xml"),deadline=future)
+
+
+def test_early_setup_failure_closes_bridge_and_cleans_private_paths(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    data = fixture()
+    calls = []
+    root = tmp_path
+    env = {
+        "GITHUB_REF": "refs/heads/development", "GITHUB_EVENT_NAME": "push",
+        "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+        "GITHUB_REPOSITORY": "cesarbohjr/gravitre-saas-backend", "GITHUB_RUN_ID": "123",
+        "GITHUB_SHA": "a" * 40, "E2E_SUPABASE_URL": supervisor.ORIGIN,
+        "E2E_SUPABASE_ANON_KEY": "fixture-anon", "E2E_SUPABASE_SERVICE_ROLE_KEY": "fixture-admin",
+        "NEXUS_NATIVE_PYTHON": supervisor.sys.executable,
+    }
+
+    class NoNetworkClient:
+        def __init__(self, **kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+
+    class LocalFixture:
+        def __init__(self, **kwargs):
+            pass
+        def __enter__(self):
+            return str(root)
+        def __exit__(self, *args):
+            pass
+
+    def record(*args, **kwargs):
+        cmd = args[0]
+        calls.append(cmd)
+        if cmd[:3] == ["sudo", "chgrp", "nexuscheck"] and cmd[-1].endswith("identity.sock"):
+            raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(supervisor.time, "time", lambda: 1000)
+    monkeypatch.setattr(supervisor.httpx, "Client", NoNetworkClient)
+    monkeypatch.setattr(supervisor.tempfile, "TemporaryDirectory", LocalFixture)
+    monkeypatch.setattr(supervisor.pwd, "getpwnam", lambda _: SimpleNamespace(pw_dir=str(root)))
+    monkeypatch.setattr(supervisor, "ready", lambda *a: None)
+    monkeypatch.setattr(supervisor, "oidc", lambda *a: "fixture-token")
+    monkeypatch.setattr(supervisor, "rest", lambda *a, **k: [{
+        "id": supervisor.WORKSPACE, "settings": {"nexus_reviewer_dummy": {"tag": supervisor.FIXTURE}},
+    }])
+    monkeypatch.setattr(supervisor, "ScopedReviewerReader",
+                        lambda *a, **k: SimpleNamespace(membership=lambda *a: True))
+    monkeypatch.setattr(supervisor, "serve", lambda *a: (
+        SimpleNamespace(shutdown=lambda: calls.append("shutdown"), server_close=lambda: calls.append("close")),
+        SimpleNamespace(join=lambda _: calls.append("join")),
+    ))
+    monkeypatch.setattr(supervisor.subprocess, "run", record)
+    monkeypatch.setattr(supervisor.subprocess, "Popen", lambda *a, **k: pytest.fail("worker started"))
+
+    with pytest.raises(subprocess.CalledProcessError):
+        supervisor.run(env, data)
+    assert calls[-5:] == [
+        "shutdown", "close", "join",
+        ["sudo", "-u", "nexuscheck", "--", "rm", "-f", "--",
+         str(root / "qa" / "case.xml"), str(root / "qa" / "review.sock")],
+        ["sudo", "rmdir", "--", str(root / "qa")],
+    ]

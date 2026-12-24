@@ -135,6 +135,7 @@ def run(env, manifest):
         private.mkdir(mode=0o700)
         subprocess.run(["sudo","chown","nexuscheck:nexuscheck",str(private)],check=True)
         report=private/"case.xml"
+        endpoint=private/"review.sock"
         path=str(base/"identity.sock")
         identity_relay, identity_thread = serve(path,identity)
         native=link=None
@@ -145,7 +146,6 @@ def run(env, manifest):
                 str(SOURCE),native_py,path,str(private),fixture["session"],fixture["reviewer"],fixture["operator"],
                 fixture["custodian"],WORKSPACE],start_new_session=True,stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            endpoint=private/"review.sock"
             until=time.monotonic()+40
             def socket_ready():
                 return subprocess.run(["sudo","-u","nexuscheck","--","test","-S",str(endpoint)],
