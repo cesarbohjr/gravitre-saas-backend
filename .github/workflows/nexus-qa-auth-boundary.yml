@@ -36,7 +36,7 @@ jobs:
           docker run -d --name nexus-fixture-auth --network nexus-fixture -p 127.0.0.1:54821:9999 \
             -e API_EXTERNAL_URL=http://127.0.0.1:54821 -e GOTRUE_API_HOST=0.0.0.0 -e GOTRUE_API_PORT=9999 \
             -e GOTRUE_SITE_URL=http://127.0.0.1:54821 -e GOTRUE_DB_DRIVER=postgres -e GOTRUE_DB_NAMESPACE=auth \
-            -e GOTRUE_DB_DATABASE_URL="postgres://postgres:$pg_password@nexus-fixture-pg:5432/postgres?sslmode=disable" \
+            -e GOTRUE_DB_DATABASE_URL="postgres://postgres:$pg_password@nexus-fixture-pg:5432/postgres?sslmode=disable&search_path=auth" \
             -e GOTRUE_JWT_SECRET="$FIXTURE_JWT" -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated \
             -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_MAILER_AUTOCONFIRM=true \
             supabase/gotrue:v2.189.0@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf >/dev/null
