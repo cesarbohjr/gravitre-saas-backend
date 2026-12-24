@@ -30,7 +30,9 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          test "$(git diff --name-only "$CANDIDATE" HEAD)" = "$(printf '%s\n' .github/workflows/m1-ch21-c8cb2d14.yml .github/workflows/m1-signed-goal-c8cb2d14.yml)"
+          git show -s --format='runner %H %T' HEAD
           test "$(git rev-parse "$BASELINE^{tree}")" = "$BASELINE_TREE"
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
           git merge-base --is-ancestor "$BASELINE" "$CANDIDATE"
