@@ -21,10 +21,11 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m pip install --no-cache-dir --no-compile -q -r backend/requirements-dev.txt
+          python -m pip install --no-cache-dir --no-compile -q "httpx==0.28.1" "starlette==1.10.0"
+          python -m pip check
       - name: Check both reviewer gates without network or project credentials
         run: |
           set -euo pipefail
           dir="$GITHUB_WORKSPACE/scripts/ci/nexus_qa_reviewer"
           sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" PYTHONPATH="$dir" \
-            "$(command -v python)" -m unittest -v test_checkpoint_identity
+            "$(command -v python)" -m unittest -v checkpoint_identity_checks
