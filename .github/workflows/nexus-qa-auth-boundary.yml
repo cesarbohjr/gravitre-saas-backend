@@ -42,8 +42,15 @@ jobs:
             supabase/gotrue:v2.189.0@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf >/dev/null
           if ! python3 -B scripts/ci/nexus_auth_boundary/nexus_qa_auth_boundary.py; then
             docker inspect --format '{{.State.Status}} / exit {{.State.ExitCode}}' nexus-fixture-auth
-            if [ "$(docker inspect --format '{{.State.Running}}' nexus-fixture-auth)" = false ]; then
-              docker logs --tail 15 nexus-fixture-auth
-            fi
+            docker logs --tail 20 nexus-fixture-auth 2>&1 | python3 -c '
+          import json, sys
+          for line in sys.stdin:
+              try:
+                  row = json.loads(line)
+              except ValueError:
+                  continue
+              if row.get("level") in {"error", "fatal"}:
+                  print({k: row.get(k) for k in ("level", "msg", "error", "status") if k in row})
+          ' 
             exit 1
           fi

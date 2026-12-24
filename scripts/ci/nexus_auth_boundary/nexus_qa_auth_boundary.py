@@ -50,7 +50,11 @@ def request(path, data=None, token=None):
                                             timeout=8) as response:
             return response.status, json.load(response)
     except HTTPError as error:
-        return error.code, {}
+        try:
+            detail = json.load(error)
+        except (ValueError, OSError):
+            detail = {}
+        return error.code, {"error_code": detail.get("error_code")}
 
 
 def sql(statement):
@@ -97,7 +101,8 @@ def main():
     require(counts() == "1|0|0|0|0|0", "Initial state did not match")
     status, old, _ = create("legacy-reviewer@example.test",
                             extra={"app_metadata": {"gravitre_qa_reviewer": True}})
-    require(status in {200, 201}, "Legacy Auth create failed")
+    require(status in {200, 201},
+            f"Legacy Auth create failed (HTTP {status}, {old.get('error_code')})")
     require(old.get("app_metadata", {}).get("gravitre_qa_reviewer") is True,
             "Legacy Admin API response did not retain the marker")
     require(counts() == "2|1|1|1|1|1"
