@@ -9,7 +9,7 @@ from witness_relay import relay_origin
 
 def run_review(answers, *, corrupt=False):
     session = uuid4()
-    origin = relay_origin(session, f"https://nexus-qa-{session.hex}.up.railway.app")
+    origin = relay_origin(session, f"https://nexus-qa-{session.hex}-0123456789abcdef.up.railway.app")
     raw = b'{"synthetic": true}'
     calls = []
     def see(req):

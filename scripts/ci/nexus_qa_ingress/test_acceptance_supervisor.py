@@ -114,11 +114,11 @@ def test_early_setup_failure_closes_bridge_and_cleans_private_paths(monkeypatch,
 
 def test_reservation_and_readiness_bind_to_one_named_sandbox():
     data = fixture()
-    host = "https://nexus-qa-" + data["session"].replace("-", "") + ".up.railway.app"
+    host = "https://nexus-qa-" + data["session"].replace("-", "") + "-0123456789abcdef.up.railway.app"
     data["relay_origin"] = host
     assert supervisor.reservation(data, now=1000) == data
     for suspect in (host + "/", host + ":443", host + "@example.test", host + "?x=1",
-                    host.replace("https:", "http:"), "https://other.up.railway.app", None):
+                    host.replace("https:", "http:"), "https://other-0123456789abcdef.up.railway.app", None):
         with pytest.raises(ValueError):
             supervisor.reservation({**data, "relay_origin": suspect}, now=1000)
     env = {"GITHUB_RUN_ID": "100", "GITHUB_SHA": "a" * 40}
@@ -133,7 +133,7 @@ def test_reservation_and_readiness_bind_to_one_named_sandbox():
 def test_automation_requires_exact_consumed_dummy_signup_reservation():
     data = fixture()
     session = data["session"].replace("-", "")
-    data.update(relay_origin=f"https://nexus-qa-{session}.up.railway.app", dummy_trigger_sha256="b"*64)
+    data.update(relay_origin=f"https://nexus-qa-{session}-0123456789abcdef.up.railway.app", dummy_trigger_sha256="b"*64)
     assert supervisor.reservation(data, now=1000) == data
     subject=data["reviewer"]
     env={"GITHUB_RUN_ID":"7","GITHUB_SHA":"a"*40}

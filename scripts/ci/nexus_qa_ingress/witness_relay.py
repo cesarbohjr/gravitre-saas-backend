@@ -27,10 +27,10 @@ def relay_origin(session, origin=None):
         raise ValueError("invalid rehearsal session")
     if origin is None or origin == QA_ORIGIN:
         return QA_ORIGIN
-    expected = f"https://nexus-qa-{session.hex}.up.railway.app"
-    if type(origin) is not str or origin != expected:
+    expected = rf"https://nexus-qa-{session.hex}-[a-f0-9]{{16}}\.up\.railway\.app"
+    if type(origin) is not str or not re.fullmatch(expected, origin):
         raise ValueError("relay origin is not bound to the rehearsal")
-    return expected
+    return origin
 
 
 MAX_ORIGINAL = 262144
