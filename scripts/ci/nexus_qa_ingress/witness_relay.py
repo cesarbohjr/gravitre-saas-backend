@@ -18,6 +18,21 @@ AUDIENCE = "gravitre-nexus-acceptance-witness"
 REF = "refs/heads/development"
 REPO = "cesarbohjr/gravitre-saas-backend"
 WORKFLOW = f"{REPO}/.github/workflows/nexus-qa-acceptance-reviewer.yml@{REF}"
+QA_ORIGIN = "https://eco001-fastapi-qa.up.railway.app"
+
+
+def relay_origin(session, origin=None):
+    """Only the legacy QA origin or the exact session-named Railway sandbox."""
+    if not isinstance(session, UUID) or session.version != 4:
+        raise ValueError("invalid rehearsal session")
+    if origin is None or origin == QA_ORIGIN:
+        return QA_ORIGIN
+    expected = f"https://nexus-qa-{session.hex}.up.railway.app"
+    if type(origin) is not str or origin != expected:
+        raise ValueError("relay origin is not bound to the rehearsal")
+    return expected
+
+
 MAX_ORIGINAL = 262144
 TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 DIGEST = re.compile(r"[0-9a-f]{64}")

@@ -108,3 +108,19 @@ def test_timeout_retires_route_without_retry(pin):
             ws.receive_json()
             assert task.result(timeout=2).status_code in {503,504}
             assert api.post(path,headers=REVIEW,json=["a"*64,"b"*64]).status_code==503
+
+
+def test_sandbox_launcher_refuses_wrong_origin_run_and_deadline(pin):
+    from launch_sandbox_relay import sandbox_app
+    from witness_relay import QA_ORIGIN
+    host = f"https://nexus-qa-{pin.session.hex}.up.railway.app"
+    args = dict(session=str(pin.session), origin=host, repo_id="1", sha="a"*40, run="2",
+                expires=200, now=100)
+    with TestClient(sandbox_app(**args)) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/ready/"+str(pin.session)).text == "2:"+"a"*40
+        assert client.get("/ready/"+str(uuid4())).status_code == 404
+    for edits in ({"origin":QA_ORIGIN}, {"origin":"https://other.up.railway.app"},
+                  {"expires":100}, {"expires":1001}, {"run":"not_a_run"}):
+        with pytest.raises(ValueError):
+            sandbox_app(**{**args, **edits})

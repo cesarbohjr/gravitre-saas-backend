@@ -110,3 +110,21 @@ def test_early_setup_failure_closes_bridge_and_cleans_private_paths(monkeypatch,
          str(root / "qa" / "case.xml"), str(root / "qa" / "review.sock")],
         ["sudo", "rmdir", "--", str(root / "qa")],
     ]
+
+
+def test_reservation_and_readiness_bind_to_one_named_sandbox():
+    data = fixture()
+    host = "https://nexus-qa-" + data["session"].replace("-", "") + ".up.railway.app"
+    data["relay_origin"] = host
+    assert supervisor.reservation(data, now=1000) == data
+    for suspect in (host + "/", host + ":443", host + "@example.test", host + "?x=1",
+                    host.replace("https:", "http:"), "https://other.up.railway.app", None):
+        with pytest.raises(ValueError):
+            supervisor.reservation({**data, "relay_origin": suspect}, now=1000)
+    env = {"GITHUB_RUN_ID": "100", "GITHUB_SHA": "a" * 40}
+    def see(req):
+        assert str(req.url) == host + "/ready/" + data["session"]
+        assert "authorization" not in req.headers
+        return httpx.Response(200, text="100:" + "a" * 40)
+    with httpx.Client(transport=httpx.MockTransport(see), follow_redirects=False) as client:
+        supervisor.ready(client, {**data, "not_after": int(supervisor.time.time())+600}, env)

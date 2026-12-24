@@ -17,9 +17,8 @@ import httpx
 from checkpoint_bridge import serve
 from checkpoint_identity import ScopedReviewerReader
 from nexus_qa_hosted_signin import ORIGIN, rest, request
-from witness_relay import AUDIENCE
+from witness_relay import AUDIENCE, relay_origin
 
-QA = "https://eco001-fastapi-qa.up.railway.app"
 WORKSPACE = "deb879b6-a7a2-44e4-9fa9-14e236137a0d"
 FIXTURE = "nexus-viewer-dummy-deb879b6"
 CASE = "test_manual_native_witness"
@@ -28,7 +27,7 @@ SOURCE = Path("/tmp/nexus-evidence-source")
 
 def reservation(value, *, now):
     keys = {"session", "reviewer", "operator", "custodian", "workspace", "not_after"}
-    if type(value) is not dict or set(value) != keys or type(value["not_after"]) is not int:
+    if type(value) is not dict or set(value) not in (keys, keys | {"relay_origin"}) or type(value["not_after"]) is not int:
         raise ValueError("invalid reservation")
     if value["workspace"] != WORKSPACE or not now+45 <= value["not_after"] <= now+1200:
         raise ValueError("expired or wrong fixture")
@@ -37,6 +36,10 @@ def reservation(value, *, now):
         raise ValueError("noncanonical fixture identities")
     if len(set(ids)) != 5:
         raise ValueError("fixture identities must be separate")
+    if "relay_origin" in value:
+        if not isinstance(value["relay_origin"], str):
+            raise ValueError("invalid sandbox origin")
+        relay_origin(UUID(value["session"]), value["relay_origin"])
     return value
 
 
@@ -58,9 +61,10 @@ def oidc(client, env):
 def ready(client, fixture, env):
     until = min(time.time()+360,fixture["not_after"]-120)
     expected = env["GITHUB_RUN_ID"]+":"+env["GITHUB_SHA"]
+    origin = relay_origin(UUID(fixture["session"]), fixture.get("relay_origin"))
     while time.time() < until:
         try:
-            response=client.get(f"{QA}/ready/{fixture['session']}")
+            response=client.get(f"{origin}/ready/{fixture['session']}")
             if response.status_code==200 and response.text==expected:
                 return
         except httpx.HTTPError:
@@ -158,7 +162,7 @@ def run(env, manifest):
             tool=SOURCE/"scripts/ci/nexus_qa_ingress/launch_relay_client.py"
             link=subprocess.Popen(["sudo","-u","nexuscheck","--","env","-i",
                 "PATH=/usr/sbin:/usr/bin:/sbin:/bin","HOME="+qa_user.pw_dir,py,"-B",str(tool),
-                fixture["session"],str(endpoint)],start_new_session=True,stdin=subprocess.PIPE,
+                fixture["session"],str(endpoint),relay_origin(UUID(fixture["session"]),fixture.get("relay_origin"))],start_new_session=True,stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,text=True)
             link.stdin.write(token)
             link.stdin.close()

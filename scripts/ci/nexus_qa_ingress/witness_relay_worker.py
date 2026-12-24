@@ -6,9 +6,7 @@ from uuid import UUID
 import httpx
 from websockets.asyncio.client import connect
 
-from witness_relay import MAX_ORIGINAL, TOKEN, operation, payload_valid
-
-QA = "wss://eco001-fastapi-qa.up.railway.app"
+from witness_relay import MAX_ORIGINAL, TOKEN, operation, payload_valid, relay_origin
 
 
 class NoRedirectConnect(connect):
@@ -47,13 +45,14 @@ async def native_response(client, session, packet):
         return result
 
 
-async def relay_worker(session: UUID, socket_path: Path, oidc: str):
+async def relay_worker(session: UUID, socket_path: Path, oidc: str, origin=None):
     """Connect outbound once; the caller must cancel the native run on loss."""
     if len(oidc)>8192 or not TOKEN.fullmatch(oidc):
         raise ValueError("workflow identity required")
     if not socket_path.is_absolute() or not socket_path.is_socket():
         raise ValueError("private native socket required")
-    async with NoRedirectConnect(f"{QA}/internal/witness/{session}",
+    host = relay_origin(session, origin).removeprefix("https://")
+    async with NoRedirectConnect(f"wss://{host}/internal/witness/{session}",
             additional_headers={"Authorization":"Bearer "+oidc}, proxy=None,
             open_timeout=7,max_size=12000,compression=None) as pipe:
         async with httpx.AsyncClient(base_url="http://native",

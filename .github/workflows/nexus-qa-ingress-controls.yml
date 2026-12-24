@@ -34,6 +34,6 @@ jobs:
           python - <<'PY'
           from xml.etree import ElementTree as ET
           cases = list(ET.parse("/tmp/nexus-reviewer-ingress.xml").iter("testcase"))
-          assert len(cases) == 10, len(cases)
+          assert len(cases) == 12, len(cases)
           assert all(case.find(tag) is None for case in cases for tag in ("error","failure","skipped"))
           PY
