@@ -1,5 +1,6 @@
 from hashlib import sha256
 from uuid import uuid4
+import json
 import httpx
 import pytest
 
@@ -19,10 +20,14 @@ def run_review(answers, *, corrupt=False):
         calls.append((path,req.content))
         if req.method == "GET":
             return httpx.Response(200, content=raw, headers={
-                "x-rehearsal-original": "a"*64,
+                "x-rehearsal-original": ("a" if "/off/" in path else "b")*64,
                 "x-rehearsal-bundle": "f"*64 if corrupt else sha256(raw).hexdigest(),
             })
         assert req.headers["Content-Type"] == "application/json"
+        if path.endswith("/inspect"):
+            assert json.loads(req.content) == sha256(raw).hexdigest()
+        elif path.endswith("/acknowledge"):
+            assert json.loads(req.content) == ["a"*64, "b"*64]
         return httpx.Response(204)
     with httpx.Client(transport=httpx.MockTransport(see), trust_env=False) as client:
         yes = review(client, session, origin, "dummy.qa.token",
@@ -37,7 +42,7 @@ def test_review_reads_app_then_sql_and_requires_explicit_phase_ack():
         f"/{phase}/{path}" for phase in ("pre","post")
         for path in ("off/originals","off/inspect","on/originals","on/inspect","acknowledge")
     ]
-    assert calls[4][1] == (f'["{"a"*64}","{"a"*64}"]').encode()
+    assert calls[4][1] == (f'["{"a"*64}","{"b"*64}"]').encode()
 
 
 def test_nonconfirmation_refuses_without_reading_second_original():

@@ -38,18 +38,18 @@ def review(client, session, origin, token, *, confirm, show):
             parsed = json.loads(raw)
             if not isinstance(parsed, dict):
                 raise ValueError("review bundle is not an object")
-            return parsed, digest
+            return parsed, digest, bundle
 
     for phase in ("pre", "post"):
         digests = []
         for slot, label in (("off", "app"), ("on", "SQL")):
-            data, digest = send("GET", f"/{phase}/{slot}/originals", 200)
+            data, digest, bundle = send("GET", f"/{phase}/{slot}/originals", 200)
             show(f"{phase.upper()} · {label} original · {digest}")
             show(json.dumps(data, indent=2, ensure_ascii=True))
             if confirm(f"Type INSPECTED after reading {phase} {label}, or REFUSE: ") != "INSPECTED":
                 send("POST", f"/{phase}/refuse", 204, content=b"null")
                 return False
-            send("POST", f"/{phase}/{slot}/inspect", 204, json=digest)
+            send("POST", f"/{phase}/{slot}/inspect", 204, json=bundle)
             digests.append(digest)
         phrase = f"ACK {phase.upper()}"
         if confirm(f"Type {phrase} to acknowledge both {phase} originals, or REFUSE: ") != phrase:
