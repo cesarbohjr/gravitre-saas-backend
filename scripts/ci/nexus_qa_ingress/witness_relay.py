@@ -36,7 +36,7 @@ class Pin:
         expected = {"repository": REPO, "repository_id": self.repository_id, "ref": REF,
                     "workflow_ref": WORKFLOW, "workflow_sha": self.sha, "sha": self.sha,
                     "run_id": self.run_id, "run_attempt": "1", "runner_environment": "github-hosted",
-                    "environment": "acceptance", "event_name": "workflow_dispatch"}
+                    "environment": "acceptance", "event_name": "push"}
         return (all(claims.get(k) == v for k, v in expected.items())
                 and type(claims.get("exp")) is int
                 and type(claims.get("iat")) is int
@@ -204,10 +204,18 @@ def create_app(pin, verify=None, *, window=900, request_timeout=9):
             return error(code)
         return error(502)
 
+    async def ready(request):
+        # A deployment check only; never returns user identity or native evidence.
+        if (request.path_params["session"] != str(pin.session) or request.url.query
+                or used or time.monotonic() >= deadline):
+            return error(404)
+        return Response(pin.run_id + ":" + pin.sha, headers=HEADERS)
+
     prefix = "/rehearsal/{session}/{phase}"
     return Starlette(routes=[WebSocketRoute("/internal/witness/{session}",join),
         Route(prefix+"/{arm}/{action}",view,methods=["GET","POST"]),
         Route(prefix+"/{action}",view,methods=["POST"]),
+        Route("/ready/{session}",ready,methods=["GET"]),
         Route("/health", lambda _: Response("QA witness relay",headers=HEADERS))])
 
 

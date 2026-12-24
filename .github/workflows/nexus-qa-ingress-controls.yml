@@ -29,11 +29,11 @@ jobs:
         working-directory: scripts/ci/nexus_qa_ingress
         run: |
           set -euo pipefail
-          sudo unshare --net -- runuser -u "$USER" -- env -i PATH="$PATH" HOME="$HOME" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+          sudo unshare --net -- runuser -u "$USER" -- env -i PATH="$PATH" HOME="$HOME" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH="$GITHUB_WORKSPACE/scripts/ci:$GITHUB_WORKSPACE/scripts/ci/nexus_qa_reviewer" \
             "$(command -v python)" -B -m pytest -q -rs -p no:cacheprovider --junitxml=/tmp/nexus-reviewer-ingress.xml
           python - <<'PY'
           from xml.etree import ElementTree as ET
           cases = list(ET.parse("/tmp/nexus-reviewer-ingress.xml").iter("testcase"))
-          assert len(cases) == 6, len(cases)
+          assert len(cases) == 9, len(cases)
           assert all(case.find(tag) is None for case in cases for tag in ("error","failure","skipped"))
           PY

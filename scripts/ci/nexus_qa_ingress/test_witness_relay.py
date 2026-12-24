@@ -24,7 +24,7 @@ def test_pin_requires_exact_claims(pin):
     claims = {"repository":REPO,"repository_id":"123","ref":REF,"workflow_ref":WORKFLOW,
               "workflow_sha":"a"*40,"sha":"a"*40,"run_id":"456","run_attempt":"1",
               "runner_environment":"github-hosted","environment":"acceptance",
-              "event_name":"workflow_dispatch","iat":1000,"exp":1250}
+              "event_name":"push","iat":1000,"exp":1250}
     assert pin.claims(claims)
     for key in claims:
         assert not pin.claims({**claims,key:None}), key
