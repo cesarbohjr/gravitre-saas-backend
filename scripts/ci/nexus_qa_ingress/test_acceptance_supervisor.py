@@ -130,7 +130,12 @@ def test_reservation_and_readiness_bind_to_one_named_sandbox():
         supervisor.ready(client, {**data, "not_after": int(supervisor.time.time())+600}, env)
 
 
-def test_automation_requires_exact_consumed_dummy_signup_reservation():
+def test_automation_requires_exact_consumed_dummy_signup_reservation(capsys):
+    supervisor.stage("relay-ready")
+    assert capsys.readouterr().out == "NEXUS_QA_STAGE:relay-ready\n"
+    with pytest.raises(ValueError):
+        supervisor.stage("token or original must never be logged")
+    assert capsys.readouterr().out == ""
     data = fixture()
     session = data["session"].replace("-", "")
     data.update(relay_origin=f"https://nexus-qa-{session}-0123456789abcdef.up.railway.app", dummy_trigger_sha256="b"*64)

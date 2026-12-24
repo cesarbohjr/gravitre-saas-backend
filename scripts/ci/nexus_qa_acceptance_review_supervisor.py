@@ -25,6 +25,16 @@ CASE = "test_manual_native_witness"
 SOURCE = Path("/tmp/nexus-evidence-source")
 
 
+def stage(name):
+    if name not in {
+        "relay-ready", "fixture-consumed", "viewer-membership-confirmed", "workload-token-issued",
+        "native-socket-ready", "relay-client-started", "wrong-bearer-denied",
+        "dummy-checkpoints-complete", "native-verdict-pass",
+    }:
+        raise ValueError("unrecognized checkpoint stage")
+    print("NEXUS_QA_STAGE:" + name, flush=True)
+
+
 def reservation(value, *, now):
     keys = {"session", "reviewer", "operator", "custodian", "workspace", "not_after"}
     if type(value) is not dict or set(value) not in (
@@ -93,9 +103,11 @@ def dummy_checkpoints(fixture, token):
             time.sleep(.4)
         else:
             raise RuntimeError("sandbox relay did not join in time")
+        stage("wrong-bearer-denied")
         replies = iter(("INSPECTED", "INSPECTED", "ACK PRE", "INSPECTED", "INSPECTED", "ACK POST"))
         if not review(client, session, origin, token, confirm=lambda _: next(replies), show=lambda _: None):
             raise RuntimeError("operator-controlled dummy did not complete")
+        stage("dummy-checkpoints-complete")
 
 
 def oidc(client, env):
@@ -172,17 +184,21 @@ def run(env, manifest, dummy_token=None):
         raise ValueError("only the one reserved dummy may be driven by automation")
     with httpx.Client(timeout=5,follow_redirects=False,trust_env=False) as client:
         ready(client,fixture,env)
+        stage("relay-ready")
         anon, admin = env["E2E_SUPABASE_ANON_KEY"],env["E2E_SUPABASE_SERVICE_ROLE_KEY"]
         if not anon or not admin or anon == admin:
             raise RuntimeError("Acceptance binding unavailable")
         scope = rest("organizations",admin,id="eq."+fixture["workspace"],select="id,settings")
         if len(scope)!=1 or not scoped_marker(scope[0],fixture,env,dummy=is_dummy):
             raise RuntimeError("Acceptance synthetic workspace marker differs")
+        stage("fixture-consumed")
         identity = ScopedReviewerReader(request,rest,subject=fixture["reviewer"],workspace=WORKSPACE,
                                         anon=anon,admin=admin)
         if identity.membership(UUID(WORKSPACE),UUID(fixture["reviewer"])) is None:
             raise RuntimeError("exact Acceptance reviewer is not an active Viewer")
+        stage("viewer-membership-confirmed")
         token = oidc(client,env)
+        stage("workload-token-issued")
     with tempfile.TemporaryDirectory(prefix="nx-review-",dir="/tmp") as root:
         base=Path(root)
         py=sys.executable
@@ -216,6 +232,7 @@ def run(env, manifest, dummy_token=None):
                 time.sleep(.12)
             if not socket_ready():
                 raise RuntimeError("native private reviewer socket unavailable")
+            stage("native-socket-ready")
             tool=SOURCE/"scripts/ci/nexus_qa_ingress/launch_relay_client.py"
             link=subprocess.Popen(["sudo","-u","nexuscheck","--","env","-i",
                 "PATH=/usr/sbin:/usr/bin:/sbin:/bin","HOME="+qa_user.pw_dir,py,"-B",str(tool),
@@ -224,9 +241,11 @@ def run(env, manifest, dummy_token=None):
             link.stdin.write(token)
             link.stdin.close()
             del token
+            stage("relay-client-started")
             if is_dummy:
                 dummy_checkpoints(fixture,dummy_token)
             joint_result(native,link,report,deadline=time.monotonic()+min(290,fixture["not_after"]-time.time()))
+            stage("native-verdict-pass")
         finally:
             try:
                 stop(native)

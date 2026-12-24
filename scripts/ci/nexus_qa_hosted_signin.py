@@ -185,6 +185,8 @@ def run(mode, witness=None):
         raise Refused(stage + (": "+str(exc) if isinstance(exc,Refused) else "")) from None
     finally:
         removed = reconcile_created(admin, anon, subject, email, tag, session)
+        if removed and witness is not None:
+            print("NEXUS_QA_STAGE:acceptance-dummy-removed", flush=True)
     check(removed, "successful sign-in without verified cleanup")
     print("Acceptance Viewer completed both native QA checkpoints; dummy account, membership and profile verified removed. No reviewer was invited.")
 
