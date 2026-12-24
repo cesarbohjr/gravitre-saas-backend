@@ -1,0 +1,49 @@
+name: Nexus QA isolated manual native ingress
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/nexus-qa-manual-native.yml', 'scripts/ci/manual_native_ingress_checks.py']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development' && github.run_attempt == 1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Install existing backend development dependencies
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git show -s --format='%H %T' HEAD
+          python -m pip install --no-cache-dir --no-compile -q -r backend/requirements-dev.txt
+      - name: Exercise the manual native witness with loopback and private sockets only
+        run: |
+          set -euo pipefail
+          ROOT="$PWD"
+          PY="$(command -v python)"
+          export ROOT PY
+          sudo --preserve-env=ROOT,PY,USER unshare --net -- bash -euc '
+            ip link set lo up
+            cd "$ROOT/backend"
+            runuser -u "$USER" -- env -i PATH="/usr/sbin:/usr/bin:/sbin:/bin" HOME="/tmp" \
+              PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=".:$ROOT/scripts/ci:$ROOT/scripts/ci/nexus_qa_reviewer" APP_ENV=test \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$PY" -B -m pytest -p tests.conftest -p no:cacheprovider -q -rs --basetemp=/tmp/nxpg \
+              --junitxml=/tmp/nexus-manual-native.xml "$ROOT/scripts/ci/manual_native_ingress_checks.py"
+          '
+          "$PY" - <<'PY'
+          from xml.etree import ElementTree as ET
+          case, = ET.parse("/tmp/nexus-manual-native.xml").iter("testcase")
+          assert case.get("name") == "test_manual_native_socket_with_separate_synthetic_client"
+          assert all(case.find(tag) is None for tag in ("error", "failure", "skipped"))
+          PY
