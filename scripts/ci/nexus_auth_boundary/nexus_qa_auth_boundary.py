@@ -88,7 +88,7 @@ def main():
         try:
             if request("/health")[0] == 200:
                 break
-        except (URLError, TimeoutError):
+        except (URLError, OSError):
             pass
         time.sleep(1)
     else:

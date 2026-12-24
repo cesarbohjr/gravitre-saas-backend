@@ -23,6 +23,7 @@ jobs:
           trap 'docker rm -f -v nexus-fixture-auth nexus-fixture-pg >/dev/null 2>&1 || true; docker network rm nexus-fixture >/dev/null 2>&1 || true' EXIT
           export FIXTURE_JWT="$(openssl rand -hex 32)"
           pg_password="$(openssl rand -hex 24)"
+          printf "::add-mask::%s\n" "$FIXTURE_JWT" "$pg_password"
           docker network create nexus-fixture >/dev/null
           docker run -d --name nexus-fixture-pg --network nexus-fixture \
             -e POSTGRES_PASSWORD="$pg_password" \
@@ -39,4 +40,10 @@ jobs:
             -e GOTRUE_JWT_SECRET="$FIXTURE_JWT" -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated \
             -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_MAILER_AUTOCONFIRM=true \
             supabase/gotrue:v2.189.0@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf >/dev/null
-          python3 -B scripts/ci/nexus_auth_boundary/nexus_qa_auth_boundary.py
+          if ! python3 -B scripts/ci/nexus_auth_boundary/nexus_qa_auth_boundary.py; then
+            docker inspect --format '{{.State.Status}} / exit {{.State.ExitCode}}' nexus-fixture-auth
+            if [ "$(docker inspect --format '{{.State.Running}}' nexus-fixture-auth)" = false ]; then
+              docker logs --tail 15 nexus-fixture-auth
+            fi
+            exit 1
+          fi
