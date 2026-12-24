@@ -12,8 +12,8 @@ from checkpoint_identity import ReservedIdentityReader
 def run_witness(request, rest, subject, workspace, token, anon, admin):
     reader = ReservedIdentityReader(request, rest, subject=subject, workspace=workspace,
                                     bearer=token, anon=anon, admin=admin)
-    source = Path(__file__).resolve().parents[2]
-    script = Path(__file__).with_name("nexus_qa_hosted_worker.sh")
+    source = Path("/tmp/nexus-evidence-source")
+    script = source / "scripts/ci/nexus_qa_hosted_worker.sh"
     # Network-isolated user cannot inspect the supervisor's processes or secret environment.
     with tempfile.TemporaryDirectory(prefix="nexus-", dir="/tmp") as d:
         os.chmod(d, 0o750)
