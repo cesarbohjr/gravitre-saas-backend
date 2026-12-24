@@ -147,7 +147,7 @@ jobs:
 
             RETURN NEW;
           END;
-          $function$
+          $function$;
 
 
 
