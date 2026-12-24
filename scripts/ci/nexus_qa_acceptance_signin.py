@@ -1,6 +1,7 @@
 """One authorized dummy account, Acceptance only. Never print responses or credentials."""
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -10,9 +11,6 @@ import urllib.request
 from uuid import UUID
 
 ORIGIN = "https://aadnwmjzrmbvadszroqt.supabase.co"
-WORKSPACE = "deb879b6-a7a2-44e4-9fa9-14e236137a0d"
-TAG = "nexus-viewer-dummy-deb879b6"
-EMAIL = "nexus-viewer-qa-deb879b6@example.test"
 
 class Refused(Exception):
     pass
@@ -53,88 +51,143 @@ def auth_user(value):
     check(isinstance(result,dict),"invalid user record")
     return result
 
-def owner_flags(user):
-    return (user.get("email")==EMAIL
-            and (user.get("app_metadata") or {}).get("gravitre_fixture_tag")==TAG
-            and (user.get("app_metadata") or {}).get("gravitre_qa_reviewer") is True)
+def uuid4(value):
+    try:
+        parsed = UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        raise Refused("invalid scoped UUID") from None
+    check(parsed.version == 4 and str(parsed) == value, "invalid scoped UUID")
+    return value
+
+
+def owner_flags(user, subject, email, tag):
+    metadata = user.get("app_metadata")
+    return (user.get("id") == subject and user.get("email") == email
+            and isinstance(metadata, dict)
+            and metadata.get("gravitre_fixture_tag") == tag
+            and metadata.get("gravitre_qa_reviewer") is True)
+
+
+def verify_scoped_absence(admin, subject):
+    check(not rest("organization_members", admin, user_id="eq."+subject, select="org_id"),
+          "membership not absent")
+    check(not rest("users", admin, auth_user_id="eq."+subject, select="org_id"),
+          "profile not absent")
+
+
+def binding(env):
+    subject = uuid4(env.get("NEXUS_DUMMY_AUTH_ID"))
+    workspace = uuid4(env.get("NEXUS_DUMMY_WORKSPACE_ID"))
+    check(subject != workspace, "fixture identifiers cannot be equal")
+    email = "nexus-viewer-" + subject + "@example.test"
+    tag = "nexus-viewer-dummy-" + subject
+    digest = env.get("NEXUS_ARMED_TRIGGER_SHA256", "")
+    check(re.fullmatch(r"[a-f0-9]{64}", digest) is not None, "invalid trigger pin")
+    return subject, workspace, email, tag, digest
+
+
+def verify_armed(rows, subject, workspace, email, tag, digest, now, run_id, head_sha):
+    check(len(rows) == 1 and rows[0].get("id") == workspace, "unexpected workspace")
+    marker = (rows[0].get("settings") or {}).get("nexus_reviewer_dummy") or {}
+    check(marker.get("tag") == tag and marker.get("armed") is True
+          and marker.get("auth_id") == subject and marker.get("email") == email
+          and marker.get("trigger_sha256") == digest
+          and marker.get("run_id") == run_id and marker.get("head_sha") == head_sha, "reservation binding mismatch")
+    deadline = marker.get("expires_epoch")
+    check(type(deadline) is int and now + 30 < deadline <= now + 150, "invalid fixture expiry")
+
+
+def reconcile_created(admin, anon, subject, email, tag, session):
+    endpoint = "/auth/v1/admin/users/" + subject
+    code, stored = request("GET", endpoint, admin)
+    if code in {404, 410}:
+        verify_scoped_absence(admin, subject)
+        return False  # Ambiguous creation is never reported as a sign-in pass.
+    check(code == 200 and owner_flags(auth_user(stored), subject, email, tag),
+          "exact UUID requires manual reconciliation; no unproven user was deleted")
+    if session:
+        try:
+            request("POST", "/auth/v1/logout?scope=local", anon, bearer=session)
+        except Refused:
+            pass
+    code, _ = request("DELETE", endpoint, admin)
+    check(code in {200, 204}, "scoped dummy deletion failed")
+    gone, _ = request("GET", endpoint, admin)
+    check(gone in {404, 410}, "dummy user not verified absent")
+    verify_scoped_absence(admin, subject)
+    return True
+
 
 def run(mode):
-    check(mode in {"preflight","test"} and os.environ.get("GITHUB_REF")=="refs/heads/development"
-          and os.environ.get("GITHUB_RUN_ATTEMPT")=="1"
-          and os.environ.get("GITHUB_REPOSITORY")=="cesarbohjr/gravitre-saas-backend"
-          and os.environ.get("E2E_SUPABASE_URL")==ORIGIN,"forbidden target or run")
-    admin=os.environ.get("E2E_SUPABASE_SERVICE_ROLE_KEY","")
-    anon=os.environ.get("E2E_SUPABASE_ANON_KEY","")
-    check(bool(admin and anon and admin!=anon),"missing scoped keys")
-    path="/auth/v1/settings"
-    status,value=request("GET",path,anon)
-    check(status==200 and isinstance(value,dict),"Acceptance Auth settings unavailable")
-    rest("organizations",admin,id="eq."+WORKSPACE,select="id,settings")
-    if mode=="preflight":
-        print("Acceptance Auth endpoint and exact workspace preflight reachable; no write.")
+    check(mode in {"preflight", "test"} and os.environ.get("GITHUB_REF") == "refs/heads/development"
+          and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
+          and os.environ.get("GITHUB_REPOSITORY") == "cesarbohjr/gravitre-saas-backend"
+          and os.environ.get("E2E_SUPABASE_URL") == ORIGIN, "forbidden target or run")
+    subject, workspace, email, tag, digest = binding(os.environ)
+    admin = os.environ.get("E2E_SUPABASE_SERVICE_ROLE_KEY", "")
+    anon = os.environ.get("E2E_SUPABASE_ANON_KEY", "")
+    check(bool(admin and anon and admin != anon), "missing scoped keys")
+    status, value = request("GET", "/auth/v1/settings", anon)
+    check(status == 200 and isinstance(value, dict), "Acceptance Auth settings unavailable")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    head_sha = os.environ.get("GITHUB_SHA", "")
+    check(run_id.isdecimal() and re.fullmatch(r"[a-f0-9]{40}", head_sha),
+          "unbound workflow identity")
+    status, _ = request("GET", "/auth/v1/admin/users/"+subject, admin)
+    check(status in {404, 410}, "reserved Auth UUID is not vacant")
+    verify_scoped_absence(admin, subject)
+    rows = rest("organizations", admin, id="eq."+workspace, select="id,settings")
+    check(len(rows) == 1 and rows[0].get("id") == workspace, "fixture not found")
+    if mode == "preflight":
+        print("Acceptance Auth, known workspace and vacant reserved UUID verified; no write.")
         return
-    end=time.monotonic()+210
-    deadline=None
-    while time.monotonic()<end:
-        rows=rest("organizations",admin,id="eq."+WORKSPACE,select="id,settings")
-        if rows:
-            marker=(rows[0].get("settings") or {}).get("nexus_reviewer_dummy") or {}
-            check(len(rows)==1 and marker.get("tag")==TAG and marker.get("armed") is True,"unexpected fixture")
-            deadline=marker.get("expires_epoch")
-            check(type(deadline) is int and time.time()+30<deadline<=time.time()+240,"invalid fixture expiry")
+    print("Ready; awaiting the one short-lived reservation for this run.", flush=True)
+    until = time.monotonic() + 185
+    while time.monotonic() < until:
+        rows = rest("organizations", admin, id="eq."+workspace, select="id,settings")
+        marker = ((rows[0].get("settings") or {}).get("nexus_reviewer_dummy") or {}) if len(rows) == 1 else {}
+        if marker.get("tag") == tag:
+            verify_armed(rows, subject, workspace, email, tag, digest, time.time(), run_id, head_sha)
             break
         time.sleep(3)
-    check(deadline is not None,"fixture not armed")
-    user_id=None
-    session=None
-    password=secrets.token_urlsafe(48)
+    else:
+        raise Refused("reservation was not armed; no write")
+    session = None
+    password = secrets.token_urlsafe(48)
     stage="provision test Viewer"
     try:
         code,raw=request("POST","/auth/v1/admin/users",admin,body={
-            "email":EMAIL,"password":password,"email_confirm":True,
-            "app_metadata":{"gravitre_qa_reviewer":True,"gravitre_fixture_tag":TAG}})
+            "id":subject,"email":email,"password":password,"email_confirm":True,
+            "app_metadata":{"gravitre_qa_reviewer":True,"gravitre_fixture_tag":tag}})
         check(code in {200,201},"dummy creation refused")
         user=auth_user(raw)
-        check(owner_flags(user),"dummy tag mismatch")
-        user_id=str(UUID(user["id"]))
+        check(owner_flags(user, subject, email, tag),"dummy identity or tag mismatch")
         stage="viewer-only membership"
-        memberships=rest("organization_members",admin,user_id="eq."+user_id,select="org_id,role")
-        profiles=rest("users",admin,auth_user_id="eq."+user_id,select="org_id,role")
-        check(memberships==profiles==[{"org_id":WORKSPACE,"role":"viewer"}],"unexpected role or workspace")
+        memberships=rest("organization_members",admin,user_id="eq."+subject,select="org_id,role")
+        profiles=rest("users",admin,auth_user_id="eq."+subject,select="org_id,role")
+        check(memberships==profiles==[{"org_id":workspace,"role":"viewer"}],"unexpected role or workspace")
         stage="real Acceptance sign-in"
         code,reply=request("POST","/auth/v1/token?grant_type=password",anon,
-                           body={"email":EMAIL,"password":password})
+                           body={"email":email,"password":password})
         check(code==200 and type(reply) is dict and isinstance(reply.get("access_token"),str),"sign-in failed")
         session=reply["access_token"]
         code,verified=request("GET","/auth/v1/user",anon,bearer=session)
         check(code==200,"verified user read failed")
         user=auth_user(verified)
-        check(user.get("id")==user_id and user.get("role")=="authenticated" and owner_flags(user),"verified identity mismatch")
+        check(user.get("role")=="authenticated" and owner_flags(user, subject, email, tag),"verified identity mismatch")
     except Exception as exc:
         raise Refused(stage + (": "+str(exc) if isinstance(exc,Refused) else "")) from None
     finally:
-        if user_id:
-            # Deletion is limited to this single new subject, after checking server-owned tags.
-            code,stored=request("GET","/auth/v1/admin/users/"+user_id,admin)
-            check(code==200 and owner_flags(auth_user(stored)),"scoped cleanup refused")
-            if session:
-                try:
-                    request("POST","/auth/v1/logout?scope=local",anon,bearer=session)
-                except Refused:
-                    pass  # Deletion and exact readback still required.
-            code,_=request("DELETE","/auth/v1/admin/users/"+user_id,admin)
-            check(code in {200,204},"scoped dummy deletion failed")
-            gone,_=request("GET","/auth/v1/admin/users/"+user_id,admin)
-            check(gone in {404,410},"dummy user not verified absent")
-            check(not rest("organization_members",admin,user_id="eq."+user_id,select="org_id"),"membership cleanup incomplete")
-            check(not rest("users",admin,auth_user_id="eq."+user_id,select="org_id"),"profile cleanup incomplete")
+        removed = reconcile_created(admin, anon, subject, email, tag, session)
+    check(removed, "successful sign-in without verified cleanup")
     print("Acceptance Auth signed in as the single Viewer; dummy account, membership and profile verified removed. No reviewer was invited.")
 
-try:
-    run(sys.argv[1])
-except Refused as exc:
-    print("REFUSED:",str(exc),file=sys.stderr)
-    sys.exit(1)
-except Exception:
-    print("REFUSED: unexpected sign-in fixture failure; reconcile exact dummy identity",file=sys.stderr)
-    sys.exit(1)
+if __name__ == "__main__":
+    try:
+        run(sys.argv[1])
+    except Refused as exc:
+        print("REFUSED:",str(exc),file=sys.stderr)
+        sys.exit(1)
+    except Exception:
+        print("REFUSED: unexpected sign-in fixture failure; reconcile exact dummy identity",file=sys.stderr)
+        sys.exit(1)

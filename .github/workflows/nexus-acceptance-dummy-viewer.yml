@@ -14,6 +14,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     environment: acceptance
+    env:
+      NEXUS_DUMMY_AUTH_ID: d3341961-192c-4ad8-9012-384ea0894210
+      NEXUS_DUMMY_WORKSPACE_ID: deb879b6-a7a2-44e4-9fa9-14e236137a0d
+      NEXUS_ARMED_TRIGGER_SHA256: f51f5d4063bc3ec36f60d230f030156591c1fa7a2f433ab0cfd30e8e4293a064
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
