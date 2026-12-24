@@ -33,7 +33,7 @@ class Binding:
     session: UUID
 
 def authorize(binding: Binding, actor: VerifiedActor, *, session: UUID,
-              operation: Literal["inspect", "acknowledge"],
+              operation: Literal["inspect", "acknowledge", "refuse"],
               phase: Literal["pre", "post"], current_phase: Literal["pre", "post"]) -> None:
     """Access guard only; the existing controller still decides order and freshness."""
     if not (
@@ -48,7 +48,7 @@ def authorize(binding: Binding, actor: VerifiedActor, *, session: UUID,
         and actor.workspace_role == "viewer"
         and actor.privileged is False
         and session == binding.session
-        and operation in {"inspect", "acknowledge"}
+        and operation in {"inspect", "acknowledge", "refuse"}
         and phase in {"pre", "post"} and phase == current_phase
     ):
         raise Denied("reviewer access denied")

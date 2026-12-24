@@ -112,6 +112,14 @@ class ReviewExchange:
             self._cv.notify_all()
             return True
 
+    def refuse(self, session, phase, actor):
+        """End this session without approving either a write or its acceptance."""
+        with self._cv:
+            self._gate(session, actor)
+            if phase != self._active_phase() or phase in self._acks:
+                raise Denied("checkpoint not active")
+            self.close()
+
     def await_verified(self,phase,ordered_digests):
         """Return to the supervisor only for the exact accepted pair."""
         with self._cv:

@@ -16,6 +16,12 @@ HEADERS = {"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
 
 def create_connected_view(identity, exchange):
     async def handle(request: Request):
+        return await handle_operation(request, refusal=False)
+
+    async def refuse(request: Request):
+        return await handle_operation(request, refusal=True)
+
+    async def handle_operation(request: Request, *, refusal: bool):
         try:
             headers=request.headers.getlist("authorization")
             if request.url.query or len(headers)!=1 or not headers[0].startswith("Bearer "):
@@ -24,9 +30,9 @@ def create_connected_view(identity, exchange):
             phase=request.path_params["phase"]
             arm=request.path_params.get("arm")
             reviewer=await run_in_threadpool(identity.actor,headers[0].removeprefix("Bearer "))
-            acknowledgment=arm is None
+            acknowledgment = arm is None and not refusal
             authorize(identity.binding,reviewer,session=session,
-                      operation="acknowledge" if acknowledgment else "inspect",
+                      operation="refuse" if refusal else "acknowledge" if acknowledgment else "inspect",
                       phase=phase,current_phase=exchange.phase())
             if request.method in {"GET","HEAD"}:
                 if request.method!="GET":
@@ -43,7 +49,11 @@ def create_connected_view(identity, exchange):
                     raise Denied("invalid content")
                 raw.extend(part)
             value=json.loads(raw)
-            if acknowledgment:
+            if refusal:
+                if value is not None:
+                    raise Denied("invalid refusal")
+                exchange.refuse(session, phase, reviewer.subject)
+            elif acknowledgment:
                 if type(value) is not list or len(value)!=2 or not all(is_digest(x) for x in value):
                     raise Denied("invalid acknowledgment")
                 exchange.acknowledge(session,phase,reviewer.subject,value)
@@ -59,6 +69,7 @@ def create_connected_view(identity, exchange):
         Route(prefix+"/{arm}/originals",handle,methods=["GET"]),
         Route(prefix+"/{arm}/inspect",handle,methods=["POST"]),
         Route(prefix+"/acknowledge",handle,methods=["POST"]),
+        Route(prefix+"/refuse",refuse,methods=["POST"]),
     ])
 
 def is_digest(value):
