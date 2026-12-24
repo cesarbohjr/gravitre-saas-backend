@@ -24,6 +24,8 @@ from review_exchange import ReviewExchange
 from reviewer_access import ACCEPTANCE_ORIGIN, Binding
 
 class NativeProbe(FreshserviceTriggerProbe):
+    bound = True
+
     def __init__(self):
         super().__init__(True)
         self.sid, self.reviewer, self.operator = (uuid4() for _ in range(3))
@@ -154,6 +156,7 @@ def test_native_signed_goal_and_read_only_sql_cross_reviewer_checkpoints(monkeyp
                 review_probe=probe,dated_goal={"statement":"Rescue 3 tickets per week","metricKey":"tickets_rescued",
                                              "definitionConfirmed":True,"target":3,"period":"week"})
             assert probe.checked
+            assert probe.post_payload is not None, "registered native bound path never reached post-action readback"
             assert witness.result(timeout=5)==[*probe.pre_frames,*probe.post_payload]
             assert probe.exchange._acks=={"pre","post"}
         finally:

@@ -1,4 +1,5 @@
 name: Nexus QA native Goal readback preflight
+# Use the registered bound-source Goal path, not its refusal control.
 on:
   push:
     branches: [development]
