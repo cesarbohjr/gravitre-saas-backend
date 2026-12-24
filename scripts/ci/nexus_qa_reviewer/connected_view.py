@@ -10,6 +10,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from reviewer_access import Denied, authorize
+from review_exchange import OriginalPending
 
 HEADERS = {"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
            "Referrer-Policy":"no-referrer", "Content-Security-Policy":"default-src 'none'"}
@@ -62,6 +63,8 @@ def create_connected_view(identity, exchange):
                     raise Denied("invalid inspection")
                 exchange.inspect(session,phase,arm,reviewer.subject,value)
             return Response(status_code=204,headers=HEADERS)
+        except OriginalPending:
+            return Response(status_code=425,headers=HEADERS)
         except (PermissionError,ValueError,KeyError):
             return JSONResponse({"error":"reviewer access refused"},status_code=403,headers=HEADERS)
     prefix="/rehearsal/{session}/{phase}"

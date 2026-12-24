@@ -8,6 +8,10 @@ import re
 
 from reviewer_access import Denied
 
+class OriginalPending(Denied):
+    """The authorized next original is not published yet."""
+
+
 ORDER = (("pre","off"),("pre","on"),("post","off"),("post","on"))
 
 @dataclass(frozen=True)
@@ -82,7 +86,11 @@ class ReviewExchange:
                 index=len(self._packets)
                 remaining=deadline-monotonic()
                 if (phase!=self._active_phase() or index>=len(ORDER) or ORDER[index]!=key
-                    or set(self._packets)!=self._seen or remaining<=0):
+                    or set(self._packets)!=self._seen):
+                    raise Denied("no active original")
+                if remaining<=0:
+                    if wait_s>0:
+                        raise OriginalPending("authorized original pending")
                     raise Denied("no active original")
                 self._cv.wait(remaining)
                 self._gate(session,actor)

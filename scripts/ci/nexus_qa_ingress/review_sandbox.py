@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import sys
 import warnings
+from time import monotonic, sleep
 from uuid import UUID
 
 import httpx
@@ -20,25 +21,31 @@ def review(client, session, origin, token, *, confirm, show):
     headers = {"Authorization": "Bearer " + token}
 
     def send(method, path, expected, **kwargs):
-        with client.stream(method, base + path, headers={**headers, **({"Content-Type":"application/json"} if method == "POST" else {})}, follow_redirects=False,
-                           **kwargs) as response:
-            if response.status_code != expected:
-                raise RuntimeError(f"Reviewer action refused: {method} {path} (HTTP {response.status_code})")
-            if method != "GET":
-                return None
-            raw = bytearray()
-            for chunk in response.iter_bytes():
-                if len(raw) + len(chunk) > MAX_ORIGINAL:
-                    raise ValueError("review material exceeds size limit")
-                raw.extend(chunk)
-            digest = response.headers.get("X-Rehearsal-Original", "")
-            bundle = response.headers.get("X-Rehearsal-Bundle", "")
-            if not DIGEST.fullmatch(digest) or bundle != sha256(raw).hexdigest():
-                raise ValueError("review bundle does not match its digest")
-            parsed = json.loads(raw)
-            if not isinstance(parsed, dict):
-                raise ValueError("review bundle is not an object")
-            return parsed, digest, bundle
+        stop = monotonic() + 25
+        while True:
+            with client.stream(method, base + path, headers={**headers, **({"Content-Type":"application/json"} if method == "POST" else {})}, follow_redirects=False,
+                               **kwargs) as response:
+                if response.status_code == 425 and method == "GET" and monotonic() < stop:
+                    pass
+                elif response.status_code != expected:
+                    raise RuntimeError(f"Reviewer action refused: {method} {path} (HTTP {response.status_code})")
+                elif method != "GET":
+                    return None
+                else:
+                    raw = bytearray()
+                    for chunk in response.iter_bytes():
+                        if len(raw) + len(chunk) > MAX_ORIGINAL:
+                            raise ValueError("review material exceeds size limit")
+                        raw.extend(chunk)
+                    digest = response.headers.get("X-Rehearsal-Original", "")
+                    bundle = response.headers.get("X-Rehearsal-Bundle", "")
+                    if not DIGEST.fullmatch(digest) or bundle != sha256(raw).hexdigest():
+                        raise ValueError("review bundle does not match its digest")
+                    parsed = json.loads(raw)
+                    if not isinstance(parsed, dict):
+                        raise ValueError("review bundle is not an object")
+                    return parsed, digest, bundle
+            sleep(.15)
 
     for phase in ("pre", "post"):
         digests = []

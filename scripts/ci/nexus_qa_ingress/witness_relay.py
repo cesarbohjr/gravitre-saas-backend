@@ -215,6 +215,8 @@ def create_app(pin, verify=None, *, window=900, request_timeout=9):
                 return error(502)
             return Response(raw, media_type="application/json", headers={
                 **HEADERS,"X-Rehearsal-Original":digest,"X-Rehearsal-Bundle":bundle})
+        if code == 425 and request.method == "GET":
+            return error(425)
         if (code == 204 and request.method == "POST") or code in (403,404):
             return error(code)
         return error(502)
