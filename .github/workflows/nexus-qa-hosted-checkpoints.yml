@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           sudo useradd --create-home --user-group --shell /bin/bash nexuscheck
           sudo install -d -m 0755 /tmp/nexus-evidence-source
-          git archive HEAD backend scripts/ci | sudo tar -x -C /tmp/nexus-evidence-source --no-same-owner
+          git archive HEAD | sudo tar -x -C /tmp/nexus-evidence-source --no-same-owner
           sudo chmod -R a+rX,go-w /tmp/nexus-evidence-source
           sudo -u nexuscheck test -r /tmp/nexus-evidence-source/backend/requirements-dev.txt || { echo 'Worker could not read pinned source'; exit 1; }
           sudo -u nexuscheck "$(command -v python)" -c 'import httpx,pytest,psycopg' || { echo 'Worker dependency import failed'; exit 1; }
