@@ -1,0 +1,316 @@
+name: M1 CH-21 matched signed Goal performance on c8cb2d14
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/m1-ch21-c8cb2d14.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  matched-tail:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      BASELINE: b428b70f3f623bf5116914d75c3d1c5fd38d54a1
+      BASELINE_TREE: 9ccf47197f33b00b8f0d4c495a35e4c92a05c5d4
+      CANDIDATE: c8cb2d1450b80c012f6cd39ffceddd13c3394441
+      CANDIDATE_TREE: 3a59d16a9b0d0d358842b20f4640a5409bb0ce55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify pins, freeze the workload, and install one shared environment
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          test "$(git rev-parse "$BASELINE^{tree}")" = "$BASELINE_TREE"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
+          git merge-base --is-ancestor "$BASELINE" "$CANDIDATE"
+          git diff --exit-code --quiet "$BASELINE" "$CANDIDATE" -- backend/requirements-dev.txt
+          out="$RUNNER_TEMP/ch21"
+          probe="$RUNNER_TEMP/ch21-probe"
+          mkdir "$out" "$probe"
+          printf 'baseline %s %s\ncandidate %s %s\nrunner %s %s\nrun %s attempt %s\n' \
+            "$BASELINE" "$BASELINE_TREE" "$CANDIDATE" "$CANDIDATE_TREE" "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" | tee "$out/identity.txt"
+          { python --version; /usr/lib/postgresql/16/bin/postgres --version; uname -r; getconf _NPROCESSORS_ONLN; } > "$out/environment.txt"
+          test "$(git rev-parse "$CANDIDATE:scripts/ci/measure_goal_reads.py")" = 15f5f7418e63f08f89c7637d27d0ca010b28d96d
+          test "$(git rev-parse "$CANDIDATE:scripts/ci/measure_goal_read_concurrency.py")" = ffd3337cf6e4cdfe38daeb887b69f4e2b92fa35e
+          git show "$CANDIDATE:scripts/ci/measure_goal_reads.py" > "$probe/measure_goal_reads.py"
+          git show "$CANDIDATE:scripts/ci/measure_goal_read_concurrency.py" > "$probe/measure_goal_read_concurrency.py"
+          cat > "$probe/workload.diff" <<'DIFF'
+          --- measure_goal_read_concurrency.py
+          +++ test_matched.py
+          @@ -22,22 +22,26 @@
+ 
+           MEMBERS = [ACTOR] + [str(UUID(int=n)) for n in (6, 7, 8)]
+           CLIENTS = len(MEMBERS)
+          -COHORT = {GOAL: (TITLE, "active")}
+          +SPACES = [ORG, ORG, ORG, OTHER]
+          +COHORT = {ORG: {GOAL: (TITLE,"active")}, OTHER: {FOREIGN: ("Other goal","active")}}
+           SETUP = DDL + "".join(
+          -    f"INSERT INTO organization_members(org_id,user_id) VALUES ('{ORG}','{member}');"
+          -    for member in MEMBERS[1:])
+          -for i in range(1, 12):
+          -    key = str(UUID(int=100 + i))
+          -    title, status = f"Resolve queue {i}", ("active", "paused", "completed")[i % 3]
+          -    COHORT[key] = (title, status)
+          -    SETUP += (f"INSERT INTO goals(id,org_id,objective,status,created_at) VALUES "
+          -              f"('{key}','{ORG}','{title}','{status}','2026-12-{i + 1:02d}T00:00:00Z');")
+          -ORDER = list(reversed(COHORT))
+          +    f"INSERT INTO organization_members(org_id,user_id) VALUES ('{space}','{member}');"
+          +    for space,member in zip(SPACES[1:],MEMBERS[1:]))
+          +for j,space in enumerate((ORG, OTHER)):
+          +    for i in range(1,24):
+          +        key = str(UUID(int=(j+1)*100+i))
+          +        title,status = f"Resolve queue {i}", ("active","paused","completed")[i%3]
+          +        COHORT[space][key]=(title,status)
+          +        SETUP += (f"INSERT INTO goals(id,org_id,objective,status,created_at) VALUES "
+          +                  f"('{key}','{space}','{title}','{status}','2026-12-{i+1:02d}T00:00:00Z');")
+          +ORDER = {space: list(reversed(items)) for space,items in COHORT.items()}
+          +assert len(ORDER[ORG])==len(ORDER[OTHER])==24
+          +assert not set(ORDER[ORG]).intersection(ORDER[OTHER])
+           WAVES = SAMPLES // CLIENTS
+           BOUND = ContextVar("signed_reader")
+ 
+ 
+          -async def journey(http, client, index):
+          +async def journey(http, client, index, space):
+               token = BOUND.set(client)
+               try:
+                   offset = len(client.db.calls)
+          @@ -51,8 +55,8 @@
+                   row = detail.json()["goal"]
+                   end = perf_counter_ns()
+                   assert listing.status_code == detail.status_code == 200
+          -        assert [item["id"] for item in items] == ORDER and row == chosen
+          -        assert all(item["orgId"] == ORG and (item["objective"], item["status"]) == COHORT[item["id"]]
+          +        assert [item["id"] for item in items] == ORDER[space] and row == chosen
+          +        assert all(item["orgId"] == space and (item["objective"], item["status"]) == COHORT[space][item["id"]]
+                              for item in items)
+                   return dict(start=start, end=end, index=index, sql=len(client.db.calls) - offset,
+                               statuses=[listing.status_code, detail.status_code])
+          @@ -70,7 +74,7 @@
+ 
+                   async def wave(n):
+                       samples = await asyncio.gather(*(
+          -                journey(http, clients[i], (i + n) % len(ORDER)) for i, http in enumerate(readers)))
+          +                journey(http, clients[i], (i + n) % len(ORDER[ORG]), SPACES[i]) for i, http in enumerate(readers)))
+                       # Intersect journey intervals. No claim of simultaneous SQL execution.
+                       assert max(r["start"] for r in samples) < min(r["end"] for r in samples)
+                       return samples
+          @@ -109,10 +113,10 @@
+                       headers = []
+                       with ExitStack() as stack, monkeypatch.context() as patch:
+                           clients = []
+          -                for member in MEMBERS:
+          +                for member, space in zip(MEMBERS, SPACES):
+                               signed = jwt.encode(dict(sub=member, aud=settings.jwt_audience, iss=settings.jwt_issuer,
+                                                        iat=now, exp=now + 300), settings.supabase_jwt_secret, algorithm="HS256")
+          -                    headers.append({"Authorization": f"Bearer {signed}", "x-org-id": ORG})
+          +                    headers.append({"Authorization": f"Bearer {signed}", "x-org-id": space})
+                               db = stack.enter_context(psycopg.connect(host=pg.host, port=pg.port, dbname="postgres",
+                                                                        user="postgres", autocommit=True))
+                               db.execute("SET default_transaction_read_only = on")
+          @@ -156,10 +160,10 @@
+                   assert len(rows) == CLIENTS
+                   assert max(r["start"] for r in rows) < min(r["end"] for r in rows)
+                   for i, r in enumerate(rows):
+          -            assert r["statuses"] == [200, 200] and r["index"] == (i + n) % len(ORDER)
+          +            assert r["statuses"] == [200, 200] and r["index"] == (i + n) % len(ORDER[ORG])
+                       assert r["sql"] == (2 if n else 4)
+               for i in range(CLIENTS):
+          -        assert {rows[i]["index"] for rows in report["warm"]} == set(range(len(ORDER)))
+          +        assert {rows[i]["index"] for rows in report["warm"]} == set(range(len(ORDER[ORG])))
+               check_dispatch(report["dispatch"], CLIENTS * len(waves))
+               assert report["adapter_control"] == 1
+               times = sorted(r["end"] - r["start"] for w in report["warm"] for r in w)
+          DIFF
+          cat > "$probe/prepare.py" <<'PREPARE'
+          from pathlib import Path
+          p=Path("test_matched.py")
+          s=p.read_text()
+          for old,new in (
+              ("async def journey(http, client, index, space):", "async def journey(http, client, index, space, scheduled):"),
+              ('return dict(start=start, end=end, index=index, sql=', 'return dict(start=start, end=end, index=index, scheduled=scheduled, reader=id(client.db), sql='),
+              ("async def wave(n):\n", "async def wave(n):\n            scheduled = perf_counter_ns()\n"),
+              ("SPACES[i]) for i, http", "SPACES[i], scheduled) for i, http"),
+          ):
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          compile(s,str(p),"exec")
+          p.write_text(s)
+          PREPARE
+          cat > "$probe/timing.py" <<'TIMING'
+          """Symmetric measurements around the existing signed Goal harness."""
+          import contextvars
+          import json
+          from pathlib import Path
+          from time import perf_counter_ns
+          from xml.etree import ElementTree as ET
+
+          import httpx
+          import test_matched as workload
+
+          CURRENT = contextvars.ContextVar("current_request_trace", default=None)
+
+          def test_matched_tail(monkeypatch, record_testsuite_property):
+              http_get = httpx.AsyncClient.get
+              original_init = httpx.ASGITransport.__init__
+              original_sql = workload.CountReads.execute
+              by_reader = {}
+              sequence = []
+
+              async def measured_get(self, url, *args, **kwargs):
+                  item = dict(reader=id(workload.BOUND.get().db), kind="list" if url == "/api/goals" else "detail",
+                              client_start=perf_counter_ns(), sql=[])
+                  token = CURRENT.set(item)
+                  try:
+                      return await http_get(self, url, *args, **kwargs)
+                  finally:
+                      item["client_end"] = perf_counter_ns()
+                      sequence.append(item)
+                      by_reader.setdefault(item["reader"], []).append(item)
+                      CURRENT.reset(token)
+
+              def measured_init(self, app, *args, **kwargs):
+                  async def server(scope, receive, send):
+                      trace = CURRENT.get()
+                      assert trace is not None
+                      trace["app_start"] = perf_counter_ns()
+                      try:
+                          await app(scope, receive, send)
+                      finally:
+                          trace["app_end"] = perf_counter_ns()
+                  original_init(self, server, *args, **kwargs)
+
+              def measured_sql(self, *args, **kwargs):
+                  start = perf_counter_ns()
+                  try:
+                      return original_sql(self, *args, **kwargs)
+                  finally:
+                      trace = CURRENT.get()
+                      if trace is not None:
+                          trace["sql"].append([start, perf_counter_ns()])
+
+              monkeypatch.setattr(httpx.AsyncClient, "get", measured_get)
+              monkeypatch.setattr(httpx.ASGITransport, "__init__", measured_init)
+              monkeypatch.setattr(workload.CountReads, "execute", measured_sql)
+
+              def record(name, value):
+                  assert name == "concurrent"
+                  report = json.loads(value)
+                  all_rows = [row for wave in [report["first"], *report["warmups"], *report["warm"]] for row in wave]
+                  assert len(sequence) == 2 * len(all_rows) == 248 and len(by_reader) == workload.CLIENTS
+                  used = set()
+                  timing = []
+                  # List/detail spans for one reader cannot overlap another pair from that same connection.
+                  # Match indexed candidates by enclosing measured journey; do not match by request completion order.
+                  by_start = {r["client_start"]: r for r in sequence}
+                  assert len(by_start) == len(sequence)
+                  boundaries = sorted(by_start)
+                  import bisect
+                  for row in all_rows:
+                      spans = []
+                      for start in boundaries[bisect.bisect_left(boundaries, row["start"]):bisect.bisect_right(boundaries, row["end"])]:
+                          item = by_start[start]
+                          if item["client_end"] <= row["end"]:
+                              spans.append(item)
+                      # Concurrent transactions overlap: bind spans to the exact synthetic reader.
+                      spans = [s for s in spans if s["reader"] == row["reader"]]
+                      assert [s["kind"] for s in spans] == ["list", "detail"]
+                      assert sum(len(s["sql"]) for s in spans) == row["sql"]
+                      for s in spans:
+                          assert s["client_start"] <= s["app_start"] <= s["app_end"] <= s["client_end"]
+                          assert all(s["app_start"] <= l <= r <= s["app_end"] for l,r in s["sql"])
+                          used.add(s["client_start"])
+                      timing.append(dict(journey_ns=row["end"]-row["start"], queued_ns=row["start"]-row["scheduled"],
+                          app_ns=sum(s["app_end"]-s["app_start"] for s in spans),
+                          client_ns=sum(s["client_end"]-s["client_start"] for s in spans),
+                          sql_client_ns=sum(r-l for s in spans for l,r in s["sql"])))
+                  assert len(used) == len(sequence) and all(x["queued_ns"] >= 0 for x in timing)
+                  record_testsuite_property(name, value)
+                  record_testsuite_property("timing", json.dumps(timing))
+
+              workload.test_concurrent_goal_reads(monkeypatch, record)
+
+          def closeout(directory):
+              order = ("before-A", "after-A", "after-B", "before-B")
+              out = {}
+              for label in order:
+                  root = ET.parse(directory / f"{label}.xml")
+                  case, = root.iter("testcase")
+                  assert case.get("name") == "test_matched_tail"
+                  assert all(root.find(".//" + tag) is None for tag in ("skipped", "error", "failure"))
+                  properties = {p.get("name"): json.loads(p.get("value")) for p in root.iter("property") if p.get("name") in {"concurrent","timing"}}
+                  counts = workload.summarize(properties["concurrent"])
+                  assert counts["warm_sql"] == 200 and counts["total_sql"] == 256 and counts["errors"] == 0
+                  warm = properties["timing"][-100:]
+                  slowest = sorted(warm, key=lambda item: item["journey_ns"])[-4:]
+                  counts["slowest_four_ms"] = [
+                      {k.removesuffix("_ns"): round(v/1e6,4) for k,v in sample.items()} for sample in slowest
+                  ]
+                  out[label] = counts
+              deltas = {
+                  arm: {
+                      p: round(out["after-"+arm]["warm_nearest_rank_ms"][p]-out["before-"+arm]["warm_nearest_rank_ms"][p],4)
+                      for p in ("p50","p95","p99")
+                  } for arm in ("A","B")
+              }
+              return {"scope":"synthetic, bounded; four concurrent readers, 24 goals per workspace, two workspaces",
+                      "paired_order":order,"measurements":out,"warm_candidate_minus_baseline_ms":deltas,
+                      "speed_threshold":None,"independent_acceptance":False,
+                      "timing_note":"ASGI duration includes wait and SQL; SQL clock is client-observed, not pure database CPU."}
+
+          if __name__ == "__main__":
+              import sys
+              print(json.dumps(closeout(Path(sys.argv[1])),indent=2))
+          TIMING
+          (cd "$probe"; patch --batch --fuzz=0 -o test_matched.py measure_goal_read_concurrency.py workload.diff; python prepare.py;
+            python -m py_compile measure_goal_reads.py test_matched.py timing.py;
+            sha256sum measure_goal_reads.py test_matched.py timing.py prepare.py workload.diff) | tee "$out/workload-digests.txt"
+          cp "$probe"/{measure_goal_reads.py,test_matched.py,timing.py,prepare.py,workload.diff} "$out/"
+          python -m pip install --no-cache-dir --no-compile -q -r backend/requirements-dev.txt
+          python -m pip check
+          python -m pip list --format=freeze --disable-pip-version-check > "$out/packages.txt"
+      - name: Measure both orders with fresh processes on the same synthetic runner
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ch21"
+          probe="$RUNNER_TEMP/ch21-probe"
+          py="$(command -v python)"
+          for block in before-A after-A after-B before-B; do
+            ref="$BASELINE"
+            tree="$BASELINE_TREE"
+            if [[ "$block" == after-* ]]; then ref="$CANDIDATE"; tree="$CANDIDATE_TREE"; fi
+            git checkout --quiet --detach "$ref"
+            test "$(git rev-parse HEAD)" = "$ref"
+            test "$(git write-tree)" = "$tree"
+            git diff --quiet
+            printf '%s %s %s\n' "$block" "$ref" "$tree" | tee -a "$out/order.txt"
+            python -m pip list --format=freeze --disable-pip-version-check | cmp - "$out/packages.txt"
+            (cd backend
+             sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" \
+               APP_ENV=test PYTHONPATH=".:$probe" PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 DISABLE_AI=true \
+               HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+               SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+               SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-only-signed-goal-baseline-key \
+               "$py" -B -m pytest -p no:cacheprovider -q -rs --tb=short --show-capture=no \
+               -p tests.offline_network_guard --junitxml="$out/$block.xml" "$probe/timing.py::test_matched_tail")
+            git diff --quiet
+          done
+          (cd backend; PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=".:$probe" "$py" "$probe/timing.py" "$out") | tee "$out/summary.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-ch21-goal-performance-c8cb2d14
+          path: ${{ runner.temp }}/ch21/
+          if-no-files-found: error
