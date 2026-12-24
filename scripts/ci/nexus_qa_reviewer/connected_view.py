@@ -37,7 +37,7 @@ def create_connected_view(identity, exchange):
             if request.method in {"GET","HEAD"}:
                 if request.method!="GET":
                     return Response(status_code=405,headers=HEADERS)
-                packet=exchange.read_original(session,phase,arm,reviewer.subject)
+                packet=await run_in_threadpool(exchange.read_original,session,phase,arm,reviewer.subject,wait_s=3)
                 return Response(packet.payload,media_type="application/json",headers={
                     **HEADERS,"X-Rehearsal-Original":packet.raw_digest,
                     "X-Rehearsal-Bundle":packet.bundle_digest})

@@ -73,11 +73,20 @@ class ReviewExchange:
             self._live()
             return packet
 
-    def read_original(self,session,phase,arm,actor):
+    def read_original(self,session,phase,arm,actor,*,wait_s=0):
         with self._cv:
             self._gate(session,actor)
             key=(phase,arm)
-            if phase!=self._active_phase() or key not in self._packets:
+            deadline=min(self._expires,monotonic()+min(3,max(0,wait_s)))
+            while key not in self._packets:
+                index=len(self._packets)
+                remaining=deadline-monotonic()
+                if (phase!=self._active_phase() or index>=len(ORDER) or ORDER[index]!=key
+                    or set(self._packets)!=self._seen or remaining<=0):
+                    raise Denied("no active original")
+                self._cv.wait(remaining)
+                self._gate(session,actor)
+            if phase!=self._active_phase():
                 raise Denied("no active original")
             self._opened.add(key)
             return self._packets[key]
