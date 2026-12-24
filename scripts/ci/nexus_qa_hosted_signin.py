@@ -140,6 +140,7 @@ def run(mode, witness=None):
     check(len(rows) == 1 and rows[0].get("id") == workspace, "fixture not found")
     if mode == "preflight":
         print("Acceptance Auth, known workspace and vacant reserved UUID verified; no write.")
+        print("NEXUS_QA_STAGE:acceptance-preflight-ready", flush=True)
         return
     print("Ready; awaiting the one short-lived reservation for this run.", flush=True)
     until = time.monotonic() + 185
@@ -148,6 +149,8 @@ def run(mode, witness=None):
         marker = ((rows[0].get("settings") or {}).get("nexus_reviewer_dummy") or {}) if len(rows) == 1 else {}
         if marker.get("tag") == tag:
             verify_armed(rows, subject, workspace, email, tag, digest, time.time(), run_id, head_sha)
+            if witness is not None:
+                print("NEXUS_QA_STAGE:acceptance-reservation-verified", flush=True)
             break
         time.sleep(3)
     else:
@@ -162,10 +165,14 @@ def run(mode, witness=None):
         check(code in {200,201},"dummy creation refused")
         user=auth_user(raw)
         check(owner_flags(user, subject, email, tag),"dummy identity or tag mismatch")
+        if witness is not None:
+            print("NEXUS_QA_STAGE:acceptance-dummy-created", flush=True)
         stage="viewer-only membership"
         memberships=rest("organization_members",admin,user_id="eq."+subject,select="org_id,role")
         profiles=rest("users",admin,auth_user_id="eq."+subject,select="org_id,role")
         check(memberships==profiles==[{"org_id":workspace,"role":"viewer"}],"unexpected role or workspace")
+        if witness is not None:
+            print("NEXUS_QA_STAGE:acceptance-viewer-confirmed", flush=True)
         stage="real Acceptance sign-in"
         code,reply=request("POST","/auth/v1/token?grant_type=password",anon,
                            body={"email":email,"password":password})
@@ -175,6 +182,8 @@ def run(mode, witness=None):
         check(code==200,"verified user read failed")
         user=auth_user(verified)
         check(user.get("role")=="authenticated" and owner_flags(user, subject, email, tag),"verified identity mismatch")
+        if witness is not None:
+            print("NEXUS_QA_STAGE:acceptance-viewer-token-verified", flush=True)
         stage = "both native checkpoints with real Acceptance Auth"
         if witness is None:
             from nexus_qa_hosted_runner import run_witness

@@ -271,6 +271,7 @@ if __name__ == "__main__":
                 raise ValueError("dummy requires hosted push")
             with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
                 ready(client,manifest,os.environ)
+            print("NEXUS_QA_STAGE:initial-relay-ready", flush=True)
             os.environ.update(NEXUS_DUMMY_AUTH_ID=manifest["reviewer"],
                               NEXUS_DUMMY_WORKSPACE_ID=manifest["workspace"],
                               NEXUS_ARMED_TRIGGER_SHA256=manifest["dummy_trigger_sha256"])
