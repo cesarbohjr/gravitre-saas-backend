@@ -1,0 +1,7 @@
+# Nexus QA reviewer access components
+
+Development-only staging, not a public endpoint or a launcher. This folder contains only new reviewer access and observer handoff code, plus fully synthetic controls. It contains no private candidate snapshot, outcome key, production credentials, or evidence from a real run.
+
+The entry point authenticates the designated subject against Acceptance Auth and calls a trusted current-membership reader supplied by the QA supervisor. The read and acknowledgment operations are session, phase, and reviewer scoped. The supervisor must check the live database identity, continuously retain the original signed app and SQL observations, screen evidence before injection, and independently retain access and intervention receipts. The supervisor must remain live and retain the app and database session across both checkpoints. The in-memory handoff is single-process: a restart, lost observation receipt, or intervention invalidates the test rather than authorizing retry. HTTP success alone is not independent proof of custody.
+
+The hosted unit/preflight workflow uses synthetic identities and request data. It neither contacts Acceptance Auth nor authorizes a Railway cutover, account invitation, managed migration, or the blinded comparison. A deployable run still needs a supervisor built from a reviewed reachable development pin, verified QA-only identities and workspace, an approved evidence channel, and the pinned restoration of the prior QA deployment.
