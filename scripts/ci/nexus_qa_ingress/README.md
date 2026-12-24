@@ -7,3 +7,12 @@ Worker authentication uses the [GitHub Actions OIDC claim contract](https://docs
 The only intended service is the existing Railway Acceptance QA service, with a temporary, reversible stand-alone ingress build. Proposed root: `/scripts/ci/nexus_qa_ingress`. Use its own requirements file and factory start command `uvicorn witness_relay:railway_app --factory --host 0.0.0.0 --port "$PORT" --no-access-log`. The factory refuses all other project/environment/service IDs and requires an exact preapproved run and session. Preserve the existing service source, build and deploy configuration and verified rollback before using it. No runtime configuration has changed.
 
 Before a reviewer invitation, verify exact Railway restoration, a dummy user's HTTPS access through the deployed relay to both checkpoints, denial for operator or wrong workspace, continuous app/SQL identity, and destruction or revocation of the dummy session. These controls do not replace independent custody, the blinded comparison, or final M1 qualification.
+
+
+## Reviewer-operated client for the dummy rehearsal
+
+Start from the reviewer's independently authenticated Acceptance Viewer session, not from the operator's shell or credentials. The sandbox is an HTTPS relay, not a login screen. The reviewer supplies their own short-lived Viewer access token via a hidden terminal prompt; never put it in chat, a URL, an argument, or a log. Use the pinned source for this client and the exact session-bound origin returned for the rehearsal:
+
+`python review_sandbox.py --session <session UUID> --origin <session-bound HTTPS origin>`
+
+Arrange a synchronous start with the operator. The actual native checkpoint window is about five minutes, not the sandbox's lifetime. Start the client after the releaser confirms the worker joined. In each phase read the original application record first, explicitly mark it inspected, then read and inspect the matching SQL original. Only then choose to acknowledge or refuse the phase. The client does not choose for the reviewer and stops on any HTTP/transport refusal or malformed bundle; do not reuse a spent comparison cohort. This helper is for the dummy rehearsal sequence, not a scorer or proof of the separate blinded comparison.
