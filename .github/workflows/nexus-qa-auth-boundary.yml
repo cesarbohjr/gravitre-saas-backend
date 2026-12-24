@@ -1,0 +1,42 @@
+name: Nexus QA disposable Auth boundary
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/nexus-qa-auth-boundary.yml']
+permissions:
+  contents: read
+jobs:
+  auth-boundary:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/nexus_auth_boundary
+      - name: Reproduce and fix Viewer onboarding through a real disposable Auth API
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          trap 'docker rm -f -v nexus-fixture-auth nexus-fixture-pg >/dev/null 2>&1 || true; docker network rm nexus-fixture >/dev/null 2>&1 || true' EXIT
+          export FIXTURE_JWT="$(openssl rand -hex 32)"
+          pg_password="$(openssl rand -hex 24)"
+          docker network create nexus-fixture >/dev/null
+          docker run -d --name nexus-fixture-pg --network nexus-fixture \
+            -e POSTGRES_PASSWORD="$pg_password" \
+            postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb >/dev/null
+          for i in {1..45}; do
+            if docker exec nexus-fixture-pg pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec nexus-fixture-pg psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA auth;' >/dev/null
+          docker run -d --name nexus-fixture-auth --network nexus-fixture -p 127.0.0.1:54821:9999 \
+            -e API_EXTERNAL_URL=http://127.0.0.1:54821 -e GOTRUE_API_HOST=0.0.0.0 -e GOTRUE_API_PORT=9999 \
+            -e GOTRUE_SITE_URL=http://127.0.0.1:54821 -e GOTRUE_DB_DRIVER=postgres -e GOTRUE_DB_NAMESPACE=auth \
+            -e GOTRUE_DB_DATABASE_URL="postgres://postgres:$pg_password@nexus-fixture-pg:5432/postgres?sslmode=disable" \
+            -e GOTRUE_JWT_SECRET="$FIXTURE_JWT" -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated \
+            -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_MAILER_AUTOCONFIRM=true \
+            supabase/gotrue:v2.189.0@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf >/dev/null
+          python3 -B scripts/ci/nexus_auth_boundary/nexus_qa_auth_boundary.py
