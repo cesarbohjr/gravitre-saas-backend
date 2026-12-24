@@ -1,0 +1,163 @@
+"""One synthetic access preflight, not the blinded two-Play comparison."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, UTC
+from hashlib import sha256
+import json
+import os
+import subprocess
+from time import monotonic, sleep
+from uuid import uuid4
+
+import httpx
+import jwt
+import psycopg
+from starlette.testclient import TestClient
+
+from app.routers import goals
+from tests.db import test_installed_sla_rescue_pg as installed
+from tests.db.pg_harness import requires_pg
+from tests.db.test_installed_sla_rescue_pg import pack_definition  # registered fixture
+from tests.db.test_nexus_signed_goal_decision_proof_pg import FreshserviceTriggerProbe
+from acceptance_auth import AcceptanceIdentity, CurrentMembership
+from connected_view import create_connected_view
+from review_exchange import ReviewExchange
+from reviewer_access import ACCEPTANCE_ORIGIN, Binding
+
+class NativeProbe(FreshserviceTriggerProbe):
+    def __init__(self):
+        super().__init__(True)
+        self.sid, self.reviewer, self.operator = (uuid4() for _ in range(3))
+        self.workspace = uuid4()
+        self.post_payload = None
+
+    def install(self, app, db):
+        super().install(app, db)
+        self.application = TestClient(app)
+        self.observer = psycopg.connect(db.info.dsn, autocommit=True)
+        self.observer.execute("SET default_transaction_read_only = on")
+        self.pin = self.identity()
+
+    def identity(self):
+        return self.observer.execute("""
+            SELECT pg_backend_pid(), pg_postmaster_start_time()::text, current_database(),
+                   current_setting('transaction_read_only')
+        """).fetchone()
+
+    def auth(self):
+        settings = self.application.app.dependency_overrides[goals.get_settings]()
+        now = int(datetime.now(UTC).timestamp())
+        token = jwt.encode({"sub":installed.REQUESTER,"aud":settings.jwt_audience,
+                            "iss":settings.jwt_issuer,"iat":now,"exp":now+300},
+                           settings.supabase_jwt_secret,algorithm="HS256")
+        return {"Authorization":"Bearer "+token,"x-org-id":installed.ORG,"x-environment":installed.ENVIRONMENT}
+
+    def frames(self, run):
+        identity=self.identity()
+        assert identity==self.pin and identity[-1]=="on"
+        url=f"/api/goals/objectives/{self.goal}/progress"
+        assert self.application.get(url).status_code == 401
+        response=self.application.get(url,headers=self.auth())
+        assert response.status_code==200
+        data=response.json()
+        plan, = self.observer.execute("""
+            SELECT gp.id::text FROM goal_plans gp
+            WHERE gp.goal_id=%s AND gp.org_id=%s AND gp.id=%s
+        """,(self.goal,installed.ORG,data["revisionId"])).fetchall()
+        state, = self.observer.execute("SELECT status FROM workflow_runs WHERE id=%s AND org_id=%s",
+                                        (run,installed.ORG)).fetchall()
+        assert data["objectiveId"]==self.goal and data["revisionId"]==plan[0]
+        assert response.headers["content-type"].startswith("application/json")
+        summary=json.dumps({"revision":plan[0],"run_state":state[0],"connection":identity},
+                           sort_keys=True,separators=(",",":")).encode()
+        return response.content,summary
+
+    def pending(self, db, run, goal, revision, snapshot):
+        super().pending(db,run,goal,revision,snapshot)
+        frames=self.frames(run)
+        assert json.loads(frames[1])["run_state"]=="pending_approval"
+        assert json.loads(frames[0])["revisionId"]==revision
+        self.publish_and_wait("pre",frames)
+        self.pre_frames=frames
+
+    def check_bound(self, client, run, receipt, http, headers, calls, settings):
+        super().check_bound(client,run,receipt,http,headers,calls,settings)
+        frames=self.frames(run)
+        assert json.loads(frames[0])["revisionId"]!=self.revision
+        assert json.loads(frames[1])["connection"]==json.loads(self.pre_frames[1])["connection"]
+        self.publish_and_wait("post",frames)
+        self.post_payload=frames
+
+    def publish_and_wait(self, phase, frames):
+        # Access preflight only: the two exchange slots carry HTTP and SQL originals,
+        # not two learning arms. No comparison, score, key or decision credit.
+        pins=[]
+        for slot,original in zip(("off","on"),frames):
+            digest=sha256(original).hexdigest()
+            pins.append(digest)
+            self.exchange.offer_screened_and_wait(session=self.sid,phase=phase,arm=slot,
+                                                  raw_digest=digest,payload=original)
+        self.exchange.await_verified(phase,pins)
+        assert self.identity()==self.pin
+
+    def witness(self,binding):
+        def verify(request):
+            actor=self.reviewer if request.headers["Authorization"]=="Bearer a.b.c" else self.operator
+            return httpx.Response(200,json={"aud":"authenticated","role":"authenticated",
+                                          "is_anonymous":False,"id":str(actor)})
+        auth=AcceptanceIdentity(binding,"sb_publishable_fixture",lambda w,s:
+            CurrentMembership(w,s,True,"viewer",False),transport=httpx.MockTransport(verify))
+        exchange=self.exchange
+        received=[]
+        try:
+            with TestClient(create_connected_view(auth,exchange)) as api:
+                headers={"Authorization":"Bearer a.b.c"}
+                blocked={"Authorization":"Bearer j.k.l"}
+                for phase in ("pre","post"):
+                    prefix=f"/rehearsal/{self.sid}/{phase}"
+                    pair=[]
+                    for slot in ("off","on"):
+                        endpoint=f"{prefix}/{slot}"
+                        stop=monotonic()+25
+                        while monotonic()<stop:
+                            original=api.get(endpoint+"/originals",headers=headers)
+                            if original.status_code==200: break
+                            sleep(.025)
+                        assert original.status_code==200
+                        assert api.get(endpoint+"/originals",headers=blocked).status_code==403
+                        assert api.post(endpoint+"/inspect",headers=blocked,json=original.headers["x-rehearsal-bundle"]).status_code==403
+                        assert api.post(endpoint+"/inspect",headers=headers,json=original.headers["x-rehearsal-bundle"]).status_code==204
+                        assert sha256(original.content).hexdigest()==original.headers["x-rehearsal-original"]
+                        received.append(original.content)
+                        pair.append(original.headers["x-rehearsal-original"])
+                    ack=prefix+"/acknowledge"
+                    assert api.post(ack,headers=blocked,json=pair).status_code==403
+                    assert api.post(ack,headers=headers,json=pair[::-1]).status_code==403
+                    assert api.post(ack,headers=headers,json=pair).status_code==204
+                    assert api.post(ack,headers=headers,json=pair).status_code==403
+            return received
+        finally:
+            auth.close()
+
+@requires_pg
+def test_native_signed_goal_and_read_only_sql_cross_reviewer_checkpoints(monkeypatch):
+    assert os.environ["APP_ENV"]=="test"
+    assert [i["ifname"] for i in json.loads(subprocess.check_output(["ip","-j","link"]))]==["lo"]
+    monkeypatch.setattr(installed,"ENVIRONMENT","staging")
+    probe=NativeProbe()
+    probe.exchange=ReviewExchange(probe.sid,probe.reviewer,90)
+    bind=Binding("qa",ACCEPTANCE_ORIGIN,ACCEPTANCE_ORIGIN,True,probe.reviewer,probe.operator,
+                 uuid4(),probe.workspace,probe.sid)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        witness=worker.submit(probe.witness,bind)
+        try:
+            installed.run_installed_sla_rescue(monkeypatch,interrupt=True,triggered=True,restart=False,
+                review_probe=probe,dated_goal={"statement":"Rescue 3 tickets per week","metricKey":"tickets_rescued",
+                                             "definitionConfirmed":True,"target":3,"period":"week"})
+            assert probe.checked
+            assert witness.result(timeout=5)==[*probe.pre_frames,*probe.post_payload]
+            assert probe.exchange._acks=={"pre","post"}
+        finally:
+            probe.exchange.close()
+            if hasattr(probe,"observer"):
+                probe.observer.close()
+                probe.application.close()
