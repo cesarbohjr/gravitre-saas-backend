@@ -1,0 +1,38 @@
+name: One Acceptance dummy Viewer sign-in
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/nexus-acceptance-dummy-viewer.yml']
+permissions:
+  contents: read
+concurrency:
+  group: nexus-acceptance-single-dummy-viewer
+  cancel-in-progress: false
+jobs:
+  dummy:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    environment: acceptance
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/nexus_qa_acceptance_signin.py
+          sparse-checkout-cone-mode: false
+      - name: Verify pinned Acceptance Auth and scoped reads
+        env:
+          E2E_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          E2E_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY }}
+          E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.E2E_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B scripts/ci/nexus_qa_acceptance_signin.py preflight
+      - name: Sign in and remove the single approved dummy after the fixture is armed
+        env:
+          E2E_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          E2E_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY }}
+          E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.E2E_SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 -B scripts/ci/nexus_qa_acceptance_signin.py test
