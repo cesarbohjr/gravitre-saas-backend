@@ -124,3 +124,25 @@ def test_sandbox_launcher_refuses_wrong_origin_run_and_deadline(pin):
                   {"expires":100}, {"expires":1001}, {"run":"not_a_run"}):
         with pytest.raises(ValueError):
             sandbox_app(**{**args, **edits})
+
+
+def test_operator_join_marker_is_private_and_requires_accepted_workload(pin, tmp_path):
+    from launch_sandbox_relay import join_marker
+
+    marker = tmp_path / "authenticated-worker-accepted"
+    value = pin.run_id + ":" + pin.sha
+    app = create_app(
+        pin, lambda token: token == "fake.workflow.token", worker_join=join_marker(marker, value)
+    )
+    with TestClient(app) as api:
+        assert api.get(f"/ready/{pin.session}").text == value
+        assert not marker.exists()
+        with pytest.raises(WebSocketDisconnect):
+            with api.websocket_connect(f"/internal/witness/{pin.session}", headers=REVIEW):
+                pytest.fail("wrong identity joined")
+        assert not marker.exists()
+        with api.websocket_connect(f"/internal/witness/{pin.session}", headers=OIDC):
+            assert api.get(f"/ready/{pin.session}").status_code == 404
+            assert api.get("/authenticated-worker-accepted").status_code == 404
+            assert marker.read_text() == value + "\n"
+        assert not marker.exists()

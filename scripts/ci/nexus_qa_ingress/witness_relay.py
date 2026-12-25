@@ -101,7 +101,7 @@ def payload_valid(action, value):
     return type(value) is list and len(value) == 2 and all(digest(v) for v in value)
 
 
-def create_app(pin, verify=None, *, window=900, request_timeout=9):
+def create_app(pin, verify=None, *, window=900, request_timeout=9, worker_join=None):
     if not (0 < window <= 900 and 0 < request_timeout <= 12):
         raise ValueError("bounded reviewer window required")
     verify = verify or github_token_verifier(pin)
@@ -130,6 +130,8 @@ def create_app(pin, verify=None, *, window=900, request_timeout=9):
         active = None
         try:
             await ws.accept()
+            if worker_join is not None:
+                worker_join(True)
             while connected and time.monotonic() < deadline:
                 active, message = await asyncio.wait_for(queue.get(), max(0,deadline-time.monotonic()))
                 if not connected or active.cancelled():
@@ -158,6 +160,9 @@ def create_app(pin, verify=None, *, window=900, request_timeout=9):
                 await ws.close()
             except Exception:
                 pass
+            finally:
+                if worker_join is not None:
+                    worker_join(False)
 
     async def view(request):
         nonlocal connected
