@@ -86,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           python -I -S -B scripts/ci/test_m1_same_build.py 2>&1 | tee static-evidence/plan-tests.txt
-          grep -Eq '^Ran 7 tests in ' static-evidence/plan-tests.txt
+          grep -Eq '^Ran 8 tests in ' static-evidence/plan-tests.txt
           grep -Fx 'OK' static-evidence/plan-tests.txt
           python -I -S -B scripts/ci/m1_same_build.py --sha "$M1_CANDIDATE" \
             --tree "$(git rev-parse HEAD^{tree})" --before "$PUSH_BASE" \
@@ -98,7 +98,7 @@ jobs:
           import os
           assert (plan["sha"], plan["tree"], plan["before"]) == (
               os.environ["M1_CANDIDATE"], os.environ["M1_TREE"], os.environ["PUSH_BASE"])
-          assert plan["changed_count"] == 4 and plan["status"] == "PLAN_ONLY"
+          assert plan["changed_count"] == 2 and plan["status"] == "PLAN_ONLY"
           print("Manifest:", plan["sha"], plan["tree"], plan["changed_count"], plan["status"])
           for row in plan["workflows"]:
               hits = row["matched_filters"]
