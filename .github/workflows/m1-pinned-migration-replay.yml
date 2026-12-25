@@ -1,0 +1,87 @@
+name: M1 pinned disposable migration replay
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/m1-pinned-migration-replay.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-consolidated-migration-qualification
+  cancel-in-progress: false
+env:
+  M1_CANDIDATE: 'bcf1eb408b6a83456de8b5dae2656cd5505c3f58'
+  M1_TREE: '6aced4df0034f4b87f3d25ae56e834c831ac686b'
+jobs:
+  replay:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: runner
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - uses: docker/setup-docker-action@b60f85385d03ac8acfca6d9996982511d8620a19
+        with:
+          version: v28.5.1
+          set-host: true
+      - name: Verify event and candidate, then replay the original migration qualification
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git -C runner rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C runner diff --quiet HEAD --
+          test "$(git -C candidate rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = "$M1_TREE"
+          git -C candidate diff --quiet HEAD --
+          mkdir migration-evidence
+          git -C runner rev-parse HEAD 'HEAD^{tree}' > migration-evidence/runner.txt
+          git -C candidate rev-parse HEAD 'HEAD^{tree}' HEAD:supabase/migrations > migration-evidence/source.txt
+          git -C candidate ls-tree -r HEAD -- supabase/migrations > migration-evidence/migration-inventory.txt
+          original=candidate/scripts/ci/qualify-msp-first-client.sh
+          adapter="$RUNNER_TEMP/qualify-m1-pinned-migrations.sh"
+          # The canonical script is bound to the event checkout by default.
+          # Keep the real event identity above, and require the tested commit and tree
+          # again inside the script. Preserve every other line and assertion.
+          python - "$original" "$adapter" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          src, dst = map(Path, sys.argv[1:])
+          original = src.read_bytes()
+          guard = b'  test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"'
+          candidate_guard = (
+              b'  test "$(git rev-parse HEAD)" = "${M1_CANDIDATE:?}"\n'
+              b'  test "$(git rev-parse HEAD^{tree})" = "${M1_TREE:?}"'
+          )
+          if original.count(guard) != 1:
+              raise SystemExit("Canonical event guard changed")
+          replacement = original.replace(guard, candidate_guard, 1)
+          if replacement.replace(candidate_guard, guard, 1) != original:
+              raise SystemExit("Replay body changed")
+          dst.write_bytes(replacement)
+          PYTHON
+          bash -n "$adapter"
+          sha256sum "$original" "$adapter" > migration-evidence/replay-scripts.sha256
+          cd candidate
+          env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="${DOCKER_HOST:?}" \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            M1_CANDIDATE="$M1_CANDIDATE" M1_TREE="$M1_TREE" \
+            M1_MIGRATION_ONLY=1 bash "$adapter" \
+            2>&1 | tee ../migration-evidence/replay.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: migration-replay-${{ env.M1_CANDIDATE }}
+          path: migration-evidence
+          if-no-files-found: error
