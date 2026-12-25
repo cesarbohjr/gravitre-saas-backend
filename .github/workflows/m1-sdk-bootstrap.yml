@@ -16,8 +16,8 @@ jobs:
       run:
         working-directory: candidate/backend
     env: &reviewed
-      CANDIDATE: '54485bfe50309acefd36817311959ba5dc6fccc8'
-      CANDIDATE_TREE: '27813b24c27aed0e033fae553d3dd1a93c966644'
+      CANDIDATE: 'bcf1eb408b6a83456de8b5dae2656cd5505c3f58'
+      CANDIDATE_TREE: '6aced4df0034f4b87f3d25ae56e834c831ac686b'
     steps:
       - &runner
         name: Identify the workflow revision
