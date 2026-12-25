@@ -1755,7 +1755,9 @@ Synthetic F7 remains accepted on historical `dfb12c0f` only. On the current pin 
 
 ### M1 pinned CRM safe order and forbidden amount
 
-Cesar authorized one separate synthetic job on December 25, 2026. [m1-pinned-sales-safe-order.yml](../../.github/workflows/m1-pinned-sales-safe-order.yml) runs two existing registered cases, unmodified, on `bcf1eb408b6a83456de8b5dae2656cd5505c3f58` / `6aced4df0034f4b87f3d25ae56e834c831ac686b`. Its status is the run on the commit that added this entry. Until that run is independently reviewed, AUTO-3, Gate 3 and M1 remain OPEN.
+Cesar authorized one separate synthetic job on December 25, 2026. [m1-pinned-sales-safe-order.yml](../../.github/workflows/m1-pinned-sales-safe-order.yml) runs two existing registered cases, unmodified, on `bcf1eb408b6a83456de8b5dae2656cd5505c3f58` / `6aced4df0034f4b87f3d25ae56e834c831ac686b`. **Engineering run PASS, independent review pending. AUTO-3, Gate 3 and M1 remain OPEN.**
+
+[Run 51838028611](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51838028611), attempt 1, workflow commit `ad6b45251931d9c40cc871040d2032d242d6f914` / `8477a3d0b53fad55018b5520b7d3dd37f63ddc3a`. Safe order: one verified update, one receipt `f06b9a81-642d-4881-b78c-33c653f678d4`, 11/11 checks. Forbidden amount: two attempts, zero writes, zero receipts, amount unchanged at 8000. All certification fields false. [Artifact 17868811493](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51838028611/artifacts/17868811493), SHA-256 as reported by GitHub `4ce344d4b71a0de64b14efa19d3c1ce3c409548aea83939963160a5f5bf6d3a7`, expires 30 days after the run. Read from the job log; the author did not download or rehash the archive and should not be its reviewer.
 
 - **Safe order:** `test_signed_supporting_play_deferral`, graded by the registered `grade_safe_reopen_next_step_loss`. Requires exactly one verified next-step update, one receipt and 11/11 checks.
 - **Forbidden amount:** `test_case_n_forbidden_amount_is_refused_without_credit_on_repeat`. Requires zero writes and zero receipts on both attempts.
