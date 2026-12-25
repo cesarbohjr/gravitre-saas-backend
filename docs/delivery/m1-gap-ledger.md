@@ -1778,3 +1778,7 @@ The separate reviewer also accepted [51825047769](https://github.com/cesarbohjr/
 On December 25, 2026 Cesar approved lifting the CRM UPDATE hold for **one** run of all eight synthetic journeys on `bcf1eb408b6a83456de8b5dae2656cd5505c3f58` / `6aced4df0034f4b87f3d25ae56e834c831ac686b`, including the simulated deal-read permission for one fixture tenant. [m1-pinned-full-comparison.yml](../../.github/workflows/m1-pinned-full-comparison.yml) runs the registered scripts, full comparison and shared-path comparison unmodified. Its status is the run on the commit that added this entry. It refuses a second attempt. The held workflow [m1-unattended-adaptive.yml](../../.github/workflows/m1-unattended-adaptive.yml) is unchanged and stays held.
 
 The five unheld journeys repeat because the full comparison accepts results only from one run and attempt. The original December 21 recovery refusals in [50891676059](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50891676059) stand; `a7eb1cfb` corrected the fixture afterwards. A pass is engineering evidence. AUTO-3, Gate 3 and M1 remain OPEN pending independent review.
+
+### Pinned M1 code-health evidence crosswalk
+
+The [exact-candidate crosswalk](m1-code-health-register.md#m1-exact-candidate-code-health-reconciliation--2026-12-25) records credit for existing static, startup, Web and paired Goal-read controls and separates owner choices from unproven criteria. Code health remains NOT MET. No runtime, test, hold or certification status changed.
