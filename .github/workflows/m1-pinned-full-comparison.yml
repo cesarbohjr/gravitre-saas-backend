@@ -1,0 +1,197 @@
+name: M1 pinned full registered comparison with CRM update recovery
+# One owner-approved run, December 25, 2026, including the three CRM UPDATE arms.
+# The held workflow m1-unattended-adaptive.yml is unchanged and stays held.
+# Only this file triggers this workflow. A second attempt refuses to start.
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/m1-pinned-full-comparison.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-pinned-full-comparison
+  cancel-in-progress: false
+env:
+  M1_CANDIDATE: 'bcf1eb408b6a83456de8b5dae2656cd5505c3f58'
+  M1_TREE: '6aced4df0034f4b87f3d25ae56e834c831ac686b'
+  S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
+  S2_BOOTSTRAP: 'bcf1eb408b6a83456de8b5dae2656cd5505c3f58'
+jobs:
+  journeys:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {journey: clean, artifact: m1-signed-in-clean, evidence: m1-signed-in-evidence}
+          - {journey: restart_reinstall, artifact: m1-signed-in-restart_reinstall, evidence: m1-signed-in-evidence}
+          - {journey: approve, artifact: m1-unattended-approve, evidence: m1-s2-evidence}
+          - {journey: crash, artifact: m1-unattended-crash, evidence: m1-s2-evidence}
+          - {journey: reject, artifact: m1-unattended-reject, evidence: m1-s2-evidence}
+          - {journey: update-approve, artifact: m1-unattended-update-approve, evidence: m1-s2-evidence}
+          - {journey: update-recover, artifact: m1-unattended-update-recover, evidence: m1-s2-evidence}
+          - {journey: update-dated, artifact: m1-unattended-update-dated, evidence: m1-s2-evidence}
+    env:
+      JOURNEY: ${{ matrix.journey }}
+      EVIDENCE: pinned/${{ matrix.evidence }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: runner
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: pinned
+          persist-credentials: false
+      # The CRM harness expects its three immutable inputs inside its checkout.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.evidence == 'm1-s2-evidence'
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: pinned/candidate
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.evidence == 'm1-s2-evidence'
+        with:
+          ref: ${{ env.S2_BOOTSTRAP }}
+          path: pinned/bootstrap
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.evidence == 'm1-s2-evidence'
+        with:
+          ref: ${{ env.S2_FIXTURE }}
+          path: pinned/fixture
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - uses: docker/setup-docker-action@b60f85385d03ac8acfca6d9996982511d8620a19
+        with:
+          version: v28.5.1
+          set-host: true
+      - name: Verify the real event and the pinned candidate separately
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git -C runner rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C runner diff --quiet HEAD --
+          test "$(git -C pinned rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git -C pinned rev-parse 'HEAD^{tree}')" = "$M1_TREE"
+          git -C pinned diff --quiet HEAD --
+          {
+            echo "event $(git -C runner rev-parse HEAD 'HEAD^{tree}' | xargs)"
+            echo "candidate $(git -C pinned rev-parse HEAD 'HEAD^{tree}' HEAD:supabase/migrations | xargs)"
+            echo "run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT journey $JOURNEY"
+            echo "harness GITHUB_SHA is set to the candidate for the harness process only"
+            (cd runner && sha256sum .github/workflows/m1-pinned-full-comparison.yml)
+          } > "$RUNNER_TEMP/source.txt"
+          cat "$RUNNER_TEMP/source.txt"
+      - name: Run the registered offline checks
+        shell: bash
+        working-directory: pinned
+        run: |
+          set -euo pipefail
+          for t in test_observe test_safety test_reject test_update_control test_spine_trace test_scheduler_tick; do
+            python -B -m unittest discover -s scripts/ci/m1-unattended -p "$t.py"
+          done
+          python -B -m unittest discover -s scripts/ci -p 'test_m1_isolated_evidence.py'
+      # The registered scripts bind their checkout to GITHUB_SHA. The real event
+      # is verified above, so point that one variable at the pinned candidate for
+      # the harness process. Every registered script and guard stays byte-identical.
+      - name: Run one registered journey
+        shell: bash
+        working-directory: pinned
+        run: |
+          set -euo pipefail
+          case "$JOURNEY" in
+            clean|restart_reinstall)
+              env GITHUB_SHA="$M1_CANDIDATE" M1_SCENARIO="$JOURNEY" bash scripts/ci/m1-isolated-registered.sh ;;
+            approve|crash|reject|update-approve|update-recover|update-dated)
+              env GITHUB_SHA="$M1_CANDIDATE" UNATTENDED_ARM="$JOURNEY" bash scripts/ci/m1-unattended/run.sh ;;
+            *) echo "Unapproved journey" >&2; exit 1 ;;
+          esac
+      - name: Record run identity
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$EVIDENCE/result.json"
+          printf '%s\n' "$GITHUB_RUN_ID" > "$EVIDENCE/actions-run-id.txt"
+          printf '%s\n' "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/actions-run-attempt.txt"
+          cp "$RUNNER_TEMP/source.txt" "$EVIDENCE/source.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ env.EVIDENCE }}/result.json
+            ${{ env.EVIDENCE }}/connector-cases.json
+            ${{ env.EVIDENCE }}/spine-proof.json
+            ${{ env.EVIDENCE }}/migration-tree.txt
+            ${{ env.EVIDENCE }}/migration-inventory.txt
+            ${{ env.EVIDENCE }}/actions-run-id.txt
+            ${{ env.EVIDENCE }}/actions-run-attempt.txt
+            ${{ env.EVIDENCE }}/stack-proof-start.json
+            ${{ env.EVIDENCE }}/stack-proof.json
+            ${{ env.EVIDENCE }}/source.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  compare:
+    needs: journeys
+    if: ${{ !cancelled() && needs.journeys.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: runner
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: pinned
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/journeys
+      - name: Run the original full comparison and shared-path comparison
+        shell: bash
+        working-directory: pinned
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git -C ../runner rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$M1_TREE"
+          python -B -m unittest discover -s scripts/ci/m1-unattended -p test_compare.py
+          python -B -m unittest discover -s scripts/ci/m1-unattended -p test_spine_trace.py
+          echo "Engineering evidence only. AUTO-3, Gate 3 and M1 remain open pending independent review." >> "$GITHUB_STEP_SUMMARY"
+          out="$RUNNER_TEMP/summary"
+          mkdir "$out"
+          status=0
+          python scripts/ci/m1-unattended/compare.py "$RUNNER_TEMP/journeys" "$M1_CANDIDATE" "$M1_TREE" \
+            "$(git rev-parse HEAD:supabase/migrations)" \
+            "$(git ls-tree HEAD -- supabase/migrations/ | grep -E '\.sql$' | sha256sum | cut -d' ' -f1)" \
+            > "$out/unattended-pair.json" || status=1
+          cat "$out/unattended-pair.json"
+          python scripts/ci/m1-unattended/spine_trace.py compare "$RUNNER_TEMP/journeys" "$out/unattended-pair.json" \
+            "$M1_CANDIDATE" "$M1_TREE" > "$out/spine-pair.json" || status=1
+          cat "$out/spine-pair.json"
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-pinned-full-comparison-summary
+          path: ${{ runner.temp }}/summary/
+          if-no-files-found: error
+          retention-days: 30
