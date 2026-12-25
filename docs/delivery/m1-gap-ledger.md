@@ -1782,3 +1782,9 @@ The five unheld journeys repeat because the full comparison accepts results only
 ### Pinned M1 code-health evidence crosswalk
 
 The [exact-candidate crosswalk](m1-code-health-register.md#m1-exact-candidate-code-health-reconciliation--2026-12-25) records credit for existing static, startup, Web and paired Goal-read controls and separates owner choices from unproven criteria. Code health remains NOT MET. No runtime, test, hold or certification status changed.
+
+### Pinned full comparison result · 2026-12-25
+
+[Run 51862553002](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51862553002), attempt 1, runner `b540591c4e8d088c9fc3c18862cc0a7a8884de7d`, tested `bcf1eb408b6a83456de8b5dae2656cd5505c3f58` / `6aced4df0034f4b87f3d25ae56e834c831ac686b`. All eight signed synthetic journeys and the [registered comparison job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51862553002/job/160347340000) succeeded. `update-approve`, `update-recover` and `update-dated` are present on the same run/pin; recovery confirms one effect, one receipt and no duplicate credit. The dated oracle graded AUTO-1/2/4/5/6 PASS. The second comparator records the same 11 source stages in Freshservice and dated CRM UPDATE.
+
+[Original summary artifact 17879048715](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51862553002/artifacts/17879048715): the original automated certifications are false and AUTO-3 remains NOT_RUN in the dated oracle. That is not a failure of the shared-path comparison; it is not independent certification. All nine original ZIPs were preserved privately after verification against GitHub SHA-256 metadata and ZIP integrity. Scoped read-only independent review requested; preserve Gate 3, AUTO-3 and M1 open until their remaining acceptance requirements are reviewed. No second run, no real provider or production action. F7 R2 remains sealed.
