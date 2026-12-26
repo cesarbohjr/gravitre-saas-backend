@@ -156,7 +156,7 @@ def confirm_researched_target(client: Any, settings: Any, *, org: str, workspace
             # without reflecting source values or changing the admission gate.
             reason = _obj(fresh).get("reason")
             safe_reasons = {"source_research_deadline_exceeded", "source_record_read_failed",
-                            "source_census_incomplete", "research_scope_changed", "filtered_census_changed",
+                            "source_census_incomplete", "source_has_no_records", "research_scope_changed", "filtered_census_changed",
                             "filtered_census_record_changed", "currency_or_amount_unverified",
                             "record_measurement_unverified", "governed_source_read_unavailable"}
             raise ResearchConfirmationBlocked("target_recheck_" + (reason if reason in safe_reasons else "unavailable"))

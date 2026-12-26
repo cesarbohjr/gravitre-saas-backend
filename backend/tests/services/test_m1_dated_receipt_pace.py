@@ -405,6 +405,11 @@ def test_supporting_update_failure_adapts_review_and_records_evidence_backed_ver
     assert step["a"]["movesPrimary"] is False and step["a"]["status"] == "ready"
     assert step["a"]["shortfallReview"]["disposition"] == "defer_failed_supporting_approach"
     assert step["b"]["shortfallReview"]["disposition"] == "review_unfailed_alternative"
+    installs = {key: {"id": key, "operating_mode": "ACT WITH APPROVAL"} for key in "abc"}
+    states = lambda plan: {r["playKey"]: r["state"] for r in composer.execution_requests(
+        [{"name": s["playKey"], **s} for s in plan["proposed_steps"]], installs, OBJ)}
+    assert states(current)["a"] == "runnable"
+    assert states(successor) == {"a": "not_started", "b": "runnable", "c": "runnable"}
     assert decision["supportingReview"]["deferredPlayKeys"] == ["a"]
     assert decision["supportingReview"]["alternativePlayKeys"] == ["b"]
     assert decision["evidenceFingerprint"] == outcome["evidenceFingerprint"]
@@ -419,5 +424,25 @@ def test_supporting_update_failure_adapts_review_and_records_evidence_backed_ver
     assert verdict["target"] == 100 and verdict["currency"] == "USD"
     assert verdict["evidenceFingerprint"] == outcome["evidenceFingerprint"]
     assert verdict["evidence"]["evidenceRefs"] == [{"receiptId":receipt,"resultId":result["id"]}]
+    assert states(terminal)["a"] == "not_started"  # the next revision does not bring the failed Play back
     assert composer.replan_due_objectives(db, org_id=ORG, now=close, settings=settings)["replanned"] == 0
     assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == terminal["id"]
+
+
+def test_a_set_aside_play_returns_only_after_it_succeeds():
+    aside = {"playKey": "a", "name": "Play A", "movesPrimary": False, "status": "ready", "shortfallReview": {
+        "disposition": "defer_failed_supporting_approach", "evidenceFingerprint": "a" * 64, "executionAuthorized": False}}
+    for worked, kept in (([], True), (["a"], False)):
+        plan = {"steps": [{k: v for k, v in aside.items() if k != "shortfallReview"}]}
+        assert composer._keep_set_aside(plan, [aside], {"datedOutcome": {"successfulPlayKeys": worked}}) is kept
+        assert composer._set_aside(plan["steps"][0]) is kept
+    text = composer.summarize({"metricLabel": "Won revenue", "unit": "currency", "definition": "Won."},
+                              {"constraints": [], "explanation": "Reviewed."},
+                              {"steps": [aside, {"playKey": "b", "name": "Play B", "movesPrimary": False, "status": "ready"}]})
+    assert "Plan: Play B." in text and "Set aside: Play A." in text
+
+
+def test_only_an_empty_read_is_described_as_missing_data():
+    assert "not enough data" in composer._research_gap({"reason": "source_has_no_records"})
+    for reason in ("source_census_incomplete", "source_record_read_failed", None):
+        assert "not enough data" not in composer._research_gap({"reason": reason})

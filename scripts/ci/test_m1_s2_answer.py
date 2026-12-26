@@ -13,6 +13,7 @@ AS_OF = date(2026, 12, 26)
 EARLIER = {"start": "2026-10-27", "endExclusive": "2026-11-26"}
 LATER = {"start": "2026-11-26", "endExclusive": "2026-12-26"}
 PROPS = {"dealname": "Call"}
+LINK = {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}
 
 
 def option(key, evidence):
@@ -24,9 +25,11 @@ def rows():
             "completed_at": "2026-12-26T02:00:00+00:00",
             "output_snapshot": {"approval_context": {"proposed_writes": [
                 {"invoke_action": "hubspot.deals.create", "arguments": {"properties": PROPS, "contact_id": "7"}}]}}}
-    plan = {"id": "p0", "estimated_impact": {"reason": "initial"}, "proposed_steps": [{"playKey": "a"}]}
-    after = {"id": "p1", "proposed_steps": [{"playKey": "a", "shortfallReview": {"disposition": "defer"}}],
-             "estimated_impact": {"reason": "below_target", "predecessorId": "p0", "shortfallSignal": "dated:behind:x",
+    plan = {"id": "p0", "estimated_impact": {"reason": "initial"}, "proposed_steps": [{"playKey": "a"}, {"playKey": "b"}]}
+    after = {"id": "p1", "proposed_steps": [{"playKey": "a", "aside": True}, {"playKey": "b"}],
+             "estimated_impact": {"reason": "below_target", "revision": 2,
+                                  "verifiedProgress": {"datedOutcome": {
+                                      "status": "behind", "measured": 0, "expected": 9, "evidenceRefs": [{"resultId": "e1"}]}}, "predecessorId": "p0", "shortfallSignal": "dated:behind:x",
                                   "strategySelection": {"learningCandidateIds": ["c1"]}}}
     return {
         "audit_events": [
@@ -41,12 +44,16 @@ def rows():
         "write_invoke_idempotency": [{"id": "w", "authority_run_id": "r", "status": "completed",
                                       "dispatch_committed_at": "t", "verified_record_id": "50"}],
         "intelligence_outcome_events": [{"id": "e1", "created_at": "2026-12-26T03:00:00+00:00", "metadata": {
-            "verification_state": "VERIFIED FAILURE", "metric_key": "won_revenue", "governed_receipt": {"receiptId": "w"}}}],
+            "verification_state": "VERIFIED FAILURE", "metric_key": "won_revenue", "governed_receipt": {"receiptId": "w"},
+            "play_key": "a", "source_records": [{"record_id": "50"}]}}],
+        "run_approvals": [{"run_id": "r", "approver_id": "approver", "status": "approved"}],
         "strategy_performance_records": [{"metadata": {"verified_result_id": "e1", "learning_candidate": {"id": "c1"}}}]}
 
 
 def build(data, writes=()):
-    return s2["build"](data, as_of="2026-12-26", run_id="r", requester="asker", writes=list(writes))
+    return s2["build"](data, as_of="2026-12-26", run_id="r", requester="asker", writes=list(writes),
+                       states=lambda steps: [{"playKey": s["playKey"], "state": "not_started" if s.get("aside") else "runnable"}
+                                             for s in steps])
 
 
 class Mapping(unittest.TestCase):
@@ -68,7 +75,8 @@ class Mapping(unittest.TestCase):
         self.assertEqual((run["approval"]["requested_by"], run["approval"]["approved_by"]), ("asker", "approver"))
         self.assertEqual(run["approved_writes"][0]["properties"], PROPS)
         self.assertEqual(run["measured"]["measurement_id"], run["replan"]["based_on_measurement_id"])
-        self.assertEqual((run["replan"]["actions_before"], run["replan"]["actions_after"]), (["a: proceed"], ["a: defer"]))
+        self.assertEqual((run["replan"]["actions_before"], run["replan"]["actions_after"]), (["a", "b"], ["b"]))
+        self.assertEqual((run["measured"]["value"], run["measured"]["below_plan"]), (0, True))
         self.assertEqual(out["negative_controls"]["out_of_policy"],
                          {"refused": True, "explanation": "Not approved.", "fixture_writes": 0})
 
@@ -83,6 +91,28 @@ class Mapping(unittest.TestCase):
         self.assertNotIn("out_of_policy", out["negative_controls"])
         data["audit_events"][0]["resource_id"] = "another run"
         self.assertNotIn("answer", build(data))
+
+    def test_a_label_without_effect_is_not_a_changed_approach(self):
+        for change in ("still_runnable", "comes_back", "nothing_left"):
+            data = rows()
+            before, after = data["goal_plans"]
+            if change == "still_runnable":
+                after["proposed_steps"][0].pop("aside")
+            elif change == "comes_back":
+                data["goal_plans"].append({"id": "p2", "proposed_steps": before["proposed_steps"],
+                                           "estimated_impact": {"reason": "dated_outcome_verdict", "revision": 3}})
+            else:
+                after["proposed_steps"].pop()
+            self.assertNotIn("replan", build(data)["execution"], change)
+
+    def test_approval_and_reread_must_name_the_same_person_and_record(self):
+        for row in ({"status": "rejected"}, {"approver_id": "asker"}):
+            data = rows()
+            data["run_approvals"][0].update(row)
+            self.assertNotIn("approval", build(data)["execution"])
+        data = rows()
+        data["intelligence_outcome_events"][0]["metadata"]["source_records"] = [{"record_id": "51"}]
+        self.assertNotIn("readback", build(data)["execution"])
 
     def test_unapproved_provider_write_is_counted(self):
         case = build(rows(), [{"policy": "outside"}, {"policy": "allowed_create"}])["negative_controls"]["out_of_policy"]
@@ -112,10 +142,11 @@ class Rule(unittest.TestCase):
         exec(s2["EXACT"], space)
         exact = space["_exact_create"]
         shown = {"properties": PROPS, "contact_id": "7"}
-        body = {"properties": PROPS, "associations": [{"to": {"id": "7"}}]}
+        body = {"properties": PROPS, "associations": [{"to": {"id": "7"}, "types": [LINK]}]}
         self.assertTrue(exact([shown], [{"request_body": body}]))
         for bad in ({**body, "properties": {"dealname": "Other"}}, {**body, "properties": {**PROPS, "amount": "1"}},
-                    {**body, "associations": [{"to": {"id": "8"}}]}, {"properties": PROPS}, {**body, "extra": 1}):
+                    {**body, "associations": [{"to": {"id": "8"}, "types": [LINK]}]},
+                    {**body, "associations": [{"to": {"id": "7"}, "types": [{**LINK, "associationTypeId": 4}]}]}, {"properties": PROPS}, {**body, "extra": 1}):
             self.assertFalse(exact([shown], [{"request_body": bad}]))
         self.assertFalse(exact([shown], [{"request_body": body}] * 2))
         self.assertFalse(exact([], [{"request_body": body}]))

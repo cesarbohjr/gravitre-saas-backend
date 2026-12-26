@@ -1488,16 +1488,14 @@ def plan_objective(
                 if research["crossSourceContext"].get("status") == "observational_context":
                     summary += "\nRecent CRM and analytics diagnostics offer separate context, not verified cross-platform revenue attribution."
             elif research.get("status") == "unknown":
-                if research.get("reason") == "source_has_no_records":
-                    summary += "\nThere is not enough data to analyze: the connected source has no records yet."
-                summary += "\nSource research could not establish a comparable target. No target was invented."
+                summary += _research_gap(research)
     option_evidence = None
     finding_recommendations = []
     if source_packet is not None:
         from app.services.objective_recommendation_evidence import describe_finding_recommendations, describe_recommendations
 
         option_evidence = describe_recommendations(contract, plan, source_packet)
-        finding_recommendations = describe_finding_recommendations(contract, source_packet)
+        finding_recommendations = describe_finding_recommendations(contract, source_packet, plan)
         if option_evidence["status"] == "survey_basis_available":
             count = len(option_evidence["options"])
             steps = {row["playKey"]: row for row in plan.get("steps") or []}
@@ -1778,9 +1776,13 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
     else:
         gap = contract.get("gap")
         lines.append(f"Baseline: {_fmt(baseline, unit, (contract.get('baseline') or {}).get('currency'))} in the last {period}; gap {_fmt(gap, unit, tgt.get('currency'))}.")
-    ready = [s for s in plan["steps"] if s["movesPrimary"]][:3] or plan["steps"][:3]
+    active = [s for s in plan["steps"] if not _set_aside(s)]
+    ready = [s for s in active if s["movesPrimary"]][:3] or active[:3]
     if ready:
         lines.append("Plan: " + "; ".join(s["name"] for s in ready) + ".")
+    paused = [s["name"] for s in plan["steps"] if _set_aside(s)]
+    if paused:
+        lines.append("Set aside: " + "; ".join(paused) + ". Verified results show no progress on this goal from it.")
     for c in feasibility["constraints"][:3]:
         if c["kind"] in {"provider_unavailable", "connect", "degraded"}:
             lines.append(c["message"])
@@ -2193,6 +2195,28 @@ def _holds_confirmed_inputs(plan: Any) -> bool:
             or "capabilityInputBinding" in impact or "bindingParentId" in impact)
 
 
+def _research_gap(research: dict[str, Any]) -> str:
+    """Say why no target was found. Only a complete, empty read may be called missing data."""
+    empty = ("\nThere is not enough data to analyze: the connected source returned no records of the type "
+             "this goal is measured from." if research.get("reason") == "source_has_no_records" else "")
+    return empty + "\nSource research could not establish a comparable target. No target was invented."
+
+
+def _set_aside(step: dict[str, Any]) -> bool:
+    """A verified result showed this approach did not work for the objective."""
+    return safe_normalize_stored_dict(step.get("shortfallReview")).get("disposition") == "defer_failed_supporting_approach"
+
+
+def _keep_set_aside(plan: dict[str, Any], previous: list[dict[str, Any]], progress: dict[str, Any] | None) -> bool:
+    """Carry a deferral into the next revision until the Play succeeds or a member asks for a new plan."""
+    worked = ((progress or {}).get("datedOutcome") or {}).get("successfulPlayKeys") or []
+    held = {s["playKey"]: s["shortfallReview"] for s in previous if _set_aside(s) and s["playKey"] not in worked}
+    kept = [s for s in plan.get("steps") or [] if s["playKey"] in held and not s.get("shortfallReview")]
+    for step in kept:
+        step["shortfallReview"] = deepcopy(held[step["playKey"]])
+    return bool(kept)
+
+
 def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any]) -> bool:
     """Adapt recommendations only from exact, verified failed-only approaches.
 
@@ -2453,6 +2477,9 @@ def replan_objective(
                 and _apply_dated_shortfall_review(brief.get("plan") or {}, outcome)
                 and isinstance(brief.get("feasibility"), dict)):
             brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
+    if (reason != "requested" and brief.get("plan") and _keep_set_aside(brief["plan"], previous, verified_progress)
+            and isinstance(brief.get("feasibility"), dict)):
+        brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
     if brief.get("plan"):
         brief["plan"]["strategyComparison"] = strategy_comparison(brief["plan"])
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
@@ -3054,6 +3081,9 @@ def execution_requests(goal_plan_steps: list[dict[str, Any]], installations: dic
         if step.get("status") != "ready":
             state = "not_started"
             reason = "This step is recommendation-only until its required capabilities are ready. Replan before executing."
+        elif _set_aside(step):
+            state = "not_started"
+            reason = "This step is set aside: its verified result did not move this goal. Review the other steps, or request a new plan."
         elif step.get("measurementEligibility") == "advisory":
             state = "not_started"
             reason = "This step is recommendation-only. Its write cannot verify the Goal metric."

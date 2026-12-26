@@ -91,7 +91,7 @@ def approval_scope_required(run_row: dict[str, Any] | None) -> bool:
 
 _REFUSALS = {
     "approval_scope_missing": "This run has no recorded approval for changes, so the change was not made.",
-    "approval_scope_digest_mismatch": "The workflow changed after it was approved, so the change was not made. Request approval again.",
+    "approval_scope_digest_mismatch": "The workflow does not match the version that was approved, so the change was not made. Request approval again.",
     "approval_scope_mismatch": "This change is not one the approver approved for this run, so it was not made.",
     "approval_scope_args_unsealed": "The approval does not say which record or values to change, so the change was not made.",
     "approval_scope_args_mismatch": "The record or values differ from the ones approved, so the change was not made.",

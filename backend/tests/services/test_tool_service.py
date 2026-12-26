@@ -220,3 +220,10 @@ def test_connector_account_refusal_is_recorded_without_foreign_identifier(tool_c
     assert event["metadata"]["provider_invoked"] is False
     assert event["metadata"]["refusal_stage"] == "connector_account"
     assert foreign not in repr(event)
+
+
+def test_every_approval_refusal_says_the_change_was_not_made():
+    from app.services.workflow_approval_scope import _REFUSALS, refusal_explanation
+
+    texts = [refusal_explanation(code) for code in _REFUSALS]
+    assert all("not made" in text for text in texts) and len(set(texts)) == len(_REFUSALS)

@@ -22,8 +22,8 @@ def test_specific_findings_replace_the_plain_counts_and_state_their_numbers():
         "observed_win_rate_decline": "The share of closed deals that were won went from 25% (2026-10-27 until 2026-11-26) "
                                      "to 18.18% (2026-11-26 until 2026-12-26).",
         "verified_dormant_open_deals": "7 open deals had no activity for 30 days or more as of 2026-12-26, worth 184,500 USD.",
-        "verified_qualified_lead_increase": "New qualified leads went from 38 (2026-10-27 until 2026-11-26) "
-                                            "to 48 (2026-11-26 until 2026-12-26).",
+        "verified_qualified_lead_increase": "Contacts now at the sales-qualified stage, by when they entered it, went from "
+                                            "38 (2026-10-27 until 2026-11-26) to 48 (2026-11-26 until 2026-12-26).",
     }
 
 
@@ -45,4 +45,26 @@ def test_a_change_in_the_goal_metric_is_stated_with_its_unit():
     text = _describe(targetProposal={"observedChange": change})
     assert text["observed_metric_change"] == (
         "Won revenue went from 74,000 USD (2026-10-27 until 2026-11-26) to 48,000 USD (2026-11-26 until 2026-12-26).")
-    assert "verified_failed_records" not in text
+    assert text["verified_failed_records"] == "53 of 91 records missed the metric rule."  # won revenue says nothing about losses
+
+
+def test_each_recommendation_names_the_plans_own_ready_plays():
+    packet = {"status": "ok", "coverage": {"complete": True}, "source": SOURCE,
+              "verifiedFindings": {"observed": 91, "metMetricRule": 18, "metFailureRule": 53, "notDecided": 20},
+              "closedRecordComparisons": {"win_rate_pct": RATE}, "openRecordRecency": QUIET, "qualifiedContactTrend": LEADS}
+    steps = [{"playKey": k, "status": "ready"} for k in
+             ("pipeline-progression", "stalled-deal-recovery", "deal-risk-review", "meeting-to-opportunity", "not-a-play")]
+    plays = lambda plan: {o["findingKey"]: [p["playKey"] for p in o["composedFrom"]]
+                          for o in describe_finding_recommendations({"metricKey": "won_revenue"}, packet, plan)}
+    assert plays({"steps": steps}) == {
+        "observed_win_rate_decline": ["pipeline-progression", "deal-risk-review"],
+        "verified_dormant_open_deals": ["pipeline-progression", "stalled-deal-recovery"],
+        "verified_qualified_lead_increase": ["meeting-to-opportunity"]}
+    blocked = plays({"steps": [{**s, "status": "blocked"} for s in steps]})
+    assert set(blocked) == set(plays(None)) and not any(blocked.values())
+    option = describe_finding_recommendations({"metricKey": "won_revenue"}, packet, {"steps": steps})[1]
+    assert option["nextStep"].endswith("Plays in this plan for it: Pipeline Progression, Stalled Deal Recovery.")
+
+
+def test_one_quiet_deal_is_singular():
+    assert _describe(openRecordRecency={**QUIET, "quietRecords": 1})["verified_dormant_open_deals"].startswith("1 open deal had")

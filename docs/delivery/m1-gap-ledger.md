@@ -1958,9 +1958,9 @@ With the planted data run offline, the unchanged grader passes Q1. Q2 and the jo
 
 The two earlier deferrals stand: physical-device voice interruption and the remaining NEXUS-DG-001 comparison and canary work are post-production and NOT PASSED. M1 would be certified for this reduced scope only.
 
-**S2 journey in this commit** (IMPLEMENTED, TESTED locally, hosted run pending, not reviewed):
+**S2 journey in this commit** (IMPLEMENTED, TESTED locally; hosted results below):
 
-- [m1-s2-scenario.yml](../../.github/workflows/m1-s2-scenario.yml) runs the CREATE journey as its own workflow and grades all 15 criteria from stored product records. The registered journeys and the held workflow file are unchanged.
+- [m1-s2-scenario.yml](../../.github/workflows/m1-s2-scenario.yml) runs the CREATE journey as its own workflow and grades all 15 criteria. The objective, the requester and the two missing-data replies come from the driver; the rest comes from stored product records. The registered journeys and the held workflow file are unchanged.
 - It serves the synthetic market source and runs the no-CRM and empty-CRM controls through the product's plan route.
 - E4 counts "set aside the approach that failed" as a changed approach. The reviewer must rule on that reading.
 - Product change: with an empty CRM, the plan now says there is not enough data to analyze. It said only that no target could be established.
@@ -1970,3 +1970,20 @@ S2, AUTO-3, Gate 3, code health and M1 stay OPEN. R2 is sealed.
 **First hosted S2 run: FAILED.** [Run 51894796425](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796425) on `17de11c27f1db673e724c323c4b88da264fc4961` / `099273e27f4a18a63c671f58ad2dc91c153011c0`: eight criteria passed (M0, R1, R3, Q3, Q4, NC1, NC2, NC3) and seven did not (R2, Q1, Q2, E1 to E4). The new record export worked in a hosted journey.
 
 One cause explains the failure. The stand-in CRM does not serve HubSpot's batch read (`POST /crm/v3/objects/0-3/batch/read`) and answered 404. The product then read deals one at a time, ran out of its time limit and correctly reported a partial survey with no findings. The unexpected request also failed the check for exactly one provider request, so the journey stopped after its one correct deal create, before measurement. The scenario's scratch copy now serves the batch read. The product was not changed for this.
+
+**Other checks on `17de11c2`.** All eight passed: [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796270), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796303), [Nexus saved decision](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796308), [Nexus provenance](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796307), [tickets and CREATE](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796281), [full backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796263), [database API](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796346), [isolated research](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796314).
+
+**Second hosted S2 run: grader 15 of 15, REJECTED on review.** [Run 51898153793](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51898153793) on `13b41fee4cafb077c0b9014615509f0c758de2c7` / `10db9173f97cf0611867c1d173b0d414dec65942`. This is not an S2 pass. Two AI reviewers started by this session, not outside or human reviewers, checked it:
+
+- **S2 review: REJECT.** The rule change (one deal) and the batch read were accepted. Q1 failed because recommendations named no Play, agent or Workflow. E4 failed because setting the failed Play aside was only a label: it could still be started, and the next revision dropped the label.
+- **Code review: REJECT for freezing.** Two sentences could be untrue. "The connected source has no records yet" was said after reading only deals. "New qualified leads" described contacts still at that stage, which leaves out those who have moved on.
+
+**Fixes in this commit** (IMPLEMENTED, TESTED locally; hosted run and review pending):
+
+- Each finding names the ready Plays in the plan whose registry definition works on it.
+- A Play set aside after a verified result can no longer be started from the plan. Later revisions keep it aside until it succeeds or a member asks for a new plan, and the plan summary says so. This covers supporting Plays; a failed primary Play is still only moved down the order.
+- Both sentences now say what was read and counted. The refusal for a changed workflow no longer claims when it changed.
+- Lost deals are reported unless a win-rate decline already covers them.
+- The scenario's checks are stricter, as listed in SCENARIO.md. Run again on the records of 51898153793, they fail Q1 and E4 as the reviewer did.
+
+Known and not changed: a refused step in a workflow run still shows general text, with the explanation only in the audit record; and the stored outcome row for a lost deal carries its amount, although progress correctly counts zero.

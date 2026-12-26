@@ -147,6 +147,9 @@ class ResearchTargetTests(unittest.TestCase):
             read.return_value = {"status": "unknown", "reason": "source_research_deadline_exceeded"}
             with self.assertRaisesRegex(ResearchConfirmationBlocked, "^target_recheck_source_research_deadline_exceeded$"):
                 call()
+            read.return_value = {"status": "unknown", "reason": "source_has_no_records"}
+            with self.assertRaisesRegex(ResearchConfirmationBlocked, "^target_recheck_source_has_no_records$"):
+                call()
             client.rpc.assert_not_called()
             read.return_value = PROPOSAL | {"evidenceFingerprint": "b" * 64}
             with self.assertRaisesRegex(ResearchConfirmationBlocked, "^target_recheck_evidence_changed$"):

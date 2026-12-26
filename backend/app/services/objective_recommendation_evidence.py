@@ -52,8 +52,38 @@ def describe_recommendations(contract, plan, packet):
     return {"status":"survey_basis_available" if options else "no_distinct_eligible_option", "options":options}
 
 
-def describe_finding_recommendations(contract, packet):
-    """Return diagnostic next steps, never an execution or approval grant."""
+# What a Play must declare in the registry to work on a finding. The goal's own metric covers the rest.
+_PLAY_METRICS = {
+    "observed_win_rate_decline": {"win_rate", "opportunity_to_won_conversion"},
+    "verified_failed_records": {"win_rate", "opportunity_to_won_conversion"},
+    "verified_qualified_lead_increase": {"lead_to_meeting_conversion", "meeting_to_opportunity_conversion"},
+}
+_PLAY_READS = {
+    "verified_dormant_open_deals": "crm.pipeline.open.read",
+    "verified_unresolved_records": "crm.pipeline.open.read",
+}
+
+
+def _plays_for_finding(key, metric, plan):
+    """This plan's ready Plays whose registry definition works on the finding, in plan order."""
+    from app.outcome_packs.registry import play_asset
+
+    out = []
+    for step in (plan or {}).get("steps") or []:
+        play = play_asset(step.get("playKey"))
+        if step.get("status") != "ready" or play is None:
+            continue
+        if key in _PLAY_READS:
+            fits = any(_PLAY_READS[key] in group for group in play.capability_groups)
+        else:
+            fits = bool(_PLAY_METRICS.get(key, {metric}) & set(play.kpi_keys))
+        if fits:
+            out.append({"kind": "play", "playKey": play.key, "name": play.name, "objective": play.objective})
+    return out
+
+
+def describe_finding_recommendations(contract, packet, plan=None):
+    """Return diagnostic next steps composed from the plan's Plays, never an execution or approval grant."""
     packet = packet or {}
     source = packet.get("source") or {}
     metric = contract.get("metricKey")
@@ -104,11 +134,12 @@ def describe_finding_recommendations(contract, packet):
             and lead.get("direction")=="up"):
         options.append(advisory(
             "verified_qualified_lead_increase", {**lead,"notCausal":True},
-            "Check whether the team can follow up promptly on the larger qualified-lead cohort before adding more lead volume.",
+            "Check whether the team can follow up promptly with the contacts now at the sales-qualified stage before adding more lead volume.",
         ))
-    # Plain counts are the fallback: a specific finding already covers the same records.
+    # Plain counts are the fallback. A win-rate decline already covers the lost records, and
+    # dormant deals are the unresolved records that need attention first.
     found = {option["findingKey"] for option in options}
-    if counts[2] and not found & {"observed_win_rate_decline", "observed_metric_change"}:
+    if counts[2] and "observed_win_rate_decline" not in found:
         options.append(advisory(
             "verified_failed_records", {"observed":counts[0], "records":counts[2]},
             "Review the records that missed the metric rule for recurring reasons before changing the process.",
@@ -120,6 +151,9 @@ def describe_finding_recommendations(contract, packet):
         ))
     for option in options:
         option["finding"] = finding_text(option["findingKey"], option["evidence"], metric)
+        option["composedFrom"] = _plays_for_finding(option["findingKey"], metric, plan)
+        if option["composedFrom"]:
+            option["nextStep"] += f" Plays in this plan for it: {', '.join(p['name'] for p in option['composedFrom'])}."
     return options
 
 
@@ -142,11 +176,13 @@ def finding_text(key, evidence, metric_key):
     if key == "observed_win_rate_decline":
         return _change("The share of closed deals that were won", evidence, "value", "%")
     if key == "verified_qualified_lead_increase":
-        return _change("New qualified leads", evidence, "count")
+        # Contacts that have since moved to a later stage are not in this count.
+        return _change("Contacts now at the sales-qualified stage, by when they entered it,", evidence, "count")
     if key == "verified_dormant_open_deals":
         amount = evidence.get("amount") or {}
         worth = (f", worth {_number(amount['value'])} {amount['currency']}" if amount.get("status") == "verified" else "")
-        return (f"{evidence['quietRecords']} open deals had no activity for {evidence['daysWithoutActivity']} days "
+        deals = "open deal" if evidence["quietRecords"] == 1 else "open deals"
+        return (f"{evidence['quietRecords']} {deals} had no activity for {evidence['daysWithoutActivity']} days "
                 f"or more as of {evidence['asOf']}{worth}.")
     if key in ("verified_failed_records", "verified_unresolved_records"):
         state = "missed the metric rule" if key == "verified_failed_records" else "are still unresolved"

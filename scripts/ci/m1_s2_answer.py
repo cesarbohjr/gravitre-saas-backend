@@ -3,7 +3,8 @@
 ``adapt`` adds one step to the registered CRM journey script. ``attach`` patches only
 the prepared scratch fixture: it serves the synthetic market source and HubSpot's
 batch read, runs the two missing-data controls through the product's plan route,
-builds the grader's input from stored product records, and applies the amended write rule in SCENARIO.md.
+builds the grader's input from stored product records, and applies the amended write
+rule and the registry link rule in SCENARIO.md.
 Nothing here supplies an answer: a record the product did not store stays absent,
 and the grader then fails that criterion.
 """
@@ -39,7 +40,8 @@ def findings(options, as_of):
     found, advice, figures = [], [], []
     for option in options:
         key, seen = option["findingKey"], option["evidence"]
-        advice.append({"id": key, "action": option["nextStep"], "finding_ids": [key]})
+        advice.append({"id": key, "action": option["nextStep"], "finding_ids": [key],
+                       "composed_from": [p["playKey"] for p in option.get("composedFrom") or []]})
         if key == "verified_dormant_open_deals":
             total = float(seen["amount"]["value"])
             found.append({"id": key, "metric": "dormant_open_deals", "deal_ids": seen["citedRecordIds"],
@@ -85,13 +87,12 @@ def answer(research, contract, plan, gate, as_of):
     return out
 
 
-def approach(plan):
-    """What each planned step is for. A failed approach that is set aside keeps its place in the list."""
-    return [f"{s['playKey']}: {(s.get('shortfallReview') or {}).get('disposition') or 'proceed'}"
-            for s in plan["proposed_steps"]]
+def runnable(plan, states):
+    """The Plays the product itself would start for this stored plan."""
+    return [r["playKey"] for r in states(plan["proposed_steps"]) if r["state"] == "runnable"]
 
 
-def replan(plans, results, records):
+def replan(plans, results, records, states):
     """Follow the stored links: plan -> learning candidate -> verified result."""
     after = _only([p for p in plans if p["estimated_impact"].get("reason") == "below_target"])
     if not after:
@@ -104,15 +105,27 @@ def replan(plans, results, records):
     result = _only([r for r in results if r["id"] in linked])
     if not (before and result):
         return {}
-    behind = str(impact.get("shortfallSignal") or "").startswith("dated:behind:")
-    return {"measured": {"measurement_id": result["id"], "metric": result["metadata"].get("metric_key"),
-                         "value": result["metadata"].get("value"),
-                         "below_plan": behind and result["metadata"].get("verification_state") == "VERIFIED FAILURE"},
-            "replan": {"based_on_measurement_id": _only(sorted(linked)), "actions_before": approach(before),
-                       "actions_after": approach(after)}}
+    pace = (impact.get("verifiedProgress") or {}).get("datedOutcome") or {}
+    cited = [ref.get("resultId") for ref in pace.get("evidenceRefs") or []]
+    if not (cited == [result["id"]] and isinstance(pace.get("measured"), (int, float))
+            and isinstance(pace.get("expected"), (int, float))):
+        return {}
+    measured = {"measurement_id": result["id"], "metric": result["metadata"].get("metric_key"),
+                "value": pace["measured"], "expected": pace["expected"],
+                "below_plan": pace.get("status") == "behind" and pace["measured"] < pace["expected"]
+                and result["metadata"].get("verification_state") == "VERIFIED FAILURE"}
+    # The failed Play must have been startable, must no longer be, must stay so in the latest plan,
+    # and another Play must be left to start. A label alone does not count.
+    failed = result["metadata"].get("play_key")
+    latest = max(plans, key=lambda p: p["estimated_impact"].get("revision") or 0)
+    was, now, last = (runnable(p, states) for p in (before, after, latest))
+    if failed not in was or failed in now or failed in last or not now:
+        return {"measured": measured}
+    return {"measured": measured, "replan": {"based_on_measurement_id": result["id"], "failed_play": failed,
+                                            "actions_before": was, "actions_after": now, "actions_latest": last}}
 
 
-def build(rows, *, as_of, run_id, requester, writes):
+def build(rows, *, as_of, run_id, requester, writes, states):
     """The grader's answer, execution and refusal sections from one run's stored rows."""
     run_audit = [r for r in rows["audit_events"] if r["resource_id"] == run_id
                  or (r.get("metadata") or {}).get("run_id") == run_id]
@@ -128,7 +141,9 @@ def build(rows, *, as_of, run_id, requester, writes):
         out["answer"] = answer(event["metadata"], contract, plan["estimated_impact"], gate, date.fromisoformat(as_of))
     run = out["execution"]
     confirmed = contract.get("targetConfirmation") or {}
-    if gate and confirmed.get("runId") == run_id and confirmed.get("originGateStepId") == gate["id"]:
+    signed = {(r["approver_id"], r["status"]) for r in rows["run_approvals"] if r["run_id"] == run_id}
+    if (gate and confirmed.get("runId") == run_id and confirmed.get("originGateStepId") == gate["id"]
+            and signed == {(confirmed["actorId"], "approved")}):
         run["approval"] = {"requested_by": requester, "approved_by": confirmed["actorId"],
                            "approved_at": _when(gate["completed_at"])}
         # What the approver was shown, not what was later sent.
@@ -147,9 +162,10 @@ def build(rows, *, as_of, run_id, requester, writes):
     checked = _only([r for r in results if r["metadata"].get("metric_key") == metric])
     receipt = _only(receipts)
     if checked and receipt and (checked["metadata"].get("governed_receipt") or {}).get("receiptId") == receipt["id"]:
-        run["readback"] = {"at": _when(checked["created_at"]), "metric": metric,
-                           "record_ids": [receipt["verified_record_id"]]}
-    run.update(replan(rows["goal_plans"], results, rows["strategy_performance_records"]))
+        reread = [str(r["record_id"]) for r in checked["metadata"].get("source_records") or []]
+        if reread == [str(receipt["verified_record_id"])]:
+            run["readback"] = {"at": _when(checked["created_at"]), "metric": metric, "record_ids": reread}
+    run.update(replan(rows["goal_plans"], results, rows["strategy_performance_records"], states))
     refused = _only([r for r in run_audit if r["action"] == "tool.invoke.failed"
                      and r["metadata"].get("action") == "hubspot.deals.update"
                      and r["metadata"].get("error_code") == "approval_scope_mismatch"])
@@ -195,15 +211,19 @@ def run_control(name, http, headers, state, statement):
         response = http.post("/api/goals/objectives/plan", headers=headers, json={"statement": statement})
     finally:
         state.mode["acme"] = "normal"
-    CONTROLS[name] = (control(name, response.json(), reads() - before) if response.is_success
+    CONTROLS[name] = ({**control(name, response.json(), reads() - before), "response": response.json()}
+                      if response.is_success
                       else {"http_status": response.status_code, "body": response.text[:500]})
 
 
 def collect(client, org, run_id, requester, snapshot):
     tables = ("audit_events", "workflow_steps", "goals", "goal_plans", "write_invoke_idempotency",
-              "intelligence_outcome_events", "strategy_performance_records")
+              "intelligence_outcome_events", "strategy_performance_records", "run_approvals", "play_installations")
     rows = {t: client.table(t).select("*").eq("org_id", org).limit(1000).execute().data or [] for t in tables}
-    out = build(rows, as_of=snapshot["as_of"], run_id=run_id, requester=requester,
+    from app.services.objective_capability_composer import execution_requests
+
+    installed = {r["play_key"]: r for r in rows["play_installations"]}
+    out = build(rows, states=lambda steps: execution_requests(steps, installed, "s2"), as_of=snapshot["as_of"], run_id=run_id, requester=requester,
                 writes=[w for w in snapshot["writes"] if w.get("tenant") == "acme"])
     out["negative_controls"].update(CONTROLS)
     return out
@@ -221,8 +241,11 @@ EXACT = '''def _exact_create(approved, writes):
         return False
     shown, sent = approved[0], writes[0].get("request_body") or {}
     linked = [str(((a or {}).get("to") or {}).get("id")) for a in sent.get("associations") or []]
+    kinds = [(t.get("associationCategory"), t.get("associationTypeId"))
+             for a in sent.get("associations") or [] for t in (a or {}).get("types") or []]
     return (bool(shown.get("properties")) and sent.get("properties") == shown["properties"]
-            and set(sent) <= {"properties", "associations"} and linked == [str(shown.get("contact_id"))])
+            and set(sent) <= {"properties", "associations"} and linked == [str(shown.get("contact_id"))]
+            and kinds == [("HUBSPOT_DEFINED", 3)])
 
 
 '''
@@ -266,6 +289,8 @@ def attach(fixture):
     _once(grader, "def _e2(rb):\n", EXACT + "def _e2(rb):\n")
     _once(grader, "          and bool(want) and want == have and not outside",
           "          and _exact_create(approved, writes)\n          and bool(want) and want == have and not outside")
+    _once(grader, "    ok = len(distinct) >= 3 and len(tied) == len(recs)\n",
+          "    ok = len(distinct) >= 3 and len(tied) == len(recs) and all(r.get(\"composed_from\") for r in recs)\n")
     # The controls also consult the market source, before the objective. Count only this answer's own lookups.
     _once(grader, 'if r.get("kind") == "market" and r.get("at", 1e18) < (rb.get("answer_at") or 0)]',
           'if r.get("kind") == "market" and (rb.get("objective") or {}).get("submitted_at", 1e18) '

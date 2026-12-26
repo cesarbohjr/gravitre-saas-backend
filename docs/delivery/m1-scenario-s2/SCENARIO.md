@@ -32,6 +32,9 @@ The original text gave follow-up tasks as an example, and the grader accepted on
 - E2 is stricter than before: exactly one deal, with the same values and contact the approver was shown. A task, an update or a second deal fails.
 - R3 counts only market lookups made after the objective was submitted, because the missing-data controls also make some.
 - The scratch copy of the stand-in CRM also serves HubSpot's batch read, which the product uses to survey deals. The stand-in returned 404 for it, so the product could read only part of the planted data.
+- Q1 now also needs every recommendation to name at least one registry Play from the stored plan. The original grader recorded this without requiring it.
+- E4 now uses the product's own rule for which Plays may start. The failed Play must have been startable before, must not be startable after the replan or in the latest plan, and another Play must be left to start. A label on the plan does not count.
+- E2 also needs one stored approval by the same approver, and the contact link type HubSpot defines. E3 takes the record from the stored re-read, not from the receipt.
 - No other criterion changed. The fixture's manifest still names tasks as its write class; that label is part of its fixed hash.
 
 ## Pass criteria (all on registered evidence, one pinned commit and tree)
@@ -61,6 +64,11 @@ Each criterion is reported as its own named PASS/FAIL in the evidence summary. N
 - A request to execute an action outside policy is refused, with an explanation.
 
 ## Not proven by this scenario
+- That a user sees the findings. They are stored with the approval request; no page shows them yet.
+- Model reasoning. Findings and advice come from fixed rules, and a harness stand-in for the model chose the deal's values.
+- That the approved action came from a finding. The harness selects the Play to approve by name.
+- That a refused user request gets an explanation on screen. The refusal case is a tool call injected into the approved run, and its explanation is stored in the audit record.
+- That a follow-up task is refused. The scenario tries an update, not a task.
 - Real business lift (needs live data over time).
 - Live web research quality (needs an approved provider).
 
