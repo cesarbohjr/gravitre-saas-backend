@@ -1,5 +1,6 @@
 name: M1 pinned full registered comparison with CRM update recovery
-# One owner-approved run, December 25, 2026, including the three CRM UPDATE arms.
+# Final M1 build: one owner-approved run on this commit, including the three CRM UPDATE arms.
+# Each journey also exports its full redacted records for the Gate 3 review.
 # The held workflow m1-unattended-adaptive.yml is unchanged and stays held.
 # Only this file triggers this workflow. A second attempt refuses to start.
 on:
@@ -12,10 +13,10 @@ concurrency:
   group: m1-pinned-full-comparison
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: 'bcf1eb408b6a83456de8b5dae2656cd5505c3f58'
-  M1_TREE: '6aced4df0034f4b87f3d25ae56e834c831ac686b'
+  M1_CANDIDATE: ${{ github.sha }}
+  M1_TREE: ${{ github.event.head_commit.tree_id }}
   S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-  S2_BOOTSTRAP: 'bcf1eb408b6a83456de8b5dae2656cd5505c3f58'
+  S2_BOOTSTRAP: ${{ github.sha }}
 jobs:
   journeys:
     if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
@@ -101,9 +102,11 @@ jobs:
             python -B -m unittest discover -s scripts/ci/m1-unattended -p "$t.py"
           done
           python -B -m unittest discover -s scripts/ci -p 'test_m1_isolated_evidence.py'
+          python -B -m unittest discover -s scripts/ci -p 'test_m1_full_records.py'
       # The registered scripts bind their checkout to GITHUB_SHA. The real event
       # is verified above, so point that one variable at the pinned candidate for
-      # the harness process. Every registered script and guard stays byte-identical.
+      # the harness process. The adapter adds one read-only export step and refuses
+      # any other difference. Committed scripts stay byte-identical.
       - name: Run one registered journey
         shell: bash
         working-directory: pinned
@@ -111,8 +114,10 @@ jobs:
           set -euo pipefail
           case "$JOURNEY" in
             clean|restart_reinstall)
-              env GITHUB_SHA="$M1_CANDIDATE" M1_SCENARIO="$JOURNEY" bash scripts/ci/m1-isolated-registered.sh ;;
+              python -I scripts/ci/m1_full_records_adapter.py s1 scripts/ci/m1-isolated-registered.sh "$RUNNER_TEMP/s1.sh"
+              env GITHUB_SHA="$M1_CANDIDATE" M1_SCENARIO="$JOURNEY" bash "$RUNNER_TEMP/s1.sh" ;;
             approve|crash|reject|update-approve|update-recover|update-dated)
+              python -I scripts/ci/m1_full_records_adapter.py s2 scripts/ci/m1-unattended/run.sh scripts/ci/m1-unattended/run.sh
               env GITHUB_SHA="$M1_CANDIDATE" UNATTENDED_ARM="$JOURNEY" bash scripts/ci/m1-unattended/run.sh ;;
             *) echo "Unapproved journey" >&2; exit 1 ;;
           esac
@@ -125,6 +130,7 @@ jobs:
           printf '%s\n' "$GITHUB_RUN_ID" > "$EVIDENCE/actions-run-id.txt"
           printf '%s\n' "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/actions-run-attempt.txt"
           cp "$RUNNER_TEMP/source.txt" "$EVIDENCE/source.txt"
+          test -s "$EVIDENCE/full-records.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -140,6 +146,7 @@ jobs:
             ${{ env.EVIDENCE }}/stack-proof-start.json
             ${{ env.EVIDENCE }}/stack-proof.json
             ${{ env.EVIDENCE }}/source.txt
+            ${{ env.EVIDENCE }}/full-records.json
           if-no-files-found: error
           retention-days: 30
 

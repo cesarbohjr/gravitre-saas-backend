@@ -1,4 +1,5 @@
 """NEXUS-LEARN-001 F6. Signed executive advice with synthetic, provider-free inputs."""
+# Final M1 build check, one run on this commit.
 import secrets
 import time
 from types import SimpleNamespace

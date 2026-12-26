@@ -1850,3 +1850,39 @@ The full eight-journey run showed no product failure, and the reviewer found no 
 | Hosted backend regression | Started by this commit; result not yet recorded |
 
 **Candidate.** None selected. Results on `bcf1eb40` stay as historical evidence. AUTO-3, Gate 3, code health and M1 remain OPEN, and R2 stays sealed.
+
+### Final-build scope and R2 source rule · 2026-12-26 UTC
+
+**Founder decision.** Cesar approved moving two items to post-production validation and running the final checks once on a new build.
+
+| Moved item | Status | Limit until it passes |
+| --- | --- | --- |
+| Voice interruption on a physical device, 300 ms p95 | **NOT PASSED**, threshold unchanged | No voice speed claim |
+| NEXUS-DG-001 three-way comparison (model only, Nexus, Genome) and staged canary or promotion test | **NOT PASSED** | No claim of better decisions; production learning stays off |
+
+Any M1 certification is for this reduced scope and must say so. The NEXUS-LEARN-001 audit, live Nexus witness and blinded comparison were already deferred and are also not passed.
+
+**Final build.** The candidate is the commit that adds this entry. Every job checks out that commit and compares its tree with the tree GitHub reports for the push. The held workflow is unchanged. The approved comparison job runs all eight ticket and CRM journeys, including the three UPDATE cases. Each journey now also exports its redacted full records: plan, runs, steps, approvals, receipts, event log, measurement and driver readback. The export is one read-only step added to a temporary copy of the registered script. It does not change the journey or its scoring.
+
+| Final check | Job |
+| --- | --- |
+| Eight journeys and comparison | `m1-pinned-full-comparison` |
+| Safe order and forbidden amount | `m1-pinned-sales-safe-order` |
+| New connector from its definition | `m1-pinned-sdk-governed-ticket`, and the clean ticket journey |
+| Consent, isolation, withdrawal | `m1-backend-sharded-health` shard 0, `m1-saved-learning-rollback` |
+| Migration replay, CH-22 | `m1-consolidated-migration-qualification`, `m1-nexus-saved-decision` |
+| Web, sign-in, research, Nexus, simulated Voice | `m1-web-code-health`, `m1-signed-goal-browser`, `msp-browser-journey`, `m1-isolated-research-qualification`, `m1-nexus-provenance`, `m1-voice-platform-isolated` |
+| Backend regression, static, startup, database API, read timing | `m1-backend-sharded-health`, `m1-backend-static`, `m1-backend-startup`, `ch67-isolated-postgrest`, `m1-goal-read-baseline` |
+
+**R2 source rule, recorded before opening.** This rule is new. It is not in the registered protocol, and it was written by the session that prepares the build. The registered job scores the commit that adds its marker, so that commit is always later than the build whose other checks have passed. The R2 result counts for the candidate only if all of these hold at the marker commit:
+
+1. `backend`, `apps`, `supabase` and `scripts` have the same Git trees as the candidate.
+2. All 13 pinned inputs match the protocol.
+3. Every commit after the candidate changes only `docs/delivery`.
+4. Every other final check has passed on the candidate, and a separate reviewer has accepted the marker's parent and this rule before the marker is added.
+
+A failed or partial R2 result stands. There is no second opening.
+
+**Runbook.** The regression checklist no longer tells operators to run the disabled retention purge (CH-06). AUTO-3, Gate 3, code health and M1 remain OPEN.
+
+**CH-14 hosted result.** On `5f81bd516d2386c3b7831a078cee9281be1a96c6` / `638131c09c5b66d7c08dbf6b802bb3f12df9d937`, the [full backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51877477394) passed all ten shards and the MSP stack, and [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51877477337) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51877477368) checks passed. CH-14 is TESTED and INTEGRATED. Independent review is pending.

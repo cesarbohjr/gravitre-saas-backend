@@ -1,3 +1,4 @@
+# Final M1 build check, one run on this commit.
 name: Disposable MSP owner and first client qualification
 on:
   workflow_call:

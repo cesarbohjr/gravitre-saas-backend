@@ -12,8 +12,8 @@ concurrency:
   group: m1-pinned-sales-safe-order
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: 'bcf1eb408b6a83456de8b5dae2656cd5505c3f58'
-  M1_TREE: '6aced4df0034f4b87f3d25ae56e834c831ac686b'
+  M1_CANDIDATE: ${{ github.sha }}
+  M1_TREE: ${{ github.event.head_commit.tree_id }}
   DATASET: docs/delivery/m1-scenario-s2/fixture/s2_crm_dataset.py
   DATA_PIN: 8048b76ad5fca2fb20a947794065469d0c4b210f
 jobs:

@@ -158,8 +158,10 @@ M1 doesn't get a final PASS until one **unattended** run on the pinned build dem
 
 ## Gate 4 — Master Plan gates
 Mandatory for M1. None of these is deferred to M2 or M3.
-- [ ] NEXUS-LEARN-001 capability audit
-- [ ] NEXUS-DG-001 Decision Genome acceptance
+**Reduced M1 scope, founder decisions of 2026-12-25 and 2026-12-26.** Unchecked items marked DEFERRED are not passed. [Record](m1-gap-ledger.md#final-build-scope-and-r2-source-rule--2026-12-26-utc).
+- [ ] NEXUS-LEARN-001 capability audit · **DEFERRED past M1, not passed**
+- [ ] NEXUS-DG-001 Decision Genome acceptance · live witness, blinded comparison, three-way quality comparison and canary or promotion test **DEFERRED past M1, not passed**; the remaining conditions stay in M1
+- [ ] Physical-device Voice interruption, 300 ms p95 · **DEFERRED past M1, not passed**
   - Engineering evidence: [execution-feedback contamination safeguard recovered from historical #632](branch-consolidation-20261216/README.md#2026-12-17--nexus-execution-feedback-contamination-safeguard-recovered). This restores strict-boolean neutral execution telemetry, not verified business learning or DG certification. Hosted full gate and other original conditions remain open.
 - [ ] Code-health gate
 

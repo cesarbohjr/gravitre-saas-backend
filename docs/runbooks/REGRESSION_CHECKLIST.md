@@ -128,7 +128,7 @@
 1. Rollups:
   - Run `python -m backend.scripts.rollup_daily --days 1`
    - Set `METRICS_ROLLUP_ENABLED=true` and re-check metrics endpoints
-  - Optional purge: `python -m backend.scripts.retention_purge --cutoff-days 180`
+  - Do not run the retention purge. The script is disabled and its repair is deferred past M1 (CH-06).
 2. Background ingestion:
   - `POST /api/rag/ingest` returns `status=queued`
   - Run worker: `python -m backend.scripts.ingest_worker`

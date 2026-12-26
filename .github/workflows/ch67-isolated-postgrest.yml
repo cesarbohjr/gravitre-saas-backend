@@ -1,3 +1,4 @@
+# Final M1 build check, one run on this commit.
 name: CH-67 isolated PostgREST qualification
 on:
   push:

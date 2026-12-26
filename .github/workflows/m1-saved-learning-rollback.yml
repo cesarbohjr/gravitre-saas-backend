@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 env:
-  M1_CANDIDATE: 'bcf1eb408b6a83456de8b5dae2656cd5505c3f58'
-  M1_TREE: '6aced4df0034f4b87f3d25ae56e834c831ac686b'
+  M1_CANDIDATE: ${{ github.sha }}
+  M1_TREE: ${{ github.event.head_commit.tree_id }}
 jobs:
   observe:
     if: github.ref == 'refs/heads/development' && github.repository == 'cesarbohjr/gravitre-saas-backend'
