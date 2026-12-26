@@ -150,46 +150,63 @@ After each step, record on #638: who applied it, when, which environment, and th
 
 This section replaces the "Suggested sequence" above for a release of `development`. That sequence was written for five separate changes.
 
-**Not yet known:** which migrations each managed database has recorded, and whether existing rows pass the checks below. No managed database was read to write this plan. Compare the target's migration history with the list first. Stop if it does not end at `20261105090000`, or if any of the 56 is already recorded.
+**Not yet known:** which migrations each managed database has recorded, and whether existing rows pass the checks below. No managed database was read to write this plan. Stop if any of the 56 is already recorded.
+
+### Rehearsal result (2026-12-26 UTC, local throwaway Supabase, made-up data)
+
+| Test | Result |
+| --- | --- |
+| Build `main`'s 314 migrations, then apply the 56 | All applied in order. History ends at `20261222210000`, 370 rows |
+| Apply with 300,000 runs, 200,000 outcome events, 100,000 play runs, 100,000 write records and 50,000 goals | Slowest file 0.41 s (`20261218110000`). Real tables, hardware and traffic will differ |
+| Plant duplicates | The pre-checks found them. The apply stopped at the affected file and the earlier files stayed applied. It resumed after the duplicates were cleared |
+| Run `main`'s backend code and member API calls on the old schema, the new schema, and the new schema after the undo SQL (24 checks) | Eight checks differ on the new schema, all explained in the table below. After the undo, every check matched the old schema |
+
+Not covered: the real web app in a browser, live providers, concurrent traffic, a backup restore, or the target's real schema and rows.
 
 ### Order
 
 1. **Pin** one release commit, and name the apply person and the rollback person.
-2. **Rehearse** on a disposable copy that has the target's real schema and realistic rows. The existing proof is a replay on an empty database. It covers the same 56 files (unchanged since `e03579a4`), but it cannot find a duplicate row, a slow index build or a lock wait.
+2. **Rehearse again** on a disposable copy of the target's real schema.
 3. **Back up** the target, and confirm a restore point immediately before applying.
 4. **Run the pre-checks.** Any failure stops the release.
-5. **Pause** scheduled dispatch and background workers, and pick a quiet window. Use a short lock timeout, so a blocked statement fails instead of holding up traffic.
-6. **Apply all 56 in filename order** from the pinned commit. Do not reorder them: later files replace functions that earlier files create. Stop at the first error and do not skip a file.
-7. **Reload** the API schema cache: `NOTIFY pgrst, 'reload schema';`
-8. **Check today's app** against the new schema: sign in, start and approve one run, one scheduled run, one approval, one goal edit.
-9. **Merge to `main`.** This deploys the web app and the backend automatically, so the database must be ready first. The new app calls functions that only these files create.
-10. **Run the post-checks**, then resume the workers and schedules.
+5. **Keep the Goals page working:** set `GOALS_BACKEND_WRITES=true` on the live web app and redeploy it, or have the owner accept the failure described below. Then pause one ordinary goal and one objective.
+6. **Stop scheduled dispatch and background workers** in a quiet window. The scheduler stops when `WORKFLOW_SCHEDULE_INTERVAL_SECONDS` is 0 and the backend restarts. List the control for every other worker before the release: **this is not done yet.**
+7. **Apply all 56 in filename order** from the pinned commit with the Supabase CLI (rehearsed with 2.121.0). Set a lock timeout for the applying role. Do not reorder: later files replace functions that earlier files create. Stop at the first error and do not skip a file.
+8. **Reload** the API schema cache: `NOTIFY pgrst, 'reload schema';`
+9. **Check today's app** on the new schema: sign in, start and approve one run, edit one ordinary goal and one objective, and dispatch one test schedule by hand.
+10. **Merge to `main`.** This deploys the web app and the backend automatically, so the database must be ready first. The new app calls functions that only these files create. Scheduled dispatch must still be off when the new backend starts.
+11. **Run the post-checks**, then turn the workers and schedules back on.
 
-Merging first would deploy an app whose database functions do not exist. That is why the "merged to `main` first" rule at the top of this sheet cannot apply to a whole release. The owner's approval must say so.
+Merging first would deploy an app whose database functions do not exist. That is why the "merged to `main` first" rule at the top of this sheet cannot apply to a whole release. M1 and M2 were approved to go out together with their app fix, and this order applies them just before it. The owner's approval must name both changes.
+
+### If a file fails
+
+The CLI applies each file in one transaction and records it under the filename version. In the rehearsal, a failed file left nothing behind. Do not use plain `psql -f`, or any tool that stamps its own version: production history already has versions of that kind (`supabase-migration-history-drift-diagnosis.md`).
+
+Two files contain their own `COMMIT`: `20261215182000` and `20261216020000`. If one of them stops, its changes may be saved without a history row. Compare the history with the objects the file creates. If the whole file took effect, record it with `supabase migration repair --status applied <version>`. If you cannot tell, restore the backup.
 
 ### Effect on the app that is live today
 
-From reading the SQL and the `main` source. Step 2 must prove it.
-
-| Change | Effect between applying and deploying |
+| Change | Effect between applying and deploying, and after a rollback to the old app |
 | --- | --- |
-| New functions, tables and columns (most of the 56) | None: today's app does not use them |
-| `20261128150000`, `20261218090000` write dispatch | Today's app calls the two claim functions, whose signatures stay the same. It never calls `commit_run_write_dispatch`, so the M4 refusal window does not affect it. A write key can no longer be reused for a different action or run |
-| `20261125060000` prospect delivery | Same signature. A delivery event is refused unless its lead maps to a contact of the same organization |
-| `20261206202000`, `20261215223000` run environment | Every new run is bound to its active environment by name. If no active environment matches, the run is still created with no environment ID |
-| `20261216010000` schedule admission | A scheduled run is refused unless its schedule is enabled, due and unchanged. Today's app then skips that window, so watch the first scheduled runs |
-| `20261216020000` usage pool | Usage can no longer go down. Limits apply only where an organization has set them |
-| `20261207051000`, `20261214140000` goal guards | Members can still edit ordinary goals directly. Direct edits of objectives, their plans or stored consent are refused |
-| `20261213130000`, `20261218100000`, `20261218130000` write lockdowns | Members lose direct writes to three tables. No app on `main` writes them directly |
+| `20261207051000`, `20261214140000` goal guards | **Visible to users.** Pausing, resuming, completing or cancelling an *objective* on today's Goals page fails with an error. Ordinary goals still work. With `GOALS_BACKEND_WRITES=true`, objectives work too: the rehearsal tested the backend part of that path, not the page. The new app does not offer these buttons for objectives |
+| `20261216010000`, `20261218110000` schedules | Normal due schedules still run. A run is refused if its schedule is disabled, not due or changed, if its creator changed, or if that window already has a run. After a refusal, today's app moves to the next window. A one-time schedule is switched off, so **that run is lost** |
+| `20261216020000` usage pool | A daily total can no longer go down. Two overlapping updates in today's app can write a lower total. That used to be lost silently and now raises an error, after the action has already run. Limits apply only where an organization has set them |
+| `20261128150000`, `20261218090000` write dispatch | Claim signatures are unchanged. Today's app never calls `commit_run_write_dispatch`, so the M4 refusal window does not affect it. A write key is now tied to its action and run |
+| `20261125060000` prospect delivery | Same signature. The lead must map to a contact of the same organization, and the recipient must match |
+| `20261206202000`, `20261215223000` run environment | New runs record their active environment ID. If none matches, the run is still created without one |
+| `20261130180000` to `20261201010000` agent memory | Memory writes also update a cache marker for the organization. Inserts still work |
+| `20261213130000`, `20261216020000`, `20261218100000`, `20261218130000` table access | Write access to four tables moves to the backend: `workflow_steps`, `operator_autonomous_usage_daily`, `approval_policies` and `agent_execution_interrupts`. No app on `main` writes them as a member |
 | `20261210000000`, `20261217080000` wider allowed values | None: existing values stay valid |
+| All other files | New functions, tables and columns that today's app does not use |
 
 ### Pre-checks (read-only)
 
 Every query except the first must return no rows. If one does, record identifiers only, and stop. Do not delete history to make a check pass.
 
 ```sql
--- 1. History must end at 20261105090000
-select version from supabase_migrations.schema_migrations order by version desc limit 5;
+-- 1. Compare the full list with the files on main. The last must be 20261105090000
+select version from supabase_migrations.schema_migrations order by version;
 
 -- 2. 20261207050000: duplicate objective start keys
 select org_id, created_by, metadata->>'objective_id',
@@ -250,21 +267,29 @@ select 'conversations_surface_check is missing' where not exists (
      and conrelid = 'public.conversations'::regclass);
 ```
 
-Also save the policies and grants of `workflow_steps`, `approval_policies` and `agent_execution_interrupts`, and the row counts of the tables that get an index: `workflow_runs`, `play_runs`, `goals`, `goal_plans`, `intelligence_outcome_events`, `write_invoke_idempotency` and `agent_jobs`. Those index builds block writes to the table until they finish.
+Also check these before applying:
+
+- **New objects do not exist yet.** Compare the target's tables, functions, triggers and indexes with a fresh build of `main`. Because of the known history drift, a leftover object could make a file fail, or make `IF NOT EXISTS` accept a different one.
+- **The applying account can create a role** (`20261210004000`).
+- **Save the policies and grants** of the four tables whose write access moves.
+- **Save the row counts** of the tables that are locked while indexes, constraints or backfills run: `workflow_runs`, `play_runs`, `goals`, `goal_plans`, `intelligence_outcome_events`, `write_invoke_idempotency`, `agent_jobs`, `approvals`, `conversations` and `operator_autonomous_usage_daily`.
 
 ### Rollback
 
-1. **Before the merge:** keep today's app running. If a file fails, fix the cause and get a new review. The files already applied can stay if step 8 passes. If it does not, restore the backup.
-2. **After the merge:** redeploy the previous web and backend versions first, and **leave the new schema in place**. Today's app should run on it, and step 2 must prove that. Dropping new tables would destroy consent, receipt and approval records.
-3. **If one change breaks the old app,** undo only that change. The index and lockdown files that carry a rollback in their header use it. For a trigger, disable that trigger. For a replaced function, restore its previous body. Each undo needs its SQL written and rehearsed before the release: **this is not done yet.**
-4. **Restore the backup** only if data is damaged. Everything written after the restore point is lost, so this is the owner's decision.
+1. **Before the merge:** keep today's app running. If a file fails, fix the cause and get a new review. The files already applied can stay if step 9 passes. If it does not, use the undo SQL or restore the backup.
+2. **After the merge:** redeploy the previous web and backend versions first, and **leave the new schema in place**. Dropping new tables would destroy consent, receipt and approval records. The effects in the table above return with the old app, so keep `GOALS_BACKEND_WRITES=true`.
+3. **If one change breaks the old app,** undo only that change with its section of `supabase/scripts/m1_release_undo.sql`. The table access and two index files carry their rollback in their own header. All of it was rehearsed. It removes protections, so restore each section before releasing the new app again.
+4. **Data the new app wrote** may be unfamiliar to the old one: `superseded` approvals, `mobile` conversations, and new links that can block deleting a run or model call. This was not rehearsed.
+5. **Restore the backup** only if data is damaged. Everything written after the restore point is lost, so this is the owner's decision.
 
 ### Open before this can be approved
 
-- Read the target's migration history and run the pre-checks (needs approval to read a managed database).
-- Rehearse the upgrade, the old app on the new schema, and the undo SQL.
-- Owner approval of the 52 migrations not yet approved, and of applying before the merge.
-- Move this plan's order into the release checklist with P27-01 and DEC-017.
+- Read the target's full history and run the pre-checks (needs approval to read a managed database).
+- Rehearse on the target's real schema, including a backup restore and the old app on data the new app wrote.
+- List how to stop and restart every background worker.
+- Confirm that M2's SQL on `development` matches the file the owner approved. Its number changed from `20261213140000` to `20261218130000`.
+- Owner approval of the 52 migrations not yet approved, of applying before the merge, and of the Goals page choice in step 5.
+- The prerequisites in `RELEASE_QUEUE_AND_MIGRATIONS.md` still apply.
 
 ### The 56 files, in order
 
