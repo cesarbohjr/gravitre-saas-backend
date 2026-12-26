@@ -2246,9 +2246,11 @@ Tests: the routes with no address and with the `api.gravitre.app` alias, local c
 
 | Risk | Needed before a release |
 | --- | --- |
-| `development` has 55 active database migrations that `main` does not. At least one must be applied before the app that uses it | An ordered apply and rollback plan, checked against the target database, and the owner's approval |
+| `development` has 56 database migrations that `main` does not. Merging to `main` deploys automatically, so they must be applied first. Four have the owner's approval; 52 do not | Draft order, pre-checks and rollback are in `m1-migration-apply-sheet.md`. Still needed: a check of the target database, a rehearsal and the owner's approval |
 | Most Python versions are ranges, so each image build can pick different ones | Lock or pin versions for the release build |
 | The image runs Python 3.13. Hosted checks run on 3.12 | Run the backend checks on 3.13 |
 | Health check limits differ: 600 seconds in `backend/railway.toml`, 300 in its shim and 30 in the root `railway.json`. Startup also downloads a language model | Confirm which file Railway uses |
 | Preview builds with no address set use the production backend, including for approvals and deletes. Users still need their own credentials | Make previews report "not configured", once in the shared resolver, the proxies and the rewrite |
 | `/health` returns 200 when the database is down | The release check must read the reported status and commit, not only the response code |
+
+**DEC-017 routing record.** Commits `d4a044b7` and `d3ba58b6` (tree `9f1d5d71`) are on `development`. The AI reviewer rejected the first version and ACCEPTED both commits together, with no blockers. Approval edit, snooze and delegate have no direct request test, because they return the shared proxy call as it is. DEC-017 and P27-01 stay NOT CLOSED until the live checks in an approved release.
