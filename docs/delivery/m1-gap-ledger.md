@@ -1804,3 +1804,16 @@ On `bcf1eb408b6a83456de8b5dae2656cd5505c3f58` / `6aced4df0034f4b87f3d25ae56e834c
 [Run 51865815943](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51865815943/job/160351179180), attempt 1, runner `1498e1d3166909901b01ad19801d86225e148f2b`, tested `bcf1eb408b6a83456de8b5dae2656cd5505c3f58` / `6aced4df0034f4b87f3d25ae56e834c831ac686b`. **Three scoped signed cases PASS, zero skips:** scheduler and legacy marker transition; paused archive restore and review rollback; protected application rollback. Original fixture writer `f641420a` and protected rollback `3c489e45` stayed pinned. [Original archive 17879786274](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51865815943/artifacts/17879786274) preserved privately after GitHub SHA-256 and ZIP verification. No CRM, provider, production, or F7 job ran.
 
 This closes the exact-pin test gap for those cases only. Keep the legacy compatibility safeguard. Retirement still needs a named owner and proof that current, resumable, restored and rollback writers no longer depend on it. No code-health or M1 certification claim.
+
+### F7 R2 source identity question for `core_review` · 2026-12-26 UTC
+
+**OPEN. R2 stays sealed.** The [registered R2 job](../../.github/workflows/m1-registered-ticket-sla.yml) checks out the commit that adds its final marker, and that marker must name its immediate parent on `development`. The result will therefore carry a new `development` commit, not `bcf1eb408b6a83456de8b5dae2656cd5505c3f58`. The [protocol](m1-f7-protocol-r2.md) allows one opening.
+
+At `96819b4d`, `backend`, `apps` and `supabase` are identical to `bcf1eb40`. Under `scripts` the only difference is two added CI helper files, `m1_pinned_shared_path.py` and its test.
+
+`core_review` should answer before any final marker is added:
+
+1. Does an R2 result count for `bcf1eb40` when `backend`, `apps`, `supabase` and all 13 pinned inputs match it at the scored commit? If not, name the required source identity.
+2. Is the existing R2 scratch result checked and accepted for that purpose?
+
+Recommended until R2 is scored: no change to those directories or pinned inputs on `development`, and recheck the comparison immediately before the marker. This entry authorizes no scoring. [CH-10 and CH-14](m1-code-health-register.md#ch-10-and-ch-14-founder-approval--2026-12-26-utc) founder approval is recorded separately. AUTO-3, Gate 3 and M1 remain OPEN.
