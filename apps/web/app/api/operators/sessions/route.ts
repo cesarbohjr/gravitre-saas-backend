@@ -9,8 +9,7 @@ function isProxyEnabled(): boolean {
 
 export async function GET(request: NextRequest) {
   if (isProxyEnabled()) {
-    const upstream = await proxyToFastApi(request, "/api/sessions")
-    if (upstream.ok || upstream.status < 500) return upstream
+    return proxyToFastApi(request, "/api/sessions")
   }
   if (shouldUseDemoRuntimeFallback()) {
     return NextResponse.json({ sessions: getDemoStore().sessions })
@@ -23,8 +22,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   if (isProxyEnabled()) {
-    const upstream = await proxyToFastApi(request, "/api/sessions")
-    if (upstream.ok || upstream.status < 500) return upstream
+    return proxyToFastApi(request, "/api/sessions")
   }
 
   if (!shouldUseDemoRuntimeFallback()) {

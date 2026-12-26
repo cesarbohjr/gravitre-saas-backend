@@ -10,8 +10,7 @@ interface RouteParams {
 export async function GET(request: NextRequest, { params }: RouteParams) {
   const { id } = await params
   if (isBackendAvailable()) {
-    const upstream = await proxyToFastApi(request, `/api/sessions/${id}`)
-    if (upstream.ok || upstream.status < 500) return upstream
+    return proxyToFastApi(request, `/api/sessions/${id}`)
   }
 
   if (!shouldUseDemoRuntimeFallback()) {

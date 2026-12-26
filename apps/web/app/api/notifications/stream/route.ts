@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server"
-import { configuredBackendOrigin } from "@/lib/public-urls"
+import { availableBackendOrigin } from "@/lib/demo-runtime-fallback"
 
 export const maxDuration = 300
 
@@ -38,7 +38,7 @@ function fallbackSseResponse() {
 }
 
 export async function GET(req: NextRequest) {
-  const baseUrl = configuredBackendOrigin()
+  const baseUrl = availableBackendOrigin()
   if (!baseUrl) {
     return jsonError("Notification stream backend is not configured.", 503)
   }

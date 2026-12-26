@@ -20,10 +20,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   }
 
   if (isBackendAvailable()) {
-    const upstream = await proxyToFastApi(request, `/api/approvals/${id}/approve`)
-    if (upstream.ok || upstream.status < 500) {
-      return upstream
-    }
+    // Return its failure as it is: the decision may already have been recorded.
+    return proxyToFastApi(request, `/api/approvals/${id}/approve`)
   }
 
   if (shouldUseDemoRuntimeFallback() && isDemoApprovalId(id)) {

@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server"
 import { proxyToFastApi } from "@/lib/backend-proxy"
-import { configuredBackendOrigin } from "@/lib/public-urls"
+import { availableBackendOrigin } from "@/lib/demo-runtime-fallback"
 
 interface RouteParams {
   params: Promise<{ id: string }>
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   if (xOrgId) headers.set("x-org-id", xOrgId)
   if (xEnv) headers.set("x-environment", xEnv)
 
-  const baseUrl = configuredBackendOrigin()
+  const baseUrl = availableBackendOrigin()
   if (!baseUrl) {
     return new Response(
       JSON.stringify({ error: "Server configuration error", detail: "FASTAPI_BASE_URL is not set" }),

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server"
-import { configuredBackendOrigin } from "@/lib/public-urls"
+import { availableBackendOrigin } from "@/lib/demo-runtime-fallback"
 
 // Thin proxy: the assistant's AI logic lives entirely in the backend governance
 // layer (backend/app/routers/assistant.py via model_router). This route only
@@ -68,7 +68,7 @@ function resolveOrgId(req: NextRequest): string {
 }
 
 export async function POST(req: NextRequest) {
-  const baseUrl = configuredBackendOrigin()
+  const baseUrl = availableBackendOrigin()
   if (!baseUrl) {
     return jsonError("AI backend is not configured. Contact support.", 503)
   }

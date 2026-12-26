@@ -62,48 +62,113 @@ describe("DEC-017: no server-side caller reaches localhost in a deployed build",
   const get = (path: string) => new NextRequest(`https://gravitre.app${path}`, { headers: bearer })
   const params = { params: Promise.resolve({ id: "11111111-2222-4333-8444-555555555555" }) }
   const chatBody = JSON.stringify({ message: "hi", messages: [{ role: "user", content: "hi" }] })
-  const configuredOnly = [
-    { name: "Chat", run: async () => (await import("@/app/api/chat/route")).POST(post("https://gravitre.app/api/chat", chatBody)) },
-    { name: "Notification stream", run: async () => (await import("@/app/api/notifications/stream/route")).GET(get("/api/notifications/stream")) },
-    { name: "Metrics export", run: async () => (await import("@/app/api/metrics/export/route")).GET(get("/api/metrics/export")) },
-    { name: "Connector delete", run: async () => (await import("@/app/api/connectors/[id]/delete/route")).POST(post("https://gravitre.app/api/connectors/x/delete", "{}"), params) },
-    { name: "Approvals", run: async () => (await import("@/app/api/approvals/route")).GET(get("/api/approvals")) },
-    { name: "Approve", run: async () => (await import("@/app/api/approvals/[id]/approve/route")).POST(post("https://gravitre.app/api/approvals/x/approve", "{}"), params) },
-    { name: "Goal templates", run: async () => (await import("@/app/api/goals/templates/route")).GET(get("/api/goals/templates")) },
-    { name: "Operator sessions", run: async () => (await import("@/app/api/operators/sessions/route")).GET(get("/api/operators/sessions")) },
+  const id = "11111111-2222-4333-8444-555555555555"
+  const send = (path: string, body = "{}") => post(`https://gravitre.app${path}`, body)
+  const routes = [
+    { name: "Chat", method: "POST", run: async () => (await import("@/app/api/chat/route")).POST(send("/api/chat", chatBody)) },
+    { name: "Notification stream", method: "GET", run: async () => (await import("@/app/api/notifications/stream/route")).GET(get("/api/notifications/stream")) },
+    { name: "Metrics export", method: "GET", run: async () => (await import("@/app/api/metrics/export/route")).GET(get("/api/metrics/export")) },
+    { name: "Connector delete", method: "POST", run: async () => (await import("@/app/api/connectors/[id]/delete/route")).POST(send(`/api/connectors/${id}/delete`), params) },
+    { name: "Approvals", method: "GET", run: async () => (await import("@/app/api/approvals/route")).GET(get("/api/approvals")) },
+    { name: "Approval delegates", method: "GET", run: async () => (await import("@/app/api/approvals/delegates/route")).GET(get("/api/approvals/delegates")) },
+    { name: "Approve", method: "POST", run: async () => (await import("@/app/api/approvals/[id]/approve/route")).POST(send(`/api/approvals/${id}/approve`), params) },
+    { name: "Reject", method: "POST", run: async () => (await import("@/app/api/approvals/[id]/reject/route")).POST(send(`/api/approvals/${id}/reject`), params) },
+    { name: "Goal templates", method: "GET", run: async () => (await import("@/app/api/goals/templates/route")).GET(get("/api/goals/templates")) },
+    { name: "Operator sessions", method: "GET", run: async () => (await import("@/app/api/operators/sessions/route")).GET(get("/api/operators/sessions")) },
+    { name: "Operator session create", method: "POST", run: async () => (await import("@/app/api/operators/sessions/route")).POST(send("/api/operators/sessions")) },
+    { name: "Operator session", method: "GET", run: async () => (await import("@/app/api/operators/sessions/[id]/route")).GET(get(`/api/operators/sessions/${id}`), params) },
+    { name: "Operator session task", method: "POST", run: async () => (await import("@/app/api/operators/sessions/[id]/task/route")).POST(send(`/api/operators/sessions/${id}/task`, JSON.stringify({ task: "x" })), params) },
   ]
-  for (const caller of configuredOnly) {
+  function captureCalls(status: number) {
+    const calls: { url: string; method: string; auth: string | null }[] = []
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method ?? "GET", auth: new Headers(init?.headers).get("authorization") })
+      return new Response(JSON.stringify({ detail: "upstream" }), { status, headers: { "content-type": "application/json" } })
+    }))
+    return calls
+  }
+  for (const route of routes) {
     for (const origin of ["", "https://api.gravitre.app"]) {
-      it(`${caller.name}: deployed with ${origin || "no origin"} uses the canonical backend`, async () => {
+      it(`${route.name}: deployed with ${origin || "no origin"} makes one canonical call as the caller`, async () => {
         vi.stubEnv("NODE_ENV", "production")
         vi.stubEnv("FASTAPI_BASE_URL", origin)
-        const urls = captureFetch(json({}))
-        await caller.run()
-        expect(urls.length).toBeGreaterThan(0)
-        expect(urls.every((url) => url.startsWith(`${PRODUCTION_BACKEND_URL}/`))).toBe(true)
+        const calls = captureCalls(200)
+        const response = await route.run()
+        expect(response.status).toBe(200)
+        expect(calls).toHaveLength(1)
+        expect(calls[0].url.startsWith(`${PRODUCTION_BACKEND_URL}/`)).toBe(true)
+        expect(calls[0]).toMatchObject({ method: route.method, auth: "Bearer t" })
       })
     }
 
-    it(`${caller.name}: control, local development without an origin calls nothing`, async () => {
+    it(`${route.name}: a failure from a reached backend is not reported as missing configuration`, async () => {
+      vi.stubEnv("NODE_ENV", "production")
+      vi.stubEnv("FASTAPI_BASE_URL", "")
+      const calls = captureCalls(500)
+      const response = await route.run()
+      expect(calls).toHaveLength(1)
+      expect(response.status).toBe(500)
+      expect(await response.text()).not.toMatch(/not configured|not set/)
+    })
+
+    it(`${route.name}: control, local development without an origin calls nothing`, async () => {
       vi.stubEnv("NODE_ENV", "development")
       vi.stubEnv("FASTAPI_BASE_URL", "")
-      const urls = captureFetch(json({}))
-      const response = await caller.run()
-      expect(urls).toEqual([])
+      const calls = captureCalls(200)
+      const response = await route.run()
+      expect(calls).toEqual([])
       expect(response.status).toBeGreaterThanOrEqual(500)
+    })
+
+    it(`${route.name}: demo mode in a production build never calls the backend`, async () => {
+      vi.stubEnv("NODE_ENV", "production")
+      vi.stubEnv("FASTAPI_BASE_URL", "")
+      vi.stubEnv("ALLOW_DEMO_RUNTIME_FALLBACK", "1")
+      vi.stubEnv("VERCEL_ENV", "")
+      const calls = captureCalls(200)
+      await route.run()
+      expect(calls).toEqual([])
     })
   }
 
-  it("local demo mode never calls the backend, and is off on Vercel production", async () => {
+  it("Vercel production ignores the demo mode flag", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.stubEnv("FASTAPI_BASE_URL", "")
     vi.stubEnv("ALLOW_DEMO_RUNTIME_FALLBACK", "1")
-    const { isBackendAvailable } = await import("@/lib/demo-runtime-fallback")
-    vi.stubEnv("VERCEL_ENV", "")
-    expect(isBackendAvailable()).toBe(false)
     vi.stubEnv("VERCEL_ENV", "production")
-    expect(isBackendAvailable()).toBe(true)
+    const calls = captureCalls(200)
+    await routes[0].run()
+    expect(calls).toHaveLength(1)
   })
+
+  for (const mode of ["deployed", "demo"]) {
+    it(`RAG search (${mode}): the caller's query reaches the local search when the backend has no answer`, async () => {
+      vi.stubEnv("NODE_ENV", "production")
+      vi.stubEnv("FASTAPI_BASE_URL", "")
+      vi.stubEnv("VERCEL_ENV", "")
+      vi.stubEnv("ALLOW_DEMO_RUNTIME_FALLBACK", mode === "demo" ? "1" : "")
+      const table = (rows: unknown[]) => {
+        const query: Record<string, unknown> = {}
+        for (const step of ["select", "eq", "ilike", "limit", "in"]) query[step] = () => query
+        query.then = (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null })
+        return query
+      }
+      vi.doMock("@/lib/supabase/server", () => ({
+        resolveOrgId: async () => "org",
+        createSupabaseRouteClient: () => ({
+          from: (name: string) => table(name === "rag_chunks" ? [{ content: "refund policy text", source_id: "s1" }] : [{ id: "s1", title: "Doc" }]),
+        }),
+      }))
+      try {
+        const calls = captureCalls(404)
+        const response = await (await import("@/app/api/rag/route")).POST(send("/api/rag", JSON.stringify({ query: "refund" })))
+        expect((await response.json()).results).toMatchObject([{ content: "refund policy text", source: "Doc" }])
+        expect(calls).toHaveLength(mode === "demo" ? 0 : 1)
+      } finally {
+        vi.doUnmock("@/lib/supabase/server")
+      }
+    })
+  }
 
   it("only the shared modules read the backend origin from the environment", () => {
     const root = path.resolve(__dirname, "../..")

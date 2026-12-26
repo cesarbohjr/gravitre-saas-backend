@@ -19,9 +19,13 @@ export function isFastApiConfigured(): boolean {
   return Boolean(process.env.FASTAPI_BASE_URL?.trim())
 }
 
-/** True when a route should call the backend: an origin resolves and local demo mode is not in use. */
+/** The backend origin a route may call, or null when none is configured or local demo mode is in use. */
+export function availableBackendOrigin(): string | null {
+  return shouldUseDemoRuntimeFallback() ? null : configuredBackendOrigin()
+}
+
 export function isBackendAvailable(): boolean {
-  return configuredBackendOrigin() !== null && !shouldUseDemoRuntimeFallback()
+  return availableBackendOrigin() !== null
 }
 
 /** True only for explicit local/demo opt-in — never Vercel production. */

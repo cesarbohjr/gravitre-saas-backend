@@ -20,9 +20,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       headers: request.headers,
       body: rawBody,
     })
-    const upstream = await proxyToFastApi(proxiedRequest, `/api/sessions/${id}/task`)
-    if (upstream.ok) return upstream
-    if (upstream.status !== 404 && upstream.status < 500) return upstream
+    return proxyToFastApi(proxiedRequest, `/api/sessions/${id}/task`)
   }
 
   if (!shouldUseDemoRuntimeFallback()) {

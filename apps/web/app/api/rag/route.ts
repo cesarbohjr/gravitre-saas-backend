@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseRouteClient, resolveOrgId } from "@/lib/supabase/server"
-import { configuredBackendOrigin } from "@/lib/public-urls"
+import { availableBackendOrigin } from "@/lib/demo-runtime-fallback"
 
 type RagResult = {
   content: string
@@ -33,7 +33,7 @@ function scoreContent(content: string, query: string): number {
 }
 
 async function callFastApiRag(request: NextRequest, orgId: string): Promise<NextResponse | null> {
-  const base = configuredBackendOrigin()
+  const base = availableBackendOrigin()
   if (!base) return null
 
   const upstreamUrl = new URL(`${base}/api/rag`)
@@ -58,7 +58,8 @@ async function callFastApiRag(request: NextRequest, orgId: string): Promise<Next
   }
 
   if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-    const body = await request.text()
+    // Read a copy: the local search still needs the body when the backend has no answer.
+    const body = await request.clone().text()
     if (body) init.body = body
   }
 

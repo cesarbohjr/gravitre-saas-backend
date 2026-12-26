@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
-import { configuredBackendOrigin } from "@/lib/public-urls"
+import { availableBackendOrigin } from "@/lib/demo-runtime-fallback"
 
 function getFastApiBaseUrl() {
-  const value = configuredBackendOrigin()
+  const value = availableBackendOrigin()
   if (!value) {
     throw new Error("FASTAPI_BASE_URL is not set")
   }
