@@ -170,7 +170,7 @@ Not covered: the real web app in a browser, live providers, concurrent traffic, 
 3. **Back up** the target, and confirm a restore point immediately before applying.
 4. **Run the pre-checks.** Any failure stops the release.
 5. **Keep the Goals page working:** set `GOALS_BACKEND_WRITES=true` on the live web app and redeploy it, or have the owner accept the failure described below. Then pause one ordinary goal and one objective.
-6. **Stop scheduled dispatch and background workers** in a quiet window. The scheduler stops when `WORKFLOW_SCHEDULE_INTERVAL_SECONDS` is 0 and the backend restarts. List the control for every other worker before the release: **this is not done yet.**
+6. **Stop scheduled dispatch and background workers** in a quiet window. Scheduled dispatch has two sources: the backend scheduler (set `WORKFLOW_SCHEDULE_INTERVAL_SECONDS` to 0 and restart) and the GitHub workflow `workflow-schedules.yml`, which runs every 5 minutes and must be disabled as well. List the control for every other worker before the release: **this is not done yet.**
 7. **Apply all 56 in filename order** from the pinned commit with the Supabase CLI (rehearsed with 2.121.0). Set a lock timeout for the applying role. Do not reorder: later files replace functions that earlier files create. Stop at the first error and do not skip a file.
 8. **Reload** the API schema cache: `NOTIFY pgrst, 'reload schema';`
 9. **Check today's app** on the new schema: sign in, start and approve one run, edit one ordinary goal and one objective, and dispatch one test schedule by hand.
@@ -278,7 +278,7 @@ Also check these before applying:
 
 1. **Before the merge:** keep today's app running. If a file fails, fix the cause and get a new review. The files already applied can stay if step 9 passes. If it does not, use the undo SQL or restore the backup.
 2. **After the merge:** redeploy the previous web and backend versions first, and **leave the new schema in place**. Dropping new tables would destroy consent, receipt and approval records. The effects in the table above return with the old app, so keep `GOALS_BACKEND_WRITES=true`.
-3. **If one change breaks the old app,** undo only that change with its section of `supabase/scripts/m1_release_undo.sql`. The table access and two index files carry their rollback in their own header. All of it was rehearsed. It removes protections, so restore each section before releasing the new app again.
+3. **If one change breaks the old app,** undo only that change with its section of `supabase/scripts/m1_release_undo.sql`. Three of the four table access files and two index files carry their rollback in their own header. The undo file and those headers were rehearsed together, not one section at a time. Restoring grants on `operator_autonomous_usage_daily`, and turning protections back on, were not rehearsed. It removes protections, so restore each section before releasing the new app again.
 4. **Data the new app wrote** may be unfamiliar to the old one: `superseded` approvals, `mobile` conversations, and new links that can block deleting a run or model call. This was not rehearsed.
 5. **Restore the backup** only if data is damaged. Everything written after the restore point is lost, so this is the owner's decision.
 
