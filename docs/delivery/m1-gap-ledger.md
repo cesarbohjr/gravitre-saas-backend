@@ -2046,3 +2046,32 @@ No Gravitre code ran in the parts that failed first, so these are not product re
 Owner approval, 2026-12-26: this build, one full run of all 18 checks including the three held UPDATE journeys, and one narrow retry rule. If the migration replay or browser check stops during machine setup, before any Gravitre code runs, that check alone may be rerun on this build, with both attempts recorded. Nothing that fails after Gravitre code starts may be rerun. The full comparison and S2 still refuse a second attempt.
 
 The job list, the R2 source rule and the reviews that follow are unchanged. The items moved out of M1 stay NOT PASSED. R2 is sealed. M1 is not certified.
+
+### Final run on e03579a4 · 2026-12-26 UTC
+
+**All 18 final checks passed, one attempt each,** on `e03579a4126b67e8d8d11b08e3e60e089fc0cdaa` / `bed50fd6224892e37e90f7e8a93cd638029654a7`. No check was rerun. The held workflow did not run.
+
+| Check | Run |
+| --- | --- |
+| Eight journeys and comparison, including the three UPDATE cases | 51979601637 |
+| S2 (15/15) | 51979601646 |
+| Safe order and forbidden amount | 51979601584 |
+| New connector from its definition | 51979601613 |
+| Learning withdrawal | 51979601686 |
+| Backend regression, consent and isolation | 51979601602 |
+| Migration replay | 51979601715 |
+| Nexus saved decision (CH-22) and provenance | 51979601677, 51979601574 |
+| Isolated research | 51979601653 |
+| Web, signed goal browser, MSP browser journey | 51979601568, 51979601667, 51979601571 |
+| Simulated Voice | 51979601618 |
+| Static, startup, database API, read timing | 51979601631, 51979601497, 51979601547, 51979601665 |
+
+The regression summary still reports the four live-provider cases as not run. They are deferred by the founder directive and are NOT PASSED.
+
+**G3-10 reading, owner decision 2026-12-26.** Cesar accepted a later version of the same goal's plan as the "later plan" for M1. This shows the learning is saved and used by the next plan for that goal. It does not show learning carrying over to a separate goal, and any M1 certification must say so.
+
+**Migration replay on `3a706004`, AI review ruling: ACCEPT in substance, by substitution.** The dedicated run 51906999024 stays FAILED with no result. The seven journeys that ran in 51906998978 used the same bootstrap script and each verified 370 of 370 migrations. Using this evidence would need the owner's recorded exception before R2. It does not cover the missing `update-recover` journey. It is not needed if `e03579a4` is certified, where the dedicated replay 51979601715 passed.
+
+**Owner direction on setup failures, 2026-12-26.** A setup failure alone is not a reason to cut another build. Recover only the affected check, and run the eight-case CRM comparison as one complete run.
+
+Next: independent AI reviews of Gate 3 and AUTO-3, S2, and the build as a whole. R2 is sealed. Gate 3, AUTO-3, S2, code health and M1 stay OPEN until those are recorded.
