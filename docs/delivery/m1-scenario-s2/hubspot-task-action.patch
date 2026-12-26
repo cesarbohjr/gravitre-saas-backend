@@ -1,0 +1,743 @@
+diff --git a/backend/app/capability_ontology/registry.py b/backend/app/capability_ontology/registry.py
+index 6df6fcfb..63d1f2eb 100644
+--- a/backend/app/capability_ontology/registry.py
++++ b/backend/app/capability_ontology/registry.py
+@@ -388,7 +388,7 @@ CAPABILITY_REGISTRY: dict[str, CapabilityDefinition] = {
+         kind="write",
+         chat_tool=False,
+         bindings=(
+-            VendorCapabilityBinding("hubspot", "hubspot.notes.create", "HubSpot note"),
++            VendorCapabilityBinding("hubspot", "hubspot.tasks.create", "HubSpot task"),
+             VendorCapabilityBinding("salesforce", "salesforce.tasks.create", "Salesforce task"),
+             VendorCapabilityBinding("apollo", "apollo.tasks.create", "Apollo task"),
+         ),
+diff --git a/backend/app/connectors/action_catalog/action_parameters.py b/backend/app/connectors/action_catalog/action_parameters.py
+index 41342e52..9768db6b 100644
+--- a/backend/app/connectors/action_catalog/action_parameters.py
++++ b/backend/app/connectors/action_catalog/action_parameters.py
+@@ -442,6 +442,38 @@ ACTION_PARAMETERS: dict[str, dict[str, Any]] = {    "hubspot.contacts.get": {
+         },
+         "required": ["body"],
+     },
++    "hubspot.tasks.create": {
++        "type": "object",
++        "properties": {
++            "body": {"type": "string", "description": "What the seller should do."},
++            "subject": {"type": "string", "description": "Short title. Defaults to the first line of the body."},
++            "deal_id": {"type": "string"},
++            "contact_id": {"type": "string"},
++            "company_id": {"type": "string"},
++            "connector_id": _CONNECTOR_ID,
++        },
++        "required": ["body"],
++    },
++    "hubspot.tasks.search": {
++        "type": "object",
++        "properties": {
++            "deal_id": {"type": "string"},
++            "contact_id": {"type": "string"},
++            "company_id": {"type": "string"},
++            "connector_id": _CONNECTOR_ID,
++            "max_records": {"type": "integer"},
++        },
++    },
++    "hubspot.tasks.get": {
++        "type": "object",
++        "properties": {"task_id": {"type": "string"}, "connector_id": _CONNECTOR_ID},
++        "required": ["task_id"],
++    },
++    "hubspot.tasks.delete": {
++        "type": "object",
++        "properties": {"task_id": {"type": "string"}, "connector_id": _CONNECTOR_ID},
++        "required": ["task_id"],
++    },
+     "hubspot.notes.delete": {
+         "type": "object",
+         "properties": {
+diff --git a/backend/app/connectors/action_catalog/data/action_retrieval_enrichment_full.json b/backend/app/connectors/action_catalog/data/action_retrieval_enrichment_full.json
+index c290601e..61b381ec 100644
+--- a/backend/app/connectors/action_catalog/data/action_retrieval_enrichment_full.json
++++ b/backend/app/connectors/action_catalog/data/action_retrieval_enrichment_full.json
+@@ -6435,6 +6435,71 @@
+         "mutate"
+       ]
+     },
++    "hubspot.tasks.create": {
++      "examples": [
++        "Create a follow-up task in HubSpot for this deal.",
++        "Add a HubSpot task for the seller to call this contact.",
++        "Remind the deal owner in HubSpot to follow up.",
++        "Set a to-do on this HubSpot company.",
++        "Log a next-step task on the HubSpot deal."
++      ],
++      "tags": [
++        "hubspot",
++        "tasks",
++        "crm",
++        "write",
++        "create",
++        "follow-up"
++      ]
++    },
++    "hubspot.tasks.delete": {
++      "examples": [
++        "Delete this HubSpot task.",
++        "Remove the follow-up task from HubSpot.",
++        "Undo the HubSpot task I just created.",
++        "Cancel and delete that task in HubSpot.",
++        "Take this to-do out of HubSpot."
++      ],
++      "tags": [
++        "hubspot",
++        "tasks",
++        "crm",
++        "write",
++        "delete"
++      ]
++    },
++    "hubspot.tasks.get": {
++      "examples": [
++        "Get this HubSpot task.",
++        "Show the details of a HubSpot follow-up task.",
++        "Is this HubSpot task done?",
++        "Open the task in HubSpot.",
++        "Which deal is this HubSpot task linked to?"
++      ],
++      "tags": [
++        "hubspot",
++        "tasks",
++        "crm",
++        "read",
++        "get"
++      ]
++    },
++    "hubspot.tasks.search": {
++      "examples": [
++        "List the tasks on this HubSpot deal.",
++        "What follow-ups are open for this HubSpot contact?",
++        "Show HubSpot tasks linked to this company.",
++        "Find tasks on the deal in HubSpot.",
++        "Does this HubSpot deal already have a task?"
++      ],
++      "tags": [
++        "hubspot",
++        "tasks",
++        "crm",
++        "read",
++        "search"
++      ]
++    },
+     "hubspot.notes.delete": {
+       "examples": [
+         "Delete a note from HubSpot.",
+diff --git a/backend/app/connectors/action_catalog/data/success_verification_catalog.json b/backend/app/connectors/action_catalog/data/success_verification_catalog.json
+index 25b88325..2926e503 100644
+--- a/backend/app/connectors/action_catalog/data/success_verification_catalog.json
++++ b/backend/app/connectors/action_catalog/data/success_verification_catalog.json
+@@ -782,6 +782,15 @@
+       "mode": "accepted_async",
+       "reason": "No catalog sibling GET declared for independent confirmation; outcome stays accepted_async until a follow-up read is wired"
+     },
++    "hubspot.tasks.create": {
++      "assert_field": "id",
++      "mode": "follow_up_entity_get",
++      "read_action": "hubspot.tasks.get"
++    },
++    "hubspot.tasks.delete": {
++      "mode": "accepted_async",
++      "reason": "No catalog sibling GET declared for independent confirmation; outcome stays accepted_async until a follow-up read is wired"
++    },
+     "hubspot.sequences.enroll": {
+       "mode": "accepted_async",
+       "reason": "No catalog sibling GET declared for independent confirmation; outcome stays accepted_async until a follow-up read is wired"
+diff --git a/backend/app/connectors/action_catalog/vendor_definitions.py b/backend/app/connectors/action_catalog/vendor_definitions.py
+index 414ebd1e..998b6c9b 100644
+--- a/backend/app/connectors/action_catalog/vendor_definitions.py
++++ b/backend/app/connectors/action_catalog/vendor_definitions.py
+@@ -91,6 +91,8 @@ VENDOR_DEFINITIONS: tuple = (
+                     "deal_id or company_id. Use when you need meetings booked as evidence."
+                 ),
+             ),
++            action("hubspot", "tasks.get", "Get task", tier="v1", kind="read", scope_suffix="tasks:read", idempotent=True),
++            action("hubspot", "tasks.search", "List tasks on a record", tier="v1", kind="read", scope_suffix="tasks:read", idempotent=True),
+             action("hubspot", "meetings.get", "Get meeting", tier="v1", kind="read", scope_suffix="meetings:read", idempotent=True),
+             action(
+                 "hubspot",
+@@ -159,6 +161,8 @@ VENDOR_DEFINITIONS: tuple = (
+             action("hubspot", "deals.update", "Update deal", tier="v2", kind="write", scope_suffix="deals:write", destructive=True),
+             action("hubspot", "deals.delete", "Delete deal", tier="v2", kind="write", scope_suffix="deals:write", destructive=True, requires_approval=True),
+             action("hubspot", "notes.create", "Create note", tier="v2", kind="write", scope_suffix="notes:write", destructive=True),
++            action("hubspot", "tasks.create", "Create follow-up task", tier="v2", kind="write", scope_suffix="tasks:write", destructive=True),
++            action("hubspot", "tasks.delete", "Delete task", tier="v2", kind="write", scope_suffix="tasks:write", destructive=True, requires_approval=True),
+             action("hubspot", "notes.delete", "Delete note", tier="v2", kind="write", scope_suffix="notes:write", destructive=True, requires_approval=True),
+             action(
+                 "hubspot",
+diff --git a/backend/app/connectors/action_catalog/workflow_schemas_batch_25.py b/backend/app/connectors/action_catalog/workflow_schemas_batch_25.py
+index e135e310..5e150dad 100644
+--- a/backend/app/connectors/action_catalog/workflow_schemas_batch_25.py
++++ b/backend/app/connectors/action_catalog/workflow_schemas_batch_25.py
+@@ -9,6 +9,7 @@ BATCH_25_ACTION_KEYS: tuple[str, ...] = (
+     "hubspot.companies.update",
+     "hubspot.contacts.update",
+     "hubspot.notes.create",
++    "hubspot.tasks.create",
+     "jira.issues.create",
+     "jira.issues.update",
+     "jira.issues.comment",
+@@ -77,6 +78,14 @@ WORKFLOW_SCHEMAS_BATCH_25: dict[str, ActionWorkflowSchema] = {
+             _req("update properties", "properties", validator="hubspot_properties_payload"),
+         ),
+     ),
++    "hubspot.tasks.create": ActionWorkflowSchema(
++        intent_label="Create HubSpot follow-up task",
++        required_fields=(
++            _req("what the seller should do", "body"),
++            _req("deal, contact or company id", "deal_id", "contact_id", "company_id"),
++        ),
++        optional_fields=(_opt("Subject", "subject"),),
++    ),
+     "hubspot.notes.create": ActionWorkflowSchema(
+         intent_label="Create HubSpot note",
+         required_fields=(_req("note body", "body"),),
+diff --git a/backend/app/connectors/action_catalog/workflow_schemas_batch_50.py b/backend/app/connectors/action_catalog/workflow_schemas_batch_50.py
+index a81decef..3affd400 100644
+--- a/backend/app/connectors/action_catalog/workflow_schemas_batch_50.py
++++ b/backend/app/connectors/action_catalog/workflow_schemas_batch_50.py
+@@ -7,6 +7,7 @@ BATCH_50_ACTION_KEYS: tuple[str, ...] = (
+     "hubspot.deals.delete",
+     "hubspot.contacts.delete",
+     "hubspot.notes.delete",
++    "hubspot.tasks.delete",
+     "slack.conversations.create",
+     "slack.chat.update",
+     "stripe.customers.create",
+@@ -48,6 +49,10 @@ WORKFLOW_SCHEMAS_BATCH_50: dict[str, ActionWorkflowSchema] = {
+         intent_label="Delete HubSpot contact",
+         required_fields=(_req("contact id", "contact_id"),),
+     ),
++    "hubspot.tasks.delete": ActionWorkflowSchema(
++        intent_label="Delete HubSpot task",
++        required_fields=(_req("task id", "task_id"),),
++    ),
+     "hubspot.notes.delete": ActionWorkflowSchema(
+         intent_label="Delete HubSpot note",
+         required_fields=(_req("note id", "note_id"),),
+diff --git a/backend/app/connectors/connector_availability_service.py b/backend/app/connectors/connector_availability_service.py
+index be9c1f65..859ce9f8 100644
+--- a/backend/app/connectors/connector_availability_service.py
++++ b/backend/app/connectors/connector_availability_service.py
+@@ -24,6 +24,10 @@ HUBSPOT_ACTION_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
+     "hubspot.contacts.get": ("crm.objects.contacts.read",),
+     "hubspot.contacts.create": ("crm.objects.contacts.write",),
+     "hubspot.contacts.update": ("crm.objects.contacts.write",),
++    "hubspot.tasks.get": ("crm.objects.contacts.read",),
++    "hubspot.tasks.search": ("crm.objects.contacts.read",),
++    "hubspot.tasks.create": ("crm.objects.contacts.write",),
++    "hubspot.tasks.delete": ("crm.objects.contacts.write",),
+     "hubspot.deals.get": ("crm.objects.deals.read",),
+     "hubspot.deals.create": ("crm.objects.deals.write",),
+     "hubspot.deals.update": ("crm.objects.deals.write",),
+diff --git a/backend/app/connectors/hubspot.py b/backend/app/connectors/hubspot.py
+index 4890be39..be67eeac 100644
+--- a/backend/app/connectors/hubspot.py
++++ b/backend/app/connectors/hubspot.py
+@@ -360,6 +360,45 @@ def delete_note(access_token: str, note_id: str) -> dict[str, Any]:
+     return _request("DELETE", f"/crm/v3/objects/notes/{note_id}", access_token)
+ 
+ 
++TASK_PROPERTIES = ["hs_task_subject", "hs_task_body", "hs_task_status", "hs_timestamp", "hs_createdate"]
++# HubSpot-defined, directional Task → record association types.
++_TASK_ASSOCIATIONS = {"contact": 204, "company": 192, "deal": 216}
++
++
++def create_task(
++    access_token: str,
++    *,
++    body: str,
++    subject: str | None = None,
++    records: dict[str, str],
++) -> dict[str, Any]:
++    """Create one follow-up task, due in a day, already linked to its records."""
++    text = str(body or "").strip()
++    if not text:
++        raise HubSpotAPIError("task body is required")
++    if not records or any(kind not in _TASK_ASSOCIATIONS or not (rid.isascii() and rid.isdecimal() and int(rid) > 0)
++                          for kind, rid in records.items()):
++        raise HubSpotAPIError("a task needs a contact, company or deal with a positive HubSpot object ID")
++    # The link is part of the create, and the create is sent once: only readback may resolve a lost response.
++    return _request("POST", "/crm/v3/objects/tasks", access_token, retries=0, json_body={
++        "properties": {
++            "hs_task_subject": (subject or text.splitlines()[0]).strip()[:120],
++            "hs_task_body": text,
++            "hs_task_status": "NOT_STARTED",
++            "hs_timestamp": str(int((time.time() + 86400) * 1000)),
++        },
++        "associations": [{"to": {"id": rid}, "types": [
++            {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": _TASK_ASSOCIATIONS[kind]}]}
++            for kind, rid in records.items()],
++    })
++
++
++def delete_task(access_token: str, task_id: str) -> dict[str, Any]:
++    if not task_id:
++        raise HubSpotAPIError("task_id is required")
++    return _request("DELETE", f"/crm/v3/objects/tasks/{task_id}", access_token)
++
++
+ def add_contact_to_list(access_token: str, list_id: str, contact_id: str) -> dict[str, Any]:
+     if not list_id or not contact_id:
+         raise HubSpotAPIError("list_id and contact_id are required")
+diff --git a/backend/app/outcome_packs/manifests/customer_success.py b/backend/app/outcome_packs/manifests/customer_success.py
+index 31e22d3b..d4b2dd21 100644
+--- a/backend/app/outcome_packs/manifests/customer_success.py
++++ b/backend/app/outcome_packs/manifests/customer_success.py
+@@ -124,7 +124,7 @@ RECIPES: list[dict[str, Any]] = [
+         "key": "crm-account-retention",
+         "source_system": "hubspot",
+         "record_type": "company_retention",
+-        "match_actions": ["hubspot.companies.update", "hubspot.notes.create", "manual.retention_outreach"],
++        "match_actions": ["hubspot.companies.update", "hubspot.notes.create", "hubspot.tasks.create", "manual.retention_outreach"],
+         "read_action": "hubspot.companies.get",
+         "record_id_param": "company_id",
+         "record_id_fields": ["record_ids.company", "company_id", "entity_id"],
+diff --git a/backend/app/outcome_packs/manifests/growth_pipeline.py b/backend/app/outcome_packs/manifests/growth_pipeline.py
+index 8e08be56..855cf57a 100644
+--- a/backend/app/outcome_packs/manifests/growth_pipeline.py
++++ b/backend/app/outcome_packs/manifests/growth_pipeline.py
+@@ -336,7 +336,7 @@ RECIPES: list[dict[str, Any]] = [
+         "key": "crm-contact-meetings",
+         "source_system": "hubspot",
+         "record_type": "contact_meetings",
+-        "match_actions": ["hubspot.sequences.enroll", "hubspot.notes.create", "hubspot.contacts.update"],
++        "match_actions": ["hubspot.sequences.enroll", "hubspot.notes.create", "hubspot.tasks.create", "hubspot.contacts.update"],
+         "read_action": "hubspot.meetings.search",
+         "record_id_param": "contact_id",
+         "record_id_fields": ["record_ids.contact", "contact_id", "entity_id"],
+diff --git a/backend/app/services/agent_tool_permissions.py b/backend/app/services/agent_tool_permissions.py
+index 02c60ca6..ef23b79e 100644
+--- a/backend/app/services/agent_tool_permissions.py
++++ b/backend/app/services/agent_tool_permissions.py
+@@ -34,6 +34,9 @@ _BUILTIN_ACTION_SCOPES: dict[str, list[str]] = {
+     "sec_edgar.filings.search": ["sec_edgar:filings:read", "sec_edgar:*"],
+     "hubspot.contacts.get": ["hubspot:contacts:read", "hubspot:*"],
+     "hubspot.contacts.update": ["hubspot:contacts:write", "hubspot:*"],
++    "hubspot.tasks.create": ["hubspot:tasks:write", "hubspot:*"],
++    "hubspot.tasks.get": ["hubspot:tasks:read", "hubspot:*"],
++    "hubspot.tasks.search": ["hubspot:tasks:read", "hubspot:*"],
+     "hubspot.notes.create": ["hubspot:notes:write", "hubspot:*"],
+     "hubspot.deals.update_stage": ["hubspot:deals:write", "hubspot:*"],
+     "hubspot.sequences.enroll": ["hubspot:sequences:enroll", "hubspot:contacts:write", "hubspot:*"],
+@@ -360,6 +363,8 @@ def default_demo_scopes_for_system(system: str) -> list[str]:
+             "hubspot:deals:read",
+             "hubspot:pipelines:read",
+             "hubspot:notes:write",
++            "hubspot:tasks:read",
++            "hubspot:tasks:write",
+             "hubspot:sequences:enroll",
+             "hubspot:lists:write",
+             "hubspot:*",
+diff --git a/backend/app/services/business_outcome/catalog_reversal.py b/backend/app/services/business_outcome/catalog_reversal.py
+index b29a1259..c6437205 100644
+--- a/backend/app/services/business_outcome/catalog_reversal.py
++++ b/backend/app/services/business_outcome/catalog_reversal.py
+@@ -18,6 +18,7 @@ _SEED_COMPENSATING_ACTIONS: dict[str, str] = {
+     "hubspot.deals.update": "hubspot.deals.update",
+     "hubspot.deals.update_stage": "hubspot.deals.update_stage",
+     "hubspot.notes.create": "hubspot.notes.delete",
++    "hubspot.tasks.create": "hubspot.tasks.delete",
+     "zendesk.tickets.create": "zendesk.tickets.close",
+     "zendesk.tickets.update": "zendesk.tickets.update",
+ }
+diff --git a/backend/app/services/compensation_service.py b/backend/app/services/compensation_service.py
+index 8b92bf22..5a41c881 100644
+--- a/backend/app/services/compensation_service.py
++++ b/backend/app/services/compensation_service.py
+@@ -33,6 +33,7 @@ COMPENSATABLE_FORWARD_ACTIONS = frozenset(
+         "hubspot.deals.update",
+         "hubspot.deals.update_stage",
+         "hubspot.notes.create",
++        "hubspot.tasks.create",
+         "zendesk.tickets.create",
+         "zendesk.tickets.update",
+     }
+@@ -126,6 +127,12 @@ def build_compensation_plan(
+             return None
+         return "hubspot.notes.delete", {**base, "note_id": str(note_id)}
+ 
++    if forward_action == "hubspot.tasks.create":
++        task_id = (forward_result.get("task") or {}).get("id")
++        if not task_id:
++            return None
++        return "hubspot.tasks.delete", {**base, "task_id": str(task_id)}
++
+     if forward_action == "hubspot.contacts.update" and snapshot:
+         contact_id = forward_params.get("contact_id") or forward_params.get("contactId")
+         changed = forward_params.get("properties") if isinstance(forward_params.get("properties"), dict) else {}
+diff --git a/backend/app/services/connector_output_verified_batches.py b/backend/app/services/connector_output_verified_batches.py
+index 4aa8ea4a..12ccf60b 100644
+--- a/backend/app/services/connector_output_verified_batches.py
++++ b/backend/app/services/connector_output_verified_batches.py
+@@ -91,6 +91,8 @@ VERIFIED_OUTPUT_BATCH_03: frozenset[str] = frozenset(
+         "hubspot.deals.update",
+         "hubspot.notes.create",
+         "hubspot.notes.delete",
++        "hubspot.tasks.create",
++        "hubspot.tasks.delete",
+         "intercom.contacts.create",
+         "intercom.conversations.reply",
+         "intercom.tickets.create",
+diff --git a/backend/app/services/outcome_reconciliation.py b/backend/app/services/outcome_reconciliation.py
+index 0a5a4b45..3f0e3c18 100644
+--- a/backend/app/services/outcome_reconciliation.py
++++ b/backend/app/services/outcome_reconciliation.py
+@@ -168,6 +168,8 @@ def reconcile_uncertain_write(
+             return _reconcile_by_id(ctx, vendor, resource, action, record_id, args,
+                                     require_all=confirm_sealed_values)
+         natural = _natural_key(flat)
++        if action == "hubspot.tasks.create" and isinstance(flat.get("body"), str):
++            natural = ("body", flat["body"].strip())
+         if natural is None:
+             return ReconciliationResult("unknown", "no_natural_key_to_search")
+         # The created-at floor proves a create made this record; an idempotent verb (an upsert by natural key)
+@@ -175,6 +177,8 @@ def reconcile_uncertain_write(
+         contact = flat.get("contact_id") or flat.get("contactId")
+         if confirm_sealed_values and action == "hubspot.deals.create" and contact:
+             found = _lookup_contact_bound_hubspot_create(ctx, natural, contact, created_not_before)
++        elif action == "hubspot.tasks.create":
++            found = _lookup_linked_hubspot_task(ctx, natural, flat, created_not_before)
+         else:
+             found = _reconcile_by_lookup(ctx, vendor, resource, natural, strict=confirm_sealed_values,
+                                          created_not_before=created_not_before, require_created_floor=not idempotent)
+@@ -292,6 +296,31 @@ def _lookup_contact_bound_hubspot_create(
+     return result
+ 
+ 
++def _lookup_linked_hubspot_task(
++    ctx: Any, natural: tuple[str, str], args: dict[str, Any], created_not_before: Any,
++) -> ReconciliationResult:
++    """Find the one task on the approved records holding exactly the approved text, created after dispatch."""
++    from app.services.sealed_read_execution import invoke_compiled_read
++
++    lookup = "hubspot.tasks.search"
++    connector = getattr(ctx, "connector_id", None)
++    records = {k: str(args[k]) for k in ("deal_id", "contact_id", "company_id") if args.get(k)}
++    if not connector or not records:
++        return ReconciliationResult("unknown", "linked_task_search_unavailable", lookup_action=lookup)
++    out = invoke_compiled_read(ctx, lookup, {"connector_id": connector, "max_records": 500, **records})
++    payload = out.data if getattr(out, "success", False) and isinstance(getattr(out, "data", None), dict) else None
++    if payload is None or not read_matches_recovery_source(ctx, out, lookup):
++        return ReconciliationResult("unknown", "linked_task_search_unavailable", lookup_action=lookup)
++    if payload.get("truncated"):
++        return ReconciliationResult("unknown", "lookup_incomplete", lookup_action=lookup)
++    rows = [r for r in payload.get("results") or [] if isinstance(r, dict) and str(r.get("body") or "").strip() == natural[1]]
++    result = _strict_lookup_match({"results": rows}, natural[0], natural[1], lookup, created_not_before)
++    # Absence is not proof of a failed write: the provider search index can lag.
++    if result is None or result.state == "not_applied":
++        return ReconciliationResult("unknown", "linked_task_search_not_proven", lookup_action=lookup)
++    return result
++
++
+ def _reconcile_by_lookup(
+     ctx: Any,
+     vendor: str,
+diff --git a/backend/app/services/outcome_verification.py b/backend/app/services/outcome_verification.py
+index 363922c0..6e5660c7 100644
+--- a/backend/app/services/outcome_verification.py
++++ b/backend/app/services/outcome_verification.py
+@@ -424,6 +424,16 @@ def _assert_requested_fields(
+         requested.pop("contactId", None)
+         if contact is not None:
+             requested["contact_id"] = str(contact)
++    # A task is proven only with the records it was approved for. Links come from separate provider
++    # evidence, and are compared exactly: one linked record of that kind, the approved one.
++    task_links: dict[str, str] = {}
++    if (require_all and evidence.action == "hubspot.tasks.create" and evidence.read_action == "hubspot.tasks.get"
++            and isinstance(request_params, dict)):
++        for kind in ("deal", "contact", "company"):
++            requested.pop(f"{kind}Id", None)
++            linked = request_params.get(f"{kind}_id") or request_params.get(f"{kind}Id")
++            if linked is not None:
++                task_links[f"{kind}_id"] = requested[f"{kind}_id"] = str(linked)
+     if not requested or not evidence.read_action or not evidence.resource_id or ctx is None:
+         return evidence
+     refused_code = "unavailable"
+@@ -503,6 +513,12 @@ def _assert_requested_fields(
+                                    and observed_evidence.get("record_id") == evidence.resource_id)
+                     observed = (expected if same_record and isinstance(ids, list)
+                                 and len(ids) == 1 and str(ids[0]) == expected else None)
++                elif key in task_links:
++                    links = payload.get("evidence")
++                    ids = (links.get(f"associated_{key}s") if isinstance(links, dict)
++                           and links.get("record_type") == "task" and links.get("record_id") == evidence.resource_id
++                           else None)
++                    observed = ",".join(map(str, ids)) or None if isinstance(ids, list) else None
+                 else:
+                     observed = find_stored_value(payload, key)
+                 match = (isinstance(observed, str) and observed == next_step if next_step is not None
+diff --git a/backend/app/services/tool_service.py b/backend/app/services/tool_service.py
+index ef8a3fb8..6733617a 100644
+--- a/backend/app/services/tool_service.py
++++ b/backend/app/services/tool_service.py
+@@ -654,6 +654,107 @@ def _exec_hubspot_notes_delete(ctx: ToolContext, params: dict[str, Any]) -> Norm
+     )
+ 
+ 
++def _hubspot_task_row(row: dict[str, Any]) -> dict[str, Any]:
++    """A task under the names the create action uses, so a readback compares like with like."""
++    props = row.get("properties") if isinstance(row.get("properties"), dict) else {}
++    return {"id": row.get("id"), "subject": props.get("hs_task_subject"), "body": props.get("hs_task_body"),
++            "status": props.get("hs_task_status"), "due_at": props.get("hs_timestamp"),
++            "created_at": props.get("hs_createdate") or row.get("createdAt")}
++
++
++def _hubspot_task_records(params: dict[str, Any]) -> dict[str, str]:
++    found = {kind: params.get(f"{kind}_id") or params.get(f"{kind}Id") for kind in ("deal", "contact", "company")}
++    return {kind: str(value).strip() for kind, value in found.items() if value not in (None, "")}
++
++
++def _exec_hubspot_tasks_create(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
++    from app.connectors.hubspot import create_task
++
++    records = _hubspot_task_records(params)
++    body = str(params.get("body") or "").strip()
++    if not body or not records:
++        raise ToolValidationError("hubspot.tasks.create requires body and a deal_id, contact_id or company_id")
++    cid, token = _hubspot_connector_and_token(ctx, params)
++    try:
++        data = create_task(token, body=body, subject=params.get("subject"), records=records)
++    except HubSpotAPIError as exc:
++        raise _handle_hubspot_error(exc) from exc
++    return NormalizedResult(
++        success=True,
++        action="hubspot.tasks.create",
++        connector_id=cid,
++        data={"task": data, "record_ids": {"task": data.get("id"), **records}},
++    )
++
++
++def _exec_hubspot_tasks_get(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
++    from app.connectors.hubspot import TASK_PROPERTIES, get_crm_object
++
++    task_id = str(params.get("task_id") or params.get("taskId") or "").strip()
++    if not task_id:
++        raise ToolValidationError("hubspot.tasks.get requires task_id")
++    cid, token = _hubspot_connector_and_token(ctx, params)
++    try:
++        row = get_crm_object(token, "tasks", task_id, properties=TASK_PROPERTIES,
++                             associations=["deals", "contacts", "companies"])
++    except HubSpotAPIError as exc:
++        raise _handle_hubspot_error(exc) from exc
++    groups = row.get("associations") or {}
++    linked = {kind: sorted({str(item["id"]) for item in (groups.get(plural) or {}).get("results") or []})
++              for kind, plural in (("deal", "deals"), ("contact", "contacts"), ("company", "companies"))}
++    return NormalizedResult(
++        success=True,
++        action="hubspot.tasks.get",
++        connector_id=cid,
++        data={"task": _hubspot_task_row(row), "evidence": {
++            "system": "hubspot", "record_type": "task", "record_id": str(row.get("id") or ""),
++            **{f"associated_{kind}_ids": ids for kind, ids in linked.items()}}},
++    )
++
++
++def _exec_hubspot_tasks_search(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
++    from app.connectors.hubspot import TASK_PROPERTIES, association_filter_group, search_crm_objects_all
++
++    records = _hubspot_task_records(params)
++    if not records:
++        raise ToolValidationError("hubspot.tasks.search requires a deal_id, contact_id or company_id")
++    cid, token = _hubspot_connector_and_token(ctx, params)
++    filters = [f for kind, rid in records.items() for f in association_filter_group(kind, rid)["filters"]]
++    try:
++        page = search_crm_objects_all(
++            token, "tasks", filter_groups=[{"filters": filters}], properties=TASK_PROPERTIES,
++            sorts=[{"propertyName": "hs_createdate", "direction": "DESCENDING"}],
++            max_records=_hubspot_max_records(params, cap=500) or 100)
++    except HubSpotAPIError as exc:
++        raise _handle_hubspot_error(exc) from exc
++    return NormalizedResult(
++        success=True,
++        action="hubspot.tasks.search",
++        connector_id=cid,
++        data={"results": [_hubspot_task_row(row) for row in page["results"]],
++              "total": page["total"], "truncated": page["truncated"]},
++    )
++
++
++def _exec_hubspot_tasks_delete(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
++    from app.connectors.hubspot import delete_task
++
++    task_id = str(params.get("task_id") or params.get("taskId") or "").strip()
++    if not task_id:
++        raise ToolValidationError("hubspot.tasks.delete requires task_id")
++    cid, token = _hubspot_connector_and_token(ctx, params)
++    try:
++        delete_task(token, task_id)
++    except HubSpotAPIError as exc:
++        raise _handle_hubspot_error(exc) from exc
++    return NormalizedResult(
++        success=True,
++        action="hubspot.tasks.delete",
++        connector_id=cid,
++        data={"task_id": task_id, "deleted": True},
++    )
++
++
+ def _exec_hubspot_deals_update_stage(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+     cid, token = _hubspot_connector_and_token(ctx, params)
+     deal_id = params.get("deal_id") or params.get("dealId")
+@@ -4966,6 +5067,10 @@ _TOOL_REGISTRY: dict[str, ToolExecutor] = {
+     "hubspot.contacts.update": _exec_hubspot_contacts_update,
+     "hubspot.notes.create": _exec_hubspot_notes_create,
+     "hubspot.notes.delete": _exec_hubspot_notes_delete,
++    "hubspot.tasks.create": _exec_hubspot_tasks_create,
++    "hubspot.tasks.get": _exec_hubspot_tasks_get,
++    "hubspot.tasks.search": _exec_hubspot_tasks_search,
++    "hubspot.tasks.delete": _exec_hubspot_tasks_delete,
+     "hubspot.deals.update_stage": _exec_hubspot_deals_update_stage,
+     "hubspot.sequences.enroll": _exec_hubspot_sequences_enroll,
+     "hubspot.contacts.create": _exec_hubspot_contacts_create,
+diff --git a/backend/tests/services/test_hubspot_follow_up_task.py b/backend/tests/services/test_hubspot_follow_up_task.py
+new file mode 100644
+index 00000000..adcb4c34
+--- /dev/null
++++ b/backend/tests/services/test_hubspot_follow_up_task.py
+@@ -0,0 +1,138 @@
++"""A follow-up task is a real HubSpot task: linked in the create, sent once, and proven by reading it back."""
++from __future__ import annotations
++
++import time
++from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
++from typing import Any
++
++import pytest
++
++from app.capability_ontology.registry import get_capability
++from app.connectors import hubspot
++from app.services import tool_service
++from app.services.compensation_service import build_compensation_plan
++from app.services.outcome_reconciliation import reconcile_uncertain_write
++from app.services.outcome_verification import verify_sealed_write_readback
++from app.services.tool_types import ToolValidationError
++
++CREATE = "hubspot.tasks.create"
++CTX = SimpleNamespace(connector_id="c-1", step_id="risk-task")
++SEALED = {"deal_id": "9001001", "body": "Call the champion.\nAsk for a close date.", "connector_id": "c-1",
++          "_capability_resolved_from": "crm.task.create"}
++TYPES = {204: "contacts", 192: "companies", 216: "deals"}
++
++
++class _HubSpot:
++    def __init__(self) -> None:
++        self.tasks: dict[str, dict[str, Any]] = {}
++        self.creates: list[dict[str, Any]] = []
++        self.lose_response = False
++
++    def add(self, body: str, links: dict[str, list[str]], created: datetime | None = None) -> str:
++        rid = str(7000 + len(self.tasks))
++        when = (created or datetime.now(UTC)).isoformat()
++        self.tasks[rid] = {"id": rid, "links": links, "properties": {
++            "hs_task_body": body, "hs_task_subject": body[:20], "hs_createdate": when}}
++        return rid
++
++    def request(self, method: str, path: str, _token: str, *, params=None, json_body=None, retries=None, **_kw) -> Any:
++        if (method, path) == ("POST", "/crm/v3/objects/tasks"):
++            assert retries == 0
++            self.creates.append(json_body)
++            links: dict[str, list[str]] = {}
++            for link in json_body["associations"]:
++                links.setdefault(TYPES[link["types"][0]["associationTypeId"]], []).append(link["to"]["id"])
++            rid = self.add(json_body["properties"]["hs_task_body"], links)
++            if self.lose_response:
++                raise hubspot.HubSpotAPIError("timed out")
++            return {"id": rid, "properties": json_body["properties"]}
++        if (method, path) == ("POST", "/crm/v3/objects/tasks/search"):
++            wanted = [(f["propertyName"].split(".")[1], f["value"]) for f in json_body["filterGroups"][0]["filters"]]
++            plural = {"deal": "deals", "contact": "contacts", "company": "companies"}
++            rows = [{"id": t["id"], "properties": t["properties"]} for t in self.tasks.values()
++                    if all(value in t["links"].get(plural[kind], []) for kind, value in wanted)]
++            return {"total": len(rows), "results": rows}
++        rid = path.rsplit("/", 1)[-1]
++        if method == "DELETE":
++            return self.tasks.pop(rid)
++        task = self.tasks[rid]
++        return {"id": rid, "properties": task["properties"], "associations": {
++            # HubSpot lists one record once per association label.
++            plural: {"results": [{"id": i, "type": t} for i in ids for t in ("a", "b")]}
++            for plural, ids in task["links"].items()}}
++
++
++@pytest.fixture
++def crm(monkeypatch: pytest.MonkeyPatch) -> _HubSpot:
++    fake = _HubSpot()
++    monkeypatch.setattr(hubspot, "_request", fake.request)
++    monkeypatch.setattr(tool_service, "_hubspot_connector_and_token", lambda *_a, **_k: ("c-1", "token"))
++    monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read",
++                        lambda ctx, action, params: getattr(tool_service, "_exec_" + action.replace(".", "_"))(ctx, params))
++    return fake
++
++
++def _verify(result: dict[str, Any], since: datetime, sealed=SEALED):
++    return verify_sealed_write_readback(ctx=CTX, invoke_action=CREATE, sealed_args=sealed,
++                                        result_data=result, created_not_before=since)
++
++
++def test_the_task_capability_creates_a_task_on_hubspot():
++    bindings = {b.vendor: b.action_key for b in get_capability("crm.task.create").bindings}
++    assert bindings["hubspot"] == CREATE
++
++
++def test_an_approved_task_is_linked_in_one_create_and_proven_by_readback(crm: _HubSpot):
++    since = datetime.now(UTC) - timedelta(seconds=1)
++    done = tool_service._exec_hubspot_tasks_create(CTX, SEALED)
++    [sent] = crm.creates
++    assert sent["associations"] == [{"to": {"id": "9001001"}, "types": [
++        {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 216}]}]
++    assert sent["properties"]["hs_task_subject"] == "Call the champion."
++    assert int(sent["properties"]["hs_timestamp"]) > time.time() * 1000
++    proof = _verify(done.data, since)
++    assert proof.verified is True, proof
++    assert (proof.read_action, proof.resource_id, proof.effect) == ("hubspot.tasks.get", "7000", "created")
++    assert {c["field"]: c["match"] for c in proof.compared} == {"body": True, "deal_id": True}
++
++
++def test_a_lost_response_is_settled_from_hubspot_without_a_second_create(crm: _HubSpot):
++    since = datetime.now(UTC) - timedelta(seconds=1)
++    crm.lose_response = True
++    with pytest.raises(Exception):
++        tool_service._exec_hubspot_tasks_create(CTX, SEALED)
++    found = reconcile_uncertain_write(ctx=CTX, invoke_action=CREATE, args=SEALED, confirm_sealed_values=True,
++                                      created_not_before=since)
++    assert (found.state, found.resource_id, len(crm.creates)) == ("applied", "7000", 1)
++
++
++@pytest.mark.parametrize("links,body,age,extra", [
++    ({"deals": ["9001002"]}, SEALED["body"], 0, 0),               # linked to another deal
++    ({"deals": ["9001001", "9001002"]}, SEALED["body"], 0, 0),    # linked to more than was approved
++    ({"deals": ["9001001"]}, "Something else", 0, 0),
++    ({"deals": ["9001001"]}, SEALED["body"].upper(), 0, 0),
++    ({"deals": ["9001001"]}, SEALED["body"], 3600, 0),            # existed before the write was sent
++    ({"deals": ["9001001"]}, SEALED["body"], 0, 1),               # two identical tasks
++])
++def test_anything_but_the_one_approved_task_stays_unproven(crm: _HubSpot, links, body, age, extra):
++    now = datetime.now(UTC)
++    for _ in range(1 + extra):
++        rid = crm.add(body, links, now - timedelta(seconds=age))
++    assert _verify({"task": {"id": rid}}, now - timedelta(seconds=1)).verified is False
++
++
++@pytest.mark.parametrize("params", [{"body": "x"}, {"deal_id": "1"}, {"body": " ", "deal_id": "1"}])
++def test_a_task_needs_text_and_a_record(crm: _HubSpot, params):
++    with pytest.raises(ToolValidationError):
++        tool_service._exec_hubspot_tasks_create(CTX, params)
++    assert not crm.creates
++
++
++def test_undo_deletes_the_created_task(crm: _HubSpot):
++    done = tool_service._exec_hubspot_tasks_create(CTX, SEALED)
++    action, params = build_compensation_plan(forward_action=CREATE, forward_params=SEALED, forward_result=done.data,
++                                             connector_id="c-1", snapshot=None)
++    assert (action, params) == ("hubspot.tasks.delete", {"connector_id": "c-1", "task_id": "7000"})
++    tool_service._exec_hubspot_tasks_delete(CTX, params)
++    assert not crm.tasks

@@ -1,5 +1,6 @@
 """Explain what the current survey supports; never predict impact from counts."""
 from collections import Counter
+from decimal import Decimal
 
 _OUTCOMES = ("success", "failure", "undecided")
 
@@ -105,14 +106,49 @@ def describe_finding_recommendations(contract, packet):
             "verified_qualified_lead_increase", {**lead,"notCausal":True},
             "Check whether the team can follow up promptly on the larger qualified-lead cohort before adding more lead volume.",
         ))
-    if counts[2]:
+    # Plain counts are the fallback: a specific finding already covers the same records.
+    found = {option["findingKey"] for option in options}
+    if counts[2] and not found & {"observed_win_rate_decline", "observed_metric_change"}:
         options.append(advisory(
             "verified_failed_records", {"observed":counts[0], "records":counts[2]},
             "Review the records that missed the metric rule for recurring reasons before changing the process.",
         ))
-    if counts[3]:
+    if counts[3] and "verified_dormant_open_deals" not in found:
         options.append(advisory(
             "verified_unresolved_records", {"observed":counts[0], "records":counts[3]},
             "Review still-unresolved records for a concrete follow-up; count no result until independently verified.",
         ))
+    for option in options:
+        option["finding"] = finding_text(option["findingKey"], option["evidence"], metric)
     return options
+
+
+def _number(value):
+    text = f"{Decimal(str(value)):,.2f}"
+    return text.removesuffix(".00")
+
+
+def _change(label, evidence, value, suffix="", later="later"):
+    windows = [f"{_number(evidence[k][value])}{suffix} ({evidence[k]['start']} until {evidence[k]['endExclusive']})"
+               for k in ("earlier", later)]
+    return f"{label} went from {windows[0]} to {windows[1]}."
+
+
+def finding_text(key, evidence, metric_key):
+    """State one finding with only the numbers in its own evidence, or nothing if it has none."""
+    if key == "observed_metric_change":
+        label = metric_key.replace("_", " ").capitalize()
+        return _change(label, evidence, "value", f" {evidence['unit']}", later="latest")
+    if key == "observed_win_rate_decline":
+        return _change("The share of closed deals that were won", evidence, "value", "%")
+    if key == "verified_qualified_lead_increase":
+        return _change("New qualified leads", evidence, "count")
+    if key == "verified_dormant_open_deals":
+        amount = evidence.get("amount") or {}
+        worth = (f", worth {_number(amount['value'])} {amount['currency']}" if amount.get("status") == "verified" else "")
+        return (f"{evidence['quietRecords']} open deals had no activity for {evidence['daysWithoutActivity']} days "
+                f"or more as of {evidence['asOf']}{worth}.")
+    if key in ("verified_failed_records", "verified_unresolved_records"):
+        state = "missed the metric rule" if key == "verified_failed_records" else "are still unresolved"
+        return f"{evidence['records']} of {evidence['observed']} records {state}."
+    return None

@@ -5640,7 +5640,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     prepared_binding: dict[str, Any] | None = None
     if _is_write_invoke(action) and ctx.run_id and ctx.client:
         from app.services.canvas_write_gate import load_run_for_write_gate
-        from app.services.workflow_approval_scope import block_invoke_by_approval_scope
+        from app.services.workflow_approval_scope import block_invoke_by_approval_scope, refusal_explanation
 
         run_row = approved_authority_run if approved_authority_run is not None else load_run_for_write_gate(ctx.client, ctx.org_id, str(ctx.run_id))
         if run_row is not None:
@@ -5667,12 +5667,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 # of refusal, and a preflight proof is not provider evidence.
                 _write_tool_audit(ctx, action, cid, "tool.invoke.failed", {
                     "error_code": code, "provider_invoked": False,
-                    "refusal_stage": "approval_scope",
+                    "refusal_stage": "approval_scope", "explanation": refusal_explanation(code),
                 })
-                raise ToolValidationError(
-                    str(scope_block.get("reason") or scope_block.get("error_code") or "approval_scope_blocked"),
-                    code=code,
-                )
+                raise ToolValidationError(refusal_explanation(code), code=code)
 
             if (isinstance(definition, dict) and "_core_ticket_measurement" in definition
                     and action == "freshservice.tickets.update_status"):

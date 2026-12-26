@@ -150,6 +150,7 @@ def test_approval_scope_refusal_records_no_provider_effect(tool_ctx, action, exp
     assert failed["metadata"]["error_code"] == expected_code
     assert failed["metadata"]["provider_invoked"] is False
     assert failed["metadata"]["refusal_stage"] == "approval_scope"
+    assert "not made" in failed["metadata"]["explanation"]
     assert "PRIVATE FIXTURE PAYLOAD" not in repr(failed)
 
 

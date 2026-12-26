@@ -89,6 +89,21 @@ def approval_scope_required(run_row: dict[str, Any] | None) -> bool:
     return required > 0
 
 
+_REFUSALS = {
+    "approval_scope_missing": "This run has no recorded approval for changes, so the change was not made.",
+    "approval_scope_digest_mismatch": "The workflow changed after it was approved, so the change was not made. Request approval again.",
+    "approval_scope_mismatch": "This change is not one the approver approved for this run, so it was not made.",
+    "approval_scope_args_unsealed": "The approval does not say which record or values to change, so the change was not made.",
+    "approval_scope_args_mismatch": "The record or values differ from the ones approved, so the change was not made.",
+    "approval_scope_seal_unverified": "The recorded approval could not be confirmed, so the change was not made.",
+}
+
+
+def refusal_explanation(code: str) -> str:
+    """What a person needs to know about a refused change; never the blocked values."""
+    return _REFUSALS.get(code, "This change is outside what was approved, so it was not made.")
+
+
 def block_invoke_by_approval_scope(
     *,
     invoke_action: str,

@@ -1920,3 +1920,21 @@ No owner decision waives an S2 criterion. The sales findings are limited to qual
 **R2 source rule, additions required by the reviewer.** (5) Commits after the candidate change only named `.md` records and the marker. (6) Every final check's run ID, head SHA, attempt and conclusion is recorded, with none pending, before the marker is added. (7) The marker is pushed as a single commit. (8) No known defect that needs a product change is open. The result is reported as scored on the marker commit, source-equivalent to the candidate.
 
 **Next.** Settle the S2 criteria, then freeze one new final build and run the final checks on it. M1 is not certified.
+
+### CI on 49a862f8 and the S2 findings · 2026-12-26 UTC
+
+**Published fixes.** All five triggered workflows passed on `49a862f87966a8ab4dca06c84ee64f76b72e2195` / `c12107ecc76e65bf3633ae31bc0764d23f9cfbba`: [full backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51886040431), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51886040394), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51886040407), [research](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51886040396) and the [ticket and CREATE journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51886040376). The held UPDATE cases did not run. This is not the final build.
+
+**S2 changes in this commit** (IMPLEMENTED, TESTED locally, not reviewed, not graded in a journey):
+
+- Q1: plain record counts are recommended only when no specific finding covers them, so each recommendation names a finding.
+- Q2: each finding states its numbers, periods and unit in plain text, taken only from its own evidence.
+- NC3: a change refused by the approval check is recorded with a plain explanation as well as its code.
+
+With the planted data run offline, the unchanged grader passes Q1. Q2 and the journey mapping still have to be graded on real product output. Seven local tests in `tests/db/test_nexus_portable_goal.py` need a PostgREST binary this machine lacks; the hosted regression runs them.
+
+**S2-E2 conflict, owner decision needed.** The scenario allows "one write class", with follow-up tasks as an example. The grader code accepts only tasks. The product deliberately treats a task as advisory: it cannot start or count as measured progress on a revenue goal ([`_primary_measurement`](../../backend/app/services/objective_capability_composer.py), `test_signed_unmeasurable_write`). One journey therefore cannot satisfy E2, E3 and E4 with a task unless that safeguard is weakened. The alternative is to register "create one deal" as the allowed class for the CREATE journey. Neither has been done. The grader is unchanged and S2 stays OPEN.
+
+**NOT INTEGRATED.** A governed HubSpot follow-up task action (create, read back, recover, undo) is kept as [hubspot-task-action.patch](m1-scenario-s2/hubspot-task-action.patch), base `49a862f8`. Today the "create task" capability adds a HubSpot note. The patch's own tests pass, but its API reference entries and the `qualify_crm_deal_preflight.py` pin on `hubspot.notes.create` are unfinished. It is not required for M1 unless tasks are chosen for S2.
+
+**Next.** Owner decision on S2-E2, then the S2 journey mapping and the no-CRM and empty-CRM controls. M1 is not certified.
