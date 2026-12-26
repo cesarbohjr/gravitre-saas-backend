@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { proxyToFastApi } from "@/lib/backend-proxy"
+import { isBackendAvailable } from "@/lib/demo-runtime-fallback"
 
 interface RouteParams {
   params: Promise<{ id: string }>
@@ -7,7 +8,7 @@ interface RouteParams {
 
 export async function POST(request: NextRequest, { params }: RouteParams) {
   const { id } = await params
-  if (process.env.FASTAPI_BASE_URL?.trim()) {
+  if (isBackendAvailable()) {
     return proxyToFastApi(request, `/api/approvals/${encodeURIComponent(id)}/delegate`)
   }
   return NextResponse.json(

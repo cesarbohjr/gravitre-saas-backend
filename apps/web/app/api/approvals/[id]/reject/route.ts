@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { proxyToFastApi } from "@/lib/backend-proxy"
-import { shouldUseDemoRuntimeFallback } from "@/lib/demo-runtime-fallback"
+import { isBackendAvailable, shouldUseDemoRuntimeFallback } from "@/lib/demo-runtime-fallback"
 import { setApprovalStatus } from "@/lib/demo-runtime-store"
 import { isDemoApprovalId } from "@/lib/demo-approval-ids"
 
@@ -19,7 +19,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     return NextResponse.json({ run: { id, approval_status: "rejected", status: "cancelled" } })
   }
 
-  if (process.env.FASTAPI_BASE_URL?.trim()) {
+  if (isBackendAvailable()) {
     const upstream = await proxyToFastApi(request, `/api/approvals/${id}/reject`)
     if (upstream.ok || upstream.status < 500) {
       return upstream

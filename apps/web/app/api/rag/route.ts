@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseRouteClient, resolveOrgId } from "@/lib/supabase/server"
+import { configuredBackendOrigin } from "@/lib/public-urls"
 
 type RagResult = {
   content: string
@@ -32,10 +33,10 @@ function scoreContent(content: string, query: string): number {
 }
 
 async function callFastApiRag(request: NextRequest, orgId: string): Promise<NextResponse | null> {
-  const base = process.env.FASTAPI_BASE_URL?.trim()
+  const base = configuredBackendOrigin()
   if (!base) return null
 
-  const upstreamUrl = new URL(`${base.replace(/\/+$/, "")}/api/rag`)
+  const upstreamUrl = new URL(`${base}/api/rag`)
   request.nextUrl.searchParams.forEach((value, key) => {
     upstreamUrl.searchParams.set(key, value)
   })

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { proxyToFastApi } from "@/lib/backend-proxy"
-import { shouldUseDemoRuntimeFallback } from "@/lib/demo-runtime-fallback"
+import { isBackendAvailable, shouldUseDemoRuntimeFallback } from "@/lib/demo-runtime-fallback"
 import { getDemoStore } from "@/lib/demo-runtime-store"
 import { isDemoApprovalId } from "@/lib/demo-approval-ids"
 
 export async function GET(request: NextRequest) {
-  if (process.env.FASTAPI_BASE_URL?.trim()) {
+  if (isBackendAvailable()) {
     return proxyToFastApi(request, "/api/approvals")
   }
 

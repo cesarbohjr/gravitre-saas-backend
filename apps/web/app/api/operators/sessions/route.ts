@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { proxyToFastApi } from "@/lib/backend-proxy"
-import { shouldUseDemoRuntimeFallback } from "@/lib/demo-runtime-fallback"
+import { isBackendAvailable, shouldUseDemoRuntimeFallback } from "@/lib/demo-runtime-fallback"
 import { addSession, getDemoStore } from "@/lib/demo-runtime-store"
 
 function isProxyEnabled(): boolean {
-  return Boolean(process.env.FASTAPI_BASE_URL?.trim())
+  return isBackendAvailable()
 }
 
 export async function GET(request: NextRequest) {

@@ -2233,3 +2233,21 @@ This is work after M1. M1 stays certified on `e03579a4` only; this commit change
 | P27-01 | Offline contract only, NOT CLOSED | The offline release identity test checks matching web, API and worker versions and requires a rehearsed rollback | Observed web, API and worker versions on one release, and a rollback rehearsal |
 
 DEC-017 and P27-01 need evidence from a deployed build, so they cannot close before one exists. No deployment is authorized.
+
+**Owner decision on DEC-017 and P27-01, 2026-12-26.** Cesar approved splitting their proof. Source and offline tests must pass before a deployment. The live address and signed-in request checks, the observed web, API and worker versions, and the rollback rehearsal move to the first step of a future release that he approves separately. If any of those checks fail, that release is rolled back. Both items stay NOT CLOSED until then. No deployment is authorized.
+
+**CH-76 results.** The complete backend image built from the unchanged `backend/Dockerfile` at `5bf83dc5`, on a base with only a local certificate and HTTPS package sources added. Chromium opened a page in the finished image, on Python 3.13. An AI reviewer started by the implementing session ACCEPTED the fix with no blockers. The deployed health check stays open.
+
+**Correction to the DEC-017 row above.** It overstated the repair. A production build does not fall back to localhost when no address is set, but five web routes read the address directly and skipped the shared resolver: chat, notification stream, metrics export, connector delete and RAG. Eleven approval, goal template and operator session routes reported the backend as unavailable when no address was set. All now use the shared resolver. Local development without an address still reports "not configured", and local demo mode still never calls the backend. An address explicitly set to localhost is still used as given, so the live check must read the configured value. A preview build without an address now reaches the production backend from these routes too, as the shared proxy already did.
+
+Tests: the routes with no address and with the `api.gravitre.app` alias, local controls, and a check that only the shared modules read the address. RAG is covered by that source check, not by a request test. Full web suite, local: 3,189 passed, 5 skipped. Type check clean.
+
+**Other risks for the next backend deployment, found by the reviewer**
+
+| Risk | Needed before a release |
+| --- | --- |
+| `development` has 55 active database migrations that `main` does not. At least one must be applied before the app that uses it | An ordered apply and rollback plan, checked against the target database, and the owner's approval |
+| Most Python versions are ranges, so each image build can pick different ones | Lock or pin versions for the release build |
+| The image runs Python 3.13. Hosted checks run on 3.12 | Run the backend checks on 3.13 |
+| Health check limits differ: 600 seconds in `backend/railway.toml`, 30 in the root `railway.json`. Startup also downloads a language model | Confirm which file Railway uses |
+| `/health` returns 200 when the database is down | The release check must read the reported status and commit, not only the response code |

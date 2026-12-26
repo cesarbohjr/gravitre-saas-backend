@@ -1,11 +1,7 @@
 import { NextRequest } from "next/server"
+import { configuredBackendOrigin } from "@/lib/public-urls"
 
 export const maxDuration = 300
-
-function getBackendBaseUrl(): string | null {
-  const value = process.env.FASTAPI_BASE_URL?.trim()
-  return value ? value.replace(/\/+$/, "") : null
-}
 
 function jsonError(message: string, status: number) {
   return new Response(JSON.stringify({ error: message }), {
@@ -42,7 +38,7 @@ function fallbackSseResponse() {
 }
 
 export async function GET(req: NextRequest) {
-  const baseUrl = getBackendBaseUrl()
+  const baseUrl = configuredBackendOrigin()
   if (!baseUrl) {
     return jsonError("Notification stream backend is not configured.", 503)
   }

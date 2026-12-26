@@ -1,3 +1,5 @@
+import { configuredBackendOrigin } from "@/lib/public-urls"
+
 /**
  * Demo / local-only fabricated stores (demo-runtime-store) must never back
  * real customer traffic under misconfiguration.
@@ -15,6 +17,11 @@
 
 export function isFastApiConfigured(): boolean {
   return Boolean(process.env.FASTAPI_BASE_URL?.trim())
+}
+
+/** True when a route should call the backend: an origin resolves and local demo mode is not in use. */
+export function isBackendAvailable(): boolean {
+  return configuredBackendOrigin() !== null && !shouldUseDemoRuntimeFallback()
 }
 
 /** True only for explicit local/demo opt-in — never Vercel production. */

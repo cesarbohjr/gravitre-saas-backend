@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server"
+import { configuredBackendOrigin } from "@/lib/public-urls"
 
 // Thin proxy: the assistant's AI logic lives entirely in the backend governance
 // layer (backend/app/routers/assistant.py via model_router). This route only
@@ -13,11 +14,6 @@ import { NextRequest } from "next/server"
 // Note: only Next.js segment config exports are allowed from this file
 // (do not export a named constant for the ceiling — it breaks `next build`).
 export const maxDuration = 300
-
-function getBackendBaseUrl(): string | null {
-  const value = process.env.FASTAPI_BASE_URL?.trim()
-  return value ? value.replace(/\/+$/, "") : null
-}
 
 function jsonError(message: string, status: number, extra?: Record<string, string>) {
   return new Response(JSON.stringify({ error: message, ...extra }), {
@@ -72,7 +68,7 @@ function resolveOrgId(req: NextRequest): string {
 }
 
 export async function POST(req: NextRequest) {
-  const baseUrl = getBackendBaseUrl()
+  const baseUrl = configuredBackendOrigin()
   if (!baseUrl) {
     return jsonError("AI backend is not configured. Contact support.", 503)
   }

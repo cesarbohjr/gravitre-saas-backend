@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
+import { configuredBackendOrigin } from "@/lib/public-urls"
 
 function getFastApiBaseUrl() {
-  const value = process.env.FASTAPI_BASE_URL?.trim()
+  const value = configuredBackendOrigin()
   if (!value) {
     throw new Error("FASTAPI_BASE_URL is not set")
   }
-  return value.replace(/\/+$/, "")
+  return value
 }
 
 export async function GET(request: NextRequest) {

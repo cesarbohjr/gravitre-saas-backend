@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { proxyToFastApi } from "@/lib/backend-proxy"
-import { shouldUseDemoRuntimeFallback } from "@/lib/demo-runtime-fallback"
+import { isBackendAvailable, shouldUseDemoRuntimeFallback } from "@/lib/demo-runtime-fallback"
 import { buildDemoOperatorPlan } from "@/lib/demo-operator-plan"
 import { getDemoStore } from "@/lib/demo-runtime-store"
 
@@ -14,7 +14,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   const body = (JSON.parse(rawBody || "{}") || {}) as { task?: string }
   const task = String(body.task ?? "Investigate issue").trim()
 
-  if (process.env.FASTAPI_BASE_URL?.trim()) {
+  if (isBackendAvailable()) {
     const proxiedRequest = new NextRequest(request.url, {
       method: request.method,
       headers: request.headers,

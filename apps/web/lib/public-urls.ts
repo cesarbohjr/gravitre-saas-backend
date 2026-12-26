@@ -53,6 +53,15 @@ export function serverBackendOrigin(): string {
   return LOCAL_DEVELOPMENT_BACKEND_URL
 }
 
+/**
+ * For callers that must report "not configured" in local development instead of trying localhost.
+ * Null only there. A configured origin, or any production build, uses the shared resolver (DEC-017).
+ */
+export function configuredBackendOrigin(): string | null {
+  const configured = process.env.FASTAPI_BASE_URL?.trim()
+  return configured || process.env.NODE_ENV === "production" ? serverBackendOrigin() : null
+}
+
 /** User-visible API base (webhooks, docs) — routed through the app domain until api.gravitre.app is live. */
 export function publicApiUrl(): string {
   const explicit = trimUrl(process.env.NEXT_PUBLIC_API_URL)

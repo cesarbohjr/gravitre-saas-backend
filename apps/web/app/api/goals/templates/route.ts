@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { proxyToFastApi } from "@/lib/backend-proxy"
+import { isBackendAvailable } from "@/lib/demo-runtime-fallback"
 
 export async function GET(request: NextRequest) {
-  if (process.env.FASTAPI_BASE_URL?.trim()) {
+  if (isBackendAvailable()) {
     return proxyToFastApi(request, "/api/goals/templates")
   }
   return NextResponse.json(
