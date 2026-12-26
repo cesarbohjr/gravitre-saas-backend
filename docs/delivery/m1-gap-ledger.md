@@ -2075,3 +2075,24 @@ The regression summary still reports the four live-provider cases as not run. Th
 **Owner direction on setup failures, 2026-12-26.** A setup failure alone is not a reason to cut another build. Recover only the affected check, and run the eight-case CRM comparison as one complete run.
 
 Next: independent AI reviews of Gate 3 and AUTO-3, S2, and the build as a whole. R2 is sealed. Gate 3, AUTO-3, S2, code health and M1 stay OPEN until those are recorded.
+
+### Independent AI reviews of e03579a4 · 2026-12-26 UTC
+
+The reviewers are AI agents started by the implementing session. They did not write the changes, but they are not outside or human reviewers.
+
+| Scope | Verdict | Condition |
+| --- | --- | --- |
+| S2 | ACCEPT, synthetic scope. All 15 criteria rebuilt from the raw records | None |
+| AUTO-3a, AUTO-3b | ACCEPT, synthetic scope | None |
+| AUTO-3c | ACCEPT on the owner's reading, that a new connector works from its definition alone | The original wording is not met. Later outcome measurement also needs an outcome-pack recipe |
+| Gate 3 | ACCEPT. Each step proved in the crash journey and again in the dated journey | Limits below |
+| Final list | ACCEPT for the 18 recorded checks | Does not accept code health or M1 |
+| Opening R2 | ACCEPT, conditional | The owner's reading of rule 8 and the open items below must be recorded first, and the marker's parent must meet the reviewer's conditions |
+
+**Correction to the G3-10 entry above.** The learning was saved, then read and cited by the later plan. It was not used to rank or choose. The plan changed because of the verified failed result.
+
+**Limits a certification must state.** Providers, records, clock and model were stand-ins, and the harness triggered the scheduler and recovery ticks. Recovery of interrupted runs and automatic continuation are off by default and were switched on for the test, with a 5 minute threshold in place of 60. The dated goal ended missed and `inconclusive`. Learning stayed in shadow. S2 advice comes from fixed rules and no page shows it. The approved S2 Play was chosen by the harness, not by a finding.
+
+**Records.** 47 of 48 artifacts match GitHub's digests. The isolated research artifact could not be downloaded, so that check was reviewed from its log. The Nexus saved-decision workflow still has its CRM study steps disabled: that study is NOT RUN and earns no credit. The MSP browser journey passed, but its evidence contains a page rendering (hydration) error.
+
+**Still open before R2:** the reading of rule 8, and M1 dispositions for CH-10, CH-63, CH-65, the general text on a refused step, the amount on a lost-deal row, old audit entries with damaged IDs, and the hydration error. **Also open before M1:** CH-14, CH-23, CH-24 and CH-61 closing dispositions, and the remaining NEXUS-DG-001 conditions (matched decision latency and cost, complete cross-surface parity, audible explanation). R2 is sealed. Code health and M1 stay OPEN.
