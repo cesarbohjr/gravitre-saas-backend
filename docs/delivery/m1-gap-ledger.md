@@ -2157,3 +2157,44 @@ This entry changes the marker's parent, so the reviewer must confirm the commit 
 | Mean warning lead, all late tickets | 26.9 min | 34.7 min |
 
 The workflow reports 80 of 80 exact replays, 80 stored decisions, two tests passed and none skipped. There are no real labels. Scored on the marker commit, source-equivalent to the candidate. No second attempt is allowed.
+
+### R2 review and M1 closeout record · 2026-12-26 UTC
+
+**F7 synthetic on `e03579a4`: ACCEPTED** by a separate read-only AI reviewer started by the implementing session, not an outside or human reviewer. This supersedes "review pending" above.
+
+| Required check | Verdict |
+| --- | --- |
+| Digest, run, attempt, job, marker and parent | MET |
+| 13 locked inputs | MET, 13 of 13 |
+| Source equivalence to the candidate | MET, rule 8 on the owner's recorded reading |
+| 80 decisions linked to their source tickets | MET, all snapshots, seals and policy results recomputed |
+| Traces | MET, 80 unique and equal to the readback list |
+| Replays and database match | MET through the pinned test's exact assertions. The replayed responses and stored rows are not in the artifact |
+| Decisions locked before labels opened | MET |
+| Both outcome classes, zero skips | MET, 38 late and 42 on time |
+| Registered scoring rule | MET, recomputed from the records: misses 12 to 8, false alerts 6 to 6, mean lead 26.92 to 34.68 minutes |
+
+**R2 limits**
+
+- Synthetic tickets only. Real-world effectiveness is DEFERRED.
+- The gain is four tickets. An exact test gives p = 0.125, so claim only that the registered rule was met, not statistical significance.
+- The gain comes from the combined policy: the 60 minute rule, similar past tickets and the model. Do not credit it to the machine-learning model.
+- The warning is not live in the product. No application code connects the ticket store its route needs, so the route returns 404. No alert was delivered.
+- The generator is public, so secrecy of the labels cannot be proved. The reviewer found no sign of earlier use.
+- Tickets 664 to 756 are spent.
+
+**Late reviewer notes on code health.** CH-10: an exception in `capability_router` would fail that turn. No input that triggers it was found. CH-14: the reviewer did not trace every path. The outside compliance review is required before any real patient data.
+
+**M1 closeout, awaiting owner acceptance**
+
+| Gate | Result on `e03579a4126b67e8d8d11b08e3e60e089fc0cdaa` / `bed50fd6224892e37e90f7e8a93cd638029654a7` |
+| --- | --- |
+| [18 final checks](#final-run-on-e03579a4--2026-12-26-utc) | 18 of 18 passed on attempt 1, accepted |
+| [S2, AUTO-3 and Gate 3](#independent-ai-reviews-of-e03579a4--2026-12-26-utc) | ACCEPTED, synthetic scope. AUTO-3c and G3-10 on the owner's recorded readings |
+| Code health | Every item has a [recorded disposition](m1-code-health-register.md#final-build-rulings--2026-12-26-utc) for the reduced scope. The full gate is NOT MET |
+| F7 synthetic (R2) | ACCEPTED |
+| Owner acceptance | **PENDING** |
+
+**Not covered, and staying NOT PASSED or NOT RUN:** physical-device voice interruption; the live witness, blinded and three-way quality comparisons, canary and promotion; NEXUS-LEARN-001; complete cross-surface parity; audible explanation; decision latency and cost; the four live-provider cases and real-world F7; CH-21, CH-44, CH-63, CH-64, CH-65, CH-68, CH-69, CH-76, CH-77, P27-01 and DEC-017; the remaining 43-finding items; the held CRM study; the historical audit. The [accepted gaps](#owner-decisions-before-r2--2026-12-26-utc) keep their deadlines.
+
+M1 stays OPEN until Cesar explicitly accepts. Nothing here authorizes a release, production deployment, live data, production learning or a customer-readiness claim.
