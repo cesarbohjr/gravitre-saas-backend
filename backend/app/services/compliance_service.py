@@ -10,6 +10,17 @@ EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 CARD_RE = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
 PHONE_RE = re.compile(r"\b\+?\d[\d\s().-]{7,}\d\b")
+# Record IDs link audit entries to the run they describe. Their digits are not a card, SSN or phone.
+RECORD_ID_RE = re.compile(r"(?<![\w-])([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![\w-])", re.IGNORECASE)
+
+
+def _redact_numbers(text: str, *, phones: bool) -> str:
+    parts = RECORD_ID_RE.split(text)  # odd items are whole record IDs
+    for index in range(0, len(parts), 2):
+        part = SSN_RE.sub("[REDACTED_SSN]", parts[index])
+        part = CARD_RE.sub("[REDACTED_CARD]", part)
+        parts[index] = PHONE_RE.sub("[REDACTED_PHONE]", part) if phones else part
+    return "".join(parts)
 
 
 def _hash_value(value: str) -> str:
@@ -24,14 +35,9 @@ def redact_text(value: str, *, mode: str = "standard") -> str:
     text = value
     if mode == "strict":
         text = EMAIL_RE.sub(lambda m: _hash_value(m.group(0)), text)
-        text = SSN_RE.sub("[REDACTED_SSN]", text)
-        text = CARD_RE.sub("[REDACTED_CARD]", text)
-        text = PHONE_RE.sub("[REDACTED_PHONE]", text)
-        return text
+        return _redact_numbers(text, phones=True)
     text = EMAIL_RE.sub("[REDACTED_EMAIL]", text)
-    text = SSN_RE.sub("[REDACTED_SSN]", text)
-    text = CARD_RE.sub("[REDACTED_CARD]", text)
-    return text
+    return _redact_numbers(text, phones=False)
 
 
 def redact_metadata(metadata: dict[str, Any] | None, *, mode: str = "standard") -> dict[str, Any]:

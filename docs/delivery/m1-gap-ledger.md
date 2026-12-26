@@ -1994,6 +1994,12 @@ Known and not changed: a refused step in a workflow run still shows general text
 2. A member's new plan released the Play, and a later scheduled plan set it aside again from the same old failure.
 3. A recommendation could name a Play that was set aside.
 
-Fixed in this commit (IMPLEMENTED, TESTED locally; hosted run and review pending). The record now sits on the plan and survives an outage. A member's release holds until the Play fails again. On a plan that needs member review, the scheduler does not set a Play aside again: only a verified success or a member's confirmed new plan changes its record. Recommendations skip Plays that are set aside. The change list shown for a requested plan names each Play that is no longer set aside.
+Fixed in this commit (IMPLEMENTED, TESTED locally; hosted run and review pending). The record now sits on the plan and survives an outage. A member's release holds until the Play fails again. On a plan that needs member review, the scheduler does not set a Play aside: only a verified success or a member's confirmed new plan changes its record. Recommendations skip Plays that are set aside. The change list shown for a requested plan names each Play that is no longer set aside.
 
-**Third code review, local commit `e19e60a9`: ACCEPT for freezing,** subject to the note above about plans that need member review. Two small follow-ups are in the next commit: a verified success also clears the old marker on such a plan, and a malformed stored record is ignored instead of failing the request.
+**Third code review, local commit `e19e60a9`: ACCEPT for freezing,** subject to the note above about plans that need member review and to CI passing on the exact pushed commit. Two small follow-ups are in the next commit: a verified success also clears the old marker on such a plan, and a malformed stored record is ignored instead of failing the request.
+
+**`a9c6a52f3ccd061eba48d05db49e62342dcbd051`: follow-up ACCEPTED** by the same AI code reviewer, on the condition that CI passes on the exact pushed commit.
+
+**CH-67 on `4cb7e706`, run 51900257195: FAILED, and it exposed an older product defect.** The audit log's personal-data filter treated the digits of a workflow's record ID as a card number and replaced them, which broke the link from that audit entry to its workflow. The filter dates from October and the goal-planning changes did not cause this. Measured on 200,000 random record IDs, the old filter changed 0.13% in the audit log and 6.8% in the stricter compliance export. That is why earlier runs passed.
+
+Fixed in this commit (IMPLEMENTED, TESTED locally; hosted run and review pending). A complete record ID is now left as it is. Card, Social Security, phone and email redaction is otherwise unchanged. The same measurement now changes none. Audit entries already stored with a damaged ID are not repaired.
