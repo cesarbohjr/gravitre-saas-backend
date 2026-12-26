@@ -6,7 +6,8 @@ FROM python:3.13-slim-bookworm
 WORKDIR /app
 
 # Bounded media decoding for connector-backed audio and video analysis.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+# Playwright's bundled Node needs libatomic1. Without it the Chromium step below fails.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

@@ -2221,3 +2221,15 @@ M1 stays OPEN until Cesar explicitly accepts. Nothing here authorizes a release,
 **Not authorized.** Production deployment, changes to `main`, managed database changes, live providers or data, real patient data, production learning, or claims of customer readiness, voice speed, better decisions or increased sales.
 
 **Next.** Work due before deployment: CH-76, P27-01 and DEC-017. Any release needs its own authorization.
+
+### Before deployment: CH-76, P27-01 and DEC-017 · 2026-12-26 UTC
+
+This is work after M1. M1 stays certified on `e03579a4` only; this commit changes the backend image and is not covered by it.
+
+| Item | Status | Evidence | Still needed |
+| --- | --- | --- | --- |
+| CH-76 | IMPLEMENTED, TESTED locally | `libatomic1` added to `backend/Dockerfile`. The Node bundled with Playwright 1.66.1, which the current requirement range resolves to, links `libatomic.so.1`. In `python:3.13-slim-bookworm` with the image's `ffmpeg` install, the Chromium step fails without the package (exit 127) and succeeds with it, and the browser opens a page | A full image build, review, and the deployed health check |
+| DEC-017 | Source repair INTEGRATED and in the certified build, NOT CLOSED | `serverBackendOrigin()` never selects localhost in a production build. The 12 routing tests passed in the Web check on `e03579a4` | Deployed host and environment readback, a signed-in request and rollback evidence |
+| P27-01 | Offline contract only, NOT CLOSED | The offline release identity test checks matching web, API and worker versions and requires a rehearsed rollback | Observed web, API and worker versions on one release, and a rollback rehearsal |
+
+DEC-017 and P27-01 need evidence from a deployed build, so they cannot close before one exists. No deployment is authorized.
