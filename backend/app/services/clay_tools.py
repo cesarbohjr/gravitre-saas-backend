@@ -249,6 +249,16 @@ def _crm_destination(params: dict[str, Any], config: dict[str, Any]) -> tuple[st
     return (asked_crm or cfg_crm or "hubspot"), (asked_id or cfg_id)
 
 
+def _refuse_phi_crm(ctx: ToolContext, crm: str, crm_id: str) -> None:
+    """The dispatcher's PHI check sees only the Clay connector; the CRM is a second one."""
+    from app.services.hipaa_service import HipaaComplianceError, enforce_hipaa_for_tool_invoke
+
+    try:
+        enforce_hipaa_for_tool_invoke(ctx.client, ctx.org_id, f"{_CRM_TYPES.get(crm, crm)}.contacts.create", crm_id)
+    except HipaaComplianceError as exc:
+        raise ToolValidationError(str(exc), code=exc.code) from exc
+
+
 def _crm_destination_bound_by_approval(ctx: ToolContext, params: dict[str, Any], cid: str) -> bool:
     """The run's sealed approval covers these exact arguments: a sealed write target (not
     ``__UNSEALED__``) or a gate seal. Anything unreadable is not bound."""
@@ -330,6 +340,7 @@ def admit_crm_sync_before_dispatch(ctx: ToolContext, params: dict[str, Any], tak
     if not crm_id or crm_type is None:
         raise ToolValidationError("clay.crm.sync has no supported CRM destination; nothing was sent",
                                   code="clay_crm_destination_unbound")
+    _refuse_phi_crm(ctx, crm, crm_id)
     count = sum(1 for record in _crm_records(params) if _sendable(record))
     if count > CLAY_CRM_SYNC_MAX_BATCH:
         raise ToolValidationError(
@@ -367,6 +378,7 @@ def _exec_crm_sync(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult
             raise ToolValidationError("clay.crm.sync differs from what was admitted; nothing was sent",
                                       code="clay_crm_admission_mismatch")
 
+    _refuse_phi_crm(ctx, crm, crm_connector_id)
     crm_row = get_connector(ctx.client, ctx.org_id, crm_connector_id, environment_name=ctx.environment_name)
     if not crm_row:
         raise ToolValidationError(f"CRM connector {crm_connector_id} not found")

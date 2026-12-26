@@ -3475,11 +3475,15 @@ def _exec_email_batch_send(ctx: ToolContext, params: dict[str, Any]) -> Normaliz
     if not isinstance(messages, list) or not messages:
         raise ToolValidationError("email.batch.send requires messages[]")
     cid = _email_connector(ctx, params)
+    # The checked and approved account sends every message. Refuse before the first one goes out.
+    if any(str(item.get(key) or cid) != cid for item in messages if isinstance(item, dict)
+           for key in ("connector_id", "connectorId")):
+        raise ToolValidationError("email.batch.send uses one connector; a message names another. Nothing was sent")
     sent = []
     for item in messages:
         if not isinstance(item, dict):
             continue
-        merged = {**params, **item}
+        merged = {**params, **item, "connector_id": cid}
         sent.append(_exec_email_send(ctx, merged).data)
     return NormalizedResult(success=True, action="email.batch.send", connector_id=cid, data={"sent": sent, "count": len(sent)})
 

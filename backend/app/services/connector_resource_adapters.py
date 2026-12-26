@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from app.config import Settings
-from app.services.connector_resource_resolver import ResourceResolution
+from app.services.connector_resource_resolver import ResourceResolution, refuse_unready_phi_lookup
 
 AdapterFn = Callable[..., ResourceResolution]
 
@@ -200,6 +200,9 @@ def resolve_gsc_site(
             confidence=0.98,  # confidence-honesty-ok: linked config resolution prior
         )
 
+    refused = refuse_unready_phi_lookup(client, org_id, connector_id, connection_id, "site")
+    if refused:
+        return refused
     token, err = ensure_google_vendor_session(
         client,
         org_id,
@@ -282,6 +285,9 @@ def resolve_google_ads_customer(
             confidence=0.98,  # confidence-honesty-ok: linked config resolution prior
         )
 
+    refused = refuse_unready_phi_lookup(client, org_id, connector_id, connection_id, "customer")
+    if refused:
+        return refused
     token, err = ensure_google_vendor_session(
         client,
         org_id,

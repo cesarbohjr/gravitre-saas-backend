@@ -1,14 +1,17 @@
-"""Add one read-only export step to a registered journey script, changing nothing else."""
+"""Add read-only record steps to a registered journey script, changing nothing else."""
 import sys
 from pathlib import Path
 
 ANCHOR = 'install -m 644 "$scratch/stack-identity-end.json" "$out/stack-proof.json"\n'
 JOURNEY = {"s1": '"$scenario"', "s2": '"$arm"'}
-FILES = {"s1": "'(' -name journey.json -o -name readback.json ')'", "s2": "-name 'case-*.json'"}
+FILES = {"s1": "'(' -name journey.json -o -name readback.json ')'", "s2": "'(' -name 'case-*.json' -o -name 'raw-*.json*' ')'"}
+# After the CRM fixture is prepared and before it runs.
+OBSERVE_ANCHOR = "# Supply immutable source identity to the driver without copying Git credentials/config.\n"
+OBSERVE = 'python -I "$work/scripts/ci/m1_full_records_observe.py" "$fixdir"\n'
 
 
 def adapt(source, kind):
-    if source.count(ANCHOR) != 1:
+    if source.count(ANCHOR) != 1 or (kind == "s2" and source.count(OBSERVE_ANCHOR) != 1):
         raise SystemExit("Registered export point changed")
     # A failed export must not change the journey result. The workflow requires the file afterwards.
     step = (
@@ -19,13 +22,15 @@ def adapt(source, kind):
         '    sudo chown -R "$(id -u)" "$scratch/records" &&\n'
         '    python -I "$work/scripts/ci/m1_full_records.py" --config "$stack/config/local.json" \\\n'
         "        --journey " + JOURNEY[kind] + ' --sha "$M1_CANDIDATE" --tree "$M1_TREE" \\\n'
-        '        --out "$out/full-records.json" "$scratch"/records/*.json; then\n'
+        '        --out "$out/full-records.json" "$scratch"/records/*; then\n'
         '    echo "Full records exported"\n'
         "else\n"
         '    echo "::error::Full record export failed"\n'
         "fi\n")
     adapted = source.replace(ANCHOR, ANCHOR + step)
-    if adapted.replace(step, "", 1) != source:
+    if kind == "s2":
+        adapted = adapted.replace(OBSERVE_ANCHOR, OBSERVE + OBSERVE_ANCHOR)
+    if adapted.replace(step, "", 1).replace(OBSERVE, "", 1) != source:
         raise SystemExit("Registered script body changed")
     return adapted
 

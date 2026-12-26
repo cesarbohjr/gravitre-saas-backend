@@ -52,7 +52,8 @@ def _managed_connector_row(
     params: dict[str, Any],
 ) -> tuple[dict[str, Any], str, dict[str, Any], str, str]:
     """The tenant-verified managed connector row and its managed ids (no provider or Nango call)."""
-    connector_id = params.get("connector_id") or params.get("connectorId") or ctx.connector_id
+    # Same order as invoke_tool, whose PHI check covers the id it resolves.
+    connector_id = params.get("connector_id") or ctx.connector_id or params.get("connectorId")
     conn = None
     if connector_id:
         conn = get_connector(

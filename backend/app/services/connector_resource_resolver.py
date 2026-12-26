@@ -124,6 +124,20 @@ def _context_resource_hint(context: dict[str, Any] | None, connector_id: str) ->
     return None
 
 
+def refuse_unready_phi_lookup(
+    client: Any, org_id: str, vendor: str, connection_id: str, resource_type: str,
+) -> ResourceResolution | None:
+    """Apply invoke_tool's PHI check to a lookup that loads credentials before any tool call."""
+    from app.services.hipaa_service import HipaaComplianceError, enforce_hipaa_for_tool_invoke
+
+    try:
+        enforce_hipaa_for_tool_invoke(client, org_id, f"{vendor}.resources.list", connection_id)
+    except HipaaComplianceError as exc:
+        return ResourceResolution(status="not_authorized", connector_id=vendor, connection_id=connection_id,
+                                  resource_type=resource_type, resolution_reason=str(exc))
+    return None
+
+
 def resolve_ga4_property(
     *,
     client: Any,
@@ -169,6 +183,9 @@ def resolve_ga4_property(
     from app.connectors.google_analytics_oauth import ensure_google_analytics_session
     from app.connectors.google_analytics import GoogleAnalyticsAPIError, list_ga4_properties
 
+    refused = refuse_unready_phi_lookup(client, org_id, connector_id, connection_id, "property")
+    if refused:
+        return refused
     token, err = ensure_google_analytics_session(
         client,
         org_id,

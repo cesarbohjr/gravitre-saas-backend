@@ -190,6 +190,13 @@ def bind_freshservice_ticket_input(
     if type(selected.target_status) is not int or selected.target_status not in STATUS_NAMES:
         raise CapabilityBindingRequired("Explicitly select a supported Freshservice target status")
     pin = _scope_for_freshservice(client, scope, connector_id)
+    # This read calls the executor directly, so it needs the check invoke_tool makes.
+    from app.services.hipaa_service import HipaaComplianceError, enforce_hipaa_for_tool_invoke
+
+    try:
+        enforce_hipaa_for_tool_invoke(client, scope.org_id, "freshservice.tickets.get", connector_id)
+    except HipaaComplianceError as exc:
+        raise CapabilityBindingRequired(str(exc)) from exc
     ctx = ToolContext(client=client, settings=settings, org_id=scope.org_id, actor_id=scope.actor_id,
                       environment_name=scope.environment_name, connector_id=connector_id)
     try:

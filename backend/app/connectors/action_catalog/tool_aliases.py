@@ -34,6 +34,34 @@ def registry_keys_for_catalog_tool(catalog_key: str) -> frozenset[str]:
     return frozenset(keys)
 
 
+def equivalent_action_ids(action: str) -> frozenset[str]:
+    """Every id that runs the same tool as ``action``, itself included.
+
+    Safety checks must give one answer for all of them: the same executor is reachable
+    by its catalog, registry, legacy short and canonical ids.
+    """
+    from app.connectors.action_catalog.action_id_aliases import ACTION_ID_ALIASES
+
+    pairs = (*ACTION_ID_ALIASES.items(), *REGISTRY_ACTION_ALIASES.items())
+    found: set[str] = set()
+    pending = [str(action or "").strip().lower()]
+    while pending:
+        name = pending.pop()
+        if not name or name in found:
+            continue
+        found.add(name)
+        for left, right in pairs:
+            if name == left:
+                pending.append(right)
+            elif name == right:
+                pending.append(left)
+        vendor, dot, rest = name.partition(".")
+        for long, short in REGISTRY_VENDOR_PREFIX_ALIASES.items():
+            if dot and vendor in (long, short):
+                pending += [f"{long}.{rest}", f"{short}.{rest}"]
+    return frozenset(found)
+
+
 def catalog_tool_is_implemented(catalog_key: str, implemented: set[str]) -> bool:
     return bool(registry_keys_for_catalog_tool(catalog_key) & implemented)
 

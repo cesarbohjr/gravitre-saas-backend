@@ -81,3 +81,164 @@ def test_invoke_tool_never_reaches_the_fhir_provider(params):
     assert refused.value.code == "HIPAA_REQUIRED"
     provider.assert_not_called()
     assert audit.call_args.args[3] == "tool.invoke.failed"
+
+
+UNTAGGED = "00000000-0000-4000-8000-0000000000aa"
+
+
+@pytest.mark.parametrize("action,kind", [
+    ("outlook.messages.list", "microsoft365"), ("outlook.messages.send", "microsoft365"),
+    ("outlook.batch.send", "microsoft365"), ("sheets.values.get", "google_sheets"),
+])
+def test_other_ids_of_the_same_tool_are_refused(action, kind):
+    with pytest.raises(HipaaComplianceError):
+        enforce_hipaa_for_tool_invoke(_client([_row(kind)]), ORG, action, None)
+
+
+@pytest.mark.parametrize("action", ["email.messages.send", "webhook.http.post", "slack.messages.post",
+                                    "email.send.template", "email.batch.send"])
+def test_always_blocked_actions_are_blocked_under_their_canonical_ids(action):
+    with pytest.raises(HipaaComplianceError):
+        enforce_hipaa_for_tool_invoke(_client([_row()]), ORG, action, None)
+
+
+@pytest.mark.parametrize("named", [
+    None,                                        # no such connector
+    _row("slack", tagged=False),                 # another provider's connector
+    _row(tagged=False, deleted_at="2026-12-01T00:00:00+00:00"),
+])
+def test_naming_a_connector_the_tool_cannot_use_does_not_clear_a_tagged_one(named):
+    rows = [_row()] + ([dict(named, id=UNTAGGED)] if named else [])
+    with pytest.raises(HipaaComplianceError):
+        enforce_hipaa_for_tool_invoke(_client(rows), ORG, "fhir.patients.search", UNTAGGED)
+
+
+def test_a_usable_untagged_account_is_allowed_when_named():
+    client = _client([_row(), dict(_row(tagged=False), id=UNTAGGED)])
+    enforce_hipaa_for_tool_invoke(client, ORG, "fhir.patients.search", UNTAGGED)
+    with pytest.raises(HipaaComplianceError):
+        enforce_hipaa_for_tool_invoke(client, ORG, "fhir.patients.search", TAGGED)
+
+
+def test_connectwise_uses_the_account_the_check_saw():
+    from app.services.connectwise_tools import _connectwise_auth
+
+    rows = [_row("connectwise"), dict(_row("connectwise", tagged=False), id=UNTAGGED)]
+    ctx = ToolContext(settings=get_settings(), client=_client(rows), org_id=ORG, connector_id=UNTAGGED,
+                      actor_id="00000000-0000-4000-8000-000000000003", environment_name="production")
+    with patch("app.connectors.connector_tool_auth.resolve_connectwise_auth", return_value={}):
+        assert _connectwise_auth(ctx, {"connectorId": TAGGED})[0] == UNTAGGED
+
+
+@pytest.mark.parametrize("action", ["connectwise.companies.list", "connectwise.tickets.create"])
+@pytest.mark.parametrize("params,bound", [
+    ({}, None), ({}, UNTAGGED), ({"connector_id": "missing"}, None), ({"connectorId": TAGGED}, UNTAGGED)])
+def test_connectwise_never_loads_a_tagged_connectors_credentials(action, params, bound):
+    rows = [_row("connectwise"), dict(_row("slack", tagged=False), id=UNTAGGED)]
+    ctx = ToolContext(settings=get_settings(), client=_client(rows), org_id=ORG, connector_id=bound,
+                      actor_id="00000000-0000-4000-8000-000000000003", environment_name="production")
+    with patch("app.connectors.connector_tool_auth.resolve_connectwise_auth") as credentials, \
+            patch("app.services.tool_service._write_tool_audit"), pytest.raises(ToolValidationError) as refused:
+        invoke_tool(ctx, action, {"summary": "s", "company_id": 1, **params})
+    assert refused.value.code == "HIPAA_REQUIRED"
+    credentials.assert_not_called()
+
+
+@pytest.mark.parametrize("named", [UNTAGGED, "missing"])
+def test_connectwise_never_substitutes_another_account(named):
+    from app.services.connectwise_tools import _connectwise_auth
+
+    rows = [_row("connectwise", tagged=False), dict(_row("slack", tagged=False), id=UNTAGGED)]
+    ctx = ToolContext(settings=get_settings(), client=_client(rows), org_id=ORG, connector_id=named,
+                      actor_id="00000000-0000-4000-8000-000000000003", environment_name="production")
+    with patch("app.connectors.connector_tool_auth.resolve_connectwise_auth") as credentials, \
+            pytest.raises(ToolValidationError):
+        _connectwise_auth(ctx, {})
+    credentials.assert_not_called()
+
+
+@pytest.mark.parametrize("crm", ["hubspot", "salesforce"])
+@pytest.mark.parametrize("config,params", [
+    ({}, {"crm_connector_id": TAGGED}), ({}, {"crmConnectorId": TAGGED}), ({"crm_connector_id": TAGGED}, {})])
+@pytest.mark.parametrize("tagged", [True, False])
+def test_clay_sync_checks_the_crm_it_writes_to(crm, config, params, tagged):
+    from app.services import clay_tools
+
+    clay = dict(_row("clay", tagged=False), id=UNTAGGED, config=config)
+    # A second tagged connector keeps the org in regulated mode when the CRM itself is untagged.
+    rows = [clay, _row(crm, tagged=tagged), dict(_row(), id="fhir-1")]
+    ctx = ToolContext(settings=get_settings(), client=_client(rows), org_id=ORG, connector_id=UNTAGGED,
+                      actor_id="00000000-0000-4000-8000-000000000003", environment_name="production")
+    call = {"crm": crm, "record": {"email": "a@example.test", "lastname": "L"}, **params}
+    with patch.object(clay_tools, "ensure_hubspot_access_token", return_value=("t", None)) as hubspot, \
+            patch.object(clay_tools, "ensure_salesforce_session", return_value=("t", "https://x.test", None)) as sf, \
+            patch.object(clay_tools, "hubspot_create_contact", return_value={"id": "1"}), \
+            patch.object(clay_tools, "create_lead", return_value={"id": "1"}), \
+            patch.object(clay_tools, "enforce_rate_limit"), \
+            patch("app.connectors.clay_api.get_decrypted_secret", return_value="key"), \
+            patch("app.services.tool_service._write_tool_audit"):
+        if not tagged:
+            assert invoke_tool(ctx, "clay.crm.sync", call).success
+            assert hubspot.call_count + sf.call_count == 1
+            return
+        result = invoke_tool(ctx, "clay.crm.sync", call)
+        assert (result.success, result.error_code) == (False, "HIPAA_REQUIRED")
+        with patch.object(clay_tools, "_crm_destination_bound_by_approval", return_value=True), \
+                pytest.raises(ToolValidationError) as admission:
+            clay_tools.admit_crm_sync_before_dispatch(ctx, call, lambda *a: pytest.fail("token taken"))
+        assert admission.value.code == "HIPAA_REQUIRED"
+        hubspot.assert_not_called()
+        sf.assert_not_called()
+
+
+@pytest.mark.parametrize("key", ["connector_id", "connectorId"])
+@pytest.mark.parametrize("named,sends", [(TAGGED, 0), (UNTAGGED, 2)])
+def test_a_batch_message_cannot_pick_another_account(key, named, sends):
+    from app.services import tool_service
+
+    rows = [_row("email"), dict(_row("email", tagged=False), id=UNTAGGED)]
+    ctx = ToolContext(settings=get_settings(), client=_client(rows), org_id=ORG, connector_id=UNTAGGED,
+                      actor_id="00000000-0000-4000-8000-000000000003", environment_name="production")
+    message = {"to": "a@example.test", "subject": "s", "body": "b"}
+    call = {"messages": [message, {**message, key: named}]}
+    with patch.object(tool_service, "get_decrypted_secret", return_value="25") as secret, \
+            patch.object(tool_service, "send_email_smtp", return_value=("m", 1)) as smtp, \
+            patch.object(tool_service, "_enforce_tool_rate_limit"):
+        if sends:
+            assert tool_service._exec_email_batch_send(ctx, call).data["count"] == sends
+        else:
+            with pytest.raises(ToolValidationError):
+                tool_service._exec_email_batch_send(ctx, call)
+    assert smtp.call_count == sends
+    assert TAGGED not in {c.args[1] for c in secret.call_args_list}
+
+
+@pytest.mark.parametrize("vendor,session", [
+    ("google_analytics", "google_analytics_oauth.ensure_google_analytics_session"),
+    ("google_search_console", "google_vendor_oauth.ensure_google_vendor_session"),
+    ("google_ads", "google_vendor_oauth.ensure_google_vendor_session"),
+])
+@pytest.mark.parametrize("tagged", [True, False])
+def test_resource_lookup_before_a_call_checks_the_connector(vendor, session, tagged):
+    from app.services.connector_resource_resolver import resolve_resource
+
+    rows = [_row(vendor, tagged=tagged), dict(_row(), id="fhir-1")]
+    with patch(f"app.connectors.{session}", return_value=(None, "expired")) as opened:
+        found = resolve_resource(connector_id=vendor, client=_client(rows), org_id=ORG, settings=get_settings(),
+                                 environment_name="production")
+    assert found.status == "not_authorized"
+    assert opened.called is not tagged
+
+
+@pytest.mark.parametrize("tagged", [True, False])
+def test_ticket_confirmation_checks_the_connector_it_reads(tagged):
+    from app.services import objective_capability_binding as binding
+
+    scope = binding.BindingScope(ORG, "production", OTHER_ORG, OTHER_ORG, OTHER_ORG, OTHER_ORG, "sla-rescue")
+    rows = [_row("custom", "freshservice", tagged=tagged), dict(_row(), id="fhir-1")]
+    with patch.object(binding, "_scope_for_freshservice"), \
+            patch.object(binding, "_freshservice_tickets_get", side_effect=ToolValidationError("stop")) as read, \
+            pytest.raises(binding.CapabilityBindingRequired):
+        binding.bind_freshservice_ticket_input(_client(rows), get_settings(), scope=scope,
+                                               selected=binding.FreshserviceTicketInput(TAGGED, "4242", 4))
+    assert read.called is not tagged

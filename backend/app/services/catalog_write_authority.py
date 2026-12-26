@@ -153,14 +153,23 @@ def invoke_action_requires_write_approval(action: str) -> bool:
     1) F1 WRITE slice / labeled risk class always requires approval
     2) Catalog matrix row → ``catalog_action_requires_write_approval``
     3) Else suffix fallback (same last-resort used by chat/ReAct)
-    """
-    from app.connectors.action_catalog.f1_write_slice import requires_write_approval_always
-    from app.connectors.action_catalog.registry import get_action_spec
 
+    One tool can be called by several ids. If any of them is a write, all are.
+    """
+    from app.connectors.action_catalog.tool_aliases import equivalent_action_ids
     from app.connectors.sdk.registry import get_public_partner_action
+
     partner_spec = get_public_partner_action(action)
     if partner_spec is not None:
         return bool(partner_spec.requires_approval)
+    return _single_id_requires_write_approval(action) or any(
+        _single_id_requires_write_approval(name) for name in equivalent_action_ids(action) - {action})
+
+
+def _single_id_requires_write_approval(action: str) -> bool:
+    from app.connectors.action_catalog.f1_write_slice import requires_write_approval_always
+    from app.connectors.action_catalog.registry import get_action_spec
+
     spec = get_action_spec(action) if action else None
     risk_class = str(getattr(spec, "risk_class", "") or "") if spec is not None else ""
     if requires_write_approval_always(action, risk_class=risk_class):

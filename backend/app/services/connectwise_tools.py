@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.connectors.connectwise import ConnectWiseAPIError, create_service_ticket, list_companies
-from app.connectors.repository import get_connector
+from app.connectors.repository import get_connector, get_connector_by_type
 from app.services.tool_types import (
     NormalizedResult,
     ToolAuthExpiredError,
@@ -17,23 +17,15 @@ from app.services.tool_types import (
 def _connectwise_auth(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, str]]:
     from app.connectors.connector_tool_auth import resolve_connectwise_auth
 
-    connector_id = params.get("connector_id") or params.get("connectorId")
-    conn = None
+    # Same order as invoke_tool, whose PHI check covers the id it resolves.
+    connector_id = params.get("connector_id") or ctx.connector_id or params.get("connectorId")
     if connector_id:
+        # A named account is the only one this call may use. Never fall back to another.
         conn = get_connector(ctx.client, ctx.org_id, str(connector_id), environment_name=ctx.environment_name)
-    if not conn:
-        rows = (
-            ctx.client.table("connectors")
-            .select("*")
-            .eq("org_id", ctx.org_id)
-            .eq("type", "connectwise")
-            .eq("status", "active")
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        conn = rows[0] if rows else None
+        if conn and "connectwise" not in (conn.get("type"), conn.get("vendor")):
+            conn = None
+    else:
+        conn = get_connector_by_type(ctx.client, ctx.org_id, "connectwise", environment_name=ctx.environment_name)
     if not conn:
         raise ToolValidationError("No active ConnectWise connector found for org")
     cid = str(conn["id"])

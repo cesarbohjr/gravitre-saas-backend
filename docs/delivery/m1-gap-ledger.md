@@ -1886,3 +1886,37 @@ A failed or partial R2 result stands. There is no second opening.
 **Runbook.** The regression checklist no longer tells operators to run the disabled retention purge (CH-06). AUTO-3, Gate 3, code health and M1 remain OPEN.
 
 **CH-14 hosted result.** On `5f81bd516d2386c3b7831a078cee9281be1a96c6` / `638131c09c5b66d7c08dbf6b802bb3f12df9d937`, the [full backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51877477394) passed all ten shards and the MSP stack, and [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51877477337) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51877477368) checks passed. CH-14 is TESTED and INTEGRATED. Independent review is pending.
+
+### Final build 5e91eb44 rejected; connector and approval fixes · 2026-12-26 UTC
+
+**Disposition.** `5e91eb44a1d61464acf8ef62ad0ed235de96fb0d` / `c4091f469bd9dc3e41afaf9caa97ceefadb5b8d0` is **retired as the final build**. All 17 workflows passed on it, including the [eight journeys and comparison](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51878869272), the [full backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51878869342) and [research](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51878869312). Independent review then rejected the code, so those results are historical and certify nothing later. R2 was not opened. The held workflow file is unchanged.
+
+The reviewers named here are AI agents started by the implementing session. They did not write the changes, but they are not outside or human reviewers.
+
+| Item | Finding on 5e91eb44 | Change in this commit | Status |
+| --- | --- | --- | --- |
+| CH-14, P27-06 | The PHI connector check did not cover every form of a tool call | One check now covers every id of a tool, the connector the tool will use, ticket confirmation and resource lookup. Tools no longer substitute another account | IMPLEMENTED, TESTED locally, reviewer accepted for that scope |
+| CH-61, P27-04 | 14 write actions were classified differently under another id | One classification for all ids of a tool, asserted over the built-in and catalog ids; the reviewer checked nine lazily registered ids separately | IMPLEMENTED, TESTED locally, reviewer accepted |
+
+Behaviour changes: until HIPAA mode is ready, an organization with a tagged connector cannot use template or batch email, the same rule direct email already had. ConnectWise refuses an account it cannot use instead of choosing another.
+
+**CH-14 limit.** The evidence covers tool calls, ticket confirmation and resource lookup, not other paths or every kind of tool call. Real patient data still needs the outside compliance review.
+
+**Gate 3 evidence review.** A separate reviewer read the full records of all eight journeys. AUTO-3a and AUTO-3b: accept, synthetic scope. They found one receipt and one approval per executed run, no duplicates after a kill or reinstall, and no write in the rejected journey. **Gate 3: not accepted.** The export lacked the provider request log, scheduler log and planted-truth manifest, and "zero prompts" was a constant in the driver. This commit exports all three and logs every product API request by user and time. The new export has been composed with every CRM case but has not run in a hosted journey.
+
+**S2 scenario criteria: NOT PASSED.** [SCENARIO.md](m1-scenario-s2/SCENARIO.md) requires each research, reasoning and execution criterion to pass. The driver never gives the product's answer to that grader, so every run has recorded `s2_pass: false`, and the published summaries did not say so. A read-only assessment of the product output found:
+
+| Criteria | Assessment, not a grade |
+| --- | --- |
+| M0 | Passes |
+| R1, R3, Q3, Q4, E1 | Evidence is stored; only the mapping to the grader is missing. R3 currently has a weak reason |
+| R2, Q1, Q2 | Findings code exists but this journey never enables it. Run offline on the planted data it matches P1 to P3 and does not report P4. Q1 fails today because two of five recommendations tie to no finding. Q2 needs answer text that states the numbers |
+| E2, E3 | **Would fail.** The registered grader accepts only a follow-up task as the approved write, and there is no governed HubSpot task action. The journey creates or updates a deal |
+| E4, NC3 | Stored evidence exists. A reviewer must rule on whether deferring a failed Play is a changed approach. The refusal gives a code, not an explanation |
+| NC1, NC2 | Never run |
+
+No owner decision waives an S2 criterion. The sales findings are limited to qualification environments today, so passing S2 would not show that customers receive them. S2, Gate 1 and Gate 3 stay OPEN. The records now publish the per-criterion result.
+
+**R2 source rule, additions required by the reviewer.** (5) Commits after the candidate change only named `.md` records and the marker. (6) Every final check's run ID, head SHA, attempt and conclusion is recorded, with none pending, before the marker is added. (7) The marker is pushed as a single commit. (8) No known defect that needs a product change is open. The result is reported as scored on the marker commit, source-equivalent to the candidate.
+
+**Next.** Settle the S2 criteria, then freeze one new final build and run the final checks on it. M1 is not certified.

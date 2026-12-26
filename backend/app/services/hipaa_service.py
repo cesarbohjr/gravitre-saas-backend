@@ -15,6 +15,8 @@ REQUIRED_HIPAA_DATA_REGION = "us"
 PHI_SENSITIVE_ACTIONS = frozenset(
     {
         "email.send",
+        "email.send.template",
+        "email.batch.send",
         "webhook.post",
         "slack.post_message",
     }
@@ -229,16 +231,26 @@ def _provider_key(value: Any) -> str:
     return canonical_connector_vendor(str(value or "")).replace("_", "")
 
 
+def _action_providers(action: str) -> set[str]:
+    """Providers whose connector the action can run on, under any id of the same tool."""
+    from app.connectors.action_catalog.tool_aliases import equivalent_action_ids
+    from app.services.managed_service_desk_tools import ACTION_PREFIX_CONNECTOR_TYPES
+
+    prefixes = {name.split(".", 1)[0] for name in equivalent_action_ids(action)}
+    return {_provider_key(ACTION_PREFIX_CONNECTOR_TYPES.get(prefix, prefix)) for prefix in prefixes}
+
+
+def _row_providers(row: dict[str, Any]) -> set[str]:
+    return {_provider_key(row.get("type")), _provider_key(row.get("vendor"))} - {""}
+
+
 def _provider_has_phi_connector(client: Any, org_id: str, action: str) -> bool:
-    """True when a call naming no connector could resolve to a tagged one.
+    """True when a call that names no usable connector could resolve to a tagged one.
 
     Any tagged connector of the provider refuses, in any environment. A caller with several
     accounts names the untagged one.
     """
-    from app.services.managed_service_desk_tools import ACTION_PREFIX_CONNECTOR_TYPES
-
-    prefix = str(action or "").split(".", 1)[0].strip().lower()
-    provider = _provider_key(ACTION_PREFIX_CONNECTOR_TYPES.get(prefix, prefix))
+    providers = _action_providers(action)
     rows = (
         client.table("connectors")
         .select("id, type, vendor, phi_capable, deleted_at")
@@ -250,8 +262,8 @@ def _provider_has_phi_connector(client: Any, org_id: str, action: str) -> bool:
     for row in rows or []:
         if row.get("deleted_at") or not connector_handles_phi(row):
             continue
-        keys = {_provider_key(row.get("type")), _provider_key(row.get("vendor"))} - {""}
-        if not keys or provider in keys:
+        keys = _row_providers(row)
+        if not keys or providers & keys:
             return True
     return False
 
@@ -262,6 +274,10 @@ def enforce_hipaa_for_tool_invoke(
     action: str,
     connector_id: str | None,
 ) -> None:
+    """Refuse a tool call that could use a PHI-tagged connector before HIPAA mode is ready.
+
+    ``connector_id`` must be the one the executor will use.
+    """
     if client is None:
         return
 
@@ -278,25 +294,29 @@ def enforce_hipaa_for_tool_invoke(
     if not in_regulated_mode:
         return
 
-    if action in PHI_SENSITIVE_ACTIONS:
+    from app.connectors.action_catalog.tool_aliases import equivalent_action_ids
+
+    if PHI_SENSITIVE_ACTIONS & equivalent_action_ids(action):
         raise HipaaComplianceError(
             f"Tool action {action} is blocked until HIPAA mode is enabled with an accepted BAA"
         )
 
-    if not connector_id:
-        # The executor picks the provider's connector itself, so a tagged one must refuse here.
-        if _provider_has_phi_connector(client, org_id, action):
+    if connector_id:
+        row = (
+            client.table("connectors")
+            .select("id, type, vendor, phi_capable, deleted_at")
+            .eq("org_id", org_id)
+            .eq("id", connector_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if row and connector_handles_phi(row[0]):
             raise HipaaComplianceError(_PHI_CONNECTOR_BLOCKED)
-        return
+        if row and not row[0].get("deleted_at") and _row_providers(row[0]) & _action_providers(action):
+            return
 
-    row = (
-        client.table("connectors")
-        .select("id, phi_capable")
-        .eq("org_id", org_id)
-        .eq("id", connector_id)
-        .limit(1)
-        .execute()
-        .data
-    )
-    if row and connector_handles_phi(row[0]):
+    # Unnamed, or a connector this tool cannot run on: the executor may pick the provider's
+    # connector itself, so a tagged one must refuse here.
+    if _provider_has_phi_connector(client, org_id, action):
         raise HipaaComplianceError(_PHI_CONNECTOR_BLOCKED)
