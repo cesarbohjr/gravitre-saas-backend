@@ -1,6 +1,6 @@
 """Exercise the real receipt/approval/plan join, dated evidence and scheduler."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -429,17 +429,89 @@ def test_supporting_update_failure_adapts_review_and_records_evidence_backed_ver
     assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == terminal["id"]
 
 
-def test_a_set_aside_play_returns_only_after_it_succeeds():
+def _set_aside_objective(monkeypatch):
+    """Play a failed in the window; b and c are ready. ``status`` controls availability."""
+    from types import SimpleNamespace
+    db, contract = fixture()
+    contract.update(metricKey="won_revenue", unit="currency", sourceSystem="hubspot",
+                    verificationRecipe="crm-deal-progress", definition="Won revenue",
+                    target={"value": 100, "currency": "USD", "period": "month", "window": {
+                        "kind": "dated", "timezone": "UTC", "start": "2026-12-01", "end": "2026-12-31"}})
+    db.table("goals").update({"success_metrics": {"contract": contract}}).eq("id", OBJ).execute()
+    add_result(db, contract, 1, "a", won=False, dated=True)
+    current = add_plan(db, contract, 99)
+    db.table("goal_plans").update({"estimated_impact": {
+        **current["estimated_impact"], "planned_at": NOW.isoformat()}}).eq("id", current["id"]).execute()
+    monkeypatch.setattr(composer, "_now", lambda: NOW)
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
+    settings = SimpleNamespace(app_env="test", objective_verified_reuse_qualification_enabled=True)
+    status = dict.fromkeys("abc", "ready")
+
+    def discover(*_args, **kw):
+        resources = [{"playKey": k, "name": k, "objective": k, "movesPrimary": k == "b", "status": status[k],
+                      "capabilities": [], "approvals": [], "measurement": []} for k in "abc"]
+        return {"contract": deepcopy(kw["existing_contract"]), "resources": resources,
+                "plan": composer.recommend_plan(kw["existing_contract"], resources), "_strategy_evidence_complete": True}
+    monkeypatch.setattr(composer, "plan_objective", discover)
+
+    def states():
+        plan = composer.load_objective(db, ORG, OBJ)["plan"]
+        installs = {k: {"id": k, "operating_mode": "ACT WITH APPROVAL"} for k in "abc"}
+        return {r["playKey"]: r["state"] for r in composer.execution_requests(
+            [{"name": s["playKey"], **s} for s in plan["proposed_steps"]], installs, OBJ)}
+
+    def tick(days):
+        return composer.replan_due_objectives(db, org_id=ORG, now=NOW + timedelta(days=days), settings=settings)["replanned"]
+    assert tick(0) == 1 and states()["a"] == "not_started"
+    return db, contract, settings, status, states, tick
+
+
+@pytest.mark.parametrize("progress_readable", [True, False])
+def test_an_outage_does_not_release_a_set_aside_play(monkeypatch, progress_readable):
+    db, _, settings, status, states, tick = _set_aside_objective(monkeypatch)
+    status["a"] = "blocked"
+    composer.replan_objective(db, ORG, OBJ, environment_name="synthetic", settings=settings,
+                              reason="provider_unavailable", require_workspace_binding=True)
+    assert "a" not in states()
+    status["a"] = "ready"
+    if not progress_readable:
+        monkeypatch.setattr(composer, "objective_progress", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("unreadable")))
+    assert tick(8) == 1
+    assert states()["a"] == "not_started"
+
+
+def test_a_members_new_plan_holds_until_the_play_fails_again(monkeypatch):
+    db, contract, settings, _, states, tick = _set_aside_objective(monkeypatch)
+    result = composer.replan_objective(db, ORG, OBJ, environment_name="synthetic", settings=settings,
+                                       reason="requested", force=True, review_actor=ACTOR)
+    assert {"playKey": "a", "change": "no_longer_set_aside"} in result["changes"]
+    assert states()["a"] == "runnable"
+    assert tick(8) == 1 and states()["a"] == "runnable"  # the same failure does not override the member
+    impact = composer.load_objective(db, ORG, OBJ)["plan"]["estimated_impact"]
+    plan = {"steps": [{"playKey": k, "status": "ready", "movesPrimary": k == "b"} for k in "abc"]}
+    outcome = {**pace(db), "failedResultIds": {"a": ["later failure"]}}
+    assert composer._apply_dated_shortfall_review(plan, outcome, impact["releasedFailures"])
+    assert composer._set_aside(next(s for s in plan["steps"] if s["playKey"] == "a"))
+
+
+def test_a_set_aside_play_returns_after_a_verified_success_and_is_not_recommended():
     aside = {"playKey": "a", "name": "Play A", "movesPrimary": False, "status": "ready", "shortfallReview": {
         "disposition": "defer_failed_supporting_approach", "evidenceFingerprint": "a" * 64, "executionAuthorized": False}}
+    record = {"a": {"review": aside["shortfallReview"], "failedResultIds": ["r1"]}}
     for worked, kept in (([], True), (["a"], False)):
-        plan = {"steps": [{k: v for k, v in aside.items() if k != "shortfallReview"}]}
-        assert composer._keep_set_aside(plan, [aside], {"datedOutcome": {"successfulPlayKeys": worked}}) is kept
+        plan = {"steps": [{"playKey": "a"}]}
+        composer._carry_set_aside(plan, {"setAside": record}, {"datedOutcome": {"successfulPlayKeys": worked}}, requested=False)
+        composer._mark_set_aside(plan, plan["setAside"])
         assert composer._set_aside(plan["steps"][0]) is kept
+    from app.services.objective_recommendation_evidence import _plays_for_finding
+    step = {"playKey": "meeting-to-opportunity", "status": "ready"}
+    key = "verified_qualified_lead_increase"
+    assert _plays_for_finding(key, "won_revenue", {"steps": [step]})
+    assert not _plays_for_finding(key, "won_revenue", {"steps": [{**step, "shortfallReview": aside["shortfallReview"]}]})
     text = composer.summarize({"metricLabel": "Won revenue", "unit": "currency", "definition": "Won."},
                               {"constraints": [], "explanation": "Reviewed."},
                               {"steps": [aside, {"playKey": "b", "name": "Play B", "movesPrimary": False, "status": "ready"}]})
-    assert "Plan: Play B." in text and "Set aside: Play A." in text
+    assert "Plan: Play B." in text and "Set aside: Play A, after" in text
 
 
 def test_only_an_empty_read_is_described_as_missing_data():

@@ -1981,9 +1981,17 @@ One cause explains the failure. The stand-in CRM does not serve HubSpot's batch 
 **Fixes in this commit** (IMPLEMENTED, TESTED locally; hosted run and review pending):
 
 - Each finding names the ready Plays in the plan whose registry definition works on it.
-- A Play set aside after a verified result can no longer be started from the plan. Later revisions keep it aside until it succeeds or a member asks for a new plan, and the plan summary says so. This covers supporting Plays; a failed primary Play is still only moved down the order.
+- A Play set aside after a verified result can no longer be started from the plan. Later revisions keep it aside until it succeeds or a member asks for a new plan, and the plan summary says so. This covers supporting Plays when another Play is ready; a failed primary Play is still only moved down the order, and a Play can still be started directly outside the plan.
 - Both sentences now say what was read and counted. The refusal for a changed workflow no longer claims when it changed.
 - Lost deals are reported unless a win-rate decline already covers them.
 - The scenario's checks are stricter, as listed in SCENARIO.md. Run again on the records of 51898153793, they fail Q1 and E4 as the reviewer did.
 
 Known and not changed: a refused step in a workflow run still shows general text, with the explanation only in the audit record; and the stored outcome row for a lost deal carries its amount, although progress correctly counts zero.
+
+**Code re-review of `4cb7e70670e15e395738c2ef04d172d1cb3418dc`: REJECT for freezing.** The earlier code findings were confirmed fixed. Three gaps in the new set-aside behaviour were found, none allowing an unapproved write:
+
+1. An outage of the Play could release it, because the record was kept only on its plan step.
+2. A member's new plan released the Play, and a later scheduled plan set it aside again from the same old failure.
+3. A recommendation could name a Play that was set aside.
+
+Fixed in this commit (IMPLEMENTED, TESTED locally; hosted run and review pending). The record now sits on the plan and survives an outage. A member's release holds until the Play fails again. Recommendations skip Plays that are set aside. The change list shown for a requested plan names each Play that is no longer set aside.

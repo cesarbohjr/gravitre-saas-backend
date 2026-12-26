@@ -123,5 +123,7 @@ def scoped_target_pace(client: Any, org_id: str, goal: dict, environment: str,
             "evidenceCount": len(selected),
             "failedPlayKeys": sorted({d["playKey"] for d in selected if not d["won"]}),
             "successfulPlayKeys": sorted({d["playKey"] for d in selected if d["won"]}),
+            "failedResultIds": {key: sorted(d["resultId"] for d in selected if d["playKey"] == key and not d["won"])
+                                for key in sorted({d["playKey"] for d in selected if not d["won"]})},
             "evidenceRefs": [{"receiptId": d["receiptId"], "resultId": d["resultId"]} for d in selected]}
 

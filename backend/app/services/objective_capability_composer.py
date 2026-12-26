@@ -1391,6 +1391,7 @@ def plan_objective(
     research_actor_id: str | None = None,
     decision_at: datetime | None = None,
     without_result: set[str] | frozenset[str] = frozenset(),
+    set_aside: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     # A single internal decision clock is shared by the planner and ledger.
     decision_at = decision_at if decision_at is not None else _now()
@@ -1452,6 +1453,8 @@ def plan_objective(
             plan = recommend_plan(contract, resources, without_result=without_result)
     else:
         plan = recommend_plan(contract, resources, without_result=without_result)
+    if set_aside:
+        _mark_set_aside(plan, set_aside)
     if evidence_complete:
         plan["strategySelection"]["decisionAt"] = decision_at.isoformat()
     from app.services.objective_scenario_intelligence import evaluate_scenarios
@@ -1782,7 +1785,7 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
         lines.append("Plan: " + "; ".join(s["name"] for s in ready) + ".")
     paused = [s["name"] for s in plan["steps"] if _set_aside(s)]
     if paused:
-        lines.append("Set aside: " + "; ".join(paused) + ". Verified results show no progress on this goal from it.")
+        lines.append("Set aside: " + "; ".join(paused) + ", after verified results showed no progress on this goal.")
     for c in feasibility["constraints"][:3]:
         if c["kind"] in {"provider_unavailable", "connect", "degraded"}:
             lines.append(c["message"])
@@ -1894,6 +1897,7 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str, 
             **({"strategyReview": brief["strategyReview"]} if brief.get("strategyReview") else {}),
             **({"datedVerdict": brief["datedVerdict"]} if brief.get("datedVerdict") else {}),
             "planned_at": (planned_at or _now()).isoformat(),
+            **{key: plan[key] for key in ("setAside", "releasedFailures") if plan.get(key)},
             **({"strategySelection": plan["strategySelection"]} if isinstance(plan.get("strategySelection"), dict) else {}),
         },
     }
@@ -2207,17 +2211,41 @@ def _set_aside(step: dict[str, Any]) -> bool:
     return safe_normalize_stored_dict(step.get("shortfallReview")).get("disposition") == "defer_failed_supporting_approach"
 
 
-def _keep_set_aside(plan: dict[str, Any], previous: list[dict[str, Any]], progress: dict[str, Any] | None) -> bool:
-    """Carry a deferral into the next revision until the Play succeeds or a member asks for a new plan."""
-    worked = ((progress or {}).get("datedOutcome") or {}).get("successfulPlayKeys") or []
-    held = {s["playKey"]: s["shortfallReview"] for s in previous if _set_aside(s) and s["playKey"] not in worked}
-    kept = [s for s in plan.get("steps") or [] if s["playKey"] in held and not s.get("shortfallReview")]
-    for step in kept:
-        step["shortfallReview"] = deepcopy(held[step["playKey"]])
-    return bool(kept)
+def _mark_set_aside(plan: dict[str, Any], record: Any) -> bool:
+    """Mark the plan's steps that the objective's stored set-aside record names."""
+    held = safe_normalize_stored_dict(record)
+    marked = [s for s in plan.get("steps") or [] if s["playKey"] in held and not _set_aside(s)]
+    for step in marked:
+        step["shortfallReview"] = deepcopy(held[step["playKey"]]["review"])
+    return bool(marked)
 
 
-def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any]) -> bool:
+def _carry_set_aside(plan: dict[str, Any], impact: dict[str, Any], progress: dict[str, Any] | None, *,
+                     requested: bool) -> list[str]:
+    """Keep the set-aside record on the plan, not only on its steps: an unavailable Play has no step.
+
+    A Play leaves the record when a verified result succeeds or a member asks for a new plan.
+    The member's release covers the failures known then; a later failure sets the Play aside again.
+    Returns the Plays a member's request released.
+    """
+    outcome = safe_normalize_stored_dict(progress, key="datedOutcome")
+    failures = safe_normalize_stored_dict(outcome.get("failedResultIds"))
+    held = deepcopy(safe_normalize_stored_dict(impact.get("setAside")))
+    released = deepcopy(safe_normalize_stored_dict(impact.get("releasedFailures")))
+    freed = sorted(held) if requested else []
+    for key in freed:
+        released[key] = sorted({*released.get(key, []), *held.pop(key)["failedResultIds"]})
+    for key in outcome.get("successfulPlayKeys") or []:
+        held.pop(key, None)
+    for step in plan.get("steps") or []:
+        if _set_aside(step) and step["playKey"] in failures:
+            held[step["playKey"]] = {"review": deepcopy(step["shortfallReview"]),
+                                     "failedResultIds": list(failures[step["playKey"]])}
+    plan.update(setAside=held, releasedFailures=released)
+    return freed
+
+
+def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any], released: Any = None) -> bool:
     """Adapt recommendations only from exact, verified failed-only approaches.
 
     Keep the established ready-primary ordering rule. A supporting Play may
@@ -2241,7 +2269,10 @@ def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any])
     fingerprint = outcome.get("evidenceFingerprint")
     if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint):
         return False
-    failed_only = set(failed) - set(successful)
+    known, failures = safe_normalize_stored_dict(released), safe_normalize_stored_dict(outcome.get("failedResultIds"))
+    # A member already released these Plays knowing about every one of these failures.
+    accepted = {key for key in failed if failures.get(key) and set(failures[key]) <= set(known.get(key) or [])}
+    failed_only = set(failed) - set(successful) - accepted
     primary_slots = [i for i, step in enumerate(steps)
                      if step.get("status") == "ready" and step.get("movesPrimary") is True]
     primary = [steps[i] for i in primary_slots]
@@ -2474,17 +2505,20 @@ def replan_objective(
         if (outcome and outcome["status"] == "behind"
                 and (shortfall_signal or previous_impact.get("shortfallSignal"))
                 == "dated:behind:" + outcome["evidenceFingerprint"]
-                and _apply_dated_shortfall_review(brief.get("plan") or {}, outcome)
+                and _apply_dated_shortfall_review(brief.get("plan") or {}, outcome,
+                                                  previous_impact.get("releasedFailures"))
                 and isinstance(brief.get("feasibility"), dict)):
             brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
-    if (reason != "requested" and brief.get("plan") and _keep_set_aside(brief["plan"], previous, verified_progress)
-            and isinstance(brief.get("feasibility"), dict)):
-        brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
+    freed: list[str] = []
+    if brief.get("plan"):
+        freed = _carry_set_aside(brief["plan"], previous_impact, verified_progress, requested=reason == "requested")
+        if _mark_set_aside(brief["plan"], brief["plan"]["setAside"]) and isinstance(brief.get("feasibility"), dict):
+            brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
     if brief.get("plan"):
         brief["plan"]["strategyComparison"] = strategy_comparison(brief["plan"])
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
     after = {s["playKey"]: s.get("capabilityVendors") for s in new_steps}
-    changes = []
+    changes = [{"playKey": key, "change": "no_longer_set_aside"} for key in freed]
     for key in sorted(set(before) | set(after)):
         if key not in after:
             changes.append({"playKey": key, "change": "removed"})

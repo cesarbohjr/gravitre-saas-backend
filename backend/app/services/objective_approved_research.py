@@ -111,11 +111,14 @@ def observe_approved_goal_research(client: Any, settings: Any, org_id: str, envi
     brief = {}
     market = {"status": "not_run", "reason": "public_reader_unavailable", "sourceOfRecord": False}
     if advisory:
+        # The advice must not point to a Play this objective has set aside.
+        set_aside = ((goal.get("plan") or {}).get("estimated_impact") or {}).get("setAside")
         brief = plan_objective(
             client, org_id, contract["statement"], metric_key=contract["metricKey"],
             target=target.get("requested") if target.get("relative") else target.get("value"),
             period=target.get("period"), target_window=target.get("window"), constraints=contract.get("constraints"),
             environment_name=environment_name, settings=settings, planning_context=context,
+            **({"set_aside": set_aside} if set_aside else {}),
         )
         if not still_authorized():
             return None

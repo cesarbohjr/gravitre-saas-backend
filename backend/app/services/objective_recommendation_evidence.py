@@ -27,6 +27,8 @@ def verified_findings(source, observed, *, complete, connector):
 
 
 def describe_recommendations(contract, plan, packet):
+    from app.services.objective_capability_composer import _set_aside
+
     packet = packet or {}
     source, finding = packet.get("source") or {}, packet.get("verifiedFindings")
     selected = (plan.get("sourceGrounding") or {}).get("rankedPlayKeys") or []
@@ -35,7 +37,7 @@ def describe_recommendations(contract, plan, packet):
     options, seen = [], set()
     for option in plan.get("steps") or []:
         actions = option.get("capabilityActions") or {}
-        if option.get("playKey") not in selected or option.get("status") != "ready" or not actions:
+        if option.get("playKey") not in selected or option.get("status") != "ready" or _set_aside(option) or not actions:
             continue
         values = sorted({a for a in actions.values() if isinstance(a,str) and a})
         if not values or tuple(values) in seen:
@@ -67,11 +69,12 @@ _PLAY_READS = {
 def _plays_for_finding(key, metric, plan):
     """This plan's ready Plays whose registry definition works on the finding, in plan order."""
     from app.outcome_packs.registry import play_asset
+    from app.services.objective_capability_composer import _set_aside
 
     out = []
     for step in (plan or {}).get("steps") or []:
         play = play_asset(step.get("playKey"))
-        if step.get("status") != "ready" or play is None:
+        if step.get("status") != "ready" or _set_aside(step) or play is None:
             continue
         if key in _PLAY_READS:
             fits = any(_PLAY_READS[key] in group for group in play.capability_groups)
