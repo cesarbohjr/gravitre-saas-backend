@@ -1835,3 +1835,18 @@ Cesar assigned all Core, Nexus, Voice, Front and `core_review` work to this sess
 The full eight-journey run showed no product failure, and the reviewer found no masked or relabelled pass in it. Weakness: `user_messages_after_objective` is a constant in the driver. The reviewer accepted the zero-prompt claim from source, not from that field. Artifacts expire 30 days after each run.
 
 **CH-14 defect confirmed on `bcf1eb40`.** With HIPAA mode off and a tagged FHIR connector, `invoke_tool` refused `fhir.patients.search` when the call named the connector (`HIPAA_REQUIRED`, zero provider calls). It allowed the same call with no connector ID (one stubbed provider call). `enforce_hipaa_for_tool_invoke` returns when no ID is given, and the FHIR session lookup then selects the connector by type. Tested with a fake database and no network. Reachability from chat or workflows is not established. A fix changes product code and therefore needs a new candidate.
+
+### CH-14 fix, AUTO-3c scope decision and candidate change · 2026-12-26 UTC
+
+**Founder decisions.** Cesar approved fixing CH-14, retiring `bcf1eb40` as the final build, and judging AUTO-3c by whether a new connector works from its definition alone. The existing HubSpot-specific branches in shared code are accepted for M1. This is an explicit scope decision that relaxes the literal AUTO-3 wording. It is not a finding that the literal wording was met.
+
+**CH-14 · IMPLEMENTED, TESTED locally.** A call that names no connector is now refused with `HIPAA_REQUIRED` when the organization has any PHI-tagged connector of that provider and is not HIPAA-ready. The defect covered every tagged provider, not only FHIR. Untagged providers, other organizations, deleted connectors and HIPAA-ready organizations are unaffected. An organization with a tagged and an untagged account of one provider must name the untagged one.
+
+| Check | Result |
+| --- | --- |
+| [New regression tests](../../backend/tests/services/test_hipaa_unnamed_connector.py) | 15 of 15 pass with the fix; 9 of the same 15 fail on `bcf1eb40` |
+| PHI, FHIR and tool-dispatch suites | 118 passed, including the 15 above |
+| Lint suite | 379 passed |
+| Hosted backend regression | Started by this commit; result not yet recorded |
+
+**Candidate.** None selected. Results on `bcf1eb40` stay as historical evidence. AUTO-3, Gate 3, code health and M1 remain OPEN, and R2 stays sealed.

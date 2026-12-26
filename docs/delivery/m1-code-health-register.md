@@ -360,7 +360,7 @@ Recorded under Cesar's assignment of all lanes to this session. [Independent ver
 | CH-06 | Core: remains deferred. "Disabled" means the files do not parse. `REGRESSION_CHECKLIST.md` still tells operators to run the purge | Deferral acceptable |
 | CH-10 | Nexus concurs with retention. Criticality: `capability_router` high (live classification and preferred connector); `CognitivePlanner` medium (live turns, non-executable, failure is contained); `ReasoningPlannerService` low (advisory, needs confirmation) | Not acceptable without criticality; the values here were added afterwards and need review |
 | CH-12 | Nexus concurs: inactive, two readers and no producer | Acceptable in substance |
-| CH-14 | **Core does not confirm.** Both automatic tagging paths work and untag is refused by default. The use block can be bypassed when a FHIR call omits the connector ID | **OPEN** |
+| CH-14 | **Core does not confirm.** Both automatic tagging paths work and untag is refused by default. The use block could be bypassed when a call omits the connector ID. [Fixed and locally tested](m1-gap-ledger.md#ch-14-fix-auto-3c-scope-decision-and-candidate-change--2026-12-26-utc); hosted result and review pending | **OPEN** |
 | CH-22 | Core accepts retirement ownership and Nexus acknowledges. The safeguard stays | Retention acceptable |
 | CH-78 | Voice agrees to defer the CI guard. The script is in `apps/web/scripts/voice-playback-continuity/`. This does not waive the 300 ms p95 interruption requirement | Acceptable on that condition |
 

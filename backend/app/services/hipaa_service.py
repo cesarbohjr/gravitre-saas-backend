@@ -218,6 +218,44 @@ def connector_handles_phi(connector: dict[str, Any] | None) -> bool:
     return bool(connector.get("phi_capable"))
 
 
+_PHI_CONNECTOR_BLOCKED = (
+    "PHI-capable connectors cannot be used until HIPAA mode is enabled with an accepted BAA"
+)
+
+
+def _provider_key(value: Any) -> str:
+    from app.intelligence_packs.shared.auth_mode import canonical_connector_vendor
+
+    return canonical_connector_vendor(str(value or "")).replace("_", "")
+
+
+def _provider_has_phi_connector(client: Any, org_id: str, action: str) -> bool:
+    """True when a call naming no connector could resolve to a tagged one.
+
+    Any tagged connector of the provider refuses, in any environment. A caller with several
+    accounts names the untagged one.
+    """
+    from app.services.managed_service_desk_tools import ACTION_PREFIX_CONNECTOR_TYPES
+
+    prefix = str(action or "").split(".", 1)[0].strip().lower()
+    provider = _provider_key(ACTION_PREFIX_CONNECTOR_TYPES.get(prefix, prefix))
+    rows = (
+        client.table("connectors")
+        .select("id, type, vendor, phi_capable, deleted_at")
+        .eq("org_id", org_id)
+        .eq("phi_capable", True)
+        .execute()
+        .data
+    )
+    for row in rows or []:
+        if row.get("deleted_at") or not connector_handles_phi(row):
+            continue
+        keys = {_provider_key(row.get("type")), _provider_key(row.get("vendor"))} - {""}
+        if not keys or provider in keys:
+            return True
+    return False
+
+
 def enforce_hipaa_for_tool_invoke(
     client: Any,
     org_id: str,
@@ -246,6 +284,9 @@ def enforce_hipaa_for_tool_invoke(
         )
 
     if not connector_id:
+        # The executor picks the provider's connector itself, so a tagged one must refuse here.
+        if _provider_has_phi_connector(client, org_id, action):
+            raise HipaaComplianceError(_PHI_CONNECTOR_BLOCKED)
         return
 
     row = (
@@ -258,6 +299,4 @@ def enforce_hipaa_for_tool_invoke(
         .data
     )
     if row and connector_handles_phi(row[0]):
-        raise HipaaComplianceError(
-            "PHI-capable connectors cannot be used until HIPAA mode is enabled with an accepted BAA"
-        )
+        raise HipaaComplianceError(_PHI_CONNECTOR_BLOCKED)
