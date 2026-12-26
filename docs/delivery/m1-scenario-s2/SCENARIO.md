@@ -31,6 +31,7 @@ The original text gave follow-up tasks as an example, and the grader accepted on
 - The immutable fixture at `8048b76a` is unchanged. `scripts/ci/m1_s2_answer.py` patches the scratch copy of the grader for this scenario's own journey.
 - E2 is stricter than before: exactly one deal, with the same values and contact the approver was shown. A task, an update or a second deal fails.
 - R3 counts only market lookups made after the objective was submitted, because the missing-data controls also make some.
+- The scratch copy of the stand-in CRM also serves HubSpot's batch read, which the product uses to survey deals. The stand-in returned 404 for it, so the product could read only part of the planted data.
 - No other criterion changed. The fixture's manifest still names tasks as its write class; that label is part of its fixed hash.
 
 ## Pass criteria (all on registered evidence, one pinned commit and tree)

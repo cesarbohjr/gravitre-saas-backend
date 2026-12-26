@@ -1966,3 +1966,7 @@ The two earlier deferrals stand: physical-device voice interruption and the rema
 - Product change: with an empty CRM, the plan now says there is not enough data to analyze. It said only that no target could be established.
 
 S2, AUTO-3, Gate 3, code health and M1 stay OPEN. R2 is sealed.
+
+**First hosted S2 run: FAILED.** [Run 51894796425](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51894796425) on `17de11c27f1db673e724c323c4b88da264fc4961` / `099273e27f4a18a63c671f58ad2dc91c153011c0`: eight criteria passed (M0, R1, R3, Q3, Q4, NC1, NC2, NC3) and seven did not (R2, Q1, Q2, E1 to E4). The new record export worked in a hosted journey.
+
+One cause explains the failure. The stand-in CRM does not serve HubSpot's batch read (`POST /crm/v3/objects/0-3/batch/read`) and answered 404. The product then read deals one at a time, ran out of its time limit and correctly reported a partial survey with no findings. The unexpected request also failed the check for exactly one provider request, so the journey stopped after its one correct deal create, before measurement. The scenario's scratch copy now serves the batch read. The product was not changed for this.

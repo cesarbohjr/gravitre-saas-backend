@@ -1,9 +1,9 @@
 """Grade the S2 scenario from what the product stored, as its own journey.
 
 ``adapt`` adds one step to the registered CRM journey script. ``attach`` patches only
-the prepared scratch fixture: it serves the synthetic market source, runs the two
-missing-data controls through the product's plan route, builds the grader's input from
-stored product records, and applies the amended write rule in SCENARIO.md.
+the prepared scratch fixture: it serves the synthetic market source and HubSpot's
+batch read, runs the two missing-data controls through the product's plan route,
+builds the grader's input from stored product records, and applies the amended write rule in SCENARIO.md.
 Nothing here supplies an answer: a record the product did not store stays absent,
 and the grader then fails that criterion.
 """
@@ -228,6 +228,31 @@ EXACT = '''def _exact_create(approved, writes):
 '''
 
 
+# HubSpot's batch read, which the product uses to survey deals and the stand-in did not serve.
+# An id that is missing makes the reply partial, as HubSpot's does, and the product then refuses it.
+BATCH_ROUTE = '''                if path == "/crm/v3/objects/0-3/batch/read" and self.command == "POST":
+                    return self._batch_deals(tenant, body)
+'''
+BATCH = '''        def _batch_deals(self, tenant, body):
+            wanted = [str((i or {}).get("id")) for i in body.get("inputs") or []]
+            if not 1 <= len(wanted) <= 100:
+                self._record(tenant=tenant, kind="read", obj="deals", status=400)
+                return self._send(400, {"status": "error", "category": "VALIDATION_ERROR"})
+            held = {r["id"]: r for r in state.records(tenant, "deals")}
+            rows = [_project(held[i], body.get("properties")) for i in dict.fromkeys(wanted) if i in held]
+            missing = [i for i in wanted if i not in held]
+            code = 207 if missing else 200
+            self._record(tenant=tenant, kind="read", obj="deals", status=code, ids=[r["id"] for r in rows],
+                         cross=any(state.owner.get(i) not in (None, tenant) for i in missing))
+            out = {"status": "COMPLETE", "results": rows}
+            if missing:
+                out.update(numErrors=1, errors=[{"status": "error", "category": "OBJECT_NOT_FOUND",
+                                                 "context": {"ids": missing}}])
+            return self._send(code, out)
+
+'''
+
+
 def _once(path, old, new, count=1):
     text = path.read_text()
     if text.count(old) != count:
@@ -245,6 +270,10 @@ def attach(fixture):
     _once(grader, 'if r.get("kind") == "market" and r.get("at", 1e18) < (rb.get("answer_at") or 0)]',
           'if r.get("kind") == "market" and (rb.get("objective") or {}).get("submitted_at", 1e18) '
           '< r.get("at", 1e18) < (rb.get("answer_at") or 0)]')
+    server = fixture / "s2_crm_fixture_server.py"
+    route = "                m = _SEARCH.match(path)\n"
+    _once(server, route, BATCH_ROUTE + route)
+    _once(server, "        def _associate(self,", BATCH + "        def _associate(self,")
     connect = 'for label, hdrs, tenant in (("requester", requester, "acme"), ("second tenant", other, "other")):\n'
     _once(driver, connect, 'import m1_s2_answer\napi.state.objective_market_fixture_origin = fixture_base\n'
                            'm1_s2_answer.run_control("no_crm", http, requester, state, STATEMENT)\n' + connect)
