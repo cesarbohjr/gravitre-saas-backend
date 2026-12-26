@@ -1,5 +1,7 @@
 # M1 gap ledger (Nexus, M1 delivery owner)
 
+**Current status · 2026-12-26:** M1 CERTIFIED for the reduced, synthetic engineering scope only, on `e03579a4`. [Record and limits](#m1-certified-for-the-reduced-synthetic-engineering-scope--2026-12-26-utc). Earlier OPEN statuses below are history.
+
 [Current M1 review matrix and next handoff](branch-consolidation-20261216/README.md#m1-closeout-evidence-matrix--2026-12-20) • Gates 1–4 OPEN. Independent AUTO-3 acceptance is scoped to 4ce3a64f. The earlier review below remains historical.
 
 **NEXUS-DG-001 • Stale execution refused • Gate 4 PARTIAL.** [36b74caee3ab0c316557b3f7104271d43f3dc7ac](https://github.com/cesarbohjr/gravitre-saas-backend/commit/36b74caee3ab0c316557b3f7104271d43f3dc7ac) / tree `521a6de872c2ed02a0c27689b1e4cdd3cb55394d`. [Matched signed test](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50656893338/job/156310734537#step:6:1) passed with zero skips. With five verified synthetic losses fixed, the unconfirmed replacement and the superseded revision each received HTTP 409 in the corresponding arm. The current revision reached Play entry in each arm. No workflow started and no credit was added. [Scope and independent review handoff](branch-consolidation-20261216/README.md#signed-strategy-review-and-execution--36b74cae). Native effectiveness remains open.
@@ -2198,3 +2200,24 @@ The workflow reports 80 of 80 exact replays, 80 stored decisions, two tests pass
 **Not covered, and staying NOT PASSED or NOT RUN:** physical-device voice interruption; the live witness, blinded and three-way quality comparisons, canary and promotion; NEXUS-LEARN-001; complete cross-surface parity; audible explanation; decision latency and cost; the four live-provider cases and real-world F7; CH-21, CH-44, CH-63, CH-64, CH-65, CH-68, CH-69, CH-76, CH-77, P27-01 and DEC-017; the remaining 43-finding items; the held CRM study; the historical audit. The [accepted gaps](#owner-decisions-before-r2--2026-12-26-utc) keep their deadlines.
 
 M1 stays OPEN until Cesar explicitly accepts. Nothing here authorizes a release, production deployment, live data, production learning or a customer-readiness claim.
+
+### M1 certified for the reduced synthetic engineering scope · 2026-12-26 UTC
+
+**Owner acceptance.** Asked whether he accepts M1 on `e03579a4` as certified for the reduced, synthetic engineering scope with its stated limits, Cesar answered: "Yes I do".
+
+**COMPLETION NOTICE · M1 CERTIFIED, approved synthetic engineering scope only.**
+
+| Field | Record |
+| --- | --- |
+| Certified build | `e03579a4126b67e8d8d11b08e3e60e089fc0cdaa` / `bed50fd6224892e37e90f7e8a93cd638029654a7` |
+| Requirements accepted | S1, S2, AUTO-1 to AUTO-6, Gate 3, F7 synthetic. AUTO-3c and G3-10 on the owner's recorded readings |
+| Evidence | [18 final checks](#final-run-on-e03579a4--2026-12-26-utc), [reviews](#independent-ai-reviews-of-e03579a4--2026-12-26-utc), [R2 result](#r2-result--2026-12-26-utc), [R2 review and closeout record](#r2-review-and-m1-closeout-record--2026-12-26-utc) |
+| Reviewers | Separate AI agents started by the implementing session, not outside or human reviewers |
+| Capability shown | A goal runs through planning, separate approval, exact execution, crash recovery without duplicate writes, independent readback, adjustment and saved learning, for tickets and CRM on one engine, with synthetic data and simulated providers |
+| Unlocks | M2 and M3 work that depends on this engine may start from this build |
+
+**Not certified.** The original full M1 scope and the full code-health gate. Every item under "Not covered" and "R2 limits" in the closeout record stays NOT PASSED, NOT RUN or DEFERRED, and the accepted gaps keep their deadlines. The automated `*_certified` fields in the run artifacts stay false.
+
+**Not authorized.** Production deployment, changes to `main`, managed database changes, live providers or data, real patient data, production learning, or claims of customer readiness, voice speed, better decisions or increased sales.
+
+**Next.** Work due before deployment: CH-76, P27-01 and DEC-017. Any release needs its own authorization.

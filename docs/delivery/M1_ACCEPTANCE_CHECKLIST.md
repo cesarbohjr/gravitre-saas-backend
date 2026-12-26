@@ -4,13 +4,14 @@
 
 - [x] **Nexus / NEXUS-LEARN-001, F7. Synthetic engineering acceptance.** On the exact M1 development candidate, exercise the pre-breach decision and warning path with at least 60 deterministic, source-traceable synthetic ticket cases in a locked chronological holdout. Bind each decision to workspace, ticket, original deadline, observation time, source, consent and model version; use only pre-decision features. Independently review the exact run, reproducible labels and frozen baseline. Require no extra missed breaches or false alerts, an improvement on at least one preset warning metric, safe abstention/refusal and no replay duplicates. The [80-case synthetic v2 pass](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50759354725) is scoped disposable-candidate evidence; it does not by itself show the shipped path on the final M1 build or certify Gate 4.
 - [Accepted synthetic result on dfb12c0f](m1-gap-ledger.md#m1-independent-review-on-dfb12c0f) · [80-ticket archive](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50999827863/artifacts/17522770954). Independently verified 80 traces and exact replays. Misses 12 → 8, false alerts 13 → 13, mean warning lead 24.80 → 34.53 minutes. Cohort spent.
+- [Accepted synthetic result on e03579a4](m1-gap-ledger.md#r2-review-and-m1-closeout-record--2026-12-26-utc), scored on `799af547`, source-equivalent. Misses 12 → 8, false alerts 6 → 6, mean warning lead 26.92 → 34.68 minutes. Cohort spent.
 - **Real-world effectiveness: DEFERRED by founder direction, not passed.** Retain the requirement for at least 60 independently human-reviewed, source-linked nonsynthetic ticket labels and a chronological holdout before claiming real-world effectiveness. This is no longer an M1 engineering certification prerequisite. No new access, paid or live provider activity, production changes, or learning activation authorized; all other M1 criteria and independent sign-off are unchanged.
 
 **M1 · Integration · NEXUS-LEARN-001 F7 OPEN.** [8c1d4e13f15df5249b5420c3bd3eabc9d1f24854](https://github.com/cesarbohjr/gravitre-saas-backend/commit/8c1d4e13f15df5249b5420c3bd3eabc9d1f24854) / `53cfa472c80f136c06d050ab54a23ef7d1a6fc1e` · [scratch run 50939141471](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50939141471/job/157250561764#step:6:1) · [archive](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50939141471/artifacts/17497396937). Two tests passed with zero skips on 80 scratch decisions and exact replays. [Reserved 80-ticket evaluation and independent review](branch-consolidation-20261216/README.md#f7-scratch-preflight-and-reserved-holdout) remain pending. No holdout score.
 
 **M1 · NEXUS-LEARN-001 F7 · Integration · OPEN.** [Scratch reconciliation after CH-23](branch-consolidation-20261216/README.md#f7-scratch-reconciliation-after-ch-23) · [b3fe59384cb0b7c8ae172f20fd8df599acee062e](https://github.com/cesarbohjr/gravitre-saas-backend/commit/b3fe59384cb0b7c8ae172f20fd8df599acee062e) / `4a8b0b6da2c83f8f5e813892ee45812459bdc9dd` · [scratch run 50958525752](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50958525752/job/157315034481#step:6:1) · [archive 17506051126](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50958525752/artifacts/17506051126). All 13 source hashes matched. Two tests passed with zero skips. All 80 scratch predictions and warning decisions matched the original inputs and results, with 80 stored traces and 80 exact replays. The original marker remains intact. [Final scoring](m1-f7-protocol.md#run-control) requires the reconciled scratch digest, the approved integrated build and independent review. No reserved labels opened.
 
-**Status:** NOT CERTIFIED. **M1 owner:** Nexus. **Repository:** `cesarbohjr/gravitre-saas-backend`. **[Current independent review handoff](branch-consolidation-20261216/README.md#m1-closeout-evidence-matrix--2026-12-20).** Issue #638 is historical.
+**Status:** M1 CERTIFIED on 2026-12-26 for the approved reduced, synthetic engineering scope only, on `e03579a4126b67e8d8d11b08e3e60e089fc0cdaa` / `bed50fd6224892e37e90f7e8a93cd638029654a7`. [Certification record and limits](m1-gap-ledger.md#m1-certified-for-the-reduced-synthetic-engineering-scope--2026-12-26-utc). The original full scope is NOT CERTIFIED. Not a release approval. **M1 owner:** Nexus. **Repository:** `cesarbohjr/gravitre-saas-backend`. **[Current independent review handoff](branch-consolidation-20261216/README.md#m1-closeout-evidence-matrix--2026-12-20).** Issue #638 is historical.
 
 **NEXUS-DG-001 • Stale execution refused • Gate 4 PARTIAL.** [36b74caee3ab0c316557b3f7104271d43f3dc7ac](https://github.com/cesarbohjr/gravitre-saas-backend/commit/36b74caee3ab0c316557b3f7104271d43f3dc7ac) / tree `521a6de872c2ed02a0c27689b1e4cdd3cb55394d`. [Matched signed test](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50656893338/job/156310734537#step:6:1) passed with zero skips. With five verified synthetic losses fixed, the unconfirmed replacement and the superseded revision each received HTTP 409 in the corresponding arm. The current revision reached Play entry in each arm. No workflow started and no credit was added. [Scope and independent review handoff](branch-consolidation-20261216/README.md#signed-strategy-review-and-execution--36b74cae). Native effectiveness remains open.
 
@@ -47,9 +48,9 @@ S1 and S2 are acceptance scenarios for the **same engine**: the canonical decisi
 - **Independent reviewer:** certifies the final evidence. Nexus doesn't certify its own work alone.
 
 ## Gate 1 — Registered journeys (one pinned commit and tree for all)
-- [ ] **S1:** frozen SLA Objective journey (Freshservice): clean, plus restart/reinstall. Contract is on the qualification branch.
-- [ ] **S2:** open objective "Increase sales next month", graded for research, reasoning and execution. Contract: `docs/delivery/m1-scenario-s2/SCENARIO.md`. Owner decisions of 2026-12-26 on the allowed write and on items moved out of M1 (all NOT PASSED): [gap ledger](m1-gap-ledger.md#owner-decisions-and-the-s2-journey--2026-12-26-utc).
-- [ ] **Same engine:** the decision records of S1 and S2 show the same spine stages and code path. A divergence is a FAIL, not a scenario detail.
+- [x] **S1:** accepted on `e03579a4`, synthetic scope. Frozen SLA Objective journey (Freshservice): clean, plus restart/reinstall. Contract is on the qualification branch.
+- [x] **S2:** accepted on `e03579a4`, synthetic scope. Open objective "Increase sales next month", graded for research, reasoning and execution. Contract: `docs/delivery/m1-scenario-s2/SCENARIO.md`. Owner decisions of 2026-12-26 on the allowed write and on items moved out of M1 (all NOT PASSED): [gap ledger](m1-gap-ledger.md#owner-decisions-and-the-s2-journey--2026-12-26-utc).
+- [x] **Same engine:** accepted on `e03579a4`, synthetic scope, with AUTO-3c on the owner's reading. The decision records of S1 and S2 show the same spine stages and code path. A divergence is a FAIL, not a scenario detail.
 
 ## Gate 2 — Product-agent autonomy (mandatory for M1; not deferred to M2)
 Owner decision, 2026-12-13. The product agent must achieve business objectives, not just answer questions or call tools when told to.
@@ -160,10 +161,10 @@ M1 doesn't get a final PASS until one **unattended** run on the pinned build dem
 Mandatory for M1. None of these is deferred to M2 or M3.
 **Reduced M1 scope, founder decisions of 2026-12-25 and 2026-12-26.** Unchecked items marked DEFERRED are not passed. [Record](m1-gap-ledger.md#final-build-scope-and-r2-source-rule--2026-12-26-utc).
 - [ ] NEXUS-LEARN-001 capability audit · **DEFERRED past M1, not passed**
-- [ ] NEXUS-DG-001 Decision Genome acceptance · live witness, blinded comparison, three-way quality comparison and canary or promotion test **DEFERRED past M1, not passed**; the remaining conditions stay in M1
+- [ ] NEXUS-DG-001 Decision Genome acceptance · live witness, blinded comparison, three-way quality comparison and canary or promotion test **DEFERRED past M1, not passed**. Complete cross-surface parity is also **DEFERRED, not passed**; audible explanation and decision latency and cost are **DEFERRED, NOT RUN** ([owner decision](m1-gap-ledger.md#owner-decisions-before-r2--2026-12-26-utc))
 - [ ] Physical-device Voice interruption, 300 ms p95 · **DEFERRED past M1, not passed**
   - Engineering evidence: [execution-feedback contamination safeguard recovered from historical #632](branch-consolidation-20261216/README.md#2026-12-17--nexus-execution-feedback-contamination-safeguard-recovered). This restores strict-boolean neutral execution telemetry, not verified business learning or DG certification. Hosted full gate and other original conditions remain open.
-- [ ] Code-health gate
+- [ ] Code-health gate · full gate **NOT MET**. Every item has a [recorded disposition](m1-code-health-register.md#final-build-rulings--2026-12-26-utc) for the reduced M1 scope
 
 ### Gate 4 assessment against the original conditions — 2026-12-18 (Claude Nexus)
 
@@ -195,9 +196,10 @@ Gate 4 stays NOT MET. Capability audit re-checked on `development` `04eaf74fb` w
 - Gate totals: 117 BLOCKED (102 unverified, 8 partial, 5 dormant, 2 gated; two entries moved to partial by `a2006f9d6`). What remains needs a paid judge, owner dispositions (retire, keep gated or wire), or independent acceptance; none of it is Nexus's to close.
 
 ## Certification
-- [ ] Gates 1–4 pass on one pinned commit and tree.
-- [ ] Independent reviewer sign-off. [Final review owner](branch-consolidation-20261216/README.md#evidence-for-one-independent-m1-review-build) `core_review` [withheld approval on dfb12c0f](m1-gap-ledger.md#m1-independent-review-on-dfb12c0f) at Gate 4.
-- [ ] Owner acceptance.
+- [ ] Gates 1–4 pass in full on one pinned commit and tree. Not met: Gate 4 items were deferred.
+- [x] Reduced-scope gates accepted on `e03579a4`: Gates 1–3 and the Gate 4 items kept in scope.
+- [x] Independent sign-off for the reduced scope on `e03579a4`, by separate AI reviewers started by the implementing session, not outside or human reviewers. Earlier history: [Final review owner](branch-consolidation-20261216/README.md#evidence-for-one-independent-m1-review-build) `core_review` [withheld approval on dfb12c0f](m1-gap-ledger.md#m1-independent-review-on-dfb12c0f) at Gate 4.
+- [x] Owner acceptance. Cesar accepted the reduced scope and its limits on 2026-12-26. [Record](m1-gap-ledger.md#m1-certified-for-the-reduced-synthetic-engineering-scope--2026-12-26-utc).
 
 Live providers, production data, managed database changes and spending each still need separate owner approval. This checklist authorizes none of them.
 
