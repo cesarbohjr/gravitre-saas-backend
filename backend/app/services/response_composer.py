@@ -139,6 +139,7 @@ _ACTION_PENDING_TYPES = frozenset(
         "create_workflow",
         "execute_workflow",
         "run_agent_task",
+        "start_goal",
     }
 )
 

@@ -262,3 +262,36 @@ def test_current_saved_revision_is_said_once_after_the_measurement(message):
 def test_no_unrecognized_revision_text_is_spoken(other):
     read = _read(planRevisionExplanation=other)
     assert render_goal_progress(read, conversation_id=CONV) == render_goal_progress(_read(), conversation_id=CONV)
+
+
+@pytest.mark.parametrize("run,said", [
+    ({"status": "pending_approval", "approvalStatus": "pending"}, "Its latest run is waiting for approval."),
+    ({"status": "completed", "approvalStatus": "approved"}, "Its latest run was approved and has finished."),
+    ({"status": "failed", "approvalStatus": "approved"}, "Its latest run was approved and failed."),
+    ({"status": "completed", "approvalStatus": None}, "Its latest run has finished."),
+    ({"status": "cancelled", "approvalStatus": "rejected"}, "Its latest run was not approved."),
+])
+def test_the_latest_run_is_said_apart_from_any_result(run: dict[str, Any], said: str) -> None:
+    line = render_goal_progress(_read(latestRun={"runId": "r-1", **run}), conversation_id=CONV)
+    assert line is not None and line.startswith(said)
+    assert "Nothing has been verified for this goal yet." in line  # Finished is not verified.
+    assert "r-1" not in line
+
+
+def test_an_unknown_run_state_is_not_guessed() -> None:
+    line = render_goal_progress(_read(latestRun={"runId": "r-1", "status": "odd", "approvalStatus": "approved"}),
+                                conversation_id=CONV)
+    assert line is not None and "latest run" not in line
+
+
+def test_the_read_names_the_newest_run_the_goals_page_links() -> None:
+    from app.services.objective_progress_read import _latest_run
+
+    runs = [{"runId": "new", "status": "completed", "approvalStatus": "approved", "approvals": []}, {"runId": "old"}]
+    links = {"linkedRecords": {"status": "available", "runs": runs}}
+    # A partial list may be missing the newest run, so nothing is named as the latest.
+    assert _latest_run({**links, "attributionStatus": "partial"}) == {}
+    assert _latest_run({**links, "attributionStatus": "available"}) == {
+        "latestRun": {"runId": "new", "status": "completed", "approvalStatus": "approved"}}
+    assert _latest_run({"linkedRecords": {"status": "unavailable", "runs": []}}) == {}
+    assert _latest_run({}) == {}

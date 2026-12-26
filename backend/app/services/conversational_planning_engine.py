@@ -56,6 +56,15 @@ ADVISORY_PLAN_FIRST = re.compile(
 )
 
 
+# "How is my goal reduce SLA breaches doing?" reads a saved Goal. The Goal's own name
+# holds the planning words, and a plan staged for it would sit open over the next turn.
+_GOAL_STATUS_QUESTION = re.compile(
+    r"^(?!.*\bplan\b)\W*(?:how(?:'s|\s+is|\s+are)|what(?:'s|\s+is)\s+the\s+(?:status|progress|state)|"
+    r"any\s+(?:update|progress|news)|where\s+(?:is|are))\s+(?:(?:of|on|with|for)\s+)?(?:my|our|the)\s+(?:[\w-]+\s+){0,3}(?:goals?|objectives?)\b",
+    re.I,
+)
+
+
 def is_advisory_plan_first(query: str) -> bool:
     """True when the user asked for a plan without execution."""
     return bool(ADVISORY_PLAN_FIRST.search(query or ""))
@@ -89,6 +98,8 @@ class ConversationalPlanningEngine:
     async def should_plan(self, classification: dict[str, Any], query: str) -> bool:
         # Shape (b): do not detour governed writes into advisory scaffolding.
         if is_direct_connector_write_intent(query):
+            return False
+        if _GOAL_STATUS_QUESTION.search(query or ""):
             return False
         # Business objectives ("reduce SLA breaches", "150 qualified leads a month")
         # are planned once, by the kernel's objective planner, and persisted as the

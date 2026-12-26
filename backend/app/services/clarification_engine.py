@@ -435,7 +435,11 @@ class ClarificationEngine:
         # Word-boundary only — substring "it" in "waitlist" / "this" in free text
         # used to fire a generic "Which item…" and drop named-vendor intents
         # (Twilio/SendGrid/Gmail) onto the wrong clarify path (Phase 1 breadth).
-        pronoun_hit = bool(re.search(r"\b(it|this|that|them)\b", lowered))
+        # "this quarter" / "that week" is a date, not a reference to an item.
+        pronoun_hit = bool(re.search(
+            r"\b(it|them|(?:this|that)(?!\s+(?:day|week|month|quarter|year|morning|afternoon|evening)\b))\b",
+            lowered,
+        ))
         if confidence < self.CLARIFICATION_THRESHOLD and pronoun_hit:
             if not clarified.get("resolved_entity"):
                 # Phase 5 — user corrections ("actually / I meant / use X instead")

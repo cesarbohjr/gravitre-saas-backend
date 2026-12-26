@@ -1,0 +1,86 @@
+"""Run the real app.main:app with only the two speech providers replaced.
+
+Deepgram becomes a scripted transcriber that speaks once enough real PCM has
+arrived; ElevenLabs becomes a tone. The words come from the stub process, so the
+app itself never knows it is under test. Everything between them (socket auth,
+turn control, planner, write gate, Goal start, persistence, speech) is product code.
+Every speech event is written with a wall-clock time to M2_SPEECH_LOG.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.request
+
+KEEP = {k: os.environ.get(k) for k in (
+    "SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_JWT_SECRET", "OPENAI_API_KEY",
+    "VOICE_DEEP_ACK_SECONDS")}
+from tests.e2e import pipecat_voice_harness_server as audio  # noqa: E402  (overwrites its own env values)
+
+for key, value in KEEP.items():
+    os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
+
+from app.services.pipecat_voice import pipeline  # noqa: E402
+from app.services.pipecat_voice.stt_factory import STT_FLUX  # noqa: E402
+
+LOG = open(os.environ["M2_SPEECH_LOG"], "a", buffering=1)  # noqa: SIM115
+
+
+def note(event: str, **fields) -> None:
+    LOG.write(json.dumps({"at": time.time(), "event": event, **fields}) + "\n")
+
+
+class SpokenText(audio.ScriptedFluxSTT):
+    """The harness transcriber, one utterance per session, taken from the stub process."""
+
+    def __init__(self, conversation: str, user: str) -> None:
+        url = f"{os.environ['M2_STUB_URL']}/_m2/utterance?conversation={conversation}"
+        with urllib.request.urlopen(url, timeout=5) as response:
+            self.text = json.loads(response.read())["text"]
+        self.conversation, self.user = conversation, user
+        super().__init__(script={"mode": "m2"})
+
+    def _plan(self, script):  # noqa: D102 - speech starts, then the final transcript 750 ms of audio later
+        return [(0.0, "start", ""), (0.0, "interim", self.text), (750.0, "final", self.text)]
+
+    async def _emit(self, event, text, audio_ms):
+        if event == "final":
+            note("request_accepted", conversation=self.conversation, text=text)
+        audio.USER_ID = self.user
+        await super()._emit(event, text, audio_ms)
+
+
+class TimedTone(audio.ToneTTS):
+    def __init__(self, conversation: str) -> None:
+        self.conversation = conversation
+        super().__init__()
+
+    async def run_tts(self, text, context_id):
+        first = True
+        async for frame in super().run_tts(text, context_id):
+            if first and frame is not None:
+                # The first PCM frame exists here. Browser playback is not observed.
+                note("first_audio_frame_ready", conversation=self.conversation, text=text)
+                first = False
+            yield frame
+
+
+build = pipeline.build_pipecat_voice_task
+
+
+def with_stand_in_speech(**kw):
+    note("session", conversation=kw["conversation_id"], user=kw["user_id"], org=kw["org_id"])
+    kw.pop("stt_provider", None)
+    return build(**kw, stt_service=SpokenText(kw["conversation_id"], kw["user_id"]),
+                 tts_service=TimedTone(kw["conversation_id"]),
+                 stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "m2_scripted"})
+
+
+pipeline.build_pipecat_voice_task = with_stand_in_speech
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app.main:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="info")

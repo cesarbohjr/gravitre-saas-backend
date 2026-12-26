@@ -59,7 +59,7 @@ AGENT_CREATE = re.compile(
 )
 
 PLATFORM_TASK_TYPES = frozenset(
-    {"create_agent", "create_workflow", "execute_workflow", "run_agent_task", "create_assignment"}
+    {"create_agent", "create_workflow", "execute_workflow", "run_agent_task", "start_goal", "create_assignment"}
 )
 
 ASSIGNMENT_CREATE = re.compile(
@@ -161,6 +161,11 @@ _RAISED_TASK_COPY: dict[str, tuple[str, str, str, str]] = {
         "Agent task", "/agents",
         "I couldn't start the agent task, and nothing ran. Say yes to try again.",
         "I couldn't confirm whether the agent task ran or what it changed. Check the agent's activity before trying again.",
+    ),
+    "start_goal": (
+        "Goal", "/goals",
+        "I couldn't start the goal, and nothing ran. Say yes to try again.",
+        "I couldn't confirm whether the goal started. Check its runs before trying again.",
     ),
     "default": (
         "Action", "/ai",
@@ -451,6 +456,8 @@ class ConversationalExecutionService:
             return bool(clarified.get("workflow_goal"))
         if task_type == "execute_workflow":
             return bool(clarified.get("workflow_id") or clarified.get("query"))
+        if task_type == "start_goal":
+            return bool(clarified.get("objective_id") and clarified.get("revision_id"))
         if task_type == "run_agent_task":
             return bool(clarified.get("task") and (clarified.get("agent_id") or clarified.get("agent_name")))
         return False
@@ -478,6 +485,12 @@ class ConversationalExecutionService:
                 f"I'll run **{wf_name}** now.{goal_line}\n\n"
                 "It might send emails or update other tools. Okay to go ahead?\n\n"
                 "Reply **yes** to run it, or **no** to cancel."
+            )
+        if task_type == "start_goal":
+            return (
+                f"I'll start the goal **{clarified.get('goal_name') or 'you named'}**.\n\n"
+                "Changes to connected apps still wait for approval in Gravitre.\n\n"
+                "Reply **yes** to start it, or **no** to cancel."
             )
         if task_type == "run_agent_task":
             agent_name = str(clarified.get("agent_name") or "the agent")
@@ -655,6 +668,8 @@ class ConversationalExecutionService:
             )
             if task_type == "execute_workflow":
                 decline_msg = "No problem — I won't execute that workflow. Tell me when you'd like to try again."
+            elif task_type == "start_goal":
+                decline_msg = "No problem — I won't start that goal. Tell me when you'd like to try again."
             elif task_type == "run_agent_task":
                 decline_msg = "No problem — I won't run that agent task. Tell me when you'd like to try again."
             else:
@@ -966,6 +981,8 @@ class ConversationalExecutionService:
                     conversation_id=conversation_id,
                     progress=progress,
                 )
+            elif task_type == "start_goal":
+                result = await self._start_goal(org_id, user_id, clarified, client, progress=progress)
             elif task_type == "run_agent_task":
                 result = await self._run_agent_task(org_id, user_id, clarified, client, progress=progress)
             else:
@@ -1575,6 +1592,60 @@ class ConversationalExecutionService:
             },
             outcome_verified=verified,
             error_code=None if success else "workflow_run_failed",
+        )
+
+    async def _start_goal(
+        self, org_id: str, user_id: str, clarified: dict[str, Any], client: Any,
+        progress: dict[str, Any] | None = None,
+    ) -> ExecutionResult:
+        """Start the confirmed Goal revision. A start is never reported as a result."""
+        from app.services.assistant_goal_start import start_goal
+        from app.services.conversation_write_guard import assert_org_write_allowed
+        from app.workflows.audit import write_audit_event
+
+        assert_org_write_allowed(org_id, actor_id=user_id, resource="saved Goal start")
+        goal_id, revision = str(clarified["objective_id"]), str(clarified["revision_id"])
+        name = str(clarified.get("goal_name") or "Goal")
+
+        def audit(action: str, **metadata: Any) -> None:
+            write_audit_event(
+                client, org_id=org_id, actor_id=user_id or "system", action=action,
+                resource_type="goal", resource_id=goal_id,
+                metadata={"action": "assistant.start_goal", "revision_id": revision, **metadata},
+            )
+
+        audit("tool.invoke.requested")
+        await _begin_main_call(progress)
+        output = await start_goal(
+            client, self.settings, org_id=org_id, actor_id=user_id, objective_id=goal_id, revision_id=revision,
+            environment_name=str(clarified.get("environment_name") or "production"),
+        )
+        _mark(progress, "returned")
+        if output.get("error"):
+            audit("tool.invoke.failed", error=output["error"])
+            return ExecutionResult(
+                success=False, entity_type="goal", entity_id=goal_id, result_url=f"/goals/{goal_id}",
+                title="Goal not started", body=output["error"], error_code="goal_not_started",
+            )
+        run_id = str(output.get("runId") or "")
+        audit("tool.invoke.completed", run_id=run_id or None, started=output["started"])
+        status = _read_run_status(client, org_id, run_id) or ""
+        waiting = status in {"pending_approval", "awaiting_approval"}
+        body = ("This goal's plan was already started, so I didn't start it again."
+                if not output["started"] else "The goal's run is recorded.")
+        if waiting:
+            body += " It's waiting for approval in Gravitre, and nothing changes until someone approves it."
+        elif status in {"failed", "cancelled", "rejected"}:
+            body += " That run didn't finish."
+        others = int(output.get("otherStepsNotStarted") or 0) if output["started"] else 0
+        if others:
+            body += (" One other step in its plan didn't start." if others == 1
+                     else f" {others} other steps in its plan didn't start.") + " Its plan is on the Goals page."
+        return ExecutionResult(
+            success=True, entity_type="workflow_run" if run_id else "goal", entity_id=run_id or goal_id,
+            result_url=build_entity_url("workflow_run", run_id) if run_id else f"/goals/{goal_id}",
+            title=name, body=body, task_label=f"Started goal {name}",
+            structured={**output, "status": status or output.get("status")},
         )
 
     async def _run_agent_task(

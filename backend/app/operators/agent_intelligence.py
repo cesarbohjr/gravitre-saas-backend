@@ -3477,6 +3477,10 @@ class AgentIntelligence:
                 }
             from app.services.canonical_cognitive_resolution import should_skip_unified_live_for_compiled_read
 
+            from app.services.canonical_cognitive_resolution import without_earlier_resolution
+
+            if isinstance(task_state, dict):
+                task_state = without_earlier_resolution(task_state, task_text)
             _boot_cognitive_trace(
                 task_state if isinstance(task_state, dict) else _canonical_task_state
             )
@@ -6226,6 +6230,7 @@ class AgentIntelligence:
                     message=task_text,
                     task_state=task_state,
                     environment_name=environment_name,
+                    actor_id=user_id,
                 )
             if approval_turn:
                 task_state = approval_turn.get("task_state") or task_state

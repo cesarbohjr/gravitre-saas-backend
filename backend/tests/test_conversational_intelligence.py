@@ -134,6 +134,22 @@ async def test_waitlist_substring_it_does_not_trigger_ambiguous_item(clarificati
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("request_text,asks", [
+    ("start my goal: reduce SLA breaches by 20% this quarter", False),
+    ("pause this for now", True),
+])
+async def test_a_period_is_not_an_item_reference(clarification_engine, request_text, asks):
+    """"this quarter" is a date; "pause this" still needs to know what."""
+    clarification_engine._polish_question = AsyncMock(return_value=None)
+    result = await clarification_engine.should_clarify(
+        {"request": request_text, "classification_confidence": 0.5, "requires_action": False, "intent": "general"},
+        {"connected_integrations": []},
+        [],
+    )
+    assert (result.get("trigger_type") == "ambiguous_entity") is asks
+
+
+@pytest.mark.asyncio
 async def test_correction_phrase_skips_ambiguous_item_clarify(clarification_engine):
     """Phase 5 — 'Actually I meant X' must not become 'Which item…'."""
     clarification_engine._polish_question = AsyncMock(return_value=None)

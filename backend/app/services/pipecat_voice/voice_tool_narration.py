@@ -71,6 +71,7 @@ _WRITE_VERB_GERUNDS: dict[str, str] = {
     "close": "closing that",
     "cancel": "cancelling that",
     "schedule": "scheduling that",
+    "start": "setting that up",
     "approve": "approving that",
     "reject": "rejecting that",
     "invite": "sending that invite",
@@ -241,6 +242,8 @@ def narrate_tool_completed(tool_name: str, output: Any) -> str | None:
         return None
     if output.get("outcome_uncertain") is True or str(output.get("error_code") or "") == "outcome_uncertain":
         return "I didn't get a confirmation for that change, so I won't retry it until I've checked whether it went through."
+    if output.get("pending_approval") is True or output.get("errorCode") == "write_approval_required":
+        return None  # Held for the person's yes: the question itself is what gets said.
     if output.get("success") is False or output.get("error"):
         err = str(output.get("error") or output.get("message") or "").strip()
         if not err:

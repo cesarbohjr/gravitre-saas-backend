@@ -15,6 +15,8 @@ _EXTERNAL_PATTERNS = (
 _ORG_SCOPED_PATTERNS = (
     re.compile(r"\b(our|my org(?:anization)?|my team|we have|our crm|our workflow|our connector)\b", re.I),
     re.compile(r"\b(in hubspot|in salesforce|in our)\b", re.I),
+    # A saved Goal lives in this workspace, whatever words its name uses.
+    re.compile(r"\bmy\s+(?:[\w-]+\s+){0,3}(?:goals?|objectives?)\b", re.I),
 )
 
 _WEB_TOOL_NAMES = frozenset({"searchWeb", "search_web", "web_search"})

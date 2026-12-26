@@ -1,0 +1,162 @@
+"""External stand-ins for the M2 journey, in a process that outlives the server.
+
+* Freshservice behind Nango: the existing M1 fixture, with one hook that holds the
+  provider's answer after the write is applied.
+* The language model: an OpenAI-compatible endpoint with fixed rules. It may only
+  choose a product tool from the words it was given; it holds no Goal, run or
+  approval identity and never sees the fixture's state.
+* The words a person says, by conversation.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import threading
+import time
+from collections import defaultdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from tests.e2e import nango_freshservice_fixture_server as fixture
+
+HOLD = {"armed": False, "engaged": threading.Event(), "release": threading.Event()}
+SAY: dict[str, list[str]] = defaultdict(list)
+MODEL: list[dict] = []
+TIMES: list[float] = []
+
+
+def text_of(message: dict) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    return "\n".join(p.get("text", "") for p in content or [] if isinstance(p, dict))
+
+
+def decide(body: dict) -> tuple[str | None, dict | None]:
+    """(reply text, tool call). The rule set is the whole of the stand-in's judgement."""
+    messages = body.get("messages") or []
+    tools = {t["function"]["name"] for t in body.get("tools") or [] if t.get("type") == "function"}
+    spoken = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
+    if not tools:
+        # Utility prompts: "I don't know the entity" and "I have no objection".
+        if "entity_type=unknown" in spoken:
+            return json.dumps({"entity_type": "unknown", "entity_id": "unknown"}), None
+        if '{"passed": bool' in spoken:
+            return json.dumps({"passed": True, "issues": [], "revised_answer": None}), None
+        if '{"is_valid": true/false' in spoken:
+            return json.dumps({"is_valid": True, "issues": [], "confidence": 1.0, "revised_answer": None}), None
+        if "Extract goal and constraints" in spoken:
+            return json.dumps({"goal": "", "constraints": []}), None
+        if '{"refined_query":' in spoken:  # The search query is the question as asked.
+            asked = re.search(r"Latest user message:\n(.*?)\n\nRespond with JSON", spoken, re.S)
+            return (json.dumps({"refined_query": asked.group(1)}) if asked else None), None
+        if "Draft to rewrite" in spoken:  # The product's own wording, unchanged.
+            draft = re.search(r"Draft to rewrite[^\n]*\n(.*?)\nWrite the user-facing reply now", spoken, re.S)
+            return (draft.group(1) if draft else None), None
+        return None, None
+    spoken = re.sub(r"^Task:\s*", "", spoken).split("\n", 1)[0].strip()
+    answered = bool(messages) and messages[-1].get("role") == "tool"
+    low = spoken.lower()
+    if answered:
+        # The tool's reply arrives wrapped as untrusted data; the Goal list inside it is JSON.
+        goals = {m[0] for m in re.findall(r'"objectiveId": "([0-9a-f-]{36})", "statement": "([^"]+)"',
+                                          text_of(messages[-1])) if m[1].lower() in low}
+        listed = '"objectives":' in text_of(messages[-1])
+        if "assistant_objective_progress" in tools and listed and len(goals) == 1:
+            return None, {"name": "assistant_objective_progress", "arguments": {"objectiveId": goals.pop()}}
+        return "Here is what I found.", None
+    if low.startswith("start my goal") and "assistant_start_goal" in tools:
+        return None, {"name": "assistant_start_goal", "arguments": {"query": spoken}}
+    if "how is my goal" in low and "assistant_objective_progress" in tools:
+        return None, {"name": "assistant_objective_progress", "arguments": {}}
+    if "freshservice_tickets_get" in tools:  # The Play's own analysis step: it proposes nothing extra.
+        return "The ticket is close to its deadline.", None
+    return None, None
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        return
+
+    def reply(self, status: int, body, kind: str = "application/json") -> None:
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):  # noqa: N802
+        url = urlparse(self.path)
+        if url.path == "/_m2/utterance":
+            words = SAY[parse_qs(url.query)["conversation"][0]]
+            return self.reply(200, {"text": words.pop(0)}) if words else self.reply(404, {})
+        if url.path == "/_m2/state":
+            return self.reply(200, {"held": HOLD["engaged"].is_set(), "writes": len(STATE.writes), "applied_at": TIMES,
+                                    "model": MODEL})
+        return self.reply(404, {})
+
+    def do_POST(self):  # noqa: N802
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path == "/_m2/say":
+            SAY[body["conversation"]].append(body["text"])
+            return self.reply(200, {})
+        if self.path == "/_m2/hold":
+            HOLD["armed"] = bool(body["armed"])
+            (HOLD["release"].clear if HOLD["armed"] else HOLD["release"].set)()
+            return self.reply(200, {})
+        if self.path.endswith("/moderations"):
+            return self.reply(200, {"id": "m2", "model": "stand-in", "results": [
+                {"flagged": False, "categories": {}, "category_scores": {}}]})
+        if not self.path.endswith("/chat/completions"):
+            return self.reply(503, {"error": {"message": "no such model in this fixture"}})
+        text, call = decide(body)
+        MODEL.append({"tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
+                      "format": bool(body.get("response_format")), "stream": bool(body.get("stream"))})
+        if text is None and call is None:
+            MODEL[-1]["unanswered"] = {
+                "system": text_of((body.get("messages") or [{}])[0])[-600:],
+                "user": text_of((body.get("messages") or [{}])[-1])[-900:],
+                "tools": sorted(t["function"]["name"] for t in body.get("tools") or [] if t.get("type") == "function")}
+            return self.reply(503, {"error": {"message": "the stand-in has no rule for this request"}})
+        delta: dict = {"role": "assistant", "content": text}
+        if call:
+            delta["tool_calls"] = [{"index": 0, "id": f"call_{len(MODEL)}", "type": "function", "function": {
+                "name": call["name"], "arguments": json.dumps(call["arguments"])}}]
+        done = "tool_calls" if call else "stop"
+        base = {"id": "m2", "created": int(time.time()), "model": body.get("model") or "stand-in"}
+        usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        if not body.get("stream"):
+            return self.reply(200, {**base, "object": "chat.completion", "usage": usage, "choices": [
+                {"index": 0, "finish_reason": done, "message": delta}]})
+        chunks = [{"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+                  {"choices": [{"index": 0, "delta": {}, "finish_reason": done}]}, {"choices": [], "usage": usage}]
+        raw = "".join(f"data: {json.dumps({**base, 'object': 'chat.completion.chunk', **c})}\n\n" for c in chunks)
+        return self.reply(200, (raw + "data: [DONE]\n\n").encode(), "text/event-stream")
+
+
+def main() -> None:
+    global STATE
+    config = json.loads(Path(sys.argv[1]).read_text())
+    server, STATE = fixture.start(secret=config["secret"], signing_key=config["signing"], port=config["nango_port"],
+                                  webhook_url=config["webhook"])
+    answer = server.RequestHandlerClass._json
+
+    def held(self, status, body):
+        if self.command == "PUT" and status == 200 and "/proxy/api/v2/tickets/" in self.path:
+            TIMES.append(time.time())
+            if HOLD["armed"]:
+                HOLD["engaged"].set()
+                HOLD["release"].wait(600)
+                self.close_connection = True
+                return None
+        return answer(self, status, body)
+
+    server.RequestHandlerClass._json = held
+    ThreadingHTTPServer(("127.0.0.1", config["model_port"]), Model).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

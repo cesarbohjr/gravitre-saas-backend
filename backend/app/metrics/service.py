@@ -862,10 +862,12 @@ def dashboard_run_stats(
 
 
 def connector_health_latency(client: Client, org_id: str) -> dict[str, Any]:
-    """Aggregate OAuth health-check latency stored on connector config."""
+    """Aggregate OAuth health-check latency: this process's latest check, else the stored one."""
+    from app.connectors.health_monitor_service import latest_connector_health
+
     rows = (
         client.table("connectors")
-        .select("type, vendor, config")
+        .select("id, type, vendor, config")
         .eq("org_id", org_id)
         .execute()
         .data
@@ -875,7 +877,8 @@ def connector_health_latency(client: Client, org_id: str) -> dict[str, Any]:
     all_values: list[float] = []
     for row in rows:
         config = row.get("config") or {}
-        health = config.get("health") if isinstance(config, dict) else None
+        health = latest_connector_health(row.get("id")) or (
+            config.get("health") if isinstance(config, dict) else None)
         if not isinstance(health, dict):
             continue
         raw = health.get("latencyMs")

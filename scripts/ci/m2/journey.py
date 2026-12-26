@@ -1,0 +1,535 @@
+"""M2 slice 1: one saved Goal from Voice, one Web approval, one crash, one effect.
+
+Real: Auth sign-in and sessions, app.main:app in its own process, the signed Voice
+socket and pipeline, planner loop, write gate, Goal start, approvals, idempotency
+receipt, the recovery scheduler, the Next.js app and Chromium.
+Stand-ins: speech recognition, speech synthesis, the language model, Nango/Freshservice.
+
+    journey.py recovery      the integrated journey, killed after the provider applied the write
+    journey.py normal N      N uninterrupted runs for the timing baseline (approval over the same route)
+
+    journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
+
+Apart from that seed, database access here is read-only. Nothing in the product is patched except the two
+speech providers (server.py).
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import math
+import os
+import pwd
+import re
+import shutil
+import signal
+import statistics
+import struct
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import psycopg
+import websockets
+from psycopg.rows import dict_row
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+CONFIG = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
+OUT = Path(os.environ["M2_OUT"]).resolve()
+API_PORT = int(os.environ.get("M2_API_PORT", "8000"))
+MODEL_PORT, NANGO_PORT = 18557, 18555
+API = f"http://127.0.0.1:{API_PORT}"
+STUB, NANGO = f"http://127.0.0.1:{MODEL_PORT}", f"http://127.0.0.1:{NANGO_PORT}"
+SPEECH = OUT / "speech.jsonl"
+STATEMENT = "Reduce SLA breaches by 20% this quarter"
+SAID = "reduce SLA breaches by 20% this quarter"
+START = f"Start my goal: {SAID}"
+ASK = f"How is my goal {SAID} doing?"
+OUTCOME = "latest run was approved and has finished"
+PLAY, WRITE = "sla-rescue", "freshservice.tickets.update_status"
+RECOVERY_THRESHOLD_MINUTES, RECOVERY_INTERVAL_S = 5, 60
+http = httpx.Client(timeout=180, trust_env=False)
+EVIDENCE: dict = {"checks": {}, "timing": {}}
+
+
+def as_user(variable: str, *files: Path) -> dict:
+    """In CI each process runs as its own firewalled user (run.sh); elsewhere this adds nothing."""
+    user = os.environ.get(variable)
+    if not user:
+        return {}
+    group = pwd.getpwnam(user).pw_gid
+    for file in files:
+        shutil.chown(file, user, group)
+    return {"user": user, "group": group, "extra_groups": [], "umask": 0o007}
+
+
+def check(name: str, passed: bool, detail=None) -> None:
+    EVIDENCE["checks"][name] = {"result": "PASS" if passed else "FAIL", "detail": detail}
+    print(("PASS " if passed else "FAIL ") + name, "" if passed else json.dumps(detail, default=str)[:1500], flush=True)
+    save()
+    if not passed:
+        raise SystemExit(f"FIRST_BREAK: {name}")
+
+
+def save() -> None:
+    (OUT / "evidence.json").write_text(json.dumps(EVIDENCE, indent=2, default=str))
+
+
+def rows(query: str, *params) -> list[dict]:
+    with psycopg.connect(CONFIG["DB_URL"], row_factory=dict_row, options="-c default_transaction_read_only=on") as db:
+        return db.execute(query, params).fetchall()
+
+
+def call(method: str, path: str, who: dict, *, org: str | None = None, body=None, ok=(200, 201), headers=None):
+    head = {"Authorization": "Bearer " + who["token"], **({"x-org-id": org} if org else {}), **(headers or {})}
+    response = http.request(method, API + path, headers=head, json=body)
+    if ok and response.status_code not in ok:
+        raise SystemExit(f"FIRST_BREAK: {method} {path} -> {response.status_code} {response.text[:600]}")
+    return response
+
+
+# ---------------------------------------------------------------- processes
+class Stack:
+    def __init__(self) -> None:
+        self.secret, self.signing = "disposable-" + uuid4().hex, "disposable-" + uuid4().hex
+        self.api: subprocess.Popen | None = None
+        config = OUT / "stubs.json"
+        config.write_text(json.dumps({"secret": self.secret, "signing": self.signing, "nango_port": NANGO_PORT,
+                                      "model_port": MODEL_PORT,
+                                      "webhook": f"{API}/api/connectors/managed-auth/webhook/nango"}))
+        config.chmod(0o600)
+        self.stubs = subprocess.Popen([sys.executable, str(HERE / "stubs.py"), str(config)], cwd=ROOT / "backend",
+                                      env={**self.base_env(), "PYTHONPATH": str(ROOT / "backend")},
+                                      stdout=(OUT / "stubs.log").open("a"), stderr=subprocess.STDOUT,
+                                      **as_user("M2_API_USER", config))
+        self.wait(f"{STUB}/_m2/state", self.stubs)
+
+    @staticmethod
+    def base_env() -> dict:
+        return {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/tmp"), "PYTHONDONTWRITEBYTECODE": "1",
+                "NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
+                "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+
+    @staticmethod
+    def wait(url: str, proc: subprocess.Popen, seconds: int = 180) -> None:
+        for _ in range(seconds * 4):
+            if proc.poll() is not None:
+                raise SystemExit(f"FIRST_BREAK: process exited {proc.returncode} before {url}")
+            try:
+                if http.get(url, timeout=2).status_code < 500:
+                    return
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.25)
+        raise SystemExit(f"FIRST_BREAK: {url} did not start")
+
+    def start(self) -> None:
+        env = {**self.base_env(), "PYTHONPATH": str(ROOT / "backend"), "APP_ENV": "dev",
+               "SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_ANON_KEY": CONFIG["ANON_KEY"],
+               "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"], "SUPABASE_JWT_SECRET": CONFIG["JWT_SECRET"],
+               "PUBLIC_APP_URL": "http://localhost:3000", "STRIPE_SECRET_KEY": "", "BILLING_RECONCILIATION_ENABLED": "false",
+               "USAGE_SYNC_INTERVAL_SECONDS": "0",
+               # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
+               "OPENAI_API_KEY": "sk-placeholder-not-a-key", "OPENAI_BASE_URL": f"{STUB}/v1",
+               "NANGO_API_BASE_URL": NANGO, "NANGO_SECRET_KEY": self.secret, "NANGO_WEBHOOK_SIGNING_KEY": self.signing,
+               "WRITE_AUTHORITY_MODE": "enforce", "WRITE_INVOKE_IDEMPOTENCY_ENABLED": "true",
+               "NEXUS_DURABLE_CORE_HANDOFF_ENABLED": "true",
+               "STALE_RUN_RECOVERY_ENABLED": "true",
+               "STALE_RUN_RECOVERY_INTERVAL_SECONDS": str(RECOVERY_INTERVAL_S),
+               "STALE_RUN_RECOVERY_THRESHOLD_MINUTES": str(RECOVERY_THRESHOLD_MINUTES),
+               "VOICE_PIPECAT_ENABLED": "true",
+               "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB}
+        self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=ROOT / "backend",
+                                    env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
+                                    **as_user("M2_API_USER"))
+        self.wait(f"{API}/health", self.api)
+
+    def kill(self) -> int:
+        self.api.send_signal(signal.SIGKILL)
+        return self.api.wait(30)
+
+    def close(self) -> None:
+        for proc in (self.api, self.stubs):
+            if proc and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(20)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+def fixture() -> dict:
+    return http.get(f"{NANGO}/_fixture/state").json()
+
+
+# ---------------------------------------------------------------- people and the saved Goal
+def person(label: str) -> dict:
+    login = {"email": f"m2-{label}-{uuid4().hex}@example.test", "password": uuid4().hex}
+    with httpx.Client(base_url=CONFIG["API_URL"], headers={"apikey": CONFIG["ANON_KEY"]}, trust_env=False) as issuer:
+        assert issuer.post("/auth/v1/signup", json=login).is_success
+        data = issuer.post("/auth/v1/token", params={"grant_type": "password"}, json=login).json()
+    return {**login, "id": data["user"]["id"], "token": data["access_token"]}
+
+
+def workspace(who: dict) -> dict:
+    orgs = call("GET", "/api/organizations", who).json()["organizations"]
+    assert len(orgs) == 1
+    return orgs[0]
+
+
+def saved_goal() -> dict:
+    """The M1 journey's setup over registered routes: a client owner and a separate MSP reviewer."""
+    requester, reviewer = person("requester"), person("reviewer")
+    msp, org = workspace(reviewer), workspace(requester)
+    oid = org["id"]
+    call("POST", "/api/msp/program/enroll", reviewer, org=msp["id"])
+    link = call("POST", "/api/msp/program/clients/link", reviewer, org=msp["id"],
+                body={"client_org_id": oid, "plan_code": "node"}).json()
+    call("POST", f"/api/msp/program/requests/{(link.get('client') or link)['id']}/approve", requester, org=oid,
+         body={"access_level": "full", "member_user_ids": [reviewer["id"]]})
+    goal = call("POST", "/api/goals/objectives", requester, org=oid,
+                body={"statement": STATEMENT, "definitionConfirmed": True}).json()["objectiveId"]
+    session = call("POST", "/api/connectors/managed-auth/freshservice/session", requester, org=oid,
+                   body={"name": "Service desk", "connectionConfig": {"subdomain": "acme-msp"}}).json()
+    linked = http.post(f"{NANGO}/_fixture/authorize", json={"token": session["sessionToken"]}).json()
+    assert linked["delivered"] == 200, linked
+    connector = session["connectorId"]
+    call("PATCH", f"/api/connectors/{connector}", requester, org=oid,
+         body={"config": {"freshservice_workspace_id": 7, "freshservice_client_id": 9}})
+    for _ in range(12):  # the product caches connector authorization for 20 seconds
+        ready = call("GET", f"/api/plays/{PLAY}/readiness", requester, org=oid).json()["readiness"]
+        if ready["dependency_status"] == "AVAILABLE":
+            break
+        time.sleep(3)
+    assert ready["dependency_status"] == "AVAILABLE", ready
+    call("POST", "/api/marketplace/assets/msp3-play-sla-rescue/install", requester, org=oid, body={})
+    call("PUT", f"/api/plays/{PLAY}/installation", requester, org=oid,
+         body={"playVersion": "1", "operatingMode": "ACT WITH APPROVAL"})
+    call("POST", f"/api/goals/objectives/{goal}/replan", requester, org=oid, body={})
+    revision = call("GET", f"/api/goals/objectives/{goal}/progress", requester, org=oid).json()["revisionId"]
+    prepared = call("POST", f"/api/goals/objectives/{goal}/inputs/confirm", requester, org=oid, body={
+        "revisionId": revision, "playKey": PLAY, "action": WRITE, "connectorId": connector, "ticketId": 4242,
+        "targetStatus": 4, "confirmed": True}).json()
+    assert prepared.get("revisionId") and prepared.get("status") != "clarification_required", prepared
+    for who in (requester, reviewer):
+        call("POST", "/api/onboarding/skip", who, org=oid, ok=None)
+    return {"goal": goal, "revision": prepared["revisionId"], "org": oid, "orgName": org.get("name") or "Client",
+            "requester": requester, "reviewer": reviewer, "connector": connector,
+            "connection": linked["connection_id"], "conversation": str(uuid4())}
+
+
+# ---------------------------------------------------------------- voice
+def heard(since: float, conversation: str) -> list[dict]:
+    if not SPEECH.exists():
+        return []
+    events = [json.loads(line) for line in SPEECH.read_text().splitlines()]
+    return [e for e in events if e["at"] >= since and e.get("conversation") == conversation]
+
+
+async def _speak(case: dict, text: str, *, wait: float) -> dict:
+    conversation, began = case["conversation"], time.time()
+    http.post(f"{STUB}/_m2/say", json={"conversation": conversation, "text": text})
+    url = f"ws://127.0.0.1:{API_PORT}/api/voice/pipecat/ws?org_id={case['org']}&conversation_id={conversation}"
+    pcm = base64.b64encode(struct.pack("<320h", *(round(4000 * math.sin(math.pi * i / 16)) for i in range(320)))).decode()
+    messages: list[dict] = []
+    async with websockets.connect(url, additional_headers={"Authorization": "Bearer " + case["requester"]["token"]},
+                                  max_size=None, proxy=None) as ws:
+        first = json.loads(await asyncio.wait_for(ws.recv(), 60))
+        assert first["type"] == "session.ready", first
+
+        async def listen():
+            async for raw in ws:
+                if isinstance(raw, str):
+                    message = json.loads(raw)
+                    messages.append({"at": time.time(), "type": message.get("type"),
+                                     **{k: message[k] for k in ("text", "error", "conversation_id") if k in message}})
+
+        async def microphone():  # real time, 20 ms frames, like the browser client
+            while True:
+                await ws.send(json.dumps({"type": "audio", "pcm16_b64": pcm}))
+                await asyncio.sleep(0.02)
+
+        tasks = [asyncio.create_task(listen()), asyncio.create_task(microphone())]
+        try:
+            deadline = time.time() + wait
+            while time.time() < deadline:
+                await asyncio.sleep(0.1)
+                ended = [m["at"] for m in messages if m["type"] == "assistant_turn.complete"]
+                audio = [e["at"] for e in heard(began, conversation) if e["event"] == "first_audio_frame_ready"]
+                if ended and audio and time.time() - max(ended[-1], audio[-1]) > 2.5:  # let the last words play out
+                    break
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+    events = heard(began, conversation)
+    accepted = next((e["at"] for e in events if e["event"] == "request_accepted"), None)
+    audio = [e for e in events if e["event"] == "first_audio_frame_ready"]
+    # The acknowledgement ("One moment.") is spoken first; the outcome is the sentence that says it.
+    outcome = next((e["at"] for e in audio if OUTCOME in e["text"]), None)
+    return {"said": text, "accepted_at": accepted, "first_audio_at": audio[0]["at"] if audio else None,
+            "outcome_audio_at": outcome,
+            "spoken": " ".join(e["text"] for e in audio), "errors": [m for m in messages if m["type"] == "error"],
+            "messages": [m["type"] for m in messages if m["type"] != "audio"]}
+
+
+def speak(case: dict, text: str, *, wait: float = 60) -> dict:
+    turn = asyncio.run(_speak(case, text, wait=wait))
+    print("VOICE", json.dumps({k: turn[k] for k in ("said", "spoken", "errors", "messages")})[:900], flush=True)
+    return turn
+
+
+# ---------------------------------------------------------------- readback
+def runs_of(case: dict) -> list[dict]:
+    return rows("""SELECT p.id::text AS play_run_id, r.id::text AS run_id, r.status, r.approval_status,
+                   extract(epoch FROM r.created_at)::float AS created_at,
+                   extract(epoch FROM r.completed_at)::float AS completed_at
+                   FROM play_runs p JOIN workflow_runs r ON r.id = ANY(p.workflow_run_ids)
+                   WHERE p.org_id=%s ORDER BY r.created_at""", case["org"])
+
+
+def receipts_of(case: dict) -> list[dict]:
+    return rows("""SELECT id::text, authority_run_id::text AS run_id, status, invoke_action, result->>'settlement' AS settlement,
+                   dispatch_committed_at IS NOT NULL AS committed FROM write_invoke_idempotency WHERE org_id=%s""", case["org"])
+
+
+def approvals_of(case: dict) -> list[dict]:
+    return rows("SELECT to_jsonb(a.*) AS row FROM run_approvals a JOIN workflow_runs r ON r.id=a.run_id WHERE r.org_id=%s",
+                case["org"])
+
+
+def writes_of(case: dict) -> list[dict]:
+    return [w for w in fixture()["writes"] if w["connection_id"] == case["connection"]]
+
+
+def first_step_started(run: str) -> float | None:
+    return rows("SELECT extract(epoch FROM min(started_at))::float AS at FROM workflow_steps WHERE run_id=%s", run)[0]["at"]
+
+
+def start_from_voice(case: dict) -> dict:
+    asked = speak(case, START)
+    before = runs_of(case)
+    confirmed = speak(case, "Yes")
+    return {"asked": asked, "runs_before_yes": before, "confirmed": confirmed, "runs": runs_of(case)}
+
+
+def until(what: str, seconds: float, test, every: float = 0.25):
+    end = time.time() + seconds
+    while time.time() < end:
+        value = test()
+        if value:
+            return value
+        time.sleep(every)
+    raise SystemExit(f"FIRST_BREAK: timed out waiting for {what}")
+
+
+def reset_ticket() -> None:
+    due = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 6 * 3600))
+    http.post(f"{NANGO}/_fixture/mutate", json={"ticket": {"status": 2, "due_by": due}})
+
+
+def browser(case: dict, phase: str, run: str, *, background: bool = False):
+    config = OUT / f"browser-{phase}.json"
+    config.write_text(json.dumps({"phase": phase, "run": run, "goal": case["goal"], "org": case["org"],
+                                  "orgName": case["orgName"], "statement": STATEMENT, "out": str(OUT / f"web-{phase}.json"),
+                                  "reviewer": {k: case["reviewer"][k] for k in ("email", "password")},
+                                  "requester": {k: case["requester"][k] for k in ("email", "password")}}))
+    config.chmod(0o600)
+    (OUT / f"web-{phase}.json").unlink(missing_ok=True)
+    proc = subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test", "-c", "playwright.m2-local.config.ts",
+                             "--output", str(OUT / "playwright")], cwd=ROOT,
+                            env={**os.environ, "M2_BROWSER": str(config)},
+                            stdout=(OUT / f"browser-{phase}.log").open("w"), stderr=subprocess.STDOUT,
+                            **as_user("M2_BROWSER_USER", config))
+    if background:
+        return proc
+    code = proc.wait(600)
+    config.unlink()
+    if code:
+        print((OUT / f"browser-{phase}.log").read_text()[-3000:])
+        raise SystemExit(f"FIRST_BREAK: browser {phase} exited {code}")
+    return json.loads((OUT / f"web-{phase}.json").read_text())
+
+
+# ---------------------------------------------------------------- the integrated journey
+def recovery(stack: Stack) -> None:
+    case = saved_goal()
+    reset_ticket()
+    EVIDENCE["ids"] = {k: case[k] for k in ("goal", "revision", "org")}
+    voice = start_from_voice(case)
+    check("voice_asks_before_starting", not voice["runs_before_yes"] and "start the goal" in voice["asked"]["spoken"].lower(),
+          voice["asked"])
+    check("voice_start_creates_one_waiting_run", len(voice["runs"]) == 1 and voice["runs"][0]["status"] == "pending_approval",
+          voice)
+    run = voice["runs"][0]["run_id"]
+    EVIDENCE["ids"]["run"], EVIDENCE["ids"]["playRun"] = run, voice["runs"][0]["play_run_id"]
+    check("no_write_before_approval", not writes_of(case) and not receipts_of(case), [writes_of(case), receipts_of(case)])
+    own = call("POST", f"/api/approvals/{run}/approve", case["requester"], org=case["org"], body={}, ok=None)
+    EVIDENCE["requester_refusal"] = own.json().get("detail")
+    check("requester_cannot_approve", own.status_code == 403
+          and "who requested this Objective run cannot also approve it" in own.text and not writes_of(case), [own.status_code, own.text[:300]])
+
+    http.post(f"{STUB}/_m2/hold", json={"armed": True})
+    page = browser(case, "approve", run, background=True)
+    until("the provider to apply the write", 420, lambda: page.poll() not in (None, 0) and 1 / 0
+          or http.get(f"{STUB}/_m2/state").json()["held"])
+    held = receipts_of(case)
+    killed = stack.kill()
+    killed_at = time.time()
+    http.post(f"{STUB}/_m2/hold", json={"armed": False})
+    code = page.wait(300)
+    print((OUT / "browser-approve.log").read_text()[-1500:])
+    web = json.loads((OUT / "web-approve.json").read_text())
+    EVIDENCE["web_approval"] = web
+    check("one_web_approval_by_the_reviewer", code == 0 and web["clicks"] == 1, web)
+    check("killed_after_effect_before_receipt", killed == -signal.SIGKILL and len(writes_of(case)) == 1
+          and len(held) == 1 and held[0]["status"] != "completed", [killed, writes_of(case), held])
+
+    stack.start()
+    restarted_at = time.time()
+    print(f"server restarted; waiting for the recovery scheduler (threshold {RECOVERY_THRESHOLD_MINUTES} min)", flush=True)
+    done = until("the scheduler to finish the run", 900, lambda: next(
+        (r for r in runs_of(case) if r["status"] in {"completed", "failed", "cancelled", "verification_inconclusive"}), None), 0.5)
+    recovered_seen = time.time()
+    receipts = receipts_of(case)
+    check("scheduler_recovered_the_same_run", done["run_id"] == run and done["status"] == "completed", done)
+    check("one_effect_one_receipt_after_recovery", len(writes_of(case)) == 1 and len(receipts) == 1
+          and receipts[0]["status"] == "completed" and receipts[0]["committed"] and receipts[0]["run_id"] == run
+          and receipts[0]["settlement"] == "reconciliation", [writes_of(case), receipts])
+
+    readback = speak(case, ASK)
+    EVIDENCE["timing"]["forced_recovery"] = {
+        "n": 1,
+        "kill_to_restart_ready_s": round(restarted_at - killed_at, 2),
+        "restart_ready_to_run_completed_s": round(done["completed_at"] - restarted_at, 2),
+        "kill_to_run_completed_s": round(done["completed_at"] - killed_at, 2),
+        **legs(case, voice["confirmed"], run, None, readback, recovered_seen)}
+
+    # Replay once: the same request by voice in a new conversation (so nothing remembered there answers
+    # for the Goal), and the same approval by the reviewer.
+    again = start_from_voice({**case, "conversation": str(uuid4())})
+    check("replay_reached_the_same_goal", "start the goal" in again["asked"]["spoken"].lower(), again)
+    second = call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=case["org"], body={}, ok=None)
+    time.sleep(5)
+    EVIDENCE["replay"] = {"voice": again["confirmed"]["spoken"], "approval_status_code": second.status_code}
+    # Both replays must really arrive: the "Yes" is answered as already started, the approval refused as decided.
+    check("replay_was_delivered", "already started" in again["confirmed"]["spoken"].lower()
+          and second.status_code == 400 and "Run is not pending approval" in second.text, [EVIDENCE["replay"], second.text[:300]])
+    check("replay_changes_nothing", len(writes_of(case)) == 1 and receipts_of(case) == receipts
+          and [r["run_id"] for r in runs_of(case)] == [run], [writes_of(case), receipts_of(case), runs_of(case), second.text[:300]])
+
+    provider = fixture()
+    write, = writes_of(case)
+    check("independent_provider_readback", write["ticket_id"] == 4242 and write["body"].get("status") == 4
+          and provider["ticket"]["ticket"]["status"] == 4, [write, provider["ticket"]["ticket"]["status"]])
+    final = speak(case, ASK)
+    progress = call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"]).json()
+    web = browser(case, "readback", run)
+    EVIDENCE["surfaces"] = {"voice": final["spoken"], "web": web, "core_links": progress.get("linkedRecords")}
+    approvals = approvals_of(case)
+    EVIDENCE["approvals"] = [{k: a["row"].get(k) for k in ("run_id", "approver_id", "decision", "status")} for a in approvals]
+    check("one_recorded_approval", len(approvals) == 1 and case["reviewer"]["id"] in json.dumps(approvals[0]["row"]), approvals)
+    links = (progress.get("linkedRecords") or {}).get("runs") or []
+    check("same_goal_run_and_approval_in_core", len(links) == 1 and links[0]["runId"] == run
+          and links[0]["approvalStatus"] == "approved", links)
+    pending = str(progress["measurementsAwaitingVerification"])
+    shown = all(re.search(rf"still being confirmed\s+{pending}\b", web["seen"][who]["goal"], re.I) for who in web["seen"])
+    check("web_and_voice_agree", web["agrees"] and OUTCOME in final["spoken"] and shown
+          and f"{pending} measurements are still being confirmed" in final["spoken"]
+          and STATEMENT.replace("%", " percent") in final["spoken"], EVIDENCE["surfaces"])
+
+
+# ---------------------------------------------------------------- timing
+def legs(case: dict, confirmed: dict, run: str, approved_at: float | None, readback: dict, seen: float) -> dict:
+    row = next(r for r in runs_of(case) if r["run_id"] == run)
+    started = first_step_started(run)
+    delta = lambda a, b: None if a is None or b is None else round(b - a, 3)  # noqa: E731
+    out = {"voice_yes_to_run_recorded_s": delta(confirmed["accepted_at"], row["created_at"]),
+           "approval_request_to_first_step_started_s": delta(approved_at, started),
+           "result_recorded_to_outcome_audio_frame_s": delta(row["completed_at"], readback["outcome_audio_at"]),
+           "question_accepted_to_outcome_audio_frame_s": delta(readback["accepted_at"], readback["outcome_audio_at"]),
+           "question_accepted_to_acknowledgement_audio_frame_s": delta(readback["accepted_at"], readback["first_audio_at"])}
+    if approved_at:
+        out["voice_yes_to_first_step_started_less_approval_wait_s"] = round(
+            out["voice_yes_to_run_recorded_s"] + out["approval_request_to_first_step_started_s"], 3)
+    return out
+
+
+def summary(samples: list[dict]) -> dict:
+    out = {}
+    for key in samples[0]:
+        values = sorted(s[key] for s in samples if s.get(key) is not None)
+        if values:
+            out[key] = {"n": len(values), "median_s": round(statistics.median(values), 3),
+                        "p95_s": values[max(0, math.ceil(0.95 * len(values)) - 1)], "min_s": values[0], "max_s": values[-1]}
+    return out
+
+
+def normal(count: int) -> None:
+    with ThreadPoolExecutor(4) as pool:
+        cases = list(pool.map(lambda _: saved_goal(), range(count)))
+    samples = []
+    for index, case in enumerate(cases):
+        reset_ticket()
+        voice = start_from_voice(case)
+        assert len(voice["runs"]) == 1 and not writes_of(case), voice
+        run = voice["runs"][0]["run_id"]
+        approved_at = time.time()
+        call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=case["org"], body={})
+        done = until("the run", 120, lambda: next((r for r in runs_of(case) if r["status"] not in  # noqa: B023
+                     {"pending_approval", "running", "queued", "approved"}), None), 0.05)
+        seen = time.time()
+        assert done["status"] == "completed", done
+        readback = speak(case, ASK)
+        receipts = receipts_of(case)
+        assert len(writes_of(case)) == 1 and len(receipts) == 1 and receipts[0]["status"] == "completed", receipts
+        assert readback["outcome_audio_at"] and first_step_started(run), readback["spoken"]
+        samples.append(legs(case, voice["confirmed"], run, approved_at, readback, seen))
+        print(f"sample {index + 1}/{count}", json.dumps(samples[-1]), flush=True)
+        EVIDENCE["timing"]["normal"] = {"samples": samples, "summary": summary(samples)}
+        save()
+    check("every_normal_run_has_one_effect_and_one_receipt", len(samples) == count, len(samples))
+
+
+def seed() -> None:
+    os.environ.update({"SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"]})
+    assert CONFIG["API_URL"] == "http://127.0.0.1:54321"
+    sys.path.insert(0, str(ROOT / "backend"))
+    from supabase import create_client
+
+    from app.marketplace.seed_catalog import list_catalog_assets
+    from app.marketplace.seed_service import fetch_publisher_id, upsert_catalog_asset
+
+    asset, = [a for a in list_catalog_assets() if a.slug == "msp3-play-sla-rescue" and a.asset_type == "play"]
+    client = create_client(CONFIG["API_URL"], CONFIG["SERVICE_ROLE_KEY"])
+    upsert_catalog_asset(client, fetch_publisher_id(client, slug="gravitre"), asset)
+
+
+def main() -> None:
+    if sys.argv[1] == "seed":
+        return seed()
+    OUT.mkdir(parents=True, exist_ok=True)
+    SPEECH.unlink(missing_ok=True)
+    stack = Stack()
+    try:
+        stack.start()
+        recovery(stack) if sys.argv[1] == "recovery" else normal(int(sys.argv[2]))
+        EVIDENCE["result"] = "PASS"
+    except BaseException as exc:
+        EVIDENCE["result"] = "FAIL"
+        EVIDENCE["stopped_at"] = f"{type(exc).__name__}: {exc}"[:1500]
+        raise
+    finally:
+        EVIDENCE["model_calls_to_stand_in"] = len(http.get(f"{STUB}/_m2/state").json()["model"])
+        save()
+        stack.close()
+
+
+if __name__ == "__main__":
+    main()

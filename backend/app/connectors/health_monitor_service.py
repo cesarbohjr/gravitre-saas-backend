@@ -18,6 +18,15 @@ logger = get_logger(__name__)
 
 _MONITOR_STATUSES = ("healthy", "active", "syncing", "error", "pending_auth", "connected")
 _BATCH_LIMIT = 500
+# Each process keeps its own latest check. A check that finds nothing new must not
+# write the connector row: ``updated_at`` is the revision a confirmed Goal write and
+# its approval are pinned to, so a routine write would void every one of them.
+_LATEST_HEALTH: dict[str, dict[str, Any]] = {}
+
+
+def latest_connector_health(connector_id: str) -> dict[str, Any] | None:
+    """This process's newest health check for a connector, if it has made one."""
+    return _LATEST_HEALTH.get(str(connector_id))
 
 
 def _now_iso() -> str:
@@ -130,6 +139,8 @@ def check_connector_health(
         return {"skipped": True, "latency_ms": latency_ms}
 
     new_status = map_auth_status_to_connector_status(auth_status, current_status)
+    if new_status == "healthy" and current_status in {"active", "connected"}:
+        new_status = current_status  # Already usable: another word for it is not a change.
     return {
         "skipped": False,
         "org_id": org_id,
@@ -157,20 +168,19 @@ def _persist_health_result(
 
     connector_id = result["connector_id"]
     org_id = result["org_id"]
-    config = safe_normalize_stored_dict(row, key="config")
-    config["health"] = {
+    health = {
         "checkedAt": _now_iso(),
         "latencyMs": result["latency_ms"],
         "authStatus": result["auth_status"],
     }
-    payload: dict[str, Any] = {"config": config, "updated_at": _now_iso()}
-    if result.get("changed"):
-        payload["status"] = result["status"]
-
-    client.table("connectors").update(payload).eq("id", connector_id).eq("org_id", org_id).execute()
-
+    _LATEST_HEALTH[str(connector_id)] = health
     if not result.get("changed"):
         return
+
+    config = safe_normalize_stored_dict(row, key="config")
+    config["health"] = health
+    payload: dict[str, Any] = {"config": config, "updated_at": _now_iso(), "status": result["status"]}
+    client.table("connectors").update(payload).eq("id", connector_id).eq("org_id", org_id).execute()
 
     new_status = str(result["status"])
     is_failure = new_status == "error"
@@ -237,6 +247,8 @@ def run_connector_health_monitor(settings: Settings) -> dict[str, Any]:
 
     client = shared_service_client(settings, create_client)
     rows = list_monitored_connectors(client)
+    for gone in _LATEST_HEALTH.keys() - {str(row.get("id")) for row in rows}:
+        _LATEST_HEALTH.pop(gone, None)
 
     checked = 0
     updated = 0

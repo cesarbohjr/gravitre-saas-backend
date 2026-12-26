@@ -246,3 +246,23 @@ def test_analytics_short_circuit_disables_unified_live_before_apply() -> None:
     marker = "LIVE otherwise swallows GA4/website-traffic turns"
     assert marker in src
     assert src.index(marker) < src.index("apply_unified_turn_live")
+
+
+def test_a_reading_of_the_last_message_does_not_carry_into_the_next_question() -> None:
+    from app.services.canonical_cognitive_resolution import without_earlier_resolution
+    from app.services.capability_router import apply_capability_route_to_classification
+    from app.services.tool_router import narrow_permitted_tools_for_capability
+
+    saved = {"cognitive_resolution_message": "Yes", "cognitive_resolution_needs": {"reason": "reference_confirm"},
+             "pending_task": None}
+    tools = ["assistant_agent_status", "assistant_connector_status", "assistant_workflow_runs",
+             "assistant_objective_progress"]
+
+    def offered(message: str) -> list[str]:
+        classification = apply_capability_route_to_classification(
+            {}, None, task_state=without_earlier_resolution(saved, message))
+        return narrow_permitted_tools_for_capability(tools, classification=classification)[0]
+
+    assert "assistant_objective_progress" in offered("How is my goal doing?")
+    assert offered("Yes") == tools[:3]  # The message it was read from keeps its own reading.
+    assert saved["cognitive_resolution_needs"] == {"reason": "reference_confirm"}

@@ -15,6 +15,7 @@ _ASSISTANT_ONLY_TOOLS = frozenset(
         "assistant_run_agent_task",
         "assistant_create_workflow",
         "assistant_execute_workflow",
+        "assistant_start_goal",
         "assistant_dependency_impact",
         "assistant_code_transform",
         "web_search",

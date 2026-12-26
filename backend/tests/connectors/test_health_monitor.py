@@ -96,6 +96,25 @@ def test_run_connector_health_monitor_updates_error_status(mock_auth, mock_audit
     assert mock_audit.call_args.kwargs["actor_id"] == "55555555-5555-4555-8555-555555555555"
 
 
+def test_a_check_that_finds_nothing_new_leaves_the_connector_revision_alone():
+    """``updated_at`` pins confirmed Goal writes; a healthy poll must not void them."""
+    from app.connectors import health_monitor_service as monitor
+    from app.metrics.service import connector_health_latency
+
+    row = {"id": "c-same", "org_id": "org-1", "vendor": "freshservice", "status": "active",
+           "environment": "production", "config": {"auth_provider": "managed"}}
+    client = MagicMock()
+    with patch.object(monitor, "resolve_connector_auth_status", return_value="connected"):
+        result = check_connector_health(client, row, _settings())
+    assert result["changed"] is False and result["status"] == "active"
+    monitor._persist_health_result(client, row, result)
+    client.table.assert_not_called()
+    # The latency metric still sees the check.
+    assert monitor.latest_connector_health("c-same")["authStatus"] == "connected"
+    client.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [row]
+    assert connector_health_latency(client, "org-1")["samples"] == 1
+
+
 def test_run_connector_health_monitor_respects_disable_connectors():
     summary = run_connector_health_monitor(_settings(disable_connectors=True))
     assert summary["disabled"] is True

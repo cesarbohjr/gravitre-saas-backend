@@ -12,6 +12,7 @@ Core's read keeps these apart (``docs/delivery/goal-progress-read-contract.md``)
   pending;
 * ``verifiedWithoutReceipt``: real movement with no same-run receipt -> said as
   not credited to this goal;
+* ``latestRun``: where the newest linked run stands -> never said as a result;
 * ``current``: the independently measured metric -> where it stands, not what
   the goal caused; ``None`` is unknown, never zero.
 
@@ -100,6 +101,21 @@ def _plural(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
+def _run_line(run: Any) -> str | None:
+    """Where the newest run stands. A finished run is not said as a result."""
+    if not isinstance(run, dict):
+        return None
+    status, approval = run.get("status"), run.get("approvalStatus")
+    if approval == "rejected":
+        return "Its latest run was not approved."
+    if status == "pending_approval":
+        return "Its latest run is waiting for approval."
+    said = {"completed": "has finished", "running": "is still running", "failed": "failed"}.get(str(status))
+    if said is None:
+        return None
+    return f"Its latest run was approved and {said}." if approval == "approved" else f"Its latest run {said}."
+
+
 def _is_bound_here(result: dict[str, Any], conversation_id: str | None) -> bool:
     from app.services.objective_progress_read import progress_read_is_current
 
@@ -141,7 +157,8 @@ def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | N
         return None
 
     metric = _metric_words(result.get("metricKey"))
-    parts: list[str] = []
+    parts: list[str] = [line for line in [_run_line(result.get("latestRun"))] if line]
+    before_results = len(parts)
     credited = result.get("attributedToObjective") if isinstance(result.get("attributedToObjective"), dict) else {}
     # Only the goal's own metric is said as its result. Other credited keys
     # (a run also credits e.g. time-to-resolve) are not this goal's measure.
@@ -188,7 +205,7 @@ def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | N
             f"{uncredited} verified {changes} credited to this goal, "
             f"because no receipt from this goal's run backs {_plural(uncredited, 'it', 'them')}."
         )
-    if not parts:
+    if len(parts) == before_results:
         parts.append("Nothing has been verified for this goal yet.")
     unit = _metric_unit(result, result.get("metricKey"))
     current = _measured(result.get("current"), unit)

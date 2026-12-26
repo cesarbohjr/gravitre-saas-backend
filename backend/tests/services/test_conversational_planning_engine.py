@@ -121,3 +121,21 @@ async def test_business_objectives_are_left_to_the_objective_planner(query):
 
     engine = ConversationalPlanningEngine.__new__(ConversationalPlanningEngine)
     assert await engine.should_plan({"intent": "optimization", "requires_action": True}, query) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query,plans", [
+    ("How is my goal reduce SLA breaches by 20% this quarter doing?", False),
+    ("What's the status of my goal to increase renewals?", False),
+    ("Any update on our SLA goal? We want to reduce breaches", False),
+    ("How can we improve retention?", True),
+    ("Is there a plan to improve retention that supports our goals?", True),
+    ("How is churn trending? Create a plan for our Q3 goal", True),
+    ("How is our goal doing? Create a plan to improve it", True),
+    ("How should we reduce churn to hit our goal?", True),
+])
+async def test_asking_how_a_saved_goal_is_doing_leaves_no_open_plan(query, plans):
+    from app.services.conversational_planning_engine import ConversationalPlanningEngine
+
+    engine = ConversationalPlanningEngine.__new__(ConversationalPlanningEngine)
+    assert await engine.should_plan({"intent": "question_answering"}, query) is plans

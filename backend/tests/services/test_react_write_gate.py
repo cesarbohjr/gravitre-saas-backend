@@ -93,6 +93,7 @@ def test_platform_write_tools_are_write_actions():
         "assistant_create_workflow": "assistant.create_workflow",
         "assistant_execute_workflow": "assistant.execute_workflow",
         "assistant_run_agent_task": "assistant.run_agent_task",
+        "assistant_start_goal": "assistant.start_goal",
     }
     assert PLATFORM_WRITE_TOOLS == frozenset(expected)
     for tool, action in expected.items():

@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# M2 slice 1: Voice start, Web approval, crash after the write, recovery, replay and readback, on the
+# disposable stack that qualify-msp-first-client.sh bootstraps. Usage: run.sh recovery | normal N
+# The API, web app and browser each run as their own user whose only reachable network is loopback.
+# Nothing here deploys, reaches a hosted project or calls a paid model.
+set -euo pipefail
+test "${RUNNER_ENVIRONMENT:?}" = github-hosted
+test "${GITHUB_REF:?}" = refs/heads/development
+test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
+evidence="${GITHUB_WORKSPACE:?}/m2-evidence"
+mkdir -p "$evidence"
+state=$(mktemp)
+MSP_BOOTSTRAP_ONLY=1 MSP_BOOTSTRAP_STATE="$state" bash scripts/ci/qualify-msp-first-client.sh
+d=$(cat "$state")
+j="$d/m2"
+users=(m2api m2web m2browser)
+cleanup() {
+  for user in "${users[@]}"; do sudo pkill -u "$user" >/dev/null 2>&1 || true; done
+  "$d/bin/supabase" stop --no-backup --workdir "$d/stack" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+mkdir -p "$j/src" "$j/out" "$j/home"
+git archive HEAD package.json pnpm-lock.yaml playwright.m2-local.config.ts e2e apps/web backend scripts/ci | tar xf - -C "$j/src"
+npm install -g --silent pnpm@10.28.0
+export PLAYWRIGHT_BROWSERS_PATH="$j/browsers"
+(
+  python -m venv --copies "$j/venv"
+  "$j/venv/bin/pip" install -q --no-cache-dir -r "$j/src/backend/requirements.txt" 'psycopg[binary]==3.2.9'
+) >"$j/pip.log" 2>&1 &
+pip=$!
+(
+  cd "$j/src"
+  pnpm install --silent --frozen-lockfile --ignore-scripts
+  pnpm --dir apps/web install --silent --frozen-lockfile
+  node node_modules/@playwright/test/cli.js install --with-deps chromium
+) >"$j/node.log" 2>&1 || { tail -n 40 "$j/node.log"; echo 'Web install failed'; exit 1; }
+wait "$pip" || { tail -n 40 "$j/pip.log"; echo 'Backend install failed'; exit 1; }
+
+sudo groupadd --system m2journey
+for user in "${users[@]}"; do
+  sudo useradd --system --no-create-home --shell /usr/sbin/nologin --gid m2journey "$user"
+  chain=${user^^}
+  for fw in iptables ip6tables; do
+    sudo "$fw" -N "$chain"
+    sudo "$fw" -I OUTPUT 1 -m owner --uid-owner "$(id -u "$user")" -j "$chain"
+    sudo "$fw" -A "$chain" -o lo -j ACCEPT
+  done
+  for port in 54321 54322; do  # the local database and Auth, published by Docker on loopback
+    sudo iptables -A "$chain" -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport "$port" -j ACCEPT
+  done
+  for fw in iptables ip6tables; do
+    sudo "$fw" -A "$chain" -j LOG --log-prefix "$chain-DENY "
+    sudo "$fw" -A "$chain" -j REJECT
+  done
+done
+sudo chgrp -R m2journey "$j"
+# Only what the web app and browser must write is writable to them; the scripts root runs are not.
+sudo chmod -R g+rX,g-w "$j"
+sudo chmod -R g+w "$j/src/apps/web" "$j/out" "$j/home"
+sudo find "$j/out" "$j/home" -type d -exec chmod 2770 {} +
+
+nodebin=$(dirname "$(command -v node)")
+if [[ $1 == recovery ]]; then
+  eval "$(python - "$d/config/local.json" <<'PY'
+import json, shlex, sys
+c = json.load(open(sys.argv[1]))
+assert c["API_URL"] == "http://127.0.0.1:54321"
+for name, key in [("SB_URL", "API_URL"), ("SB_ANON", "ANON_KEY"), ("SB_SERVICE", "SERVICE_ROLE_KEY"), ("SB_JWT", "JWT_SECRET")]:
+    print(f"{name}={shlex.quote(c[key])}")
+PY
+)"
+  # The isolated-acceptance flag routes same-origin /auth/v1 to the local issuer under the unchanged CSP.
+  sudo -u m2web env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
+    SUPABASE_URL="$SB_URL" SUPABASE_ANON_KEY="$SB_ANON" SUPABASE_SERVICE_ROLE_KEY="$SB_SERVICE" SUPABASE_JWT_SECRET="$SB_JWT" \
+    PUBLIC_APP_URL=http://localhost:3000 NODE_ENV=development NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_PUBLIC_SUPABASE_URL="$SB_URL" SUPABASE_PROJECT_URL="$SB_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$SB_ANON" \
+    NEXT_PUBLIC_SUPABASE_AUTH_URL=http://localhost:3000 FASTAPI_BASE_URL=http://127.0.0.1:8000 \
+    BILLING_ACCEPTANCE_ISOLATED=1 NEXT_PUBLIC_PLAYWRIGHT_E2E=1 PLAYWRIGHT_E2E=1 NEXT_PUBLIC_APP_URL=http://localhost:3000 \
+    bash -c 'umask 007; cd "$1/src/apps/web" && exec node node_modules/next/dist/bin/next dev --port 3000' _ "$j" >"$j/web.log" 2>&1 &
+  curl -fsS --noproxy '*' -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors --max-time 180 http://localhost:3000/login || {
+    tail -n 40 "$j/web.log"; echo 'The web app did not start'; exit 1; }
+fi
+
+journey() {
+  sudo env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" CI=1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
+    PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH="$j/browsers" MSP_LOCAL_CONFIG="$d/config/local.json" \
+    M2_OUT="$j/out" M2_API_USER=m2api M2_BROWSER_USER=m2browser \
+    "$j/venv/bin/python" "$j/src/scripts/ci/m2/journey.py" "$@"
+}
+rc=0
+journey seed
+journey "$@" || rc=$?
+sudo cp "$j/out/evidence.json" "$evidence/evidence.json" || rc=1
+sudo chown "$(id -u)" "$evidence"/*
+{ git rev-parse HEAD 'HEAD^{tree}'; } >"$evidence/source.txt"
+for user in "${users[@]}"; do
+  chain=${user^^}
+  total=0
+  for fw in iptables ip6tables; do
+    total=$((total + $(sudo "$fw" -L "$chain" -vxn | awk '$3=="REJECT" {n+=$1} END {print n+0}')))
+  done
+  to=$(sudo dmesg 2>/dev/null | grep -o "$chain-DENY .*" | sed -nE 's/.*DST=([^ ]*) .*DPT=([0-9]*).*/\1:\2/p' |
+    sort | uniq -c | sort -rn | head -n 12 | awk '{printf "%s%s x%s", sep, $2, $1; sep=", "}' || true)
+  echo "blocked nonlocal packets, $user: $total${to:+ ($to)}"
+done | tee "$evidence/egress.txt"
+if (( rc != 0 )); then
+  sudo tail -n 60 "$j/out/api.log"
+  echo "M2 journey failed (exit $rc)"
+  exit "$rc"
+fi
+echo 'M2 journey passed'

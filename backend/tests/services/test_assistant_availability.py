@@ -147,3 +147,12 @@ def test_short_question_is_not_external_when_it_can_be_about_workspace_data():
             {"role": "assistant", "content": "You had 1,200 visitors."},
         ],
     )
+
+
+def test_a_question_about_my_goal_is_never_sent_to_the_web():
+    from app.services.assistant_availability import is_external_or_general_question
+
+    for query in ("How is my goal reduce SLA breaches by 20% this quarter doing?", "How is my SLA goal doing?",
+                  "Any update on my goal?"):
+        assert is_external_or_general_question(query) is False, query
+    assert is_external_or_general_question("Who won the world cup?") is True

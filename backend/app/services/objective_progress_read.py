@@ -162,6 +162,18 @@ def _readable_objectives(client: Any, org_id: str, environment_name: str) -> lis
     return listed
 
 
+def _latest_run(progress: dict[str, Any]) -> dict[str, Any]:
+    """The newest run the Goals page links, so chat and Voice name the same one.
+
+    Left out when some runs could not be linked: the newest one may be among them.
+    """
+    links = progress.get("linkedRecords") or {}
+    runs = links.get("runs") or []
+    if links.get("status") != "available" or progress.get("attributionStatus") != "available" or not runs:
+        return {}
+    return {"latestRun": {key: runs[0].get(key) for key in ("runId", "status", "approvalStatus")}}
+
+
 def assistant_objective_progress(
     client: Any,
     *,
@@ -222,6 +234,7 @@ def assistant_objective_progress(
         "measurementsAwaitingVerification": progress["measurementsAwaitingVerification"],
         "measurementsClosedWithoutCredit": progress["measurementsClosedWithoutCredit"],
         "verifiedWithoutReceipt": progress["verifiedWithoutReceipt"],
+        **_latest_run(progress),
         "resultStates": RESULT_STATES,
         "truthRule": progress["truthRule"],
         "scope": scope,

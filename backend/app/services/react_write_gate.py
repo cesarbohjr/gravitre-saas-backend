@@ -71,6 +71,7 @@ PLATFORM_WRITE_TOOLS = frozenset(
         "assistant_create_workflow",
         "assistant_execute_workflow",
         "assistant_run_agent_task",
+        "assistant_start_goal",
     }
 )
 
@@ -79,6 +80,7 @@ PLATFORM_PENDING_TASK_TYPES = frozenset(
         "create_workflow",
         "execute_workflow",
         "run_agent_task",
+        "start_goal",
     }
 )
 
@@ -209,6 +211,8 @@ def tool_requires_user_write_approval(
             label = "Execute workflow"
         elif name == "assistant_run_agent_task":
             label = "Run agent task"
+        elif name == "assistant_start_goal":
+            label = "Start goal"
         return True, invoke_action, integration, label
 
     # Remaining assistant_* tools are read/status helpers — never gated.
@@ -672,6 +676,7 @@ async def materialize_react_platform_write_approval_turn(
     react_result: Any,
     message: str = "",
     environment_name: str = "production",
+    actor_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Persist platform pending_task (create/execute/run) — not connector_action shape."""
     pending = pending_write_from_react(react_result)
@@ -741,6 +746,37 @@ async def materialize_react_platform_write_approval_turn(
             "It might send emails or update other tools. Okay to go ahead?\n\n"
             "Reply **yes** to run it, or **no** to cancel."
         )
+    elif tool == "assistant_start_goal":
+        from app.services.assistant_goal_start import resolve_goal_to_start
+
+        goal = resolve_goal_to_start(
+            client, org_id=org_id, environment_name=environment_name, actor_id=actor_id,
+            objective_id=str(args.get("objectiveId") or args.get("objective_id") or "").strip() or None,
+            query=str(args.get("query") or message or ""),
+        )
+        if goal.get("error"):
+            return {
+                "stop_pipeline": True,
+                "dialogue_mode": "clarify",
+                "message": goal["error"],
+                "task_state": await state.get_task_state(conversation_id, org_id, client=client),
+                "pending_task": None,
+            }
+        clarified = {
+            "objective_id": goal["objectiveId"],
+            "revision_id": goal["revisionId"],
+            "goal_name": goal["statement"],
+            "environment_name": environment_name,
+            "source": "react_write_gate",
+            "tool_name": tool,
+            "invoke_action": "assistant.start_goal",
+        }
+        task_type = "start_goal"
+        confirm_message = (
+            f"I'll start the goal **{goal['statement']}**.\n\n"
+            "Changes to connected apps still wait for approval in Gravitre.\n\n"
+            "Reply **yes** to start it, or **no** to cancel."
+        )
     else:  # assistant_run_agent_task
         task = str(args.get("task") or message or "").strip()
         agent_id_arg = str(args.get("agentId") or args.get("agent_id") or "").strip() or None
@@ -808,6 +844,7 @@ async def materialize_react_write_approval_turn(
     message: str = "",
     task_state: dict[str, Any] | None = None,
     environment_name: str = "production",
+    actor_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Persist awaiting_confirm + return the same approval UX as governed chat writes."""
     pending = pending_write_from_react(react_result)
@@ -853,6 +890,7 @@ async def materialize_react_write_approval_turn(
             react_result=react_result,
             message=message,
             environment_name=environment_name,
+            actor_id=actor_id,
         )
 
     from app.services.tool_registry import get_tool_registry

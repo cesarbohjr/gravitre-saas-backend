@@ -904,6 +904,21 @@ def _build_agent_tool_specs() -> dict[str, AgentToolSpec]:
             always_available=False,
         ),
         AgentToolSpec(
+            name="assistant_start_goal",
+            description=(
+                "Start one saved Goal (Objective) in this workspace. Asks the person to confirm first. "
+                "Starting does not approve anything: changes to connected apps still wait for approval."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "objectiveId": {"type": "string"}},
+                "required": ["query"],
+            },
+            invoke_action="assistant.start_goal",
+            integration="platform",
+            always_available=False,
+        ),
+        AgentToolSpec(
             name="assistant_dependency_impact",
             description=(
                 "Report what depends on a connector, agent, or workflow and what would break if removed. "
@@ -1898,6 +1913,7 @@ class ToolRegistry:
             "assistant_create_workflow",
             "assistant_execute_workflow",
             "assistant_run_agent_task",
+            "assistant_start_goal",
         }:
             from app.services.conversation_write_guard import assert_org_write_allowed
 
@@ -2008,6 +2024,22 @@ class ToolRegistry:
                     conversation_id=getattr(ctx, "conversation_id", None),
                     plan_id=getattr(ctx, "plan_id", None),
                 )
+            elif tool_name == "assistant_start_goal":
+                # Reached only when policy lets this agent start work without asking.
+                from app.services.assistant_goal_start import resolve_goal_to_start, start_goal
+                from app.services.speculative_execution import block_if_speculative
+
+                block_if_speculative("objective.start")
+                payload = resolve_goal_to_start(
+                    ctx.client, org_id=org_id, environment_name=ctx.environment_name, actor_id=user_id,
+                    objective_id=str(args.get("objectiveId") or "").strip() or None,
+                    query=str(args.get("query") or ""),
+                )
+                if not payload.get("error"):
+                    payload = await start_goal(
+                        ctx.client, settings, org_id=org_id, environment_name=ctx.environment_name,
+                        actor_id=str(user_id), objective_id=payload["objectiveId"], revision_id=payload["revisionId"],
+                    )
             elif tool_name == "assistant_dependency_impact":
                 payload = await assistant_tools_module.tool_dependency_impact(
                     org_id,

@@ -488,6 +488,18 @@ async def try_compiled_operational_read_turn(
     )
 
 
+def without_earlier_resolution(task_state: dict[str, Any], message: str) -> dict[str, Any]:
+    """The state without a reading that belongs to an earlier message.
+
+    A turn may hold a snapshot saved by the previous one. "Yes" is read as a
+    confirmation; the question after it is not, and must not lose its tools.
+    """
+    if (task_state.get("cognitive_resolution_needs") is None
+            or task_state.get("cognitive_resolution_message") == (message or "").strip()):
+        return task_state
+    return {**task_state, "cognitive_resolution_needs": None}
+
+
 def resolution_already_applied(task_state: dict[str, Any] | None, message: str) -> bool:
     """True when canonical ingress already ran resolution for this message."""
     state = task_state if isinstance(task_state, dict) else {}

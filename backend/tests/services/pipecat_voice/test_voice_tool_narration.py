@@ -312,3 +312,13 @@ def test_invalid_count_is_not_spoken_as_a_finding():
     for count in (True, False, -1, -7, 0):
         assert narrate_tool_completed("listDeals", {"totalResults": count}) is None
     assert narrate_tool_completed("listDeals", {"totalResults": 1}) == "I found one deal."
+
+
+def test_a_start_held_for_the_persons_yes_is_not_spoken_as_a_failure() -> None:
+    from app.operators.assistant_sse import format_react_tool_output
+
+    held = {"success": False, "error_code": "write_approval_required", "pending_approval": True,
+            "error": "Approval required"}
+    assert narrate_tool_completed("assistant_start_goal", held) is None
+    assert narrate_tool_completed("startGoal", format_react_tool_output("assistant_start_goal", held)) is None
+    assert "couldn't finish" in (narrate_tool_completed("startGoal", {"success": False, "error": "It broke"}) or "")
