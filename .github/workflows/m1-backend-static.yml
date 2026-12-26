@@ -1,4 +1,4 @@
-# Final M1 build check, one run on this commit (replaces 5e91eb44).
+# Final M1 build check, one run on this commit (replaces 3a706004).
 name: M1 backend static checks
 on:
   push:

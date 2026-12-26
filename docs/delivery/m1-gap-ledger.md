@@ -2028,3 +2028,21 @@ Final-build S2 review must confirm: the commit and tree; the failed Play cannot 
 The owner approved one more run of the full list on this build, including the three held UPDATE journeys. The job list and the R2 source rule recorded for `5e91eb44` apply unchanged, with `m1-s2-scenario` added. Expected: 18 workflows, one attempt each. The held workflow file `m1-unattended-adaptive.yml` is unchanged and must not run.
 
 After the results: independent AI reviews of the records (Gate 3, AUTO-3, S2, and the build as a whole), then R2 once, then the owner's acceptance. The items moved out of M1 stay NOT PASSED. M1 is not certified.
+
+**Final run on `3a706004a4e700652c3dd552932990b459c5a0cd` / `caad4256d082dafee30eeb310c96e96de546e7ea`: NOT PASSED.** 18 workflows ran, one attempt each: 15 passed and 3 failed. The build is retired.
+
+| Failed check | Cause |
+| --- | --- |
+| Full comparison 51906998978 | `update-recover` never started: a Docker release lookup returned HTTP 503. The other seven journeys passed, including `update-approve` and `update-dated`. The comparison job then failed without that journey's records. |
+| Browser journey 51906998977 | The local database could not start because its fixed port, 54322, was already in use on the runner. |
+| Migration replay 51906999024 | GitHub timed out three times downloading the Docker setup action, before the first step. |
+
+No Gravitre code ran in the parts that failed first, so these are not product results in either direction. Passed: static 51906999085, startup 51906999031, backend regression 51906998957, database API 51906998931 (with the record-ID fix), read timing 51906998989, isolated research 51906999002, Nexus provenance 51906998976, Nexus saved decision 51906998963, safe order 51906998927, new connector 51906999007, S2 51906998967 (15/15), learning withdrawal 51906998941, signed goal browser 51906998992, simulated Voice 51906998953, web 51906998964. They are historical evidence and do not certify the next build.
+
+### Second replacement final build · 2026-12-26 UTC
+
+**The candidate is the commit that adds this entry.** Product code is the same as on `3a706004`. The four jobs that install Docker now reserve the local database ports and retry the Docker install once, both before any test. Everything else in the workflow files is a comment.
+
+Owner approval, 2026-12-26: this build, one full run of all 18 checks including the three held UPDATE journeys, and one narrow retry rule. If the migration replay or browser check stops during machine setup, before any Gravitre code runs, that check alone may be rerun on this build, with both attempts recorded. Nothing that fails after Gravitre code starts may be rerun. The full comparison and S2 still refuse a second attempt.
+
+The job list, the R2 source rule and the reviews that follow are unchanged. The items moved out of M1 stay NOT PASSED. R2 is sealed. M1 is not certified.
