@@ -1817,3 +1817,21 @@ At `96819b4d`, `backend`, `apps` and `supabase` are identical to `bcf1eb40`. Und
 2. Is the existing R2 scratch result checked and accepted for that purpose?
 
 Recommended until R2 is scored: no change to those directories or pinned inputs on `development`, and recheck the comparison immediately before the marker. This entry authorizes no scoring. [CH-10 and CH-14](m1-code-health-register.md#ch-10-and-ch-14-founder-approval--2026-12-26-utc) founder approval is recorded separately. AUTO-3, Gate 3 and M1 remain OPEN.
+
+### Independent review of `bcf1eb40` and lane dispositions · 2026-12-26 UTC
+
+Cesar assigned all Core, Nexus, Voice, Front and `core_review` work to this session. This session wrote the pinned CRM jobs, so it did not grade them. Two separate read-only AI reviewers, started by this session, inspected the source and digest-matched artifacts. They are not outside or human reviewers. This entry is not final independent sign-off or owner acceptance. No run was dispatched and no product code changed.
+
+| Item | Reviewer verdict | Reason or remaining condition |
+| --- | --- | --- |
+| AUTO-3a | PASS, synthetic | Both journeys traced through the same 11 stages; 22 of 22 digests recomputed |
+| AUTO-3b | PASS on a stated reading | Provider guards and one Freshservice input binder exist. No second planner, approver, executor, receipt store or measurer in the traced paths |
+| AUTO-3c | **OPEN** | The criterion says the second connector needs a definition only. Shared modules contain HubSpot-specific branches: `objective_write_contract.py`, `objective_capability_binding.py`, `stale_run_recovery.py` and `outcome_verification.py`. The novel definition-only connector proof passes |
+| AUTO-3, Gate 3 | **OPEN** | AUTO-3c. The uploaded S2 evidence also holds reduced fields, not the receipts, readbacks, event log and verdict records the Gate 3 evidence bullet names |
+| F7 R2 scratch | ACCEPT, unscored | Transport and replay on `3bda19de` only. It ran on a different `backend` tree, with the same 13 pinned files |
+| F7 R2 final | **NOT ELIGIBLE** | No approved common build. The written rules do not let a score on another commit count for `bcf1eb40`. The clean route is to make the marker commit the declared candidate |
+| Code health | **NOT MET** | See the register |
+
+The full eight-journey run showed no product failure, and the reviewer found no masked or relabelled pass in it. Weakness: `user_messages_after_objective` is a constant in the driver. The reviewer accepted the zero-prompt claim from source, not from that field. Artifacts expire 30 days after each run.
+
+**CH-14 defect confirmed on `bcf1eb40`.** With HIPAA mode off and a tagged FHIR connector, `invoke_tool` refused `fhir.patients.search` when the call named the connector (`HIPAA_REQUIRED`, zero provider calls). It allowed the same call with no connector ID (one stubbed provider call). `enforce_hipaa_for_tool_invoke` returns when no ID is given, and the FHIR session lookup then selects the connector by type. Tested with a fake database and no network. Reachability from chat or workflows is not established. A fix changes product code and therefore needs a new candidate.

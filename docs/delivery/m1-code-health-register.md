@@ -350,3 +350,18 @@ Cesar is the CH-14 compliance owner. Core is the technical owner.
 - **Required before any real patient data is used:** review by a qualified outside privacy or healthcare compliance adviser. NOT DONE.
 - **Not claimed:** HIPAA or other compliance. No code, policy or permission change.
 - **Still needed for M1:** Core confirms the paths work as described, and `core_review` accepts the disposition. CH-14 stays open until then.
+
+### Lane dispositions and independent review · 2026-12-26 UTC
+
+Recorded under Cesar's assignment of all lanes to this session. [Independent verdicts and limits](m1-gap-ledger.md#independent-review-of-bcf1eb40-and-lane-dispositions--2026-12-26-utc). This supersedes the pending lane agreements above.
+
+| ID | Lane position | Reviewer |
+| --- | --- | --- |
+| CH-06 | Core: remains deferred. "Disabled" means the files do not parse. `REGRESSION_CHECKLIST.md` still tells operators to run the purge | Deferral acceptable |
+| CH-10 | Nexus concurs with retention. Criticality: `capability_router` high (live classification and preferred connector); `CognitivePlanner` medium (live turns, non-executable, failure is contained); `ReasoningPlannerService` low (advisory, needs confirmation) | Not acceptable without criticality; the values here were added afterwards and need review |
+| CH-12 | Nexus concurs: inactive, two readers and no producer | Acceptable in substance |
+| CH-14 | **Core does not confirm.** Both automatic tagging paths work and untag is refused by default. The use block can be bypassed when a FHIR call omits the connector ID | **OPEN** |
+| CH-22 | Core accepts retirement ownership and Nexus acknowledges. The safeguard stays | Retention acceptable |
+| CH-78 | Voice agrees to defer the CI guard. The script is in `apps/web/scripts/voice-playback-continuity/`. This does not waive the 300 ms p95 interruption requirement | Acceptable on that condition |
+
+The reviewer also listed CH-21, CH-23, CH-24, CH-61, CH-63, CH-64 and CH-65 as bearing on the gate, and CH-44, CH-68, CH-69, CH-76 and CH-77 as needing an explicit M1 decision. The code-health gate remains NOT MET.
