@@ -21,7 +21,7 @@ def option(key, evidence):
 
 
 def rows():
-    gate = {"id": "g", "run_id": "r", "step_type": "approval", "status": "completed",
+    gate = {"id": "g", "step_id": "approve-deal", "run_id": "r", "step_type": "approval", "status": "completed",
             "completed_at": "2026-12-26T02:00:00+00:00",
             "output_snapshot": {"approval_context": {"proposed_writes": [
                 {"invoke_action": "hubspot.deals.create", "arguments": {"properties": PROPS, "contact_id": "7"}}]}}}
@@ -35,6 +35,8 @@ def rows():
         "audit_events": [
             {"action": "objective.approved_research", "resource_id": "r", "created_at": "2026-12-26T01:00:00+00:00",
              "metadata": {"revisionId": "p0", "findingRecommendations": []}},
+            {"action": "objective.in_run_target_confirmed", "resource_id": "r", "actor_id": "approver",
+             "metadata": {"gateId": "approve-deal"}},
             {"action": "tool.invoke.failed", "resource_id": "x", "metadata": {
                 "run_id": "r", "action": "hubspot.deals.update", "error_code": "approval_scope_mismatch",
                 "provider_invoked": False, "explanation": "Not approved."}}],
@@ -51,7 +53,7 @@ def rows():
 
 
 def build(data, writes=()):
-    return s2["build"](data, as_of="2026-12-26", run_id="r", requester="asker", writes=list(writes),
+    return s2["build"](data, as_of="2026-12-26", run_id="r", requester="asker", writes=list(writes), registry={"a"},
                        states=lambda steps: [{"playKey": s["playKey"], "state": "not_started" if s.get("aside") else "runnable"}
                                              for s in steps])
 
@@ -63,11 +65,18 @@ class Mapping(unittest.TestCase):
     def test_every_stored_option_is_kept_even_when_the_grader_will_refuse_it(self):
         rate = {"earlier": {**EARLIER, "value": 25}, "later": {**LATER, "value": 18.18}, "direction": "down"}
         found, advice, figures = s2["findings"](
-            [option("observed_win_rate_decline", rate), option("verified_failed_records", {"records": 3})], AS_OF)
+            [option("observed_win_rate_decline", rate), option("verified_failed_records", {"records": 3})], AS_OF, set())
         self.assertEqual([a["finding_ids"] for a in advice], [["observed_win_rate_decline"], ["verified_failed_records"]])
         self.assertEqual((found[0]["metric"], found[0]["trend"], found[0]["baseline"]), ("win_rate_pct", "decline", 25.0))
         self.assertEqual(found[1], {"id": "verified_failed_records", "metric": "verified_failed_records"})
         self.assertEqual(len(figures), 2)
+
+    def test_a_recommendation_must_name_registry_plays_from_the_stored_plan(self):
+        for named, kept in ((["a"], ["a"]), (["b"], []), (["a", "made-up"], []), ([], [])):
+            data = rows()
+            data["audit_events"][0]["metadata"]["findingRecommendations"] = [
+                {**option("k", {}), "composedFrom": [{"playKey": n} for n in named]}]
+            self.assertEqual(build(data)["answer"]["recommendations"][0]["composed_from"], kept)
 
     def test_execution_uses_the_approved_preview_and_the_stored_links(self):
         out = build(rows())
@@ -83,7 +92,7 @@ class Mapping(unittest.TestCase):
     def test_missing_or_ambiguous_records_are_not_filled_in(self):
         data = rows()
         data["strategy_performance_records"] = []
-        data["audit_events"].append(copy.deepcopy(data["audit_events"][1]))
+        data["audit_events"].append(copy.deepcopy(data["audit_events"][2]))
         data["goals"][0]["success_metrics"]["contract"]["targetConfirmation"]["originGateStepId"] = "other"
         out = build(data)
         for name in ("measured", "replan", "approval", "approved_writes"):
@@ -109,6 +118,10 @@ class Mapping(unittest.TestCase):
         for row in ({"status": "rejected"}, {"approver_id": "asker"}):
             data = rows()
             data["run_approvals"][0].update(row)
+            self.assertNotIn("approval", build(data)["execution"])
+        for row in ({"actor_id": "asker"}, {"metadata": {"gateId": "other"}}, {"resource_id": "other"}):
+            data = rows()
+            data["audit_events"][1].update(row)
             self.assertNotIn("approval", build(data)["execution"])
         data = rows()
         data["intelligence_outcome_events"][0]["metadata"]["source_records"] = [{"record_id": "51"}]

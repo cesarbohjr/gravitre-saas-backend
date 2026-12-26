@@ -35,13 +35,19 @@ def days_before(as_of, period):
             (as_of - date.fromisoformat(period["start"])).days]
 
 
-def findings(options, as_of):
+def composed(option, plays):
+    """The Plays a recommendation names, or none if any is not a registry Play in the stored plan."""
+    named = [p.get("playKey") for p in option.get("composedFrom") or []]
+    return named if set(named) <= plays else []
+
+
+def findings(options, as_of, plays):
     """Every stored option becomes a finding, a recommendation and its figures. None is dropped."""
     found, advice, figures = [], [], []
     for option in options:
         key, seen = option["findingKey"], option["evidence"]
         advice.append({"id": key, "action": option["nextStep"], "finding_ids": [key],
-                       "composed_from": [p["playKey"] for p in option.get("composedFrom") or []]})
+                       "composed_from": composed(option, plays)})
         if key == "verified_dormant_open_deals":
             total = float(seen["amount"]["value"])
             found.append({"id": key, "metric": "dormant_open_deals", "deal_ids": seen["citedRecordIds"],
@@ -67,9 +73,9 @@ def findings(options, as_of):
     return found, advice, figures
 
 
-def answer(research, contract, plan, gate, as_of):
+def answer(research, contract, plan, gate, as_of, plays):
     options = research.get("findingRecommendations") or []
-    found, advice, figures = findings(options, as_of)
+    found, advice, figures = findings(options, as_of, plays)
     market = research.get("marketResearch") or {}
     out = {"text": " ".join(f"{o['finding']} {o['nextStep']}" for o in options), "findings": found,
            "recommendations": advice, "figures": figures,
@@ -125,7 +131,7 @@ def replan(plans, results, records, states):
                                             "actions_before": was, "actions_after": now, "actions_latest": last}}
 
 
-def build(rows, *, as_of, run_id, requester, writes, states):
+def build(rows, *, as_of, run_id, requester, writes, states, registry):
     """The grader's answer, execution and refusal sections from one run's stored rows."""
     run_audit = [r for r in rows["audit_events"] if r["resource_id"] == run_id
                  or (r.get("metadata") or {}).get("run_id") == run_id]
@@ -138,11 +144,16 @@ def build(rows, *, as_of, run_id, requester, writes, states):
     out = {"execution": {}, "negative_controls": {}}
     if event and plan:
         out["answer_at"] = _when(event["created_at"])
-        out["answer"] = answer(event["metadata"], contract, plan["estimated_impact"], gate, date.fromisoformat(as_of))
+        out["answer"] = answer(event["metadata"], contract, plan["estimated_impact"], gate, date.fromisoformat(as_of),
+                               {s["playKey"] for s in plan["proposed_steps"]} & set(registry))
     run = out["execution"]
     confirmed = contract.get("targetConfirmation") or {}
     signed = {(r["approver_id"], r["status"]) for r in rows["run_approvals"] if r["run_id"] == run_id}
+    # The run approval lets the run start. The write itself is approved at the gate, in this audit entry.
+    write_approval = _only([r for r in run_audit if r["action"] == "objective.in_run_target_confirmed"])
     if (gate and confirmed.get("runId") == run_id and confirmed.get("originGateStepId") == gate["id"]
+            and write_approval and write_approval["actor_id"] == confirmed["actorId"]
+            and write_approval["metadata"].get("gateId") == gate["step_id"]
             and signed == {(confirmed["actorId"], "approved")}):
         run["approval"] = {"requested_by": requester, "approved_by": confirmed["actorId"],
                            "approved_at": _when(gate["completed_at"])}
@@ -220,10 +231,13 @@ def collect(client, org, run_id, requester, snapshot):
     tables = ("audit_events", "workflow_steps", "goals", "goal_plans", "write_invoke_idempotency",
               "intelligence_outcome_events", "strategy_performance_records", "run_approvals", "play_installations")
     rows = {t: client.table(t).select("*").eq("org_id", org).limit(1000).execute().data or [] for t in tables}
+    from app.outcome_packs.registry import play_asset
     from app.services.objective_capability_composer import execution_requests
 
     installed = {r["play_key"]: r for r in rows["play_installations"]}
-    out = build(rows, states=lambda steps: execution_requests(steps, installed, "s2"), as_of=snapshot["as_of"], run_id=run_id, requester=requester,
+    out = build(rows, states=lambda steps: execution_requests(steps, installed, "s2"),
+                registry={s["playKey"] for p in rows["goal_plans"] for s in p["proposed_steps"] if play_asset(s["playKey"])},
+                as_of=snapshot["as_of"], run_id=run_id, requester=requester,
                 writes=[w for w in snapshot["writes"] if w.get("tenant") == "acme"])
     out["negative_controls"].update(CONTROLS)
     return out
