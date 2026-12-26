@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/m1-s2-scenario.yml'
       - 'scripts/ci/m1_s2_answer.py'
+      - 'backend/app/services/objective_*.py'
 permissions:
   contents: read
 concurrency:

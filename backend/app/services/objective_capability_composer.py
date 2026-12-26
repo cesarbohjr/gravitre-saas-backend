@@ -2211,12 +2211,19 @@ def _set_aside(step: dict[str, Any]) -> bool:
     return safe_normalize_stored_dict(step.get("shortfallReview")).get("disposition") == "defer_failed_supporting_approach"
 
 
+def _set_aside_record(value: Any) -> dict[str, Any]:
+    """The stored record, without entries that do not have the server's own shape."""
+    return {key: deepcopy(row) for key, row in safe_normalize_stored_dict(value).items()
+            if isinstance(row, dict) and _set_aside({"shortfallReview": row.get("review")})
+            and isinstance(row.get("failedResultIds"), list)}
+
+
 def _mark_set_aside(plan: dict[str, Any], record: Any) -> bool:
     """Mark the plan's steps that the objective's stored set-aside record names."""
-    held = safe_normalize_stored_dict(record)
+    held = _set_aside_record(record)
     marked = [s for s in plan.get("steps") or [] if s["playKey"] in held and not _set_aside(s)]
     for step in marked:
-        step["shortfallReview"] = deepcopy(held[step["playKey"]]["review"])
+        step["shortfallReview"] = held[step["playKey"]]["review"]
     return bool(marked)
 
 
@@ -2230,15 +2237,18 @@ def _carry_set_aside(plan: dict[str, Any], impact: dict[str, Any], progress: dic
     """
     outcome = safe_normalize_stored_dict(progress, key="datedOutcome")
     failures = safe_normalize_stored_dict(outcome.get("failedResultIds"))
-    held = deepcopy(safe_normalize_stored_dict(impact.get("setAside")))
+    held = _set_aside_record(impact.get("setAside"))
     released = deepcopy(safe_normalize_stored_dict(impact.get("releasedFailures")))
     freed = sorted(held) if requested else []
     for key in freed:
         released[key] = sorted({*released.get(key, []), *held.pop(key)["failedResultIds"]})
-    for key in outcome.get("successfulPlayKeys") or []:
+    worked = outcome.get("successfulPlayKeys") or []
+    for key in worked:
         held.pop(key, None)
     for step in plan.get("steps") or []:
-        if _set_aside(step) and step["playKey"] in failures:
+        if _set_aside(step) and step["playKey"] in worked:
+            del step["shortfallReview"]  # a retained plan still carries the old marker
+        elif _set_aside(step) and step["playKey"] in failures:
             held[step["playKey"]] = {"review": deepcopy(step["shortfallReview"]),
                                      "failedResultIds": list(failures[step["playKey"]])}
     plan.update(setAside=held, releasedFailures=released)

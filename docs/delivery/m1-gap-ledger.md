@@ -1994,4 +1994,6 @@ Known and not changed: a refused step in a workflow run still shows general text
 2. A member's new plan released the Play, and a later scheduled plan set it aside again from the same old failure.
 3. A recommendation could name a Play that was set aside.
 
-Fixed in this commit (IMPLEMENTED, TESTED locally; hosted run and review pending). The record now sits on the plan and survives an outage. A member's release holds until the Play fails again. Recommendations skip Plays that are set aside. The change list shown for a requested plan names each Play that is no longer set aside.
+Fixed in this commit (IMPLEMENTED, TESTED locally; hosted run and review pending). The record now sits on the plan and survives an outage. A member's release holds until the Play fails again. On a plan that needs member review, the scheduler does not set a Play aside again: only a verified success or a member's confirmed new plan changes its record. Recommendations skip Plays that are set aside. The change list shown for a requested plan names each Play that is no longer set aside.
+
+**Third code review, local commit `e19e60a9`: ACCEPT for freezing,** subject to the note above about plans that need member review. Two small follow-ups are in the next commit: a verified success also clears the old marker on such a plan, and a malformed stored record is ignored instead of failing the request.

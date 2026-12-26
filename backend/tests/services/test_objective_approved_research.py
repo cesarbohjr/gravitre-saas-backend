@@ -88,6 +88,15 @@ def test_approved_goal_research_uses_shared_planner_and_keeps_revision(approval_
     assert len(calls) == 1 and calls[0][1]["planning_context"].planning_environment_id == WORKSPACE
     assert events[0][2:] == (REVIEWER, "objective.approved_research", "workflow_run", RUN, evidence)
     assert goal == before
+    assert "set_aside" not in calls[0][1]
+
+
+def test_approved_goal_research_passes_the_stored_set_aside_record(approval_world):
+    client, _, goal, calls, _ = approval_world
+    record = {"play-a": {"review": {"disposition": "defer_failed_supporting_approach"}, "failedResultIds": ["r1"]}}
+    goal["plan"].setdefault("estimated_impact", {})["setAside"] = record
+    assert research.observe_approved_goal_research(client, object(), ORG, "staging", RUN, REVIEWER, object())
+    assert calls[0][1]["set_aside"] == record
 
 
 @pytest.mark.parametrize("table, field, value", [

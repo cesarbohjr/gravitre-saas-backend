@@ -503,6 +503,14 @@ def test_a_set_aside_play_returns_after_a_verified_success_and_is_not_recommende
         composer._carry_set_aside(plan, {"setAside": record}, {"datedOutcome": {"successfulPlayKeys": worked}}, requested=False)
         composer._mark_set_aside(plan, plan["setAside"])
         assert composer._set_aside(plan["steps"][0]) is kept
+        retained = {"steps": [deepcopy(aside)]}  # a plan that needs member review keeps its steps
+        composer._carry_set_aside(retained, {"setAside": record}, {"datedOutcome": {
+            "successfulPlayKeys": worked, "failedResultIds": {"a": ["r1"]}}}, requested=False)
+        assert composer._set_aside(retained["steps"][0]) is kept and bool(retained["setAside"]) is kept
+    for broken in ({"a": None}, {"a": {}}, {"a": {"review": aside["shortfallReview"]}}, "text"):
+        plan = {"steps": [{"playKey": "a"}]}
+        assert composer._carry_set_aside(plan, {"setAside": broken}, None, requested=True) == []
+        assert not composer._mark_set_aside(plan, broken)
     from app.services.objective_recommendation_evidence import _plays_for_finding
     step = {"playKey": "meeting-to-opportunity", "status": "ready"}
     key = "verified_qualified_lead_increase"
