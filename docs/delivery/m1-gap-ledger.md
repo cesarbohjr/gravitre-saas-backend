@@ -2128,3 +2128,12 @@ Cesar approved all three below. A deferral is not a pass.
 **Older sales workflows not in the final list.** The reviewer found no material gap. Not repeated on this build, so not claimed for it: a PostgreSQL server restart in the sales journey, the browser view of that same sales goal, and an UPDATE through `pipeline-progression`. The evidence on `dfb12c0f` is historical.
 
 R2 is sealed. M1 stays OPEN until R2 passes, its result is reviewed and the owner accepts.
+
+### R2 readiness check · 2026-12-26 UTC
+
+- **Source.** `79fa0420bcc94d400d7b72c70fac60ccc0f09265` has the same `backend`, `apps`, `supabase` and `scripts` trees as `e03579a4`. Only this ledger and the code-health register changed. No workflow ran on it.
+- **Locked inputs.** All 13 match the protocol, whose SHA-256 is `5b346d20683e2cb6b335db65e7eccdf47a5380d40e5bc4597bae94910d9ff43e`. The final marker is absent.
+- **Downloads.** The PostgREST archive matches its pinned checksum. The checkout and Python setup actions and the Python package index responded. The GitHub status page could not be reached from this session.
+- **Unfamiliar run, explained.** A run on `3e489a3d709c3dd3b9482183b60c6b322bc3af8d` appeared during this check. It is the scheduled `knowledge-sync.yml` on `main`, whose head is the 24 November blog post. It is unrelated to M1 and did not change `development`.
+
+This entry changes the marker's parent, so the reviewer must confirm the commit that contains it. R2 is sealed and M1 is OPEN.
