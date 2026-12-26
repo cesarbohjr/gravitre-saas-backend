@@ -2137,3 +2137,23 @@ R2 is sealed. M1 stays OPEN until R2 passes, its result is reviewed and the owne
 - **Unfamiliar run, explained.** A run on `3e489a3d709c3dd3b9482183b60c6b322bc3af8d` appeared during this check. It is the scheduled `knowledge-sync.yml` on `main`, whose head is the 24 November blog post. It is unrelated to M1 and did not change `development`.
 
 This entry changes the marker's parent, so the reviewer must confirm the commit that contains it. R2 is sealed and M1 is OPEN.
+
+### R2 result · 2026-12-26 UTC
+
+**Synthetic score: PASSED by the workflow. Independent review pending. F7 and M1 stay OPEN.**
+
+| Item | Record |
+| --- | --- |
+| Run | [51989320177](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51989320177), attempt 1, job 160743631419. The only opening |
+| Candidate | `e03579a4126b67e8d8d11b08e3e60e089fc0cdaa` / `bed50fd6224892e37e90f7e8a93cd638029654a7` |
+| Marker | `799af547c4c77034bb9057163cda9a19772a4ab7` / `8cff72357ae6b437775e2d1c1e5c8000b1fca9f2`, parent `1c4f50d9a6bc435a0811c296c501a71f2c656246` |
+| Artifact | 17928691193, SHA-256 `7b68bfb312c96c5e93a0151b92921926537cdab081b079ad11f0802fbf8221b8`, matches GitHub. [Original archive](m1-f7-r2-evidence/registered-sla-final-799af547.zip), synthetic records only |
+
+| 80 synthetic tickets, 38 late and 42 on time | Baseline | Gravitre |
+| --- | --- | --- |
+| Late tickets missed | 12 | 8 |
+| False alerts | 6 | 6 |
+| False-alert rate | 14.3% | 14.3% |
+| Mean warning lead, all late tickets | 26.9 min | 34.7 min |
+
+The workflow reports 80 of 80 exact replays, 80 stored decisions, two tests passed and none skipped. There are no real labels. Scored on the marker commit, source-equivalent to the candidate. No second attempt is allowed.
