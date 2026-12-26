@@ -208,7 +208,8 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
                 # only and never waives connector/actor/tenant checks.
                 deadline = started + min(75, 16 + 3 * (len(listed) + 2))
         if not listed:
-            return _unknown(read_failure or "source_census_incomplete")
+            empty = listed == [] and not filtered and read_failure is None
+            return _unknown("source_has_no_records" if empty else read_failure or "source_census_incomplete")
         ids = [str(r["id"]) for r in listed if type(r.get("id")) in (str, int) and str(r["id"])]
         if len(ids) != len(listed) or len(set(ids)) != len(ids):
             return _unknown("source_record_identity_unverified")

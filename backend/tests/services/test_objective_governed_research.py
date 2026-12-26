@@ -19,7 +19,7 @@ CONTRACT = {"metricKey": "won_revenue", "unit": "currency", "direction": "increa
 
 
 class AdapterTests(unittest.TestCase):
-    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None, seconds_per_read=0, cohort_size=2, approval_lost=False):
+    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None, seconds_per_read=0, cohort_size=2, approval_lost=False, empty=False):
         settings = NS(app_env="test", supabase_url="http://127.0.0.1:54321",
                       objective_source_research_qualification_enabled=True,
                       objective_source_research_org_id=ORG, objective_source_research_environment_id=WORKSPACE)
@@ -42,7 +42,10 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(params["connector_id"], CONNECTOR)
             calls.append(action)
             clock[0] += seconds_per_read
-            if action.endswith(".list") and capped:
+            if action.endswith(".list") and empty:
+                data = {"results": [], "total": 0, "truncated": truncated,
+                        "coverage": {"complete": not truncated, "returned": 0, "total_reported": 0}}
+            elif action.endswith(".list") and capped:
                 data = {"results": [{"id": str(x)} for x in range(20)], "total": 91,
                         "truncated": True, "coverage": {"complete": False, "returned": 20, "total_reported": 91}}
             elif action.endswith(".search"):
@@ -129,6 +132,14 @@ class AdapterTests(unittest.TestCase):
                 self.assertNotIn("target", result)
                 self.assertLess(len(calls), 3)
 
+
+    def test_empty_source_is_named_only_when_the_census_is_complete(self):
+        result, calls = self.run_probe(empty=True)
+        self.assertEqual((result["status"], result["reason"]), ("unknown", "source_has_no_records"))
+        self.assertNotIn("target", result)
+        self.assertEqual(calls, ["hubspot.deals.list"])
+        result, _ = self.run_probe(empty=True, truncated=True)
+        self.assertNotEqual(result["reason"], "source_has_no_records")
 
     def test_explicit_cap_recovers_bounded_won_cohort(self):
         result, calls = self.run_probe(capped=True)

@@ -48,7 +48,7 @@ S1 and S2 are acceptance scenarios for the **same engine**: the canonical decisi
 
 ## Gate 1 — Registered journeys (one pinned commit and tree for all)
 - [ ] **S1:** frozen SLA Objective journey (Freshservice): clean, plus restart/reinstall. Contract is on the qualification branch.
-- [ ] **S2:** open objective "Increase sales next month", graded for research, reasoning and execution. Contract: `docs/delivery/m1-scenario-s2/SCENARIO.md`.
+- [ ] **S2:** open objective "Increase sales next month", graded for research, reasoning and execution. Contract: `docs/delivery/m1-scenario-s2/SCENARIO.md`. Owner decisions of 2026-12-26 on the allowed write and on items moved out of M1 (all NOT PASSED): [gap ledger](m1-gap-ledger.md#owner-decisions-and-the-s2-journey--2026-12-26-utc).
 - [ ] **Same engine:** the decision records of S1 and S2 show the same spine stages and code path. A divergence is a FAIL, not a scenario detail.
 
 ## Gate 2 — Product-agent autonomy (mandatory for M1; not deferred to M2)

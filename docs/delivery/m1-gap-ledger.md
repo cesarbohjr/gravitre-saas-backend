@@ -1938,3 +1938,31 @@ With the planted data run offline, the unchanged grader passes Q1. Q2 and the jo
 **NOT INTEGRATED.** A governed HubSpot follow-up task action (create, read back, recover, undo) is kept as [hubspot-task-action.patch](m1-scenario-s2/hubspot-task-action.patch), base `49a862f8`. Today the "create task" capability adds a HubSpot note. The patch's own tests pass, but its API reference entries and the `qualify_crm_deal_preflight.py` pin on `hubspot.notes.create` are unfinished. It is not required for M1 unless tasks are chosen for S2.
 
 **Next.** Owner decision on S2-E2, then the S2 journey mapping and the no-CRM and empty-CRM controls. M1 is not certified.
+
+### Owner decisions and the S2 journey · 2026-12-26 UTC
+
+**CI on `cc1be9571a116dbe1476d8d0d80057883a67ed23` / `42567aab16684b579ec5f35f1cd0117a2386244c`.** All five triggered workflows passed: [full backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51889050405), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51889050440), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51889050364), [research](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51889050421) and the [ticket and CREATE journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/51889050410). The held UPDATE cases did not run. This is not the final build.
+
+**Owner approvals, 2026-12-26:**
+
+1. S2's allowed change is "create one deal". The scenario and its automated check are amended, and an independent reviewer checks that edit. This settles the S2-E2 conflict above.
+2. The full final list runs once more on the replacement final build, including the three held UPDATE journeys. It has not run.
+3. The items below move out of M1. Each is **NOT PASSED**. Moving an item is not evidence for it.
+
+| Due | Items, all NOT PASSED |
+| --- | --- |
+| After M1 | CH-21, CH-44, CH-68, CH-69, CH-77 |
+| Before deployment | CH-76, P27-01, DEC-017 |
+| Before production | CH-64 |
+| Before release | The rest of the 43 audit findings that lack closure evidence |
+
+The two earlier deferrals stand: physical-device voice interruption and the remaining NEXUS-DG-001 comparison and canary work are post-production and NOT PASSED. M1 would be certified for this reduced scope only.
+
+**S2 journey in this commit** (IMPLEMENTED, TESTED locally, hosted run pending, not reviewed):
+
+- [m1-s2-scenario.yml](../../.github/workflows/m1-s2-scenario.yml) runs the CREATE journey as its own workflow and grades all 15 criteria from stored product records. The registered journeys and the held workflow file are unchanged.
+- It serves the synthetic market source and runs the no-CRM and empty-CRM controls through the product's plan route.
+- E4 counts "set aside the approach that failed" as a changed approach. The reviewer must rule on that reading.
+- Product change: with an empty CRM, the plan now says there is not enough data to analyze. It said only that no target could be established.
+
+S2, AUTO-3, Gate 3, code health and M1 stay OPEN. R2 is sealed.

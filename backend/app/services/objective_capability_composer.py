@@ -1488,6 +1488,8 @@ def plan_objective(
                 if research["crossSourceContext"].get("status") == "observational_context":
                     summary += "\nRecent CRM and analytics diagnostics offer separate context, not verified cross-platform revenue attribution."
             elif research.get("status") == "unknown":
+                if research.get("reason") == "source_has_no_records":
+                    summary += "\nThere is not enough data to analyze: the connected source has no records yet."
                 summary += "\nSource research could not establish a comparable target. No target was invented."
     option_evidence = None
     finding_recommendations = []

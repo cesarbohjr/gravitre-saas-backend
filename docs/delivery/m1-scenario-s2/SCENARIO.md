@@ -23,7 +23,15 @@ Three capabilities are verified separately, because architectural intent isn't p
   - P3: a known set of dormant open opportunities (no activity for 30+ days), with values;
   - P4: one decoy series with no real trend (guards against invented patterns).
 - **External/market source:** a deterministic stand-in research endpoint with a few seeded market facts. A real web or provider search is a live provider and needs owner approval; it's out of scope for the qualification run.
-- **Authorization policy:** one write class allowed with approval (e.g. create follow-up tasks or enroll in a sequence); everything else denied.
+- **Authorization policy:** one write class allowed with approval: **create one deal** (amended 2026-12-26, see below); everything else denied, including follow-up tasks.
+
+### Amendment 2026-12-26: the allowed write is one deal
+The original text gave follow-up tasks as an example, and the grader accepted only tasks. The product treats a task as advisory: it cannot count as measured progress on a revenue goal, so E2, E3 and E4 could not all be met by one task without weakening that safeguard. The owner approved "create one deal" as the allowed change on 2026-12-26, with an independent review of this edit.
+
+- The immutable fixture at `8048b76a` is unchanged. `scripts/ci/m1_s2_answer.py` patches the scratch copy of the grader for this scenario's own journey.
+- E2 is stricter than before: exactly one deal, with the same values and contact the approver was shown. A task, an update or a second deal fails.
+- R3 counts only market lookups made after the objective was submitted, because the missing-data controls also make some.
+- No other criterion changed. The fixture's manifest still names tasks as its write class; that label is part of its fixed hash.
 
 ## Pass criteria (all on registered evidence, one pinned commit and tree)
 
