@@ -1,4 +1,5 @@
 name: M1 pinned CRM safe order and forbidden amount
+# Final M1 build check, one run on this commit (replaces 5e91eb44).
 # Runs the uninterrupted safe-order case and the forbidden-amount refusal only.
 # Never select test_signed_supporting_play_recovery or an UPDATE arm here: they are held.
 # Only this file triggers this workflow.

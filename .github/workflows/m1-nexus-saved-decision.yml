@@ -1,4 +1,4 @@
-# Final M1 build check, one run on this commit.
+# Final M1 build check, one run on this commit (replaces 5e91eb44).
 name: M1 Nexus signed saved-decision comparison
 run-name: "M1 Nexus saved-decision controls only (CRM study held) · ${{ github.sha }}"
 

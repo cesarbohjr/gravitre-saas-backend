@@ -2011,3 +2011,20 @@ The redaction change (`7a50d257`) was ACCEPTED by the AI code reviewer, on the c
 The review also asked for tighter grading and wording, made in this commit: a recommendation passes Q1 only if every Play it names is in the registry and the stored plan, and E2 now uses the audit entry that approved the write, not only the approval that let the run start. SCENARIO.md is corrected to match. The saved records from this run still give the same mapped result.
 
 Final-build S2 review must confirm: the commit and tree; the failed Play cannot start in the `below_target` and latest revisions, and `setAside` names it with matching result IDs; `releasedFailures` is empty; no record ID in the approved-research entry is redacted; and exactly one write, approved after the offer.
+
+**Checks before the freeze.** All passed, attempt 1. The one failure, CH-67 on `4cb7e706`, is explained above and passed on `a9c6a52f`.
+
+| Commit / tree | Runs |
+| --- | --- |
+| `a9c6a52f3ccd061eba48d05db49e62342dcbd051` / `44094d0cfa523dc81a940cc182a2bf401443726d` | static 51901270767, startup 51901270755, backend regression 51901270704, database API 51901270555, isolated research 51901270604, Nexus saved decision 51901270563, Nexus provenance 51901270556, tickets and CREATE 51901270640, S2 51901270595 |
+| `1dc61e250a596faafaff131d9243242c7b721042` / `23c4b5068219ec50e07eef8656d35e0f3deef0ae` | static 51902147727, startup 51902147688, backend regression 51902147830, S2 51902147942 (15/15) |
+
+**S2 on `1dc61e25`: ACCEPTED on review.** The AI reviewer checked all 15 criteria and the six final-build checks against the stored records, and confirmed that the grading edits loosen nothing. Artifact 17893969789, sha256 `e0ba5f9afd8b51a7415873297cc559e411373ef1da8e3297468167c1c8edce42`. This run does not exercise an outage of a set-aside Play, a member releasing one, clearing the mark after a success, or recommendations skipping one; only tests cover those.
+
+### Replacement final build · 2026-12-26 UTC
+
+`5e91eb44` is retired. **The candidate is the commit that adds this entry.** It changes only comment lines in the workflow files and one check script, plus this ledger and one sentence in SCENARIO.md, so the product code is the same as on `1dc61e25`. Its SHA and tree are recorded with the results.
+
+The owner approved one more run of the full list on this build, including the three held UPDATE journeys. The job list and the R2 source rule recorded for `5e91eb44` apply unchanged, with `m1-s2-scenario` added. Expected: 18 workflows, one attempt each. The held workflow file `m1-unattended-adaptive.yml` is unchanged and must not run.
+
+After the results: independent AI reviews of the records (Gate 3, AUTO-3, S2, and the build as a whole), then R2 once, then the owner's acceptance. The items moved out of M1 stay NOT PASSED. M1 is not certified.

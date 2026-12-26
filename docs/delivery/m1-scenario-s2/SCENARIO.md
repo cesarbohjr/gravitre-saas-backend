@@ -34,7 +34,7 @@ The original text gave follow-up tasks as an example, and the grader accepted on
 - The scratch copy of the stand-in CRM also serves HubSpot's batch read, which the product uses to survey deals. The stand-in returned 404 for it, so the product could read only part of the planted data.
 - Q1 now also needs every recommendation to name at least one Play, and every Play it names must be in both the registry and the stored plan. The original grader recorded this without requiring it.
 - E4 now uses the product's own rule for which Plays may start. The failed Play must have been startable before, must not be startable after the replan or in the latest plan, and another Play must be left to start. A label on the plan does not count. This covers starts from the plan; a Play can still be started directly outside it. No alternative Play is started in this scenario.
-- E2 also needs the audit entry that approves the write at its gate, and the earlier approval that let the run start, both by the same approver. It also needs the contact link type HubSpot defines. E3 takes the record from the stored re-read, not from the receipt.
+- E2 also needs the audit entry recorded when the approver confirmed at the write's gate, the completed gate, and the earlier approval that let the run start, both by the same approver. It also needs the contact link type HubSpot defines. E3 takes the record from the stored re-read, not from the receipt.
 - No other criterion changed. The fixture's manifest still names tasks as its write class; that label is part of its fixed hash.
 
 ## Pass criteria (all on registered evidence, one pinned commit and tree)
