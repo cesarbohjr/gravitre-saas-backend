@@ -365,3 +365,19 @@ Recorded under Cesar's assignment of all lanes to this session. [Independent ver
 | CH-78 | Voice agrees to defer the CI guard. The script is in `apps/web/scripts/voice-playback-continuity/`. This does not waive the 300 ms p95 interruption requirement | Acceptable on that condition |
 
 The reviewer also listed CH-21, CH-23, CH-24, CH-61, CH-63, CH-64 and CH-65 as bearing on the gate, and CH-44, CH-68, CH-69, CH-76 and CH-77 as needing an explicit M1 decision. The code-health gate remains NOT MET.
+
+### Final build rulings · 2026-12-26 UTC
+
+An AI reviewer started by the implementing session, who did not write the changes, ruled on `e03579a4126b67e8d8d11b08e3e60e089fc0cdaa` / `bed50fd6224892e37e90f7e8a93cd638029654a7`. This table supersedes earlier statuses for these IDs. Evidence and owner decisions are in the [ledger](m1-gap-ledger.md#owner-decisions-before-r2--2026-12-26-utc).
+
+| ID | Status for the reduced M1 | Limits |
+| --- | --- | --- |
+| CH-10 | ACCEPTED. Criticality confirmed: `capability_router` high, `CognitivePlanner` medium, `ReasoningPlannerService` low | Planner failures are quiet. `ReasoningPlannerService` also writes `current_plan` to conversation state |
+| CH-14 | ACCEPTED for M1 with no real patient data | Only FHIR is tagged automatically. The outside compliance review is NOT DONE and is required before real patient data |
+| CH-23 | ACCEPTED for the named guards | Other heavy initialization is unproven |
+| CH-24 | ACCEPTED on the hosted criterion | One later local failure is unexplained |
+| CH-61 | ACCEPTED | None recorded |
+| CH-63 | DEFERRED past M1 by the owner, NOT PASSED | Make no speed claim |
+| CH-65 | DEFERRED past M1 by the owner, NOT PASSED | Four connectors stay held |
+
+CH-06, CH-12, CH-22 and CH-78 keep their accepted dispositions above. CH-74 was accepted earlier for M1. CH-21, CH-44, CH-64, CH-68, CH-69, CH-76 and CH-77 were moved out of M1 by the owner and are NOT PASSED. For the reduced M1 scope, no code-health item is left without a disposition. The full code-health gate is NOT MET.

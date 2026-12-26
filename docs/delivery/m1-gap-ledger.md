@@ -2096,3 +2096,35 @@ The reviewers are AI agents started by the implementing session. They did not wr
 **Records.** 47 of 48 artifacts match GitHub's digests. The isolated research artifact could not be downloaded, so that check was reviewed from its log. The Nexus saved-decision workflow still has its CRM study steps disabled: that study is NOT RUN and earns no credit. The MSP browser journey passed, but its evidence contains a page rendering (hydration) error.
 
 **Still open before R2:** the reading of rule 8, and M1 dispositions for CH-10, CH-63, CH-65, the general text on a refused step, the amount on a lost-deal row, old audit entries with damaged IDs, and the hydration error. **Also open before M1:** CH-14, CH-23, CH-24 and CH-61 closing dispositions, and the remaining NEXUS-DG-001 conditions (matched decision latency and cost, complete cross-surface parity, audible explanation). R2 is sealed. Code health and M1 stay OPEN.
+
+### Owner decisions before R2 · 2026-12-26 UTC
+
+Cesar approved all three below. A deferral is not a pass.
+
+**1. Moved to after M1. M1 makes no claim about these.**
+
+| Requirement | Status | What this build does show |
+| --- | --- | --- |
+| Complete cross-surface parity: one saved goal, revision, approval and run read by Core, Nexus, Front, Chat and Voice | NOT PASSED | Pairs only. Signed audio starts one Play for a saved goal, which is approved separately and read back through Voice and a Front component. Chat is absent from that run |
+| Audible explanation | NOT RUN | The reason is checked as text only |
+| Matched decision latency, resources and cost per verified outcome | NOT RUN | Goal read timing only. Values in the CRM records come from a scripted model and must not be cited |
+
+**2. Known gaps accepted for M1, with deadlines**
+
+| Gap | Effect | Due |
+| --- | --- | --- |
+| The outcome row and learning event for a lost deal carry its amount | Totals correctly count zero. The amount could reach training data or an evidence export | Before production learning is turned on or evidence exports are used |
+| A refused workflow step shows "Step execution failed" | The step still fails and the reason is in the audit record. Do not claim that the user is shown the reason | Before release |
+| A notice in the MSP pages redraws because of a hydration mismatch | The notice still appears. No Gate 3 or S2 journey uses it. Probably also affects a production build, not tested | Before release |
+| Older audit metadata may contain damaged record IDs | New entries are fixed. Make no claim that historical audit records are complete. Production has not been checked | Check before release |
+| CH-63 parallel read speed; CH-65 connectors BambooHR, Greenhouse, PayPal and Shopify | Unproven and incomplete. The reviewer found no defect | After M1, NOT PASSED |
+
+**3. Reading of R2 rule 8,** "No known defect that needs a product change is open". It covers only defects that must be fixed for the reduced M1 claim to be true. It does not cover items the owner has moved out of M1 or accepted with a deadline, including CH-76, the lost-deal amount, the refused-step text and the hydration mismatch. The AI reviewer found no open defect that must be fixed for the reduced claim.
+
+**If R2 setup fails before the labels open,** the result is NOT RUN and F7 stays unmet. There is no automatic second try; the owner decides what happens next. Once labels open, any result stands.
+
+**Code-health rulings.** The same AI reviewer accepted CH-10, CH-14, CH-23, CH-24 and CH-61 for M1 within the limits in the [register](m1-code-health-register.md#final-build-rulings--2026-12-26-utc).
+
+**Older sales workflows not in the final list.** The reviewer found no material gap. Not repeated on this build, so not claimed for it: a PostgreSQL server restart in the sales journey, the browser view of that same sales goal, and an UPDATE through `pipeline-progression`. The evidence on `dfb12c0f` is historical.
+
+R2 is sealed. M1 stays OPEN until R2 passes, its result is reviewed and the owner accepts.
