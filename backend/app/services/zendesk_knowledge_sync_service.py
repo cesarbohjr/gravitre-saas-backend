@@ -11,6 +11,7 @@ from app.connectors.zendesk import ZendeskAPIError
 from app.connectors.zendesk import _request as zendesk_request
 from app.rag.ingest import create_ingest_job, create_source, get_source
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.connector_sync_progress import save_sync_progress
 
 logger = logging.getLogger(__name__)
 
@@ -390,7 +391,7 @@ def ensure_zendesk_rag_source(
     )
     source_id = str(source["id"])
     config["zendesk_rag_source_id"] = source_id
-    client.table("connectors").update({"config": config}).eq("id", connector["id"]).eq("org_id", org_id).execute()
+    save_sync_progress(client, org_id, str(connector["id"]), config)
     return source_id
 
 
@@ -538,7 +539,7 @@ def run_zendesk_knowledge_sync(
     if cursor is not None and not (full_sync and records_synced == 0):
         config[CURSOR_CONFIG_KEY] = cursor
     config["zendesk_rag_source_id"] = source_id
-    client.table("connectors").update({"config": config}).eq("id", connector_id).eq("org_id", org_id).execute()
+    save_sync_progress(client, org_id, connector_id, config)
 
     logger.info(
         "zendesk_knowledge_sync org_id=%s connector_id=%s tickets=%s jobs=%s",

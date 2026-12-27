@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# M2 slice 1: Voice start, Web approval, crash after the write, recovery, replay and readback, on the
-# disposable stack that qualify-msp-first-client.sh bootstraps. Usage: run.sh recovery | normal N
+# M2 slice 1: Voice start, Web approval, crash after the write, recovery, replay and readback, and
+# slice 2: a connector sync or a real connection change before the approved write. On the disposable
+# stack that qualify-msp-first-client.sh bootstraps. Usage: run.sh recovery | normal N | sync
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail

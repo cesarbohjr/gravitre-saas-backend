@@ -1,5 +1,5 @@
 # M2 slice 1: one saved Goal from Voice to Web approval, crash after the write, recovery, replay and
-# cross-surface readback, plus a synthetic timing baseline. Disposable stack; no hosted service.
+# cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Disposable stack; no hosted service.
 name: M2 Voice to Web recovery journey
 on:
   push:
@@ -11,6 +11,9 @@ on:
       - 'playwright.m2-local.config.ts'
       - 'backend/app/connectors/health_monitor_service.py'
       - 'backend/app/services/assistant_goal_start.py'
+      - 'backend/app/services/connector_sync_progress.py'
+      - 'backend/app/services/knowledge_sync_service.py'
+      - 'supabase/migrations/*connector_revision*.sql'
       - 'backend/app/services/canonical_cognitive_resolution.py'
       - 'backend/app/services/conversational_execution_service.py'
       - 'backend/app/services/objective_progress_read.py'
@@ -29,6 +32,7 @@ jobs:
         include:
           - { name: recovery, args: recovery }
           - { name: timing, args: normal 20 }
+          - { name: sync, args: sync }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

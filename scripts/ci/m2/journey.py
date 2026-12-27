@@ -497,6 +497,66 @@ def normal(count: int) -> None:
     check("every_normal_run_has_one_effect_and_one_receipt", len(samples) == count, len(samples))
 
 
+# ---------------------------------------------------------------- a sync, then a real change, before execution
+def connector_of(case: dict) -> dict:
+    return rows("SELECT status, last_sync_id, updated_at::text AS revision, config FROM connectors WHERE id=%s", case["connector"])[0]
+
+
+def sync_now(case: dict) -> None:
+    """The product's "Sync now". It must save on the connector row and leave its revision alone."""
+    before = connector_of(case)
+    call("POST", f"/api/connectors/{case['connector']}/sync", case["requester"], org=case["org"], body={}, ok=(202,))
+    after = connector_of(case)
+    check(f"sync_saved_and_kept_the_revision_{case['label']}", after["last_sync_id"]
+          and after["revision"] == before["revision"], [before, after])
+
+
+def start_and_approve(case: dict, between) -> dict:
+    voice = start_from_voice(case)
+    check(f"waiting_for_approval_{case['label']}", len(voice["runs"]) == 1 and voice["runs"][0]["status"] == "pending_approval"
+          and not writes_of(case), voice)
+    between()
+    run = voice["runs"][0]["run_id"]
+    answer = call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=case["org"], body={}, ok=None)
+    if answer.status_code < 400:
+        until("the run", 120, lambda: runs_of(case)[0]["status"] not in {"pending_approval", "running", "queued", "approved"})
+    return {"approval_status_code": answer.status_code, "approval_answer": answer.text[:300], "run": runs_of(case)[0],
+            "receipts": receipts_of(case), "writes": writes_of(case)}
+
+
+def sync() -> None:
+    with ThreadPoolExecutor(3) as pool:
+        confirmed, waiting, changed = pool.map(lambda label: {**saved_goal(), "label": label},
+                                               ("after_confirmation", "while_waiting", "real_change"))
+    result = EVIDENCE["sync"] = {}
+
+    reset_ticket()
+    sync_now(confirmed)
+    result["after_confirmation"] = start_and_approve(confirmed, lambda: None)
+    reset_ticket()
+    result["while_waiting"] = start_and_approve(waiting, lambda: sync_now(waiting))
+    for label in ("after_confirmation", "while_waiting"):
+        got = result[label]
+        check(f"approved_write_completed_once_{label}", got["run"]["status"] == "completed" and len(got["writes"]) == 1
+              and [r["status"] for r in got["receipts"]] == ["completed"], got)
+
+    def move_the_client_and_back():
+        """Both edits are real; the values end up as approved, so only the revision tells them apart."""
+        before = connector_of(changed)
+        for client in (10, 9):
+            call("PATCH", f"/api/connectors/{changed['connector']}", changed["requester"], org=changed["org"],
+                 body={"config": {"freshservice_client_id": client}})
+        after = connector_of(changed)
+        check("real_change_moved_the_revision", after["config"] == before["config"]
+              and after["revision"] != before["revision"], [before, after])
+        sync_now(changed)  # a later sync must not bring the approval back
+    reset_ticket()
+    got = result["real_change"] = start_and_approve(changed, move_the_client_and_back)
+    check("real_change_still_cancels_the_action", got["run"]["status"] != "completed" and not got["writes"]
+          and not any(r["committed"] or r["status"] == "completed" for r in got["receipts"])
+          and fixture()["ticket"]["ticket"]["status"] == 2, got)
+
+
 def seed() -> None:
     os.environ.update({"SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"]})
     assert CONFIG["API_URL"] == "http://127.0.0.1:54321"
@@ -519,7 +579,10 @@ def main() -> None:
     stack = Stack()
     try:
         stack.start()
-        recovery(stack) if sys.argv[1] == "recovery" else normal(int(sys.argv[2]))
+        if sys.argv[1] == "normal":
+            normal(int(sys.argv[2]))
+        else:
+            {"recovery": lambda: recovery(stack), "sync": sync}[sys.argv[1]]()
         EVIDENCE["result"] = "PASS"
     except BaseException as exc:
         EVIDENCE["result"] = "FAIL"

@@ -18,6 +18,7 @@ from app.connectors.hubspot import (
 from app.connectors.hubspot_oauth import ensure_hubspot_access_token
 from app.rag.ingest import create_ingest_job, create_source, get_source
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.connector_sync_progress import save_sync_progress
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +131,7 @@ def ensure_hubspot_rag_source(
     )
     source_id = str(source["id"])
     config["hubspot_rag_source_id"] = source_id
-    client.table("connectors").update({"config": config}).eq("id", connector["id"]).eq("org_id", org_id).execute()
+    save_sync_progress(client, org_id, str(connector["id"]), config)
     return source_id
 
 
@@ -314,7 +315,7 @@ def run_hubspot_knowledge_sync(
     config["hubspot_last_synced_at"] = _now_iso()
     config[CURSORS_CONFIG_KEY] = cursors
     config["hubspot_rag_source_id"] = source_id
-    client.table("connectors").update({"config": config}).eq("id", connector_id).eq("org_id", org_id).execute()
+    save_sync_progress(client, org_id, connector_id, config)
 
     logger.info(
         "hubspot_knowledge_sync org_id=%s connector_id=%s records=%s jobs=%s",

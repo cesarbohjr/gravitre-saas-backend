@@ -101,7 +101,7 @@ def list_monitored_connectors(client: Client) -> list[dict[str, Any]]:
     """Non-deleted connectors eligible for OAuth health polling."""
     response = (
         client.table("connectors")
-        .select("id, org_id, vendor, type, status, environment, config, created_by")
+        .select("id, org_id, vendor, type, status, environment, config, created_by, updated_at")
         .is_("deleted_at", "null")
         .in_("status", list(_MONITOR_STATUSES))
         .order("updated_at", desc=True)
@@ -162,9 +162,10 @@ def _persist_health_result(
     result: dict[str, Any],
     *,
     actor_cache: dict[str, str | None] | None = None,
-) -> None:
+) -> bool:
+    """Save a changed result and audit a lost or regained connection. True when the change stands."""
     if result.get("skipped"):
-        return
+        return False
 
     connector_id = result["connector_id"]
     org_id = result["org_id"]
@@ -175,12 +176,23 @@ def _persist_health_result(
     }
     _LATEST_HEALTH[str(connector_id)] = health
     if not result.get("changed"):
-        return
+        return False
 
     config = safe_normalize_stored_dict(row, key="config")
     config["health"] = health
-    payload: dict[str, Any] = {"config": config, "updated_at": _now_iso(), "status": result["status"]}
-    client.table("connectors").update(payload).eq("id", connector_id).eq("org_id", org_id).execute()
+    # The database decides whether this moves the revision approvals pin: a lost or regained
+    # connection does, "syncing" becoming "healthy" does not.
+    payload: dict[str, Any] = {"config": config, "status": result["status"]}
+    query = client.table("connectors").update(payload).eq("id", connector_id).eq("org_id", org_id)
+    if not row.get("updated_at"):
+        query.execute()
+    elif not query.eq("updated_at", row["updated_at"]).execute().data:
+        # The connection changed while it was being checked: keep that change. When it was this check
+        # marking a failed token refresh, the status already matches and is still audited below.
+        current = (client.table("connectors").select("status").eq("id", connector_id).eq("org_id", org_id)
+                   .limit(1).execute().data or [])
+        if not current or current[0].get("status") != result["status"]:
+            return False
 
     new_status = str(result["status"])
     is_failure = new_status == "error"
@@ -189,7 +201,7 @@ def _persist_health_result(
         "pending_auth",
     }
     if not (is_failure or is_recovery):
-        return
+        return True
 
     actor_id = resolve_connector_audit_actor(client, org_id, row, cache=actor_cache)
     if not actor_id:
@@ -201,7 +213,7 @@ def _persist_health_result(
             connector_id,
             new_status,
         )
-        return
+        return True
 
     if is_failure:
         write_audit_event(
@@ -238,6 +250,7 @@ def _persist_health_result(
                 else "org_owner_or_admin",
             },
         )
+    return True
 
 
 def run_connector_health_monitor(settings: Settings) -> dict[str, Any]:
@@ -277,8 +290,7 @@ def run_connector_health_monitor(settings: Settings) -> dict[str, Any]:
         checked += 1
         total_latency_ms += int(result.get("latency_ms") or 0)
         try:
-            _persist_health_result(client, row, result, actor_cache=actor_cache)
-            if result.get("changed"):
+            if _persist_health_result(client, row, result, actor_cache=actor_cache):
                 updated += 1
         except Exception as exc:  # noqa: BLE001
             errors += 1

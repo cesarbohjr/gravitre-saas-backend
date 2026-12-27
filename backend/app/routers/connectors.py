@@ -1468,31 +1468,20 @@ async def update_connector_route(
         encrypted = store_connector_api_key(client, org_id, str(connector_id), api_key_plain, settings)
         if encrypted:
             payload["api_key_encrypted"] = encrypted
-    if not payload and not api_key_plain:
+        # The key may be stored outside this row. Moving the revision here cancels approvals given for the old key.
+        payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if not payload:
         return await get_connector_route_alias(connector_id, _admin[0], org_id, environment_name, settings)
-    if payload:
-        updated = (
-            client.table("connectors")
-            .update(payload)
-            .eq("org_id", org_id)
-            .eq("id", str(connector_id))
-            .is_("deleted_at", "null")
-            .execute()
-        )
-        if not updated.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
-    else:
-        exists = (
-            client.table("connectors")
-            .select("id")
-            .eq("org_id", org_id)
-            .eq("id", str(connector_id))
-            .is_("deleted_at", "null")
-            .limit(1)
-            .execute()
-        )
-        if not exists.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    updated = (
+        client.table("connectors")
+        .update(payload)
+        .eq("org_id", org_id)
+        .eq("id", str(connector_id))
+        .is_("deleted_at", "null")
+        .execute()
+    )
+    if not updated.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
     write_audit_event(
         client,
         org_id=org_id,

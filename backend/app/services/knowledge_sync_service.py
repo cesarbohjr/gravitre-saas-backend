@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from app.config import Settings
 from app.core.ingestion_kill_switch import INGESTION_DISABLED_DETAIL, IngestionDisabledError
+from app.services.connector_sync_progress import save_sync_progress
 from app.services.hubspot_knowledge_sync_service import (
     hubspot_knowledge_sync_enabled,
     run_hubspot_knowledge_sync,
@@ -173,29 +174,11 @@ def _update_connector_after_sync(
     source_type: str,
     last_synced_at: str,
 ) -> None:
-    row = (
-        client.table("connectors")
-        .select("config")
-        .eq("id", connector_id)
-        .eq("org_id", org_id)
-        .limit(1)
-        .execute()
+    last_key = (SOURCE_REGISTRY.get(source_type) or {}).get("last_synced_key")
+    save_sync_progress(
+        client, org_id, connector_id, {last_key: last_synced_at} if last_key else {},
+        finished={"last_sync_at": last_synced_at, "records_synced": int(pages_synced)},
     )
-    if not row.data:
-        return
-    config = safe_normalize_stored_dict(row.data[0], key="config")
-    spec = SOURCE_REGISTRY.get(source_type) or {}
-    last_key = spec.get("last_synced_key")
-    if last_key:
-        config[last_key] = last_synced_at
-    client.table("connectors").update(
-        {
-            "config": config,
-            "last_sync_at": last_synced_at,
-            "records_synced": int(pages_synced),
-            "status": "healthy",
-        }
-    ).eq("id", connector_id).eq("org_id", org_id).execute()
 
 
 def _run_notion_sync(

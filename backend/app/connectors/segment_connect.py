@@ -1,6 +1,7 @@
 """Segment connector credential helper — write key via api_key secret (STA-67)."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from app.config import Settings
@@ -39,6 +40,7 @@ def store_segment_write_key(
         {
             "config": config,
             "status": "active",
+            "updated_at": datetime.now(timezone.utc).isoformat(),  # a new key is a new revision
         }
     ).eq("id", connector_id).eq("org_id", org_id).execute()
 

@@ -370,7 +370,7 @@ def activate(db, *, bound):
     if bound:
         ticket, connector = db.execute("""
             SELECT s.ticket,c.id::text FROM fixture_source s JOIN connectors c ON c.id=s.connector
-            WHERE c.org_id=%s AND c.environment=%s AND c.vendor=%s AND c.status='active'
+            WHERE c.org_id=%s AND c.environment=%s AND c.vendor=%s AND c.status IN ('active','healthy')
               AND c.deleted_at IS NULL AND s.account=%s AND s.ticket=%s""",
             (ORG, ENVIRONMENT, VENDOR, ACCOUNT, "42")).fetchone()
         config = steps[0]["config"]
@@ -1037,6 +1037,9 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             db.execute("UPDATE operators SET allowed_environments=%s", (Jsonb(["other"]),))
             assert send(key).status_code == 409
             db.execute("UPDATE operators SET allowed_environments=%s", (Jsonb([ENVIRONMENT]),))
+            db.execute("UPDATE connectors SET status='error'")
+            assert send(key).status_code == 409
+            db.execute("UPDATE connectors SET status='healthy'")  # what a finished sync leaves; the Goal still starts
             assert not calls and db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
             assert db.execute("SELECT count(*) FROM webhook_event_receipts").fetchone() == (0,)
             db.execute("ALTER TABLE webhook_event_receipts RENAME TO unavailable_receipts")
