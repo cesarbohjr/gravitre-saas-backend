@@ -415,33 +415,42 @@ def approve(
     if not activated.data:
         # Answered concurrently (approved, declined or withdrawn): grant nothing.
         raise HTTPException(409, "This request was already answered")
-    client.table("organizations").update({"parent_org_id": msp_org_id}).eq("id", client_org_id).execute()
-    if access_level == "full":
-        for uid in granted:
-            client.table("organization_members").insert(
-                {"id": str(uuid4()), "org_id": client_org_id, "user_id": uid, "role": "admin"}
-            ).execute()
-    else:
-        expires = (now + timedelta(days=HEALTH_ONLY_GRANT_DAYS)).isoformat()
-        for uid in chosen:
-            client.table("msp_delegations").insert(
-                {
-                    "provider_org_id": msp_org_id,
-                    "customer_org_id": client_org_id,
-                    "grantee_user_id": uid,
-                    "tier": 1,
-                    "actions": sorted(HEALTH_ONLY_ACTIONS),
-                    "approved_by_customer_user_id": user_id,
-                    "expires_at": expires,
-                }
-            ).execute()
-    msp_billing.write_client_entitlement(
-        client,
-        msp_org_id=msp_org_id,
-        client_org_id=client_org_id,
-        plan_code=str(rel["plan_code"]),
-        account=msp_billing.get_billing_account(client, msp_org_id),
-    )
+    ended = HTTPException(409, "This partnership was ended while it was being approved. No access was given.")
+    try:
+        client.table("organizations").update({"parent_org_id": msp_org_id}).eq("id", client_org_id).execute()
+        if access_level == "full":
+            for uid in granted:
+                client.table("organization_members").insert(
+                    {"id": str(uuid4()), "org_id": client_org_id, "user_id": uid, "role": "admin"}
+                ).execute()
+        else:
+            expires = (now + timedelta(days=HEALTH_ONLY_GRANT_DAYS)).isoformat()
+            for uid in chosen:
+                client.table("msp_delegations").insert(
+                    {
+                        "provider_org_id": msp_org_id,
+                        "customer_org_id": client_org_id,
+                        "grantee_user_id": uid,
+                        "tier": 1,
+                        "actions": sorted(HEALTH_ONLY_ACTIONS),
+                        "approved_by_customer_user_id": user_id,
+                        "expires_at": expires,
+                    }
+                ).execute()
+        msp_billing.write_client_entitlement(
+            client,
+            msp_org_id=msp_org_id,
+            client_org_id=client_org_id,
+            plan_code=str(rel["plan_code"]),
+            account=msp_billing.get_billing_account(client, msp_org_id),
+        )
+    except Exception as exc:
+        if _undo_if_ended(client, rel, granted, user_id):
+            logger.warning("msp_approve_ended_meanwhile client_org_id=%s error=%s", client_org_id, type(exc).__name__)
+            raise ended from None
+        raise
+    if _undo_if_ended(client, rel, granted, user_id):
+        raise ended
     sync = msp_billing.sync_wholesale_quantities(client, settings, msp_org_id)
     invalidate_org_and_users(client_org_id, granted)
     meta = {"access_level": access_level, "members": chosen}
@@ -455,9 +464,11 @@ def decline(client: Any, *, relationship_id: str, user_id: str) -> dict[str, Any
     require_client_owner(client, str(rel["client_org_id"]), user_id)
     if rel.get("status") != "pending_client_approval":
         raise HTTPException(409, "This request was already answered")
-    client.table("msp_clients").update(
+    declined = client.table("msp_clients").update(
         {"status": "detached", "detached_at": _now().isoformat(), "detached_by": user_id}
-    ).eq("id", relationship_id).execute()
+    ).eq("id", relationship_id).eq("status", "pending_client_approval").execute()
+    if not declined.data:  # Approved or withdrawn meanwhile. Ending an approved one takes a detach.
+        raise HTTPException(409, "This request was already answered")
     _audit(client, str(rel["client_org_id"]), user_id, "msp.client.declined", relationship_id, {"msp_org_id": str(rel["msp_org_id"])})
     _audit(client, str(rel["msp_org_id"]), user_id, "msp.client.declined", relationship_id, {"client_org_id": str(rel["client_org_id"])})
     return {"id": relationship_id, "status": "detached"}
@@ -484,26 +495,15 @@ def detach(client: Any, settings: Any, *, relationship_id: str, user_id: str) ->
         ).execute()
         if not claimed.data:
             raise HTTPException(409, "This request was already answered")
-    removed: list[str] = []
-    for uid in rel.get("granted_user_ids") or []:
-        uid = str(uid)
-        # Only remove access this relationship added, and never an owner. A database error stops here, to be retried.
-        gone = client.table("organization_members").delete().eq("org_id", client_org_id).eq("user_id", uid).eq(
-            "role", "admin"
-        ).execute()
-        # Now, not after billing: a slow or failed sync must not keep this person's open session working.
-        invalidate_org_and_users(client_org_id, [uid])
-        if gone.data:
-            removed.append(uid)
-    _revoke_delegations(client, msp_org_id, client_org_id, user_id)
-    client.table("organizations").update({"parent_org_id": None}).eq("id", client_org_id).eq(
-        "parent_org_id", msp_org_id
-    ).execute()
+    granted = [str(uid) for uid in rel.get("granted_user_ids") or []]
+    removed = _remove_partner_access(client, rel, granted, user_id)
     if was_active:
         # Last, because a detached relationship is never processed again: a retry must still find it active.
         closed = client.table("msp_clients").update(ended).eq("id", relationship_id).eq("status", "active").execute()
         if not closed.data:  # Someone else finished detaching it.
             return {"id": relationship_id, "status": "detached"}
+        # An approval still in progress may have granted more since. From here on it sees "detached" and undoes its own.
+        removed += _remove_partner_access(client, rel, granted, user_id)
     sync: dict[str, Any] = {"status": "no_change"}
     if was_active:
         msp_billing.release_client_entitlement(client, client_org_id=client_org_id, msp_org_id=msp_org_id)
@@ -513,6 +513,40 @@ def detach(client: Any, settings: Any, *, relationship_id: str, user_id: str) ->
     _audit(client, client_org_id, user_id, "msp.client.detached", relationship_id, {**meta, "msp_org_id": msp_org_id})
     _audit(client, msp_org_id, user_id, "msp.client.detached", relationship_id, {**meta, "client_org_id": client_org_id})
     return {"id": relationship_id, "status": "detached", "billing": sync}
+
+
+def _remove_partner_access(client: Any, rel: dict[str, Any], granted: list[str], actor: str) -> list[str]:
+    """Take back what approving this relationship gave the partner. Safe to repeat; a database error stops it."""
+    client_org_id, msp_org_id = str(rel["client_org_id"]), str(rel["msp_org_id"])
+    removed: list[str] = []
+    for uid in granted:
+        # Only access this relationship added, and never an owner.
+        gone = client.table("organization_members").delete().eq("org_id", client_org_id).eq("user_id", uid).eq(
+            "role", "admin"
+        ).execute()
+        # Now, not after billing: a slow or failed sync must not keep this person's open session working.
+        invalidate_org_and_users(client_org_id, [uid])
+        if gone.data:
+            removed.append(uid)
+    _revoke_delegations(client, msp_org_id, client_org_id, actor)
+    client.table("organizations").update({"parent_org_id": None}).eq("id", client_org_id).eq(
+        "parent_org_id", msp_org_id
+    ).execute()
+    return removed
+
+
+def _undo_if_ended(client: Any, rel: dict[str, Any], granted: list[str], actor: str) -> bool:
+    """After an approval's last grant: if the relationship was detached meanwhile, take the grants back.
+
+    A detach that finishes after this check removes them itself, so one of the two always does.
+    """
+    if relationship(client, str(rel["id"])).get("status") != "detached":
+        return False
+    _remove_partner_access(client, rel, granted, actor)
+    msp_billing.release_client_entitlement(
+        client, client_org_id=str(rel["client_org_id"]), msp_org_id=str(rel["msp_org_id"])
+    )
+    return True
 
 
 def _revoke_delegations(client: Any, msp_org_id: str, client_org_id: str, actor: str) -> None:

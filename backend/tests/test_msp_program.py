@@ -433,14 +433,89 @@ def test_an_approval_during_a_withdrawal_grants_nothing(world):
     assert not world.db.rows("organization_members", org_id=world.client, user_id=world.msp_tech)
 
 
-def test_a_withdrawal_that_lost_to_an_approval_is_refused(world):
+def _during(world, table, op, act):
+    """Run ``act`` once, just before the first ``op`` on ``table``."""
+    query, pending = type(world.db.table("x")), [act]
+    execute = query.execute
+
+    def run(self):
+        if pending and self.table == table and self.op == op:
+            pending.pop()()
+        return execute(self)
+
+    return patch.object(query, "execute", run)
+
+
+@pytest.mark.parametrize("access_level", ["full", "health_only"])
+@pytest.mark.parametrize("step", [("organizations", "update"), ("grant", "insert"), ("org_billing", "upsert")])
+def test_a_detach_during_an_approval_leaves_no_access(world, access_level, step):
+    """The detach runs start to finish between two of the approval's writes. The approval takes back its own grants."""
+    rel, (table, op) = _link(world), step
+    if table == "grant":
+        table = "organization_members" if access_level == "full" else "msp_delegations"
+
+    def detach():
+        assert msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.msp_owner)["status"] == "detached"
+
+    with _during(world, table, op, detach), pytest.raises(HTTPException) as refused:
+        msp_program.approve(world.db, settings(), relationship_id=rel, user_id=world.client_owner,
+                            access_level=access_level, member_user_ids=[world.msp_tech])
+    assert refused.value.status_code == 409 and "No access was given" in refused.value.detail
+    _no_partner_access(world, rel)
+
+
+@pytest.mark.parametrize("access_level", ["full", "health_only"])
+def test_an_approval_that_finishes_during_a_detach_leaves_no_access(world, access_level):
+    """The approval is held at its first grant, the detach passes it, then the approval ends before the detach does."""
+    import threading
+
+    rel, held, passed = _link(world), threading.Event(), threading.Event()
+    query = type(world.db.table("x"))
+    execute, result = query.execute, []
+
+    def run(self):
+        if threading.current_thread() is approving:
+            if self.op == "insert" and self.table in ("organization_members", "msp_delegations"):
+                held.set()
+                assert passed.wait(10)
+        elif self.table == "msp_clients" and self.op == "update":  # The detach has removed what it saw.
+            passed.set()
+            approving.join(10)
+        return execute(self)
+
+    approving = threading.Thread(target=lambda: result.append(msp_program.approve(
+        world.db, settings(), relationship_id=rel, user_id=world.client_owner,
+        access_level=access_level, member_user_ids=[world.msp_tech])))
+    with patch.object(query, "execute", run), patch.object(msp_billing, "write_client_entitlement"):
+        approving.start()
+        assert held.wait(10)
+        msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.msp_owner)
+    assert result and result[0]["status"] == "active"  # It finished first, so the detach had to clean up.
+    _no_partner_access(world, rel)
+
+
+def _no_partner_access(world, rel):
+    assert world.db.rows("msp_clients", id=rel)[0]["status"] == "detached"
+    assert not world.db.rows("organization_members", org_id=world.client, user_id=world.msp_tech)
+    assert not [d for d in world.db.rows("msp_delegations") if not d.get("revoked_at")]
+    assert world.db.org(world.client)["parent_org_id"] is None
+    assert all(b["billing_source"] != "msp" for b in world.db.rows("org_billing", org_id=world.client))
+    assert world.db.rows("organization_members", org_id=world.client, user_id=world.client_admin)
+
+
+@pytest.mark.parametrize("end", ["detach", "decline"])
+def test_ending_a_request_that_was_just_approved_is_refused(world, end):
     rel = _link(world)
     before = copy.deepcopy(world.db.rows("msp_clients", id=rel)[0])
     msp_program.approve(world.db, settings(), relationship_id=rel, user_id=world.client_owner,
                         access_level="full", member_user_ids=[world.msp_tech])
     with patch.object(msp_program, "relationship", return_value=before), pytest.raises(HTTPException) as refused:
-        msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.msp_owner)
+        if end == "detach":
+            msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.msp_owner)
+        else:
+            msp_program.decline(world.db, relationship_id=rel, user_id=world.client_owner)
     assert refused.value.status_code == 409
+    # Still active, so a real detach can still remove the partner.
     assert world.db.rows("msp_clients", id=rel)[0]["status"] == "active"
 
 
