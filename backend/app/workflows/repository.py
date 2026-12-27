@@ -277,6 +277,12 @@ def set_active_workflow_version(
     ).execute()
 
 
+def _run_inputs(parameters: Any, org_id: str) -> Any:
+    from app.services.execution_outcome import with_started_inputs
+
+    return with_started_inputs(strip_resume_state(parameters, org_id=org_id))
+
+
 def create_run(
     client: Client,
     org_id: str,
@@ -290,7 +296,7 @@ def create_run(
     trigger_type: str = "manual",
     run_type: str = "dry_run",
 ) -> dict:
-    parameters = strip_resume_state(parameters, org_id=org_id)
+    parameters = _run_inputs(parameters, org_id)
     row = {
         "org_id": org_id,
         "workflow_id": workflow_id,
@@ -519,7 +525,7 @@ def create_execute_run(
     """
     from app.services.run_approver_rules import SOURCE_KEY, SOURCES
 
-    parameters = strip_resume_state(parameters, org_id=org_id)
+    parameters = _run_inputs(parameters, org_id)
     if isinstance(parameters, dict) and SOURCE_KEY in parameters:
         logger.warning("approver_roles_source_dropped org_id=%s workflow_id=%s", org_id, workflow_id)
         parameters = {k: v for k, v in parameters.items() if k != SOURCE_KEY}

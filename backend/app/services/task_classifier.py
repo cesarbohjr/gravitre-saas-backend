@@ -22,6 +22,15 @@ RELATIONSHIP_PATTERN = re.compile(
     re.I | re.DOTALL,
 )
 
+# "How did my workflow Close out ticket go?" reads runs that already happened. It asks for no new work.
+# Anything said after the question may be a request, so it falls through to the other rules.
+RUN_STATUS_QUESTION = re.compile(
+    r"^(?![\s\S]*\bplan\b)(?![\s\S]*(?:[?.!,;:\n—–]|\s-|\s[(/]|\b(?:and|then|if|also|but|because|please|so)\b)\s*\w)(?![\s\S]*\b(?:again|re-?run|retry|restart|cancel)\b)"
+    r"\W*(?:how\s+did|did|what\s+happened\s+(?:to|with|in)|what(?:'s|\s+is)\s+the\s+(?:status|progress|state)\s+of)\s+"
+    r"(?:my|our|the|that|this)\s+(?:[\w-]+\s+){0,3}(?:workflows?|runs?|plays?)\b",
+    re.I,
+)
+
 TASK_TYPE_PIPELINE_MAP: dict[str, dict[str, Any]] = {
     "question_answering": {
         "requires_prediction": False,
@@ -167,6 +176,10 @@ class TaskClassifier:
         elif REVENUE_PATTERN.search(request):
             pipeline_flags.update(TASK_TYPE_PIPELINE_MAP["data_analysis"])
             intent = "data_analysis"
+        elif RUN_STATUS_QUESTION.search(request):
+            # Reading a past run is not an action, so the turn needs no plan and no approval.
+            pipeline_flags = {**TASK_TYPE_PIPELINE_MAP["question_answering"], "requires_approval": False}
+            intent = "question_answering"
         elif WORKFLOW_PATTERN.search(request) and "what should" not in request.lower():
             if not (understanding and understanding.get("conversational_create")):
                 pipeline_flags.update(TASK_TYPE_PIPELINE_MAP["workflow_execution"])

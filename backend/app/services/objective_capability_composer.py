@@ -144,6 +144,18 @@ _TO_MINUTES = {"minutes": 1.0, "hours": 60.0, "days": 1440.0}
 _NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k|m|%|percent)?(?![\w])", re.I)
 
 
+# The words just before a percentage that make it a level to reach.
+_LEVEL_BEFORE = re.compile(r"\b(?:to|(?:to|of|be|is|keep|stay|stays) at least|reach|reaches|hit|above|at|below|under) $")
+# "By at least 10%" and "by anywhere up to 10%" are still changes.
+_CHANGE_BEFORE = re.compile(r"\bby (?:(?:anywhere|up|to|at|least|most|as|much|around|about|roughly|over|above|under|below) )*$")
+# "From 80% to 95%", "from $40k to $50k": the first number is where it starts, not the target.
+_STARTING_VALUE = re.compile(
+    r"\bfrom\s+(?:(?:about|around|roughly|just|currently)\s+)?\$?\d[\d,]*(?:\.\d+)?\s*(?:k|m|%|percent)?(?:\s+[a-z]+){0,2}?\s+(?:up\s+|down\s+)?"
+    r"(?=to\s+(?:(?:about|around|roughly|at\s+least|over|under)\s+)?\$?\d)")
+# "By 5 to 10%" names no single number.
+_CHANGE_RANGE = re.compile(r"\bby\s+\d+(?:\.\d+)?\s*(?:%|percent)?\s*(?:to|-|–)\s*\d+(?:\.\d+)?\s*(?:%|percent)")
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -273,12 +285,16 @@ def parse_objective(text: str) -> dict[str, Any]:
     lowered = raw.lower()
     target_value: float | None = None
     relative = False
+    levelled = False
     time_unit = None
     stated_currency = None
     target_text = lowered
     for start, end in sorted(_constraint_spans(lowered), reverse=True):
         target_text = target_text[:start] + " " * (end - start) + target_text[end:]
-    match = _NUMBER.search(target_text)
+    match = None if _CHANGE_RANGE.search(target_text) else _NUMBER.search(target_text)
+    start = _STARTING_VALUE.search(target_text)
+    if match and start and start.start() < match.start() < start.end() and not re.match(r"from (?:19|20)\d\d to (?:19|20)\d\d\b", target_text[start.start():]):
+        match = _NUMBER.search(target_text, start.end())
     if match:
         number = float(match.group(1).replace(",", ""))
         suffix = (match.group(2) or "").lower()
@@ -287,6 +303,8 @@ def parse_objective(text: str) -> dict[str, Any]:
         elif suffix == "m":
             number *= 1_000_000
         relative = suffix in {"%", "percent"}
+        lead = re.sub(r"\s+", " ", target_text[:match.start()])
+        levelled = relative and bool(_LEVEL_BEFORE.search(lead)) and not _CHANGE_BEFORE.search(lead)
         target_value = number
         # Only an explicit, uppercase currency code immediately next to the
         # numeric target can establish the denomination. A dollar sign alone cannot.
@@ -317,6 +335,7 @@ def parse_objective(text: str) -> dict[str, Any]:
         "statement": raw,
         "target": target_value,
         "relative": relative,
+        "levelled": levelled,
         "period": period,
         "directionHint": direction_hint,
         "timeUnit": time_unit,
@@ -454,6 +473,10 @@ def build_objective_contract(
     audience = constraints if constraints is not None else parsed["constraints"]
     baseline = _baseline(client, org_id, key, period, environment_name=environment_name, constraints=audience)
     unit = str(definition.get("unit") or "count")
+    if parsed["levelled"] and unit == "percent" and (parsed["directionHint"] == "decrease") == (direction == "decrease"):
+        # "Raise SLA compliance to 95%" names the level to reach, not a 95% change. When the words and
+        # the metric point opposite ways ("reduce breaches to 5%"), the level isn't the metric's own.
+        parsed = {**parsed, "relative": False}
     if target_value is not None and parsed.get("timeUnit") and unit in _TO_MINUTES and target is None:
         # "4 hours" against a metric kept in minutes (or days) is converted, never misread.
         target_value = target_value * _TIME_UNITS[parsed["timeUnit"]] / _TO_MINUTES[unit]

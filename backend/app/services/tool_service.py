@@ -6520,7 +6520,8 @@ def params_for_step(
     Defaults to ``config``.
     """
     cfg = config or {}
-    params = dict(parameters)
+    # The kept copy of a run's own inputs is for a retry to start from; no tool is given it.
+    params = {key: value for key, value in parameters.items() if key != "_started_with"}
     play = parameters.get("play")
     if isinstance(play, dict) and play.get("execution_authority") == "canonical_workflow_runtime":
         from app.services.catalog_write_authority import invoke_action_requires_write_approval

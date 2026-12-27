@@ -5155,7 +5155,9 @@ def retry_run_alias(
             metadata={"reason": "retry_replaced_active_run"},
         )
     parameters = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
-    retry_params = {k: v for k, v in parameters.items() if k not in {"rollback_of"}}
+    from app.services.execution_outcome import without_recorded_outcome
+
+    retry_params = {k: v for k, v in without_recorded_outcome(parameters).items() if k not in {"rollback_of"}}
     return _execute_workflow_with_context(
         client=client,
         settings=settings,

@@ -9,6 +9,7 @@ from app.core.logging import get_logger
 from app.services.chat_connector_models import LIST_CREATE_INTENT
 from app.services.decision_intelligence_service import get_decision_intelligence_service
 from app.services.reasoning_planner_service import get_reasoning_planner_service
+from app.services.task_classifier import RUN_STATUS_QUESTION
 
 logger = get_logger(__name__)
 
@@ -99,7 +100,7 @@ class ConversationalPlanningEngine:
         # Shape (b): do not detour governed writes into advisory scaffolding.
         if is_direct_connector_write_intent(query):
             return False
-        if _GOAL_STATUS_QUESTION.search(query or ""):
+        if _GOAL_STATUS_QUESTION.search(query or "") or RUN_STATUS_QUESTION.search(query or ""):
             return False
         # Business objectives ("reduce SLA breaches", "150 qualified leads a month")
         # are planned once, by the kernel's objective planner, and persisted as the

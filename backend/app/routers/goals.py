@@ -9,6 +9,7 @@ from app.core.db import shared_service_client
 
 from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_org_member
 from app.config import Settings, get_settings
+from app.connectors.rate_limit import RateLimitError
 from app.core.logging import get_logger
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
 from app.services.pending_goal_recommendation import goal_recommendation_reviewer
@@ -983,10 +984,18 @@ def confirm_objective_inputs(
             binding = bind_freshservice_ticket_input(client, settings, scope=scope, selected=selected)
         except CapabilityBindingRequired as exc:
             return {**response, "reason": str(exc)}
+        except RateLimitError as exc:
+            raise _checked_too_often() from exc
     result = persist_confirmed_binding(client, scope=scope, selected=selected, binding=binding)
     if result is None:
         return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
     return {**response, **result}
+
+
+def _checked_too_often() -> HTTPException:
+    """Core's own pace limit on reads of the connected system. Nothing was read or saved."""
+    return HTTPException(status_code=429, headers={"Retry-After": "5"},
+                         detail="Too many checks at once. Wait a few seconds, then try again")
 
 
 def _confirm_governed_write(
@@ -1022,6 +1031,8 @@ def _confirm_governed_write(
             binding = bind_governed_write_input(client, settings, scope=scope, selected=selected)
         except CapabilityBindingRequired as exc:
             return {**response, "reason": str(exc)}
+        except RateLimitError as exc:
+            raise _checked_too_often() from exc
     try:
         result = persist_confirmed_governed_write(client, scope=scope, selected=selected, binding=binding)
     except CapabilityBindingRequired as exc:

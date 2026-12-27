@@ -2902,7 +2902,11 @@ def retry_workflow_step(
         raise GraphValidationError("Run was already retried or changed status")
     client.table("workflow_steps").delete().eq("run_id", run_id).gte("step_index", step_index).execute()
 
-    params = safe_normalize_stored_dict(run, key='parameters')
+    from app.services.execution_outcome import without_recorded_outcome
+    from app.workflows.repository import RESUME_STATE_KEYS
+
+    params = {key: value for key, value in without_recorded_outcome(
+        safe_normalize_stored_dict(run, key='parameters')).items() if key not in RESUME_STATE_KEYS}
     ctx = _GraphRunContext(
         settings=settings,
         org_id=org_id,
