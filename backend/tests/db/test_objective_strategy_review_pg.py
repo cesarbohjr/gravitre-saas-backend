@@ -138,7 +138,7 @@ def test_signed_strategy_review_binds_member_revision_and_proposed_steps(atteste
         assert submit().status_code == 409
         resources[-1]["approvals"] = [dict(GATE)]
         db.execute("UPDATE organization_members SET role='viewer' WHERE user_id=%s", (actor,))
-        assert submit().status_code == 409
+        assert submit().status_code == 403
         db.execute("UPDATE organization_members SET role='member' WHERE user_id=%s", (actor,))
         assert saved() == before
         applied = submit()

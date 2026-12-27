@@ -1272,18 +1272,21 @@ class ObjectiveReplanRequest(BaseModel):
 @router.post("/objectives/{objective_id}/replan")
 def replan_objective_route(
     objective_id: str,
-    _user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
     body: ObjectiveReplanRequest | None = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import replan_objective
 
+    user, org_id, role = member
+    # A new plan revision holds the action that is waiting on the old one.
+    if role == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer cannot change an objective's plan")
     client = shared_service_client(settings, create_client)
     result = replan_objective(
         client, _objective_org(org_id), objective_id, environment_name=environment_name,
-        settings=settings, reason="requested", force=True, review_actor=_user.get("user_id"),
+        settings=settings, reason="requested", force=True, review_actor=user.get("user_id"),
         review=body.review.model_dump() if body and body.review else None,
     )
     if result is None and body and body.review:
