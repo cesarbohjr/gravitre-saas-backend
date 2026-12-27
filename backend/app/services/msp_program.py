@@ -476,20 +476,34 @@ def detach(client: Any, settings: Any, *, relationship_id: str, user_id: str) ->
     if rel.get("status") == "detached":
         return {"id": relationship_id, "status": "detached"}
     was_active = rel.get("status") == "active"
-    client.table("msp_clients").update(
-        {"status": "detached", "detached_at": _now().isoformat(), "detached_by": user_id}
-    ).eq("id", relationship_id).execute()
-    client.table("organizations").update({"parent_org_id": None}).eq("id", client_org_id).eq(
-        "parent_org_id", msp_org_id
-    ).execute()
+    ended = {"status": "detached", "detached_at": _now().isoformat(), "detached_by": user_id}
+    if not was_active:
+        # Claim the unanswered request first, so an approval arriving now can't grant access behind this.
+        claimed = client.table("msp_clients").update(ended).eq("id", relationship_id).eq(
+            "status", "pending_client_approval"
+        ).execute()
+        if not claimed.data:
+            raise HTTPException(409, "This request was already answered")
     removed: list[str] = []
     for uid in rel.get("granted_user_ids") or []:
         uid = str(uid)
-        # Only remove access this relationship added, and never an owner.
-        if member_role(client, client_org_id, uid) == "admin":
-            client.table("organization_members").delete().eq("org_id", client_org_id).eq("user_id", uid).execute()
+        # Only remove access this relationship added, and never an owner. A database error stops here, to be retried.
+        gone = client.table("organization_members").delete().eq("org_id", client_org_id).eq("user_id", uid).eq(
+            "role", "admin"
+        ).execute()
+        # Now, not after billing: a slow or failed sync must not keep this person's open session working.
+        invalidate_org_and_users(client_org_id, [uid])
+        if gone.data:
             removed.append(uid)
     _revoke_delegations(client, msp_org_id, client_org_id, user_id)
+    client.table("organizations").update({"parent_org_id": None}).eq("id", client_org_id).eq(
+        "parent_org_id", msp_org_id
+    ).execute()
+    if was_active:
+        # Last, because a detached relationship is never processed again: a retry must still find it active.
+        closed = client.table("msp_clients").update(ended).eq("id", relationship_id).eq("status", "active").execute()
+        if not closed.data:  # Someone else finished detaching it.
+            return {"id": relationship_id, "status": "detached"}
     sync: dict[str, Any] = {"status": "no_change"}
     if was_active:
         msp_billing.release_client_entitlement(client, client_org_id=client_org_id, msp_org_id=msp_org_id)

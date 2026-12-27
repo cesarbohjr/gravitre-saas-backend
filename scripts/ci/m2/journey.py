@@ -974,8 +974,8 @@ def revoked(stack: Stack) -> None:
           and REMOVED in web["approve"]["shown"], web["approve"])
     check("chat_is_refused_and_says_so", web["chat"]["status"] == 403 and REMOVED in web["chat"]["shown"]
           and not reveals(web["chat"]["shown"], run), web["chat"])
-    check("the_refused_page_clears_without_a_reload", not reveals(web["runRefused"]["main"], run)
-          and web["runRefused"]["approveButtons"] == 0, web["runRefused"])
+    check("the_refused_page_clears_without_a_reload", REMOVED in web["runRefused"]["main"]
+          and not reveals(web["runRefused"]["main"], run) and web["runRefused"]["approveButtons"] == 0, web["runRefused"])
     pages = {k: web[k] for k in ("goalRefreshed", "goalReloaded", "runReloaded")}
     check("open_pages_stop_showing_the_goal", all(not reveals(p["main"], run) and p["approveButtons"] == 0 for p in pages.values()), pages)
     again = signed_in_again(lost["reviewer"])

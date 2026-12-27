@@ -367,6 +367,83 @@ def test_client_owner_detach_removes_granted_access_and_billing(world):
     assert billing["billing_status"] == "trialing"
 
 
+def test_detach_ends_partner_access_before_billing(world, monkeypatch):
+    """A slow or failed billing sync must not leave a partner's open session working."""
+    from app.auth import org_context_cache as cache
+    from app.core.org_state_cache import invalidate_org_and_users
+
+    monkeypatch.setattr(msp_program, "invalidate_org_and_users", invalidate_org_and_users)
+    rel = _link(world)
+    msp_program.approve(world.db, settings(), relationship_id=rel, user_id=world.client_owner,
+                        access_level="full", member_user_ids=[world.msp_tech])
+    cache.clear_org_context_cache()
+    for user in (world.msp_tech, world.client_admin):
+        cache.set_cached_org_context(user, world.client, org_id=world.client, forbidden=False)
+
+    def fail(*_args, **_kwargs):
+        assert cache.get_cached_org_context(world.msp_tech, world.client) is None
+        assert cache.get_cached_org_context(world.client_admin, world.client) == (world.client, False)
+        raise RuntimeError("billing is down")
+
+    with patch.object(msp_billing, "sync_wholesale_quantities", side_effect=fail) as sync, pytest.raises(RuntimeError):
+        msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.client_owner)
+    sync.assert_called_once()
+    assert cache.get_cached_org_context(world.msp_tech, world.client) is None
+    cache.clear_org_context_cache()
+
+
+@pytest.mark.parametrize("table", ["organization_members", "organizations", "msp_clients"])
+def test_a_detach_that_failed_partway_can_be_finished(world, table):
+    """Whichever write fails, the partner keeps no access after a retry, and billing works unless the last write failed."""
+    rel = _link(world)
+    msp_program.approve(world.db, settings(), relationship_id=rel, user_id=world.client_owner,
+                        access_level="full", member_user_ids=[world.msp_tech])
+    execute = type(world.db.table("x")).execute
+
+    def fail(query):
+        if query.table == table and query.op in ("update", "delete"):
+            raise RuntimeError("database is down")
+        return execute(query)
+
+    with patch.object(type(world.db.table("x")), "execute", fail), pytest.raises(RuntimeError):
+        msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.client_owner)
+    assert world.db.rows("msp_clients", id=rel)[0]["status"] == "active"
+    if table != "msp_clients":
+        assert msp_billing.sync_wholesale_quantities(world.db, settings(), world.msp).get("code") is None
+    out = msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.client_owner)
+    assert out["status"] == "detached" and world.db.rows("msp_clients", id=rel)[0]["status"] == "detached"
+    assert not world.db.rows("organization_members", org_id=world.client, user_id=world.msp_tech)
+    assert world.db.org(world.client)["parent_org_id"] is None
+
+
+def test_an_approval_during_a_withdrawal_grants_nothing(world):
+    rel = _link(world)
+    revoke = msp_program._revoke_delegations
+
+    def approve_now(*args):
+        with pytest.raises(HTTPException) as refused:
+            msp_program.approve(world.db, settings(), relationship_id=rel, user_id=world.client_owner,
+                                access_level="full", member_user_ids=[world.msp_tech])
+        assert refused.value.status_code == 409
+        return revoke(*args)
+
+    with patch.object(msp_program, "_revoke_delegations", side_effect=approve_now) as step:
+        assert msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.msp_owner)["status"] == "detached"
+    step.assert_called_once()
+    assert not world.db.rows("organization_members", org_id=world.client, user_id=world.msp_tech)
+
+
+def test_a_withdrawal_that_lost_to_an_approval_is_refused(world):
+    rel = _link(world)
+    before = copy.deepcopy(world.db.rows("msp_clients", id=rel)[0])
+    msp_program.approve(world.db, settings(), relationship_id=rel, user_id=world.client_owner,
+                        access_level="full", member_user_ids=[world.msp_tech])
+    with patch.object(msp_program, "relationship", return_value=before), pytest.raises(HTTPException) as refused:
+        msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.msp_owner)
+    assert refused.value.status_code == 409
+    assert world.db.rows("msp_clients", id=rel)[0]["status"] == "active"
+
+
 def test_detach_revokes_health_delegations(world):
     rel = _link(world)
     msp_program.approve(world.db, settings(), relationship_id=rel, user_id=world.client_owner,
