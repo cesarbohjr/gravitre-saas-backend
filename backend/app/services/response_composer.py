@@ -171,7 +171,9 @@ def claims_beyond_reported_runs(text: str, runs: dict[str, Any] | None) -> bool:
         for sentence in runs.get("stops") or []:
             body = body.replace(sentence, " ")
         if runs.get("completed"):
-            body = _A_RUN_ENDED.sub(" ", body)
+            # "... and so is your goal" borrows the run's ending for something else.
+            if not re.search(r"\b(?:so|as)\s+(?:is|are|was|were|has|have|did)\b", body, re.I):
+                body = _A_RUN_ENDED.sub(" ", body)
     return has_completion_claim(body)
 
 

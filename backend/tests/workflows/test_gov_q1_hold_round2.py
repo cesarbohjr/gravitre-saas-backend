@@ -440,6 +440,28 @@ def test_a_retry_sends_what_was_approved_and_not_the_last_attempts_result():
     assert refusal(_retried_with({**scope, **recorded}), changed) == "approval_scope_args_mismatch"
 
 
+def test_a_retry_is_refused_when_the_result_replaced_an_input_the_step_needs():
+    """Sent on without it, the change would be missing something the customer gave."""
+    from app.services.execution_outcome import overwritten_inputs
+
+    bound = {"params": {"summary": "$summary", "ticket_id": "$ticket_id"}}
+    assert overwritten_inputs(bound, {"summary": "1 of 2 done", "ticket_id": 4}, {}) == ["summary"]
+    assert overwritten_inputs(bound, {"ticket_id": 4}, {}) == []  # it was never given
+    assert overwritten_inputs({"body_input_key": "summary"}, {"summary": "1 of 2 done"}, {}) == ["summary"]
+    assert overwritten_inputs({"params": {"summary": "Printer"}}, {"summary": "1 of 2 done"}, {}) == []
+
+    definition = copy.deepcopy(CHAIN)
+    next(n for n in definition["graph"]["nodes"] if n["id"] == "write")["config"] = {**bound, "action": "jira.issues.create"}
+    run = {**_retry_run("partial_success"), "parameters": {"summary": "1 of 2 done"},
+           "definition_snapshot": definition}
+    client = MagicMock()
+    with patch.object(rt, "get_run_with_steps", return_value=run), patch.object(rt, "try_transition_run") as claim, \
+         pytest.raises(GraphValidationError, match="replaced the value it was given for summary"):
+        rt.retry_workflow_step(MagicMock(), "org-1", "user-1", "run-1", "s-w", client=client)
+    claim.assert_not_called()
+    client.table.assert_not_called()
+
+
 # ---------------------------------------------------------------- #7 runtime status writes
 
 

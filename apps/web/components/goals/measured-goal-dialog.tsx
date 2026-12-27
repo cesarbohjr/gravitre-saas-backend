@@ -131,7 +131,7 @@ export function MeasuredGoalDialog({ scope, open, onOpenChange, onChanged }: Pro
               <dt className="font-medium">Counts as</dt>
               <dd>{ready.counts}</dd>
               <dt className="font-medium">Target</dt>
-              <dd>{ready.target ?? "No number stated"}</dd>
+              <dd>{ready.target ?? "No single number stated"}</dd>
               <dt className="font-medium">Today</dt>
               <dd>{ready.baseline}</dd>
             </dl>

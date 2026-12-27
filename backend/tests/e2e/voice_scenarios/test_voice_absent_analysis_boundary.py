@@ -8,7 +8,7 @@ positive control, through an existing eligible consumer contract.
 
 Boundary found: the only registered read-only run contract Voice can reach,
 ``assistant_workflow_runs`` (getWorkflowRuns), returns run id, workflow,
-status, run type, timestamps and error message. It exposes no step output and
+status, run type, timestamps, error message and Core's fixed reason it stopped. It exposes no step output and
 no analysis state, so the degraded run and the substantive run read the same.
 These tests pin that boundary on the real tool and through the provider-free
 Talk harness: what Voice speaks for the read (production narration) names no
@@ -94,7 +94,9 @@ def test_the_eligible_run_contract_exposes_no_analysis_state(bench, monkeypatch)
     assert run["status"] == "partial_success" and run["workflowName"] == "SLA Rescue"
     # The boundary: no step output and no analysis state in the read.
     assert set(run) == {"id", "workflowId", "workflowName", "status", "runType", "createdAt", "completedAt",
-                        "errorMessage"}
+                        "errorMessage", "stopReason"}
+    # Core's fixed sentence for a run that stopped partway. It is the same whatever the analysis said.
+    assert run["stopReason"]["reason"] == "partly_done"
     assert degraded == substantive
     assert not _ANALYSIS_WORDS.search(repr(degraded))
 

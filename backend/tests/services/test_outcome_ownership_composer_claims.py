@@ -114,6 +114,8 @@ PARTLY = "Part of this run was done before it stopped. Check which steps finishe
     ({"completed": True, "stops": []}, "Your goal and the run are complete.", False),
     ({"completed": True, "stops": []}, "The ticket update and the workflow run are done.", False),
     ({"completed": True, "stops": []}, "Your goal, ticket update and the run are now completed.", False),
+    ({"completed": True, "stops": []}, "The run is complete, and so is your goal.", False),
+    ({"completed": True, "stops": []}, "The run is complete, as is your goal.", False),
     ({"completed": True, "stops": []}, "Your goal, the run, are complete.", False),
     ({"completed": True, "stops": []}, "The goal of your last run is complete.", False),
     ({"completed": True, "stops": []}, "Here is what I found. The latest run's status is completed.", True),
