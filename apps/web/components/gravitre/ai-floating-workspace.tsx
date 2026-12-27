@@ -299,13 +299,13 @@ export function GravitreFloatingWorkspace({
         data-window-drag-handle={docked ? undefined : ""}
         className={cn(
           WINDOW_CHROME.header,
-          "gvc-header min-h-11 justify-between gap-2",
+          "gvc-header min-h-10 justify-between gap-2",
           !docked && "cursor-grab select-none active:cursor-grabbing",
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
           {docked ? null : <GripVertical className="h-3.5 w-3.5 text-[color:var(--g-text-muted)]" aria-hidden />}
-          <span className="gvc-brand h-7 w-7" aria-hidden>
+          <span className="gvc-brand h-6 w-6" aria-hidden>
             <LogoSVG />
           </span>
           <div className="min-w-0">

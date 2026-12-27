@@ -206,7 +206,7 @@ export function GravitreAIMobileSheet({
           <div className="gvc-header flex shrink-0 items-center justify-between border-b px-3 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
               {leadingAction}
-              <span className="gvc-brand h-7 w-7" aria-hidden>
+              <span className="gvc-brand h-6 w-6" aria-hidden>
                 <LogoSVG />
               </span>
               <div className="min-w-0">

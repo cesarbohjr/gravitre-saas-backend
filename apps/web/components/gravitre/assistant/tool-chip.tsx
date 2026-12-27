@@ -468,11 +468,7 @@ export function ToolRow({ invocation }: { invocation: ToolInvocation }) {
         : rowState === "warning"
           ? AlertTriangle
           : Check
-  const label = isComplete
-    ? getToolLabel(invocation.toolName, invocation.result, outcome)
-    : invocation.stopped
-      ? `${runningToolLabel(invocation.toolName)} didn\u2019t finish`
-      : `${runningToolLabel(invocation.toolName)}\u2026`
+  const label = toolRowLabel(invocation)
   const duration = invocation.durationMs != null ? `${(invocation.durationMs / 1000).toFixed(1)}s` : null
   const canExpand = isComplete && invocation.result != null
 
@@ -512,6 +508,16 @@ export function ToolRow({ invocation }: { invocation: ToolInvocation }) {
       </AnimatePresence>
     </li>
   )
+}
+
+/** What a call did (or is doing), in plain words. */
+export function toolRowLabel(invocation: ToolInvocation): string {
+  if (invocation.state === "result") {
+    return getToolLabel(invocation.toolName, invocation.result, getToolOutcome(invocation.toolName, invocation.result))
+  }
+  return invocation.stopped
+    ? `${runningToolLabel(invocation.toolName)} didn\u2019t finish`
+    : `${runningToolLabel(invocation.toolName)}\u2026`
 }
 
 /** Outcome of a finished call, for the activity card's summary line. */

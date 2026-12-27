@@ -232,11 +232,6 @@ export function GravitreAIWorkspaceShellBridge({
         voiceOrbVariant="contained"
         voiceOrbContainer={orbHost}
       />
-      <p className="gvc-composer-hint mt-2 hidden items-center justify-center gap-1.5 text-center sm:flex">
-        Gravitre asks before it changes anything in your systems
-        <span aria-hidden>·</span>
-        <kbd>Enter</kbd> to send, <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line
-      </p>
     </div>
   )
 
@@ -276,7 +271,7 @@ export function GravitreAIWorkspaceShellBridge({
         pendingTask={pendingTask}
       />
       <div className="flex shrink-0 justify-center border-b border-divide px-3 py-1.5 sm:hidden">{compositionSwitch}</div>
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col">
       {isEmpty ? null : <AiMissionSpine stages={missionStages} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
@@ -287,7 +282,7 @@ export function GravitreAIWorkspaceShellBridge({
             ? "grid overflow-hidden md:grid-cols-[minmax(240px,1fr)_1.15fr]"
             : showCanvas
               ? "flex flex-col overflow-hidden"
-              : "overflow-y-auto px-4 py-4",
+              : "overflow-y-auto px-3 py-2",
         )}
       >
         {/* Hidden, not unmounted, in Work view: scroll position and in-flight
@@ -325,7 +320,7 @@ export function GravitreAIWorkspaceShellBridge({
           <GravitreAIWorkCanvas executionResult={executionResult} pendingTask={pendingTask} />
         ) : null}
       </div>
-      {composerInStart ? null : <div className="gvc-dock shrink-0 px-4 pb-3 pt-2">{composerBlock}</div>}
+      {composerInStart ? null : <div className="gvc-dock shrink-0 px-3 pb-2.5 pt-1">{composerBlock}</div>}
       </div>
       </div>
       </div>

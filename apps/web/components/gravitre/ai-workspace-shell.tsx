@@ -150,9 +150,9 @@ export function GravitreAIWorkspaceShell({
       aria-modal={isFullscreen ? true : undefined}
       aria-label="Gravitre AI workspace"
     >
-      <div className={cn(WINDOW_CHROME.header, "gvc-header min-h-12 justify-between px-4")}>
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="gvc-brand h-8 w-8" aria-hidden>
+      <div className={cn(WINDOW_CHROME.header, "gvc-header min-h-10 justify-between px-3 py-1")}>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="gvc-brand h-6 w-6" aria-hidden>
             <LogoSVG />
           </span>
           <div className="min-w-0">

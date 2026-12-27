@@ -124,8 +124,13 @@ export function GravitreAIRuntimeDetails({
       : failedSend.reason
     : undefined
   const inspectable = INSPECTABLE.has(state)
+  // While a reply streams, the header pill and the shimmering line in the thread
+  // already say so; a third band would only push the conversation down.
+  const live = state === "streaming" || state === "generating"
   const kind = runtimeInspectorKind(state)
   const { turn, result, task } = runtimeInspectorFields({ state, conversationId, messages, executionResult, pendingTask })
+
+  if (live) return null
 
   return (
     <>

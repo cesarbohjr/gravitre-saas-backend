@@ -11,7 +11,7 @@ import { useMemo, useState } from "react"
 import { AlertCircle, ChevronDown, Loader2, Wrench } from "lucide-react"
 import { AnimatePresence, motion } from "framer-motion"
 import { cn } from "@/lib/utils"
-import { ToolRow, toolRowState, type ToolInvocation } from "@/components/gravitre/assistant/tool-chip"
+import { ToolRow, toolRowLabel, toolRowState, type ToolInvocation } from "@/components/gravitre/assistant/tool-chip"
 
 function steps(count: number) {
   return `${count} step${count === 1 ? "" : "s"}`
@@ -34,17 +34,19 @@ export function ToolExecutionGroup({
   if (invocations.length === 0) return null
 
   const state = running ? "running" : stoppedCount > 0 ? "stopped" : issueCount > 0 ? "warning" : "done"
-  const title = running ? "Working" : stoppedCount > 0 ? "Stopped" : "Worked"
-  const sub = running
-    ? `${steps(invocations.length)}\u2026`
-    : stoppedCount > 0
-      ? `${steps(stoppedCount)} didn\u2019t finish`
-      : issueCount > 0
-        ? `${steps(doneCount)} \u00b7 ${issueCount} with no result`
-        : `${steps(doneCount)} completed`
-  const forcedOpen = running || stoppedCount > 0
-  const expanded = open || running || stoppedCount > 0
-  const Icon = running ? Loader2 : stoppedCount > 0 ? AlertCircle : Wrench
+  // One call reads as what it did ("Searched knowledge base"); several as a count.
+  const single = invocations.length === 1 ? toolRowLabel(invocations[0]) : null
+  const title =
+    single ??
+    (running
+      ? `Working through ${steps(invocations.length)}\u2026`
+      : stoppedCount > 0
+        ? `Stopped \u00b7 ${steps(stoppedCount)} didn\u2019t finish`
+        : `Used ${steps(doneCount)}`)
+  const sub = !single && !running && stoppedCount === 0 && issueCount > 0 ? `${issueCount} with no result` : null
+  const forcedOpen = !single && (running || stoppedCount > 0)
+  const expanded = (open || running || stoppedCount > 0) && (open || !single)
+  const Icon = running ? Loader2 : stoppedCount > 0 ? AlertCircle : issueCount > 0 ? AlertCircle : Wrench
 
   return (
     <div className={cn("gvc-work not-prose", className)} data-state={state} data-tool-group="">
@@ -52,19 +54,19 @@ export function ToolExecutionGroup({
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={expanded}
-        disabled={forcedOpen}
+        disabled={forcedOpen || (single !== null && invocations[0].state !== "result")}
         className="gvc-work-head disabled:cursor-default"
       >
         <span className="gvc-work-icon" aria-hidden>
-          <Icon className={cn("h-3.5 w-3.5", running && "animate-spin motion-reduce:animate-none")} />
+          <Icon className={cn("h-3.5 w-3.5", running && "animate-spin motion-reduce:animate-none")} strokeWidth={2} />
         </span>
         <span className="min-w-0 truncate">
-          <span className="gvc-work-title">{title}</span>
-          <span className="gvc-work-sub"> · {sub}</span>
+          <span className={cn("gvc-work-title", running && "gvc-shimmer")}>{title}</span>
+          {sub ? <span className="gvc-work-sub"> · {sub}</span> : null}
         </span>
-        {forcedOpen ? null : (
+        {forcedOpen && single ? null : (
           <ChevronDown
-            className={cn("ml-auto h-3.5 w-3.5 shrink-0 text-[color:var(--gvc-faint)] transition-transform", expanded && "rotate-180")}
+            className={cn("h-3.5 w-3.5 shrink-0 text-[color:var(--gvc-faint)] transition-transform", expanded && "rotate-180")}
             aria-hidden
           />
         )}

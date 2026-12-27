@@ -339,7 +339,7 @@ export function SharedChatComposerControls({
             }
             aria-pressed={effectiveListening}
             className={cn(
-              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors",
+              "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40",
               voiceEntitled
                 ? "hover:bg-muted/60"
@@ -415,7 +415,7 @@ export function SharedChatComposerControls({
         className={cn(
           "flex items-end gap-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]",
           bordered
-            ? "gvc-composer min-h-[52px] px-2 pt-2 pb-2"
+            ? "gvc-composer min-h-[44px] px-1.5 py-1.5"
             : "min-h-[44px] rounded-[var(--np-radius-lg)] border border-transparent bg-[color:var(--g-surface-1)] px-2 py-1.5",
         )}
       >
@@ -437,13 +437,13 @@ export function SharedChatComposerControls({
           disabled={disabled}
           placeholder={placeholder}
           className={cn(
-            "max-h-[160px] min-h-[36px] w-full flex-1 resize-none bg-transparent px-1 py-2 text-[14.5px] leading-snug outline-none placeholder:text-[color:var(--chat-surface-muted)] text-[color:var(--g-text-primary)]",
+            "max-h-[160px] min-h-[32px] w-full flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-snug outline-none placeholder:text-[color:var(--chat-surface-muted)] text-[color:var(--g-text-primary)]",
             textareaClassName,
           )}
           onInput={(event) => {
             const target = event.target as HTMLTextAreaElement
-            target.style.height = "36px"
-            target.style.height = `${Math.min(Math.max(target.scrollHeight, 36), 160)}px`
+            target.style.height = "32px"
+            target.style.height = `${Math.min(Math.max(target.scrollHeight, 32), 160)}px`
           }}
         />
 
@@ -453,7 +453,7 @@ export function SharedChatComposerControls({
           isBusy ? (
             <button
               type="button"
-              className="gvc-send mb-0.5"
+              className="gvc-send"
               data-stop="true"
               aria-label="Stop"
               onClick={() => {
@@ -467,7 +467,7 @@ export function SharedChatComposerControls({
             <button
               type={onSubmit ? "button" : "submit"}
               disabled={disabled || !canSubmit}
-              className="gvc-send mb-0.5"
+              className="gvc-send"
               aria-label="Send message"
               onClick={() => {
                 void unlockVoicePlayback()

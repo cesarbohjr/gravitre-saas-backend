@@ -16,10 +16,10 @@ const msgs = [
 describe("failed turns in the transcript", () => {
   it("shows an unfinished tool call as stopped once the turn has ended", () => {
     const html = renderToStaticMarkup(<ChatTranscript messages={msgs} status="error" onRegenerate={() => {}} />)
-    expect(html).toContain('data-tool-row="stopped"')
-    expect(html).not.toContain('data-tool-row="call"')
+    expect(html).toContain('data-state="stopped"')
+    expect(html).not.toContain('data-state="running"')
     expect(html).not.toContain("animate-spin")
-    expect(html).toContain("Stopped")
+    expect(html).toContain("Searching knowledge base didn’t finish")
   })
 
   it("puts the failure and a retry in the thread", () => {

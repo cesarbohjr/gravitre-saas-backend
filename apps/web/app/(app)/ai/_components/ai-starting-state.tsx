@@ -1,12 +1,12 @@
 "use client"
 
+import { LogoSVG } from "@/components/marketing/nodus/logo"
 import type { ReactNode, RefObject } from "react"
 import useSWR from "swr"
 import { ArrowUpRight, ShieldCheck } from "lucide-react"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useOptionalGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
 import { routeContextLabel } from "@/components/gravitre/ai-helper"
-import { MISSION_STAGE_ORDER } from "./ai-mission-spine"
 
 type Starter = { text: string; hint: string }
 
@@ -124,71 +124,45 @@ export function AiStartingState({
   const where = selected?.label ?? origin
 
   return (
-    <div className="mx-auto flex w-full max-w-[760px] flex-col px-2 pb-6 pt-[6vh]" data-gravitre-ai-start="">
-      <div className="min-w-0">
-        <p className="mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-medium text-[color:var(--g-text-muted)]">
-          <span className="inline-flex min-w-0 items-center gap-2 text-[color:var(--g-text-primary)]">
-            <span className="size-1.5 shrink-0 rounded-full bg-[color:var(--g-brand)]" aria-hidden />
-            <span className="truncate">{where ? `Working with ${where}` : "Across your workspace"}</span>
-          </span>
+    <div
+      className="mx-auto flex w-full max-w-[720px] flex-col items-center px-2 pb-8 pt-[12vh] text-center"
+      data-gravitre-ai-start=""
+    >
+      <span className="gvc-start-mark" aria-hidden>
+        <LogoSVG />
+      </span>
+      <h2 className="mt-5 text-balance text-[26px] font-semibold leading-[1.15] tracking-[-0.025em] text-[color:var(--gvc-ink)] sm:text-[30px]">
+        What do you want to get done?
+      </h2>
+      <p className="mt-2 flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[13px] text-[color:var(--gvc-muted)]">
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span className="size-1.5 shrink-0 rounded-full bg-[color:var(--gvc-green)]" aria-hidden />
+          <span className="truncate">{where ? `Working with ${where}` : "Across your workspace"}</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <ShieldCheck className="size-3.5 text-[color:var(--gvc-green-ink)]" aria-hidden />
           {pending > 0 ? (
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="size-3.5 text-[color:var(--g-signal)]" aria-hidden />
-              <span>
-                <span className="tabular-nums">{pending}</span> waiting for your approval
-              </span>
+            <span>
+              <span className="tabular-nums">{pending}</span> waiting for your approval
             </span>
-          ) : null}
-        </p>
-        <h2 className="text-balance text-[26px] font-semibold leading-[1.1] tracking-[-0.03em] text-[color:var(--g-text-primary)] sm:text-[32px]">
-          What do you want to get done?
-        </h2>
-        <p className="mt-2 max-w-[560px] text-[14px] leading-relaxed text-[color:var(--g-text-secondary)]">
-          State the outcome. Gravitre plans it, works through your connected systems, and waits for your approval before changing anything.
-        </p>
+          ) : (
+            <span>Asks before changing anything</span>
+          )}
+        </span>
+      </p>
 
-        {composer ? <div className="mt-6">{composer}</div> : null}
+      {composer ? <div className="mt-6 w-full text-left">{composer}</div> : null}
 
-        <ul
-          className="mt-6 divide-y divide-[color:var(--g-border-subtle)] border-y border-[color:var(--g-border-default)]"
-          aria-label="Suggested requests"
-        >
-          {starters.map((starter) => (
-            <li key={starter.text}>
-              <button
-                type="button"
-                onClick={() => stage(starter.text)}
-                className="group flex w-full items-center gap-4 px-1 py-2.5 text-left transition-colors hover:bg-[color:var(--g-background-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <span className="w-[84px] shrink-0 text-xs font-medium text-[color:var(--g-text-muted)]">{starter.hint}</span>
-                <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-[color:var(--g-text-primary)]">
-                  {starter.text}
-                </span>
-                <ArrowUpRight
-                  className="size-4 shrink-0 text-[color:var(--g-text-muted)] transition-colors group-hover:text-[color:var(--g-text-primary)]"
-                  aria-hidden
-                />
-              </button>
-            </li>
-          ))}
-        </ul>
-
-        <ol
-          aria-label="How a request runs"
-          className="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[color:var(--g-text-muted)]"
-        >
-          {MISSION_STAGE_ORDER.map((stage, index) => (
-            <li key={stage.id} className="inline-flex items-center gap-2" title={stage.explain}>
-              {index > 0 ? (
-                <span aria-hidden className="h-px w-3 bg-[color:var(--g-border-strong)]" />
-              ) : null}
-              <span className={stage.id === "approval" ? "font-medium text-[color:var(--g-text-primary)]" : undefined}>
-                {stage.label}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </div>
+      <ul className="mt-4 flex flex-wrap justify-center gap-2" aria-label="Suggested requests">
+        {starters.map((starter) => (
+          <li key={starter.text}>
+            <button type="button" onClick={() => stage(starter.text)} className="gvc-chip" title={starter.hint}>
+              <b>{starter.hint}</b>
+              {starter.text}
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

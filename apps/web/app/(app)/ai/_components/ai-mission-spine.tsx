@@ -181,92 +181,47 @@ function StageMarker({ state, size }: { state: MissionStageState; size: "sm" | "
   )
 }
 
-/** Vertical mission rail beside the work (desktop); a compact stage strip on narrow widths. */
+/**
+ * Slim progress bar above the thread: one chip per stage, joined by short
+ * rules, with where the request stands on the right. Replaces the old
+ * 260px side rail so the conversation keeps the full width.
+ */
 export function AiMissionSpine({ stages, className }: { stages: MissionStage[]; className?: string }) {
   const focus = stages.find((stage) => ["approval", "blocked", "failed", "active", "waiting"].includes(stage.state))
   const done = stages.filter((stage) => stage.state === "complete" || stage.state === "available").length
   return (
-    <>
-      <ol
-        aria-label="Request progress"
-        data-gravitre-ai-mission=""
-        className={cn(
-          "flex shrink-0 items-center gap-3 overflow-x-auto border-b border-[color:var(--gvc-border)] bg-[color:var(--gvc-pane)] px-3 py-2 lg:hidden",
-          className,
-        )}
-      >
-        {stages.map((stage) => (
-          <li key={stage.id} data-mission-stage={stage.id} data-state={stage.state} className="flex shrink-0 items-center gap-1.5 text-[11.5px]">
-            <StageMarker state={stage.state} size="sm" />
-            <span
-              className={cn(
-                stage.state === "pending" || stage.state === "not_needed"
-                  ? "text-[color:var(--gvc-muted)]"
-                  : "font-medium text-[color:var(--gvc-ink)]",
-              )}
+    <div
+      className={cn("gvc-progress", className)}
+      data-tone={focus ? FOCUS_TONE[focus.state] : undefined}
+      data-gravitre-ai-mission-rail=""
+    >
+      <ol aria-label="Request progress" data-gravitre-ai-mission="" className="gvc-progress-steps">
+        {stages.map((stage, index) => {
+          const ui = STATE_UI[stage.state]
+          return (
+            <li
+              key={stage.id}
+              data-mission-stage={stage.id}
+              data-state={stage.state}
+              className="gvc-progress-step"
+              title={`${stage.label}: ${ui.label}. ${stage.detail}`}
             >
-              {stage.label}
-            </span>
-            <span className="sr-only">: {STATE_UI[stage.state].label}</span>
-          </li>
-        ))}
+              {index > 0 ? <span className="gvc-progress-rule" aria-hidden data-done={stage.state === "complete" ? "true" : undefined} /> : null}
+              <StageMarker state={stage.state} size="sm" />
+              <span className="gvc-progress-label" data-tone={ui.tone}>
+                {stage.label}
+              </span>
+              <span className="sr-only">: {ui.label}</span>
+            </li>
+          )
+        })}
       </ol>
-      <aside
-        aria-label="Request progress"
-        data-gravitre-ai-mission-rail=""
-        className="gvc-rail hidden w-[260px] shrink-0 flex-col overflow-y-auto lg:flex"
-      >
-        <div className="flex items-center justify-between px-4 pt-4">
-          <span className="gvc-eyebrow">This request</span>
-          <span className="text-[11.5px] tabular-nums text-[color:var(--gvc-muted)]">
-            {done} of {stages.length}
-          </span>
-        </div>
-        {focus ? (
-          <p className="gvc-rail-focus" data-tone={FOCUS_TONE[focus.state]} aria-live="polite">
-            <strong>
-              {STATE_UI[focus.state].label} · {focus.label}
-            </strong>
-            {focus.detail}
-          </p>
-        ) : null}
-        <ol className="relative flex flex-col px-4 pb-4 pt-3">
-          {stages.map((stage, index) => {
-            const ui = STATE_UI[stage.state]
-            const quiet = stage.state === "pending" || stage.state === "not_needed" || stage.state === "waiting"
-            return (
-              <li key={stage.id} data-mission-stage={stage.id} data-state={stage.state} className="relative flex gap-3 pb-5 last:pb-0">
-                {index < stages.length - 1 ? (
-                  <span
-                    aria-hidden
-                    className="gvc-rail-line left-[9.25px] top-[24px] h-[calc(100%-26px)]"
-                    data-done={stage.state === "complete" ? "true" : undefined}
-                  />
-                ) : null}
-                <StageMarker state={stage.state} size="md" />
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center justify-between gap-2">
-                    <span className="gvc-stage-title" data-quiet={quiet ? "true" : undefined}>
-                      {stage.label}
-                    </span>
-                    <span className="gvc-stage-tag" data-tone={ui.tone}>
-                      {ui.label}
-                    </span>
-                  </p>
-                  <p
-                    className={cn(
-                      "gvc-stage-detail mt-0.5",
-                      stage.id === "objective" ? "line-clamp-4 text-[color:var(--gvc-ink-2)]" : "line-clamp-2",
-                    )}
-                  >
-                    {stage.detail}
-                  </p>
-                </div>
-              </li>
-            )
-          })}
-        </ol>
-      </aside>
-    </>
+      <p className="gvc-progress-focus" aria-live="polite">
+        {focus ? <span className="sr-only">{`${STATE_UI[focus.state].label}: ${focus.label}. `}</span> : null}
+        <span className="tabular-nums">
+          {done} of {stages.length} done
+        </span>
+      </p>
+    </div>
   )
 }

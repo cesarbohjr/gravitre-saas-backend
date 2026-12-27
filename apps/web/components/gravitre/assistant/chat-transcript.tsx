@@ -244,34 +244,32 @@ export function ChatTranscript({
   const failedTurnCard = failedTurn ? (
     <div className="gvc-alert" role="alert" data-gvc-failed-turn-card="">
       <span className="gvc-alert-icon" aria-hidden>
-        <AlertCircle className="h-3.5 w-3.5" />
+        <AlertCircle className="h-3 w-3" />
       </span>
-      <div className="min-w-0">
-        <p className="gvc-alert-title">This reply didn’t finish</p>
-        <p className="gvc-alert-body">
-          {sendFailure?.reason?.trim() || "The connection ended before Gravitre finished answering."}{" "}
-          Nothing was changed in your connected systems.
-        </p>
-        {lastAssistantId && onRegenerate ? (
-          <div className="gvc-alert-actions">
-            <button
-              type="button"
-              className="gvc-btn"
-              data-variant="primary"
-              onClick={() => onRegenerate(lastAssistantId)}
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-              Try again
-            </button>
-          </div>
-        ) : null}
-      </div>
+      <p className="gvc-alert-body min-w-0 flex-1">
+        <span className="gvc-alert-title">Didn’t finish.</span>{" "}
+        {sendFailure?.reason?.trim() || "The connection ended before Gravitre finished answering."}{" "}
+        <span className="text-[color:var(--gvc-muted)]">Nothing was changed.</span>
+      </p>
+      {lastAssistantId && onRegenerate ? (
+        <div className="gvc-alert-actions">
+          <button
+            type="button"
+            className="gvc-btn"
+            data-variant="primary"
+            onClick={() => onRegenerate(lastAssistantId)}
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden />
+            Try again
+          </button>
+        </div>
+      ) : null}
     </div>
   ) : null
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-7 px-2 py-4" data-gvc-thread="">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-2 py-4" data-gvc-thread="">
         {visible.map(({ message, index: sourceIndex }, visibleIndex) => {
           const isUser = message.role === "user"
           const text = uiMessageText(message)
@@ -319,7 +317,7 @@ export function ChatTranscript({
               id={`msg-${message.id}`}
               data-message-id={message.id}
               className={cn(
-                "group/msg flex gap-3",
+                "group/msg flex gap-2.5",
                 isUser ? "flex-row-reverse" : "flex-row",
               )}
             >
@@ -338,43 +336,24 @@ export function ChatTranscript({
                           : "idle"
                   }
                   title={resolvedWaiting}
-                  className="gvc-avatar-slot h-8 w-8"
+                  className="gvc-avatar-slot h-7 w-7 shadow-none [&_svg]:!size-3.5"
                 />
               )}
 
               <div
                 className={cn(
-                  "flex min-w-0 max-w-[min(720px,90%)] flex-col",
-                  isUser ? "items-end" : "items-start",
+                  "flex min-w-0 flex-col",
+                  isUser ? "max-w-[min(600px,80%)] items-end" : "max-w-[min(720px,100%)] flex-1 items-start pt-[3px]",
                 )}
               >
-                <div
-                  className={cn(
-                    "mb-1.5 flex items-baseline gap-2 px-0.5",
-                    isUser ? "flex-row-reverse" : "flex-row",
-                  )}
-                >
-                  <p className="gvc-author">{isUser ? "You" : assistantLabel}</p>
+                {/* No name row: like Claude / ChatGPT, the bubble side says who is
+                    talking. The label and exact time stay for screen readers. */}
+                <p className="sr-only">
+                  {isUser ? "You" : assistantLabel}
                   {createdAt ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <time
-                          dateTime={createdAt}
-                          title={exactTitle}
-                          className={cn(
-                            "gvc-time cursor-default",
-                            !showRelative && "sr-only",
-                          )}
-                        >
-                          {showRelative ? relativeLabel : exactTitle}
-                        </time>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="text-xs font-normal tabular-nums">
-                        {exactTitle}
-                      </TooltipContent>
-                    </Tooltip>
+                    <time dateTime={createdAt}>{`, ${showRelative && relativeLabel ? relativeLabel : exactTitle}`}</time>
                   ) : null}
-                </div>
+                </p>
                 <div
                   className={cn(
                     CHAT_BUBBLE_BASE_CLASS,
@@ -442,7 +421,7 @@ export function ChatTranscript({
                 </div>
 
                 {!isUser && isLastAssistant && failedTurnInline ? (
-                  <div className="mt-3 w-full">{failedTurnCard}</div>
+                  <div className="mt-2 w-full">{failedTurnCard}</div>
                 ) : null}
 
                 <div className={cn(CHAT_ACTION_RAIL_CLASS, isUser && "flex-row-reverse")}>
@@ -503,13 +482,13 @@ export function ChatTranscript({
         })}
 
         {failedTurn && !failedTurnInline ? (
-          <div className="flex gap-3 pl-11" data-gvc-failed-turn="">
+          <div className="flex gap-2.5 pl-[38px]" data-gvc-failed-turn="">
             {failedTurnCard}
           </div>
         ) : null}
 
         {canContinueAfterStop && onContinueAfterStop && !isStreaming ? (
-          <div className="flex justify-start pl-11">
+          <div className="flex justify-start pl-[38px]">
             <Button
               type="button"
               size="sm"
@@ -523,13 +502,12 @@ export function ChatTranscript({
         ) : null}
 
         {showAgentWorking && !visible.some(({ message }) => message.id === lastMessage?.id && message.role === "assistant" && isStreaming) ? (
-          <div className="flex gap-3">
-            <GravitreChatAvatar state="thinking" title={resolvedWaiting} className="gvc-avatar-slot h-8 w-8" />
+          <div className="flex gap-2.5">
+            <GravitreChatAvatar state="thinking" title={resolvedWaiting} className="gvc-avatar-slot h-7 w-7 shadow-none [&_svg]:!size-3.5" />
             <div className="flex min-w-0 max-w-[min(720px,90%)] flex-col items-start">
-              <p className="gvc-author mb-1.5 px-0.5">{assistantLabel}</p>
+              <p className="sr-only">{assistantLabel}</p>
               <div className="gvc-waiting">
-                <i aria-hidden />
-                {resolvedWaiting}
+                <span className="gvc-shimmer">{resolvedWaiting}</span>
               </div>
             </div>
           </div>
