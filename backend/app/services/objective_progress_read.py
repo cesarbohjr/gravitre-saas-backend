@@ -82,7 +82,7 @@ def authorize_objective_read(
 
 
 def read_objective_progress(
-    client: Any, org_id: str, environment_name: str, objective_id: str,
+    client: Any, org_id: str, environment_name: str, objective_id: str, viewer_id: str | None = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import objective_progress
 
@@ -109,7 +109,7 @@ def read_objective_progress(
     if ((goal.get("success_metrics") or {}).get("contract") or {}).get("environmentId"):
         from app.services.objective_run_readback import linked_progress
 
-        progress.update(linked_progress(client, org_id, environment_name, goal))
+        progress.update(linked_progress(client, org_id, environment_name, goal, viewer_id))
         if progress["attributionStatus"] == "available" and (
             progress.get("verifiedWithoutReceipt") or progress.get("attributionUnavailable")
         ):

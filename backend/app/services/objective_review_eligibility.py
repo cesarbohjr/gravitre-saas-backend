@@ -25,7 +25,10 @@ here dispatches or measures anything.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 OBJECTIVE_RUN_MARKER = "_core_objective_environment"
 DEFAULT_REVIEWER_ROLES = ("admin", "owner")
@@ -85,6 +88,40 @@ def reviewer_ineligibility(client: Any, org_id: str, run: dict[str, Any], review
     if not has_capability(client, org_id, role, "approve_writes"):
         return "capability"
     return None
+
+
+def viewer_can_approve(client: Any, org_id: str, run: dict[str, Any], viewer_id: str | None) -> bool | None:
+    """Whether ``viewer_id`` may approve this waiting run, by the rules the approval points apply.
+
+    For wording only: it grants nothing, and each approval point still checks for itself.
+    None when it could not be worked out, or this isn't a waiting Objective run, so nobody is told
+    a decision is or isn't theirs.
+    """
+    if not viewer_id or not is_objective_run(run) or run.get("status") not in {"pending_approval", "awaiting_approval"}:
+        return None
+    from app.auth.org_role_permissions import has_capability
+
+    try:
+        reason = reviewer_ineligibility(client, org_id, run, viewer_id, has_capability=has_capability)
+        if reason is None and (run.get("required_approvals") or 0) > 1:
+            # Someone who already approved is waiting for another approver, like everyone else.
+            mine = (client.table("run_approvals").select("status").eq("run_id", str(run["id"]))
+                    .eq("approver_id", viewer_id).eq("status", "approved").limit(1).execute().data)
+            return not mine
+        if reason != "requester" or run.get("status") != "awaiting_approval":
+            return reason is None
+        # At a gate inside the run, its requester may consent to what follows unless that releases a write.
+        from app.workflows.execution_engine_runtime import paused_gate_releases_write
+        from app.workflows.repository import get_run_with_steps
+
+        if reviewer_ineligibility(client, org_id, {**run, "triggered_by": None}, viewer_id,
+                                  has_capability=has_capability) is not None:
+            return False
+        full = get_run_with_steps(client, org_id, str(run["id"]), run.get("environment"))
+        return None if not full else not paused_gate_releases_write(full)
+    except Exception as exc:  # noqa: BLE001 - a wording hint never fails the progress read
+        logger.warning("objective_viewer_approval_unknown error=%s", type(exc).__name__)
+        return None
 
 
 def eligible_approval_count(client: Any, org_id: str, run: dict[str, Any], *, has_capability) -> int:

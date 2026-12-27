@@ -4954,6 +4954,8 @@ async def get_run(
         workflow_name = _workflow_names_for_ids(client, org_id, [workflow_id_value]).get(
             workflow_id_value
         )
+    from app.services.objective_review_eligibility import viewer_can_approve
+
     run_out = {
         "id": str(run["id"]),
         "workflowId": workflow_id_value,
@@ -4969,6 +4971,7 @@ async def get_run(
         "approvalRequired": approval_required,
         "requiredApprovals": required,
         "approvalsReceived": approved_count,
+        "viewerCanApprove": viewer_can_approve(client, org_id, run, _user.get("user_id")),
         "triggerType": run.get("trigger_type"),
         "parameters": params,
         "definitionSnapshot": snapshot,
@@ -5116,7 +5119,7 @@ def retry_run_alias(
     client = get_supabase_client(settings)
     run_rows = (
         client.table("workflow_runs")
-        .select("id, status, workflow_id, parameters")
+        .select("id, status, approval_status, workflow_id, parameters")
         .eq("org_id", org_id)
         .eq("environment", environment_name)
         .eq("id", str(run_id))
@@ -5127,6 +5130,13 @@ def retry_run_alias(
     if not run_rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     run = run_rows[0]
+    from app.services.objective_review_eligibility import is_objective_run
+
+    if is_objective_run(run) and run.get("approval_status") == "rejected":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This run wasn't approved. That decision stands, so it can't be run again.",
+        )
     workflow_id = run.get("workflow_id")
     if not workflow_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Run missing workflow reference")

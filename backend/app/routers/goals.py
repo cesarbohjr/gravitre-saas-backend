@@ -1241,7 +1241,8 @@ def get_objective_progress(
 
     client = shared_service_client(settings, create_client)
     try:
-        progress = read_objective_progress(client, _objective_org(org_id), environment_name, objective_id)
+        progress = read_objective_progress(client, _objective_org(org_id), environment_name, objective_id,
+                                           viewer_id=_user.get("user_id"))
     except ObjectiveReadRefused as refused:
         if refused.code == MEASUREMENT_UNAVAILABLE:
             raise HTTPException(status_code=409, detail="Promoted Objective measurement is unavailable") from None

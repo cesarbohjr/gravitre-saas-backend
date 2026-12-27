@@ -19,8 +19,10 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | None) -> dict | None:
+def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | None,
+           viewer_id: str | None = None) -> dict | None:
     from app.services.objective_capability_composer import load_objective
+    from app.services.objective_review_eligibility import viewer_can_approve
 
     objective = goal.get("id")
     workspace = objective_environment_id(client, org, environment, goal)
@@ -29,7 +31,7 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
         return None
 
     query = (client.table("workflow_runs")
-             .select("id,org_id,parameters,triggered_by,environment,environment_id,status,approval_status,required_approvals")
+             .select("id,org_id,parameters,triggered_by,environment,environment_id,status,approval_status,required_approvals,approver_roles")
              .eq("org_id", org).eq("environment", environment).eq("environment_id", workspace)
              .eq("parameters->>_core_objective_environment", workspace)
              .eq("parameters->play->>objective_id", objective))
@@ -58,6 +60,8 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
         linked[rid] = dict(runId=rid, playRunId=play["id"], status=run.get("status"),
                            approvalStatus=run.get("approval_status"), approvals=[], approvalsTruncated=False,
                            verifiedOutcomes=None)
+        if viewer_id:
+            linked[rid]["viewerCanApprove"] = viewer_can_approve(client, org, run, viewer_id)
 
     partial = len(linked) != len(window) or len(runs) > 50
     if linked:
@@ -101,9 +105,9 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
             "partial": partial, "environmentId": workspace}
 
 
-def linked_progress(client: Any, org: str, environment: str, goal: dict) -> dict:
+def linked_progress(client: Any, org: str, environment: str, goal: dict, viewer_id: str | None = None) -> dict:
     try:
-        result = _links(client, org, environment, goal, None)
+        result = _links(client, org, environment, goal, None, viewer_id)
     except Exception as exc:
         logger.warning("Goal links unavailable (%s)", type(exc).__name__)
         result = None
