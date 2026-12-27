@@ -16,6 +16,7 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.connectors.constants import ACTIVE_CONNECTOR_STATUSES
 from app.services.objective_continuation import current_execution_role
 
 PLAY = "sla-rescue"
@@ -314,7 +315,7 @@ class TicketTrigger:
         connector = str(self.scope.connector_id)
         rows = (client.table("connectors").select("updated_at,config").eq("org_id", self.org)
                 .eq("id", connector).eq("environment", self.scope.environment)
-                .eq("vendor", "freshservice").eq("status", "active")
+                .eq("vendor", "freshservice").in_("status", sorted(ACTIVE_CONNECTOR_STATUSES))
                 .is_("deleted_at", "null").limit(2).execute().data or [])
         _require(len(rows) == 1)
         config = rows[0].get("config") or {}
@@ -356,7 +357,8 @@ class TicketTrigger:
                  and installations[0].get("goal_id") in (None, str(scope.objective_id)))
         connectors = (client.table("connectors").select("vendor").eq("org_id", org)
                       .eq("id", str(scope.connector_id)).eq("environment", environment)
-                      .eq("status", "active").is_("deleted_at", "null").limit(2).execute().data or [])
+                      .in_("status", sorted(ACTIVE_CONNECTOR_STATUSES))  # a sync renames "active"
+                      .is_("deleted_at", "null").limit(2).execute().data or [])
         _require(len(connectors) == 1 and connectors[0].get("vendor") and all(
             vendors.get("support.ticket." + op) == connectors[0]["vendor"]
             for op in ("read", "activities", "update")))
