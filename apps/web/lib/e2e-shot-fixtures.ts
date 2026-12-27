@@ -1714,7 +1714,7 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
       status: "available",
       truncated: false,
       runs: [
-        { runId: "run_shot_a", playRunId: "prun_a", status: "awaiting_approval", approvalStatus: "pending", approvals: [{ approvalId: "appr_shot_1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_shot_a", playRunId: "prun_a", status: "awaiting_approval", approvalStatus: "pending", approvals: [{ approvalId: "appr_shot_1", status: "pending" }], viewerCanApprove: true, approvalsTruncated: false, verifiedOutcomes: [] },
         { runId: "run_shot_b", playRunId: "prun_b", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_shot_0", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rc1", verifiedAt: AGO(90), result: "success" }, { outcomeId: "o2", receiptId: "rc2", verifiedAt: AGO(80), result: "success" }] },
         { runId: "run_shot_c", playRunId: "prun_c", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
         { runId: "run_shot_d", playRunId: "prun_d", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },

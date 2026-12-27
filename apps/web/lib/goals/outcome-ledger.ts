@@ -43,6 +43,8 @@ export type LedgerRun = {
   kind: RunKind
   status: string | null
   pendingApprovalIds: string[]
+  /** Core's answer on whether this person may approve the waiting run. Null when it isn't known. */
+  viewerCanApprove: boolean | null
   /** Core's decision status for the run (e.g. pending_approval, approved, rejected, not_required). */
   approvalStatus: string | null
   /** Listed decisions Core recorded as approved. */
@@ -129,6 +131,7 @@ export function buildLedger(records: ObjectiveLinkedRecords | undefined): Ledger
       kind: runKind(run, effects),
       status: run.status,
       pendingApprovalIds: run.approvals.filter((a) => a.status === "pending").map((a) => a.approvalId),
+      viewerCanApprove: run.viewerCanApprove ?? null,
       approvalStatus: run.approvalStatus ?? null,
       approvedCount: run.approvals.filter((a) => a.status === "approved").length,
       approvalsTruncated: Boolean(run.approvalsTruncated),
@@ -243,6 +246,7 @@ export function currentShare(p: Pick<ObjectiveProgress, "target" | "current" | "
 
 export type NextAction =
   | { kind: "approve"; title: string; detail: string; href: string; cta: string }
+  | { kind: "approver"; title: string; detail: string; href: string; cta: string }
   | { kind: "problem"; title: string; detail: string; href: string; cta: string }
   | { kind: "connect"; title: string; detail: string; href: string; cta: string }
   | { kind: "start"; title: string; detail: string }
@@ -257,7 +261,8 @@ export function nextAction(input: {
   runs: LedgerRun[]
 }): NextAction {
   const { progress, runs } = input
-  const pending = runs.flatMap((r) => r.pendingApprovalIds)
+  const waiting = runs.filter((r) => r.pendingApprovalIds.length > 0)
+  const pending = waiting.filter((r) => r.viewerCanApprove === true).flatMap((r) => r.pendingApprovalIds)
   if (pending.length > 0)
     return {
       kind: "approve",
@@ -266,6 +271,16 @@ export function nextAction(input: {
       href: pending.length === 1 ? `/approvals?id=${encodeURIComponent(pending[0])}` : "/approvals",
       cta: pending.length === 1 ? "Review decision" : "Review decisions",
     }
+  if (waiting.length > 0) {
+    const theirs = waiting.every((r) => r.viewerCanApprove === false)
+    return {
+      kind: "approver",
+      title: theirs ? "Waiting for an approver" : "A decision is waiting",
+      detail: theirs ? "Someone else has to decide this one. Nothing changes until it's approved." : "Nothing changes until it's approved.",
+      href: waiting[0].href,
+      cta: "View the run",
+    }
+  }
   const failed = runs.find((r) => r.kind === "failed" || r.kind === "interrupted")
   if (failed)
     return {

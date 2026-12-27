@@ -27,6 +27,8 @@ const NOT_REQUIRED = new Set(["not_required", "auto_approved", "none"])
 function decision(run: LedgerRun): TraceStep {
   const base = { key: "decision" as const, label: "Decision" }
   const status = String(run.approvalStatus ?? "").toLowerCase()
+  if (run.kind === "approval" && run.viewerCanApprove !== true)
+    return { ...base, state: "waiting", text: run.viewerCanApprove === false ? "Waiting for an approver" : "Waiting for a decision" }
   if (run.kind === "approval")
     return { ...base, state: "action", text: run.pendingApprovalIds.length > 1 ? `${run.pendingApprovalIds.length} waiting on you` : "Waiting on you" }
   if (run.kind === "declined") return { ...base, state: "stopped", text: "Declined. Nothing more runs" }

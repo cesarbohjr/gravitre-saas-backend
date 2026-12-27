@@ -286,6 +286,16 @@ def _read_run_status(client: Any, org_id: str, run_id: str) -> str:
     return str((rows[0] if rows else {}).get("status") or "").strip().lower()
 
 
+def _run_was_rejected(client: Any, org_id: str, run_id: str) -> bool:
+    try:
+        rows = (client.table("workflow_runs").select("approval_status").eq("id", run_id).eq("org_id", org_id)
+                .limit(1).execute().data or [])
+    except Exception as exc:  # noqa: BLE001 - the plain "didn't finish" is still true
+        logger.debug("workflow run decision read skipped run_id=%s err=%s", run_id, exc)
+        return False
+    return bool(rows) and rows[0].get("approval_status") == "rejected"
+
+
 def _workflow_run_report(name: str, status: str) -> tuple[bool, bool, str]:
     """(success, outcome_verified, user copy) for a workflow run's real status."""
     if status in {"completed", "success"}:
@@ -1074,7 +1084,9 @@ class ConversationalExecutionService:
                 },
             )
 
-        if result.outcome_verified or (not result.success and result.error_code != "OUTCOME_UNCERTAIN"):
+        if result.outcome_verified or (
+                not result.success and result.error_code not in {"OUTCOME_UNCERTAIN", "goal_run_rejected"}):
+            # A person's "no" is a decision, not a failed execution to learn from.
             await self._record_learning_outcome(org_id, user_id, result, classification)
         return result
 
@@ -1630,6 +1642,14 @@ class ConversationalExecutionService:
         run_id = str(output.get("runId") or "")
         audit("tool.invoke.completed", run_id=run_id or None, started=output["started"])
         status = _read_run_status(client, org_id, run_id) or ""
+        if status == "cancelled" and not output["started"] and _run_was_rejected(client, org_id, run_id):
+            # A person said no to this plan. Asking again neither revives that run nor opens another.
+            return ExecutionResult(
+                success=False, entity_type="workflow_run", entity_id=run_id,
+                result_url=build_entity_url("workflow_run", run_id), title=name, error_code="goal_run_rejected",
+                body="This goal's run wasn't approved, so it didn't run. That decision stands, and I didn't start it again.",
+                structured={**output, "status": status, "approvalStatus": "rejected"},
+            )
         waiting = status in {"pending_approval", "awaiting_approval"}
         body = ("This goal's plan was already started, so I didn't start it again."
                 if not output["started"] else "The goal's run is recorded.")

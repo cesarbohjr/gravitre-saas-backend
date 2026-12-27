@@ -2944,6 +2944,8 @@ export type ObjectiveLinkedRun = {
   approvalStatus: string | null
   approvals: Array<{ approvalId: string; status: "approved" | "rejected" | "pending" }>
   approvalsTruncated: boolean
+  /** While the run waits: whether Core would let the signed-in person approve it. `null` or absent: not known. */
+  viewerCanApprove?: boolean | null
   /** `null`: Core has no durable proof for this run (unknown, not a failure). */
   verifiedOutcomes: ObjectiveVerifiedEffect[] | null
 }

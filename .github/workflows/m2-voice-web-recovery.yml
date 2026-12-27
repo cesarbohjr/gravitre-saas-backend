@@ -1,5 +1,5 @@
 # M2 slice 1: one saved Goal from Voice to Web approval, crash after the write, recovery, replay and
-# cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect. Disposable stack; no hosted service.
+# cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect. Slice 4: rejection in Web. Disposable stack; no hosted service.
 name: M2 Voice to Web recovery journey
 on:
   push:
@@ -17,6 +17,11 @@ on:
       - 'backend/app/services/canonical_cognitive_resolution.py'
       - 'backend/app/services/conversational_execution_service.py'
       - 'backend/app/services/objective_progress_read.py'
+      - 'backend/app/services/objective_review_eligibility.py'
+      - 'backend/app/services/objective_run_readback.py'
+      - 'apps/web/components/goals/objective-goal-page.tsx'
+      - 'apps/web/lib/goals/**'
+      - 'apps/web/app/*/runs/**'
       - 'backend/app/routers/pipecat_voice.py'
       - 'backend/app/services/pipecat_voice/cognitive_llm.py'
       - 'backend/app/services/pipecat_voice/voice_connection_recovery.py'
@@ -35,6 +40,7 @@ jobs:
         include:
           - { name: recovery, args: recovery }
           - { name: reconnect, args: reconnect }
+          - { name: denial, args: denial }
           - { name: timing, args: normal 20 }
           - { name: sync, args: sync }
     name: ${{ matrix.name }}

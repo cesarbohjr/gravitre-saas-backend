@@ -276,7 +276,7 @@ describe("ledger from linked records", () => {
           status: "available",
           truncated: true,
           runs: [
-            run({ runId: "r-approve", status: "awaiting_approval", approvals: [{ approvalId: "ap-1", status: "pending" }] }),
+            run({ runId: "r-approve", status: "awaiting_approval", approvals: [{ approvalId: "ap-1", status: "pending" }], viewerCanApprove: true }),
             run({ runId: "r-ok", verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rc1", verifiedAt: "2026-12-01T10:00:00Z", result: "success" }] }),
             run({ runId: "r-done" }),
             run({ runId: "r-fail", status: "failed", verifiedOutcomes: null }),
@@ -294,6 +294,17 @@ describe("ledger from linked records", () => {
     // The single next step points at the pending decision.
     expect(host.querySelector(".gl-next a")?.getAttribute("href")).toBe("/approvals?id=ap-1")
   })
+
+  it.each([[true, "A decision is waiting on you", "/approvals?id=ap-1"], [false, "Waiting for an approver", "/runs/r1"], [null, "A decision is waiting", "/runs/r1"]] as const)(
+    "names whose decision it is from Core's answer (%s)", async (viewerCanApprove, title, href) => {
+      mocks.progress.mockResolvedValue(progress({ linkedRecords: { status: "available", truncated: false,
+        runs: [run({ runId: "r1", status: "pending_approval", approvalStatus: "pending_approval", approvals: [{ approvalId: "ap-1", status: "pending" }], viewerCanApprove })] } }))
+      await render(<ObjectiveGoalPage goalId="goal-1" />)
+      const entry = host.querySelector(".gl-entry h3 a")
+      expect([entry?.textContent, entry?.getAttribute("href")]).toEqual([title, href])
+      expect(/waiting on you|needs you|until you approve/i.test(text())).toBe(viewerCanApprove === true)
+    },
+  )
 
   it("labels a failed outcome without a delta as unsuccessful, and a run without proof as unknown", async () => {
     mocks.progress.mockResolvedValue(

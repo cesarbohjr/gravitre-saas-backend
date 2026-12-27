@@ -533,10 +533,10 @@ export default function GoalsPage() {
             </section>
           </div>
 
-          <aside className="gv-goals-aside" aria-label="Waiting on you and how goals are counted">
+          <aside className="gv-goals-aside" aria-label="Waiting for a decision and how goals are counted">
             {waiting && waiting.length > 0 ? (
               <section className="gv-card go-rail-card go-wait" aria-labelledby="goals-waiting">
-                <p className="k">Waiting on you</p>
+                <p className="k">Waiting for a decision</p>
                 <h2 id="goals-waiting">{waiting.length === 1 ? "1 decision" : `${waiting.length} decisions`}</h2>
                 <ul>
                   {waiting.slice(0, 3).map((a) => (

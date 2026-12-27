@@ -133,8 +133,21 @@ describe("next step", () => {
   const progress = (over: Partial<ObjectiveProgress> = {}) =>
     ({ target: 40, current: 10, remaining: 30, plan: [{ playKey: "p", name: "Follow up", why: "", status: "ready", movesPrimary: true }], actionsAwaitingVerification: 0, ...over }) as ObjectiveProgress
   it("one pending decision links to that approval by Core's id", () => {
-    const runs = buildLedger(records([run("a", { approvals: [{ approvalId: "ap 1", status: "pending" }] })]))
+    const runs = buildLedger(records([run("a", { approvals: [{ approvalId: "ap 1", status: "pending" }], viewerCanApprove: true })]))
     expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "approve", href: "/approvals?id=ap%201" })
+  })
+  it.each([[false, "Waiting for an approver"], [undefined, "A decision is waiting"]] as const)(
+    "a decision this person can't make, or may not be able to, is never called theirs (%s)", (viewerCanApprove, title) => {
+      const runs = buildLedger(records([run("a", { approvals: [{ approvalId: "ap1", status: "pending" }], viewerCanApprove })]))
+      const next = nextAction({ progress: progress(), runs })
+      expect(next).toMatchObject({ kind: "approver", title, href: "/runs/a", cta: "View the run" })
+      expect(JSON.stringify(next)).not.toMatch(/\byou\b/i)
+    },
+  )
+  it("only the decisions this person can make are counted as theirs", () => {
+    const pending = (id: string, viewerCanApprove: boolean) => run(id, { approvals: [{ approvalId: `ap-${id}`, status: "pending" }], viewerCanApprove })
+    const runs = buildLedger(records([pending("a", false), pending("b", true)]))
+    expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "approve", title: "1 decision is waiting on you", href: "/approvals?id=ap-b" })
   })
   it("a failed run links to the run, with no retry offered", () => {
     const runs = buildLedger(records([run("a", { status: "failed" })]))

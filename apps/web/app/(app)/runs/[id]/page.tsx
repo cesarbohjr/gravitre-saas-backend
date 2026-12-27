@@ -113,6 +113,12 @@ interface RunView {
   isChatOrchestration?: boolean
   goal?: string
   conversationId?: string
+  /** A reviewer said no to this Goal run. Core won't run it again. */
+  declined?: boolean
+  /** Core's answer on whether this person may approve the waiting run. Left out when it isn't known. */
+  viewerCanApprove?: boolean
+  /** A Goal run for which Core couldn't say whether this person may approve it. */
+  approverUnknown?: boolean
 }
 
 function formatDurationMs(ms: number | null | undefined): string {
@@ -209,6 +215,9 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       goal,
       conversationId,
       approvalContext: parameters.approval_context,
+      declined: rawRun.approvalStatus === "rejected" && Boolean(parameters._core_objective_environment),
+      viewerCanApprove: rawRun.viewerCanApprove ?? undefined,
+      approverUnknown: rawRun.viewerCanApprove == null && Boolean(parameters._core_objective_environment),
     },
     steps,
   }
@@ -362,6 +371,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     run.status === "approved"
   const canResumePaused = run.status === "paused"
   const canCompensate = run.status === "failed" && isAdmin
+  // Core says this person can't approve it, for example because they asked for it. Reject stays available.
+  const approverElsewhere = run.viewerCanApprove === false
   const canResolveGraphApproval = run.status === "awaiting_approval" && isAdmin
   const canResolveExecuteApproval = run.status === "pending_approval" && isAdmin
 
@@ -382,7 +393,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const writesGateClosed = canResolveGraphApproval && proposedWritesGateClosed(proposedWrites, shownWritesKey)
   const approvalBatch = approvalMode === "batch" ? approvalBatchData?.batch : null
   const retry = runRetryPresentation(run.status)
-  const canRetry = Boolean(data && !error && isAdmin && !authLoading && run.workflowId)
+  const canRetry = Boolean(data && !error && isAdmin && !authLoading && run.workflowId && !run.declined)
   const canRetryStep = Boolean(data && !error && isAdmin && !authLoading)
   const progress = runProgressPresentation(run.status)
 
@@ -938,7 +949,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 <div className="ov-band-l">
                   <PulseDot tone="approval" size="md" label="Approval required" />
                   <h2 id="run-approval-title">
-                    {canResolveGraphApproval || canResolveExecuteApproval ? "Your approval is needed" : "Waiting for an admin to approve"}
+                    {!(canResolveGraphApproval || canResolveExecuteApproval) ? "Waiting for an admin to approve" : approverElsewhere ? "Waiting for an approver" : run.approverUnknown ? "This run needs approval" : "Your approval is needed"}
                   </h2>
                 </div>
                 {awaitingStep ? <span className="note">Step: {awaitingStep.name}</span> : null}
@@ -948,6 +959,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <p className="m">
                     Only workspace admins can approve or reject this run. It continues automatically once one of them decides.
                   </p>
+                ) : approverElsewhere ? (
+                  <p>Someone else has to approve this run. Nothing changes until they do.</p>
                 ) : canResolveGraphApproval ? (
                   approvalBatch ? (
                     <p>Review each item below. Approved items continue; rejected items can go back to the agents that made them.</p>
@@ -1004,7 +1017,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <ApprovalBatchPanel
                     batch={approvalBatch}
                     disabled={!isAdmin || authLoading || decisionUnconfirmed}
-                    approveDisabled={writesGateClosed || targetGateClosed}
+                    approveDisabled={writesGateClosed || targetGateClosed || approverElsewhere}
                     approveDisabledReasonId={writesGateClosed ? WRITES_GATE_REASON_ID : undefined}
                     isSubmitting={isResolvingApproval}
                     onSubmit={handleBatchApproval}
@@ -1020,7 +1033,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 )}
                 {(canResolveExecuteApproval || (canResolveGraphApproval && approvalMode === "single")) && (
                   <div className="ov-actions">
-                    <button
+                    {approverElsewhere ? null : <button
                       type="button"
                       className="ov-btn sm dark"
                       data-review-cta="approve"
@@ -1030,7 +1043,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     >
                       {isResolvingApproval ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
                       Approve and continue
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       className="ov-btn sm danger"

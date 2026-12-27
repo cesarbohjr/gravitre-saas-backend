@@ -114,7 +114,7 @@ export function goalProgress(over: { attributed?: Record<string, number>; status
       status: "available",
       truncated: false,
       runs: [
-        { runId: "run_pending", playRunId: "prun_1", status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "appr_1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_pending", playRunId: "prun_1", status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "appr_1", status: "pending" }], viewerCanApprove: true, approvalsTruncated: false, verifiedOutcomes: [] },
         { runId: "run_rejected", playRunId: "prun_2", status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "appr_2", status: "rejected" }], approvalsTruncated: false, verifiedOutcomes: [] },
         { runId: "run_ticket", playRunId: "prun_3", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_3", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "out_1", receiptId: "rcpt_1", verifiedAt: "2026-12-08T07:30:00Z", result: "success" }] },
         { runId: "run_done", playRunId: "prun_4", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },

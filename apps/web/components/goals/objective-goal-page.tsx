@@ -128,6 +128,8 @@ function runTitle(run: LedgerRun): string {
     case "evidence_unavailable":
       return "Run finished · evidence unavailable"
     case "approval":
+      if (run.viewerCanApprove === false) return "Waiting for an approver"
+      if (run.viewerCanApprove === null) return "A decision is waiting"
       return run.pendingApprovalIds.length > 1 ? `${run.pendingApprovalIds.length} decisions are waiting on you` : "A decision is waiting on you"
     case "awaiting":
       return "Done, waiting for the source system to confirm"
@@ -179,7 +181,9 @@ function runDetail(run: LedgerRun): string {
     return "Some steps ran before it stopped. Nothing is counted, and Gravitre doesn't retry it on its own."
   if (run.proofUnknown) return "No proof could be read for this run yet."
   if (run.kind === "approval")
-    return run.pendingApprovalIds.length > 0 ? "Nothing changes until you approve." : "Nothing changes until it's approved. Open the run to see the decision."
+    return run.viewerCanApprove === true
+      ? run.pendingApprovalIds.length > 0 ? "Nothing changes until you approve." : "Nothing changes until it's approved. Open the run to see the decision."
+      : run.viewerCanApprove === false ? "Someone else has to decide this one. Nothing changes until it's approved." : "Nothing changes until it's approved."
   if (run.kind === "declined") return "Nothing more runs. A declined decision is never retried."
   return "Not counted until the source system confirms a change."
 }
@@ -270,7 +274,7 @@ function LedgerSection({ runs, available, notes }: { runs: LedgerRun[]; availabl
           <ol className="gl-list" aria-label={`${LEDGER_FILTERS[filter]} ledger entries`}>
             {visible.map((run) => {
               const at = runTime(run)
-              const href = run.kind === "approval" && run.pendingApprovalIds.length === 1 ? `/approvals?id=${encodeURIComponent(run.pendingApprovalIds[0])}` : run.href
+              const href = run.kind === "approval" && run.viewerCanApprove === true && run.pendingApprovalIds.length === 1 ? `/approvals?id=${encodeURIComponent(run.pendingApprovalIds[0])}` : run.href
               return (
                 <li key={run.runId} className="gl-entry" data-kind={run.kind}>
                   {at ? <time dateTime={at}>{whenLabel(at)}</time> : <span className="gl-when" aria-hidden="true" />}
@@ -307,7 +311,7 @@ function LedgerSection({ runs, available, notes }: { runs: LedgerRun[]; availabl
                     ) : null}
                   </div>
                   <span className="gl-badge" data-kind={run.kind}>
-                    {BADGE[run.kind]}
+                    {run.kind === "approval" && run.viewerCanApprove !== true ? "Waiting" : BADGE[run.kind]}
                   </span>
                 </li>
               )

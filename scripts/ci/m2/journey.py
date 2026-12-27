@@ -534,6 +534,112 @@ def reconnect(stack: Stack) -> None:
           and [r["run_id"] for r in runs_of(case)] == [run] and stack.api.pid == server and stack.api.poll() is None)
 
 
+# ---------------------------------------------------------------- a reviewer says no
+def denial(stack: Stack) -> None:
+    """One Goal is rejected in Web and asked for again by Voice. A matched one is approved."""
+    with ThreadPoolExecutor(2) as pool:
+        case, control = pool.map(lambda _: saved_goal(), range(2))
+    server, requester, reviewer = stack.api.pid, case["requester"], case["reviewer"]
+    reset_ticket()
+    started = start_from_voice(case)
+    check("one_waiting_run_from_voice", len(started["runs"]) == 1 and started["runs"][0]["status"] == "pending_approval"
+          and not started["runs_before_yes"] and not writes_of(case), started)
+    run = started["runs"][0]["run_id"]
+
+    def linked(who: dict = requester) -> dict:
+        links = (call("GET", f"/api/goals/objectives/{case['goal']}/progress", who, org=case["org"]).json()
+                 .get("linkedRecords") or {}).get("runs") or []
+        return links[0] if [x["runId"] for x in links] == [run] else {"other": links}
+
+    link = linked()
+    check("one_approval_is_waiting", [a["status"] for a in link.get("approvals", [])] == ["pending"], link)
+    approval = link["approvals"][0]["approvalId"]
+    EVIDENCE["ids"] = {k: case[k] for k in ("goal", "revision", "org", "conversation")} | {
+        "run": run, "playRun": started["runs"][0]["play_run_id"], "approval": approval}
+
+    def undone(name: str, status: str, approval_status: str, *detail) -> None:
+        """Still this one run and approval, in this state, with nothing sent, claimed or changed for it."""
+        link, runs = linked(), runs_of(case)
+        check(name, [(r["run_id"], r["status"], r["approval_status"]) for r in runs] == [(run, status, approval_status)]
+              and [(a["approvalId"], a["status"]) for a in link.get("approvals", [])] ==
+              [(approval, {"pending_approval": "pending"}.get(approval_status, approval_status))]
+              and not writes_of(case) and not receipts_of(case) and first_step_started(run) is None
+              and fixture()["ticket"]["ticket"]["status"] == 2, [runs, link, writes_of(case), receipts_of(case), *detail])
+
+    waiting = browser(case, "waiting", run)
+    mine, theirs = waiting["seen"]["requester"]["goal"], waiting["seen"]["reviewer"]["goal"]
+    EVIDENCE["surfaces"] = {"web_waiting": waiting}
+    check("web_shows_the_run_waiting", waiting["agrees"], waiting)
+    check("the_reviewer_is_told_it_is_their_decision", "waiting on you" in theirs.lower() and "Review decision" in theirs, theirs)
+    check("the_requester_is_told_someone_else_decides", "waiting on you" not in mine.lower()
+          and "Waiting for an approver" in mine and "Review decision" not in mine, mine)
+
+    own = call("POST", f"/api/approvals/{run}/approve", requester, org=case["org"], body={}, ok=None)
+    decisions_before = approvals_of(case)
+    web = EVIDENCE["surfaces"]["web_reject"] = browser(case, "reject", run)
+    check("the_requester_cannot_approve_their_own_run", own.status_code == 403 and not decisions_before
+          and "cannot also approve" in own.text and not web["self"]["approveButtons"]
+          and "Waiting for an approver" in web["self"]["shown"] and "Your approval is needed" not in web["self"]["shown"],
+          [own.status_code, own.text[:300], decisions_before, web["self"]])
+    check("the_reviewer_rejects_it_once_in_web", [s["status"] for s in web["reject"]["sent"]] == [200]
+          and web["reject"]["sent"][0]["path"].endswith(f"{run}/reject"), web["reject"])
+    undone("rejected_with_no_write_and_no_receipt", "cancelled", "rejected")
+    decisions = approvals_of(case)
+    check("one_recorded_rejection_by_the_reviewer", [(d["row"]["approver_id"], d["row"]["status"]) for d in decisions]
+          == [(reviewer["id"], "rejected")], decisions)
+
+    said = speak(case, ASK)
+    pages = browser(case, "rejected", run)
+    EVIDENCE["surfaces"] |= {"voice_rejected": said["delivered"], "web_rejected": pages}
+    check("voice_says_it_was_not_approved", said["conversation"] == case["conversation"] and said["audio_messages"]
+          and not said["errors"] and "latest run was not approved" in said["delivered"], said)
+    check("web_says_it_was_declined", all(s["goalLinksRun"] and not s["decisionButtons"] and re.search(r"Decision\s+Declined", s["goal"], re.I)
+          and "waiting on you" not in s["goal"].lower() and "Waiting for an approver" not in s["goal"]
+          for s in pages["seen"].values()), pages)
+
+    # The same request again, in the same conversation.
+    again = [speak(case, START), speak(case, "Yes")]
+    EVIDENCE["surfaces"]["voice_again"] = [a["delivered"] for a in again]
+    undone("asking_again_starts_nothing", "cancelled", "rejected", again)
+    check("voice_says_why_it_did_not_start", "wasn't approved" in again[1]["delivered"].replace("\u2019", "'")
+          and "waiting for approval" not in again[1]["delivered"], again)
+    late = [call("POST", f"/api/approvals/{run}/approve", reviewer, org=case["org"], body={}, ok=None),
+            call("POST", f"/api/runs/{run}/retry", requester, org=case["org"], body={}, ok=None),
+            call("POST", f"/api/runs/{run}/retry", reviewer, org=case["org"], body={}, ok=None)]
+    EVIDENCE["after_the_rejection"] = [{"status": r.status_code, "body": r.text[:300]} for r in late]
+    check("a_late_approval_or_retry_is_refused", [r.status_code for r in late] == [400, 409, 409], EVIDENCE["after_the_rejection"])
+    undone("the_rejection_stands", "cancelled", "rejected", EVIDENCE["after_the_rejection"])
+
+    # The matched Goal, approved.
+    reset_ticket()
+    voice = start_from_voice(control)
+    check("control_waits_the_same_way", len(voice["runs"]) == 1 and voice["runs"][0]["status"] == "pending_approval", voice)
+    other = voice["runs"][0]["run_id"]
+    approved = browser(control, "approve", other)
+    check("control_is_approved_in_web", approved["posts"] == 1 and approved["answer"] == 200, approved)
+    done = until("the run", 120, lambda: next((r for r in runs_of(control) if r["status"] not in
+                 {"pending_approval", "running", "queued", "approved"}), None))
+    receipts, writes = receipts_of(control), writes_of(control)
+    final = speak(control, ASK)
+    EVIDENCE["control"] = {"goal": control["goal"], "run": other, "receipts": receipts, "writes": writes, "voice": final["delivered"]}
+    check("control_has_one_write_and_one_receipt", done["run_id"] == other and done["status"] == "completed" and len(runs_of(control)) == 1
+          and len(writes) == 1 and writes[0]["ticket_id"] == 4242 and writes[0]["body"].get("status") == 4
+          and fixture()["ticket"]["ticket"]["status"] == 4 and len(receipts) == 1 and receipts[0]["status"] == "completed"
+          and receipts[0]["committed"] and receipts[0]["run_id"] == other and OUTCOME in final["delivered"], [done, writes, receipts, final])
+
+    # Long enough for the background workers to have run, the denied Goal is as the reviewer left it.
+    links, runs = linked(), runs_of(case)
+    audit = [a for a in call("GET", "/api/audit", requester, org=case["org"]).json()["logs"] if run in json.dumps(a)]
+    EVIDENCE["audit"] = audit
+    check("asking_again_reached_goal_start", [a for a in audit if a.get("action") == "tool.invoke.completed"
+          and a["details"].get("action") == "assistant.start_goal" and a["details"].get("started") is False], audit)
+    check("the_audit_record_shows_the_rejection", [a for a in audit if "reject" in str(a.get("action")).lower()
+          and a.get("user_id") == reviewer["id"]] and not [a for a in audit if str(a.get("action")).endswith("execute.approved")], audit)
+    check("nothing_happened_to_the_denied_goal_since", [(r["run_id"], r["status"]) for r in runs] == [(run, "cancelled")]
+          and [a["status"] for a in links["approvals"]] == ["rejected"] and not writes_of(case) and not receipts_of(case)
+          and stack.api.pid == server and stack.api.poll() is None, [runs, links])
+
+
 # ---------------------------------------------------------------- timing
 def legs(case: dict, confirmed: dict, run: str, approved_at: float | None, readback: dict, seen: float) -> dict:
     row = next(r for r in runs_of(case) if r["run_id"] == run)
@@ -671,7 +777,7 @@ def main() -> None:
         if sys.argv[1] == "normal":
             normal(int(sys.argv[2]))
         else:
-            {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "sync": sync}[sys.argv[1]]()
+            {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack), "sync": sync}[sys.argv[1]]()
         EVIDENCE["result"] = "PASS"
     except BaseException as exc:
         EVIDENCE["result"] = "FAIL"

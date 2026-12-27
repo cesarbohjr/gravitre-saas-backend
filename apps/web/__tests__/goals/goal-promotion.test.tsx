@@ -116,7 +116,7 @@ describe("overview counts", () => {
       state: "loaded",
       progress: progress({
         target: 10,
-        linkedRecords: { status: "available", truncated: false, runs: [{ runId: "r1", playRunId: "p1", status: "awaiting_approval", approvalStatus: "pending", approvals: [{ approvalId: "ap1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] }] },
+        linkedRecords: { status: "available", truncated: false, runs: [{ runId: "r1", playRunId: "p1", status: "awaiting_approval", approvalStatus: "pending", approvals: [{ approvalId: "ap1", status: "pending" }], viewerCanApprove: true, approvalsTruncated: false, verifiedOutcomes: [] }] },
       }),
     }
     expect(rowNext(goal("a"), read)).toEqual({ kind: "link", label: "Review decision", href: "/approvals?id=ap1" })

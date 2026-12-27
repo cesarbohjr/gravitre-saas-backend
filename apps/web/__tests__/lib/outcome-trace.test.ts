@@ -21,11 +21,18 @@ const trace = (over: Partial<ObjectiveLinkedRun>) => {
 
 describe("one run's trace: proposed, decided, confirmed, measured", () => {
   it("before approval: the decision is the person's, nothing is confirmed or counted", () => {
-    const t = trace({ status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "a1", status: "pending" }] })
+    const t = trace({ status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "a1", status: "pending" }], viewerCanApprove: true })
     expect([t.decision.state, t.decision.text]).toEqual(["action", "Waiting on you"])
     expect(t.confirmed.state).toBe("waiting")
     expect(t.measured.text).toBe("Not counted until the source system confirms a change")
   })
+
+  it.each([[false, "Waiting for an approver"], [null, "Waiting for a decision"], [undefined, "Waiting for a decision"]] as const)(
+    "never says the decision is theirs unless Core said they may approve it (%s)", (viewerCanApprove, text) => {
+      const t = trace({ status: "pending_approval", approvalStatus: "pending_approval", approvals: [{ approvalId: "a1", status: "pending" }], viewerCanApprove })
+      expect([t.decision.state, t.decision.text]).toEqual(["waiting", text])
+    },
+  )
 
   it("a verified ticket update is confirmed with its receipt, but is not an SLA result", () => {
     const t = trace({ approvalStatus: "approved", approvals: [{ approvalId: "a1", status: "approved" }], verifiedOutcomes: [effect("success")] })

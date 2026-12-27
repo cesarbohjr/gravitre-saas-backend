@@ -420,6 +420,8 @@ export interface Run {
   status: RunStatus
   run_type?: string
   parameters?: Record<string, unknown>
+  /** While a Goal run waits: whether Core would let the signed-in person approve it. `null`: not known. */
+  viewerCanApprove?: boolean | null
   definitionSnapshot?: Record<string, unknown>
   definition_snapshot?: Record<string, unknown>
   result?: Record<string, unknown>
