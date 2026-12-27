@@ -2320,4 +2320,43 @@ The result-to-audio leg includes the harness polling, opening the socket and sim
 - The harness reports blocked API traffic but does not fail on it.
 - Business results stay unverified in this journey, and Voice and Web both say so.
 
-**Next M2 slice.** The knowledge sync and trigger services save their progress in the same connector row, so a background sync can void a confirmed Goal write or approval as the health check did. This comes from reading the code and has not been reproduced. Separate that bookkeeping from the revision an approval pins, and prove it by running a sync between approval and dispatch, while a real connection or permission change still voids the approval. Owner: Core. Status: OPEN.
+**Next M2 slice.** The knowledge sync and trigger services save their progress in the same connector row, so a background sync can void a confirmed Goal write or approval as the health check did. This comes from reading the code and has not been reproduced. Separate that bookkeeping from the revision an approval pins, and prove it by running a sync between approval and dispatch, while a real connection or permission change still voids the approval. Owner: Core. Status: done in slice 2 below.
+
+### M2 slice 2: a connector sync no longer cancels an approved Goal action · 2026-12-27 UTC
+
+Verdict: **PASS** for this slice. It is not M2 certification or a release go-ahead.
+
+| Field | Value |
+| --- | --- |
+| Commit / tree | `a012aa86de234f6ac9e4499ef87bca606328f335` / `8bc3752f9277df774dadce889b00308abb74b713`. The migration landed just before it in `2cae9d2f` |
+| Track, milestone | Core, Integration; M2 |
+| Requirement | Master Plan M2: no unauthorized effect and safe handling of a changed connection. PARTIAL: M2 as a whole stays open |
+| Joined journey | [run 52037708725](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52037708725): `sync` (`sha256:7cbe004c…6479`), `recovery` (`sha256:61f9f499…d300`) and `timing` (`sha256:288b6ef8…0595`) passed |
+| Backend checks | [regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52037708686) (23,085 general tests assigned, inventory passed, live-provider tests DEFERRED), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52037708706), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52037708711), [migration replay](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52037729925), [database API](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52037708692), [isolated research](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52037708704): all passed |
+| Reviewer | A separate AI agent started by the implementing session, not an outside or human reviewer. ACCEPT on the design, REJECT on a follow-up edit, ACCEPT after the fix |
+
+| Result | Verdict | Evidence |
+| --- | --- | --- |
+| The problem was real | Reproduced | On the old trigger, "Sync now", with or without a later health check, made the approved write refuse. A scheduled HubSpot sync moved the same revision |
+| A sync keeps the approval | PASS | Joined journey: "Sync now" after confirmation and while waiting for approval. Each approved write completed once with one receipt |
+| A real connection change still cancels it | PASS | Joined journey: the Freshservice client was changed and changed back, then a sync ran. The write was refused, nothing was sent and the ticket did not change |
+| Permission, credential and other changes still cancel it | PASS | Real PostgreSQL tests in the regression: revoked permission, removed authorization, replaced key, reconnect, changed account or workspace, disabled, deleted, moved environment, unknown setting. No write was sent in any of them |
+
+**How.** The approval still pins the connector revision, and no approval or permission check changed. The database trigger now leaves the revision alone only when nothing but listed sync-progress fields changed, or the status moved between usable values. Anything unlisted still moves it. Syncs save through one writer that no longer puts back the settings it read at the start.
+
+**Failed first, then fixed**
+
+| Found | Fix |
+| --- | --- |
+| Syncs wrote back old settings, which could undo a reconnect made during the sync | Only progress fields are merged, onto a fresh read |
+| A finished sync sets the status to "healthy", and a ticket-triggered Goal accepted only "active" | It accepts the same usable statuses as the other checks |
+| Review: a failed token refresh was no longer written to the audit log | Fixed, with a test over two monitor runs |
+
+**Limits**
+- The fix needs migration `20261227120000`. It is applied to no managed database and must join the parked release plan.
+- Through the real connect flow, only Freshservice can take an approved Goal write today. The HubSpot case is proven at database level only.
+- The "what changed" workspace summary no longer lists connectors whose only change was sync progress.
+- Two syncs of one connector saving at the same moment can overwrite each other's progress.
+- The M1 Freshservice and CREATE journeys and the MSP browser journey were not rerun. The two paths that start them were pushed separately with `[skip ci]`.
+
+**Open finding, not changed.** A scheduled knowledge sync runs only once per connection: the first run sets the status to "healthy", and the scheduler selects only "active". Confirmed on real PostgreSQL. Fixing it makes syncs recur, which adds provider and indexing usage, so it needs an owner decision.
