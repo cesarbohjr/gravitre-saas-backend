@@ -1,7 +1,10 @@
 """External stand-ins for the M2 journey, in a process that outlives the server.
 
 * Freshservice behind Nango: the existing M1 fixture, with one hook that holds the
-  provider's answer after the write is applied.
+  provider's answer after the write is applied, and these faults: "down" (every provider
+  call answers 503), "down_before_write" (the same, once the last read before the write is served), "revoked"
+  (the app's owner took back access: the connection is gone), "applied_then_silent" (the write is applied and never answered) and
+  "silent" (the write is received, never applied and never answered).
 * The language model: an OpenAI-compatible endpoint with fixed rules. It may only
   choose a product tool from the words it was given; it holds no Goal, run or
   approval identity and never sees the fixture's state.
@@ -22,6 +25,7 @@ from urllib.parse import parse_qs, urlparse
 from tests.e2e import nango_freshservice_fixture_server as fixture
 
 HOLD = {"armed": False, "engaged": threading.Event(), "release": threading.Event()}
+FAULT: dict = {"mode": None, "seen": [], "release": threading.Event()}
 SAY: dict[str, list[str]] = defaultdict(list)
 MODEL: list[dict] = []
 TIMES: list[float] = []
@@ -66,11 +70,14 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         listed = '"objectives":' in text_of(messages[-1])
         if "assistant_objective_progress" in tools and listed and len(goals) == 1:
             return None, {"name": "assistant_objective_progress", "arguments": {"objectiveId": goals.pop()}}
-        # It adds nothing of its own: it repeats the refusal, or the run's recorded approval status.
+        # It adds nothing of its own: it repeats the refusal, why the run stopped, or its approval status.
         result = text_of(messages[-1])
         refused = re.search(r'"error": ("(?:[^"\\]|\\.)+")', result)
         if refused:
             return json.loads(refused[1]), None
+        stopped = re.search(r'"stopReason": \{[^}]*"message": ("(?:[^"\\]|\\.)+")', result)
+        if stopped:
+            return "Here is what I found. " + json.loads(stopped[1]), None
         latest = re.search(r'"latestRun": \{[^}]*"approvalStatus": "(\w+)"', result)
         if latest:
             return f"Here is what I found. The latest run's approval status is {latest[1]}.", None
@@ -103,6 +110,7 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {"text": words.pop(0)}) if words else self.reply(404, {})
         if url.path == "/_m2/state":
             return self.reply(200, {"held": HOLD["engaged"].is_set(), "writes": len(STATE.writes), "applied_at": TIMES,
+                                    "fault": {"mode": FAULT["mode"], "seen": FAULT["seen"]},
                                     "model": MODEL})
         return self.reply(404, {})
 
@@ -114,6 +122,10 @@ class Model(BaseHTTPRequestHandler):
         if self.path == "/_m2/hold":
             HOLD["armed"] = bool(body["armed"])
             (HOLD["release"].clear if HOLD["armed"] else HOLD["release"].set)()
+            return self.reply(200, {})
+        if self.path == "/_m2/fault":
+            FAULT["release"].set()  # Anything still waiting on the previous fault is let go, unanswered.
+            FAULT.update(mode=body["mode"], seen=[], release=threading.Event())
             return self.reply(200, {})
         if self.path.endswith("/moderations"):
             return self.reply(200, {"id": "m2", "model": "stand-in", "results": [
@@ -145,6 +157,50 @@ class Model(BaseHTTPRequestHandler):
         return self.reply(200, (raw + "data: [DONE]\n\n").encode(), "text/event-stream")
 
 
+def faults(handler) -> None:
+    get, put = handler.do_GET, handler.do_PUT
+
+    def seen(self) -> None:
+        FAULT["seen"].append({"at": time.time(), "method": self.command, "path": urlparse(self.path).path})
+
+    def down(self) -> None:
+        seen(self)
+        if self.command == "PUT":
+            self._body()
+        self._json(503, {"error": {"code": "service_unavailable"}})
+
+    def do_get(self):
+        if FAULT["mode"] == "down" and self.path.startswith(("/proxy/", "/connections/")):
+            return down(self)
+        if FAULT["mode"] == "revoked" and self.path.startswith(("/proxy/", "/connections/")):
+            seen(self)
+            return self._json(404, {"error": {"code": "unknown_connection"}})
+        if FAULT["mode"] == "down_before_write" and self.path.endswith("/activities"):
+            FAULT["mode"] = "down"
+        if FAULT["seen"] and FAULT["mode"] in ("applied_then_silent", "silent") and re.search(r"/tickets/\d+$", urlparse(self.path).path):
+            seen(self)  # A read of the ticket after the unanswered write.
+        return get(self)
+
+    def do_put(self):
+        mode, release = FAULT["mode"], FAULT["release"]
+        if mode == "down":
+            return down(self)
+        if mode not in ("applied_then_silent", "silent"):
+            return put(self)
+        seen(self)
+        if mode == "applied_then_silent":
+            self._json = lambda *_answer: TIMES.append(time.time())  # Applied as usual; the answer is dropped.
+            put(self)
+        else:
+            self._body()
+        # The caller gives up by its own timeout. The fixture's lock isn't held, so it can still be read.
+        release.wait(600)
+        self.close_connection = True
+        return None
+
+    handler.do_GET, handler.do_PUT = do_get, do_put
+
+
 def main() -> None:
     global STATE
     config = json.loads(Path(sys.argv[1]).read_text())
@@ -163,6 +219,7 @@ def main() -> None:
         return answer(self, status, body)
 
     server.RequestHandlerClass._json = held
+    faults(server.RequestHandlerClass)
     ThreadingHTTPServer(("127.0.0.1", config["model_port"]), Model).serve_forever()
 
 

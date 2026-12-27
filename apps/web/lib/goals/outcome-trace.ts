@@ -66,6 +66,7 @@ function confirmed(run: LedgerRun): TraceStep {
     const failed = run.effects[0]
     return { ...base, state: "stopped", text: "The source system confirmed it didn't succeed", receiptId: failed.receiptId, at: failed.verifiedAt }
   }
+  if (run.stopReason?.reason === "change_unconfirmed") return { ...base, state: "unknown", text: "Not confirmed. The change may or may not have been made" }
   switch (run.kind) {
     case "awaiting":
       return { ...base, state: "waiting", text: "Waiting for the source system" }

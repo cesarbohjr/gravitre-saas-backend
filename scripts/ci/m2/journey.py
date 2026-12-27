@@ -10,6 +10,10 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
     journey.py reconnect     Voice drops while the Goal waits for approval, comes back, then Web approves
     journey.py normal N      N uninterrupted runs for the timing baseline (approval over the same route)
 
+    journey.py unavailable   the connector is down, or its access was revoked, when the approved action runs; and a control
+    journey.py timeout       the connector stops answering after, or without, applying the approved write; and someone
+                             else makes the same change meanwhile
+
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
 
 Apart from that seed, database access here is read-only. Nothing in the product is patched except the two
@@ -194,6 +198,17 @@ def workspace(who: dict) -> dict:
     return orgs[0]
 
 
+def prepare_plan(goal: str, oid: str, connector: str, requester: dict) -> str:
+    """What "Re-check plan" and confirming the ticket do on the Goal's page. Returns the plan revision that can be started."""
+    call("POST", f"/api/goals/objectives/{goal}/replan", requester, org=oid, body={})
+    revision = call("GET", f"/api/goals/objectives/{goal}/progress", requester, org=oid).json()["revisionId"]
+    prepared = call("POST", f"/api/goals/objectives/{goal}/inputs/confirm", requester, org=oid, body={
+        "revisionId": revision, "playKey": PLAY, "action": WRITE, "connectorId": connector, "ticketId": 4242,
+        "targetStatus": 4, "confirmed": True}).json()
+    assert prepared.get("revisionId") and prepared.get("status") != "clarification_required", prepared
+    return prepared["revisionId"]
+
+
 def saved_goal() -> dict:
     """The M1 journey's setup over registered routes: a client owner and a separate MSP reviewer."""
     requester, reviewer = person("requester"), person("reviewer")
@@ -222,15 +237,10 @@ def saved_goal() -> dict:
     call("POST", "/api/marketplace/assets/msp3-play-sla-rescue/install", requester, org=oid, body={})
     call("PUT", f"/api/plays/{PLAY}/installation", requester, org=oid,
          body={"playVersion": "1", "operatingMode": "ACT WITH APPROVAL"})
-    call("POST", f"/api/goals/objectives/{goal}/replan", requester, org=oid, body={})
-    revision = call("GET", f"/api/goals/objectives/{goal}/progress", requester, org=oid).json()["revisionId"]
-    prepared = call("POST", f"/api/goals/objectives/{goal}/inputs/confirm", requester, org=oid, body={
-        "revisionId": revision, "playKey": PLAY, "action": WRITE, "connectorId": connector, "ticketId": 4242,
-        "targetStatus": 4, "confirmed": True}).json()
-    assert prepared.get("revisionId") and prepared.get("status") != "clarification_required", prepared
+    revision = prepare_plan(goal, oid, connector, requester)
     for who in (requester, reviewer):
         call("POST", "/api/onboarding/skip", who, org=oid, ok=None)
-    return {"goal": goal, "revision": prepared["revisionId"], "org": oid, "orgName": org.get("name") or "Client",
+    return {"goal": goal, "revision": revision, "org": oid, "orgName": org.get("name") or "Client",
             "requester": requester, "reviewer": reviewer, "connector": connector,
             "connection": linked["connection_id"], "conversation": str(uuid4())}
 
@@ -1049,6 +1059,174 @@ def revoked(stack: Stack) -> None:
           and not any(r["committed"] or r["status"] == "completed" for r in seen["after"]["receipts"]), seen)
 
 
+# ---------------------------------------------------------------- the connector is down, or stops answering
+UNAVAILABLE = ("A connected app wasn't available, so the run stopped before changing anything. "
+               "Check the connection, then re-check the goal's plan to run it again.")
+NOT_CONNECTED = ("Gravitre couldn't use its connection to an app, so the run stopped before changing anything. "
+                 "Reconnect the app, then re-check the goal's plan to run it again.")
+UNCONFIRMED = ("The connected app didn't confirm the change, so it may or may not have been made. "
+               "Gravitre didn't try it again. Check the app before you run it again.")
+STOPPED = FINAL | {"partial_success", "flagged_for_review"}
+
+
+def fault(mode: str | None) -> None:
+    http.post(f"{STUB}/_m2/fault", json={"mode": mode})
+
+
+def waiting_goal(label: str) -> dict:
+    """A saved Goal whose one run, started by Voice, waits for approval."""
+    reset_ticket()  # The last case may have changed it, and a Goal can't be set to a status the ticket already has.
+    case = saved_goal()
+    started = start_from_voice(case)
+    check(f"one_waiting_run_from_voice_{label}", len(started["runs"]) == 1 and started["runs"][0]["status"] == "pending_approval"
+          and not writes_of(case) and not receipts_of(case), started)
+    return {**case, "run": started["runs"][0]["run_id"]}
+
+
+def approve_and_read(label: str, case: dict, *, meanwhile=None) -> dict:
+    """The reviewer approves the waiting run in Web. Once it ends, everything Core stored and all three surfaces are read."""
+    run, before = case["run"], len(writes_of(case))
+    page = browser(case, "approve", run, background=True)
+    if meanwhile:
+        meanwhile()
+    ended = until(f"the run to end ({label})", 420, lambda: page.poll() not in (None, 0) and 1 / 0
+                  or next((r for r in runs_of(case) if r["run_id"] == run and r["status"] in STOPPED), None))
+    if page.wait(300):
+        raise SystemExit(f"FIRST_BREAK: browser approve failed ({label})")
+    seen: dict = {"ids": {k: case[k] for k in ("goal", "revision", "org", "run")}, "ended": ended,
+                  "web_approval": json.loads((OUT / "web-approve.json").read_text()),
+                  "provider": http.get(f"{STUB}/_m2/state").json()["fault"]}
+    fault(None)
+    # The answer to "how is my goal": Voice as spoken, then the Goal, run and Chat pages.
+    seen["voice"] = speak(case, ASK)["delivered"]
+    seen["web"] = browser(case, "outcome", run)
+    seen["runs"], seen["writes"] = runs_of(case), writes_of(case)[before:]
+    seen["receipts"] = [r for r in receipts_of(case) if r["run_id"] == run]
+    seen["approvals"] = [a["row"]["approver_id"] for a in approvals_of(case) if a["row"]["run_id"] == run]
+    seen["ticket"] = fixture()["ticket"]["ticket"]["status"]
+    seen["steps"] = rows("SELECT step_id, status, error_code, error_message FROM workflow_steps WHERE run_id=%s ORDER BY step_index", run)
+    seen["evidence"] = rows("""SELECT result->'evidence' AS evidence, original_args->'_approved_measurement_source' AS source,
+                               extract(epoch FROM dispatch_committed_at)::float AS sent_at
+                               FROM write_invoke_idempotency WHERE authority_run_id=%s""", run)
+    seen["linked"] = next((r for r in call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"])
+                           .json()["linkedRecords"]["runs"] if r["runId"] == run), None)
+    seen["audit"] = [a for a in audit_of(case) if a["action"] == "tool.invoke.failed"]
+    EVIDENCE[label] = seen
+    save()
+    check(f"approved_once_in_web_{label}", seen["web_approval"]["posts"] == 1 and seen["approvals"] == [case["reviewer"]["id"]], seen)
+    return seen
+
+
+def pages(seen: dict) -> dict:
+    """What each surface said, by name."""
+    web = seen["web"]
+    return {"voice": seen["voice"], "chat": web["requester"]["chat"]["shown"],
+            **{f"{role}_goal": web[role]["goal"] for role in ("reviewer", "requester")}}
+
+
+def says(label: str, seen: dict, sentence: str) -> None:
+    """Voice, Chat and both people's Goal page use this sentence, and none of them claims the work was done."""
+    said = pages(seen)
+    check(f"every_surface_says_why_{label}", all(sentence in text for text in said.values()), said)
+    wrong = {k: v for k, v in {**said, **{f"{r}_run": seen["web"][r]["run"] for r in ("reviewer", "requester")}}.items()
+             if re.search(r"has finished|run finished|All 4 steps finished|verified success|changes confirmed in the source",
+                          v.replace("0 of 1 changes confirmed in the source", ""), re.I)}
+    check(f"no_surface_claims_success_{label}", not wrong and all(seen["web"][r]["approveButtons"] == 0 for r in ("reviewer", "requester")), wrong)
+
+
+def unavailable(stack: Stack) -> None:
+    def nothing_sent(label: str, seen: dict, sentence: str = UNAVAILABLE) -> None:
+        check(f"nothing_was_sent_{label}", seen["ended"]["status"] == "failed" and not seen["writes"] and seen["ticket"] == 2
+              and not any(r["committed"] or r["status"] == "completed" for r in seen["receipts"])
+              and not any(p["method"] == "PUT" for p in seen["provider"]["seen"]) and len(seen["runs"]) == 1, seen)
+        says(label, seen, sentence)
+
+    case = waiting_goal("down")
+    fault("down")
+    nothing_sent("down", approve_and_read("down", case))
+
+    late = waiting_goal("down_before_write")
+    fault("down_before_write")
+    seen = approve_and_read("down_before_write", late)
+    nothing_sent("down_before_write", seen)
+    check("it_stopped_at_the_write", [s["status"] for s in seen["steps"]] == ["completed"] * 3 + ["failed"], seen["steps"])
+
+    # An app the workflow uses can't be removed in Gravitre, so access can only be lost at the provider's side.
+    gone = waiting_goal("revoked")
+    name = rows("SELECT name FROM connectors WHERE id=%s", gone["connector"])[0]["name"]
+    kept = call("DELETE", f"/api/connectors/{gone['connector']}", gone["requester"], org=gone["org"], body={"confirmName": name}, ok=None)
+    check("an_app_in_use_is_not_removed", kept.status_code == 400 and "Has dependencies" in kept.text, kept.text[:400])
+    fault("revoked")
+    nothing_sent("revoked", approve_and_read("revoked", gone), NOT_CONNECTED)
+
+    # The control: the first Goal again with the app back. Its stopped plan isn't started twice, and Voice says what to do.
+    reset_ticket()
+    refused = start_from_voice(case)
+    check("the_stopped_plan_is_not_started_twice", len(refused["runs"]) == 1
+          and "re-check its plan on the Goals page first" in refused["confirmed"]["delivered"], refused)
+    case["revision"] = prepare_plan(case["goal"], case["org"], case["connector"], case["requester"])
+    case["conversation"] = str(uuid4())
+    again = start_from_voice(case)
+    new = [r for r in again["runs"] if r["run_id"] != case["run"]]
+    check("it_can_be_started_again_and_waits_for_a_new_approval", len(new) == 1 and new[0]["status"] == "pending_approval"
+          and not writes_of(case), again)
+    completes("control", approve_and_read("control", {**case, "run": new[0]["run_id"]}), None)
+
+
+def completes(label: str, seen: dict, settlement: str | None) -> None:
+    check(f"one_write_and_one_receipt_{label}", seen["ended"]["status"] == "completed" and seen["ticket"] == 4
+          and [w["body"].get("status") for w in seen["writes"]] == [4] and [(r["status"], r["committed"], r["settlement"]) for r in seen["receipts"]]
+          == [("completed", True, settlement)], seen)
+    check(f"surfaces_say_it_finished_{label}", OUTCOME in seen["voice"] and "approval status is approved" in pages(seen)["chat"]
+          and all("Run finished" in seen["web"][r]["goal"] and "Completed" in seen["web"][r]["run"] for r in ("reviewer", "requester"))
+          and not any(s in text for s in (UNAVAILABLE, NOT_CONNECTED, UNCONFIRMED) for text in (seen["voice"], pages(seen)["chat"])), seen)
+
+
+def timeout(stack: Stack) -> None:
+    def read_back(seen: dict) -> bool:
+        """One write was sent, then only reads of the ticket followed."""
+        methods = [p["method"] for p in seen["provider"]["seen"]]
+        return methods[0] == "PUT" and set(methods[1:]) == {"GET"}
+
+    case = waiting_goal("applied")
+    fault("applied_then_silent")
+    seen = approve_and_read("applied", case)
+    completes("applied", seen, "reconciliation")
+    proof = seen["evidence"][0]
+    check("applied_was_read_back_before_anything_else", read_back(seen) and proof["source"]["observed_before"]["status"] == 2,
+          [seen["provider"], proof])
+
+    def unconfirmed(label: str, seen: dict, ticket: int, why: str) -> None:
+        check(f"no_success_is_claimed_{label}", seen["ended"]["status"] == "verification_inconclusive" and read_back(seen)
+              and not seen["writes"] and seen["ticket"] == ticket
+              and [(r["status"], r["committed"], r["settlement"]) for r in seen["receipts"]] == [("uncertain", True, None)]
+              and [s["error_code"] for s in seen["steps"]] == [None, None, None, "outcome_uncertain"], seen)
+        recon = rows("SELECT input_snapshot->'config'->'outcome_recovery'->'reconciliation' AS r FROM workflow_steps WHERE run_id=%s AND status='failed'",
+                     seen["ids"]["run"])[0]["r"]
+        check(f"the_source_did_not_prove_it_{label}", recon["state"] == "unknown" and recon["detail"] == why, recon)
+        says(label, seen, UNCONFIRMED)
+
+    case = waiting_goal("not_applied")
+    fault("silent")
+    seen = approve_and_read("not_applied", case)
+    unconfirmed("not_applied", seen, 2, "record_field_mismatch_not_authoritative")
+    # The recovery sweep has had a full interval by now or gets one: it must not send the write either.
+    time.sleep(max(0, seen["ended"]["completed_at"] + RECOVERY_INTERVAL_S + 10 - time.time()))
+    check("nothing_retries_it_later", not writes_of(case) and fixture()["ticket"]["ticket"]["status"] == 2
+          and [r["status"] for r in receipts_of(case)] == ["uncertain"] and len(runs_of(case)) == 1, [writes_of(case), receipts_of(case)])
+
+    # The write is lost and someone else then makes the same change: the ticket looks right, but not because of this run.
+    case = waiting_goal("someone_else")
+    fault("silent")
+
+    def someone_else() -> None:
+        until("the write to be sent", 420, lambda: http.get(f"{STUB}/_m2/state").json()["fault"]["seen"])
+        time.sleep(30)
+        http.post(f"{NANGO}/_fixture/mutate", json={"ticket": {"status": 4, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}})
+
+    unconfirmed("someone_else", approve_and_read("someone_else", case, meanwhile=someone_else), 4, "change_not_attributable")
+
+
 def seed() -> None:
     os.environ.update({"SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"]})
     assert CONFIG["API_URL"] == "http://127.0.0.1:54321"
@@ -1075,7 +1253,8 @@ def main() -> None:
             normal(int(sys.argv[2]))
         else:
             {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
-             "revoked": lambda: revoked(stack), "sync": sync}[sys.argv[1]]()
+             "revoked": lambda: revoked(stack), "sync": sync,
+             "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack)}[sys.argv[1]]()
         EVIDENCE["result"] = "PASS"
     except BaseException as exc:
         EVIDENCE["result"] = "FAIL"

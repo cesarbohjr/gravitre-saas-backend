@@ -63,6 +63,7 @@ import re
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -191,6 +192,7 @@ def _handler(state: FixtureState):
                 if int(match[1]) != state.ticket["ticket"]["id"]:
                     return self._json(404, {"fixture": "ticket not in this fixture; error body not modeled"})
                 state.ticket["ticket"].update({k: v for k, v in body.items() if k == "status"})
+                state.ticket["ticket"]["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 state.writes.append({"connection_id": conn["connection_id"], "ticket_id": int(match[1]),
                                      # Bind the effect to the account at dispatch, not a later connection lookup.
                                      "account": conn["connection_config"].get("subdomain"), "body": body})

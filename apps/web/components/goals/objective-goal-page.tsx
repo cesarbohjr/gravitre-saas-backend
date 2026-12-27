@@ -25,6 +25,7 @@ import {
   LEDGER_FILTERS,
   ledgerNotes,
   nextAction,
+  STOP_TITLE,
   whenLabel,
   type AttributedValue,
   type LedgerFilter,
@@ -117,6 +118,7 @@ const BADGE: Record<RunKind, string> = {
 
 function runTitle(run: LedgerRun): string {
   if (run.repeatedReceipt) return "Same result as a newer run"
+  if (run.stopReason) return STOP_TITLE[run.stopReason.reason]
   switch (run.kind) {
     case "verified": {
       // Counted by receipt: several outcomes on one receipt are one confirmed write.
@@ -155,6 +157,7 @@ function runTitle(run: LedgerRun): string {
 }
 
 function runDetail(run: LedgerRun): string {
+  if (run.stopReason) return run.stopReason.message
   if (run.kind === "verified") {
     const failed = run.effects.filter((e) => e.result === "failure").length
     // A confirmed action is not progress: the number above moves only when Core measures the outcome.

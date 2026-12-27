@@ -109,7 +109,9 @@ export function runExecutionLead(status: string, steps: StoryStep[]): string {
     case "pending":
       return "Queued. It starts when a worker picks it up."
     case "verification_inconclusive":
-      return "The steps finished, but the proof check came back inconclusive."
+      return failedStep
+        ? `“${failedStep.name}” couldn't be confirmed. ${finished} of ${plural(total, "step")} finished before that.`
+        : "The steps finished, but the proof check came back inconclusive."
     case "flagged_for_review":
       return "The steps finished and the run was flagged for a person to review."
     default:

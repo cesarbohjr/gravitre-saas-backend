@@ -2948,6 +2948,8 @@ export type ObjectiveLinkedRun = {
   viewerCanApprove?: boolean | null
   /** `null`: Core has no durable proof for this run (unknown, not a failure). */
   verifiedOutcomes: ObjectiveVerifiedEffect[] | null
+  /** Why a run stopped short, when Core knows. The message is shown as written: Chat and Voice say the same words. */
+  stopReason?: { reason: "connector_unavailable" | "connector_not_connected" | "change_unconfirmed"; message: string } | null
 }
 
 /** The newest 50 linked runs at most. `truncated`: older runs exist and are not listed. No cursor. */

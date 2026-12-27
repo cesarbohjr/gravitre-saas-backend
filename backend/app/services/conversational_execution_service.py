@@ -1656,7 +1656,7 @@ class ConversationalExecutionService:
         if waiting:
             body += " It's waiting for approval in Gravitre, and nothing changes until someone approves it."
         elif status in {"failed", "cancelled", "rejected"}:
-            body += " That run didn't finish."
+            body += " That run didn't finish. To run it again, re-check its plan on the Goals page first."
         others = int(output.get("otherStepsNotStarted") or 0) if output["started"] else 0
         if others:
             body += (" One other step in its plan didn't start." if others == 1

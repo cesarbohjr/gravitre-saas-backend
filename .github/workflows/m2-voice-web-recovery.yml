@@ -1,6 +1,7 @@
 # M2 slice 1: one saved Goal from Voice to Web approval, crash after the write, recovery, replay and
 # cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect.
-# Slice 4: rejection in Web. Slice 5: access removed while the action waits. Disposable stack; no hosted service.
+# Slice 4: rejection in Web. Slice 5: access removed while the action waits.
+# Slice 6: the connected app is down, or stops answering after the write is sent. Disposable stack; no hosted service.
 name: M2 Voice to Web recovery journey
 on:
   push:
@@ -26,8 +27,15 @@ on:
       - 'backend/app/services/objective_progress_read.py'
       - 'backend/app/services/objective_review_eligibility.py'
       - 'backend/app/services/objective_run_readback.py'
+      - 'backend/app/services/managed_service_desk_tools.py'
+      - 'backend/app/services/outcome_reconciliation.py'
+      - 'backend/app/services/outcome_verification.py'
+      - 'backend/app/services/run_stop_reason.py'
+      - 'backend/app/services/stale_run_recovery.py'
+      - 'backend/tests/e2e/nango_freshservice_fixture_server.py'
       - 'apps/web/components/goals/objective-goal-page.tsx'
       - 'apps/web/lib/goals/**'
+      - 'apps/web/lib/runs/run-outcome-story.ts'
       - 'apps/web/app/*/runs/**'
       - 'backend/app/routers/pipecat_voice.py'
       - 'backend/app/services/pipecat_voice/access_removed_notice.py'
@@ -50,6 +58,8 @@ jobs:
           - { name: reconnect, args: reconnect }
           - { name: denial, args: denial }
           - { name: revoked, args: revoked }
+          - { name: unavailable, args: unavailable }
+          - { name: timeout, args: timeout }
           - { name: timing, args: normal 20 }
           - { name: sync, args: sync }
     name: ${{ matrix.name }}

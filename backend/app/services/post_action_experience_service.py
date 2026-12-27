@@ -254,7 +254,7 @@ def build_failure_bridge(
             "advisoryOnly": True,
         }
 
-    if code in {"rate_limited", "connector_timeout", "tool_error"}:
+    if code in {"rate_limited", "connector_timeout", "connector_unavailable", "tool_error"}:
         return {
             "kind": "retry_action",
             "errorCode": code,

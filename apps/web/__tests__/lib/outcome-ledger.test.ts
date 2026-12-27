@@ -204,6 +204,17 @@ describe("inconclusive, paused and flagged runs (directive 7656536360 items 1-3)
     expect(filterLedger([r], "verified")).toHaveLength(0)
     expect(nextAction({ progress: noTarget, runs: [r] })).toMatchObject({ kind: "problem", title: "A check couldn't confirm a change" })
   })
+  it("a run that stopped short shows Core's sentence as written, whatever its status", () => {
+    const message = "The connected app didn't confirm the change."
+    for (const status of ["verification_inconclusive", "failed", "flagged_for_review"]) {
+      const [r] = buildLedger(records([run("x", { ...approved, status, stopReason: { reason: "change_unconfirmed", message } } as never)]))
+      expect(nextAction({ progress: noTarget, runs: [r] })).toMatchObject({ kind: "problem", title: "Change not confirmed", detail: message, href: r.href })
+    }
+    const [away] = buildLedger(records([run("x", { ...approved, status: "failed", stopReason: { reason: "connector_unavailable", message: "Away." } } as never)]))
+    expect(nextAction({ progress: noTarget, runs: [away] })).toMatchObject({ title: "Stopped, a connected app wasn't available", detail: "Away." })
+    // A finished run has nothing to explain.
+    expect(row("completed").stopReason).toBeNull()
+  })
   it("paused is its own state: waiting, not failed, no next-step action", () => {
     const r = row("paused")
     expect([r.kind, RUN_LABEL[r.kind]]).toEqual(["paused", "Paused"])

@@ -3,7 +3,8 @@
 # slice 2: a connector sync or a real connection change before the approved write. On the disposable
 # stack that qualify-msp-first-client.sh bootstraps. Slice 3: Voice drops and
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
-# removed while it waits. Usage: run.sh recovery | reconnect | denial | revoked | normal N | sync
+# removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent.
+# Usage: run.sh recovery | reconnect | denial | revoked | unavailable | timeout | normal N | sync
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -64,7 +65,7 @@ sudo chmod -R g+w "$j/src/apps/web" "$j/out" "$j/home"
 sudo find "$j/out" "$j/home" -type d -exec chmod 2770 {} +
 
 nodebin=$(dirname "$(command -v node)")
-if [[ $1 == recovery || $1 == reconnect || $1 == denial || $1 == revoked ]]; then
+if [[ $1 == recovery || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout ]]; then
   eval "$(python - "$d/config/local.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))

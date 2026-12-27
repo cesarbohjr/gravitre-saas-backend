@@ -1,0 +1,223 @@
+"""A connector that is down or stops answering: the reason a person is told, and whose change a read-back shows."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from app.services import managed_service_desk_tools as desk
+from app.services.outcome_reconciliation import ReconciliationResult, change_is_this_write
+from app.services.pipecat_voice.voice_goal_readback import _run_line
+from app.services.run_stop_reason import CHANGE_UNCONFIRMED, CONNECTOR_UNAVAILABLE, stop_reasons
+from app.services.tool_types import ToolAuthExpiredError, ToolError, ToolValidationError
+
+SENT = "2026-12-27T05:00:00+00:00"
+BEFORE = {"status": 2, "updated_at": "2026-12-27T04:00:00Z"}
+SEALED = {"ticket_id": 4242, "status": 4}
+
+
+class _Table:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __getattr__(self, name):
+        def step(*args):
+            if name in ("eq", "in_"):
+                key, want = args
+                keep = want if name == "in_" else [want]
+                return _Table([r for r in self.rows if r.get(key) in keep])
+            return self
+        return step
+
+    def execute(self):
+        return SimpleNamespace(data=self.rows)
+
+
+def _db(receipts=(), steps=()):
+    tables = {"write_invoke_idempotency": list(receipts), "workflow_steps": list(steps)}
+    return SimpleNamespace(table=lambda name: _Table(tables[name]))
+
+
+def _receipt(status, sent=SENT, **more):
+    return {"org_id": "o", "authority_run_id": "r", "status": status, "dispatch_committed_at": sent, **more}
+
+
+def _step(code):
+    return {"org_id": "o", "run_id": "r", "status": "failed", "error_code": code}
+
+
+@pytest.mark.parametrize("status,receipts,steps,reason", [
+    ("failed", [], [_step("connector_unavailable")], CONNECTOR_UNAVAILABLE),
+    ("failed", [], [_step("connector_not_connected")], "connector_not_connected"),
+    ("failed", [], [_step("connector_not_connected"), _step("connector_unavailable")], None),
+    ("failed", [_receipt("completed")], [_step("connector_not_connected")], None),
+    # A refusal just before sending leaves a claim that was never sent.
+    ("failed", [_receipt("uncertain", None)], [_step("connector_unavailable")], CONNECTOR_UNAVAILABLE),
+    ("verification_inconclusive", [_receipt("uncertain")], [_step("outcome_uncertain")], CHANGE_UNCONFIRMED),
+    # A run flagged after a crash, its write never settled.
+    ("flagged_for_review", [_receipt("in_progress")], [], CHANGE_UNCONFIRMED),
+    # One change was made before the app went away: "before changing anything" would be false.
+    ("failed", [_receipt("completed")], [_step("connector_unavailable")], None),
+    ("failed", [_receipt("completed"), _receipt("uncertain")], [_step("outcome_uncertain")], CHANGE_UNCONFIRMED),
+    ("failed", [], [_step("connector_unavailable"), _step("step_failed")], None),
+    ("failed", [], [_step("step_failed")], None),
+    # Another step changed something through a path that leaves no receipt.
+    ("partial_success", [], [_step("connector_unavailable")], None),
+    # Still running or finished: nothing to explain, whatever its receipts say.
+    ("running", [_receipt("in_progress")], [], None),
+    ("completed", [_receipt("uncertain")], [], None),
+    # Another workspace's rows are never read.
+    ("failed", [_receipt("uncertain", org_id="other")], [], None),
+])
+def test_a_stopped_run_has_one_reason_from_its_durable_rows(status, receipts, steps, reason):
+    got = stop_reasons(_db(receipts, steps), "o", {"r": status})
+    assert (got.get("r") or {}).get("reason") == reason
+
+
+def test_a_failed_read_leaves_the_reason_out_and_the_run_in():
+    def down(_name):
+        raise RuntimeError("database away")
+
+    assert stop_reasons(SimpleNamespace(table=down), "o", {"r": "failed"}) == {}
+
+
+def test_a_step_that_could_not_run_says_nothing_about_other_steps():
+    from app.services.run_stop_reason import STEP_NOT_CONNECTED, STEP_UNAVAILABLE
+
+    for line in (STEP_UNAVAILABLE, STEP_NOT_CONNECTED):
+        assert "chang" not in line and "nothing" not in line.lower()
+
+
+@pytest.mark.parametrize("reason,code,said", [
+    ("connector_unavailable", "connector_unavailable", "wasn't available"),
+    ("auth_expired", "connector_not_connected", "Reconnect"),
+    ("connector_not_connected", "connector_not_connected", "Reconnect"),
+    ("rate_limited", None, None), (None, None, None),
+])
+def test_a_step_says_why_its_app_could_not_be_used(reason, code, said):
+    from app.services.run_stop_reason import step_stop
+
+    stop = step_stop(reason)
+    assert stop is None if said is None else (stop[0] == code and said in stop[1])
+
+
+def test_an_app_that_is_down_still_lets_a_read_use_another_app():
+    from app.services.capability_availability import classify_failure
+
+    assert classify_failure(ToolError("freshservice could not be reached", code="connector_unavailable")) == "unhealthy"
+    assert classify_failure(ToolAuthExpiredError("refused")) == "auth_expired"
+
+
+def test_voice_says_cores_sentence():
+    message = stop_reasons(_db([_receipt("uncertain")]), "o", {"r": "failed"})["r"]["message"]
+    run = {"status": "failed", "approvalStatus": "approved", "stopReason": {"reason": "x", "message": message}}
+    assert _run_line(run) == f"Its latest run was approved but didn't finish. {message}"
+    assert "may or may not have been made" in message
+
+
+@pytest.mark.parametrize("before,updated_at,ours", [
+    (BEFORE, "2026-12-27T05:00:02Z", True),
+    # It already held the value, so the match shows nothing.
+    ({**BEFORE, "status": 4}, "2026-12-27T05:00:02Z", False),
+    # The record hasn't changed since before the write.
+    (BEFORE, BEFORE["updated_at"], False),
+    # Changed later than this write could account for: someone else.
+    (BEFORE, "2026-12-27T05:00:30Z", False),
+    (BEFORE, None, False),
+    (BEFORE, "soon", False),
+    ({"status": 2, "updated_at": None}, "2026-12-27T05:00:02Z", False),
+    ({"updated_at": BEFORE["updated_at"]}, "2026-12-27T05:00:02Z", False),
+    (None, "2026-12-27T05:00:02Z", False),
+])
+def test_a_matching_record_is_credited_only_when_this_write_changed_it(before, updated_at, ours):
+    assert change_is_this_write(before, SEALED, updated_at, SENT) is ours
+
+
+@pytest.mark.parametrize("source,state", [
+    ({"observed_before": BEFORE}, "applied"),
+    ({"observed_before": {**BEFORE, "status": 4}}, "unknown"),
+    ({"observed_before": None}, "unknown"),
+])
+def test_recovery_leaves_an_unattributable_match_unconfirmed(monkeypatch, source, state):
+    from app.services import outcome_reconciliation, stale_run_recovery
+
+    evidence = {"verified": True, "record_updated_at": "2026-12-27T05:00:02Z"}
+    seen = {}
+
+    def readback(**call):
+        seen.update(call)
+        return ReconciliationResult("applied", "requested_values_present", "4242", "freshservice.tickets.get", evidence)
+
+    monkeypatch.setattr(outcome_reconciliation, "reconcile_uncertain_write", readback)
+    monkeypatch.setattr("app.services.tool_service.tool_context_from_step", lambda ctx: ctx)
+    bound = {"connector_id": "c", "environment": "production", "account": "acme", "record_id": "4242", **source}
+    receipt = {"connector_id": "c", "invoke_action": "freshservice.tickets.update_status", "dispatch_committed_at": SENT,
+               "original_args": {**SEALED, "connector_id": "c", "_approved_measurement_source": bound}}
+    got = stale_run_recovery._reconcile_from_recovery_context(
+        {"id": "r", "org_id": "o", "environment": "production"}, {"step_type": "invoke_tool"}, receipt, None, None)
+    assert got.state == state and (state == "applied" or got.detail == "change_not_attributable")
+    assert seen["args"] == {**SEALED, "connector_id": "c"}  # The bound source is never sent as an argument.
+
+
+def _answer(status):
+    request = httpx.Request("GET", "http://nango.test/x")
+    return httpx.Response(status, request=request, json={})
+
+
+@pytest.mark.parametrize("method,status,error,code", [
+    ("GET", 503, ToolError, "connector_unavailable"),
+    ("GET", 404, ToolValidationError, "validation_error"),
+    ("GET", 401, ToolAuthExpiredError, "auth_expired"),
+    # The provider may have applied a write before it failed: never called unavailable.
+    ("PUT", 503, ToolValidationError, "validation_error"),
+])
+def test_a_provider_that_is_down_is_told_apart_from_one_that_refuses(monkeypatch, method, status, error, code):
+    monkeypatch.setattr(desk, "proxy_request", lambda *_a, **_k: _answer(status))
+    with pytest.raises(error) as got:
+        desk._proxy_json(SimpleNamespace(settings=None), vendor="freshservice", connection_id="c", integration_id="i",
+                         method=method, endpoint="/x")
+    assert got.value.code == code
+
+
+@pytest.mark.parametrize("failure", [httpx.ConnectError("refused"), httpx.ReadTimeout("slow")])
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+def test_no_answer_is_unavailable_for_a_read_and_open_for_a_write(monkeypatch, method, failure):
+    def fail(*_a, **_k):
+        raise failure
+
+    monkeypatch.setattr(desk, "proxy_request", fail)
+    with pytest.raises(ToolError) as got:
+        desk._proxy_json(SimpleNamespace(settings=None), vendor="freshservice", connection_id="c", integration_id="i",
+                         method=method, endpoint="/x")
+    assert (got.value.code == "connector_unavailable") is (method == "GET")
+
+
+@pytest.mark.parametrize("failure,code", [
+    (httpx.HTTPStatusError("down", request=_answer(503).request, response=_answer(503)), "connector_unavailable"),
+    (httpx.ConnectError("refused"), "connector_unavailable"),
+    (httpx.HTTPStatusError("gone", request=_answer(404).request, response=_answer(404)), "auth_expired"),
+    (ValueError("Managed connection ownership could not be verified"), "auth_expired"),
+])
+def test_the_connection_check_says_down_only_when_it_is_down(monkeypatch, failure, code):
+    def fail(*_a, **_k):
+        raise failure
+
+    monkeypatch.setattr(desk, "_managed_connector_row", lambda *_a: ({"id": "c"}, "c", {}, "conn", "i"))
+    monkeypatch.setattr(desk, "enforce_rate_limit", lambda *_a: None)
+    monkeypatch.setattr(desk, "scoped_connection", fail)
+    with pytest.raises(ToolError) as got:
+        desk._managed_connection(SimpleNamespace(client=None, org_id="o", settings=None), "freshservice", {})
+    assert got.value.code == code
+
+
+@pytest.mark.parametrize("code,refused", [
+    ("connector_unavailable", True), ("auth_expired", False), ("connector_not_connected", False), ("validation_error", False),
+])
+def test_an_app_that_is_away_at_the_last_check_is_refused_as_unavailable(code, refused):
+    if not refused:
+        assert desk._refuse_unavailable(ToolError("x", code=code)) is None
+        return
+    with pytest.raises(ToolValidationError) as got:
+        desk._refuse_unavailable(ToolError("x", code=code))
+    assert got.value.code == "connector_unavailable" and "nothing was sent" in str(got.value)

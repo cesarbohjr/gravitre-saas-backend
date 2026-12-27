@@ -227,6 +227,8 @@ class FreshserviceTriggerProbe(ReviewProbe):
                           AND i.dispatch_claim_generation=i.claim_generation
                     """, (ORG, self.run, installed.ENV_ID, installed.ENVIRONMENT,
                           connector, self.write_action)).fetchall()
+                    if self.bound:  # What the ticket held just before the write travels with its source.
+                        assert dispatch[3].pop("observed_before")["status"] is not None
                     self.dispatch = dispatch
                     assert dispatch[3] == (self.source if self.bound else None)
                 calls.append(self.write_action)

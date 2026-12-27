@@ -46,6 +46,12 @@ describe("run outcome story", () => {
     expect(outcomeCheck({ loading: false, error: false, effects: [], hasProjection: false }).value).toBe("None reported")
   })
 
+  it("never says every step finished when an inconclusive run has a step that didn't", () => {
+    expect(runExecutionLead("verification_inconclusive", steps("completed", "completed", "failed")))
+      .toBe("“Step 3” couldn't be confirmed. 2 of 3 steps finished before that.")
+    expect(runExecutionLead("verification_inconclusive", steps("completed"))).toMatch(/proof check came back inconclusive/)
+  })
+
   it("explains a missing outcome by run state", () => {
     expect(noOutcomeDetail("awaiting_approval")).toMatch(/remaining steps/)
     expect(noOutcomeDetail("rejected")).toMatch(/stopped before finishing/)

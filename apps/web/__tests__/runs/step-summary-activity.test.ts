@@ -51,3 +51,14 @@ describe("summarizeActivityLog", () => {
     expect(err?.fix).toBeTruthy()
   })
 })
+
+describe("a step whose app couldn't be used", () => {
+  it("keeps Core's advice instead of the general authentication one", () => {
+    const line = "Gravitre couldn't use its connection to this app, so this step didn't finish. Reconnect the app before you run it again."
+    expect(summarizeStepError(line)).toEqual({
+      title: "Gravitre couldn't use its connection to this app, so this step didn't finish.",
+      fix: "Reconnect the app before you run it again.",
+    })
+    expect(summarizeStepError("Step execution failed (401)")?.fix).toMatch(/Reconnect the connector/)
+  })
+})

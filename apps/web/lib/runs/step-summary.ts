@@ -18,6 +18,12 @@ const ERROR_TRANSLATIONS: Array<{ pattern: RegExp; message: string; fix?: string
     fix: "Ensure Apollo contacts search returned people, then re-run from the Clay push step.",
   },
   {
+    // Core's own sentence, so this page gives the same advice as the Goal page, Chat and Voice.
+    pattern: /couldn't use its connection to this app/i,
+    message: "Gravitre couldn't use its connection to this app, so this step didn't finish.",
+    fix: "Reconnect the app before you run it again.",
+  },
+  {
     pattern: /connector.*auth|unauthorized|401|403|token.*expired|reconnect/i,
     message: "The connector lost authentication and could not complete the step.",
     fix: "Reconnect the connector, then retry this step.",

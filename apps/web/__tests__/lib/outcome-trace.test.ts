@@ -34,6 +34,12 @@ describe("one run's trace: proposed, decided, confirmed, measured", () => {
     },
   )
 
+  it("a sent change nobody could confirm is neither made nor not made", () => {
+    const t = trace({ status: "verification_inconclusive", approvalStatus: "approved", approvals: [{ approvalId: "a1", status: "approved" }],
+      stopReason: { reason: "change_unconfirmed", message: "x" } })
+    expect([t.confirmed.state, t.confirmed.text]).toEqual(["unknown", "Not confirmed. The change may or may not have been made"])
+  })
+
   it("a verified ticket update is confirmed with its receipt, but is not an SLA result", () => {
     const t = trace({ approvalStatus: "approved", approvals: [{ approvalId: "a1", status: "approved" }], verifiedOutcomes: [effect("success")] })
     expect([t.decision.state, t.decision.text]).toEqual(["done", "Approved"])

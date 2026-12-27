@@ -6,11 +6,12 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 // action, once. The server is killed while this request is open, so any answer (or none) is recorded,
 // not asserted. "waiting": the same pages before the decision, for both people. "readback": what the run and Goal pages show the reviewer and the requester afterwards.
 // "reject": the requester is offered no way to approve their own run, then the reviewer rejects it. "rejected": both people read it back.
+// "outcome": what the run and Goal pages say to both people, and what Chat answers the requester, once the run has ended.
 // "member": the reviewer keeps the run, Goal and Chat pages open while the journey removes them or makes them a viewer (or, in the
 // control, doesn't), then uses those same pages. What they show is recorded; the journey decides what is right.
 type Person = { email: string; password: string }
 type Input = {
-  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member"; run: string; goal: string; org: string; orgName: string; statement: string
+  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome"; run: string; goal: string; org: string; orgName: string; statement: string
   change: "removed" | "viewer" | "none"; ask: string; start: string; out: string; reviewer: Person; requester: Person
 }
 const input = JSON.parse(fs.readFileSync(process.env.M2_BROWSER ?? "", "utf-8")) as Input
@@ -275,4 +276,34 @@ test("use pages that were open before access changed", async ({ browser }) => {
   seen.fresh = fresh
   write(seen)
   await later.close()
+})
+
+test("read the ended run on the run, Goal and Chat pages", async ({ browser }) => {
+  test.skip(input.phase !== "outcome")
+  test.setTimeout(600_000)
+  const seen: Record<string, unknown> = {}
+  for (const role of ["reviewer", "requester"] as const) {
+    const context = await browser.newContext()
+    context.setDefaultTimeout(60_000)
+    const page = await context.newPage()
+    await signIn(page, input[role])
+    const shown: Record<string, unknown> = {}
+    await page.goto(`/goals/${input.goal}`)
+    await expect(page.getByRole("list", { name: "What happened with this run" }).first()).toBeVisible({ timeout: 180_000 })
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
+    shown.goal = (await page.locator("main").innerText()).slice(0, 6000)
+    await page.goto(`/runs/${input.run}`)
+    await expect(page.locator("main")).toContainText("SLA Rescue", { timeout: 180_000 })
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
+    await page.waitForTimeout(2_000)
+    shown.run = (await page.locator("main").innerText()).slice(0, 6000)
+    shown.approveButtons = await approve(page).count()
+    if (role === "requester") {
+      await openChat(page)
+      shown.chat = await say(page, input.ask)
+    }
+    seen[role] = shown
+    write(seen)
+    await context.close()
+  }
 })

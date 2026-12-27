@@ -102,7 +102,9 @@ def _refusal(provider, *, ctx=None, params=None, binding=None) -> str:
 def test_documented_responses_verify_all_three_scopes(provider):
     verified = desk.verify_freshservice_write_binding(_ctx(), _params(), _binding())
     assert verified == {"connector_id": CONNECTOR, "account": "acme-msp", "ticket_id": 4242,
-                        "workspace_id": 7, "client_id": 9}
+                        "workspace_id": 7, "client_id": 9,
+                        "observed_before": {"status": provider.ticket["ticket"].get("status"),
+                                            "updated_at": provider.ticket["ticket"].get("updated_at")}}
     assert provider.calls == [("GET", "/api/v2/tickets/4242")]
 
 
@@ -157,7 +159,7 @@ def test_original_account_refused(provider, change):
 @pytest.mark.parametrize("change", [
     "other_ticket_param", "other_status_param", "status_as_text", "ticket_in_other_workspace",
     "ticket_for_other_client", "provider_returns_other_ticket", "ticket_missing_workspace",
-    "provider_not_found", "provider_timeout"])
+    "provider_not_found"])
 def test_ticket_scope_refused(provider, change):
     params, ticket = _params(), provider.ticket["ticket"]
     if change == "other_ticket_param":
@@ -178,10 +180,13 @@ def test_ticket_scope_refused(provider, change):
         request = httpx.Request("GET", "https://acme-msp.freshservice.com/api/v2/tickets/4242")
         provider.ticket_error = httpx.HTTPStatusError("404", request=request,
                                                       response=httpx.Response(404, request=request))
-    elif change == "provider_timeout":
-        provider.ticket_error = httpx.ReadTimeout("timed out")
     # A failed read is a refusal before dispatch (validation), never an uncertain delivery.
     assert _refusal(provider, params=params) == "freshservice_binding_ticket"
+
+
+def test_no_answer_is_refused_as_unavailable_not_as_a_ticket_that_moved(provider):
+    provider.ticket_error = httpx.ReadTimeout("timed out")
+    assert _refusal(provider) == "connector_unavailable"
 
 
 def test_shared_executor_refuses_a_connection_moved_to_another_account(provider):

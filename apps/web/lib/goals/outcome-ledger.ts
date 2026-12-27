@@ -56,8 +56,17 @@ export type LedgerRun = {
   proofUnknown: boolean
   /** Every receipt on this run is already on a newer run listed here (a replay): one result, not two. */
   repeatedReceipt: boolean
+  /** Core's reason for a run that stopped short, in the words Chat and Voice also use. */
+  stopReason: ObjectiveLinkedRun["stopReason"] | null
   href: string
 }
+
+/** Short titles for Core's stop reasons. The sentence itself comes from Core. */
+export const STOP_TITLE = {
+  connector_unavailable: "Stopped, a connected app wasn't available",
+  connector_not_connected: "Stopped, an app needs to be reconnected",
+  change_unconfirmed: "Change not confirmed",
+} as const
 
 export const RUN_LABEL: Record<RunKind, string> = {
   approval: "Waiting on your approval",
@@ -138,6 +147,7 @@ export function buildLedger(records: ObjectiveLinkedRecords | undefined): Ledger
       effects,
       proofUnknown: run.verifiedOutcomes === null,
       repeatedReceipt,
+      stopReason: run.stopReason ?? null,
       href: `/runs/${encodeURIComponent(run.runId)}`,
     })
   }
@@ -281,6 +291,9 @@ export function nextAction(input: {
       cta: "View the run",
     }
   }
+  const stopped = runs.find((r) => PROBLEMS.includes(r.kind) || r.kind === "flagged")
+  if (stopped?.stopReason)
+    return { kind: "problem", title: STOP_TITLE[stopped.stopReason.reason], detail: stopped.stopReason.message, href: stopped.href, cta: "See what happened" }
   const failed = runs.find((r) => r.kind === "failed" || r.kind === "interrupted")
   if (failed)
     return {

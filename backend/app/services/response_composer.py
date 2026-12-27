@@ -238,6 +238,7 @@ CHIP_STATUS: dict[str, str] = {
     "missing_scope": "This step needs a bit more access.",
     "auth_expired": "You'll need to sign in to this tool again.",
     "connector_timeout": "This step took too long.",
+    "connector_unavailable": "That tool isn't answering right now.",
     "timeout": "This step took too long.",
     "statement_timeout": "This step took too long.",
     "validation_error": "This step is missing something it needs.",
