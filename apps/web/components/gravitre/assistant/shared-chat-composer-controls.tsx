@@ -16,7 +16,9 @@
  */
 
 import {
+  useCallback,
   useEffect,
+  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -156,6 +158,20 @@ export function SharedChatComposerControls({
 }: SharedChatComposerControlsProps) {
   const actions = trailingExtras ?? leadingExtras
   const useDuplex = Boolean(duplex)
+
+  // The box grows as you type (onInput below). When the message is sent and the
+  // input clears, shrink it back so it doesn't stay two lines tall.
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const setTextareaRef = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      textareaRef.current = el
+      if (inputRef) (inputRef as { current: HTMLTextAreaElement | null }).current = el
+    },
+    [inputRef],
+  )
+  useEffect(() => {
+    if (!input && textareaRef.current) textareaRef.current.style.height = ""
+  }, [input])
 
   const { isListening, isSupported, toggleListening, status } = useSpeechRecognition({
     value: input,
@@ -423,7 +439,7 @@ export function SharedChatComposerControls({
 
         <textarea
           aria-label="Message Gravitre"
-          ref={inputRef}
+          ref={setTextareaRef}
           value={input}
           onChange={(e) => onInputChange(e.target.value)}
           onKeyDown={(event) => {
