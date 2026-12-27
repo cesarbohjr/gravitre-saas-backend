@@ -2256,3 +2256,68 @@ Tests: the routes with no address and with the `api.gravitre.app` alias, local c
 **DEC-017 routing record.** Commits `d4a044b7` and `d3ba58b6` (tree `9f1d5d71`) are on `development`. The AI reviewer rejected the first version and ACCEPTED both commits together, with no blockers. Approval edit, snooze and delegate have no direct request test, because they return the shared proxy call as it is. DEC-017 and P27-01 stay NOT CLOSED until the live checks in an approved release.
 
 **Database plan and rehearsal, 2026-12-26.** An AI reviewer started by the implementing session rejected the first draft: it hid a visible failure on today's Goals page, miscounted the tables whose access changes, and did not say what a failed file leaves behind. The plan now covers all three. On a throwaway local database, all 56 migrations applied on top of `main`'s schema. `main`'s backend code ran on it, with 8 of 24 checks differing as the plan describes, and the undo SQL (`supabase/scripts/m1_release_undo.sql`) removed them. No managed database was read or changed.
+
+## M2 record
+
+### M2 slice 1: Voice start, Web approval, crash recovery · 2026-12-27 UTC
+
+The first verified M2 slice. It is not M2 certification or a release go-ahead. M1 stays certified on `e03579a4` only, and its qualification batch was not rerun.
+
+| Field | Value |
+| --- | --- |
+| Commit / tree | `3a06959051dafa5cf528f581f08ccc23ff0df013` / `1798fdc03ba1216b296491e55548ef5b3f2e2c15`, on `development` |
+| Track, milestone | Core, Voice, Front, Integration; M2 |
+| Requirement | Master Plan M2: restart, replay, partial completion, no duplicate effect, one consistent result across surfaces. PARTIAL: this slice covers one Play and one interruption point |
+| Journey | [M2 Voice to Web recovery journey](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52029047488), jobs `recovery` and `timing` |
+| Artifacts | recovery `sha256:d8cebe04…73cb`, timing `sha256:67cf5588…eed2` |
+| Backend checks | [regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52029047464) passed: all ten groups, 23,055 general and 14 MSP tests, none skipped. The four live-provider tests stay DEFERRED; [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52029047472) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52029047483) passed |
+| Passed on the parent commit `8920f02c` only | [S2 sales scenario](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52026962870), [isolated research](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52026962841), [Nexus provenance](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52026962874). Their path filters started them. `3a069590` then changed one chat function, its test and one workflow path |
+| Reviewer | A separate AI agent started by the implementing session, not an outside or human reviewer. It rejected the first version, then ACCEPTED the fixed version and the follow-up |
+
+| Result | Verdict | Evidence |
+| --- | --- | --- |
+| Approval | PASS | Voice asked first. Nothing was written before approval. The requester was refused as the requester. A second member signed in through the browser and approved once |
+| Recovery | PASS | The server was killed after the provider applied the write and before the receipt was completed. The scheduler finished the same run through its own readback |
+| Duplicate prevention | PASS | One external write and one committed receipt after recovery and after one replay. Voice answered "already started"; the repeated approval was refused as no longer pending |
+| Cross-surface readback | PASS | The fixture showed the ticket resolved. Core, Voice and Web gave the same Goal, run, approval and outcome: finished and approved, with 5 measurements still being confirmed |
+| Timing | PASS as a synthetic baseline | Below. Not a device benchmark or a speed claim |
+
+**Real and stand-in parts.** Real: Auth sign-in, the API process, the signed Voice socket and pipeline, the write gate, approvals, receipts, the recovery scheduler, the Next.js app and Chromium, with disposable accounts in a throwaway local database. Stand-ins: speech recognition and synthesis, the language model, and Nango/Freshservice. Recovery is off by default and was switched on with a 5 minute threshold and a 60 second interval. The API made no nonlocal connection attempts; 24 packets from the web development server were blocked.
+
+**Timing.** Median and p95 in seconds.
+
+| Leg | Normal, n = 20 | Forced recovery, n = 1 |
+| --- | --- | --- |
+| Voice "yes" accepted → run recorded | 0.382 / 0.417 | 0.343 |
+| Approval request → first step started | 0.078 / 0.105 | NOT MEASURED |
+| Voice "yes" accepted → execution started, without the approval wait | 0.461 / 0.496 | NOT MEASURED |
+| Result recorded → first audio frame of the outcome ready | 1.530 / 1.569 | 2.688 |
+| Status question accepted → first audio frame of the outcome ready | 0.410 / 0.434 | 1.410 |
+| Server killed → run completed | n/a | 313.29, mostly the recovery threshold |
+| Audio playback in a browser or on a device | NOT MEASURED | NOT MEASURED |
+| Voice announcing a result without being asked | NOT MEASURED | NOT MEASURED |
+
+The result-to-audio leg includes the harness polling, opening the socket and simulated speech. Normal runs approve through the same route with the reviewer's token, not the browser. One normal run took 1.963 s to record its run; p95 of 20 samples leaves out the slowest one.
+
+**Failed first, then fixed**
+
+| Found | Fix |
+| --- | --- |
+| A routine connector health check rewrote the connector row. That changed its revision and voided a Goal the person had just confirmed | An unchanged check no longer writes the row |
+| "This quarter" in a Goal's name triggered "Which item did you mean?" | Time phrases are not item references |
+| Voice said a step failed while it was only waiting for a "yes" | A held start is not spoken as a failure |
+| Questions about a saved Goal were treated as outside knowledge, lost the Goal tool after a "yes", or left an open plan that blocked the next question | Each is routed to the Goal read, with tests |
+| Voice did not give the run and approval state that Web shows | Voice reads the same linked run, and stays silent when the links are incomplete |
+| Review: a failed start could later be called "already started" | It is reported as unresolved |
+| Review: the replay check could pass without a replay | It now requires both replies |
+| CI on `8920f02c`: an email draft reply started a web search, caused by one of these fixes | The fix no longer applies while a task is waiting on the person |
+| CI on `8920f02c`: one test group stopped on a package hash mismatch while installing | No change. All groups installed and ran on `3a069590` |
+
+**Limits**
+- The Play claim is per person. A second member can start the same revision once the first run is no longer active, which creates a second run and a second approval request. One effect is proven for a repeat by the same person.
+- The health latency metric is held per server process. After a restart it shows the last stored value until the next check.
+- A Goal question asked while a different task is waiting on the person can still lose the Goal tool, as before.
+- The harness reports blocked API traffic but does not fail on it.
+- Business results stay unverified in this journey, and Voice and Web both say so.
+
+**Next M2 slice.** The knowledge sync and trigger services save their progress in the same connector row, so a background sync can void a confirmed Goal write or approval as the health check did. This comes from reading the code and has not been reproduced. Separate that bookkeeping from the revision an approval pins, and prove it by running a sync between approval and dispatch, while a real connection or permission change still voids the approval. Owner: Core. Status: OPEN.
