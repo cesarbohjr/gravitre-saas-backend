@@ -369,30 +369,24 @@ _RECORDED_OUTCOME_KEYS = frozenset({
 })
 
 
-# The caller's own inputs under names the outcome uses too, kept when the run is created: the outcome overwrites them.
-STARTED_WITH_KEY = "_started_with"
-
-
-def with_started_inputs(parameters: Any) -> Any:
-    """``parameters`` with a copy of every input the run's own outcome would later overwrite."""
-    if not isinstance(parameters, dict):
-        return parameters
-    given = {key: value for key, value in parameters.items() if key != STARTED_WITH_KEY}
-    own = {key: value for key, value in given.items() if key in _RECORDED_OUTCOME_KEYS or key in _OUTCOME_PROOF_KEYS}
-    if own:
-        return {**given, STARTED_WITH_KEY: own}
-    return given if STARTED_WITH_KEY in parameters else parameters
-
-
 def without_recorded_outcome(parameters: dict[str, Any]) -> dict[str, Any]:
     """A finished run's parameters as its steps first received them.
 
     A retried step must not receive the last attempt's result as input: sent along with an approved
     write it no longer matches what was approved, and the write is refused.
     """
-    own = parameters.get(STARTED_WITH_KEY)
-    kept = {key: value for key, value in parameters.items() if key not in _RECORDED_OUTCOME_KEYS and key != STARTED_WITH_KEY}
-    return {**kept, **own} if isinstance(own, dict) else kept
+    return {key: value for key, value in parameters.items() if key not in _RECORDED_OUTCOME_KEYS}
+
+
+def overwritten_inputs(config: dict[str, Any], parameters: dict[str, Any], step_outputs: dict[str, Any]) -> list[str]:
+    """Run inputs a step names that the run's own outcome has replaced, so their first value is gone."""
+    from app.services.tool_service import _resolve_param_source
+
+    kept = without_recorded_outcome(parameters)
+    named = [spec for part in ("params", "param_sources") if isinstance(config.get(part), dict) for spec in config[part].values()]
+    named += [f"${key}" for name, key in config.items() if str(name).endswith("_input_key") and isinstance(key, str)]
+    return sorted({spec[1:] for spec in named if isinstance(spec, str) and spec.startswith("$") and spec[1:] in parameters
+                   and spec[1:] not in kept and _resolve_param_source(spec, kept, step_outputs) is None})
 
 
 def _apply_committed_outcome(event: ExecutionOutcomeEvent, result: dict[str, Any], proof_keys: tuple[str, ...]) -> None:

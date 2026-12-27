@@ -2896,17 +2896,25 @@ def retry_workflow_step(
         node_outputs.pop(downstream_id, None)
     node_outputs.pop(node_id, None)
 
+    from app.services.execution_outcome import overwritten_inputs, without_recorded_outcome
+
+    stored = safe_normalize_stored_dict(run, key='parameters')
+    config = (_node_to_step(graph.nodes_by_id[node_id], graph.nodes_by_id, _graph.graph_edge_dicts(graph)) or {}).get("config")
+    if lost := overwritten_inputs(config if isinstance(config, dict) else {}, stored, node_outputs):
+        raise GraphValidationError(
+            f"This step can't be retried: the run's result replaced the value it was given for {', '.join(lost)}. "
+            "Start a new run instead, and check which changes were already made so none is made twice."
+        )
+
     # Claim the run before deleting anything: only one retry (or other caller) moves it
     # out of the status it was read in, and a lost claim leaves every step row intact.
     if not try_transition_run(client, run_id, org_id, from_status, RUN_STATUS_RUNNING, error_message=None):
         raise GraphValidationError("Run was already retried or changed status")
     client.table("workflow_steps").delete().eq("run_id", run_id).gte("step_index", step_index).execute()
 
-    from app.services.execution_outcome import without_recorded_outcome
     from app.workflows.repository import RESUME_STATE_KEYS
 
-    params = {key: value for key, value in without_recorded_outcome(
-        safe_normalize_stored_dict(run, key='parameters')).items() if key not in RESUME_STATE_KEYS}
+    params = {key: value for key, value in without_recorded_outcome(stored).items() if key not in RESUME_STATE_KEYS}
     ctx = _GraphRunContext(
         settings=settings,
         org_id=org_id,
