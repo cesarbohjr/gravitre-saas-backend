@@ -103,8 +103,11 @@ def viewer_can_approve(client: Any, org_id: str, run: dict[str, Any], viewer_id:
 
     try:
         reason = reviewer_ineligibility(client, org_id, run, viewer_id, has_capability=has_capability)
-        if reason is None and (run.get("required_approvals") or 0) > 1:
-            # Someone who already approved is waiting for another approver, like everyone else.
+        required = run.get("required_approvals") or 0
+        if (reason is None and required > 1 and run.get("status") == "pending_approval"
+                and eligible_approval_count(client, org_id, run, has_capability=has_capability) < required):
+            # Someone who already approved the start is waiting for another approver, like everyone else.
+            # A gate inside the run is a separate decision, so their earlier approval says nothing about it.
             mine = (client.table("run_approvals").select("status").eq("run_id", str(run["id"]))
                     .eq("approver_id", viewer_id).eq("status", "approved").limit(1).execute().data)
             return not mine
