@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 CONNECTOR_UNAVAILABLE = "connector_unavailable"
 CONNECTOR_NOT_CONNECTED = "connector_not_connected"
 CHANGE_UNCONFIRMED = "change_unconfirmed"
+PARTLY_DONE = "partly_done"
 
 # A tool's own codes when its saved connection was refused, was missing or didn't check out.
 _NOT_CONNECTED_CODES = frozenset({"auth_expired", CONNECTOR_NOT_CONNECTED})
@@ -36,6 +37,8 @@ _MESSAGES = {
                               "Reconnect the app, then re-check the goal's plan to run it again."),
     CHANGE_UNCONFIRMED: ("The connected app didn't confirm the change, so it may or may not have been made. "
                          "Gravitre didn't try it again. Check the app before you run it again."),
+    PARTLY_DONE: ("Part of this run was done before it stopped. Check which steps finished before you run anything again, "
+                  "so a change isn't made twice."),
 }
 _STOPPED = frozenset({"failed", "partial_success", "verification_inconclusive", "flagged_for_review"})
 
@@ -75,6 +78,8 @@ def _stop_reasons(client: Any, org_id: str, runs: dict[str, Any]) -> dict[str, d
             reason = CHANGE_UNCONFIRMED
         elif runs[rid] == "failed" and not sent and codes in ({CONNECTOR_UNAVAILABLE}, {CONNECTOR_NOT_CONNECTED}):
             reason = codes.pop()
+        elif runs[rid] == "partial_success":
+            reason = PARTLY_DONE
         else:
             continue
         out[rid] = {"reason": reason, "message": _MESSAGES[reason]}

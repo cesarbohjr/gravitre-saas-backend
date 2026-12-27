@@ -265,3 +265,43 @@ export async function selectedOrgId(page: Page): Promise<string | null> {
     }
   })
 }
+
+/** The two screens a customer sets a measured goal on: the options dialog, and the ticket panel on the goal's page. */
+export type OpenScreen = { page: string; who: "smbOwner"; label: string; extra: Overrides; open: (page: Page) => Promise<void> }
+export const measuredGoalScreens: OpenScreen[] = [
+  {
+    page: "goals", who: "smbOwner", label: "measured goal dialog",
+    extra: {
+      "POST /api/goals/objectives/plan": { body: {
+        contract: { metricLabel: "SLA compliance", definition: "Share of tickets resolved in time", unit: "percent", target: { value: 95, relative: false }, baseline: { value: null, reason: "none" } },
+        plan: { steps: [
+          { playKey: "sla-rescue", name: "SLA Rescue", why: "Steps in before a ticket misses its deadline.", movesPrimary: true, status: "ready", capabilityVendors: { ticket: "freshservice" }, approvals: [{ approval: "always" }] },
+          { playKey: "stale", name: "Stale Ticket Recovery", why: "Finds tickets that stopped moving.", movesPrimary: false, status: "blocked" },
+        ] },
+        feasibility: { constraints: [{ kind: "connect", message: "Connect a phone system to add call coverage" }] },
+      } },
+    },
+    open: async (page) => {
+      await page.getByRole("button", { name: "Set a measured goal" }).click()
+      await page.getByLabel("Your goal").fill("Raise SLA compliance to 95%")
+      await page.getByRole("button", { name: "Review options" }).click()
+      await page.getByTestId("goal-options").waitFor()
+    },
+  },
+  {
+    page: "goal-detail", who: "smbOwner", label: "ticket panel after a refusal",
+    extra: {
+      "/api/goals/objectives/goal_overdue/progress": { body: {
+        ...goalProgress({ attributed: {}, status: "available" }), revisionId: "rev_1",
+        plan: [{ playKey: "sla-rescue", name: "SLA Rescue", why: "Steps in early.", status: "ready", movesPrimary: true, capabilityActions: { ticket: "freshservice.tickets.update_status" } }],
+      } },
+      "/api/connectors": { body: { connectors: [{ id: "c1", name: "Service desk", type: "freshservice", vendor: "freshservice", status: "active" }] } },
+      "POST /api/goals/objectives/goal_overdue/inputs/confirm": { body: { status: "clarification_required", reason: "Freshservice did not confirm the selected ticket" } },
+    },
+    open: async (page) => {
+      await page.getByLabel("Ticket number").fill("999")
+      await page.getByRole("button", { name: "Confirm this ticket" }).click()
+      await page.getByText("Nothing was saved").waitFor()
+    },
+  },
+]

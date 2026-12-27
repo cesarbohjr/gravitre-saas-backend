@@ -358,6 +358,43 @@ _OUTCOME_PROOF_KEYS = (
     "objective_unstarted_supersession",
 )
 
+# What a finished run records about itself, in the same column as its inputs. ``conversation_id``,
+# ``action_args`` and the like are left out: a run can also be started with those.
+_RECORDED_OUTCOME_KEYS = frozenset({
+    "verified_output", "summary", "outcome_source", "outcome_fanout", "outcome_fanout_version",
+    "outcome_finalized", "outcome_actor_id", "outcome_actor_required", "terminal_outcome_version",
+    "notification_emitted", "work_object_id", "work_object_type", "already_existed", "outcome_effect",
+    "step_results", "connector_output_refs", "batch_degeneracy", "population_verify", "verification",
+    "outcome_rollup", "requires_outcome_verification", "verification_status", "execution_lifecycle",
+})
+
+
+# The caller's own inputs under names the outcome uses too, kept when the run is created: the outcome overwrites them.
+STARTED_WITH_KEY = "_started_with"
+
+
+def with_started_inputs(parameters: Any) -> Any:
+    """``parameters`` with a copy of every input the run's own outcome would later overwrite."""
+    if not isinstance(parameters, dict):
+        return parameters
+    given = {key: value for key, value in parameters.items() if key != STARTED_WITH_KEY}
+    own = {key: value for key, value in given.items() if key in _RECORDED_OUTCOME_KEYS or key in _OUTCOME_PROOF_KEYS}
+    if own:
+        return {**given, STARTED_WITH_KEY: own}
+    return given if STARTED_WITH_KEY in parameters else parameters
+
+
+def without_recorded_outcome(parameters: dict[str, Any]) -> dict[str, Any]:
+    """A finished run's parameters as its steps first received them.
+
+    A retried step must not receive the last attempt's result as input: sent along with an approved
+    write it no longer matches what was approved, and the write is refused.
+    """
+    own = parameters.get(STARTED_WITH_KEY)
+    kept = {key: value for key, value in parameters.items() if key not in _RECORDED_OUTCOME_KEYS and key != STARTED_WITH_KEY}
+    return {**kept, **own} if isinstance(own, dict) else kept
+
+
 def _apply_committed_outcome(event: ExecutionOutcomeEvent, result: dict[str, Any], proof_keys: tuple[str, ...]) -> None:
     # Retries deliver the first committed outcome's proof/actor, not a late
     # caller's competing summary or recipient for the same terminal status.

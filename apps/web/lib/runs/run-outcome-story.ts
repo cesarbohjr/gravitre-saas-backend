@@ -81,7 +81,7 @@ export function runExecutionLead(status: string, steps: StoryStep[]): string {
     case "completed":
       return total ? `All ${plural(total, "step")} finished.` : "The run finished."
     case "partial_success":
-      return `Some work finished, some did not. ${finished} of ${plural(total, "step")} finished.`
+      return `Some work finished, some did not. ${finished} of ${plural(total, "step")} finished. Check which ones before you run anything again, so a change isn’t made twice.`
     case "awaiting_approval":
     case "needs_approval":
       return waitingOn

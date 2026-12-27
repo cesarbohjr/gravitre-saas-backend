@@ -87,6 +87,7 @@ type DetailConnector = HubConnector & {
   syncFrequency: string | null
   webhookUrl: string
   maskedApiKey: string | null
+  deskScope: { workspaceId: number | null; clientId: number | null }
   authProvider: string | null
   rawStatus: string
   credentials: { hasOAuthTokens: boolean; grantedScopes: string[]; tokenExpiresAt: string | null } | null
@@ -152,6 +153,10 @@ function normalizeDetail(payload: unknown): DetailConnector | null {
     syncFrequency: str(raw.syncFrequency) || str(raw.sync_frequency) || null,
     webhookUrl: str(config.webhookUrl) || str(config.webhook_url),
     maskedApiKey: str(config.apiKey) || null,
+    deskScope: {
+      workspaceId: typeof config.freshserviceWorkspaceId === "number" ? config.freshserviceWorkspaceId : null,
+      clientId: typeof config.freshserviceClientId === "number" ? config.freshserviceClientId : null,
+    },
     authProvider: str(config.authProvider) || str(config.auth_provider) || null,
     credentials: creds
       ? {
@@ -495,6 +500,7 @@ export default function ConnectorDetailPage() {
     authType: connector.authType,
     authStatus: connector.authStatus,
     maskedApiKey: connector.maskedApiKey,
+    deskScope: connector.deskScope,
     authProvider: connector.authProvider,
     syncFrequency: connector.syncFrequency,
     blockingReason: connector.blockingReason ?? null,

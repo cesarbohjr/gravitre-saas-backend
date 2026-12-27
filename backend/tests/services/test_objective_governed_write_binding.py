@@ -629,15 +629,20 @@ def _app():
     return app, goals
 
 
-def _post(body):
+def _post(body, *, slowed: bool = False):
+    from fastapi import HTTPException
     from fastapi.testclient import TestClient
 
+    from app.connectors.rate_limit import RateLimitError
+    from app.core.errors import http_exception_handler
+
     app, goals = _app()
+    app.add_exception_handler(HTTPException, http_exception_handler)  # as in app.main
     objective = {"id": GOAL, "org_id": ORG, "plan": {"id": PLAN}, "success_metrics": {}}
     with patch.object(goals, "shared_service_client", return_value=MagicMock()), \
          patch("app.services.objective_capability_composer.load_objective", return_value=objective), \
          patch("app.services.objective_execution_scope.objective_environment_id", return_value=ENV), \
-         patch.object(binding, "bind_governed_write_input", return_value="BOUND") as bind, \
+         patch.object(binding, "bind_governed_write_input", side_effect=RateLimitError("slow down") if slowed else None, return_value="BOUND") as bind, \
          patch.object(binding, "persist_confirmed_governed_write",
                       return_value={"status": "prepared", "revisionId": PLAN}) as persist, \
          patch.object(binding, "bind_freshservice_ticket_input") as v1:
@@ -655,6 +660,14 @@ def test_endpoint_accepts_any_catalog_write_with_arguments():
     assert (selected.action, selected.arguments) == (CREATE, {"email": "a@example.test"})
     assert persist.call_args.kwargs["binding"] == "BOUND"
     v1.assert_not_called()
+
+
+def test_checking_too_often_is_said_and_saves_nothing():
+    response, bind, persist, _ = _post({**BASE, "action": CREATE, "arguments": {"email": "a@example.test"}}, slowed=True)
+    assert (response.status_code, response.headers["retry-after"]) == (429, "5")
+    assert response.json()["detail"] == "Too many checks at once. Wait a few seconds, then try again"
+    bind.assert_called_once()
+    persist.assert_not_called()
 
 
 def test_endpoint_legacy_ticket_shape_still_needs_the_typed_v1_action():

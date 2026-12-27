@@ -27,7 +27,14 @@ export default defineConfig({
     use: {
       ...devices["Desktop Chrome"],
       // Optional override for a machine whose preinstalled Chromium differs from the pinned build.
-      launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
+      launchOptions: {
+        ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
+        // The key-entry window is another site's frame. In a process of its own, automated typing sometimes goes to the
+        // page around it although the frame has the focus and nothing in the page moved it. Customers' browsers keep it
+        // in its own process, so this check doesn't prove typing there; that is an open item in the ledger.
+        // Nothing outside this machine is reachable: a real provider's address never resolves, stand-in or not.
+        args: ["--disable-site-isolation-trials", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
+      },
     },
   }],
 })

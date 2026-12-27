@@ -114,3 +114,14 @@ def test_honesty_gate_allows_answer_when_workflow_runs_tool_returned_data():
         tool_results=tool_results,
     )
     assert gated == answer
+
+
+def test_a_goal_question_gets_the_goal_tools_in_fast_mode():
+    from app.operators.assistant_mode_config import resolve_assistant_tool_names
+    from app.services.factual_claim_honesty import should_escalate_fast_for_goals
+
+    fast = resolve_assistant_tool_names("fast", None, [])
+    assert should_escalate_fast_for_goals("fast", "How is my goal reduce SLA breaches doing?", fast)
+    assert not should_escalate_fast_for_goals("fast", "Which connectors are connected?", fast)
+    standard = resolve_assistant_tool_names("standard", None, [])
+    assert "objective_progress" in standard and not should_escalate_fast_for_goals("standard", "How is my goal?", standard)

@@ -81,7 +81,10 @@ export function ManagedOAuthDialog({ name, fields, initialSession, prepare, auth
       setBusy(false)
     }
   }
-  return <Dialog open onOpenChange={(open) => { if (!open && !busy) finish(false) }}>
+  // Nango's window is part of this page. A modal dialog would block clicks on it and take the keyboard
+  // back, so the key could be neither clicked into nor typed. While that window is open, this isn't modal.
+  const inHostedWindow = hostedCredentialEntry && busy && Boolean(session)
+  return <Dialog open modal={!inHostedWindow} onOpenChange={(open) => { if (!open && !busy) finish(false) }}>
     <DialogContent showCloseButton={!busy} onEscapeKeyDown={(event) => { if (busy) event.preventDefault() }} onPointerDownOutside={(event) => event.preventDefault()}>
       <DialogTitle>Connect {name}</DialogTitle>
       <DialogDescription>{hostedCredentialEntry

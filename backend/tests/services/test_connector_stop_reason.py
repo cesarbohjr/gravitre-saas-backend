@@ -9,7 +9,7 @@ import pytest
 from app.services import managed_service_desk_tools as desk
 from app.services.outcome_reconciliation import ReconciliationResult, change_is_this_write
 from app.services.pipecat_voice.voice_goal_readback import _run_line
-from app.services.run_stop_reason import CHANGE_UNCONFIRMED, CONNECTOR_UNAVAILABLE, stop_reasons
+from app.services.run_stop_reason import CHANGE_UNCONFIRMED, CONNECTOR_UNAVAILABLE, PARTLY_DONE, stop_reasons
 from app.services.tool_types import ToolAuthExpiredError, ToolError, ToolValidationError
 
 SENT = "2026-12-27T05:00:00+00:00"
@@ -22,7 +22,7 @@ class _Table:
         self.rows = rows
 
     def __getattr__(self, name):
-        def step(*args):
+        def step(*args, **_kw):
             if name in ("eq", "in_"):
                 key, want = args
                 keep = want if name == "in_" else [want]
@@ -62,8 +62,10 @@ def _step(code):
     ("failed", [_receipt("completed"), _receipt("uncertain")], [_step("outcome_uncertain")], CHANGE_UNCONFIRMED),
     ("failed", [], [_step("connector_unavailable"), _step("step_failed")], None),
     ("failed", [], [_step("step_failed")], None),
-    # Another step changed something through a path that leaves no receipt.
-    ("partial_success", [], [_step("connector_unavailable")], None),
+    # Some changes were made before it stopped, with or without a receipt. An unsettled write still comes first.
+    ("partial_success", [], [_step("connector_unavailable")], PARTLY_DONE),
+    ("partial_success", [_receipt("completed")], [_step("connector_unavailable")], PARTLY_DONE),
+    ("partial_success", [_receipt("completed"), _receipt("uncertain")], [_step("outcome_uncertain")], CHANGE_UNCONFIRMED),
     # Still running or finished: nothing to explain, whatever its receipts say.
     ("running", [_receipt("in_progress")], [], None),
     ("completed", [_receipt("uncertain")], [], None),
@@ -107,6 +109,25 @@ def test_an_app_that_is_down_still_lets_a_read_use_another_app():
 
     assert classify_failure(ToolError("freshservice could not be reached", code="connector_unavailable")) == "unhealthy"
     assert classify_failure(ToolAuthExpiredError("refused")) == "auth_expired"
+
+
+def test_voice_says_a_partly_done_run_was_partly_done():
+    message = stop_reasons(_db([_receipt("completed")]), "o", {"r": "partial_success"})["r"]["message"]
+    said = _run_line({"status": "partial_success", "approvalStatus": "approved", "stopReason": {"message": message}})
+    assert said == f"Its latest run was approved but didn't finish. {message}" and "Part of this run was done" in said
+
+
+def test_asking_for_failed_runs_includes_the_partly_done_ones(monkeypatch):
+    from app.services import assistant_tools
+
+    runs = [{"id": s, "org_id": "o", "status": s} for s in ("failed", "partial_success", "completed")]
+    db = _db()
+    table = db.table
+    db.table = lambda name: _Table(runs) if name == "workflow_runs" else table(name)
+    monkeypatch.setattr(assistant_tools, "get_supabase_client", lambda _settings: db)
+    listed = assistant_tools.tool_workflow_runs("o", None, status_filter="failed")["runs"]
+    assert [(r["status"], bool(r["stopReason"])) for r in listed] == [("failed", False), ("partial_success", True)]
+    assert {r["status"] for r in assistant_tools.tool_workflow_runs("o", None)["runs"]} == {"failed", "partial_success", "completed"}
 
 
 def test_voice_says_cores_sentence():

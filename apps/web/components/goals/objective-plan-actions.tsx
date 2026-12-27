@@ -34,6 +34,8 @@ type Props = {
   choices?: Choice[]
   objectiveId: string
   revisionId?: string | null
+  /** This revision holds a confirmed record. Core starts it only when that exact revision is named. */
+  prepared?: boolean
   strategyReviewRequired?: boolean
   /** The workspace and environment this goal was loaded in. Every call is pinned to it. */
   scope: RequestWorkspaceScope | undefined
@@ -47,7 +49,7 @@ type Props = {
  * step. One Idempotency-Key names one attempt and is reused only when that attempt's outcome is
  * unknown, so Core answers with the first result instead of starting runs twice. No auto-retry.
  */
-export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, strategyReviewRequired, scope, hasReadyStep, onChanged }: Props) {
+export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, prepared, strategyReviewRequired, scope, hasReadyStep, onChanged }: Props) {
   const [proposal, setProposal] = useState<ObjectiveStrategyProposal | null>(null)
   const pending = proposal && strategyReviewRequired && proposal.revisionId === revisionId ? proposal : null
   const [busy, setBusy] = useState<"replan" | "execute" | null>(null)
@@ -104,7 +106,7 @@ export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, st
         ? await objectivesApi.execute(objectiveId, scope, attemptKey.current, {
             revisionId: choice.revisionId, playKey: choice.playKey, decisionId: choice.decisionId,
           })
-        : await objectivesApi.execute(objectiveId, scope, attemptKey.current)
+        : await objectivesApi.execute(objectiveId, scope, attemptKey.current, prepared && revisionId ? { revisionId } : undefined)
       attemptKey.current = null
       setUnknownOutcome(false)
       setExecution(result)

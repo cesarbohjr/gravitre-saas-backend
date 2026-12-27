@@ -112,3 +112,22 @@ it("Freshservice: a failure in the hosted window says nothing was connected and 
   expect(finish).not.toHaveBeenCalled()
   expect(document.querySelector('[role="alert"]')!.textContent).toBe("The provider didn’t accept those details. Nothing was connected. Close this window and try again.")
 })
+
+it("Nango's window can be clicked and typed in while it is open, and the dialog takes over again after", async () => {
+  let fail = (_: unknown) => {}
+  const finish = vi.fn()
+  await renderDialog({name:"Desk",providerName:"Freshservice",hostedCredentialEntry:true,fields:[],initialSession:session,prepare:vi.fn(),finish,
+    authorize:() => new Promise((_, reject) => { fail = reject })})
+  expect(document.body.style.pointerEvents).toBe("none")
+  await click("Enter API key securely")
+  await act(async () => { await new Promise((r) => setTimeout(r, 5)) })
+  const hosted = document.body.appendChild(document.createElement("input")) // stands for the hosted iframe
+  hosted.focus()
+  expect(document.activeElement).toBe(hosted)
+  expect(document.body.style.pointerEvents).not.toBe("none")
+  expect(finish).not.toHaveBeenCalled()
+  hosted.remove()
+  await act(async () => fail({type:"hosted_entry_failed"}))
+  expect(document.body.style.pointerEvents).toBe("none")
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Nothing was connected")
+})

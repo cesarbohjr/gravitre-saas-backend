@@ -31,6 +31,8 @@ export function executionStepView(step: ObjectiveExecutionStep): ExecutionStepVi
       return { label: "Not started: the Play isn't installed", detail: null, tone: "stop" }
     case "needs_action_mode":
       return { label: "Not started: the Play isn't allowed to act", detail: "Set it to act with approval or within policy.", tone: "stop" }
+    case "needs_member_input":
+      return { label: "Not started: choose the record it should change", detail: "Confirm the ticket and its new status on this page, then start again.", tone: "stop" }
     case "clarification_required": {
       const code = typeof step.reason === "object" && step.reason ? step.reason.code : undefined
       if (code === "binding_awaits_approval_integration")

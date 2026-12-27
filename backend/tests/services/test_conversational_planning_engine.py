@@ -139,3 +139,21 @@ async def test_asking_how_a_saved_goal_is_doing_leaves_no_open_plan(query, plans
 
     engine = ConversationalPlanningEngine.__new__(ConversationalPlanningEngine)
     assert await engine.should_plan({"intent": "question_answering"}, query) is plans
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query,plans", [
+    ("How did my workflow Close out ticket go?", False),
+    ("What happened with the last run?", False),
+    ("Did my onboarding workflow finish?", False),
+    ("What's the status of my workflow?", False),
+    ("Run my close out workflow", True),
+    ("How did my workflow go? Create a plan to run it nightly", True),
+    ("Did you update my workflow?", True),
+])
+async def test_asking_how_a_run_went_leaves_no_open_plan(query, plans):
+    """The classifier calls anything about a workflow an action; asking about a past run isn't one."""
+    from app.services.conversational_planning_engine import ConversationalPlanningEngine
+
+    engine = ConversationalPlanningEngine.__new__(ConversationalPlanningEngine)
+    assert await engine.should_plan({"intent": "workflow_execution", "requires_action": True}, query) is plans

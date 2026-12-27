@@ -104,6 +104,20 @@ def _managed_connector_row(
     return conn, cid, config, connection_id, integration_id
 
 
+def _connection_body(ctx: ToolContext, vendor: str, cid: str, connection_id: str, integration_id: str) -> Any:
+    """Nango's record of this workspace's own connection. Reads nothing from the app itself."""
+    try:
+        remote = scoped_connection(ctx.settings, connection_id=connection_id, integration_id=integration_id,
+                                   org_id=ctx.org_id, connector_id=cid)
+        if remote.get("error") or remote.get("errors"):
+            raise ValueError("Invalid managed credentials")
+    except (httpx.HTTPError, ValueError) as exc:
+        if _unreachable(exc):
+            raise _unavailable(vendor) from exc
+        raise ToolAuthExpiredError("Managed account ownership or authorization could not be verified") from exc
+    return remote
+
+
 def _managed_connection(
     ctx: ToolContext,
     vendor: str,
@@ -114,15 +128,7 @@ def _managed_connection(
     """The tenant-verified connector row, managed connection ids and Nango's connection body."""
     conn, cid, config, connection_id, integration_id = _managed_connector_row(ctx, vendor, params)
     enforce_rate_limit(ctx.client, ctx.org_id, vendor, vendor, cid)
-    try:
-        remote = scoped_connection(ctx.settings, connection_id=connection_id, integration_id=integration_id,
-                                   org_id=ctx.org_id, connector_id=cid)
-        if remote.get("error") or remote.get("errors"):
-            raise ValueError("Invalid managed credentials")
-    except (httpx.HTTPError, ValueError) as exc:
-        if _unreachable(exc):
-            raise _unavailable(vendor) from exc
-        raise ToolAuthExpiredError("Managed account ownership or authorization could not be verified") from exc
+    remote = _connection_body(ctx, vendor, cid, connection_id, integration_id)
     pinned = config.get("freshservice_subdomain") if vendor == "freshservice" else None
     if check_account and pinned is not None and (
             freshservice_account(pinned) is None or _reported_account(remote) != pinned):
@@ -529,7 +535,10 @@ def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str,
     if action in MANAGED_SERVICE_DESK_WRITES:
         if executor is not MANAGED_SERVICE_DESK_TOOL_EXECUTORS.get(action):
             return  # only the managed executor takes this token; another executor admits nothing
-        _conn, cid, _config, _connection_id, _integration_id = _managed_connector_row(ctx, vendor, params)
+        _conn, cid, _config, connection_id, integration_id = _managed_connector_row(ctx, vendor, params)
+        # The executor looks the connection up again after the commit, where a failure can no longer be
+        # told apart from a write that was sent. A connection already lost is refused here instead.
+        _connection_body(ctx, vendor, cid, connection_id, integration_id)
         _admit_with_wait(ctx, vendor, vendor, cid)
         return
     key = dispatch_admission_key(ctx, action, executor)

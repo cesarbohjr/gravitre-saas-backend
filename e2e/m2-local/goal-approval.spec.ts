@@ -7,20 +7,26 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 // not asserted. "waiting": the same pages before the decision, for both people. "readback": what the run and Goal pages show the reviewer and the requester afterwards.
 // "reject": the requester is offered no way to approve their own run, then the reviewer rejects it. "rejected": both people read it back.
 // "outcome": what the run and Goal pages say to both people, and what Chat answers the requester, once the run has ended.
+// "run": what the run page says to both people, and what Chat answers the requester about their workflow. "retry": the administrator
+// retries the step that failed, once; the requester owns the workspace, so it is offered to them too.
+// "outsider": a stranger, and the reviewer working in another workspace, open the Goal, run and approval pages by their addresses.
+// "customer": the workspace owner connects the service desk, sets a goal, reviews the options, chooses the ticket and starts the
+// plan, all on the website.
 // "member": the reviewer keeps the run, Goal and Chat pages open while the journey removes them or makes them a viewer (or, in the
 // control, doesn't), then uses those same pages. What they show is recorded; the journey decides what is right.
 type Person = { email: string; password: string }
 type Input = {
-  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome"; run: string; goal: string; org: string; orgName: string; statement: string
+  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "run" | "retry" | "outsider" | "customer"; run: string; goal: string; org: string; orgName: string; statement: string
   change: "removed" | "viewer" | "none"; ask: string; start: string; out: string; reviewer: Person; requester: Person
+  provider?: string; outsider?: Person; ownGoal?: string; ownOrg?: { id: string; name: string }; otherOrg?: { id: string; name: string }
 }
 const input = JSON.parse(fs.readFileSync(process.env.M2_BROWSER ?? "", "utf-8")) as Input
 const write = (value: unknown) => fs.writeFileSync(input.out, JSON.stringify(value, null, 2))
 const approve = (page: Page) => page.getByRole("button", { name: "Approve and continue" })
 
-async function signIn(page: Page, who: Person) {
+async function signIn(page: Page, who: Person, org = { id: input.org, name: input.orgName }) {
   await loginWithPassword(page, who.email, who.password)
-  await setSelectedOrg(page, input.org, input.orgName)
+  await setSelectedOrg(page, org.id, org.name)
   await page.waitForFunction(() => Boolean(window.__gravitreApiFetch))
 }
 
@@ -293,6 +299,7 @@ test("read the ended run on the run, Goal and Chat pages", async ({ browser }) =
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     shown.goal = (await page.locator("main").innerText()).slice(0, 6000)
     await page.goto(`/runs/${input.run}`)
+    await expect(page.locator("main")).toHaveCount(1) // While the page streams in, a hidden copy can exist for a moment.
     await expect(page.locator("main")).toContainText("SLA Rescue", { timeout: 180_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     await page.waitForTimeout(2_000)
@@ -306,4 +313,218 @@ test("read the ended run on the run, Goal and Chat pages", async ({ browser }) =
     write(seen)
     await context.close()
   }
+})
+
+test("read a workflow run on the run and Chat pages", async ({ browser }) => {
+  test.skip(input.phase !== "run")
+  test.setTimeout(600_000)
+  const seen: Record<string, unknown> = {}
+  for (const role of ["reviewer", "requester"] as const) {
+    const context = await browser.newContext()
+    context.setDefaultTimeout(60_000)
+    const page = await context.newPage()
+    await signIn(page, input[role])
+    await page.goto(`/runs/${input.run}`)
+    await expect(page.locator("main")).toContainText(/2 steps/, { timeout: 180_000 })
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
+    await page.waitForTimeout(2_000)
+    const shown: Record<string, unknown> = { run: (await page.locator("main").innerText()).slice(0, 6000) }
+    if (role === "requester") {
+      await openChat(page)
+      shown.chat = await say(page, input.ask)
+    }
+    seen[role] = shown
+    write(seen)
+    await context.close()
+  }
+})
+
+async function openSteps(page: Page) {
+  await expect(page.locator("main")).toContainText(/2 steps/, { timeout: 180_000 })
+  // Retrying lives with the recorded steps, which start folded.
+  await page.locator("summary", { hasText: "Trace and logs" }).click()
+  await page.getByRole("button", { name: "Expand all" }).click()
+  await page.waitForTimeout(1_000)
+}
+
+test("retry the step that failed", async ({ page, browser }) => {
+  test.skip(input.phase !== "retry")
+  test.setTimeout(600_000)
+  const other = await (await browser.newContext()).newPage()
+  await signIn(other, input.requester)
+  await other.goto(`/runs/${input.run}`)
+  await openSteps(other)
+  const requesterOffered = await other.getByRole("button", { name: "Retry step" }).count()
+  await other.context().close()
+  await signIn(page, input.reviewer)
+  await page.goto(`/runs/${input.run}`)
+  await openSteps(page)
+  const retry = page.getByRole("button", { name: "Retry step" })
+  const offered = await retry.count()
+  if (!offered) write({ offered, shown: (await page.locator("main").innerText()).slice(0, 6000) })
+  await expect(retry).toHaveCount(1)
+  let posts = 0
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/steps/")) posts++ })
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/steps/"), { timeout: 120_000 })
+  await retry.click()
+  const answer = await answered
+  await page.waitForTimeout(2_000)
+  write({ offered, requesterOffered, posts, status: answer.status(), shown: (await page.locator("main").innerText()).slice(0, 6000) })
+})
+
+test("the Goal, run and approval pages from another workspace", async ({ browser }) => {
+  test.skip(input.phase !== "outsider")
+  test.setTimeout(600_000)
+  const seen: Record<string, unknown> = {}
+  for (const [name, who, org] of [["stranger", input.outsider, input.ownOrg], ["reviewer", input.reviewer, input.otherOrg]] as const) {
+    if (!who || !org) throw new Error("The journey names both people")
+    const context = await browser.newContext()
+    context.setDefaultTimeout(60_000)
+    const page = await context.newPage()
+    await signIn(page, who, { id: org.id, name: org.name ?? "Workspace" })
+    const pages: Record<string, unknown> = {}
+    for (const [key, path] of [["goal", `/goals/${input.goal}`], ["run", `/runs/${input.run}`], ["approvals", "/approvals"], ["goals", "/goals"]]) {
+      await page.goto(path)
+      // Each page is read once it has settled on what it will say, not while it is still loading.
+      await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined)
+      await page.waitForTimeout(4_000)
+      pages[key] = await text(page)
+    }
+    // Their workspaces have none of the Goal's agents, so this is the workspace's own Chat.
+    write({ ...seen, [name]: { pages } })
+    await page.goto("/home")
+    await page.getByRole("button", { name: /^Ask Gravitre/ }).first().click()
+    await expect(page.getByRole("textbox", { name: "Message Gravitre" })).toBeEditable()
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
+    const record: Record<string, unknown> = { pages, chat: await say(page, `Look up goal ${input.goal}`) }
+    if (name === "stranger") {
+      await page.goto(`/goals/${input.ownGoal}`)
+      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({ timeout: 60_000 })
+      await page.waitForTimeout(3_000)
+      record.own = await text(page)
+    }
+    seen[name] = record
+    write(seen)
+    await context.close()
+  }
+})
+
+/**
+ * Stands in for the vendor's hosted key-entry window, which a disposable stack can't reach. It is the one page here that
+ * isn't the product: it takes the session the product opened, asks for a key, and lets the provider stand-in finish the sign-in
+ * with its signed webhook. The key typed here is made up and goes nowhere.
+ */
+async function hostedKeyEntry(page: Page) {
+  await page.route((url) => url.hostname === "connect.nango.dev", async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === "/finish") {
+      const answer = await fetch(`${input.provider}/_fixture/authorize`, { method: "POST", headers: { "Content-Type": "application/json" }, body: route.request().postData() })
+      return route.fulfill({ status: answer.status, contentType: "application/json", body: await answer.text() })
+    }
+    return route.fulfill({ contentType: "text/html", body: `<!doctype html><title>Stand-in key entry</title><body style="background:#fff">
+      <form><label>API key <input id="key" type="password" required></label><button disabled>Connect</button></form><script>
+      let token; const tell = (type, payload) => parent.postMessage({ type, payload }, "*")
+      addEventListener("message", (e) => { if (e.data?.type === "session_token") { token = e.data.sessionToken; document.querySelector("button").disabled = false } })
+      document.querySelector("form").addEventListener("submit", async (e) => { e.preventDefault()
+        const r = await fetch("/finish", { method: "POST", body: JSON.stringify({ token }) }); const made = await r.json()
+        tell(r.ok && made.delivered === 200 ? "connect" : "error", { connectionId: made.connection_id }) })
+      tell("ready")</script></body>` })
+  })
+}
+
+test("the customer connects, sets a goal, chooses and starts", async ({ page }) => {
+  test.skip(input.phase !== "customer")
+  test.setTimeout(420_000)
+  page.setDefaultTimeout(Number(process.env.M2_STEP_MS ?? 60_000))
+  await hostedKeyEntry(page)
+  await signIn(page, input.requester)
+  const seen: Record<string, unknown> = {}
+  const main = async () => (await page.locator("main").innerText()).slice(0, 6000)
+
+  // Connect the service desk, and say which workspace and client it may change tickets in.
+  await page.goto("/connectors")
+  await page.getByRole("button", { name: "Add your first connector" }).click({ timeout: 180_000 })
+  const add = page.getByRole("dialog")
+  await add.getByPlaceholder(/search/i).first().fill("Freshservice")
+  await expect(add).toContainText("Actions supported")
+  await add.getByRole("button", { name: /^Freshservice/ }).click()
+  seen.adding = await add.innerText()
+  await add.getByRole("button", { name: "Continue to Freshservice" }).click()
+  await page.getByLabel("Freshservice subdomain").fill("acme-msp")
+  await page.getByRole("button", { name: "Continue", exact: true }).click()
+  await page.getByRole("button", { name: "Enter API key securely" }).click()
+  const hosted = page.frameLocator("#connect-ui")
+  await hosted.getByLabel("API key").click()
+  // Typed at a person's pace once the window has the keyboard, so a dialog that took it back would show here.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe("connect-ui")
+  await page.keyboard.type("made-up-key", { delay: 40 })
+  await expect(hosted.getByLabel("API key")).toHaveValue("made-up-key")
+  await hosted.getByRole("button", { name: "Connect" }).click()
+  await expect(page.locator("#connect-ui")).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15_000 })
+  await page.getByRole("button", { name: "freshservice-production options" }).click()
+  await page.getByRole("menuitem", { name: "Configure" }).click()
+  await page.getByLabel("Freshservice workspace ID").fill("7")
+  await page.getByLabel(/^Freshservice client ID/).fill("9")
+  await page.getByRole("button", { name: "Save changes" }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  seen.connected = await main()
+  write(seen)
+
+  // Add the Play and let it act, with approval.
+  await page.goto("/marketplace/assets/msp3-play-sla-rescue")
+  await page.getByRole("button", { name: "Install to workspace" }).first().click({ timeout: 60_000 })
+  await page.getByRole("button", { name: /^Confirm install/ }).click()
+  await expect(page.getByRole("link", { name: "View installed" })).toBeVisible()
+  await page.goto("/plays/sla-rescue")
+  await page.getByRole("button", { name: /^Act with approval/ }).click()
+  await page.getByRole("button", { name: "Save setup" }).click()
+  await expect(page.getByText("Setup saved", { exact: true })).toBeVisible()
+  seen.play = await main()
+  write(seen)
+
+  // State the goal, review how it counts and the options with their evidence, and only then save it.
+  await page.goto("/goals")
+  await page.getByRole("button", { name: "Set a measured goal" }).click()
+  await page.getByLabel("Your goal").fill(input.statement)
+  let saves = 0
+  page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/goals/objectives") saves++ })
+  await page.getByRole("button", { name: "Review options" }).click()
+  await expect(page.getByTestId("goal-options")).toBeVisible({ timeout: 60_000 })
+  seen.review = { shown: await page.getByRole("dialog").innerText(), savedBeforeChoosing: saves }
+  write(seen)
+  await page.getByRole("button", { name: "Save this goal" }).click()
+  await page.waitForURL(/\/goals\/[0-9a-f-]{36}$/)
+  seen.goal = new URL(page.url()).pathname.split("/").pop()
+  seen.saves = saves
+  await expect(page.getByRole("heading", { level: 1, name: input.statement })).toBeVisible({ timeout: 60_000 })
+  seen.saved = await main()
+  write(seen)
+
+  // A ticket Freshservice doesn't have is refused. The right one is checked, saved, and still changes nothing.
+  const answers: string[] = seen.ticket = []
+  const choose = page.getByRole("button", { name: "Confirm this ticket" })
+  const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Choose the ticket SLA Rescue should change" }) }).last()
+  await page.getByLabel("Ticket number").fill("999")
+  await choose.click()
+  await expect(panel.getByRole("alert")).toContainText("Nothing was saved")
+  answers.push(await panel.getByRole("alert").innerText())
+  await page.getByLabel("Ticket number").fill("4242")
+  await page.getByLabel("New status").selectOption({ label: "Resolved" })
+  for (let tries = 0; tries < 4; tries++) { // Core paces these checks; the page says to wait a few seconds, so a person does.
+    await choose.click()
+    await expect(panel.getByRole("alert").or(panel.getByText(/^Ticket 4242 will be set/))).toBeVisible()
+    if (await panel.getByText(/^Ticket 4242 will be set/).count()) break
+    answers.push(await panel.getByRole("alert").innerText())
+    await page.waitForTimeout(5_000)
+  }
+  answers.push(await panel.getByText(/^Ticket 4242 will be set/).innerText())
+  write(seen)
+
+  await expect(page.locator("main")).toContainText("The ticket to change was confirmed (current)") // The page now holds the plan with this ticket.
+  await page.getByRole("button", { name: "Start ready steps" }).click()
+  await page.getByRole("button", { name: "Start steps" }).click()
+  await expect(page.getByTestId("objective-execution")).toBeVisible({ timeout: 60_000 })
+  seen.started = await page.getByTestId("objective-execution").innerText()
+  write(seen)
 })

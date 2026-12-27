@@ -137,6 +137,33 @@ def tool_results_include_workflow_runs(
     return False
 
 
+# Reads of work that already happened. Neither starts, sends or approves anything.
+_RUN_STATUS_READS = frozenset({"assistant_workflow_runs", "assistant_objective_progress"})
+
+
+def _run_rows(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        return [row for item in value for row in _run_rows(item)]
+    if not isinstance(value, dict):
+        return []
+    own = [value] if isinstance(value.get("status"), str) and ("stopReason" in value or value.get("runId")) else []
+    return own + [row for item in value.values() for row in _run_rows(item)]
+
+
+def reported_runs(tool_calls: Any) -> dict[str, Any] | None:
+    """What Core's own records say about past runs, for a turn that only read them; else ``None``.
+
+    ``completed``: every run it read has finished, so the answer can't credit one that didn't. ``stops``: Core's sentences for the ones that stopped short.
+    """
+    calls = [c for c in tool_calls if isinstance(c, dict)] if isinstance(tool_calls, list) else []
+    if not calls or any(_tool_name(call) not in _RUN_STATUS_READS for call in calls):
+        return None
+    runs = _run_rows(calls)
+    stops = [str(r["stopReason"]["message"]) for r in runs
+             if isinstance(r.get("stopReason"), dict) and r["stopReason"].get("message")]
+    return {"completed": bool(runs) and all(r["status"] == "completed" for r in runs), "stops": list(dict.fromkeys(stops))}
+
+
 def answer_claims_run_counts(answer: str) -> bool:
     text = (answer or "").strip()
     if not text:
@@ -206,6 +233,14 @@ def should_escalate_fast_for_schedules(mode_key: str, query: str, tool_names: li
         "recurring",
     )
     return any(token in lowered for token in tokens)
+
+
+_GOAL_WORD = re.compile(r"\b(?:goals?|objectives?)\b", re.I)
+
+
+def should_escalate_fast_for_goals(mode_key: str, query: str, tool_names: list[str]) -> bool:
+    """FAST omits the saved-Goal tools, so "how is my goal doing" could never be answered from Core."""
+    return mode_key == "fast" and "objective_progress" not in (tool_names or []) and bool(_GOAL_WORD.search(query or ""))
 
 
 def should_escalate_fast_for_run_history(mode_key: str, query: str, tool_names: list[str]) -> bool:

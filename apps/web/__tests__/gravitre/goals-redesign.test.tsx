@@ -80,7 +80,9 @@ vi.mock("@/components/ui/dialog", () => {
       open ? <div data-dialog>{children}</div> : null,
     DialogContent: Box,
     DialogTitle: Box,
+    DialogHeader: Box,
     DialogDescription: Box,
+    DialogFooter: Box,
   }
 })
 

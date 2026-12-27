@@ -14,6 +14,7 @@ from app.config import Settings
 from app.core.logging import get_logger
 from app.services.model_router import TaskType, get_model_router
 from app.services.org_context_service import get_org_context_service
+from app.services.run_stop_reason import stop_reasons
 from app.workflows.repository import get_supabase_client
 
 logger = get_logger(__name__)
@@ -263,9 +264,13 @@ def tool_workflow_runs(
             .order("created_at", desc=True)
             .limit(max(1, min(limit, 25)))
         )
-        if status_filter:
+        if status_filter == "failed":
+            # A run that was only partly done also failed: leaving it out would hide it.
+            q = q.in_("status", ["failed", "partial_success"])
+        elif status_filter:
             q = q.eq("status", status_filter)
         rows = q.execute().data or []
+        stops = stop_reasons(client, org_id, {str(row.get("id")): row.get("status") for row in rows})
         workflow_ids = list({str(row.get("workflow_id")) for row in rows if row.get("workflow_id")})
         workflow_names: dict[str, str] = {}
         if workflow_ids:
@@ -290,6 +295,7 @@ def tool_workflow_runs(
                     "createdAt": row.get("created_at"),
                     "completedAt": row.get("completed_at"),
                     "errorMessage": row.get("error_message"),
+                    "stopReason": stops.get(str(row.get("id"))),
                 }
             )
         return {"runs": runs, "total": len(runs)}

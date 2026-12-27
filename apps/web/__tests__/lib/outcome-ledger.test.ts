@@ -212,6 +212,8 @@ describe("inconclusive, paused and flagged runs (directive 7656536360 items 1-3)
     }
     const [away] = buildLedger(records([run("x", { ...approved, status: "failed", stopReason: { reason: "connector_unavailable", message: "Away." } } as never)]))
     expect(nextAction({ progress: noTarget, runs: [away] })).toMatchObject({ title: "Stopped, a connected app wasn't available", detail: "Away." })
+    const [partly] = buildLedger(records([run("x", { ...approved, status: "partial_success", stopReason: { reason: "partly_done", message: "1 of 2 done." } } as never)]))
+    expect(nextAction({ progress: noTarget, runs: [partly] })).toMatchObject({ kind: "problem", title: "A run stopped partway", detail: "1 of 2 done." })
     // A finished run has nothing to explain.
     expect(row("completed").stopReason).toBeNull()
   })

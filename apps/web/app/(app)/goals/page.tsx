@@ -13,6 +13,7 @@ import { GoalWorkflowWizard } from "@/components/gravitre/goal-workflow-wizard"
 import { GoalBoardCard } from "@/components/goals/goal-card"
 import { GoalRow } from "@/components/goals/goal-row"
 import { GoalPromotionDialog } from "@/components/goals/goal-promotion-dialog"
+import { MeasuredGoalDialog } from "@/components/goals/measured-goal-dialog"
 import { apiFetch, fetcher as apiFetcher } from "@/lib/fetcher"
 import { objectivesApi } from "@/lib/api"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
@@ -91,6 +92,7 @@ export default function GoalsPage() {
   const [view, setView] = useState<"list" | "board">("list")
   const [picked, setPicked] = useState<Tab | null>(null)
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [measuredOpen, setMeasuredOpen] = useState(false)
   const workforce = useWorkforce()
   // Templates and their cadence come from GET /api/goals/templates; the built-in list is the fallback.
   const { data: templateData } = useSWR("goal-templates", fetchGoalTemplates, { revalidateOnFocus: false })
@@ -249,6 +251,9 @@ export default function GoalsPage() {
             <button type="button" className="gv-btn primary" onClick={() => openNew()}>
               <Plus className="size-[18px]" aria-hidden />
               New goal
+            </button>
+            <button type="button" className="gv-btn outline" onClick={() => setMeasuredOpen(true)}>
+              Set a measured goal
             </button>
             <a className="gv-btn outline go-hide-sm" href="#templates">
               Browse goal templates
@@ -597,6 +602,8 @@ export default function GoalsPage() {
           onChanged={refreshGoals}
         />
       ) : null}
+
+      <MeasuredGoalDialog scope={scope} open={measuredOpen} onOpenChange={setMeasuredOpen} onChanged={refreshGoals} />
 
       <GoalWorkflowWizard
         open={wizardOpen}

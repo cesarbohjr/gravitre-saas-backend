@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 
-import { enterpriseReads, installOverrides, persona, type Overrides } from "./fixtures"
+import { enterpriseReads, installOverrides, measuredGoalScreens, persona, type Overrides } from "./fixtures"
 
 /**
  * Keyboard use on the fixture pages (WCAG 2.1.1, 2.1.2, 2.4.7): Tab moves through every page and
@@ -8,7 +8,7 @@ import { enterpriseReads, installOverrides, persona, type Overrides } from "./fi
  * or the field container that draws it), and focus is never on something hidden or off the page.
  * LOCAL FIXTURES only; the same 16 pages and personas as the axe spec. Not a screen-reader review.
  */
-type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string }
+type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string; label?: string; open?: (page: Page) => Promise<void> }
 const CASES: Case[] = [
   { page: "home", who: "smbOwner" },
   { page: "goals", who: "smbOwner" },
@@ -26,6 +26,7 @@ const CASES: Case[] = [
   { page: "settings-roles", who: "enterpriseAdmin" },
   { page: "settings-security", who: "enterpriseAdmin" },
   { page: "audit", who: "enterpriseAdmin" },
+  ...measuredGoalScreens,
 ]
 
 /** Enough stops to come back round on the longest fixture page. */
@@ -33,12 +34,13 @@ const MAX_STOPS = 250
 
 test.describe("Keyboard: tab order, visible focus, no trap", () => {
   for (const c of CASES) {
-    test(`${c.page} as ${c.who}`, async ({ page }) => {
+    test(`${c.page}${c.label ? ` (${c.label})` : ""} as ${c.who}`, async ({ page }) => {
       await installOverrides(page, { ...persona[c.who], ...c.extra })
       await page.goto(`/e2e/shots/${c.page}`)
       await page.waitForLoadState("networkidle")
       const heading = c.ready ? page.getByRole("heading", { name: c.ready }) : page.locator("h1").first()
       await expect(heading).toBeVisible()
+      await c.open?.(page)
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
 
       const stops: string[] = []

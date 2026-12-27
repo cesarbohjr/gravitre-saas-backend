@@ -2,7 +2,8 @@
 
 Deepgram becomes a scripted transcriber that speaks once enough real PCM has
 arrived; ElevenLabs becomes a tone. The words come from the stub process, so the
-app itself never knows it is under test. Everything between them (socket auth,
+app itself never knows it is under test. The clock of the Goal read can be moved: once the journey has measured a result as if
+time had passed (measure_later.py), Goal progress is read as of that later time too. Everything between them (socket auth,
 turn control, planner, write gate, Goal start, persistence, speech) is product code.
 Every speech event is written with a wall-clock time to M2_SPEECH_LOG.
 """
@@ -15,6 +16,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import timedelta
+from pathlib import Path
 
 KEEP = {k: os.environ.get(k) for k in (
     "SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_JWT_SECRET", "OPENAI_API_KEY",
@@ -24,6 +27,7 @@ from tests.e2e import pipecat_voice_harness_server as audio  # noqa: E402  (over
 for key, value in KEEP.items():
     os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
 
+from app.services import objective_capability_composer, objective_run_readback  # noqa: E402
 from app.services.pipecat_voice import pipeline  # noqa: E402
 from app.services.pipecat_voice.stt_factory import STT_FLUX  # noqa: E402
 
@@ -97,6 +101,15 @@ def with_stand_in_speech(**kw):
 
 
 pipeline.build_pipecat_voice_task = with_stand_in_speech
+
+CLOCK, right_now = Path(os.environ["M2_CLOCK"]), objective_capability_composer._now
+
+
+def later():
+    return right_now() + timedelta(minutes=int(CLOCK.read_text())) if CLOCK.exists() else right_now()
+
+
+objective_capability_composer._now = objective_run_readback._now = later
 
 if __name__ == "__main__":
     import uvicorn

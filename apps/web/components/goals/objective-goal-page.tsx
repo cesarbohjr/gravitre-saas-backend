@@ -10,6 +10,7 @@ import { describeGoalLoadError, goalAccessRefused } from "@/lib/goals/goal-load-
 import { Illustration } from "@/components/gravitre/illustration"
 import { WsPage } from "@/components/workspace/ws-page"
 import { ObjectivePlanActions } from "@/components/goals/objective-plan-actions"
+import { ObjectiveTicketInput } from "@/components/goals/objective-ticket-input"
 import { ObjectiveResearchAction } from "@/components/goals/objective-research-action"
 import { objectivesApi, type ObjectiveProgress } from "@/lib/api"
 import { objectiveMeasurement, objectiveScopeLabel, researchRequiresReview } from "@/lib/goals/objective-measurement"
@@ -50,6 +51,7 @@ const STEP_READINESS: Record<string, string> = {
 /** Core `_save_plan` reasons. Anything else reads "not recorded", never guessed. */
 const REVISION_REASON: Record<string, string> = {
   initial: "First plan",
+  confirmed_capability_input: "The ticket to change was confirmed",
   scheduled: "Scheduled review",
   confirmed_in_run_research_target: "A reviewer confirmed the proposed target",
   behind_target: "Verified progress fell behind the target pace",
@@ -549,6 +551,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                     </details>
                   ) : null}
                   <div id="plan-actions" className="mt-4">
+                    {!researchReview ? <ObjectiveTicketInput key={`ticket-${data.objectiveId}`} progress={data} scope={scope} onChanged={() => void mutate()} /> : null}
                     {researchReview ? <><ObjectiveResearchAction progress={data} scope={scope} onChanged={() => void mutate()} /><p>Research review required before starting another plan.</p></> : <ObjectivePlanActions
                       key={JSON.stringify([identity?.userId, identity?.workspace, data.objectiveId, data.revisionId])}
                       choices={data.plan.flatMap(step => {
@@ -558,6 +561,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       })}
                       objectiveId={data.objectiveId}
                       revisionId={data.revisionId}
+                      prepared={data.planHistory?.[0]?.reason === "confirmed_capability_input"}
                       strategyReviewRequired={data.strategyReviewRequired}
                       scope={scope}
                       hasReadyStep={data.plan.some((step) => step.status === "ready" && step.measurementEligibility !== "advisory")}

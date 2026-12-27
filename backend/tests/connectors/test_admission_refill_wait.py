@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.connectors.rate_limit import RateLimitError
 from app.services import managed_service_desk_tools as desk
+from app.services.tool_types import ToolError
 
 ACTION = desk.FRESHSERVICE_STATUS_WRITE
 
@@ -38,7 +40,9 @@ def world(monkeypatch):
     monkeypatch.setattr(desk, "enforce_rate_limit", enforce)
     monkeypatch.setattr(desk, "note_connector_admitted", lambda *a: state["admitted"].append(a))
     monkeypatch.setattr(desk, "_managed_connector_row", lambda *_a: (None, "conn-1", {}, "nc-1", "freshservice"))
-    ctx = SimpleNamespace(client=object(), org_id="org-1")
+    monkeypatch.setattr(desk, "scoped_connection", lambda *_a, **_k: state["connection"]())
+    state["connection"] = dict
+    ctx = SimpleNamespace(client=object(), org_id="org-1", settings=object())
     return clock, state, ctx
 
 
@@ -157,3 +161,16 @@ def test_other_writes_are_not_admitted_or_delayed(world, action, params):
     executor = object() if params else __import__("app.services.tool_service", fromlist=["x"])._exec_hubspot_deals_update
     desk.admit_write_before_dispatch(ctx, action, params, executor)
     assert state["attempts"] == 0 and clock.sleeps == [] and state["admitted"] == []
+
+
+@pytest.mark.parametrize("lost,code", [
+    (lambda: (_ for _ in ()).throw(httpx.ConnectError("down")), "connector_unavailable"),
+    (lambda: {"errors": ["refused"]}, "auth_expired"),
+])
+def test_a_connection_already_lost_is_refused_before_the_write_is_committed(world, lost, code):
+    """After the commit, the executor's own lookup failing would leave a write that was never sent as unconfirmed."""
+    clock, state, ctx = world
+    state.update(free_at=clock.now, connection=lost)
+    with pytest.raises(ToolError) as refused:
+        _admit(ctx)
+    assert refused.value.code == code and state["attempts"] == 0 and state["admitted"] == []

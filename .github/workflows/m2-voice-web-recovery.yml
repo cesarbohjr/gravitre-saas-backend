@@ -11,6 +11,24 @@ on:
       - 'scripts/ci/m2/**'
       - 'e2e/m2-local/**'
       - 'playwright.m2-local.config.ts'
+      - 'apps/web/app/api/goals/**'
+      - 'apps/web/components/connectors/redesign/connector-dialogs.tsx'
+      - 'apps/web/components/goals/**'
+      - 'apps/web/lib/managed-oauth-dialog.tsx'
+      - 'backend/app/core/errors.py'
+      - 'backend/app/routers/connectors.py'
+      - 'backend/app/routers/goals.py'
+      - 'backend/app/routers/workflows.py'
+      - 'backend/app/services/assistant_tools.py'
+      - 'backend/app/services/conversational_planning_engine.py'
+      - 'backend/app/services/execution_outcome.py'
+      - 'backend/app/services/factual_claim_honesty.py'
+      - 'backend/app/services/objective_capability_composer.py'
+      - 'backend/app/services/response_composer.py'
+      - 'backend/app/services/task_classifier.py'
+      - 'backend/app/services/tool_service.py'
+      - 'backend/app/workflows/execution_engine_runtime.py'
+      - 'backend/app/workflows/repository.py'
       - 'apps/web/lib/api-error-message.ts'
       - 'apps/web/lib/chat-errors.ts'
       - 'apps/web/lib/goals/goal-load-error.ts'
@@ -33,7 +51,6 @@ on:
       - 'backend/app/services/run_stop_reason.py'
       - 'backend/app/services/stale_run_recovery.py'
       - 'backend/tests/e2e/nango_freshservice_fixture_server.py'
-      - 'apps/web/components/goals/objective-goal-page.tsx'
       - 'apps/web/lib/goals/**'
       - 'apps/web/lib/runs/run-outcome-story.ts'
       - 'apps/web/app/*/runs/**'
@@ -60,6 +77,9 @@ jobs:
           - { name: revoked, args: revoked }
           - { name: unavailable, args: unavailable }
           - { name: timeout, args: timeout }
+          - { name: partial, args: partial }
+          - { name: outsider, args: outsider }
+          - { name: customer, args: customer }
           - { name: timing, args: normal 20 }
           - { name: sync, args: sync }
     name: ${{ matrix.name }}

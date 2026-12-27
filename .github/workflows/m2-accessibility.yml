@@ -1,0 +1,59 @@
+# M2-16a: automated accessibility checks (axe, keyboard focus, and reflow at 320 px and 200% text) in three browser engines.
+# Local fixtures only: no backend, no hosted service. This is not a screen-reader test and doesn't stand in for one (M2-16b).
+name: M2 accessibility checks
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m2-accessibility.yml'
+      - 'playwright.front-journey.config.ts'
+      - 'e2e/front-journey/*.ts'
+      - 'apps/web/app/**'
+      - 'apps/web/components/**'
+      - 'apps/web/lib/**'
+      - 'apps/web/package.json'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+permissions:
+  contents: read
+concurrency:
+  group: m2-accessibility-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  checks:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop-chromium, mobile-chromium, desktop-firefox, desktop-webkit]
+    name: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.22.0'
+      - name: Install the locked packages
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Install this engine
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: pnpm exec playwright install --with-deps "${PROJECT##*-}"
+      - name: Run the checks
+        env:
+          FJ_ENGINES: all
+          PROJECT: ${{ matrix.project }}
+        run: pnpm exec playwright test -c playwright.front-journey.config.ts --trace off --project="$PROJECT" accessibility-axe keyboard-focus reflow
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m2-accessibility-${{ matrix.project }}-${{ github.sha }}
+          path: e2e/front-journey/results/
+          if-no-files-found: error
+          retention-days: 30

@@ -22,9 +22,17 @@ export type DialogConnector = {
   syncFrequency?: string | null
   blockingReason?: string | null
   recordsSynced?: number | null
+  /** Freshservice only: the workspace and client this connection may change tickets in. */
+  deskScope?: { workspaceId: number | null; clientId: number | null } | null
 }
 
-export type ConfigurePatch = { apiKey?: string; syncFrequency?: string }
+export type ConfigurePatch = {
+  apiKey?: string
+  syncFrequency?: string
+  config?: { freshservice_workspace_id: number; freshservice_client_id: number }
+}
+
+const idNumber = (value: string) => (/^[1-9]\d{0,14}$/.test(value.trim()) ? Number(value.trim()) : null)
 
 /**
  * Configure dialog: never shows a stored secret, only replaces it; the sync
@@ -53,15 +61,26 @@ export function ConfigureConnectorDialog({
   const [apiKey, setApiKey] = useState("")
   const [interval, setInterval] = useState(current)
   const [saving, setSaving] = useState(false)
+  const isDesk = (connector.vendorKey || connector.type) === "freshservice"
+  const savedWorkspace = String(connector.deskScope?.workspaceId ?? "")
+  const savedClient = String(connector.deskScope?.clientId ?? "")
+  const [workspaceId, setWorkspaceId] = useState(savedWorkspace)
+  const [clientId, setClientId] = useState(savedClient)
 
   useEffect(() => {
     if (!open) return
+    setWorkspaceId(savedWorkspace)
+    setClientId(savedClient)
     setReplacing(false)
     setApiKey("")
     setInterval(current)
-  }, [open, current])
+  }, [open, current, savedWorkspace, savedClient])
 
-  const changed = interval !== current || (replacing && apiKey.trim().length > 0)
+  const deskChanged = isDesk && (workspaceId.trim() !== savedWorkspace || clientId.trim() !== savedClient)
+  const deskWorkspace = idNumber(workspaceId)
+  const deskClient = idNumber(clientId)
+  const deskInvalid = deskChanged && (deskWorkspace === null || deskClient === null)
+  const changed = !deskInvalid && (deskChanged || interval !== current || (replacing && apiKey.trim().length > 0))
   const expired = connector.authStatus === "auth_expired" || connector.blockingReason === "token_expired"
   const missingScope = connector.blockingReason === "missing_scope"
   const knownInterval = SYNC_INTERVALS.some((opt) => opt.value === current)
@@ -72,6 +91,9 @@ export function ConfigureConnectorDialog({
     const patch: ConfigurePatch = {}
     if (interval !== current) patch.syncFrequency = interval
     if (replacing && apiKey.trim()) patch.apiKey = apiKey.trim()
+    if (deskChanged && deskWorkspace !== null && deskClient !== null) {
+      patch.config = { freshservice_workspace_id: deskWorkspace, freshservice_client_id: deskClient }
+    }
     setSaving(true)
     try {
       const ok = await onSave(patch)
@@ -154,6 +176,22 @@ export function ConfigureConnectorDialog({
             </span>
           </div>
         </div>
+      ) : null}
+      {isDesk ? (
+        <>
+          <label className="cno-field">
+            Freshservice workspace ID
+            <input className="cno-in" inputMode="numeric" value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)} />
+          </label>
+          <label className="cno-field">
+            Freshservice client ID
+            <input className="cno-in" inputMode="numeric" value={clientId} onChange={(event) => setClientId(event.target.value)} />
+            <span className="cno-hint">
+              Gravitre only changes tickets that belong to this workspace and client.
+              {deskInvalid ? " Enter both as whole numbers." : ""}
+            </span>
+          </label>
+        </>
       ) : null}
       <label className="cno-field">
         Sync interval

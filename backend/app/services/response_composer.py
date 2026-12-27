@@ -155,6 +155,26 @@ def has_completion_claim(text: str | None) -> bool:
     return False
 
 
+# A plain statement that a run ended ("Your last run is completed."), and nothing else. A run's status doesn't show
+# that a Goal, a ticket or the speaker's own work is finished, so any other claim, even in the same sentence, stays.
+_A_RUN_ENDED = re.compile(
+    r"(?:^|(?<=[.!?;:\n]))\s*(?:yes,?\s+)?(?:(?:your|our|the|this|that|its|last|latest|most|recent|previous|first|second)\s+){0,4}"
+    r"(?:workflow\s+|play\s+)?(?:runs?|workflows?|plays?)(?:['’]s)?(?:\s+[\"“][^\"”\n]{1,80}[\"”])?(?:\s+status)?"
+    r"(?:\s+(?:is|was|has|have|are|were|now|been|already))*\s+(?:done|completed|complete|finished)(?:\s+successfully)?"
+    r"(?=\s*(?:[.!?,;:\n]|$)|\s+and\b)", re.I)
+
+
+def claims_beyond_reported_runs(text: str, runs: dict[str, Any] | None) -> bool:
+    """True when text claims something finished that Core's records of the runs just read don't show."""
+    body = text or ""
+    if isinstance(runs, dict):
+        for sentence in runs.get("stops") or []:
+            body = body.replace(sentence, " ")
+        if runs.get("completed"):
+            body = _A_RUN_ENDED.sub(" ", body)
+    return has_completion_claim(body)
+
+
 def envelope_has_consequential_action(envelope: dict[str, Any] | None) -> bool:
     """Only turns that executed (or staged) a write can make a false completion claim."""
     env = envelope if isinstance(envelope, dict) else {}
@@ -836,12 +856,13 @@ def _postprocess_composed_text(
         # bound every completion-shaped claim to verified execution evidence.
         if (
             envelope_has_consequential_action(env)
-            and has_completion_claim(text)
+            and claims_beyond_reported_runs(text, env.get("reported_runs"))
             and not envelope_allows_completion_claim(env)
         ):
+            stops = (env.get("reported_runs") or {}).get("stops") or []
             text = (
-                (draft or "").strip()
-                if draft and not has_completion_claim(draft) and not looks_like_raw_backend(draft)
+                " ".join(stops) if stops else (draft or "").strip()
+                if stops or draft and not has_completion_claim(draft) and not looks_like_raw_backend(draft)
                 else (
                     f"That ran, but I haven't been able to confirm it in "
                     f"{_product_label(str(env.get('integration') or '')) or 'the other tool'} yet."

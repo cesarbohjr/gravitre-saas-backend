@@ -87,7 +87,9 @@ async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse
         "details": details,
         "detail": detail_out,
     }
-    return JSONResponse(status_code=exc.status_code, content=payload)
+    # A route that says how long to wait is believed: without this the website guesses a minute.
+    wait = (exc.headers or {}).get("Retry-After")
+    return JSONResponse(status_code=exc.status_code, content=payload, headers={"Retry-After": wait} if wait else None)
 
 
 async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:

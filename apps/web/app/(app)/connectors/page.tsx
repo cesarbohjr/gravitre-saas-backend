@@ -183,6 +183,8 @@ interface Connector {
     staged?: boolean
     needs_connection?: boolean
     auth_provider?: string
+    freshserviceWorkspaceId?: number | null
+    freshserviceClientId?: number | null
   }
 }
 
@@ -2880,6 +2882,7 @@ function ConnectorsPageContent() {
     syncFrequency: c.syncFrequency ?? c.config?.syncInterval ?? null,
     blockingReason: c.blockingReason ?? null,
     recordsSynced: c.recordsSynced ?? null,
+    deskScope: { workspaceId: c.config?.freshserviceWorkspaceId ?? null, clientId: c.config?.freshserviceClientId ?? null },
   })
 
   const deptLabel = departmentFilter ? connectorDepartment(departmentFilter)?.label : null

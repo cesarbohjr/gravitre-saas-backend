@@ -345,6 +345,9 @@ def _connector_response_item(
             "webhookUrl": row.get("webhook_url"),
             "authType": config.get("auth_type"),
             "authProvider": config.get("auth_provider"),
+            # Which Freshservice workspace and client ticket changes are limited to. Identifiers, not secrets.
+            "freshserviceWorkspaceId": config.get("freshservice_workspace_id"),
+            "freshserviceClientId": config.get("freshservice_client_id"),
         },
         "docsUrl": row.get("docs_url"),
         "phiCapable": bool(row.get("phi_capable")),

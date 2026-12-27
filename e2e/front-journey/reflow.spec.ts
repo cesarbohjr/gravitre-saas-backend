@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 
-import { enterpriseReads, installOverrides, persona, type Overrides } from "./fixtures"
+import { enterpriseReads, installOverrides, measuredGoalScreens, persona, type Overrides } from "./fixtures"
 
 /**
  * Reflow and text resize on the fixture pages (WCAG 1.4.10 and 1.4.4). At 320 CSS px wide (the
@@ -9,7 +9,7 @@ import { enterpriseReads, installOverrides, persona, type Overrides } from "./fi
  * box (1.4.10 allows two-dimensional content); the page itself may not. LOCAL FIXTURES only; the
  * same 16 pages and personas as the axe and keyboard specs. Runs once, in the desktop project.
  */
-type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string }
+type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string; label?: string; open?: (page: Page) => Promise<void> }
 const CASES: Case[] = [
   { page: "home", who: "smbOwner" },
   { page: "goals", who: "smbOwner" },
@@ -27,6 +27,7 @@ const CASES: Case[] = [
   { page: "settings-roles", who: "enterpriseAdmin" },
   { page: "settings-security", who: "enterpriseAdmin" },
   { page: "audit", who: "enterpriseAdmin" },
+  ...measuredGoalScreens,
 ]
 
 const SIZES = [
@@ -43,20 +44,16 @@ test.describe("Reflow: no sideways scrolling at 320 px or doubled text", () => {
 
   for (const size of SIZES) {
     for (const c of CASES) {
-      test(`${c.page} as ${c.who}, ${size.name}`, async ({ page }) => {
-        // Open finding, not fixed by Front: the Home hero art has a 260px minimum height with a
-        // 520:340 ratio, which forces it to 397px wide and cuts it off on any phone narrower than
-        // about 430px (both cases here, and the 412px Pixel 7 of the reviewed screenshot). Changing
-        // it also changes the reviewed Pixel 7 screenshot of Home, which Front may not replace, so
-        // it waits for a design review. This case is expected to fail until then, and turns red
-        // (as an unexpected pass) the day it is fixed.
-        test.fail(c.page === "home", "Home hero art wider than a phone screen (open, needs design review)")
+      test(`${c.page}${c.label ? ` (${c.label})` : ""} as ${c.who}, ${size.name}`, async ({ page }) => {
+        // Open finding outside these sizes: between 401 and 430px wide the Home hero art is still wider than the
+        // screen. Fixing that changes the reviewed Pixel 7 (412px) screenshot of Home, so it waits for a design review.
         await installOverrides(page, { ...persona[c.who], ...c.extra })
         await page.setViewportSize({ width: size.width, height: size.height })
         await page.goto(`/e2e/shots/${c.page}`)
         await page.waitForLoadState("networkidle")
         const heading = c.ready ? page.getByRole("heading", { name: c.ready }) : page.locator("h1").first()
         await expect(heading).toBeVisible()
+        await c.open?.(page)
         // Text-only resize, as a browser's text-size setting does: the root font size doubles.
         if (size.text !== 1) await page.addStyleTag({ content: `html { font-size: ${size.text * 100}% !important; }` })
         await page.waitForTimeout(250)

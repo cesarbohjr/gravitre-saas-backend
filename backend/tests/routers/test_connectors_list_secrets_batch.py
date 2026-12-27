@@ -217,3 +217,12 @@ def test_get_decrypted_secrets_bulk_no_ids_issues_no_query(settings) -> None:
     client = _Client({})
     assert get_decrypted_secrets_bulk(client, [], "api_key", settings, org_id="org-1") == {}
     assert client.executions == []
+
+
+def test_freshservice_scope_is_returned_and_nothing_else_from_config(settings) -> None:
+    row = {**_connector("c9", "freshservice"),
+           "config": {"auth_type": "api_key", "freshservice_workspace_id": 7, "freshservice_client_id": 9, "private_note": "x"}}
+    config = connectors_router._connector_response_item(
+        row, environment_name="production", settings=settings, client=_Client(_store()), org_id="org-1")["config"]
+    assert (config["freshserviceWorkspaceId"], config["freshserviceClientId"]) == (7, 9)
+    assert "private_note" not in config

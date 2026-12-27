@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import { expect, test, type Page } from "@playwright/test"
 
-import { enterpriseReads, installOverrides, persona, type Overrides } from "./fixtures"
+import { enterpriseReads, installOverrides, measuredGoalScreens, persona, type Overrides } from "./fixtures"
 
 /**
  * Automated WCAG 2.2 A/AA checks (axe-core) on the fixture pages, per persona, desktop and phone.
@@ -24,7 +24,7 @@ function axePath(): string {
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 
 /** `ready` names the page's main heading; the assistant opens as a window over the current page, so its heading is an h2. */
-type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string; label?: string; waitText?: string }
+type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string; label?: string; waitText?: string; open?: (page: Page) => Promise<void> }
 
 /** F1b option a: the in-run approval gate with Core's `approval_context.proposed_writes` (same shape as
  * run-proposed-writes.spec.ts), so the exact-writes panel, the unreadable alert and the batch with Approve held are
@@ -81,6 +81,7 @@ const CASES: Case[] = [
   { page: "settings-roles", who: "enterpriseAdmin" },
   { page: "settings-security", who: "enterpriseAdmin" },
   { page: "audit", who: "enterpriseAdmin" },
+  ...measuredGoalScreens,
 ]
 
 /** Colour contrast is measured on rendered pixels, so an entrance animation (`gv-rise` fades from opacity 0) caught
@@ -116,6 +117,7 @@ test.describe("Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages", () => 
       const heading = c.ready ? page.getByRole("heading", { name: c.ready }) : page.locator("h1").first()
       await expect(heading).toBeVisible()
       if (c.waitText) await expect(page.getByText(c.waitText).first()).toBeVisible()
+      await c.open?.(page)
       const violations = await axe(page)
       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })

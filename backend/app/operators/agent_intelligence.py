@@ -33,6 +33,7 @@ from app.services.factual_claim_honesty import (
     explanation_for_missing_run_history,
     is_run_history_question,
     should_escalate_fast_for_run_history,
+    should_escalate_fast_for_goals,
     should_escalate_fast_for_schedules,
 )
 from app.services.action_availability_honesty import (
@@ -2862,6 +2863,10 @@ class AgentIntelligence:
                 org_id,
                 tool_names,
             )
+        if should_escalate_fast_for_goals(mode_key, task_text, tool_names):
+            mode_key = "standard"
+            tool_names = resolve_assistant_tool_names(mode_key, None, connected_early)
+            logger.info("fast_goal_tool_escalate org_id=%s from=fast to=standard tools=%s", org_id, tool_names)
         permitted_registry = resolve_registry_permitted_tools(tool_names)
         max_iterations = int(MODE_CONFIG[mode_key]["max_iterations"])
         # message_id already assigned before connector gather (F2 first-token status).
@@ -6706,9 +6711,12 @@ class AgentIntelligence:
             routing_tier=routing_control.tier,
             routing=routing_sse,
         )
+        from app.services.factual_claim_honesty import reported_runs
+
         _compose_extra = {
             "execution_verified": bool(getattr(react_result, "execution_verified", False)),
             "pending_task": pending_for_loop,
+            "reported_runs": reported_runs(getattr(react_result, "tool_calls", None)),
         }
         from app.services.first_token_honesty import envelope_from_tool_results, looks_like_tool_payload
         from app.services.response_envelope import envelope_kind as _envelope_kind

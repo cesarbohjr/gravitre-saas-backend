@@ -112,3 +112,12 @@ def test_seed_org_if_needed_raises_when_org_missing():
     client = _table_mock({"organizations": {"data": []}})
     with pytest.raises(ValueError, match="Organization not found"):
         seed_org_if_needed(client, ORG_ID)
+
+
+def test_sample_agents_claim_no_work():
+    """Home and Agents show these fields as things that happened."""
+    from app.services.org_seed_service import build_seed_payload
+
+    for agent in build_seed_payload("00000000-0000-0000-0000-000000000001")["agents"]:
+        assert not agent.get("last_action") and not agent.get("last_action_time")
+        assert agent["stats"]["tasksToday"] == 0 and "successRate" not in agent["stats"]

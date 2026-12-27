@@ -2,7 +2,8 @@
 
 * Freshservice behind Nango: the existing M1 fixture, with one hook that holds the
   provider's answer after the write is applied, and these faults: "down" (every provider
-  call answers 503), "down_before_write" (the same, once the last read before the write is served), "revoked"
+  call answers 503), "down_before_write" (the same, once the last read before the write is served), "down_after_write"
+  (the same, once a write has been applied and read back), "revoked"
   (the app's owner took back access: the connection is gone), "applied_then_silent" (the write is applied and never answered) and
   "silent" (the write is received, never applied and never answered).
 * The language model: an OpenAI-compatible endpoint with fixed rules. It may only
@@ -56,6 +57,11 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         if '{"refined_query":' in spoken:  # The search query is the question as asked.
             asked = re.search(r"Latest user message:\n(.*?)\n\nRespond with JSON", spoken, re.S)
             return (json.dumps({"refined_query": asked.group(1)}) if asked else None), None
+        # Answered with nothing to add. Left unanswered three times over, these would stop the product calling the model at all.
+        if "Generate exactly 3 follow-up questions" in spoken:
+            return "[]", None
+        if '"department_raw":' in spoken and "Rule guess:" in spoken:
+            return json.dumps({"industry": None, "department": None, "subdomain": None, "confidence": 0.0}), None
         if "Draft to rewrite" in spoken:  # The product's own wording, unchanged.
             draft = re.search(r"Draft to rewrite[^\n]*\n(.*?)\nWrite the user-facing reply now", spoken, re.S)
             return (draft.group(1) if draft else None), None
@@ -78,16 +84,33 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         stopped = re.search(r'"stopReason": \{[^}]*"message": ("(?:[^"\\]|\\.)+")', result)
         if stopped:
             return "Here is what I found. " + json.loads(stopped[1]), None
+        ended = re.search(r'"runs": \[\{[^}]*"status": "(\w+)"', result)
+        if ended:
+            return f"Here is what I found. The latest run's status is {ended[1]}.", None
+        measured = re.search(r'"current": ([\d.]+)', result)
+        if measured and '"currentStatus": "verified"' in result:
+            target = re.search(r'"target": ([\d.]+)', result)
+            return f"Here is what I found. Verified so far: {measured[1]} against a target of {target and target[1]}.", None
         latest = re.search(r'"latestRun": \{[^}]*"approvalStatus": "(\w+)"', result)
         if latest:
             return f"Here is what I found. The latest run's approval status is {latest[1]}.", None
         return "Here is what I found.", None
+    # Said with an ID, the ID is passed on exactly as the person gave it.
+    named = re.search(r"\bgoal ([0-9a-f]{8}-[0-9a-f-]{27})\b", low)
+    if named and low.startswith("look up") and "assistant_objective_progress" in tools:
+        return None, {"name": "assistant_objective_progress", "arguments": {"objectiveId": named[1]}}
+    if named and low.startswith("start") and "assistant_start_goal" in tools:
+        return None, {"name": "assistant_start_goal", "arguments": {"query": spoken, "objectiveId": named[1]}}
     if low.startswith("start my goal") and "assistant_start_goal" in tools:
         return None, {"name": "assistant_start_goal", "arguments": {"query": spoken}}
+    if low.startswith("how did my workflow") and "assistant_workflow_runs" in tools:
+        return None, {"name": "assistant_workflow_runs", "arguments": {"limit": 1}}
     if "how is my goal" in low and "assistant_objective_progress" in tools:
         return None, {"name": "assistant_objective_progress", "arguments": {}}
     if "freshservice_tickets_get" in tools:  # The Play's own analysis step: it proposes nothing extra.
         return "The ticket is close to its deadline.", None
+    if " goal " in f"{low} " and not any(t.startswith("assistant_objective") for t in tools):
+        return "I can't look up a Goal from here.", None
     return None, None
 
 
@@ -177,6 +200,8 @@ def faults(handler) -> None:
             return self._json(404, {"error": {"code": "unknown_connection"}})
         if FAULT["mode"] == "down_before_write" and self.path.endswith("/activities"):
             FAULT["mode"] = "down"
+        if FAULT["mode"] == "written" and re.search(r"/tickets/\d+$", urlparse(self.path).path):
+            FAULT["mode"] = "down"  # This read of the applied write is the last one served.
         if FAULT["seen"] and FAULT["mode"] in ("applied_then_silent", "silent") and re.search(r"/tickets/\d+$", urlparse(self.path).path):
             seen(self)  # A read of the ticket after the unanswered write.
         return get(self)
@@ -185,6 +210,8 @@ def faults(handler) -> None:
         mode, release = FAULT["mode"], FAULT["release"]
         if mode == "down":
             return down(self)
+        if mode == "down_after_write":
+            FAULT["mode"] = "written"
         if mode not in ("applied_then_silent", "silent"):
             return put(self)
         seen(self)
@@ -211,6 +238,8 @@ def main() -> None:
     def held(self, status, body):
         if self.command == "PUT" and status == 200 and "/proxy/api/v2/tickets/" in self.path:
             TIMES.append(time.time())
+            ticket = STATE.ticket["ticket"]  # Freshservice stamps the time itself when a ticket is resolved or closed.
+            ticket["stats"] = {**(ticket.get("stats") or {}), "resolved_at": ticket["updated_at"] if ticket["status"] in (4, 5) else None}
             if HOLD["armed"]:
                 HOLD["engaged"].set()
                 HOLD["release"].wait(600)

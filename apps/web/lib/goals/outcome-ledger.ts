@@ -66,6 +66,7 @@ export const STOP_TITLE = {
   connector_unavailable: "Stopped, a connected app wasn't available",
   connector_not_connected: "Stopped, an app needs to be reconnected",
   change_unconfirmed: "Change not confirmed",
+  partly_done: "A run stopped partway",
 } as const
 
 export const RUN_LABEL: Record<RunKind, string> = {

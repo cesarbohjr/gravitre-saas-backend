@@ -1967,7 +1967,8 @@ export const approvalsApi = {
 
 // ============ Connectors ============
 export const connectorsApi = {
-  list: () => fetcher<ConnectorListResponse>(apiUrl("/api/connectors")),
+  list: (workspaceScope?: RequestWorkspaceScope) =>
+    fetcher<ConnectorListResponse>(apiUrl("/api/connectors"), { workspaceScope }),
   actionCatalog: async () => {
     const snapshot = await fetcher<import("@/lib/capabilities").CapabilitySnapshot>(
       apiUrl("/api/capabilities")
@@ -2915,7 +2916,7 @@ export type ObjectiveProgress = {
   measurementsAwaitingVerification?: number
   /** Core 3974b89fe: measurements whose window closed with no credit. Final. Missing on an older Core. */
   measurementsClosedWithoutCredit?: number
-  plan: Array<{ playKey: string; name: string; why: string; status: string; movesPrimary: boolean; measurementEligibility?: "advisory" | "supporting" | "receipt_required" }>
+  plan: Array<{ playKey: string; name: string; why: string; status: string; movesPrimary: boolean; measurementEligibility?: "advisory" | "supporting" | "receipt_required"; capabilityActions?: Record<string, string> }>
   planHistory: Array<{ revision: number | null; reason: string | null; explanation?: string }>
   truthRule: string
   /**
@@ -2949,7 +2950,7 @@ export type ObjectiveLinkedRun = {
   /** `null`: Core has no durable proof for this run (unknown, not a failure). */
   verifiedOutcomes: ObjectiveVerifiedEffect[] | null
   /** Why a run stopped short, when Core knows. The message is shown as written: Chat and Voice say the same words. */
-  stopReason?: { reason: "connector_unavailable" | "connector_not_connected" | "change_unconfirmed"; message: string } | null
+  stopReason?: { reason: "connector_unavailable" | "connector_not_connected" | "change_unconfirmed" | "partly_done"; message: string } | null
 }
 
 /** The newest 50 linked runs at most. `truncated`: older runs exist and are not listed. No cursor. */
@@ -2993,6 +2994,7 @@ export type ObjectiveStepState =
   | "needs_setup"
   | "needs_action_mode"
   | "clarification_required"
+  | "needs_member_input"
 
 export type ObjectiveExecutionStep = {
   playKey?: string
@@ -3015,6 +3017,23 @@ const objectivePath = (id: string, tail = "") => apiUrl(`/api/goals/objectives/$
 export const objectivesApi = {
   progress: (objectiveId: string, workspaceScope?: RequestWorkspaceScope) =>
     fetcher<ObjectiveProgress>(objectivePath(objectiveId, "/progress"), { workspaceScope }),
+  /** Read-only: what Core would measure and the options it found. Saves and starts nothing. */
+  preview: (statement: string, workspaceScope: RequestWorkspaceScope) =>
+    postJson<Record<string, unknown>>(apiUrl("/api/goals/objectives/plan"), { statement }, workspaceScope),
+  /** Saves the goal and its plan. The person confirmed how a result counts; nothing starts. */
+  create: (statement: string, workspaceScope: RequestWorkspaceScope) =>
+    postJson<{ objectiveId: string }>(apiUrl("/api/goals/objectives"), { statement, definitionConfirmed: true }, workspaceScope),
+  /** Core re-reads the ticket before it accepts one. `clarification_required`: nothing was saved. */
+  confirmTicket: (
+    objectiveId: string,
+    body: { revisionId: string; playKey: string; connectorId: string; ticketId: number; targetStatus: number },
+    workspaceScope: RequestWorkspaceScope,
+  ) =>
+    postJson<{ status: string; revisionId?: string; reason?: string }>(
+      objectivePath(objectiveId, "/inputs/confirm"),
+      { ...body, action: "freshservice.tickets.update_status", confirmed: true },
+      workspaceScope,
+    ),
   resolve: (
     goalId: string,
     body: { metricKey?: string; target?: number; period?: ObjectivePeriod },
@@ -3033,8 +3052,8 @@ export const objectivesApi = {
       workspaceScope,
     ),
   /** `idempotencyKey` names one start attempt; send the same key only to retry that attempt. */
-  execute: async (objectiveId: string, workspaceScope: RequestWorkspaceScope, idempotencyKey: string, choice?: ObjectivePlayChoice) => {
-    const response = await apiFetch(objectivePath(objectiveId, choice ? "/execute-one" : "/execute"), {
+  execute: async (objectiveId: string, workspaceScope: RequestWorkspaceScope, idempotencyKey: string, choice?: ObjectivePlayChoice | { revisionId: string }) => {
+    const response = await apiFetch(objectivePath(objectiveId, choice && "playKey" in choice ? "/execute-one" : "/execute"), {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
       body: JSON.stringify(choice ?? {}),

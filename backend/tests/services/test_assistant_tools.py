@@ -59,6 +59,7 @@ def test_workflow_runs_applies_status_filter(monkeypatch):
     query = MagicMock()
     query.select.return_value = query
     query.eq.return_value = query
+    query.in_.return_value = query
     query.order.return_value = query
     query.limit.return_value = query
     query.execute.return_value = MagicMock(data=[])
@@ -68,7 +69,9 @@ def test_workflow_runs_applies_status_filter(monkeypatch):
     tools_module.tool_workflow_runs("org-1", _settings(), status_filter="failed")
 
     assert query.eq.call_args_list[0][0] == ("org_id", "org-1")
-    assert any(call.args == ("status", "failed") for call in query.eq.call_args_list)
+    query.in_.assert_called_once_with("status", ["failed", "partial_success"])  # A partly done run also failed.
+    tools_module.tool_workflow_runs("org-1", _settings(), status_filter="running")
+    assert any(call.args == ("status", "running") for call in query.eq.call_args_list)
 
 
 def test_analytics_returns_snapshot_counts(monkeypatch):

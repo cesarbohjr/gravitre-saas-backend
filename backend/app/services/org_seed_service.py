@@ -58,6 +58,7 @@ def build_seed_payload(org_id: str) -> dict[str, list[dict[str, Any]]]:
     marketing_agent_id = _seed_uuid(org_id, "agent:marketing")
     workflow_id = _seed_uuid(org_id, "workflow:lead-to-sequence")
 
+    # A sample agent has done nothing yet. Home, Agents and Chat show an agent's last action and numbers as fact.
     agents = [
         {
             "id": sales_agent_id,
@@ -68,14 +69,12 @@ def build_seed_payload(org_id: str) -> dict[str, list[dict[str, Any]]]:
             "department": "Revenue",
             "model": "gpt-4.1",
             "personality": {"color": "blue", "gradient": "from-blue-500 to-indigo-500"},
-            "stats": {"tasksToday": 12, "successRate": 94, "workflowsUsing": 2},
+            "stats": {"tasksToday": 0, "workflowsUsing": 1},
             "capabilities": ["lead-qualification", "crm-sync"],
             "systems": ["hubspot"],
             "guardrails": ["approval-for-enterprise-deals"],
             "config": {"demo": True, "type": "sales"},
             "status": "active",
-            "last_action": "Qualified Acme Corp lead — score 87/100",
-            "last_action_time": (now - timedelta(minutes=8)).isoformat(),
         },
         {
             "id": marketing_agent_id,
@@ -86,14 +85,12 @@ def build_seed_payload(org_id: str) -> dict[str, list[dict[str, Any]]]:
             "department": "Marketing",
             "model": "claude-sonnet-4-6",
             "personality": {"color": "violet", "gradient": "from-violet-500 to-fuchsia-500"},
-            "stats": {"tasksToday": 9, "successRate": 96, "workflowsUsing": 1},
+            "stats": {"tasksToday": 0, "workflowsUsing": 1},
             "capabilities": ["sequence-enrollment", "copy-drafting"],
             "systems": ["hubspot", "slack"],
             "guardrails": ["brand-voice-check"],
             "config": {"demo": True, "type": "marketing"},
             "status": "active",
-            "last_action": "Enrolled 3 leads in 'Product Launch' sequence",
-            "last_action_time": (now - timedelta(minutes=4)).isoformat(),
         },
     ]
 

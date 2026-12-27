@@ -399,6 +399,47 @@ def test_retry_claims_before_it_deletes():
     upd.assert_not_called()  # no unconditional status write after the claim
 
 
+def _retried_with(parameters: dict) -> dict:
+    """The run parameters a retried step executes with."""
+    seen: dict = {}
+    run = {**_retry_run("partial_success"), "parameters": parameters}
+    with patch.object(rt, "get_run_with_steps", return_value=run), \
+         patch.object(rt, "try_transition_run", return_value=True), patch.object(rt, "merge_run_parameters"), \
+         patch.object(rt, "_run_graph_batches",
+                      side_effect=lambda ctx, *a, **k: seen.update(ctx.parameters) or ("completed", [], False)), \
+         patch.object(rt, "_finalize_run", return_value=("completed", [], [], False)):
+        rt.retry_workflow_step(MagicMock(), "org-1", "user-1", "run-1", "s-w", client=MagicMock())
+    return seen
+
+
+def test_a_retry_sends_what_was_approved_and_not_the_last_attempts_result():
+    """The finished run keeps its result beside its inputs. Sent with the write, the result made
+    every retried approved change differ from the one approved, so none was ever made."""
+    from app.services.tool_service import params_for_step
+    from app.services.workflow_approval_scope import block_invoke_by_approval_scope, seal_approval_scope
+
+    action = "freshservice.tickets.update_status"
+    config = {"action": action, "connector_id": "c-1", "params": {"ticket_id": 42, "status": 4}}
+    definition = {"steps": [{"id": "write", "type": "invoke_tool", "config": config}]}
+    scope = {"approval_scope": seal_approval_scope(definition)}
+    recorded = {"summary": "1 of 2 changes confirmed", "step_results": [{}], "verification": {"verified": False},
+                "outcome_rollup": {"failed": 1}, "verified_output": {}, "outcome_finalized": True,
+                "work_object_id": "w-1", "paused_at_node": "write", "_graph_execution": {}, "approval_context": {}}
+
+    def refusal(parameters: dict, step_config: dict = config) -> str | None:
+        block = block_invoke_by_approval_scope(
+            invoke_action=action, run_row={"required_approvals": 1}, run_parameters=scope, definition=definition,
+            invoke_params=params_for_step("invoke_tool", step_config, parameters))
+        return block and block["error_code"]
+
+    retried = _retried_with({**scope, **recorded, "region": "EU"})
+    assert retried == {**scope, "region": "EU"}  # the run's own inputs stay
+    assert refusal({**scope, **recorded}) == "approval_scope_args_mismatch"
+    assert refusal(_retried_with({**scope, **recorded})) is None
+    changed = {**config, "params": {"ticket_id": 42, "status": 5}}
+    assert refusal(_retried_with({**scope, **recorded}), changed) == "approval_scope_args_mismatch"
+
+
 # ---------------------------------------------------------------- #7 runtime status writes
 
 

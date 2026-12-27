@@ -65,3 +65,11 @@ describe("goals routes write path", () => {
     expect(from).toHaveBeenCalledWith("goals")
   })
 })
+
+it("a measured goal is saved by Core, whatever the setting for older goals", async () => {
+  proxyToFastApi.mockReset().mockResolvedValue(new Response("{}", { status: 200 }))
+  const { POST } = await import("@/app/api/goals/objectives/route")
+  const request = req("POST", "http://test/api/goals/objectives", { statement: "x" })
+  await POST(request)
+  expect(proxyToFastApi.mock.calls).toEqual([[request, "/api/goals/objectives"]])
+})

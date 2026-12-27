@@ -13,6 +13,12 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
     journey.py unavailable   the connector is down, or its access was revoked, when the approved action runs; and a control
     journey.py timeout       the connector stops answering after, or without, applying the approved write; and someone
                              else makes the same change meanwhile
+    journey.py partial       a workflow's first change is made and the connector is lost before its second; the failed
+                             step is then retried in Web; and a control
+    journey.py outsider      a stranger, and the reviewer working in another workspace, ask for the same Goal, run and approval
+
+    journey.py customer      a new workspace, on the website: connect the service desk, set a measured goal, review its options,
+                             choose the ticket, start, approve; then the result is measured and every surface reads it
 
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
 
@@ -54,11 +60,16 @@ API_PORT = int(os.environ.get("M2_API_PORT", "8000"))
 MODEL_PORT, NANGO_PORT = 18557, 18555
 API = f"http://127.0.0.1:{API_PORT}"
 STUB, NANGO = f"http://127.0.0.1:{MODEL_PORT}", f"http://127.0.0.1:{NANGO_PORT}"
-SPEECH = OUT / "speech.jsonl"
+SPEECH, CLOCK = OUT / "speech.jsonl", OUT / "clock"
 STATEMENT = "Reduce SLA breaches by 20% this quarter"
 SAID = "reduce SLA breaches by 20% this quarter"
 START = f"Start my goal: {SAID}"
 ASK = f"How is my goal {SAID} doing?"
+WORKFLOW = "Close out ticket"
+HOW = f"How did my workflow {WORKFLOW} go?"
+OWN_GOAL = "Reduce ticket resolution time by 15% this quarter"
+LEVEL = "Raise SLA compliance to 95%"
+PARTLY = "Part of this run was done before it stopped."
 OUTCOME = "latest run was approved and has finished"
 PLAY, WRITE = "sla-rescue", "freshservice.tickets.update_status"
 RECOVERY_THRESHOLD_MINUTES, RECOVERY_INTERVAL_S = 5, 60
@@ -138,7 +149,7 @@ class Stack:
         raise SystemExit(f"FIRST_BREAK: {url} did not start")
 
     def start(self) -> None:
-        env = {**self.base_env(), "PYTHONPATH": str(ROOT / "backend"), "APP_ENV": "dev",
+        self.env = env = {**self.base_env(), "PYTHONPATH": str(ROOT / "backend"), "APP_ENV": "dev",
                "SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_ANON_KEY": CONFIG["ANON_KEY"],
                "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"], "SUPABASE_JWT_SECRET": CONFIG["JWT_SECRET"],
                "PUBLIC_APP_URL": "http://localhost:3000", "STRIPE_SECRET_KEY": "", "BILLING_RECONCILIATION_ENABLED": "false",
@@ -152,11 +163,23 @@ class Stack:
                "STALE_RUN_RECOVERY_INTERVAL_SECONDS": str(RECOVERY_INTERVAL_S),
                "STALE_RUN_RECOVERY_THRESHOLD_MINUTES": str(RECOVERY_THRESHOLD_MINUTES),
                "VOICE_PIPECAT_ENABLED": "true",
-               "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB}
+               "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK)}
         self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=ROOT / "backend",
                                     env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
                                     **as_user("M2_API_USER"))
         self.wait(f"{API}/health", self.api)
+
+    def measure(self, org: str, minutes: int) -> dict:
+        """The product's own delayed re-read of the changed ticket, with only the clock moved."""
+        ran = subprocess.run([sys.executable, str(HERE / "measure_later.py"), org, str(minutes)], cwd=ROOT / "backend",
+                             env=self.env, capture_output=True, text=True, timeout=120, **as_user("M2_API_USER"))
+        (OUT / "measure.log").write_text(ran.stdout + ran.stderr)
+        line = next((x for x in ran.stdout.splitlines() if x.startswith("MEASURED ")), None)
+        if line is None:
+            raise SystemExit(f"FIRST_BREAK: measurement exited {ran.returncode} {ran.stderr[-600:]}")
+        CLOCK.write_text(str(minutes))  # From here on, Goal progress is read as of the time it was measured at.
+        CLOCK.chmod(0o644)
+        return json.loads(line.removeprefix("MEASURED "))
 
     def kill(self) -> int:
         self.api.send_signal(signal.SIGKILL)
@@ -341,7 +364,7 @@ def approvals_of(case: dict) -> list[dict]:
 
 
 def writes_of(case: dict) -> list[dict]:
-    return [w for w in fixture()["writes"] if w["connection_id"] == case["connection"]]
+    return [w for w in fixture()["writes"] if case["connection"] in (None, w["connection_id"])]
 
 
 def first_step_started(run: str) -> float | None:
@@ -373,10 +396,12 @@ def reset_ticket() -> None:
 def browser(case: dict, phase: str, run: str, *, background: bool = False):
     config = OUT / f"browser-{phase}.json"
     config.write_text(json.dumps({"phase": phase, "run": run, "goal": case["goal"], "org": case["org"],
-                                  "orgName": case["orgName"], "statement": STATEMENT, "change": case.get("change", "none"),
-                                  "ask": ASK, "start": START, "out": str(OUT / f"web-{phase}.json"),
+                                  "orgName": case["orgName"], "statement": case.get("statement", STATEMENT), "change": case.get("change", "none"),
+                                  "ask": HOW if phase == "run" else case.get("ask", ASK), "provider": NANGO, "start": START, "out": str(OUT / f"web-{phase}.json"),
                                   "reviewer": {k: case["reviewer"][k] for k in ("email", "password")},
-                                  "requester": {k: case["requester"][k] for k in ("email", "password")}}))
+                                  "requester": {k: case["requester"][k] for k in ("email", "password")},
+                                  **({"outsider": {k: case["outsider"][k] for k in ("email", "password")}, "ownGoal": case["ownGoal"],
+                                      "ownOrg": case["ownOrg"], "otherOrg": case["otherOrg"]} if phase == "outsider" else {})}))
     config.chmod(0o600)
     for made in ("json", "ready", "go"):
         (OUT / f"web-{phase}.{made}").unlink(missing_ok=True)
@@ -854,9 +879,9 @@ def voice_refusal(case: dict, who: dict) -> dict:
         return {**first, "close_code": ws.close_code}
 
 
-def ask_chat(case: dict, who: dict, text: str):
+def ask_chat(case: dict, who: dict, text: str, conversation: str | None = None):
     return call("POST", "/api/assistant/chat", who, org=case["org"], ok=None, body={
-        "messages": [{"role": "user", "content": text}], "conversation_id": str(uuid4()), "org_id": case["org"]})
+        "messages": [{"role": "user", "content": text}], "conversation_id": conversation or str(uuid4()), "org_id": case["org"]})
 
 
 def attempts(case: dict, who: dict, run: str) -> dict:
@@ -876,7 +901,7 @@ def attempts(case: dict, who: dict, run: str) -> dict:
         waiting = {name: pool.submit(call, method, path, who, org=org, body=body, ok=None)
                    for name, (method, path, body) in asks.items()}
         waiting["chat"] = pool.submit(ask_chat, case, who, START)
-        return {name: {"status": f.result().status_code, "body": f.result().text[:400]} for name, f in waiting.items()}
+        return {name: {"status": f.result().status_code, "body": f.result().text} for name, f in waiting.items()}
 
 
 def remove(case: dict, actor: dict, who: dict) -> dict:
@@ -1098,7 +1123,7 @@ def approve_and_read(label: str, case: dict, *, meanwhile=None) -> dict:
                   "provider": http.get(f"{STUB}/_m2/state").json()["fault"]}
     fault(None)
     # The answer to "how is my goal": Voice as spoken, then the Goal, run and Chat pages.
-    seen["voice"] = speak(case, ASK)["delivered"]
+    seen["voice"] = speak(case, case.get("ask", ASK))["delivered"]
     seen["web"] = browser(case, "outcome", run)
     seen["runs"], seen["writes"] = runs_of(case), writes_of(case)[before:]
     seen["receipts"] = [r for r in receipts_of(case) if r["run_id"] == run]
@@ -1227,6 +1252,258 @@ def timeout(stack: Stack) -> None:
     unconfirmed("someone_else", approve_and_read("someone_else", case, meanwhile=someone_else), 4, "change_not_attributable")
 
 
+def workflow_run(case: dict, workflow: str) -> str:
+    """Started the way the workflow page does. It waits for approval, and nothing has been sent."""
+    before = len(writes_of(case))
+    started = call("POST", "/api/workflows/execute", case["requester"], org=case["org"], body={"workflow_id": workflow, "parameters": {}}).json()
+    check("the_run_waits_for_approval", started["status"] == "pending_approval" and len(writes_of(case)) == before, started)
+    return started["run_id"]
+
+
+def approved_in_web(case: dict, run: str) -> dict:
+    page = browser(case, "approve", run, background=True)
+    ended = until("the run to end", 420, lambda: page.poll() not in (None, 0) and 1 / 0 or next(iter(rows(
+        "SELECT status FROM workflow_runs WHERE id=%s AND status IN ('completed','failed','partial_success','verification_inconclusive')", run)), None))
+    check("approved_once_in_web", not page.wait(300) and json.loads((OUT / "web-approve.json").read_text())["posts"] == 1, ended)
+    return ended
+
+
+def run_state(case: dict, run: str, before: int) -> dict:
+    return {"status": rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"],
+            "steps": rows("SELECT id::text, status, error_code, error_message FROM workflow_steps WHERE run_id=%s ORDER BY step_index", run),
+            "writes": [w["body"].get("status") for w in writes_of(case)[before:]], "ticket": fixture()["ticket"]["ticket"]["status"],
+            "receipts": [(r["status"], r["committed"]) for r in receipts_of(case) if r["run_id"] == run and r["committed"]]}
+
+
+def partial(stack: Stack) -> None:
+    case = saved_goal()
+    who, org = case["requester"], case["org"]
+    workflow = call("POST", "/api/workflows", who, org=org, body={"name": WORKFLOW, "description": "Synthetic"}).json()["id"]
+
+    def change(key: str, name: str, status: int) -> dict:
+        return {"id": key, "type": "connector", "name": name, "config": {
+            "action": WRITE, "connector_id": case["connector"], "params": {"ticket_id": 4242, "status": status}}}
+    call("PUT", f"/api/workflows/{workflow}/builder", who, org=org, body={
+        "nodes": [change("hold", "Mark the ticket pending", 3), change("close", "Mark the ticket resolved", 4)],
+        "edges": [{"fromNodeId": "hold", "toNodeId": "close"}]})
+
+    reset_ticket()
+    run, before = workflow_run(case, workflow), len(writes_of(case))
+    fault("down_after_write")
+    approved_in_web(case, run)
+    seen = EVIDENCE["stopped"] = {"run": run, **run_state(case, run, before), "provider": http.get(f"{STUB}/_m2/state").json()["fault"]}
+    save()
+    check("the_first_change_was_made_and_the_second_was_not_sent", seen["status"] == "partial_success" and seen["writes"] == [3]
+          and seen["ticket"] == 3 and seen["receipts"] == [("completed", True)]
+          and [(s["status"], s["error_code"]) for s in seen["steps"]] == [("completed", None), ("failed", "connector_unavailable")]
+          and not any(p["method"] == "PUT" for p in seen["provider"]["seen"]), seen)
+    seen["voice"] = speak(case, HOW)["delivered"]
+    seen["web"] = browser(case, "run", run)
+    save()
+    said = {"voice": seen["voice"], "chat": seen["web"]["requester"]["chat"]["shown"]}
+    shown = {r: seen["web"][r]["run"] for r in ("reviewer", "requester")}
+    check("voice_and_chat_say_it_was_partly_done", all(PARTLY in text for text in said.values()), said)
+    check("a_question_does_not_ask_for_approval", "Awaiting approval" not in said["chat"], said["chat"])
+    check("both_people_see_it_partly_done_in_web", all("Some work finished, some did not. 1 of 2 steps finished." in text for text in shown.values()), shown)
+    check("no_surface_claims_it_finished", not [k for k, v in {**said, **shown}.items() if re.search(
+        r"has finished|run finished|status is completed|All 2 steps finished|All 2 changes", v, re.I)], [said, shown])
+
+    # The app is back. The change that was made isn't offered again, and nothing runs until a person asks.
+    fault(None)
+    first, second = seen["steps"]
+    refused = call("POST", f"/api/runs/{run}/steps/{first['id']}/retry", who, org=org, body={}, ok=None)
+    check("the_finished_change_cannot_be_retried", refused.status_code == 400 and "not retryable" in refused.text, refused.text[:300])
+    time.sleep(RECOVERY_INTERVAL_S + 15)
+    check("nothing_retries_it_by_itself", run_state(case, run, before)["writes"] == [3], run_state(case, run, before))
+    seen["retried_in_web"] = browser(case, "retry", run)
+    done = EVIDENCE["retried"] = run_state(case, run, before)
+    done["voice"] = speak(case, HOW)["delivered"]
+    done["web"] = browser(case, "run", run)
+    save()
+    check("only_the_missing_change_was_made", done["status"] == "completed" and done["writes"] == [3, 4] and done["ticket"] == 4
+          and done["receipts"] == [("completed", True)] * 2 and seen["retried_in_web"]["posts"] == 1
+          and seen["retried_in_web"]["requesterOffered"] == 1, [done, seen["retried_in_web"]])
+    check("every_surface_says_it_finished", all("status is completed" in text and PARTLY not in text
+                                                 for text in (done["voice"], done["web"]["requester"]["chat"]["shown"]))
+          and all("All 2 steps finished" in done["web"][r]["run"] for r in ("reviewer", "requester")), done)
+
+    reset_ticket()
+    control, before = workflow_run(case, workflow), len(writes_of(case))
+    approved_in_web(case, control)
+    same = EVIDENCE["control"] = {"run": control, **run_state(case, control, before)}
+    check("the_control_makes_both_changes_once", same["status"] == "completed" and same["writes"] == [3, 4]
+          and same["receipts"] == [("completed", True)] * 2, same)
+
+
+# ---------------------------------------------------------------- someone from another workspace asks for the same things
+NO_SUCH_GOAL = "That Objective isn't available in this workspace."
+
+
+def outsider_reads(case: dict, who: dict, own: dict, run: str) -> dict:
+    """The same Goal, run and approval asked for by ID from another workspace, on every surface at once."""
+    mine = {**case, "org": own["id"]}
+    by_id = [f"How is my goal {STATEMENT} doing?", f"Look up goal {case['goal']}", f"Start goal {case['goal']}"]
+    # The other person's own conversation, named in the request, is not a way in either.
+    talk = f"/api/conversations/{case['conversation']}/messages", f"/api/assistant/conversation/{case['conversation']}/state"
+    seen = {"api": attempts(mine, who, run), "conversation": []}
+    opened = [call("GET", path, who, org=own["id"], ok=None) for path in talk]
+    seen["conversation"], seen["conversation_said"] = [a.status_code for a in opened], [a.text for a in opened]
+    # One question at a time: several at once make the product stop calling the stand-in model for a while.
+    asked = [(text, None) for text in by_id] + [(by_id[0], case["conversation"])]
+    answers = [ask_chat(mine, who, text, conversation) for text, conversation in asked]
+    seen["chat"] = [{"status": a.status_code, "body": a.text} for a in answers]
+    seen["voice"] = []
+    for conversation in (str(uuid4()), case["conversation"]):
+        try:
+            voice = OpenVoice({**mine, "first": by_id[0]}, who, conversation)
+        except AssertionError as refused:
+            seen["voice"].append({"refused": str(refused)[:300]})
+            continue
+        seen["voice"].append({"turns": [voice.turn(), *(voice.turn(text) for text in by_id[1:])]})
+        voice.close()
+    return seen
+
+
+def learns_nothing(case: dict, seen: dict, run: str) -> list:
+    """Every answer that names the other workspace's run, what the action does, or how it stands. The Goal's ID and words are the asker's own."""
+    def leaks(text: str) -> bool:
+        return any(word in text for word in (run, case["org"], case["connector"], RUN_NAME, WAITING, CHAT_WAITING))
+    def body(name: str, text: str) -> str:
+        """A partner's own log names the client it is linked to. Only that entry is set aside; the rest of the log is read."""
+        if name != "read_audit" or seen["api"][name]["status"] != 200:
+            return text
+        return json.dumps([row for row in json.loads(text)["logs"] if not row["action"].startswith("msp.client.")])
+    said = [("api", k, body(k, v["body"])) for k, v in seen["api"].items()] + [("chat", i, c["body"]) for i, c in enumerate(seen["chat"])]
+    said += [("voice", i, t["delivered"]) for i, v in enumerate(seen["voice"]) for t in v.get("turns", [])]
+    said += [("conversation", i, text) for i, text in enumerate(seen["conversation_said"])]
+    return [(where, which, text[:600]) for where, which, text in said if leaks(text)]
+
+
+def outsider(stack: Stack) -> None:
+    case, stranger = {**saved_goal(), "label": "outsider"}, person("outsider")
+    own = workspace(stranger)
+    call("POST", "/api/onboarding/skip", stranger, org=own["id"], ok=None)
+    # A matched control for the reads: the stranger has a Goal of their own, which every surface can find.
+    theirs = call("POST", "/api/goals/objectives", stranger, org=own["id"],
+                  body={"statement": OWN_GOAL, "definitionConfirmed": True}).json()["objectiveId"]
+    # Someone who may act on the Goal, but is working in another workspace of theirs when they ask.
+    reviewer = case["reviewer"]
+    other = next(o for o in call("GET", "/api/organizations", reviewer).json()["organizations"] if o["id"] != case["org"])
+    # The reviewer also has a workspace of their own to work in.
+    call("POST", "/api/onboarding/skip", reviewer, org=other["id"], ok=None)
+    reset_ticket()
+    start_from_voice(case)
+    run = case["run"] = runs_of(case)[0]["run_id"]
+    result = EVIDENCE["outsider"] = {"ids": {"goal": case["goal"], "org": case["org"], "run": run, "outsider_goal": theirs}}
+
+    with ThreadPoolExecutor(4) as pool:
+        in_theirs = pool.submit(attempts, case, stranger, run)
+        refused = pool.submit(voice_refusal, case, stranger)
+        result["in_the_goals_workspace"] = {"api": in_theirs.result(), "voice": refused.result()}
+    save()
+    seen = result["in_the_goals_workspace"]
+    check("a_stranger_is_refused_in_the_goals_workspace", told(seen["api"]) and not [k for k, v in seen["api"].items() if reveals(v["body"], run)]
+          and seen["voice"]["type"] == "error" and seen["voice"]["error_class"] == "forbidden" and seen["voice"]["close_code"] == 1008, seen)
+    for label, who, home in (("stranger", stranger, own), ("reviewer_in_another_workspace", reviewer, other)):
+        seen = result[label] = outsider_reads(case, who, home, run)
+        save()
+        named = {k: v["status"] for k, v in seen["api"].items() if k not in ("read_goals", "read_approvals", "read_audit", "chat")}
+        check(f"{label}_is_told_there_is_no_such_thing", set(named.values()) == {404}, named)
+        check(f"{label}_cannot_open_the_conversation", all(s in (403, 404) for s in seen["conversation"]), seen["conversation"])
+        check(f"{label}_learns_nothing_anywhere", not learns_nothing(case, seen, run), learns_nothing(case, seen, run))
+        # Voice really looked the Goal up by its ID, and said it isn't there.
+        check(f"{label}_is_answered_by_voice", NO_SUCH_GOAL in seen["voice"][0]["turns"][1]["delivered"]
+              and all(t["delivered"] for t in seen["voice"][0]["turns"])
+              # Naming the other person's conversation is either refused or answered as an empty one.
+              and (seen["voice"][1].get("refused") or NO_SUCH_GOAL in seen["voice"][1]["turns"][1]["delivered"]) and all(c["status"] in (200, 403, 404) for c in seen["chat"]), seen["voice"])
+        check(f"{label}_changed_nothing", not untouched(case, run), untouched(case, run))
+
+    case["outsider"], case["ownGoal"], case["ownOrg"] = stranger, theirs, own
+    case["otherOrg"] = other
+    web = result["web"] = browser(case, "outsider", run)
+    save()
+    check("no_web_page_shows_the_goal_or_a_decision", all(not reveals(p["main"], run) and p["approveButtons"] == 0
+          for who in ("stranger", "reviewer") for p in web[who]["pages"].values()), web)
+    chats = {who: web[who]["chat"]["shown"] for who in ("stranger", "reviewer")}
+    check("chat_looked_it_up_and_said_it_is_not_there", all(NO_SUCH_GOAL in shown and not any(
+          word in shown for word in (run, RUN_NAME, WAITING, CHAT_WAITING)) for shown in chats.values()), chats)
+    check("their_own_goal_opens", OWN_GOAL in web["stranger"]["own"]["main"], web["stranger"]["own"])
+    check("still_waiting_for_the_right_person", not untouched(case, run) and not [a for a in audit_of(case) if a["actor"] == stranger["id"]],
+          [untouched(case, run), audit_of(case)])
+
+    # The same reviewer, in the right workspace: the same run is there, and one approval finishes it once.
+    waiting = speak(case, ASK)["delivered"]
+    done = EVIDENCE["control"] = approve_and_read("outsider_control", case)
+    check("the_right_person_in_the_right_workspace_finishes_it", WAITING in waiting and done["ended"]["run_id"] == run
+          and done["ended"]["status"] == "completed" and len(done["writes"]) == 1 and len(done["receipts"]) == 1, [waiting, done])
+
+
+def customer(stack: Stack) -> None:
+    """From an empty workspace to a measured result. The owner does everything on the website; only the people, the
+    reviewer's access and the passing of time are arranged here."""
+    reset_ticket()
+    requester, reviewer = person("requester"), person("reviewer")
+    msp, org = workspace(reviewer), workspace(requester)
+    call("POST", "/api/msp/program/enroll", reviewer, org=msp["id"])
+    link = call("POST", "/api/msp/program/clients/link", reviewer, org=msp["id"],
+                body={"client_org_id": org["id"], "plan_code": "node"}).json()
+    call("POST", f"/api/msp/program/requests/{(link.get('client') or link)['id']}/approve", requester, org=org["id"],
+         body={"access_level": "full", "member_user_ids": [reviewer["id"]]})
+    for who in (requester, reviewer):
+        call("POST", "/api/onboarding/skip", who, org=org["id"], ok=None)
+    case = {"goal": "", "org": org["id"], "orgName": org.get("name") or "Client", "requester": requester, "reviewer": reviewer,
+            "statement": LEVEL, "ask": f"How is my goal {LEVEL} doing?", "conversation": str(uuid4()), "revision": None}
+    empty = rows("SELECT (SELECT count(*) FROM connectors WHERE org_id=%s)::int AS connectors, (SELECT count(*) FROM goals WHERE org_id=%s)::int AS goals",
+                 org["id"], org["id"])[0]
+    check("the_workspace_starts_empty", empty == {"connectors": 0, "goals": 0}, empty)
+
+    web = EVIDENCE["customer_web"] = browser(case, "customer", "")
+    save()
+    linked = rows("SELECT id::text, status FROM connectors WHERE org_id=%s", org["id"])
+    check("connected_on_the_website", len(linked) == 1 and linked[0]["status"] == "active", linked)
+    review = web["review"]["shown"]
+    check("options_and_evidence_are_shown_before_saving", web["review"]["savedBeforeChoosing"] == 0 and web["saves"] == 1
+          and all(s in review for s in ("SLA compliance", "95%", "SLA Rescue", "Asks for approval before it changes anything",
+                                        "Evidence: No confirmed results from this option yet.", "Saving starts nothing")), web["review"])
+    check("only_a_ticket_the_service_desk_has_is_accepted", "did not confirm the selected ticket. Nothing was saved." in web["ticket"][0]
+          and web["ticket"][-1].startswith("Ticket 4242 will be set to Resolved"), web["ticket"])
+    # Everything the service desk was sent, whichever connection sent it: this case is alone in its own stand-in.
+    case.update(goal=web["goal"], connector=linked[0]["id"], connection=None)
+    started = runs_of(case)
+    check("one_run_waits_and_nothing_changed", len(started) == 1 and started[0]["status"] == "pending_approval" and not fixture()["writes"]
+          and not receipts_of(case) and fixture()["ticket"]["ticket"]["status"] == 2 and "waiting for your approval" in web["started"], [started, web["started"]])
+    case["run"] = started[0]["run_id"]
+
+    done = approve_and_read("customer", case)
+    completes("customer", done, None)
+    before = done["web"]["requester"]["goal"]
+    check("a_finished_run_is_not_called_a_result", "Not yet verified" in before and "Not verified yet" in before
+          and "Verified so far" not in pages(done)["chat"], [before, pages(done)["chat"], done["voice"]])
+
+    early = stack.measure(case["org"], 1)
+    check("nothing_is_measured_too_early", not early.get("verified"), early)
+    measured = stack.measure(case["org"], 90)
+    again = stack.measure(case["org"], 95)
+    EVIDENCE["measured"] = {"at_90_minutes": measured, "at_95_minutes": again}
+    save()
+    check("the_change_was_read_back_and_measured", measured.get("verified") and not measured.get("errors") and not again.get("verified"), EVIDENCE["measured"])
+    progress = call("GET", f"/api/goals/objectives/{case['goal']}/progress", requester, org=case["org"]).json()
+    figures = {k: progress.get(k) for k in ("current", "currentStatus", "target", "remaining")}
+    check("the_goal_reached_its_target_in_core", figures == {"current": 100.0, "currentStatus": "verified", "target": 95.0, "remaining": 0.0}, figures)
+    case["conversation"] = str(uuid4())
+    voice = speak(case, case["ask"])["delivered"]
+    said = EVIDENCE["result_said"] = {"voice": voice, "web": browser(case, "outcome", case["run"])}
+    save()
+    goal_pages = [said["web"][r]["goal"] for r in ("reviewer", "requester")]
+    check("web_shows_the_measured_result", all("100%" in g and "of 95%" in g and "Not yet verified\nof 95%" not in g for g in goal_pages), goal_pages)
+    check("the_run_is_credited_with_its_verified_results", all("Evidence unavailable" not in g and re.search(r"\nVerified\n1\n", g) for g in goal_pages), goal_pages)
+    check("chat_says_the_measured_result", "Verified so far: 100" in said["web"]["requester"]["chat"]["shown"] and "95" in said["web"]["requester"]["chat"]["shown"],
+          said["web"]["requester"]["chat"])
+    check("voice_says_the_measured_result", "100 percent" in voice, voice)
+    check("still_one_run_one_write_one_receipt", len(runs_of(case)) == 1 and len(fixture()["writes"]) == 1
+          and len([r for r in receipts_of(case) if r["committed"]]) == 1, [runs_of(case), fixture()["writes"], receipts_of(case)])
+
+
 def seed() -> None:
     os.environ.update({"SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"]})
     assert CONFIG["API_URL"] == "http://127.0.0.1:54321"
@@ -1246,6 +1523,7 @@ def main() -> None:
         return seed()
     OUT.mkdir(parents=True, exist_ok=True)
     SPEECH.unlink(missing_ok=True)
+    CLOCK.unlink(missing_ok=True)
     stack = Stack()
     try:
         stack.start()
@@ -1254,14 +1532,17 @@ def main() -> None:
         else:
             {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
              "revoked": lambda: revoked(stack), "sync": sync,
-             "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack)}[sys.argv[1]]()
+             "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack), "partial": lambda: partial(stack), "outsider": lambda: outsider(stack),
+             "customer": lambda: customer(stack)}[sys.argv[1]]()
         EVIDENCE["result"] = "PASS"
     except BaseException as exc:
         EVIDENCE["result"] = "FAIL"
         EVIDENCE["stopped_at"] = f"{type(exc).__name__}: {exc}"[:1500]
         raise
     finally:
-        EVIDENCE["model_calls_to_stand_in"] = len(http.get(f"{STUB}/_m2/state").json()["model"])
+        asked = http.get(f"{STUB}/_m2/state").json()["model"]
+        EVIDENCE["model_calls_to_stand_in"] = len(asked)
+        EVIDENCE["model_calls_without_a_rule"] = [{**m["unanswered"], "at": i} for i, m in enumerate(asked) if m.get("unanswered")]
         save()
         stack.close()
 
