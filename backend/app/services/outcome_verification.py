@@ -622,7 +622,7 @@ def verify_sealed_write_readback(
 
         args = dict(sealed_args or {})
         recon = reconcile_uncertain_write(ctx=ctx, invoke_action=action, args=args, confirm_sealed_values=True,
-                                          created_not_before=created_not_before)
+                                          created_not_before=created_not_before, answered=True)
         raw = dict(recon.evidence or {})
         compared = tuple(dict(c) for c in raw.get("compared") or [] if isinstance(c, dict) and c.get("field"))
         common: dict[str, Any] = {

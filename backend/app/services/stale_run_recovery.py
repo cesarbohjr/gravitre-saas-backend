@@ -39,7 +39,7 @@ from typing import Any
 
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
-from app.services.approved_measurement_source import OBSERVED_BEFORE, RECEIPT_SOURCE_ARG
+from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
 
 logger = get_logger(__name__)
 
@@ -56,6 +56,7 @@ class RecoveryDecision:
     reason: str
     interrupted_steps: list[str] = field(default_factory=list)
     write_in_flight: bool = False
+    not_settled: str | None = None  # Why the write could not be confirmed, kept on the audit record.
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -66,6 +67,7 @@ class RecoveryDecision:
             "reason": self.reason,
             "interrupted_steps": list(self.interrupted_steps),
             "write_in_flight": self.write_in_flight,
+            "not_settled": self.not_settled,
         }
 
 
@@ -350,7 +352,6 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
     """Provider read-back with the receipt's bound connector and original args (never raises)."""
     from app.services.outcome_reconciliation import (
         ReconciliationResult,
-        change_is_this_write,
         reconcile_uncertain_write,
     )
     from app.services.tool_service import tool_context_from_step
@@ -409,11 +410,6 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
         )
         if next_step and _deal_read_revision(client, run, receipt, source) != revision:
             return ReconciliationResult("unknown", "approved_source_changed")
-        if (result.state == "applied" and isinstance(source, dict) and OBSERVED_BEFORE in source
-                and not change_is_this_write(source[OBSERVED_BEFORE], sealed,
-                                             (result.evidence or {}).get("record_updated_at"),
-                                             receipt.get("dispatch_committed_at"))):
-            return replace(result, state="unknown", detail="change_not_attributable")
         return result
     except Exception as exc:  # noqa: BLE001
         logger.info("stale_run_reconcile_failed run_id=%s err=%s", run.get("id"), exc)
@@ -787,6 +783,7 @@ def recover_stale_runs(
                         continue
                     logger.info("stale_run_write_not_settled run_id=%s detail=%s",
                                 decision.run_id, settlement.detail)
+                    decision = replace(decision, not_settled=settlement.detail)
                 applied += 1 if _apply(client, decision, now) else 0
                 summary[decision.to_status] = summary.get(decision.to_status, 0) + 1
             except Exception as exc:  # noqa: BLE001

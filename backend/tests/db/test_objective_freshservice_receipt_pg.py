@@ -126,6 +126,12 @@ def _register_lineage(db, step: str) -> None:
     assert db.execute("SELECT step_row_id::text FROM core_planner_step_handoffs").fetchall() == [(step,)], verdict
 
 
+def record_proves_the_write(monkeypatch):
+    """Settle as for an app whose record shows which request changed it. A Freshservice ticket doesn't, so
+    without this its unanswered write stays unconfirmed. What settling does is the same for every app."""
+    monkeypatch.setattr("app.services.outcome_reconciliation.FRESHSERVICE_STATUS_WRITE", None)
+
+
 def approve_directly(db) -> None:
     """The run as an approval leaves it, without driving the route: approved and running, with the
     reviewer's recorded approval (the dispatch commit counts current approve-capable approvers)."""
@@ -330,6 +336,11 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
                               "AND authority_run_id=%s AND invoke_action=%s", (ORG, RUN, ACTION)).fetchone()
             lost = ToolOutcomeUncertainError("provider did not confirm the change", details={
                 "action": ACTION, "params": dict(WRITE), "requires_reconciliation": True, "idempotency_key": key})
+            recon = runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config, exc=lost)
+            # The ticket holds the approved status, but not who changed it.
+            assert (recon.state, recon.detail) == ("unknown", "change_not_attributable")
+            assert committed_run_receipt(client, ORG, RUN, ACTION) is None and progress()["attributedToObjective"] == {}
+            record_proves_the_write(monkeypatch)
             recon = runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config, exc=lost)
             assert recon.state == "applied", recon.as_dict()
             output = runtime._reconciled_step_output(runtime_ctx, recon, config, {}, lost)

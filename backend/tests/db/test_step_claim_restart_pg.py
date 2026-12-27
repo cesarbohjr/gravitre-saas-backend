@@ -368,7 +368,8 @@ SETTLED_TRACE = [CLAIM_RECONCILE, (*READ_BACK, "full"),
                  ("reconcile_write_invoke_idempotency", "completed", "reconciled", None)]
 
 
-def test_restart_reconciles_the_killed_claims_receipt_once(tmp_path):
+def test_restart_reconciles_the_killed_claims_receipt_once(tmp_path, monkeypatch):
+    receipt.record_proves_the_write(monkeypatch)
     with pg_cluster(*_schema()) as pg, _connect(pg.host, pg.port) as db:
         registered, receipt_id = _kill_after_effect(pg, db, tmp_path)
         client = Client(db)
@@ -422,6 +423,11 @@ def _assert_refused_readback(tmp_path, readback):
         assert _links(db) == [(registered,)]
 
 
+def test_a_matching_ticket_after_a_kill_stays_unconfirmed(tmp_path):
+    """The ticket holds the approved status, but doesn't say which request put it there."""
+    _assert_refused_readback(tmp_path, "full")
+
+
 def test_incomplete_readback_cannot_settle_the_receipt(tmp_path):
     _assert_refused_readback(tmp_path, "incomplete")
 
@@ -445,7 +451,7 @@ def test_generic_refusal_neither_reconciles_nor_dispatches(tmp_path):
         assert _links(db) == [(registered,)]
 
 
-def test_settled_restart_readback_status_and_operations(tmp_path):
+def test_settled_restart_readback_status_and_operations(tmp_path, monkeypatch):
     """Customer readback after the restart settles: the interrupted attempt is told apart, read-only.
 
     Runs the real execution-outcome finalizer, then reads the supported customer paths: run
@@ -460,6 +466,7 @@ def test_settled_restart_readback_status_and_operations(tmp_path):
     from app.routers import workflows
     from app.services import stale_run_recovery
 
+    receipt.record_proves_the_write(monkeypatch)
     with pg_cluster(*_schema()) as pg, _connect(pg.host, pg.port) as db:
         registered, receipt_id = _kill_after_effect(pg, db, tmp_path)
         db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")

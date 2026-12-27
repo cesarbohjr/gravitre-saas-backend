@@ -5,7 +5,8 @@ import re
 from typing import Any
 
 RECEIPT_SOURCE_ARG = "_approved_measurement_source"
-# On that source: what the record held just before the write. Never part of the source's identity.
+# On that source: what the record held just before the write, for whoever checks an unconfirmed one.
+# It proves nothing about who changed the record, and is never part of the source's identity.
 OBSERVED_BEFORE = "observed_before"
 READ_EXPECTED_SOURCE = "_expected_measurement_source"
 
