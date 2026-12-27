@@ -124,3 +124,26 @@ Return the screenshots and per-step notes above. Steps 1–5 are for the existin
 
 **Status today.** Every row in A–F is NOT RUN. Front will mark a row passed only when a reviewer returns the evidence
 above for the named build.
+
+## G. M2: signed-in Goal and approval journey with a screen reader
+
+Added 2026-12-27 for M2-16b. **Owner: Front.** A person runs this with a real screen reader, on NVDA with Chrome (Windows) or VoiceOver with Safari (macOS), whichever the supported launch matrix requires. That matrix is not written down in one place yet; Front confirms it before the session. `FRONT_QA_MATRICES.md` section 2 lists both pairings.
+
+Setup: the pinned M2 commit on a non-production origin, one synthetic workspace, one account that starts the Goal and one that approves. Keyboard only. If no machine or tester is available the row stays **BLOCKED**; it is not passed or waived. Automated checks and simulated screen readers do not count.
+
+| Step | Do | Expect to hear |
+|---|---|---|
+| G1 | Sign in as the person who starts the Goal and open the Goal | The page title, the Goal's name and its state |
+| G2 | Read the plan options and the evidence for them, then start the Goal | Each option and its evidence, the start control's name, and that the run now waits for an approver |
+| G3 | Sign in as the approver and find the waiting decision | That a decision is waiting on you, what it will change, and both controls by name |
+| G4 | Reject one run with a reason | The reason field's label, the result, and focus landing somewhere sensible |
+| G5 | Approve another run | The result announced once, and "decision recorded" not read as "finished" |
+| G6 | Return to the Goal after the run ends | The outcome, and whether it has been verified |
+| G7 | Have an admin remove the approver, then try to approve | "You no longer have access to this workspace. Nothing was done." |
+
+Pass: every step completes by keyboard, every control has a name, role and state, every state change is announced, and focus is never lost.
+
+| Pairing | Tester | OS and version | Browser and screen reader versions | Build | Result |
+|---|---|---|---|---|---|
+| NVDA with Chrome, Windows | none named | | | | **BLOCKED**: no tester, no machine, no non-production origin |
+| VoiceOver with Safari, macOS | none named | | | | **BLOCKED**: same |

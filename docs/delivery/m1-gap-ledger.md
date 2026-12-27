@@ -2437,4 +2437,130 @@ Commit `9675cf568e1a6864169c08caf71193e417ebf177`, tree `27c6d422290143010dbeb35
 - If the call drops before Voice speaks the refusal, its recovery line may be vague. Found by reading, not reproduced.
 - Chat was not exercised. The Voice client is scripted, and speech, the language model and Freshservice are stand-ins.
 
-**Next M2 slice.** Access revocation across Web, Chat and Voice, as its own slice. Owner: Core, Front and Voice. Status: OPEN.
+**Next M2 slice.** Access revocation across Web, Chat and Voice. Done below as slice 5.
+
+### M2 slice 5 — a reviewer loses access while a Voice-started Goal waits, on Web, Chat and Voice (2026-12-27)
+
+**Verdict: PENDING.** The revocation journey passed in CI on `7b47007a`. Checks on the final code are still running. Synthetic data, for the one-process server used today. This does not complete M2.
+
+Commit `ce24b5b2c61449cc2eb82ad2bb9636fccf4b91a0`, tree `f7bd43c9bd460971e1da7d8abc8ee482461f9b56`. The slice landed in `e32b6e38`, `7b47007a`, `d7a2e01f` and `ce24b5b2`. Owner: Core, Front, Voice and Integration.
+
+| Check | Run | Commit | Result |
+|---|---|---|---|
+| Revocation, denial, sync and reconnect journeys | [52057556334](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52057556334) | `7b47007a` | PASS. Recovery and timing still running |
+| Web regression and build | [52057556323](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52057556323) | `7b47007a` | PASS |
+| Backend regression | [52057556332](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52057556332) | `7b47007a` | PASS |
+| All six journeys, with the stricter page check | [52058231584](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058231584) | `d7a2e01f` | RUNNING |
+| Backend regression | [52058611008](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058611008) | `ce24b5b2` | RUNNING. One job stopped at a Docker download error before its tests began, so it has no result yet |
+| MSP browser journey | [52058610940](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058610940) | `ce24b5b2` | RUNNING |
+
+| Surface | Result | Evidence |
+|---|---|---|
+| Before the change | PASS | The reviewer, on their own account, saw the Goal's run waiting for approval in Web, Chat and Voice, and kept all three open. The owner then removed only that reviewer, with the normal Remove member action |
+| Web, page already open | PASS | Approve returned 403 and recorded nothing. The page said "You no longer have access to this workspace. Nothing was done." Without a reload the run details cleared and the approve button went. The open Goal page stopped showing the Goal |
+| Chat, already open | PASS | 403 and the same sentence, no Goal details, nothing started |
+| Voice, call already open | PASS | On the next turn Voice spoke the same sentence, started nothing and ended the call |
+| Voice, reconnect | PASS | Checked separately. The reconnect was refused with the same sentence |
+| Retries and a new sign-in | PASS | Direct reads, approve, reject, run again, replan and confirm stayed refused, and signing in again restored nothing |
+| Owner's view | PASS | Same Goal, one run, same approval still pending. The audit names the owner and the removed member and has no decision. No write, no receipt, no second run |
+| Reviewer made a viewer instead | PASS | They can still read that the run waits, as viewers may. Approve and replan returned 403. Chat and Voice said who can start a Goal, and started nothing |
+| Person who started the Goal is removed, then another reviewer approves | PASS | The approval was accepted, then the run stopped before the write with `trigger_not_member`. No write and no receipt |
+| Matched authorized control | PASS | One write and one durable receipt. Chat and Voice still answered |
+
+**What changed**
+- Removal used to leave a member's access working for up to 20 seconds, because the workspace lookup was remembered. Any membership or role change now forgets it at once, including a lookup already in progress. No permission rule was loosened and there is no second permission check.
+- Web, Chat and Voice give one sentence for lost access. Web keeps it on screen when the app moves the person to another workspace.
+- A viewer could replan a Goal. Replanning now follows the same role rule as starting one. One existing test now expects that earlier 403 instead of 409.
+- Any Chat reply that used knowledge search failed to display. A field the browser's chat library rejects was removed.
+- When a partner (MSP) is detached, their people now lose access immediately instead of after billing. A detach that fails partway can be retried; before, a retry did nothing and access could remain. Ending a partnership while it is being approved, by withdrawal, decline or detach, no longer leaves partner access behind: the approval takes its grants back, or the later request is refused. Covered by unit tests on an in-memory database, not by the journey or on Postgres.
+
+**Review.** An independent AI reviewer started by this session rejected the first version of the slice and the first version of the partner detach fix. The faults it found were fixed, and it accepted the final code, including the fix for overlapping approval and detach.
+
+**Gaps**
+- If the server ever runs as several processes, another process can keep a removed member's access for up to 20 seconds.
+- If an approval and a detach overlap and the database fails or the server stops during the clean-up, partner access can remain and a retry does nothing. Remove that person through normal member removal.
+- If billing fails after a partner is detached, a retry does not redo billing or write the audit entry. If an approval and a detach overlap, the partner can be billed for one client too many until the next sync. After a partial failure or two detaches at once, the audit entry can leave out people who were removed.
+- An idle Voice call stays open until its next turn, and a removal partway through a turn was not exercised.
+- After a refusal, the workspace name and approval counts can stay on the page until it reloads. Pauses inside a run were not exercised.
+- A new sign-in after removal shows the person's own workspace, not the removal sentence. Switching accounts without a reload was not exercised. If the platform-admin lookup is down, a platform admin may be told access was removed.
+- General Chat, in its default floating window, runs in Fast mode, which has no Goal tools. Chat was exercised from an agent's page.
+- Viewers can still create, plan and edit Goals through other routes. They cannot start or approve one.
+- Speech, the language model and Freshservice are stand-ins, and the Voice client is scripted. The stand-in model repeats the tool's result, so this does not show how a real model would word it.
+
+**Next.** The [M2 checklist](#m2-checklist-against-existing-evidence-2026-12-27) below sets the order. No new run starts before it.
+
+### M2 checklist against existing evidence (2026-12-27)
+
+Every requirement in the Master Plan's M2 section, mapped to what already exists. No test was run to write this. **M2 is OPEN.** Of 22 rows, 0 are met on a final build: 6 SCOPED PASS, 9 PARTIAL, 2 MISSING, 3 BLOCKED, 2 NOT STARTED.
+
+- **SCOPED PASS** means it passed for one Play, on synthetic data, on the commit named. It does not certify the final build.
+- **PARTIAL** means some proof exists and the missing part is named.
+- **MISSING** means only unit or integration tests exist, not a signed-in journey.
+- **BLOCKED** means it needs a person, machine, device or certificate that nobody has provided. It is not passed and not waived.
+- **NOT PASSED** means the requirement stands and has not been met.
+
+| ID | Requirement | Status | Existing evidence | What is missing |
+|---|---|---|---|---|
+| M2-01 | Connect an authorized system | PARTIAL | Journeys connect Freshservice through the real API against a stand-in provider | A customer doing it in the browser, inside the full journey |
+| M2-02 | State an objective on a surface | PARTIAL | A saved Goal is started by Voice (slices 1 to 5) | The Goal itself was created through the API |
+| M2-03 | Review evidence-backed options | PARTIAL | M1 S2 and saved-decision checks on `e03579a4` (51979601646, 51979601677) | A person reviewing the options and their evidence on screen, then choosing |
+| M2-04 | Route an eligible action for approval | SCOPED PASS | Slices 1, 3 and 4: Voice start, separate reviewer, Web approval | Final build only |
+| M2-05 | The same verified result on every supported surface | PARTIAL | Web and Voice agree on the run, approval and outcome (slices 1, 3). Chat reads the waiting run (slice 5) | Chat showing the finished result. A measured, verified business result: these journeys end with measurements still being confirmed |
+| M2-06 | Unavailable connector | MISSING | Unit tests refuse a disconnected connector before any write, for example `test_write_connector_readiness.py` | A waiting Goal whose app is disconnected or down, checked on Web, Chat and Voice |
+| M2-07 | Approval denial | SCOPED PASS | Slice 4, [52048194716](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52048194716) | Rejection at a pause inside a run |
+| M2-08 | Revoked access | PARTIAL | Slice 5 above. The journey passed on `7b47007a` | Results on the final code, then the gaps listed in slice 5 |
+| M2-09 | Cross-tenant and wrong-workspace requests | PARTIAL | The MSP browser journey covers a wrong workspace and a rival workspace on Web. M1 covers no cross-tenant effect. Many unit tests | An outsider asking for the same Goal, run and approval through Chat and Voice |
+| M2-10 | Worker restart | SCOPED PASS | Slice 1: the server was killed after the write and the run recovered | Final build only |
+| M2-11 | Replay | SCOPED PASS | Slices 1 and 3: one write and one receipt after repeats | Final build only |
+| M2-12 | Disconnection | SCOPED PASS | Slice 3: the Voice socket dropped and reconnected | A silent network loss was not tested |
+| M2-13 | Connector timeout | MISSING | Unit tests: a write that times out is reported as uncertain and not retried, `test_outcome_ownership_write_safety.py` | A write that times out in the journey, once when the provider applied it and once when it did not |
+| M2-14 | Partial completion | PARTIAL | Slice 1 covers an interruption between the write and its receipt. Unit tests cover partial runs | A run where one step succeeds and a later one fails, reported honestly on every surface |
+| M2-15 | No lost work, unauthorized or duplicate effect, or false completion | PARTIAL | Held in slices 1 to 5 | Closes when M2-06, 09, 13 and 14 do |
+| M2-16a | Accessibility, automated | PARTIAL | WCAG checks found no serious issue on 16 pages in three browsers, run locally on fixtures at an older commit (`FRONT_T4_VERIFICATION.md`). No CI workflow runs them | The same checks in CI on the final build |
+| M2-16b | Accessibility, real screen reader | **BLOCKED** | None. Owner: Front | A tester runs the [signed-in Goal and approval journey](FRONT_HUMAN_VERIFICATION_CHECKLIST.md#g-m2-signed-in-goal-and-approval-journey-with-a-screen-reader). No tester or machine is named |
+| M2-17 | Signed desktop | **BLOCKED** | Unsigned Linux QA build only. Owner: Desktop | The signed installer on a clean machine for each system in the table below. No certificates, signed installer or machines are available |
+| M2-18 | Voice, synthetic | SCOPED PASS | Slices 1, 3 and 5; simulated Voice 51979601618 on `e03579a4` | Final build only. This is not microphone or playback proof |
+| M2-19 | Voice on physical devices | **BLOCKED** | None. Owner: Voice | See the separate rows below |
+| M2-20 | Every named assertion on one pinned commit and tree, evidence retained | NOT STARTED | Evidence today is spread over several commits | One final run of the required checks on the pinned build |
+| M2-21 | Independent engineering review of that exact build | NOT STARTED | Per-slice AI reviews only | See "Independent review" below |
+
+**Remaining work, grouped**
+
+| # | Work | Closes | Needs |
+|---|---|---|---|
+| 1 | Connector down, then connector timeout, in one harness case set | M2-06, M2-13 | Engineering |
+| 2 | One step succeeds and a later step fails | M2-14, and M2-15 with 1 and 3 | Engineering |
+| 3 | An outsider and a wrong workspace on Web, Chat and Voice | M2-09 | Engineering |
+| 4 | One full customer journey in the browser, from connecting to the same verified result on Web, Chat and Voice | M2-01, 02, 03, 05 | Engineering |
+| 5 | Run the existing accessibility checks in CI | M2-16a | Engineering |
+| 6 | Screen-reader journey, signed desktop, Voice on devices | M2-16b, 17, 19 | A tester, machines, devices and certificates |
+| 7 | Pin one build, run every engineering check once, independent review | M2-20, M2-21 | 1 to 5 |
+
+**Signed desktop, by system (M2-17).** The systems come from the release-ready rule in `FRONT_006_DESKTOP_RUNBOOK.md`. The Desktop owner confirms which are in scope. A row passes only with the signed installer on a clean machine.
+
+| System | Tester | Exact OS version | Build and installer hash | Result |
+|---|---|---|---|---|
+| Windows 10 x64 | none named | | | **BLOCKED**: no signing certificate, no clean machine |
+| Windows 11 x64 | none named | | | **BLOCKED**: same |
+| macOS, Apple silicon | none named | | | **BLOCKED**: no Developer ID or notarization, no clean Mac |
+| macOS, Intel | none named | | | **BLOCKED**: same |
+
+**Voice on devices (M2-19), each against its original criterion.** Synthetic audio does not count for any row.
+
+| # | Requirement | Original criterion | Status |
+|---|---|---|---|
+| VD-1 | Interruption | 300 ms p95 on a physical device | **NOT PASSED**. Deferred to after production by the [founder decision of 2026-12-26](#final-build-scope-and-r2-source-rule--2026-12-26-utc). Threshold unchanged, no speed claim |
+| VD-2 | First audible response | 500 ms p50 to the first meaningful sound, 5 s p50 for plan-only, under the original conditions (Master Plan, Voice gates) | **BLOCKED**: device and tester. No deferral is recorded for this row |
+| VD-3 | Multi-turn conversation | Five consecutive multi-turn acceptance cases with genuine device evidence (Master Plan, Voice gates) | **BLOCKED**: same. No deferral is recorded |
+| VD-4 | Listening quality | On a real device: no clipped or repeated syllables, stale playback, unauthorized speech or bleed between turns (Voice plan, VE-02) | **BLOCKED**: same. No deferral is recorded |
+| VD-5 | Desktop microphone | One permission prompt, and the four failure messages each show their own fix (Desktop runbook, row 5) | **BLOCKED**: needs the signed desktop build |
+| VD-6 | Long conversation | 20 minutes on iOS Safari and on desktop, with production speech providers and the owner's sign-off (Voice plan, V7) | NOT RUN. Its own criterion places it after deployment |
+| VD-7 | Phone app microphone and in-car audio | Rows F6 and F7 in `FRONT_HUMAN_VERIFICATION_CHECKLIST.md` | NOT RUN. The phone app and Driving mode (FRONT-007) are after launch in `FRONT_MASTER_PLAN_CROSSREF_2026-12-11.md` |
+
+**Independent review (M2-21).** Owner direction, 2026-12-27:
+- The reviewer is a separate, read-only AI reviewer that wrote none of the changes and produced none of the evidence. Agents that reviewed slices 1 to 5 suggested fixes along the way, so M2 uses a new one.
+- Before the review is assigned, the reviewer must open the pinned commit and download the original CI artifacts itself. Downloading was checked on 2026-12-27 with artifact 17952160452, and its digest matched. M2 journey artifacts expire 30 days after a run, but the full backend and web artifacts expire after 7. The review must start inside that window, or those checks must be run again.
+- The reviewer rules on every required row and withholds sign-off if anything is missing. A BLOCKED or NOT PASSED row therefore keeps M2 open.
+- This counts as independent engineering review. It does not replace hands-on results or customer acceptance.
+
+Live-provider checks stay DEFERRED until an authorized deployment and are not counted here. This does not reopen M1 or authorize a release.
