@@ -2360,3 +2360,37 @@ Verdict: **PASS** for this slice. It is not M2 certification or a release go-ahe
 - The M1 Freshservice and CREATE journeys and the MSP browser journey were not rerun. The two paths that start them were pushed separately with `[skip ci]`.
 
 **Open finding, not changed.** A scheduled knowledge sync runs only once per connection: the first run sets the status to "healthy", and the scheduler selects only "active". Confirmed on real PostgreSQL. Fixing it makes syncs recur, which adds provider and indexing usage, so it needs an owner decision.
+
+### M2 slice 3: Voice drops and reconnects while the Goal waits for Web approval · 2026-12-27 UTC
+
+Verdict: **PASS** for this slice. It is not M2 certification or a release go-ahead.
+
+| Field | Value |
+| --- | --- |
+| Commit / tree | `75b3bbab2025909185dfd8d84b0cebbdc2f235ce` / `37901cd6c4dd67d18a2318d66d61d5eb9077d9fd` |
+| Track, milestone | Voice, Front, Core, Integration; M2 |
+| Requirement | Master Plan M2: disconnection, no lost committed work, no duplicate effect, one consistent result across surfaces. PARTIAL: one Play and one disconnect point |
+| Overlap checked | Earlier reconnect tests use stand-in state. Slice 1 closed its Voice sockets cleanly between turns. Neither covered this case |
+| Joined journey | [run 52040570646](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52040570646): `reconnect` (`sha256:21653962…967a`), `recovery` (`sha256:d17a042d…8b84`), `sync` (`sha256:a6dcbed0…f303`) and `timing` (`sha256:e98d40ec…d328`) passed. All four ran because they share the changed harness |
+| Backend checks | Not rerun. No product code changed since `a012aa86`, where they passed |
+| Reviewer | A separate AI agent started by the implementing session, not an outside or human reviewer: ACCEPT with findings. The fixes made afterwards were not reviewed again |
+
+| Result | Verdict | Evidence |
+| --- | --- | --- |
+| Same Goal, run and approval after the reconnect | PASS | The Voice socket was aborted as soon as the run was saved. On the same conversation, Voice said the run is waiting for approval. Core kept one run and the same approval record. The run and Goal pages showed that run waiting, for both people |
+| Asking again | PASS | Voice answered "already started". No second run or approval appeared |
+| No write before approval | PASS | No external write, receipt or recorded approval, checked after the reconnect, after asking again and after the Web readback |
+| One effect, one receipt | PASS | One approval through the browser. One external write, one committed receipt on the same run, and the ticket resolved |
+| Voice and Web agree | PASS | Both reported the run approved and finished, with the same number of measurements still being confirmed |
+
+**What changed.** Tests only: a `reconnect` case in the existing journey, a "waiting" page check in the existing browser spec, and three Voice files added to the workflow's path filter. No product fix was needed, and no second execution or recovery path was added.
+
+**Corrected in the test before the push.** Voice results are read from the reconnected socket, not the server's speech log, which can hold words from the lost connection. A check that depended on how much of the reply had arrived was removed because it could fail by timing. The approval check now follows one approval ID from waiting to approved.
+
+**Limits**
+- The Voice client is scripted. The browser microphone, playback and the browser's own automatic reconnect were not exercised.
+- The drop is an aborted local socket, followed at once by a new one. A silent network loss, where the server does not notice, was not tested.
+- The server kept running. Slice 1 covers a server crash.
+- Speech, the language model and Freshservice are stand-ins. Business results stay unverified, and Voice and Web both say so.
+
+**Next M2 slice.** Approval denial, end to end: the reviewer rejects the waiting Goal in Web, nothing is written, Voice and Web both say it was not approved, and asking again does not revive it. Include one defect seen in this journey: the Goal page tells the requester "A decision is waiting on you", although the requester cannot approve their own run. Owner: Core and Front. Status: OPEN.
