@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from pipecat.frames.frames import (
     AggregatedTextFrame,
+    EndWorkerFrame,
     ErrorFrame,
     Frame,
     InterruptionFrame,
@@ -31,6 +32,7 @@ from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.llm_service import LLMService
 from pipecat.utils.text.base_text_aggregator import AggregationType
 
+from app.auth.dependencies import _OrgContextForbidden
 from app.core.logging import get_logger
 from app.services.conversation_tier import should_acknowledge_turn
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
@@ -112,6 +114,7 @@ from app.services.voice_session_service import (
 )
 from app.services.chat_turn_cancel_service import is_stop_requested
 from app.services.turn_cancellation import TurnCancellation, bound_turn_cancellation
+from app.workflows.policy import ACCESS_REMOVED_MESSAGE
 
 logger = get_logger(__name__)
 
@@ -490,6 +493,7 @@ class GravitreCognitiveLLMService(LLMService):
         self._dispatch_diagnostic_sink = None
         # Never assign to self._settings — AIService owns that for Pipecat ServiceSettings.
         self._require_history_access = require_history_access
+        self.access_removed = False
         self._app_settings = app_settings
         self._org_id = org_id
         self._user_id = user_id
@@ -921,6 +925,8 @@ class GravitreCognitiveLLMService(LLMService):
                         "pipecat_voice_cancelled_turn_not_carried_after_write org_id=%s", self._org_id
                     )
                 raise
+            except _OrgContextForbidden:
+                await self._end_for_removed_access()
             except Exception as exc:  # noqa: BLE001
                 # str(exc) stays in the log, which is where a stack-shaped string
                 # belongs. What went downstream before was the same raw exception
@@ -960,6 +966,20 @@ class GravitreCognitiveLLMService(LLMService):
                 self._note_undelivered_outcome()
             return
         await self.push_frame(frame, direction)
+
+    async def _end_for_removed_access(self) -> None:
+        """The speaker is no longer in this workspace: say so, and end the session once it was heard.
+
+        The pipeline finishes the sentence, then AccessRemovedNoticeProcessor
+        gives the client the same words as a final refusal. Nothing of the
+        request was run, stored or carried to another turn.
+        """
+        logger.info("pipecat_voice_access_removed org_id=%s user_id=%s", self._org_id, self._user_id)
+        self.access_removed = True
+        self._carry_user_text = None
+        self._revisable_user_text = None
+        await self._speak_narration_now(ACCESS_REMOVED_MESSAGE, ANSWER)
+        await self.push_frame(EndWorkerFrame(reason="access removed"), FrameDirection.UPSTREAM)
 
     async def _replacement_cancel_intent(self, user_text: str) -> InterruptIntent | None:
         """"Cancel it" on a replacement connection reaches the previous connection's work.

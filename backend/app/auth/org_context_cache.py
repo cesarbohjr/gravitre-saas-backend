@@ -40,13 +40,18 @@ how blockingly) the real check runs:
 TTL is deliberately short — 20s, not the 45-60s used for the connector-
 snapshot / voice-status caches elsewhere in this codebase — because this
 cache backs a security-relevant authorization decision (org membership).
-20s bounds the staleness window for a revoked membership to something
-operationally negligible while still absorbing the real call pattern (many
-calls per second within one active utterance, all sharing one cache key).
+It absorbs the real call pattern (many calls per second within one active
+utterance, all sharing one cache key).
+
+The TTL is not what ends a removed member's access: every membership change
+calls `forget_user_org_context` (through `invalidate_org_and_users`), so the
+next request in this process reads the membership again. The TTL only bounds a
+change made by another server process, or straight in the database.
 """
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
@@ -58,6 +63,10 @@ _TTL_SECONDS = 20
 _CACHE: dict[str, tuple[float, str | None, bool]] = {}
 # key -> in-flight resolution task, for singleflight de-dup of concurrent misses
 _INFLIGHT: dict[str, "asyncio.Task[str | None]"] = {}
+# Moves on every forget: a lookup that began before a membership change must not be cached after it.
+_EPOCH = 0
+# Forgetting runs on worker threads: without this, a request could take the new epoch and join a lookup from before it.
+_LOCK = threading.Lock()
 
 
 def _cache_key(user_id: str, requested_org_id: str) -> str:
@@ -84,9 +93,33 @@ def set_cached_org_context(
     org_id: str | None,
     forbidden: bool,
     ttl_seconds: int = _TTL_SECONDS,
+    epoch: int | None = None,
 ) -> None:
+    """Remember an answer. ``epoch`` is `org_context_epoch()` from before the lookup that produced it."""
     key = _cache_key(user_id, requested_org_id)
-    _CACHE[key] = (time.time() + max(1, ttl_seconds), org_id, forbidden)
+    with _LOCK:
+        if epoch is not None and epoch != _EPOCH:
+            return
+        _CACHE[key] = (time.time() + max(1, ttl_seconds), org_id, forbidden)
+
+
+def org_context_epoch() -> int:
+    with _LOCK:
+        return _EPOCH
+
+
+def forget_user_org_context(user_id: str) -> None:
+    """A membership of this user changed: drop every remembered or in-flight answer for them.
+
+    Called from sync routes (worker threads), so it iterates over copies.
+    """
+    global _EPOCH
+    prefix = f"{user_id}:"
+    with _LOCK:
+        _EPOCH += 1
+        for store in (_CACHE, _INFLIGHT):
+            for key in [k for k in list(store) if k.startswith(prefix)]:
+                store.pop(key, None)
 
 
 def clear_org_context_cache() -> None:

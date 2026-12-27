@@ -162,9 +162,10 @@ def sse_knowledge_base_tool(
         ),
         _sse(
             {
+                # No toolName here: the browser's Chat client refuses a result with any extra
+                # field, and drops the whole reply.
                 "type": "tool-output-available",
                 "toolCallId": call_id,
-                "toolName": display,
                 "output": {
                     **(output if isinstance(output, dict) else {"result": output}),
                     "success": True

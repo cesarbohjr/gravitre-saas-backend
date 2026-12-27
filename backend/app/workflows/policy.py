@@ -20,9 +20,14 @@ class MembershipNotFound(PolicyResolutionError):
     """The user has no membership in the org (e.g. it was revoked): a refusal, not a server error."""
 
 
+# What every surface tells someone whose access was removed. The web app shows the same words
+# (ACCESS_REMOVED_MESSAGE in apps/web/lib/api-error-message.ts). It names no Goal, run or workspace.
+ACCESS_REMOVED_MESSAGE = "You no longer have access to this workspace. Nothing was done."
+
+
 def not_a_member_detail() -> dict[str, str]:
     """The one 403 detail every route gives a user who is no longer a member of the org."""
-    return {"code": "not_a_member", "message": "You are no longer a member of this workspace."}
+    return {"code": "not_a_member", "message": ACCESS_REMOVED_MESSAGE}
 
 
 ROLE_NOT_PERMITTED_DETAIL = {"code": "role_not_permitted", "message": "Your role in this workspace doesn't allow this."}

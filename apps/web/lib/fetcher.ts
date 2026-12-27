@@ -1,6 +1,6 @@
 import { mayRecoverWorkspaceRequest, sameRequestWorkspace, type RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { getSelectedEnvironmentFromStorage } from "@/lib/environment-context"
-import { extractApiErrorMessage } from "@/lib/api-error-message"
+import { extractApiErrorMessage, isMembershipDenied } from "@/lib/api-error-message"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { getEnvironmentHeader } from "@/lib/environment-context"
 import { getDepartmentHeader } from "@/lib/department-context"
@@ -14,8 +14,6 @@ import { supabaseClient } from "@/lib/supabaseClient"
 
 /** Default ceiling for browser API calls — prevents infinite spinners on hung backends. */
 export const DEFAULT_API_TIMEOUT_MS = 60_000
-
-const ORG_MEMBERSHIP_DENIED_RE = /not a member of the requested organization/i
 
 type ApiFetchInit = RequestInit & {
   timeoutMs?: number
@@ -52,6 +50,7 @@ async function maybeRecoverStaleOrgAndRetry(
   url: string,
   init: ApiFetchInit | undefined,
   response: Response,
+  refusedOrgId: string | null,
 ): Promise<Response | null> {
   if (typeof window === "undefined") return null
   if (response.status !== 403) return null
@@ -64,10 +63,10 @@ async function maybeRecoverStaleOrgAndRetry(
   } catch {
     return null
   }
-  if (!ORG_MEMBERSHIP_DENIED_RE.test(detail)) return null
+  if (!isMembershipDenied(detail)) return null
 
   const { recoverSelectedOrgAfterMembershipDenied } = await import("@/lib/org-context")
-  const nextOrgId = await recoverSelectedOrgAfterMembershipDenied()
+  const nextOrgId = await recoverSelectedOrgAfterMembershipDenied(refusedOrgId)
   if (!nextOrgId) return null
 
   const retryHeaders = new Headers(init?.headers)
@@ -168,7 +167,7 @@ export async function apiFetch(
     window.sessionStorage.removeItem("gravitre_auth_login_redirect")
   }
 
-  const recovered = await maybeRecoverStaleOrgAndRetry(url, init, response)
+  const recovered = await maybeRecoverStaleOrgAndRetry(url, init, response, origin.orgId ?? null)
   if (recovered) return recovered
 
   if (response.status === 402 && typeof window !== "undefined") {

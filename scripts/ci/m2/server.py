@@ -8,10 +8,12 @@ Every speech event is written with a wall-clock time to M2_SPEECH_LOG.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 
 KEEP = {k: os.environ.get(k) for k in (
@@ -33,14 +35,30 @@ def note(event: str, **fields) -> None:
 
 
 class SpokenText(audio.ScriptedFluxSTT):
-    """The harness transcriber, one utterance per session, taken from the stub process."""
+    """The harness transcriber. The first utterance comes from the stub process when the session opens;
+    a session that is kept open also says what is queued for it later, under "<conversation>:next"."""
 
     def __init__(self, conversation: str, user: str) -> None:
-        url = f"{os.environ['M2_STUB_URL']}/_m2/utterance?conversation={conversation}"
-        with urllib.request.urlopen(url, timeout=5) as response:
-            self.text = json.loads(response.read())["text"]
-        self.conversation, self.user = conversation, user
+        self.text = self.words(conversation)
+        self.conversation, self.user, self.looked = conversation, user, 0
         super().__init__(script={"mode": "m2"})
+
+    @staticmethod
+    def words(key: str) -> str:
+        with urllib.request.urlopen(f"{os.environ['M2_STUB_URL']}/_m2/utterance?conversation={key}", timeout=5) as response:
+            return json.loads(response.read())["text"]
+
+    async def _run_script(self) -> None:
+        await super()._run_script()
+        if self._steps or self._bytes - self.looked < 16_000:  # half a second of audio
+            return
+        self.looked = self._bytes
+        try:
+            self.text = await asyncio.to_thread(self.words, f"{self.conversation}:next")
+        except urllib.error.HTTPError:  # nothing more to say yet
+            return
+        now = (self._bytes - audio.START_AFTER_BYTES) / 32.0
+        self._steps = [(now + at, event, text) for at, event, text in self._plan(None)]
 
     def _plan(self, script):  # noqa: D102 - speech starts, then the final transcript 750 ms of audio later
         return [(0.0, "start", ""), (0.0, "interim", self.text), (750.0, "final", self.text)]

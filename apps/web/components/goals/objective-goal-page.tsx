@@ -6,7 +6,7 @@ import useSWR from "swr"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
-import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
+import { describeGoalLoadError, goalAccessRefused } from "@/lib/goals/goal-load-error"
 import { Illustration } from "@/components/gravitre/illustration"
 import { WsPage } from "@/components/workspace/ws-page"
 import { ObjectivePlanActions } from "@/components/goals/objective-plan-actions"
@@ -343,11 +343,12 @@ function LedgerSection({ runs, available, notes }: { runs: LedgerRun[]; availabl
 export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
   const { identity } = useApprovalWorkspace()
   const { scope } = useActiveWorkspaceScope(identity)
-  const { data, error, mutate } = useSWR(
+  const { data: loaded, error, mutate } = useSWR(
     identity && scope ? (["objective-progress", identity.userId, identity.workspace, goalId] as const) : null,
     () => objectivesApi.progress(goalId, scope),
     { refreshInterval: 60_000, keepPreviousData: false },
   )
+  const data = goalAccessRefused(error) ? undefined : loaded
   const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
   const display = objectiveMeasurement(data, primary, Boolean(error))
   const runs = useMemo(() => buildLedger(data?.linkedRecords), [data?.linkedRecords])

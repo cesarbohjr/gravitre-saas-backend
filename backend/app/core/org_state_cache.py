@@ -10,7 +10,9 @@ responses are cached here for ``ORG_STATE_CACHE_TTL_SECONDS`` (default 30s;
 Every write path that changes billing, plan, entitlement, membership, org or
 profile state must call ``invalidate_org_state(org_id)`` and/or
 ``invalidate_user_state(user_id)``. Both also drop the billing gate's
-"allowed" decisions for that org/user (app/middleware/billing_gate.py).
+"allowed" decisions for that org/user (app/middleware/billing_gate.py), and
+the user call drops the remembered membership (app/auth/org_context_cache.py),
+so a removed member's open session is refused on its next request.
 Invalidation never raises: a cache bug must not fail a write.
 """
 from __future__ import annotations
@@ -80,6 +82,10 @@ def invalidate_user_state(*user_ids: str | None) -> None:
         if not uid:
             continue
         try:
+            # First: a failure in the caches below must not keep a removed member's access alive.
+            from app.auth.org_context_cache import forget_user_org_context
+
+            forget_user_org_context(uid)
             tag = user_tag(uid)
             for cache in _ALL_CACHES:
                 cache.invalidate_tag(tag)

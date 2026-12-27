@@ -299,6 +299,7 @@ async def get_org_context(
     """
     from app.auth.org_context_cache import (
         get_cached_org_context,
+        org_context_epoch,
         resolve_singleflight,
         set_cached_org_context,
     )
@@ -336,6 +337,7 @@ async def get_org_context(
         return cached_org_id
 
     singleflight_key = f"{user_id}:{requested_org_id}"
+    epoch = org_context_epoch()
 
     async def _factory() -> str | None:
         return await _resolve_org_context_live(
@@ -357,7 +359,7 @@ async def get_org_context(
             detail="Organization membership temporarily unavailable — retry shortly",
         )
     except _OrgContextForbidden:
-        set_cached_org_context(user_id, requested_org_id, org_id=None, forbidden=True)
+        set_cached_org_context(user_id, requested_org_id, org_id=None, forbidden=True, epoch=epoch)
         org_id_ctx.set("")
         logger.info(
             "org_context_resolved user_id=%s cache=miss forbidden=True elapsed_ms=%s",
@@ -369,7 +371,7 @@ async def get_org_context(
             detail="Not a member of the requested organization",
         )
 
-    set_cached_org_context(user_id, requested_org_id, org_id=org_id, forbidden=False)
+    set_cached_org_context(user_id, requested_org_id, org_id=org_id, forbidden=False, epoch=epoch)
     org_id_ctx.set(org_id or "")
     logger.info(
         "org_context_resolved user_id=%s cache=miss forbidden=False elapsed_ms=%s",

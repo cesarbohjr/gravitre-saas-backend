@@ -6,9 +6,8 @@ import { calls, installOverrides, persona, type Overrides } from "./fixtures"
  *
  * Responses are only those Core ships today (#638 7680869257):
  *   - run in another org or environment → 404 "Run not found" (load and decisions);
- *   - membership revoked, cache expired → 403 "Not a member of the requested organization";
- *   - membership revoked inside the 20 s cache window → 500 "Role validation failed" (the
- *     `{"code": "not_a_member"}` 403 in a121aef9d is held, 7681110612, and is NOT assumed here);
+ *   - membership revoked → 403 "Not a member of the requested organization", shown in the words every surface uses;
+ *   - a role that could not be read → 500 "Role validation failed";
  *   - Voice connect refused → `{"type":"error","error_class":"auth"}`, close 1008.
  * The mid-session Voice revocation frame and close code are not confirmed by Core, so they are not
  * tested (directive 7681400014). Fixture evidence only: not signed-in, not hosted, not device.
@@ -16,6 +15,7 @@ import { calls, installOverrides, persona, type Overrides } from "./fixtures"
 const RUN = "run_support_4821"
 const DECISIONS = /^(Approve|Approve and continue|Reject|Submit batch decisions)$/
 const NOT_FOUND = { status: 404, body: { detail: "Run not found" } }
+const REMOVED = "You no longer have access to this workspace. Nothing was done."
 const NOT_MEMBER = { status: 403, body: { detail: "Not a member of the requested organization" } }
 const ROLE_500 = { status: 500, body: { detail: "Role validation failed" } }
 
@@ -44,11 +44,11 @@ const approve = (page: Page) => panel(page).getByRole("button", { name: "Approve
 const APPROVE = `POST /api/approvals/${RUN}/approve`
 
 test.describe("After a refresh: the run belongs to another workspace, or access was revoked", () => {
-  for (const [label, refusal] of [["another org or environment (404)", NOT_FOUND], ["membership revoked (403)", NOT_MEMBER]] as const) {
+  for (const [label, refusal, words] of [["another org or environment (404)", NOT_FOUND, "Check that the right workspace is selected"], ["membership revoked (403)", NOT_MEMBER, REMOVED]] as const) {
     test(`page load refused, ${label}: no run details and no decision offered`, async ({ page }) => {
       await open(page, { [`/api/runs/${RUN}`]: refusal, [APPROVE]: { body: { success: true } } })
       await expect(page.getByText("Run details are unavailable")).toBeVisible()
-      await expect(page.getByText("Check that the right workspace is selected")).toBeVisible()
+      await expect(page.getByText(words)).toBeVisible()
       await expect(page.getByText("Support escalation routing")).toHaveCount(0)
       await expect(page.getByRole("button", { name: DECISIONS })).toHaveCount(0)
       await page.waitForTimeout(300)
@@ -58,7 +58,7 @@ test.describe("After a refresh: the run belongs to another workspace, or access 
 
   for (const [label, refusal, text] of [
     ["run now in another environment (404)", NOT_FOUND, "Run not found"],
-    ["membership revoked, cache expired (403)", NOT_MEMBER, "Not a member of the requested organization"],
+    ["membership revoked (403)", NOT_MEMBER, REMOVED],
   ] as const) {
     test(`approve refused, ${label}: Core's refusal is shown, not held as unconfirmed, sent once`, async ({ page }) => {
       await open(page, { [`/api/runs/${RUN}`]: { body: pendingRun() }, [APPROVE]: refusal })
@@ -70,7 +70,7 @@ test.describe("After a refresh: the run belongs to another workspace, or access 
     })
   }
 
-  test("approve inside the revocation cache window (500 today): held as unconfirmed, never retried or offered again", async ({ page }) => {
+  test("approve when the role could not be read (500): held as unconfirmed, never retried or offered again", async ({ page }) => {
     await open(page, { [`/api/runs/${RUN}`]: { body: pendingRun() }, [APPROVE]: ROLE_500 })
     await approve(page).click()
     await expect(page.getByRole("status").filter({ hasText: "didn't get an answer" })).toBeVisible()

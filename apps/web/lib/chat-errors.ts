@@ -1,3 +1,5 @@
+import { ACCESS_REMOVED_MESSAGE, isMembershipDenied } from "@/lib/api-error-message"
+
 /** Map assistant / chat API errors to user-facing toast messages. */
 export function parseChatError(error: Error): string {
   const raw = error.message?.trim() ?? ""
@@ -15,6 +17,7 @@ export function parseChatError(error: Error): string {
   })()
 
   if (fromBody) {
+    if (isMembershipDenied(fromBody)) return ACCESS_REMOVED_MESSAGE
     if (/payment required|budget|usage limit|402/i.test(fromBody)) {
       return "AI usage limit reached — check billing settings"
     }

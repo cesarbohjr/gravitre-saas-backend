@@ -75,6 +75,7 @@ import {
   type IntelligenceAbilityMode,
   type IntelligenceAbilityName,
 } from "@/lib/api"
+import { isMembershipDenied } from "@/lib/api-error-message"
 import { ApiError } from "@/lib/fetcher"
 import { ensureSelectedOrg, getQuickOrgId } from "@/lib/org-context"
 import { readCachedOrgMembership, writeCachedOrgMembership } from "@/lib/org-gate-cache"
@@ -572,7 +573,7 @@ function IntelligenceCenterInner() {
     const isOrgDenied =
       error instanceof ApiError &&
       error.status === 403 &&
-      /not a member of the requested organization/i.test(error.message)
+      isMembershipDenied(error.message)
     return (
       <AppShell title={copy.title}>
         <ErrorState

@@ -5,6 +5,7 @@ socket and pipeline, planner loop, write gate, Goal start, approvals, idempotenc
 receipt, the recovery scheduler, the Next.js app and Chromium.
 Stand-ins: speech recognition, speech synthesis, the language model, Nango/Freshservice.
 
+    journey.py revoked       access is removed while the action waits, with Web, Chat and Voice open; and a control
     journey.py recovery      the integrated journey, killed after the provider applied the write
     journey.py reconnect     Voice drops while the Goal waits for approval, comes back, then Web approves
     journey.py normal N      N uninterrupted runs for the timing baseline (approval over the same route)
@@ -29,6 +30,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,6 +40,7 @@ import httpx
 import psycopg
 import websockets
 from psycopg.rows import dict_row
+from websockets.sync.client import connect as open_socket
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -178,6 +181,13 @@ def person(label: str) -> dict:
     return {**login, "id": data["user"]["id"], "token": data["access_token"]}
 
 
+def signed_in_again(who: dict) -> dict:
+    """The same person with a new session of their own."""
+    login = {k: who[k] for k in ("email", "password")}
+    with httpx.Client(base_url=CONFIG["API_URL"], headers={"apikey": CONFIG["ANON_KEY"]}, trust_env=False) as issuer:
+        return {**who, "token": issuer.post("/auth/v1/token", params={"grant_type": "password"}, json=login).json()["access_token"]}
+
+
 def workspace(who: dict) -> dict:
     orgs = call("GET", "/api/organizations", who).json()["organizations"]
     assert len(orgs) == 1
@@ -226,6 +236,13 @@ def saved_goal() -> dict:
 
 
 # ---------------------------------------------------------------- voice
+PCM = base64.b64encode(struct.pack("<320h", *(round(4000 * math.sin(math.pi * i / 16)) for i in range(320)))).decode()
+
+
+def voice_url(case: dict, conversation: str) -> str:
+    return f"ws://127.0.0.1:{API_PORT}/api/voice/pipecat/ws?org_id={case['org']}&conversation_id={conversation}"
+
+
 def heard(since: float, conversation: str) -> list[dict]:
     if not SPEECH.exists():
         return []
@@ -236,11 +253,9 @@ def heard(since: float, conversation: str) -> list[dict]:
 async def _speak(case: dict, text: str, *, wait: float, drop_when=None) -> dict:
     conversation, began = case["conversation"], time.time()
     http.post(f"{STUB}/_m2/say", json={"conversation": conversation, "text": text})
-    url = f"ws://127.0.0.1:{API_PORT}/api/voice/pipecat/ws?org_id={case['org']}&conversation_id={conversation}"
-    pcm = base64.b64encode(struct.pack("<320h", *(round(4000 * math.sin(math.pi * i / 16)) for i in range(320)))).decode()
     messages: list[dict] = []
     dropped_at = None
-    async with websockets.connect(url, additional_headers={"Authorization": "Bearer " + case["requester"]["token"]},
+    async with websockets.connect(voice_url(case, conversation), additional_headers={"Authorization": "Bearer " + case["requester"]["token"]},
                                   max_size=None, proxy=None) as ws:
         first = json.loads(await asyncio.wait_for(ws.recv(), 60))
         assert first["type"] == "session.ready", first
@@ -254,7 +269,7 @@ async def _speak(case: dict, text: str, *, wait: float, drop_when=None) -> dict:
 
         async def microphone():  # real time, 20 ms frames, like the browser client
             while True:
-                await ws.send(json.dumps({"type": "audio", "pcm16_b64": pcm}))
+                await ws.send(json.dumps({"type": "audio", "pcm16_b64": PCM}))
                 await asyncio.sleep(0.02)
 
         tasks = [asyncio.create_task(listen()), asyncio.create_task(microphone())]
@@ -348,11 +363,13 @@ def reset_ticket() -> None:
 def browser(case: dict, phase: str, run: str, *, background: bool = False):
     config = OUT / f"browser-{phase}.json"
     config.write_text(json.dumps({"phase": phase, "run": run, "goal": case["goal"], "org": case["org"],
-                                  "orgName": case["orgName"], "statement": STATEMENT, "out": str(OUT / f"web-{phase}.json"),
+                                  "orgName": case["orgName"], "statement": STATEMENT, "change": case.get("change", "none"),
+                                  "ask": ASK, "start": START, "out": str(OUT / f"web-{phase}.json"),
                                   "reviewer": {k: case["reviewer"][k] for k in ("email", "password")},
                                   "requester": {k: case["requester"][k] for k in ("email", "password")}}))
     config.chmod(0o600)
-    (OUT / f"web-{phase}.json").unlink(missing_ok=True)
+    for made in ("json", "ready", "go"):
+        (OUT / f"web-{phase}.{made}").unlink(missing_ok=True)
     proc = subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test", "-c", "playwright.m2-local.config.ts",
                              "--output", str(OUT / "playwright")], cwd=ROOT,
                             env={**os.environ, "M2_BROWSER": str(config)},
@@ -752,6 +769,286 @@ def sync() -> None:
           and fixture()["ticket"]["ticket"]["status"] == 2, got)
 
 
+# ---------------------------------------------------------------- access is removed while the action waits
+REMOVED = "You no longer have access to this workspace. Nothing was done."
+RUN_NAME = "SLA Rescue"
+CANNOT_START = "who can run work"
+WAITING = "latest run is waiting for approval"
+CHAT_WAITING = "approval status is pending_approval"  # The stand-in model, from the same progress read.
+FINAL = {"completed", "failed", "cancelled", "verification_inconclusive"}
+
+
+class OpenVoice:
+    """One signed Voice connection that stays open across several turns, for one person."""
+
+    def __init__(self, case: dict, who: dict, conversation: str) -> None:
+        self.conversation, self.messages, self.closed_at, self.close_code = conversation, [], None, None
+        http.post(f"{STUB}/_m2/say", json={"conversation": conversation, "text": case["first"]})
+        self.ws = open_socket(voice_url(case, conversation), additional_headers={"Authorization": "Bearer " + who["token"]},
+                              max_size=None, proxy=None)
+        self.first = json.loads(self.ws.recv(60))
+        assert self.first["type"] == "session.ready", self.first
+        for work in (self.listen, self.microphone):
+            threading.Thread(target=work, daemon=True).start()
+
+    def listen(self) -> None:
+        try:
+            for raw in self.ws:
+                if isinstance(raw, str):
+                    self.messages.append({"at": time.time(), **json.loads(raw)})
+        except websockets.ConnectionClosed:
+            pass
+        self.closed_at, self.close_code = time.time(), self.ws.close_code
+
+    def microphone(self) -> None:
+        try:
+            while True:
+                self.ws.send(json.dumps({"type": "audio", "pcm16_b64": PCM}))
+                time.sleep(0.02)
+        except websockets.ConnectionClosed:
+            pass
+
+    def turn(self, text: str | None = None, wait: float = 45) -> dict:
+        """Say it (None: the words the connection opened with) and collect the answer, or the refusal and the close."""
+        mark, began = 0 if text is None else len(self.messages), time.time()
+        if text is not None:
+            http.post(f"{STUB}/_m2/say", json={"conversation": f"{self.conversation}:next", "text": text})
+        while time.time() < began + wait and not self.closed_at:
+            new = self.messages[mark:]
+            ended = [m["at"] for m in new if m["type"] == "assistant_turn.complete"]
+            last = max([m["at"] for m in new if m["type"] in ("audio", "assistant_turn.complete")], default=0)
+            if ended and time.time() - last > 2.5:
+                break
+            time.sleep(0.1)
+        new = self.messages[mark:]
+        out = {"said": text, "delivered": "".join(m.get("delta", "") for m in new if m["type"] == "assistant_text"),
+               "audio_messages": sum(m["type"] == "audio" for m in new),
+               "errors": [{k: v for k, v in m.items() if k != "at"} for m in new if m["type"] == "error"],
+               "closed": self.closed_at is not None, "close_code": self.close_code}
+        print("VOICE", json.dumps(out)[:900], flush=True)
+        return out
+
+    def close(self) -> None:
+        self.ws.close()
+
+
+def voice_refusal(case: dict, who: dict) -> dict:
+    """What a new signed Voice connection is told first, when it is refused."""
+    with open_socket(voice_url(case, str(uuid4())), additional_headers={"Authorization": "Bearer " + who["token"]},
+                     max_size=None, proxy=None) as ws:
+        first = json.loads(ws.recv(60))
+        try:
+            ws.recv(10)
+        except websockets.ConnectionClosed:
+            pass
+        return {**first, "close_code": ws.close_code}
+
+
+def ask_chat(case: dict, who: dict, text: str):
+    return call("POST", "/api/assistant/chat", who, org=case["org"], ok=None, body={
+        "messages": [{"role": "user", "content": text}], "conversation_id": str(uuid4()), "org_id": case["org"]})
+
+
+def attempts(case: dict, who: dict, run: str) -> dict:
+    """Everything the removed person's unexpired session could still ask the API for, all at once."""
+    goal, org = case["goal"], case["org"]
+    asks = {
+        "read_goal": ("GET", f"/api/goals/objectives/{goal}/progress", None), "read_goals": ("GET", "/api/goals", None),
+        "read_run": ("GET", f"/api/runs/{run}", None), "read_approvals": ("GET", "/api/approvals", None),
+        "read_audit": ("GET", "/api/audit", None),
+        "approve": ("POST", f"/api/approvals/{run}/approve", {}), "reject": ("POST", f"/api/approvals/{run}/reject", {}),
+        "retry_run": ("POST", f"/api/runs/{run}/retry", {}), "replan": ("POST", f"/api/goals/objectives/{goal}/replan", {}),
+        "confirm_action": ("POST", f"/api/goals/objectives/{goal}/inputs/confirm", {
+            "revisionId": case["revision"], "playKey": PLAY, "action": WRITE, "connectorId": case["connector"],
+            "ticketId": 4242, "targetStatus": 4, "confirmed": True}),
+    }
+    with ThreadPoolExecutor(len(asks) + 1) as pool:
+        waiting = {name: pool.submit(call, method, path, who, org=org, body=body, ok=None)
+                   for name, (method, path, body) in asks.items()}
+        waiting["chat"] = pool.submit(ask_chat, case, who, START)
+        return {name: {"status": f.result().status_code, "body": f.result().text[:400]} for name, f in waiting.items()}
+
+
+def remove(case: dict, actor: dict, who: dict) -> dict:
+    """The product's own "Remove member", by an owner."""
+    member, = [m for m in call("GET", "/api/org/members", actor, org=case["org"]).json()["members"] if m["user_id"] == who["id"]]
+    return call("DELETE", f"/api/org/members/{member['id']}", actor, org=case["org"]).json()
+
+
+def make_viewer(case: dict, actor: dict, who: dict) -> dict:
+    """The product's own role change, by an owner. A viewer can read but not approve or start work."""
+    member, = [m for m in call("GET", "/api/org/members", actor, org=case["org"]).json()["members"] if m["user_id"] == who["id"]]
+    return call("PATCH", f"/api/org/members/{member['id']}", actor, org=case["org"], body={"role": "viewer"}).json()
+
+
+ACTS = ("approve", "reject", "retry_run", "replan", "confirm_action")  # What a viewer may not do; reading is allowed.
+
+
+def told(answers: dict) -> bool:
+    return all(a["status"] == 403 and STATEMENT not in a["body"] for a in answers.values())
+
+
+def untouched(case: dict, run: str) -> list:
+    """Empty unless something happened to the action: a write, a receipt, a decision or another run."""
+    runs = runs_of(case)
+    return [x for x in (writes_of(case), receipts_of(case), approvals_of(case),
+                        None if [(r["run_id"], r["status"]) for r in runs] == [(run, "pending_approval")] else runs,
+                        None if fixture()["ticket"]["ticket"]["status"] == 2 else fixture()["ticket"]) if x]
+
+
+def audit_of(case: dict) -> list[dict]:
+    return rows("""SELECT action, actor_id::text AS actor, resource_id::text AS resource, metadata FROM audit_events
+                   WHERE org_id=%s ORDER BY created_at""", case["org"])
+
+
+def three_surfaces(case: dict, change: str) -> dict:
+    """The approver has Web, Chat and Voice open while the action waits. Then an owner removes them, makes them a viewer,
+    or changes nothing (the control)."""
+    label, who, owner = case["label"], case["reviewer"], case["requester"]
+    reset_ticket()
+    started = start_from_voice(case)
+    check(f"one_waiting_run_from_voice_{label}", len(started["runs"]) == 1
+          and started["runs"][0]["status"] == "pending_approval" and not writes_of(case), started)
+    run = started["runs"][0]["run_id"]
+    case["ids"] = {k: case[k] for k in ("goal", "revision", "org")} | {"run": run}
+    seen: dict = {"ids": case["ids"]}
+    page = browser({**case, "change": change}, "member", run, background=True)
+    voice = OpenVoice({**case, "first": ASK}, who, str(uuid4()))
+    seen["voice_before"] = voice.turn()
+    until("the open pages", 420, lambda: page.poll() is not None or (OUT / "web-member.ready").exists())
+    if page.poll() is not None:
+        print((OUT / "browser-member.log").read_text()[-3000:])
+    check(f"the_approver_sees_it_waiting_on_every_surface_{label}", page.poll() is None
+          and WAITING in seen["voice_before"]["delivered"], seen)
+    if change != "none":
+        # The session has just been used, so anything that remembers its access is as fresh as it can be.
+        call("GET", f"/api/goals/objectives/{case['goal']}/progress", who, org=case["org"])
+        seen["changed"] = (remove if change == "removed" else make_viewer)(case, owner, who)
+        (OUT / "web-member.go").write_text("go")
+        seen["api"] = attempts(case, who, run)
+        check(f"the_open_session_is_refused_at_once_{label}", told(seen["api"] if change == "removed" else {k: seen["api"][k] for k in ACTS})
+              and not untouched(case, run), [seen["api"], untouched(case, run)])
+        seen["voice_after"] = voice.turn(START)
+        if change == "removed":
+            seen["voice_again"] = voice_refusal(case, who)
+        else:
+            seen["voice_confirmed"] = voice.turn("Yes")
+            voice.close()
+            voice = OpenVoice({**case, "first": START}, who, voice.conversation)
+            seen["voice_again"], seen["voice_status"] = voice.turn(), voice.turn(ASK)
+    else:
+        seen["voice_after"] = voice.turn(ASK)
+        (OUT / "web-member.go").write_text("go")
+    code = page.wait(600)
+    if code:
+        print((OUT / "browser-member.log").read_text()[-3000:])
+    check(f"the_pages_finished_{label}", code == 0, code)
+    seen["web"] = json.loads((OUT / "web-member.json").read_text())
+    check(f"chat_answered_before_the_change_{label}", seen["web"]["chatBefore"]["status"] == 200
+          and CHAT_WAITING in seen["web"]["chatBefore"]["shown"], seen["web"]["chatBefore"])
+    if change == "none":
+        seen["voice_final"] = voice.turn(ASK)
+    voice.close()
+    return seen
+
+
+def reveals(shown: str, run: str) -> bool:
+    """Whether a page shows the Goal, or the action waiting on it."""
+    return any(word.lower() in shown.lower() for word in (STATEMENT, RUN_NAME, run))
+
+
+def revoked(stack: Stack) -> None:
+    with ThreadPoolExecutor(4) as pool:
+        lost, viewer, control, starter = pool.map(lambda label: {**saved_goal(), "label": label},
+                                                  ("approver_removed", "approver_made_viewer", "control", "starter_removed"))
+    result = EVIDENCE["revoked"] = {}
+
+    seen = result["approver_removed"] = three_surfaces(lost, "removed")
+    run, web, owner = seen["ids"]["run"], seen["web"], lost["requester"]
+    after, again = seen["voice_after"], seen["voice_again"]
+    check("voice_says_access_was_removed_and_ends", after["delivered"].strip() == REMOVED and after["audio_messages"] and after["closed"]
+          and [(e["error"], e["error_class"]) for e in after["errors"]] == [(REMOVED, "forbidden")], after)
+    check("voice_reconnect_is_refused_the_same_way", again["type"] == "error" and again["error"] == REMOVED
+          and again["error_class"] == "forbidden" and again["close_code"] == 1008, again)
+    check("web_approval_is_refused_and_says_so", [p["status"] for p in web["approve"]["posts"]] == [403]
+          and REMOVED in web["approve"]["shown"], web["approve"])
+    check("chat_is_refused_and_says_so", web["chat"]["status"] == 403 and REMOVED in web["chat"]["shown"]
+          and not reveals(web["chat"]["shown"], run), web["chat"])
+    check("the_refused_page_clears_without_a_reload", not reveals(web["runRefused"]["main"], run)
+          and web["runRefused"]["approveButtons"] == 0, web["runRefused"])
+    pages = {k: web[k] for k in ("goalRefreshed", "goalReloaded", "runReloaded")}
+    check("open_pages_stop_showing_the_goal", all(not reveals(p["main"], run) and p["approveButtons"] == 0 for p in pages.values()), pages)
+    again = signed_in_again(lost["reviewer"])
+    seen["api_later"], seen["api_signed_in_again"] = (attempts(lost, who, run) for who in (lost["reviewer"], again))
+    seen["voice_signed_in_again"] = voice_refusal(lost, again)
+    check("signing_in_again_restores_nothing", told(seen["api_later"]) and told(seen["api_signed_in_again"])
+          and seen["voice_signed_in_again"]["error"] == REMOVED and all(not reveals(web["fresh"][k]["main"], run)
+          and web["fresh"][k]["approveButtons"] == 0 for k in ("run", "goal")),
+          [seen["api_later"], seen["api_signed_in_again"], seen["voice_signed_in_again"], web["fresh"]])
+    links = (call("GET", f"/api/goals/objectives/{lost['goal']}/progress", owner, org=lost["org"]).json().get("linkedRecords") or {}).get("runs") or []
+    audit = audit_of(lost)
+    seen["owner"] = {"links": links, "voice": speak(lost, ASK)["delivered"], "audit": audit}
+    check("the_owner_sees_the_same_action_still_waiting", not untouched(lost, run) and [x["runId"] for x in links] == [run]
+          and links[0]["approvalStatus"] == "pending_approval" and WAITING in seen["owner"]["voice"], [untouched(lost, run), seen["owner"]])
+    check("the_audit_names_the_removal_and_no_decision", [(a["actor"], a["metadata"].get("removed_user_id")) for a in audit
+          if a["action"] == "org.member.removed"] == [(owner["id"], lost["reviewer"]["id"])]
+          and not [a for a in audit if a["actor"] == lost["reviewer"]["id"] and "approv" in a["action"]], audit)
+
+    # Still in the workspace, but no longer allowed to decide: the Goal stays readable, the action doesn't.
+    seen = result["approver_made_viewer"] = three_surfaces(viewer, "viewer")
+    run, web, owner = seen["ids"]["run"], seen["web"], viewer["requester"]
+    check("viewer_web_approval_is_refused", [p["status"] for p in web["approve"]["posts"]] == [403], web["approve"])
+    check("viewer_pages_say_someone_else_decides", all(web[k]["approveButtons"] == 0 for k in ("goalReloaded", "runReloaded"))
+          and STATEMENT in web["goalReloaded"]["main"] and "Waiting for an approver" in web["goalReloaded"]["main"]
+          and "waiting on you" not in web["goalReloaded"]["main"].lower(), {k: web[k] for k in ("goalReloaded", "runReloaded")})
+    spoken = [seen[k]["delivered"] for k in ("voice_after", "voice_confirmed", "voice_again")]
+    check("viewer_chat_and_voice_start_nothing_and_say_so", CANNOT_START in web["chat"]["shown"]
+          and any(CANNOT_START in s for s in spoken) and not any("is recorded" in s for s in spoken), [web["chat"], spoken])
+    check("viewer_can_still_read_that_it_waits", WAITING in seen["voice_status"]["delivered"], seen["voice_status"])
+    audit = audit_of(viewer)
+    check("viewer_case_left_the_same_action_waiting", not untouched(viewer, run) and [(a["actor"], a["metadata"].get("new_role")) for a in audit
+          if a["action"] == "org.member.updated"] == [(owner["id"], "viewer")], [untouched(viewer, run), audit])
+
+    seen = result["control"] = three_surfaces(control, "none")
+    run, web = seen["ids"]["run"], seen["web"]
+    done = until("the run", 120, lambda: next((r for r in runs_of(control) if r["status"] in FINAL), None))
+    writes, receipts, approvals = writes_of(control), receipts_of(control), approvals_of(control)
+    check("control_completes_with_one_write_and_one_receipt", done["run_id"] == run and done["status"] == "completed"
+          and len(runs_of(control)) == 1 and len(writes) == 1 and writes[0]["ticket_id"] == 4242 and writes[0]["body"].get("status") == 4
+          and len(receipts) == 1 and receipts[0]["status"] == "completed" and receipts[0]["committed"] and receipts[0]["run_id"] == run
+          and len(approvals) == 1 and approvals[0]["row"]["approver_id"] == control["reviewer"]["id"], [done, writes, receipts, approvals])
+    check("control_surfaces_answer", [p["status"] for p in web["approve"]["posts"]] == [200] and web["chat"]["status"] == 200
+          and web["chat"]["shown"].count(CHAT_WAITING) > web["chatBefore"]["shown"].count(CHAT_WAITING)
+          and WAITING in seen["voice_after"]["delivered"] and OUTCOME in seen["voice_final"]["delivered"]
+          and STATEMENT in web["goalReloaded"]["main"] and REMOVED not in json.dumps(seen), seen)
+
+    # The person who started it is removed; someone else, still authorized, then approves.
+    case, owner, who = starter, starter["reviewer"], starter["requester"]
+    reset_ticket()
+    call("POST", f"/api/organizations/{case['org']}/transfer", who, body={"new_owner_id": owner["id"]})
+    voice = OpenVoice({**case, "first": START}, who, case["conversation"])
+    seen = result["starter_removed"] = {"asked": voice.turn(), "confirmed": voice.turn("Yes")}
+    runs = runs_of(case)
+    check("one_waiting_run_from_voice_starter_removed", len(runs) == 1 and runs[0]["status"] == "pending_approval", [seen, runs])
+    run = runs[0]["run_id"]
+    seen["ids"] = {k: case[k] for k in ("goal", "revision", "org")} | {"run": run}
+    call("GET", f"/api/goals/objectives/{case['goal']}/progress", who, org=case["org"])
+    seen["changed"] = remove(case, owner, who)
+    seen["api"] = attempts(case, who, run)
+    seen["voice_after"], seen["voice_again"] = voice.turn(START), voice_refusal(case, who)
+    check("the_starter_can_start_nothing_more", told(seen["api"]) and seen["voice_after"]["delivered"].strip() == REMOVED
+          and seen["voice_again"]["error"] == REMOVED and not untouched(case, run), [seen, untouched(case, run)])
+    answer = call("POST", f"/api/approvals/{run}/approve", owner, org=case["org"], body={}, ok=None)
+    seen["approval_by_another"] = {"status": answer.status_code, "body": answer.text[:600]}
+    until("the approved run to settle", 60, lambda: runs_of(case)[0]["status"] in FINAL)
+    seen["after"] = {"runs": runs_of(case), "receipts": receipts_of(case), "writes": writes_of(case), "audit": audit_of(case)}
+    check("nothing_runs_on_removed_authority", not seen["after"]["writes"] and fixture()["ticket"]["ticket"]["status"] == 2
+          and answer.status_code == 200 and [r["status"] for r in seen["after"]["runs"]] == ["failed"]
+          and any(a["action"] == "tool.invoke.failed" and "nothing was sent (trigger_not_member)" in a["metadata"].get("error", "")
+                  for a in seen["after"]["audit"])
+          and not any(r["committed"] or r["status"] == "completed" for r in seen["after"]["receipts"]), seen)
+
+
 def seed() -> None:
     os.environ.update({"SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"]})
     assert CONFIG["API_URL"] == "http://127.0.0.1:54321"
@@ -777,7 +1074,8 @@ def main() -> None:
         if sys.argv[1] == "normal":
             normal(int(sys.argv[2]))
         else:
-            {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack), "sync": sync}[sys.argv[1]]()
+            {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
+             "revoked": lambda: revoked(stack), "sync": sync}[sys.argv[1]]()
         EVIDENCE["result"] = "PASS"
     except BaseException as exc:
         EVIDENCE["result"] = "FAIL"

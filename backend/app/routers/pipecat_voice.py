@@ -21,6 +21,7 @@ from app.services.org_membership import (
     load_user_primary_org_id,
     pick_default_org_id,
 )
+from app.workflows.policy import ACCESS_REMOVED_MESSAGE
 
 logger = get_logger(__name__)
 
@@ -69,12 +70,16 @@ def _resolve_session_access(
     try:
         member_org_ids = list_member_org_ids(client, user_id)
     except Exception:  # noqa: BLE001
-        member_org_ids = []
+        member_org_ids = None
     platform_admin = is_platform_admin(client, user_id)
+    if member_org_ids is None and not platform_admin:
+        # Not knowing is not a refusal: this one is retried, and doesn't claim access was removed.
+        return {"error": "Voice couldn't check your workspace access. Try again.", "error_class": "service_failure"}
+    member_org_ids = member_org_ids or []
     if requested_org:
         if requested_org not in member_org_ids and not platform_admin:
             return {
-                "error": "Not a member of the requested organization",
+                "error": ACCESS_REMOVED_MESSAGE,
                 "error_class": "forbidden",
             }
         resolved_org = requested_org

@@ -26,6 +26,7 @@ from pipecat.turns.user_stop.external_user_turn_stop_strategy import (
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.core.logging import get_logger
+from app.services.pipecat_voice.access_removed_notice import AccessRemovedNoticeProcessor
 from app.services.pipecat_voice.committed_turn_barrier import CommittedTurnBarrierProcessor
 from app.services.pipecat_voice.turn_audio_evidence import (
     OutboundAudioEvidenceProcessor, VoiceTurnAudioEvidence,
@@ -512,6 +513,7 @@ def build_pipecat_voice_task(
             *([OutboundAudioEvidenceProcessor(
                 evidence=boundary_evidence, turn_trace=turn_trace,
             )] if boundary_evidence is not None else []),
+            AccessRemovedNoticeProcessor(removed=lambda: llm.access_removed),
             transport.output(),
             # After the output transport: word-level TTSTextFrames ride the
             # transport clock queue, so this position tracks real playback rather

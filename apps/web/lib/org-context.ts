@@ -18,6 +18,8 @@ export interface PlatformOrgViewState {
 }
 
 let cachedOrgId: string | null | undefined
+/** The selected workspace, once the person's own memberships were seen to include it. */
+let confirmedOrgId: string | null = null
 
 /** Legacy demo org ids — only purge when they are not in the user's membership list. */
 export function purgeStaleDemoOrgFromStorage(validMembershipIds?: Set<string>): boolean {
@@ -55,11 +57,37 @@ export function clearSelectedOrgFromStorage(): void {
  * Recover from a 403 "Not a member of the requested organization".
  * Clears the stale selection and re-resolves from authoritative memberships.
  * Returns the replacement org id, or null if none.
+ *
+ * `refusedOrgId` is the workspace the refused request was sent to. If another one is selected by now, the answer is
+ * late: it says nothing about the current workspace, so nothing changes.
  */
-export async function recoverSelectedOrgAfterMembershipDenied(): Promise<string | null> {
+export async function recoverSelectedOrgAfterMembershipDenied(refusedOrgId?: string | null): Promise<string | null> {
+  const lost = getSelectedOrgFromStorage()?.id
+  if (refusedOrgId && lost && refusedOrgId !== lost) return null
+  // Only a workspace this person was seen to belong to can have been taken away. A leftover from another account can't.
+  const wasMember = Boolean(lost) && lost === confirmedOrgId
+  confirmedOrgId = null
   clearSelectedOrgFromStorage()
   invalidateOrgCache()
-  return ensureSelectedOrg(true)
+  const next = await ensureSelectedOrg(true)
+  // Every open tab now leaves the page that was refused, for another workspace or none, so the reason is kept beside them.
+  if (wasMember && next !== lost) noteAccessRemoved(true)
+  return next
+}
+
+const ACCESS_REMOVED_KEY = "gravitre:accessRemoved"
+export const ACCESS_REMOVED_CHANGED = "gravitre:access-removed-changed"
+
+/** The workspace someone was using refused them as a non-member. Shared by every tab; ends once they choose a workspace. */
+export function noteAccessRemoved(removed: boolean): void {
+  if (typeof window === "undefined" || removed === wasAccessRemoved()) return
+  if (removed) window.localStorage.setItem(ACCESS_REMOVED_KEY, "1")
+  else window.localStorage.removeItem(ACCESS_REMOVED_KEY)
+  window.dispatchEvent(new Event(ACCESS_REMOVED_CHANGED))
+}
+
+export function wasAccessRemoved(): boolean {
+  return typeof window !== "undefined" && window.localStorage.getItem(ACCESS_REMOVED_KEY) !== null
 }
 
 /** Synchronous org id from cache or localStorage — avoids blocking first API fetch. */
@@ -88,6 +116,7 @@ export function setSelectedOrgInStorage(org: SelectedOrg) {
   if (typeof window === "undefined") return
   window.localStorage.setItem(ORG_STORAGE_KEY, JSON.stringify(org))
   cachedOrgId = org.id
+  noteAccessRemoved(false)
   window.dispatchEvent(new Event(WORKSPACE_SCOPE_CHANGED))
 }
 
@@ -190,6 +219,7 @@ async function resolveOrgFromAuthMe(): Promise<string | null> {
     if (!selected) return null
     setSelectedOrgInStorage(selected)
     cachedOrgId = selected.id
+    confirmedOrgId = selected.id
     return selected.id
   } catch {
     return null
@@ -235,6 +265,7 @@ export async function ensureSelectedOrg(force = false): Promise<string | null> {
       const stored = getSelectedOrgFromStorage()
       if (stored?.id && membershipIds.has(stored.id)) {
         cachedOrgId = stored.id
+        confirmedOrgId = stored.id
         return stored.id
       }
 
@@ -242,6 +273,7 @@ export async function ensureSelectedOrg(force = false): Promise<string | null> {
       if (first) {
         setSelectedOrgInStorage(first)
         cachedOrgId = first.id
+        confirmedOrgId = first.id
         return first.id
       }
 

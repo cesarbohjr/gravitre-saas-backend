@@ -1,5 +1,6 @@
 # M2 slice 1: one saved Goal from Voice to Web approval, crash after the write, recovery, replay and
-# cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect. Slice 4: rejection in Web. Disposable stack; no hosted service.
+# cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect.
+# Slice 4: rejection in Web. Slice 5: access removed while the action waits. Disposable stack; no hosted service.
 name: M2 Voice to Web recovery journey
 on:
   push:
@@ -9,6 +10,12 @@ on:
       - 'scripts/ci/m2/**'
       - 'e2e/m2-local/**'
       - 'playwright.m2-local.config.ts'
+      - 'apps/web/lib/api-error-message.ts'
+      - 'apps/web/lib/chat-errors.ts'
+      - 'apps/web/lib/goals/goal-load-error.ts'
+      - 'backend/app/auth/dependencies.py'
+      - 'backend/app/auth/org_context_cache.py'
+      - 'backend/app/core/org_state_cache.py'
       - 'backend/app/connectors/health_monitor_service.py'
       - 'backend/app/services/assistant_goal_start.py'
       - 'backend/app/services/connector_sync_progress.py'
@@ -23,6 +30,7 @@ on:
       - 'apps/web/lib/goals/**'
       - 'apps/web/app/*/runs/**'
       - 'backend/app/routers/pipecat_voice.py'
+      - 'backend/app/services/pipecat_voice/access_removed_notice.py'
       - 'backend/app/services/pipecat_voice/cognitive_llm.py'
       - 'backend/app/services/pipecat_voice/voice_connection_recovery.py'
       - 'backend/app/services/pipecat_voice/voice_goal_readback.py'
@@ -41,6 +49,7 @@ jobs:
           - { name: recovery, args: recovery }
           - { name: reconnect, args: reconnect }
           - { name: denial, args: denial }
+          - { name: revoked, args: revoked }
           - { name: timing, args: normal 20 }
           - { name: sync, args: sync }
     name: ${{ matrix.name }}

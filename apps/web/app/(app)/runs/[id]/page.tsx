@@ -38,6 +38,7 @@ import {
   ShieldCheck,
   History,
 } from "lucide-react"
+import { ACCESS_REMOVED_MESSAGE, isMembershipDenied } from "@/lib/api-error-message"
 import { fetcher } from "@/lib/fetcher"
 import { approvalsApi, runsApi, workflowsApi } from "@/lib/api"
 import { interruptRequestedDescription, interruptRequestedMessage } from "@/lib/agent-interrupts"
@@ -328,6 +329,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   )
 
   const data = error ? undefined : runData
+  const accessRemoved = error instanceof Error && isMembershipDenied(error.message)
 
   const { run, steps } = useMemo(() => {
     if (!data) {
@@ -719,6 +721,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       toast.error("Approval action failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
+      // The refusal may mean this person can no longer see the run either. Read it again now.
+      void mutate().catch(() => undefined)
     } finally {
       mutationLock.current = false
       setIsResolvingApproval(false)
@@ -867,7 +871,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     {/* eslint-disable-next-line @next/next/no-img-element -- static library scene */}
                     <img src="/illustrations/moment-error.svg" alt="" width={160} />
                     <b>Run details are unavailable</b>
-                    <span>This run could not be loaded in this workspace. Check that the right workspace is selected.</span>
+                    <span>{accessRemoved ? ACCESS_REMOVED_MESSAGE : "This run could not be loaded in this workspace. Check that the right workspace is selected."}</span>
                     <button type="button" className="ov-btn sm" onClick={() => void mutate()}>Try again</button>
                   </>
                 )}

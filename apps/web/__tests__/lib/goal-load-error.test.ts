@@ -16,7 +16,8 @@ describe("describeGoalLoadError", () => {
   })
 
   it("refused (403) and signed out (401) do not offer a retry", () => {
-    expect(describeGoalLoadError(new ApiError("Not a member of the requested organization", 403))).toMatchObject({ title: "No access to this goal", retry: false, status: 403 })
+    expect(describeGoalLoadError(new ApiError("Not a member of the requested organization", 403))).toMatchObject({ title: "No access to this workspace", retry: false, status: 403 })
+    expect(describeGoalLoadError(new ApiError("Role not permitted", 403))).toMatchObject({ title: "No access to this goal", retry: false, status: 403 })
     expect(describeGoalLoadError(new ApiError("Session expired", 401))).toMatchObject({ retry: false, status: 401 })
   })
 

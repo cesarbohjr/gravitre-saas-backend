@@ -1,3 +1,4 @@
+import { ACCESS_REMOVED_MESSAGE, isMembershipDenied } from "@/lib/api-error-message"
 import { ApiError, PlanRequiredApiError, RateLimitError, RequestTimeoutError, WorkspaceChangedError } from "@/lib/fetcher"
 
 /**
@@ -21,6 +22,11 @@ const UNAVAILABLE: Omit<GoalLoadProblem, "status"> = {
   retry: true,
 }
 
+/** Refused, not merely unreachable: what was loaded before must not stay on the page. */
+export function goalAccessRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403
+}
+
 export function describeGoalLoadError(error: unknown): GoalLoadProblem {
   // Our own messages, written for people: keep them.
   if (error instanceof WorkspaceChangedError) return { title: "Could not load this goal", message: error.message, retry: true, status: null }
@@ -39,6 +45,9 @@ export function describeGoalLoadError(error: unknown): GoalLoadProblem {
         retry: false,
         status: 404,
       }
+    }
+    if (error.status === 403 && isMembershipDenied(error.message)) {
+      return { title: "No access to this workspace", message: ACCESS_REMOVED_MESSAGE, retry: false, status: 403 }
     }
     if (error.status === 403) {
       return { title: "No access to this goal", message: "You don't have access to this goal in this workspace.", retry: false, status: 403 }

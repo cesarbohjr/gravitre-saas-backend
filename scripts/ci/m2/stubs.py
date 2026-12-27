@@ -66,6 +66,14 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         listed = '"objectives":' in text_of(messages[-1])
         if "assistant_objective_progress" in tools and listed and len(goals) == 1:
             return None, {"name": "assistant_objective_progress", "arguments": {"objectiveId": goals.pop()}}
+        # It adds nothing of its own: it repeats the refusal, or the run's recorded approval status.
+        result = text_of(messages[-1])
+        refused = re.search(r'"error": ("(?:[^"\\]|\\.)+")', result)
+        if refused:
+            return json.loads(refused[1]), None
+        latest = re.search(r'"latestRun": \{[^}]*"approvalStatus": "(\w+)"', result)
+        if latest:
+            return f"Here is what I found. The latest run's approval status is {latest[1]}.", None
         return "Here is what I found.", None
     if low.startswith("start my goal") and "assistant_start_goal" in tools:
         return None, {"name": "assistant_start_goal", "arguments": {"query": spoken}}

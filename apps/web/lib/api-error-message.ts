@@ -18,8 +18,26 @@ export function activeRunConflictMessage(activeRunId: string): string {
   )
 }
 
+/** Core's refusal when the signed-in person has no membership in the workspace the request named. */
+const ORG_MEMBERSHIP_DENIED_RE = /not a member of the requested organization/i
+
+/**
+ * What every surface says once someone's access was removed: the same words Voice speaks and Core returns
+ * (ACCESS_REMOVED_MESSAGE in backend/app/workflows/policy.py). It names no Goal, run or workspace.
+ */
+export const ACCESS_REMOVED_MESSAGE = "You no longer have access to this workspace. Nothing was done."
+
+export function isMembershipDenied(text: unknown): boolean {
+  return typeof text === "string" && (text === ACCESS_REMOVED_MESSAGE || ORG_MEMBERSHIP_DENIED_RE.test(text))
+}
+
 /** Normalize API error JSON into a toast-safe string. */
 export function extractApiErrorMessage(payload: unknown): string | null {
+  const message = readApiErrorMessage(payload)
+  return isMembershipDenied(message) ? ACCESS_REMOVED_MESSAGE : message
+}
+
+function readApiErrorMessage(payload: unknown): string | null {
   if (!payload || typeof payload !== "object") return null
   const data = payload as Record<string, unknown>
 

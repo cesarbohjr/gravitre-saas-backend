@@ -157,7 +157,7 @@ def test_assistant_execute_shows_the_structured_refusal_message(monkeypatch):
 
     monkeypatch.setattr(wf, "_execute_workflow_with_context", refuse)
     out = assistant_tools.tool_execute_workflow("org-1", "hygiene", SETTINGS, user_id="user-revoked")
-    assert out == {"error": "workflow_execute_failed", "message": "You are no longer a member of this workspace."}
+    assert out == {"error": "workflow_execute_failed", "message": "You no longer have access to this workspace. Nothing was done."}
 
 
 @pytest.mark.parametrize("route", ["approve", "reject", "resume"])
@@ -173,3 +173,11 @@ def test_membership_is_checked_before_the_run_lookup(env, route):
             asyncio.run(fn(uuid4(), SimpleNamespace(comment=None), USER, "org-1", "production", SETTINGS))
     _refused(exc)
     assert "run_lookup" not in env.side_effects
+
+
+def test_a_viewer_cannot_replan_a_goal_whose_action_waits():
+    from app.routers.goals import replan_objective_route
+
+    with pytest.raises(HTTPException) as refused:
+        replan_objective_route("goal", ({"user_id": "u"}, "org", "viewer"), "production", None)
+    assert refused.value.status_code == 403

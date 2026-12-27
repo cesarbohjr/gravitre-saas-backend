@@ -27,7 +27,7 @@ const INTENTIONAL_403 = [
 describe("Core 403 wording the client depends on", () => {
   it("the stale-workspace message the client recovers from is Core's exact wording", () => {
     expect(core("backend/app/auth/dependencies.py")).toContain('detail="Not a member of the requested organization"')
-    expect(core("apps/web/lib/fetcher.ts")).toContain("/not a member of the requested organization/i")
+    expect(core("apps/web/lib/api-error-message.ts")).toContain("/not a member of the requested organization/i")
   })
 
   it("Core's role-denial explanation is shown as written", () => {

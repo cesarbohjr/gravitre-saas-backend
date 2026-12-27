@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { SWRConfig } from "swr"
+import { SWRConfig, useSWRConfig } from "swr"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ObjectiveExecution, ObjectiveLinkedRun, ObjectiveProgress } from "@/lib/api"
 
@@ -549,9 +549,32 @@ describe("load failures read plainly (7658146021)", () => {
     const { ApiError } = await import("@/lib/fetcher")
     mocks.legacy.mockRejectedValue(new ApiError("Not a member of the requested organization", 403))
     await render(<GoalDetailPage />)
-    expect(text()).toContain("You don't have access to this goal in this workspace.")
+    expect(text()).toContain("You no longer have access to this workspace. Nothing was done.")
     expect(text()).not.toContain("Not a member of the requested organization")
     expect(host.querySelector('[data-testid="goal-load-error"]')?.getAttribute("data-error-status")).toBe("403")
+  })
+
+  it("a Goal already on the page is taken off it when a refresh is refused, and kept when Core is only down", async () => {
+    const { ApiError } = await import("@/lib/fetcher")
+    let refreshAll: () => Promise<unknown> = async () => undefined
+    const Refresh = () => {
+      const { mutate } = useSWRConfig()
+      refreshAll = () => mutate(() => true)
+      return null
+    }
+    const refresh = async () => { await act(async () => { await refreshAll().catch(() => undefined); await Promise.resolve() }) }
+    mocks.progress.mockResolvedValue(progress())
+    await render(<><Refresh /><ObjectiveGoalPage goalId="goal-1" /></>)
+    const statement = progress().statement
+    expect(text()).toContain(statement)
+    mocks.progress.mockRejectedValue(new ApiError("down", 503))
+    await refresh()
+    expect(text()).toContain(statement)
+    mocks.progress.mockRejectedValue(new ApiError("Not a member of the requested organization", 403))
+    await refresh()
+    expect(text()).not.toContain(statement)
+    expect(host.querySelector("#ledger")).toBeNull()
+    expect(text()).toContain("You no longer have access to this workspace. Nothing was done.")
   })
 
   it("a server failure keeps Try again, with plain words", async () => {

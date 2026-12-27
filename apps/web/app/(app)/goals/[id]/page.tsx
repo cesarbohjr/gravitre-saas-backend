@@ -17,7 +17,7 @@ import { GoalProgressSummary, MilestoneTrack } from "@/components/goals/goal-pro
 import { GoalLinkedProgress } from "@/components/goals/goal-linked-progress"
 import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
 import { fetcher } from "@/lib/fetcher"
-import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
+import { describeGoalLoadError, goalAccessRefused } from "@/lib/goals/goal-load-error"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 
 /** Core `GOAL_CATEGORY`: a goal with a canonical, source-verified measure. */
@@ -34,11 +34,13 @@ export default function GoalDetailPage() {
   // Keyed by user, workspace and environment: switching never shows one workspace's goal in another.
   const { identity } = useApprovalWorkspace()
   const { scope } = useActiveWorkspaceScope(identity)
-  const { data, error, isLoading, mutate } = useSWR<GoalProgressPayload>(
+  const { data: loaded, error, isLoading, mutate } = useSWR<GoalProgressPayload>(
     goalId && identity && scope ? ([`/api/goals/${goalId}/progress`, identity.userId, identity.workspace] as const) : null,
     ([url]: readonly [string, string, string]) => fetcher<GoalProgressPayload>(url, { workspaceScope: scope }),
     { keepPreviousData: false },
   )
+  // A refusal also takes back what was already on the page.
+  const data = goalAccessRefused(error) ? undefined : loaded
   usePublishGravitreAISelection(data?.goal ? { kind: "goal", id: data.goal.id, label: data.goal.objective } : null)
   const reported = data?.completionPercentage
   const progress = typeof reported === "number" && Number.isFinite(reported) ? Math.min(100, Math.max(0, reported)) : null
