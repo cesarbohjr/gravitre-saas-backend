@@ -244,7 +244,7 @@ export function GravitreAIMobileSheetBridge({
           onContinueAfterStop={onContinueAfterStop}
         />
       </div>
-      <div className="shrink-0 border-t border-divide p-2.5">
+      <div className="gvc-dock shrink-0 px-3 pb-2.5 pt-1.5">
         <GravitreAIConversationComposer
           input={input}
           onInputChange={onInputChange}
@@ -260,7 +260,6 @@ export function GravitreAIMobileSheetBridge({
           activityLabel={agentStatusLabel}
           inputRef={inputRef}
           onKeyDown={onKeyDown}
-          bordered={false}
           {...voice}
           voiceOrbVariant="contained"
           voiceOrbContainer={orbHost}

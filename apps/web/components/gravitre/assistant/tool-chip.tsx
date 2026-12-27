@@ -49,6 +49,8 @@ export interface ToolInvocation {
   state: "call" | "result"
   result?: unknown
   durationMs?: number
+  /** The turn ended (error or stop) before this call returned. Never spin for it. */
+  stopped?: boolean
 }
 
 type ToolOutcome = "success" | "warning" | "error"
@@ -158,6 +160,22 @@ function friendlyToolErrorLabel(toolName: string, result: unknown): string {
       return "Knowledge search unavailable"
     default:
       return "That step did not complete"
+  }
+}
+
+/** Present-tense label while a call is still running. */
+function runningToolLabel(name: string) {
+  switch (name) {
+    case "searchKnowledgeBase": return "Searching knowledge base"
+    case "getAgentStatus": return "Checking agent status"
+    case "getConnectorStatus": return "Checking connector status"
+    case "getWorkflowRuns": return "Listing workflow runs"
+    case "getAnalytics": return "Loading org analytics"
+    case "searchWeb": return "Searching the web"
+    case "generateDocument": return "Generating document"
+    case "runAgentTask": return "Running agent task"
+    case "createWorkflow": return "Creating draft workflow"
+    default: return name
   }
 }
 
@@ -390,7 +408,15 @@ export function ToolChip({
   const Icon = toolIcons[invocation.toolName] || Database
   const duration = invocation.durationMs != null ? ` (${(invocation.durationMs / 1000).toFixed(1)}s)` : ""
   const StatusIcon =
-    !isComplete ? Loader2 : outcome === "error" ? AlertCircle : outcome === "warning" ? AlertTriangle : Check
+    !isComplete
+      ? invocation.stopped
+        ? AlertCircle
+        : Loader2
+      : outcome === "error"
+        ? AlertCircle
+        : outcome === "warning"
+          ? AlertTriangle
+          : Check
 
   return (
     <div className="my-2">
@@ -402,9 +428,9 @@ export function ToolChip({
           outcomeStyles(outcome, isComplete),
         )}
       >
-        <StatusIcon className={cn("h-3 w-3", !isComplete && "animate-spin")} />
+        <StatusIcon className={cn("h-3 w-3", !isComplete && !invocation.stopped && "animate-spin")} />
         <Icon className="h-3 w-3" />
-        <span>{getToolLabel(invocation.toolName, invocation.result, outcome)}{isComplete ? duration : "..."}</span>
+        <span>{getToolLabel(invocation.toolName, invocation.result, outcome)}{isComplete ? duration : invocation.stopped ? " (stopped)" : "..."}</span>
         {isComplete && <ChevronDown className={cn("h-3 w-3 transition-transform", expanded && "rotate-180")} />}
       </button>
 
@@ -419,6 +445,79 @@ export function ToolChip({
       </AnimatePresence>
     </div>
   )
+}
+
+export type ToolRowState = "call" | "stopped" | ToolOutcome
+
+/**
+ * One row of the chat's tool activity card. Same labels and details as
+ * `ToolChip`, laid out as a list row rather than a pill.
+ */
+export function ToolRow({ invocation }: { invocation: ToolInvocation }) {
+  const [expanded, setExpanded] = useState(false)
+  const isComplete = invocation.state === "result"
+  if (isComplete && isInternalToolGateResult(invocation.result)) return null
+  const outcome = isComplete ? getToolOutcome(invocation.toolName, invocation.result) : "success"
+  const rowState: ToolRowState = isComplete ? outcome : invocation.stopped ? "stopped" : "call"
+  const Icon = toolIcons[invocation.toolName] || Database
+  const StatusIcon =
+    rowState === "call"
+      ? Loader2
+      : rowState === "stopped" || rowState === "error"
+        ? AlertCircle
+        : rowState === "warning"
+          ? AlertTriangle
+          : Check
+  const label = isComplete
+    ? getToolLabel(invocation.toolName, invocation.result, outcome)
+    : invocation.stopped
+      ? `${runningToolLabel(invocation.toolName)} didn\u2019t finish`
+      : `${runningToolLabel(invocation.toolName)}\u2026`
+  const duration = invocation.durationMs != null ? `${(invocation.durationMs / 1000).toFixed(1)}s` : null
+  const canExpand = isComplete && invocation.result != null
+
+  return (
+    <li data-tool-row={rowState}>
+      <div className="gvc-work-row">
+        <button
+          type="button"
+          disabled={!canExpand}
+          aria-expanded={canExpand ? expanded : undefined}
+          onClick={() => canExpand && setExpanded((value) => !value)}
+        >
+          <span className="gvc-work-dot" data-state={rowState} aria-hidden>
+            <StatusIcon className={cn("h-3 w-3", rowState === "call" && "animate-spin motion-reduce:animate-none")} strokeWidth={2.5} />
+          </span>
+          <Icon className="h-3.5 w-3.5 shrink-0 text-[color:var(--gvc-muted)]" aria-hidden />
+          <span className="min-w-0 truncate">{label}</span>
+          {duration ? <span className="gvc-work-meta">{duration}</span> : null}
+          {canExpand ? (
+            <ChevronDown
+              className={cn("h-3.5 w-3.5 shrink-0 text-[color:var(--gvc-faint)] transition-transform", !duration && "ml-auto", expanded && "rotate-180")}
+              aria-hidden
+            />
+          ) : null}
+        </button>
+      </div>
+      <AnimatePresence initial={false}>
+        {expanded && canExpand ? (
+          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+            <div className="gvc-work-detail">
+              <GenericToolChrome toolName={invocation.toolName}>
+                {renderToolDetails(invocation.toolName, invocation.result)}
+              </GenericToolChrome>
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </li>
+  )
+}
+
+/** Outcome of a finished call, for the activity card's summary line. */
+export function toolRowState(invocation: ToolInvocation): ToolRowState {
+  if (invocation.state !== "result") return invocation.stopped ? "stopped" : "call"
+  return getToolOutcome(invocation.toolName, invocation.result)
 }
 
 export function extractPendingAuthConnectors(tools: ToolInvocation[]) {

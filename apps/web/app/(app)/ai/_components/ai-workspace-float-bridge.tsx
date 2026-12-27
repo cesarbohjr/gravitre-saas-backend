@@ -228,11 +228,7 @@ export function GravitreAIFloatBridge({
           />
         </div>
         <div
-          className={cn(
-            "shrink-0 border-t border-divide",
-            tier === "small" ? "p-2" : "p-2.5",
-            tier === "large" && "shadow-[inset_0_1px_0_0_color-mix(in_oklab,var(--g-text-muted)_8%,transparent)]",
-          )}
+          className={cn("gvc-dock shrink-0", tier === "small" ? "px-2 pb-2 pt-1" : "px-3 pb-3 pt-1.5")}
         >
           <GravitreAIConversationComposer
             input={input}
@@ -249,7 +245,6 @@ export function GravitreAIFloatBridge({
             activityLabel={agentStatusLabel}
             inputRef={inputRef}
             onKeyDown={onKeyDown}
-            bordered={false}
             {...voice}
             voiceOrbVariant="contained"
             voiceOrbContainer={orbHost}

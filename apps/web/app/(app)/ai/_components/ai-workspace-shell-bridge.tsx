@@ -212,7 +212,7 @@ export function GravitreAIWorkspaceShellBridge({
     hostedFiles: rightPanelProps.hostedFiles ?? null,
   })
   const composerBlock = (
-    <div className="mx-auto w-full max-w-[760px] rounded-[8px] border border-[color:var(--g-border-strong)] bg-background p-1.5 transition-[border-color,box-shadow] focus-within:border-[color:var(--g-text-primary)] focus-within:shadow-[0_0_0_1px_var(--g-text-primary)]">
+    <div className="mx-auto w-full max-w-[760px]">
       <GravitreAIConversationComposer
         input={input}
         onInputChange={onInputChange}
@@ -228,11 +228,15 @@ export function GravitreAIWorkspaceShellBridge({
         activityLabel={agentStatusLabel}
         inputRef={inputRef}
         onKeyDown={onKeyDown}
-        bordered={false}
         {...voice}
         voiceOrbVariant="contained"
         voiceOrbContainer={orbHost}
       />
+      <p className="gvc-composer-hint mt-2 hidden items-center justify-center gap-1.5 text-center sm:flex">
+        Gravitre asks before it changes anything in your systems
+        <span aria-hidden>·</span>
+        <kbd>Enter</kbd> to send, <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line
+      </p>
     </div>
   )
 
@@ -283,7 +287,7 @@ export function GravitreAIWorkspaceShellBridge({
             ? "grid overflow-hidden md:grid-cols-[minmax(240px,1fr)_1.15fr]"
             : showCanvas
               ? "flex flex-col overflow-hidden"
-              : "overflow-y-auto px-3 py-3",
+              : "overflow-y-auto px-4 py-4",
         )}
       >
         {/* Hidden, not unmounted, in Work view: scroll position and in-flight
@@ -321,7 +325,7 @@ export function GravitreAIWorkspaceShellBridge({
           <GravitreAIWorkCanvas executionResult={executionResult} pendingTask={pendingTask} />
         ) : null}
       </div>
-      {composerInStart ? null : <div className="shrink-0 px-3 pb-3 pt-1.5">{composerBlock}</div>}
+      {composerInStart ? null : <div className="gvc-dock shrink-0 px-4 pb-3 pt-2">{composerBlock}</div>}
       </div>
       </div>
       </div>

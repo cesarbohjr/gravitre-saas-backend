@@ -39,19 +39,18 @@
 import { useEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { motion } from "framer-motion"
-import { NucleoChat, NucleoPanelToggle } from "@/components/icons/nucleo/semantic"
+import { NucleoPanelToggle } from "@/components/icons/nucleo/semantic"
+import { LogoSVG } from "@/components/marketing/nodus/logo"
+import { GravitreAIPresencePill } from "@/components/gravitre/ai-presence-pill"
+import "@/components/gravitre/ai-chat.css"
 import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { MOTION, NUCLEO_SIZE, TYPE, WINDOW_CHROME } from "@/lib/design-system"
+import { MOTION, NUCLEO_SIZE, WINDOW_CHROME } from "@/lib/design-system"
 import { GRAVITRE_AI_WORKSPACE_LAYOUT_ID } from "@/lib/gravitre-ai-presentation"
 import { useMotionPrefs } from "@/lib/animations"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
-import {
-  GRAVITRE_HELPER_PRESENCE_COPY,
-  GRAVITRE_HELPER_PRESENCE_DOT,
-  type GravitreHelperPresence,
-} from "@/lib/gravitre-ai-presence"
+import type { GravitreHelperPresence } from "@/lib/gravitre-ai-presence"
 
 export type GravitreAIWorkspaceShellMode = "expanded" | "fullscreen"
 
@@ -126,7 +125,6 @@ export function GravitreAIWorkspaceShell({
 
   if (typeof document === "undefined") return null
 
-  const copy = GRAVITRE_HELPER_PRESENCE_COPY[presence]
 
   return createPortal(
     <motion.div
@@ -140,6 +138,7 @@ export function GravitreAIWorkspaceShell({
       className={cn(
         "pointer-events-auto fixed z-[85] flex flex-col overflow-hidden focus:outline-none",
         WINDOW_CHROME.frame,
+        "gvc-window",
         isFullscreen
           ? "inset-0 rounded-none"
           : "inset-3 rounded-[var(--g-radius-panel)] sm:inset-6 md:inset-x-12 md:inset-y-8",
@@ -151,24 +150,16 @@ export function GravitreAIWorkspaceShell({
       aria-modal={isFullscreen ? true : undefined}
       aria-label="Gravitre AI workspace"
     >
-      <div className={cn(WINDOW_CHROME.header, "justify-between")}>
+      <div className={cn(WINDOW_CHROME.header, "gvc-header min-h-12 justify-between px-4")}>
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--np-radius-sm)] bg-[color:var(--g-brand-soft)] text-[color:var(--g-brand)]">
-            <NucleoChat width={NUCLEO_SIZE.default} height={NUCLEO_SIZE.default} />
+          <span className="gvc-brand h-8 w-8" aria-hidden>
+            <LogoSVG />
           </span>
           <div className="min-w-0">
-            <p className={cn(TYPE.cardTitle, "truncate")}>Gravitre AI</p>
+            <p className={cn("gvc-title truncate")}>Gravitre AI</p>
             {titleAccessory}
           </div>
-          <span
-            className={cn(
-              "ml-1 hidden shrink-0 items-center gap-1.5 rounded-full bg-[color:var(--g-surface-2)] px-1.5 py-0.5 text-[11px] font-medium sm:flex",
-              copy.tone,
-            )}
-          >
-            <span className={cn("h-1.5 w-1.5 rounded-full", GRAVITRE_HELPER_PRESENCE_DOT[presence])} aria-hidden />
-            {copy.label}
-          </span>
+          <GravitreAIPresencePill presence={presence} className="ml-1 hidden sm:inline-flex" />
         </div>
         {headerAccessory ? (
           <div className="mx-2 hidden min-w-0 flex-1 justify-center sm:flex">{headerAccessory}</div>
@@ -223,7 +214,7 @@ export function GravitreAIWorkspaceShell({
           ConversationSidebar's own transition with an abrupt unmount.
         */}
         {leftPanel}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">{children}</div>
+        <div data-gvc-body="" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
         {/*
           GravitreAIRightPanel is new (Phase 3) and has no pre-existing
           collapse contract to preserve, so a simple mount/unmount collapse

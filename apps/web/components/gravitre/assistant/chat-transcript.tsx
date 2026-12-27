@@ -5,12 +5,15 @@ import { INTERRUPTED_REPLY_NOTE, isInterruptedReply } from "@/lib/interrupted-re
 import { AssistantMarkdown } from "@/components/gravitre/assistant/assistant-markdown"
 import { motion } from "framer-motion"
 import {
+  AlertCircle,
   BookmarkPlus,
   Copy,
   Link2,
   Pencil,
   RefreshCw,
 } from "lucide-react"
+import { useAiSendFailure } from "@/lib/ai-send-failure"
+import "@/components/gravitre/ai-chat.css"
 import type { UIMessage } from "ai"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -26,9 +29,6 @@ import {
   CHAT_ASSISTANT_BUBBLE_CLASS,
   CHAT_BUBBLE_BASE_CLASS,
   CHAT_PROSE_CLASS,
-  CHAT_ROLE_LABEL_CLASS,
-  CHAT_USER_BUBBLE_CLASS,
-  CHAT_WAITING_CLASS,
 } from "@/lib/chat-typography"
 import { AssistantSourceLinks } from "@/components/gravitre/assistant/assistant-source-links"
 import { ExplainabilityPanel } from "@/components/gravitre/assistant/explainability-panel"
@@ -57,7 +57,7 @@ import {
 import { ReadAloudButton } from "@/components/gravitre/assistant/read-aloud-button"
 import { GravitreChatAvatar } from "@/components/gravitre/assistant/gravitre-chat-avatar"
 
-function extractToolInvocations(message: UIMessage): ToolInvocation[] {
+function extractToolInvocations(message: UIMessage, turnOpen = false): ToolInvocation[] {
   const invocations: ToolInvocation[] = []
   for (const part of message.parts ?? []) {
     const row = part as {
@@ -77,6 +77,9 @@ function extractToolInvocations(message: UIMessage): ToolInvocation[] {
       toolName,
       state: state as ToolInvocation["state"],
       result,
+      // A call with no result once its turn has ended (error, stop, reload)
+      // will never return; show it as stopped rather than spinning forever.
+      stopped: state === "call" && !turnOpen,
     })
   }
   return invocations
@@ -127,6 +130,8 @@ type ChatTranscriptProps = {
   agentStatusLabel?: string
   canContinueAfterStop?: boolean
   onContinueAfterStop?: () => void
+  /** Chat status; "error" shows the failed-turn card at the end of the thread. */
+  status?: string
 }
 
 function ActionIconButton({
@@ -185,7 +190,9 @@ export function ChatTranscript({
   agentStatusLabel,
   canContinueAfterStop = false,
   onContinueAfterStop,
+  status,
 }: ChatTranscriptProps) {
+  const sendFailure = useAiSendFailure()
   // Which assistant message is currently being read aloud, so that message's
   // avatar can switch to the speaking waveform. Only one can speak at a time.
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
@@ -214,7 +221,7 @@ export function ChatTranscript({
       const isUser = message.role === "user"
       const text = uiMessageText(message)
       const toolInvocations = !isUser
-        ? extractToolInvocations(message).filter((inv) => {
+        ? extractToolInvocations(message, isStreaming && message.id === lastAssistantId).filter((inv) => {
             if (inv.state === "result" && isInternalToolGateResult(inv.result)) return false
             // In-flight tool calls stay in the agent bubble status — not as chips.
             if (
@@ -232,10 +239,39 @@ export function ChatTranscript({
       return true
     })
   const visibleMessages = visible.map((row) => row.message)
+  const failedTurn = status === "error" && !isStreaming && !showAgentWorking && executionResult?.success !== false
+  const failedTurnInline = failedTurn && lastMessage?.role === "assistant" && lastMessage.id === lastAssistantId
+  const failedTurnCard = failedTurn ? (
+    <div className="gvc-alert" role="alert" data-gvc-failed-turn-card="">
+      <span className="gvc-alert-icon" aria-hidden>
+        <AlertCircle className="h-3.5 w-3.5" />
+      </span>
+      <div className="min-w-0">
+        <p className="gvc-alert-title">This reply didn’t finish</p>
+        <p className="gvc-alert-body">
+          {sendFailure?.reason?.trim() || "The connection ended before Gravitre finished answering."}{" "}
+          Nothing was changed in your connected systems.
+        </p>
+        {lastAssistantId && onRegenerate ? (
+          <div className="gvc-alert-actions">
+            <button
+              type="button"
+              className="gvc-btn"
+              data-variant="primary"
+              onClick={() => onRegenerate(lastAssistantId)}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              Try again
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  ) : null
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-1 py-2">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-7 px-2 py-4" data-gvc-thread="">
         {visible.map(({ message, index: sourceIndex }, visibleIndex) => {
           const isUser = message.role === "user"
           const text = uiMessageText(message)
@@ -243,7 +279,7 @@ export function ChatTranscript({
           const isStreamingAssistant =
             isStreaming && isLastAssistant && message.role === "assistant"
           const toolInvocations = !isUser
-            ? extractToolInvocations(message).filter((inv) => {
+            ? extractToolInvocations(message, isStreamingAssistant).filter((inv) => {
                 if (inv.state === "result" && isInternalToolGateResult(inv.result)) return false
                 if (isStreamingAssistant && inv.state === "call") return false
                 return true
@@ -272,10 +308,8 @@ export function ChatTranscript({
           return (
             <div key={message.id || `msg-${sourceIndex}`} className="contents">
             {showDay && dayLabel ? (
-              <div className="flex justify-center py-1">
-                <span className="rounded-full bg-[color:var(--chat-surface,var(--muted))] px-2.5 py-0.5 text-[10px] text-[color:var(--chat-surface-muted,var(--g-text-muted))]">
-                  {dayLabel}
-                </span>
+              <div className="gvc-day" role="separator" aria-label={dayLabel}>
+                <span>{dayLabel}</span>
               </div>
             ) : null}
             <motion.div
@@ -285,7 +319,7 @@ export function ChatTranscript({
               id={`msg-${message.id}`}
               data-message-id={message.id}
               className={cn(
-                "group/msg flex gap-2",
+                "group/msg flex gap-3",
                 isUser ? "flex-row-reverse" : "flex-row",
               )}
             >
@@ -297,13 +331,14 @@ export function ChatTranscript({
                     speakingMessageId === message.id
                       ? "speaking"
                       : isStreamingAssistant ||
-                          toolInvocations.some((invocation) => invocation.state === "call")
+                          toolInvocations.some((invocation) => invocation.state === "call" && !invocation.stopped)
                         ? "searching"
                         : showAgentWorking && isLastAssistant
                           ? "thinking"
                           : "idle"
                   }
                   title={resolvedWaiting}
+                  className="gvc-avatar-slot h-8 w-8"
                 />
               )}
 
@@ -315,11 +350,11 @@ export function ChatTranscript({
               >
                 <div
                   className={cn(
-                    "flex items-baseline gap-2",
+                    "mb-1.5 flex items-baseline gap-2 px-0.5",
                     isUser ? "flex-row-reverse" : "flex-row",
                   )}
                 >
-                  <p className={CHAT_ROLE_LABEL_CLASS}>{isUser ? "You" : assistantLabel}</p>
+                  <p className="gvc-author">{isUser ? "You" : assistantLabel}</p>
                   {createdAt ? (
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -327,7 +362,7 @@ export function ChatTranscript({
                           dateTime={createdAt}
                           title={exactTitle}
                           className={cn(
-                            "cursor-default text-[11px] text-muted-foreground tabular-nums",
+                            "gvc-time cursor-default",
                             !showRelative && "sr-only",
                           )}
                         >
@@ -343,7 +378,7 @@ export function ChatTranscript({
                 <div
                   className={cn(
                     CHAT_BUBBLE_BASE_CLASS,
-                    isUser ? CHAT_USER_BUBBLE_CLASS : CHAT_ASSISTANT_BUBBLE_CLASS,
+                    isUser ? "gvc-user-bubble" : CHAT_ASSISTANT_BUBBLE_CLASS,
                   )}
                   title={exactTitle}
                 >
@@ -374,10 +409,13 @@ export function ChatTranscript({
                           {INTERRUPTED_REPLY_NOTE}
                         </p>
                       ) : null}
-                      <AssistantSourceLinks
-                        invocations={toolInvocations}
-                        contextSources={isLastAssistant ? contextSources : null}
-                      />
+                      {/* A turn that produced nothing has no sources to show. */}
+                      {displayText.trim() || toolInvocations.some((inv) => inv.state === "result") ? (
+                        <AssistantSourceLinks
+                          invocations={toolInvocations}
+                          contextSources={isLastAssistant ? contextSources : null}
+                        />
+                      ) : null}
                       {isLastAssistant ? (
                         <>
                           <ChatExecutionPanel
@@ -402,6 +440,10 @@ export function ChatTranscript({
                     </div>
                   )}
                 </div>
+
+                {!isUser && isLastAssistant && failedTurnInline ? (
+                  <div className="mt-3 w-full">{failedTurnCard}</div>
+                ) : null}
 
                 <div className={cn(CHAT_ACTION_RAIL_CLASS, isUser && "flex-row-reverse")}>
                   {!isUser && displayText.trim() ? (
@@ -460,8 +502,14 @@ export function ChatTranscript({
           )
         })}
 
+        {failedTurn && !failedTurnInline ? (
+          <div className="flex gap-3 pl-11" data-gvc-failed-turn="">
+            {failedTurnCard}
+          </div>
+        ) : null}
+
         {canContinueAfterStop && onContinueAfterStop && !isStreaming ? (
-          <div className="flex justify-start pl-10">
+          <div className="flex justify-start pl-11">
             <Button
               type="button"
               size="sm"
@@ -475,18 +523,12 @@ export function ChatTranscript({
         ) : null}
 
         {showAgentWorking && !visible.some(({ message }) => message.id === lastMessage?.id && message.role === "assistant" && isStreaming) ? (
-          <div className="flex gap-2.5">
-            <GravitreChatAvatar state="thinking" title={resolvedWaiting} />
+          <div className="flex gap-3">
+            <GravitreChatAvatar state="thinking" title={resolvedWaiting} className="gvc-avatar-slot h-8 w-8" />
             <div className="flex min-w-0 max-w-[min(720px,90%)] flex-col items-start">
-              <p className={CHAT_ROLE_LABEL_CLASS}>{assistantLabel}</p>
-              <div
-                className={cn(
-                  CHAT_BUBBLE_BASE_CLASS,
-                  CHAT_ASSISTANT_BUBBLE_CLASS,
-                  "flex items-center gap-2",
-                  CHAT_WAITING_CLASS,
-                )}
-              >
+              <p className="gvc-author mb-1.5 px-0.5">{assistantLabel}</p>
+              <div className="gvc-waiting">
+                <i aria-hidden />
                 {resolvedWaiting}
               </div>
             </div>

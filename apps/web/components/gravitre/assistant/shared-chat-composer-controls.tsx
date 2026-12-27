@@ -42,6 +42,7 @@ import {
 } from "@/components/gravitre/assistant/voice-presentation"
 import type { ChatModality } from "@/components/gravitre/assistant/voice-mode-toggle"
 import { primeVoicePlaybackUnlock, unlockVoicePlayback } from "@/lib/voice-playback-unlock"
+import "@/components/gravitre/ai-chat.css"
 
 export type SharedChatComposerControlsProps = {
   input: string
@@ -410,11 +411,12 @@ export function SharedChatComposerControls({
       ) : null}
 
       <div
+        data-gvc-composer={bordered ? "" : undefined}
         className={cn(
-          "flex min-h-[44px] items-end gap-1.5 rounded-[var(--np-radius-lg)] border bg-[color:var(--g-surface-1)] px-2 py-1.5 shadow-[var(--np-shadow)] pb-[max(0.375rem,env(safe-area-inset-bottom))]",
+          "flex items-end gap-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]",
           bordered
-            ? "border-divide focus-within:border-[color:var(--g-brand-border)]"
-            : "border-transparent",
+            ? "gvc-composer min-h-[52px] px-2 pt-2 pb-2"
+            : "min-h-[44px] rounded-[var(--np-radius-lg)] border border-transparent bg-[color:var(--g-surface-1)] px-2 py-1.5",
         )}
       >
         {waveformButton}
@@ -435,13 +437,13 @@ export function SharedChatComposerControls({
           disabled={disabled}
           placeholder={placeholder}
           className={cn(
-            "max-h-[120px] min-h-[36px] w-full flex-1 resize-none bg-transparent px-1 py-1.5 text-sm outline-none placeholder:text-[color:var(--chat-surface-muted)] text-[color:var(--g-text-primary)]",
+            "max-h-[160px] min-h-[36px] w-full flex-1 resize-none bg-transparent px-1 py-2 text-[14.5px] leading-snug outline-none placeholder:text-[color:var(--chat-surface-muted)] text-[color:var(--g-text-primary)]",
             textareaClassName,
           )}
           onInput={(event) => {
             const target = event.target as HTMLTextAreaElement
             target.style.height = "36px"
-            target.style.height = `${Math.min(Math.max(target.scrollHeight, 36), 120)}px`
+            target.style.height = `${Math.min(Math.max(target.scrollHeight, 36), 160)}px`
           }}
         />
 
@@ -449,37 +451,31 @@ export function SharedChatComposerControls({
 
         {showSubmit ? (
           isBusy ? (
-            <Button
+            <button
               type="button"
-              size="icon"
-              className="mb-0.5 h-11 w-11 shrink-0 rounded-full bg-[color:var(--status-pending)] text-background hover:opacity-90"
+              className="gvc-send mb-0.5"
+              data-stop="true"
               aria-label="Stop"
               onClick={() => {
                 if (isListening) toggleListening()
                 onStop?.()
               }}
             >
-              <Square className="h-3.5 w-3.5 fill-current" />
-            </Button>
+              <Square className="h-3 w-3 fill-current" />
+            </button>
           ) : (
-            <Button
+            <button
               type={onSubmit ? "button" : "submit"}
-              size="icon"
               disabled={disabled || !canSubmit}
-              className={cn(
-                "mb-0.5 h-11 w-11 shrink-0 rounded-full",
-                canSubmit && !disabled
-                  ? "bg-[color:var(--g-brand)] text-brand-foreground hover:bg-[color:var(--g-brand-hover)]"
-                  : "disabled:opacity-40",
-              )}
+              className="gvc-send mb-0.5"
               aria-label="Send message"
               onClick={() => {
                 void unlockVoicePlayback()
                 onSubmit?.()
               }}
             >
-              <ArrowUp className="h-4 w-4" />
-            </Button>
+              <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
+            </button>
           )
         ) : null}
       </div>

@@ -189,6 +189,7 @@ export function GravitreAIConversationTranscript({
       agentStatusLabel={agentStatusLabel}
       canContinueAfterStop={canContinueAfterStop}
       onContinueAfterStop={onContinueAfterStop}
+      status={status}
     />
   )
 }

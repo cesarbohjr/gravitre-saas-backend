@@ -55,16 +55,14 @@ import { motion, useDragControls, useMotionValue, useReducedMotion } from "frame
 // resize-handle affordance (Phase 3) — do not replace it (see the
 // architecture doc's C1 audit and this phase's own instructions).
 import { GripVertical } from "lucide-react"
-import { NucleoChat } from "@/components/icons/nucleo/semantic"
+import { LogoSVG } from "@/components/marketing/nodus/logo"
+import { GravitreAIPresencePill } from "@/components/gravitre/ai-presence-pill"
+import "@/components/gravitre/ai-chat.css"
 import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
 import { cn } from "@/lib/utils"
-import {
-  GRAVITRE_HELPER_PRESENCE_COPY,
-  GRAVITRE_HELPER_PRESENCE_DOT,
-  type GravitreHelperPresence,
-} from "@/lib/gravitre-ai-presence"
+import type { GravitreHelperPresence } from "@/lib/gravitre-ai-presence"
 import { useWindowResize, type WindowSize } from "@/hooks/use-window-resize"
-import { WINDOW_CHROME, TYPE, MOTION } from "@/lib/design-system"
+import { WINDOW_CHROME, MOTION } from "@/lib/design-system"
 import { GRAVITRE_AI_WORKSPACE_LAYOUT_ID } from "@/lib/gravitre-ai-presentation"
 import {
   clampFloatSize,
@@ -254,7 +252,6 @@ export function GravitreFloatingWorkspace({
     bottom: 0,
   }
 
-  const copy = GRAVITRE_HELPER_PRESENCE_COPY[presence]
 
   return createPortal(
     <motion.div
@@ -285,6 +282,7 @@ export function GravitreFloatingWorkspace({
       className={cn(
         "pointer-events-auto fixed z-[85] flex flex-col overflow-hidden",
         WINDOW_CHROME.frame,
+        "gvc-window",
         docked
           ? "inset-y-0 right-0 rounded-none border-y-0 border-r-0"
           : "left-4 max-h-[min(100dvh-2rem,760px)] md:left-[calc(var(--np-sidebar-rail)+12px)] md:[:root:has([data-nav-expanded=true])_&]:left-[calc(var(--np-sidebar)+12px)]",
@@ -301,28 +299,20 @@ export function GravitreFloatingWorkspace({
         data-window-drag-handle={docked ? undefined : ""}
         className={cn(
           WINDOW_CHROME.header,
-          "justify-between gap-2",
+          "gvc-header min-h-11 justify-between gap-2",
           !docked && "cursor-grab select-none active:cursor-grabbing",
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
           {docked ? null : <GripVertical className="h-3.5 w-3.5 text-[color:var(--g-text-muted)]" aria-hidden />}
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--np-radius-sm)] bg-[color:var(--g-brand-soft)] text-[color:var(--g-brand)]">
-            <NucleoChat className="h-3.5 w-3.5" />
+          <span className="gvc-brand h-7 w-7" aria-hidden>
+            <LogoSVG />
           </span>
           <div className="min-w-0">
-            <p className={cn(TYPE.cardTitle, "truncate")}>Gravitre AI</p>
+            <p className="gvc-title truncate">Gravitre AI</p>
             {titleAccessory}
           </div>
-          <span
-            className={cn(
-              "ml-1 hidden shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-surface-2)] px-1.5 py-0.5 text-[10px] font-medium sm:flex",
-              copy.tone,
-            )}
-          >
-            <span className={cn("h-1.5 w-1.5 rounded-full", GRAVITRE_HELPER_PRESENCE_DOT[presence])} aria-hidden />
-            {copy.label}
-          </span>
+          <GravitreAIPresencePill presence={presence} className="ml-1 hidden sm:inline-flex" />
         </div>
         <ChatWindowControls
           surface={docked ? "docked" : "float"}
@@ -335,7 +325,7 @@ export function GravitreFloatingWorkspace({
           }}
         />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
+      <div data-gvc-body="" className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
       {docked ? null : (
         <>
       {/*

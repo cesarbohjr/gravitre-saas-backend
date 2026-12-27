@@ -57,13 +57,14 @@
 
 import { useCallback, useRef, type ReactNode } from "react"
 import { Drawer } from "vaul"
-import { NucleoChat } from "@/components/icons/nucleo/semantic"
+import { LogoSVG } from "@/components/marketing/nodus/logo"
+import { GravitreAIPresencePill } from "@/components/gravitre/ai-presence-pill"
+import "@/components/gravitre/ai-chat.css"
 import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
 import { cn } from "@/lib/utils"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
 import {
   GRAVITRE_HELPER_PRESENCE_COPY,
-  GRAVITRE_HELPER_PRESENCE_DOT,
   type GravitreHelperPresence,
 } from "@/lib/gravitre-ai-presence"
 
@@ -179,7 +180,7 @@ export function GravitreAIMobileSheet({
             if (isFullscreen) onModeChange("expanded")
           }}
           className={cn(
-            "fixed inset-x-0 bottom-0 z-[85] flex flex-col overflow-hidden border-t border-divide bg-[color:var(--g-surface-1)] shadow-2xl focus:outline-none",
+            "gvc-window fixed inset-x-0 bottom-0 z-[85] flex flex-col overflow-hidden border-t border-divide shadow-2xl focus:outline-none",
             // vaul's fractional snap points translate by a share of the viewport, so
             // the content must be viewport-tall or a short sheet lands off-screen.
             // The translated-away part is padded out so the composer stays visible.
@@ -202,25 +203,17 @@ export function GravitreAIMobileSheet({
               aria-label="Expand Gravitre AI"
             />
           ) : null}
-          <div className="flex shrink-0 items-center justify-between border-b border-divide px-3 py-2.5">
+          <div className="gvc-header flex shrink-0 items-center justify-between border-b px-3 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
               {leadingAction}
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--np-radius-sm)] bg-[color:var(--g-brand-soft)] text-[color:var(--g-brand)]">
-                <NucleoChat className="h-3.5 w-3.5" />
+              <span className="gvc-brand h-7 w-7" aria-hidden>
+                <LogoSVG />
               </span>
               <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-[color:var(--g-text-primary)]">Gravitre AI</p>
+                <p className="gvc-title truncate">Gravitre AI</p>
                 {titleAccessory}
               </div>
-              <span
-                className={cn(
-                  "ml-1 hidden shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-surface-2)] px-1.5 py-0.5 text-[10px] font-medium sm:flex",
-                  copy.tone,
-                )}
-              >
-                <span className={cn("h-1.5 w-1.5 rounded-full", GRAVITRE_HELPER_PRESENCE_DOT[presence])} aria-hidden />
-                {copy.label}
-              </span>
+              <GravitreAIPresencePill presence={presence} className="ml-1 hidden sm:inline-flex" />
             </div>
             {/*
               Uses the same per-mode manifest as the desktop shells rather than a

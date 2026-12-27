@@ -138,7 +138,7 @@ export function GravitreAIRuntimeDetails({
               type="button"
               onClick={() => setOpen(true)}
               data-gravitre-ai-runtime-details=""
-              className="rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--g-text-secondary)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--g-brand)]/40"
+              className="gvc-strip-action"
             >
               Details
             </button>

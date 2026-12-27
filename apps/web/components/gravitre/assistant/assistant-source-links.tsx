@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { ChevronDown } from "lucide-react"
 import type { ToolInvocation } from "@/components/gravitre/assistant/tool-chip"
 import { CONTEXT_HELP_HREF, type ContextSourcesSummary } from "@/lib/context-sources"
 
@@ -138,9 +139,12 @@ export function AssistantSourceLinks({
         : "Related"
 
   return (
-    <details className="not-prose mt-3 text-xs text-muted-foreground">
-      <summary className="cursor-pointer text-foreground/80">{summary}</summary>
-      <div className="mt-2 space-y-2">
+    <details className="gvc-sources not-prose mt-3 text-xs text-muted-foreground">
+      <summary>
+        {summary}
+        <ChevronDown className="h-3 w-3" aria-hidden />
+      </summary>
+      <div className="gvc-sources-body space-y-2">
       {contextUsed.length ? (
         <ul className="space-y-1" aria-label="Context used for this answer">
           {contextUsed.map((row) => (

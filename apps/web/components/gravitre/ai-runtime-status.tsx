@@ -5,19 +5,20 @@ import { NucleoActivity, NucleoApproval, NucleoError, NucleoHistory, NucleoSucce
 import { cn } from "@/lib/utils"
 import { AI_RUNTIME_STATE_COPY, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
 
-const TONE: Record<AiRuntimeState, string> = {
-  idle: "text-[color:var(--g-text-muted)]",
-  streaming: "text-[color:var(--g-intelligence)]",
-  generating: "text-[color:var(--g-intelligence)]",
-  completed: "text-[color:var(--g-success)]",
-  verifying: "text-[color:var(--g-intelligence)]",
-  uncertain: "text-[color:var(--g-warning)]",
-  cancelled: "text-[color:var(--g-text-muted)]",
-  needs_approval: "text-[color:var(--g-warning)]",
-  blocked: "text-[color:var(--g-warning)]",
-  failed: "text-[color:var(--g-danger)]",
-  partial: "text-[color:var(--g-warning)]",
-  resumed: "text-[color:var(--g-intelligence)]",
+/** Band tone, matching the run outcome page: red for failed, amber for anything waiting on a person. */
+const TONE: Record<AiRuntimeState, "neutral" | "live" | "green" | "amber" | "red"> = {
+  idle: "neutral",
+  streaming: "live",
+  generating: "live",
+  completed: "green",
+  verifying: "live",
+  uncertain: "amber",
+  cancelled: "neutral",
+  needs_approval: "amber",
+  blocked: "amber",
+  failed: "red",
+  partial: "amber",
+  resumed: "live",
 }
 
 function StateIcon({ state }: { state: AiRuntimeState }) {
@@ -70,12 +71,10 @@ export function GravitreAIRuntimeStatus({
       aria-live="polite"
       data-gravitre-ai-runtime-state={state}
       data-fixture={fixture ? "true" : undefined}
-      className={cn(
-        "flex min-w-0 items-center gap-2 border-b border-divide bg-[color:var(--g-surface-1)] px-3 py-1.5 text-xs",
-        className,
-      )}
+      data-tone={TONE[state]}
+      className={cn("gvc-strip", className)}
     >
-      <span className={cn("flex items-center gap-1.5 font-medium", TONE[state])}>
+      <span className="gvc-strip-label">
         <span className="relative flex h-3.5 w-3.5 items-center justify-center">
           <StateIcon state={state} />
           {live ? (
@@ -84,7 +83,7 @@ export function GravitreAIRuntimeStatus({
         </span>
         {copy.label}
       </span>
-      <span className="min-w-0 truncate text-[color:var(--g-text-muted)]">{detail ?? copy.detail}</span>
+      <span className="gvc-strip-detail">{detail ?? copy.detail}</span>
       {fixture ? (
         <span className="ml-auto shrink-0 rounded-sm border border-dashed border-[color:var(--g-warning)] px-1 py-px font-mono text-xs text-[color:var(--g-warning)] font-medium">
           Fixture

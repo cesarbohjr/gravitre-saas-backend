@@ -109,11 +109,11 @@ describe("GravitreAIConversationTranscript", () => {
     expect(forwarded.assistantLabel).toBe("Gravitre")
     expect(forwarded.conversationId).toBe("conv-1")
     expect(forwarded.dialogueMode).toBe("execute")
-    // routeKey/conversationTitle/status/isBusy are provider-publish-only —
-    // ChatTranscript never took them before, and must not receive them now.
+    // routeKey/conversationTitle/isBusy are provider-publish-only. `status`
+    // is forwarded so a failed turn can show its card in the thread.
     expect(forwarded.routeKey).toBeUndefined()
     expect(forwarded.conversationTitle).toBeUndefined()
-    expect(forwarded.status).toBeUndefined()
+    expect(forwarded.status).toBe("streaming")
     expect(forwarded.isBusy).toBeUndefined()
   })
 
