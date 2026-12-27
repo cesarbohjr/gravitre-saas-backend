@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.services import managed_service_desk_tools as desk
-from app.services.outcome_reconciliation import ReconciliationResult, change_is_this_write
+from app.services.outcome_reconciliation import ReconciliationResult
 from app.services.pipecat_voice.voice_goal_readback import _run_line
 from app.services.run_stop_reason import CHANGE_UNCONFIRMED, CONNECTOR_UNAVAILABLE, PARTLY_DONE, stop_reasons
 from app.services.tool_types import ToolAuthExpiredError, ToolError, ToolValidationError
@@ -137,48 +137,38 @@ def test_voice_says_cores_sentence():
     assert "may or may not have been made" in message
 
 
-@pytest.mark.parametrize("before,updated_at,ours", [
-    (BEFORE, "2026-12-27T05:00:02Z", True),
-    # It already held the value, so the match shows nothing.
-    ({**BEFORE, "status": 4}, "2026-12-27T05:00:02Z", False),
-    # The record hasn't changed since before the write.
-    (BEFORE, BEFORE["updated_at"], False),
-    # Changed later than this write could account for: someone else.
-    (BEFORE, "2026-12-27T05:00:30Z", False),
-    (BEFORE, None, False),
-    (BEFORE, "soon", False),
-    ({"status": 2, "updated_at": None}, "2026-12-27T05:00:02Z", False),
-    ({"updated_at": BEFORE["updated_at"]}, "2026-12-27T05:00:02Z", False),
-    (None, "2026-12-27T05:00:02Z", False),
-])
-def test_a_matching_record_is_credited_only_when_this_write_changed_it(before, updated_at, ours):
-    assert change_is_this_write(before, SEALED, updated_at, SENT) is ours
+@pytest.mark.parametrize("answered,confirm,state", [(False, True, "unknown"), (False, False, "unknown"), (True, True, "applied")])
+def test_a_ticket_that_holds_the_value_is_credited_only_when_the_app_answered(monkeypatch, answered, confirm, state):
+    from app.services import outcome_reconciliation
+
+    monkeypatch.setattr(outcome_reconciliation, "_reconcile_by_id", lambda *_a, **_k: ReconciliationResult(
+        "applied", "requested_values_present", "4242", "freshservice.tickets.get", {"verified": True}))
+    got = outcome_reconciliation.reconcile_uncertain_write(
+        ctx=SimpleNamespace(connector_id="c"), invoke_action="freshservice.tickets.update_status", args=SEALED,
+        confirm_sealed_values=confirm, answered=answered)
+    assert (got.state, got.detail) == (state, "requested_values_present" if answered else "change_not_attributable")
+    assert got.evidence["verified"] is answered  # Nothing further on can settle from it either.
 
 
-@pytest.mark.parametrize("source,state", [
-    ({"observed_before": BEFORE}, "applied"),
-    ({"observed_before": {**BEFORE, "status": 4}}, "unknown"),
-    ({"observed_before": None}, "unknown"),
-])
-def test_recovery_leaves_an_unattributable_match_unconfirmed(monkeypatch, source, state):
+@pytest.mark.parametrize("bound", [{}, {"_approved_measurement_source": {"environment": "production", "connector_id": "c", "observed_before": BEFORE}}])
+def test_recovery_leaves_a_matching_ticket_unconfirmed(monkeypatch, bound):
+    """However soon after the write the ticket changed: the ticket doesn't say which request changed it."""
     from app.services import outcome_reconciliation, stale_run_recovery
 
-    evidence = {"verified": True, "record_updated_at": "2026-12-27T05:00:02Z"}
-    seen = {}
+    seen = []
 
-    def readback(**call):
-        seen.update(call)
-        return ReconciliationResult("applied", "requested_values_present", "4242", "freshservice.tickets.get", evidence)
+    def readback(_ctx, _vendor, _resource, _action, _record, args, **_k):
+        seen.append(args)
+        return ReconciliationResult("applied", "requested_values_present", "4242", "freshservice.tickets.get", {"verified": True})
 
-    monkeypatch.setattr(outcome_reconciliation, "reconcile_uncertain_write", readback)
-    monkeypatch.setattr("app.services.tool_service.tool_context_from_step", lambda ctx: ctx)
-    bound = {"connector_id": "c", "environment": "production", "account": "acme", "record_id": "4242", **source}
+    monkeypatch.setattr(outcome_reconciliation, "_reconcile_by_id", readback)
+    monkeypatch.setattr("app.services.tool_service.tool_context_from_step", lambda ctx: SimpleNamespace(connector_id="c"))
     receipt = {"connector_id": "c", "invoke_action": "freshservice.tickets.update_status", "dispatch_committed_at": SENT,
-               "original_args": {**SEALED, "connector_id": "c", "_approved_measurement_source": bound}}
+               "original_args": {**SEALED, "connector_id": "c", **bound}}
     got = stale_run_recovery._reconcile_from_recovery_context(
         {"id": "r", "org_id": "o", "environment": "production"}, {"step_type": "invoke_tool"}, receipt, None, None)
-    assert got.state == state and (state == "applied" or got.detail == "change_not_attributable")
-    assert seen["args"] == {**SEALED, "connector_id": "c"}  # The bound source is never sent as an argument.
+    assert (got.state, got.detail) == ("unknown", "change_not_attributable")
+    assert seen == [{**SEALED, "connector_id": "c"}]  # Read once; the bound source is never sent as an argument.
 
 
 def _answer(status):

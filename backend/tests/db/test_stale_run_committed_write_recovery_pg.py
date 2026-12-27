@@ -107,7 +107,7 @@ def _service_rpc(db, calls):
     return call
 
 
-@pytest.mark.parametrize("provider_state", ["applied", "not_applied"])
+@pytest.mark.parametrize("provider_state", ["applied", "applied_not_attributable", "not_applied"])
 def test_sweep_settles_a_committed_write_once_or_flags_it(provider_state, monkeypatch):
     with pg_cluster(*receipt._schema(), SWEEP_COLUMNS) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
@@ -142,6 +142,9 @@ def test_sweep_settles_a_committed_write_once_or_flags_it(provider_state, monkey
             return worker.NormalizedResult(success=True, action=read_action, connector_id=params.get("connector_id"),
                                            data={"ticket": {"id": TICKET, "status": status}})
         monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read_ticket)
+
+        if provider_state == "applied":
+            receipt.record_proves_the_write(monkeypatch)
 
         # 1. The provider applies the write; the worker dies before settling the receipt.
         try:
@@ -210,5 +213,8 @@ def test_sweep_settles_a_committed_write_once_or_flags_it(provider_state, monkey
             assert out["by_outcome"] == {"flagged_for_review": 1}
             assert ledger_row[:2] == (receipt_id, "uncertain")  # fenced, never settled
             assert step_row[:2] == ("failed", "interrupted") and run_status == "flagged_for_review"
+            # Whoever checks the held run can see why it wasn't confirmed.
+            why = {"applied_not_attributable": "change_not_attributable", "not_applied": "record_field_mismatch_not_authoritative"}
+            assert [a["metadata"]["not_settled"] for a in audits] == [f"reconciliation_unknown:{why[provider_state]}"]
             assert continued == [] and "reconcile_write_invoke_idempotency" not in rpc_calls
         assert writes == [RUN]

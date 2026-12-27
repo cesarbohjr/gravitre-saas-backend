@@ -201,6 +201,10 @@ def test_unsettled_receipt_survives_restart_and_settles_once(case, monkeypatch):
         assert rows()[0][1] == "uncertain" and writes == [RUN]
         assert committed_run_receipt(client, ORG, RUN, ACTION) is None
         observed_connector["id"] = "qa-freshservice"
+        # The right account's ticket holds the value, but not who changed it: still unconfirmed.
+        assert reconcile(expect_applied=False)["receipt_settlement"] != "settled"
+        assert rows()[0][1] == "uncertain" and writes == [RUN]
+        receipt.record_proves_the_write(monkeypatch)
         # The runtime's reconciliation reads the ticket back and settles the same receipt.
         assert reconcile()["receipt_settlement"] == "settled"
         assert db.execute("SELECT id::text, status, result->>'settlement' FROM write_invoke_idempotency"

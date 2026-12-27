@@ -439,7 +439,7 @@ def verify_freshservice_write_binding(
         raise _refuse("ticket", "The approved ticket moved to another workspace or client")
     return {"connector_id": connector_id, "account": pinned, "ticket_id": int(ticket_id),
             "workspace_id": int(ticket["workspace_id"]), "client_id": int(ticket["client_id"]),
-            # What the ticket held just before this write, so a later read can tell whose change it shows.
+            # What the ticket held just before this write, for whoever checks one that got no answer.
             "observed_before": {"status": ticket.get("status"), "updated_at": ticket.get("updated_at")}}
 
 

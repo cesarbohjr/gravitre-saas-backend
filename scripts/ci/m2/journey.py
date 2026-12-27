@@ -458,20 +458,25 @@ def recovery(stack: Stack) -> None:
     restarted_at = time.time()
     print(f"server restarted; waiting for the recovery scheduler (threshold {RECOVERY_THRESHOLD_MINUTES} min)", flush=True)
     done = until("the scheduler to finish the run", 900, lambda: next(
-        (r for r in runs_of(case) if r["status"] in {"completed", "failed", "cancelled", "verification_inconclusive"}), None), 0.5)
+        (r for r in runs_of(case) if r["status"] in {"completed", "failed", "cancelled", "verification_inconclusive", "flagged_for_review"}), None), 0.5)
     recovered_seen = time.time()
     receipts = receipts_of(case)
-    check("scheduler_recovered_the_same_run", done["run_id"] == run and done["status"] == "completed", done)
-    check("one_effect_one_receipt_after_recovery", len(writes_of(case)) == 1 and len(receipts) == 1
-          and receipts[0]["status"] == "completed" and receipts[0]["committed"] and receipts[0]["run_id"] == run
-          and receipts[0]["settlement"] == "reconciliation", [writes_of(case), receipts])
+    # The app never answered this write, and the ticket can't say who changed it: kept for a person, not credited.
+    check("scheduler_closed_the_same_run_for_review", done["run_id"] == run and done["status"] == "flagged_for_review", done)
+    check("one_effect_one_unconfirmed_receipt_after_recovery", len(writes_of(case)) == 1 and len(receipts) == 1
+          and receipts[0]["status"] == "uncertain" and receipts[0]["committed"] and receipts[0]["run_id"] == run
+          and receipts[0]["settlement"] is None, [writes_of(case), receipts])
+
+    held = until("the audit record", 30, lambda: [r["details"] for r in rows(  # Gravitre's own actions are kept here.
+        "SELECT details FROM audit_logs WHERE org_id=%s AND action='workflow.run.recovered'", case["org"])])
+    check("the_ticket_was_read_and_did_not_prove_it", [h["not_settled"] for h in held] == ["reconciliation_unknown:change_not_attributable"], held)
 
     readback = speak(case, ASK)
     EVIDENCE["timing"]["forced_recovery"] = {
         "n": 1,
         "kill_to_restart_ready_s": round(restarted_at - killed_at, 2),
-        "restart_ready_to_run_completed_s": round(done["completed_at"] - restarted_at, 2),
-        "kill_to_run_completed_s": round(done["completed_at"] - killed_at, 2),
+        "restart_ready_to_run_closed_s": round(done["completed_at"] - restarted_at, 2),
+        "kill_to_run_closed_s": round(done["completed_at"] - killed_at, 2),
         **legs(case, voice["confirmed"], run, None, readback, recovered_seen)}
 
     # Replay once: the same request by voice in a new conversation (so nothing remembered there answers
@@ -493,7 +498,7 @@ def recovery(stack: Stack) -> None:
           and provider["ticket"]["ticket"]["status"] == 4, [write, provider["ticket"]["ticket"]["status"]])
     final = speak(case, ASK)
     progress = call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"]).json()
-    web = browser(case, "readback", run)
+    web = browser(case, "outcome", run)
     EVIDENCE["surfaces"] = {"voice": final["spoken"], "web": web, "core_links": progress.get("linkedRecords")}
     approvals = approvals_of(case)
     EVIDENCE["approvals"] = [{k: a["row"].get(k) for k in ("run_id", "approver_id", "decision", "status")} for a in approvals]
@@ -501,11 +506,7 @@ def recovery(stack: Stack) -> None:
     links = (progress.get("linkedRecords") or {}).get("runs") or []
     check("same_goal_run_and_approval_in_core", len(links) == 1 and links[0]["runId"] == run
           and links[0]["approvalStatus"] == "approved", links)
-    pending = str(progress["measurementsAwaitingVerification"])
-    shown = all(re.search(rf"still being confirmed\s+{pending}\b", web["seen"][who]["goal"], re.I) for who in web["seen"])
-    check("web_and_voice_agree", web["agrees"] and OUTCOME in final["spoken"] and shown
-          and f"{pending} measurements are still being confirmed" in final["spoken"]
-          and STATEMENT.replace("%", " percent") in final["spoken"], EVIDENCE["surfaces"])
+    says("after_restart", {"voice": final["delivered"], "web": web}, UNCONFIRMED)
 
 
 # ---------------------------------------------------------------- Voice drops while the Goal waits for approval
@@ -1215,21 +1216,20 @@ def timeout(stack: Stack) -> None:
 
     case = waiting_goal("applied")
     fault("applied_then_silent")
-    seen = approve_and_read("applied", case)
-    completes("applied", seen, "reconciliation")
-    proof = seen["evidence"][0]
-    check("applied_was_read_back_before_anything_else", read_back(seen) and proof["source"]["observed_before"]["status"] == 2,
-          [seen["provider"], proof])
+    applied = approve_and_read("applied", case)
 
-    def unconfirmed(label: str, seen: dict, ticket: int, why: str) -> None:
+    def unconfirmed(label: str, seen: dict, ticket: int, why: str, sent: int = 0) -> None:
         check(f"no_success_is_claimed_{label}", seen["ended"]["status"] == "verification_inconclusive" and read_back(seen)
-              and not seen["writes"] and seen["ticket"] == ticket
+              and len(seen["writes"]) == sent and seen["ticket"] == ticket
               and [(r["status"], r["committed"], r["settlement"]) for r in seen["receipts"]] == [("uncertain", True, None)]
               and [s["error_code"] for s in seen["steps"]] == [None, None, None, "outcome_uncertain"], seen)
         recon = rows("SELECT input_snapshot->'config'->'outcome_recovery'->'reconciliation' AS r FROM workflow_steps WHERE run_id=%s AND status='failed'",
                      seen["ids"]["run"])[0]["r"]
         check(f"the_source_did_not_prove_it_{label}", recon["state"] == "unknown" and recon["detail"] == why, recon)
         says(label, seen, UNCONFIRMED)
+
+    # The write did land, but nothing ties the ticket's new status to it: unconfirmed too, and not sent again.
+    unconfirmed("applied", applied, 4, "change_not_attributable", sent=1)
 
     case = waiting_goal("not_applied")
     fault("silent")
@@ -1246,10 +1246,16 @@ def timeout(stack: Stack) -> None:
 
     def someone_else() -> None:
         until("the write to be sent", 420, lambda: http.get(f"{STUB}/_m2/state").json()["fault"]["seen"])
-        time.sleep(30)
+        time.sleep(3)  # Seconds after the write, as if it were this run's own.
         http.post(f"{NANGO}/_fixture/mutate", json={"ticket": {"status": 4, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}})
 
     unconfirmed("someone_else", approve_and_read("someone_else", case, meanwhile=someone_else), 4, "change_not_attributable")
+    time.sleep(RECOVERY_INTERVAL_S + 10)
+    check("the_run_never_earns_their_change", not writes_of(case) and [(r["status"], r["settlement"]) for r in receipts_of(case)] == [("uncertain", None)],
+          receipts_of(case))
+
+    case = waiting_goal("control")  # The same Goal and approval with the app answering.
+    completes("control", approve_and_read("control", case), None)
 
 
 def workflow_run(case: dict, workflow: str) -> str:
