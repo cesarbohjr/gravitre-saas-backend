@@ -2454,7 +2454,7 @@ Commit `ce24b5b2c61449cc2eb82ad2bb9636fccf4b91a0`, tree `f7bd43c9bd460971e1da7d8
 | Backend regression | [52058611008](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058611008) | `ce24b5b2` | PASS on the second attempt. In the first, the partner database job stopped at a Docker download error (503) before its tests began. Only that job and the summary job that needs its result were run again. The dedicated provider sandbox was skipped, as deferred |
 | MSP browser journey | [52058610940](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058610940) | `ce24b5b2` | PASS |
 
-**What changed between the tested commits.** From `7b47007a` to `ce24b5b2`, only the partner programme service, its unit tests and four lines of the journey's own page check changed. No Web file changed, so the Web result on `7b47007a` still applies. The backend regression and the MSP browser journey ran again on `ce24b5b2`. The stricter page check ran in all six journeys on `d7a2e01f`. The six journeys have not run on `ce24b5b2` itself. Their setup approves a partner link, which `ce24b5b2` changed. That path passed there in the MSP browser journey, and the next slice reruns all six on later code.
+**What changed between the tested commits.** From `7b47007a` to `ce24b5b2`, only the partner programme service, its unit tests and four lines of the journey's own page check changed. No Web file changed, so the Web result on `7b47007a` still applies. The backend regression and the MSP browser journey ran again on `ce24b5b2`. The stricter page check ran in all six journeys on `d7a2e01f`. The six journeys did not run on `ce24b5b2` itself. Their setup approves a partner link, which `ce24b5b2` changed. That path passed there in the MSP browser journey, and all six passed again on `36ac201b`, which includes it.
 
 | Surface | Result | Evidence |
 |---|---|---|
@@ -2496,9 +2496,60 @@ Commit `ce24b5b2c61449cc2eb82ad2bb9636fccf4b91a0`, tree `f7bd43c9bd460971e1da7d8
 
 **Next.** Unavailable connector and connector timeout (M2-06 and M2-13), in the order set by the [M2 checklist](#m2-checklist-against-existing-evidence-2026-12-27).
 
+### M2 slice 6 — the connected app is unavailable, or stops answering, on Web, Chat and Voice (M2-06, M2-13, 2026-12-27)
+
+**Verdict: SCOPED PASS** for M2-06 and M2-13, for one Play and one Freshservice write, on synthetic data. This does not complete M2.
+
+Commit `36ac201b5325addf3831d4898a4554a3cbef4864`, tree `86de36970c342c53877e33adf9f634e276f78a90`. The product change also spans the commit before it. Owner: Core, Front, Voice and Integration.
+
+| Check | Run | Result |
+|---|---|---|
+| All eight journeys, two of them new | [52064652854](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652854) | PASS |
+| Backend regression | [52064652856](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652856) | PASS. The dedicated provider sandbox was skipped, as deferred |
+| Web regression and build | [52064652825](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652825) | PASS |
+| Signed Goal in Chromium | [52064652837](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652837) | PASS |
+| Backend static and startup | [52064652888](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652888), [52064652799](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652799) | PASS |
+
+[52064652831](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652831), an M1 qualification workflow, was started by mistake because this push edited a test file it watches. It was cancelled and is not evidence for anything.
+
+The case details below were read from the local runs of both journeys on this code. The CI jobs run the same checks and stop with an error at the first one that fails. Their evidence files are attached to the run but could not be opened from this session.
+
+Each case is a saved Goal started by Voice and approved once in Web by a separate reviewer. Each has its own matching Goal, because Core does not start a stopped plan twice.
+
+| Case | What happened | What Web, Chat and Voice say |
+|---|---|---|
+| App down when the approved run starts | Stopped at the first read. No write, no receipt, ticket unchanged | "A connected app wasn't available, so the run stopped before changing anything." |
+| App goes down after the run's reads, just before the write | Stopped at the last check before sending. No write, no completed receipt | The same sentence |
+| Access revoked at the provider while the action waits | Stopped at the first read. No write, no receipt | "Gravitre couldn't use its connection to an app, so the run stopped before changing anything." |
+| Write applied, answer lost | After the 60-second timeout Core read the ticket and did not send again. One write, one completed receipt, settled by that read | The run finished, as in the control |
+| Write not applied, no answer | Core read the ticket and found no change. The receipt stays uncertain. No second write, including after the recovery sweep's next interval | "The connected app didn't confirm the change, so it may or may not have been made." |
+| Write lost, then someone else makes the same change | The ticket looks right, but the change is too late to be this run's. The receipt stays uncertain | The same sentence |
+| Control: the first Goal again, with the app back | The stopped plan was not started twice. After its plan was re-checked and approved again: one write, one completed receipt | The run finished |
+
+**What changed**
+- Before this, Voice and Chat did not mention an unconfirmed change, the run page showed an internal message, and an outage was reported as an authorization problem. Core now gives one reason and one sentence, and all three surfaces use it as written.
+- A timed-out write used to be credited whenever the ticket held the approved status. Now Core keeps what the ticket held just before sending. It credits the write only if that was different and the ticket changed within 15 seconds of sending. Anything else stays unconfirmed.
+- An uncertain write is still never retried. No approval, permission or recovery path was added or loosened.
+- One existing test now expects a read that times out before the write to be refused as "unavailable" instead of as a changed ticket. It is still refused and nothing is sent.
+
+**Review.** An independent AI reviewer started by this session rejected the first version. Among other faults, it reported a connection that belonged to another workspace as an outage, and said nothing had changed when another step might have changed something. Those were fixed and it accepted the code. One later line, which keeps the run page's advice the same as the Goal page's, followed its last finding and was not reviewed again.
+
+**Gaps**
+- If this run's write is lost and someone else makes the same change within 15 seconds of it, the change is credited to this run.
+- The credit rule relies on Freshservice updating a ticket's `updated_at` when its status changes. That was not checked against the live service.
+- The credit rule covers this Freshservice write. Other connectors' writes, and receipts made before this change, still settle on matching values.
+- Any later edit to the ticket before a crash recovery reads it leaves the change unconfirmed, so more recoveries will need a person to check.
+- The sentences for an unavailable app cover the managed service desk. Other connectors may still show only that the run failed.
+- Access lost between the run's last read and the write is refused with nothing sent, but the surfaces say only that the run failed. A 401 or 403 from the provider was not exercised in the journey.
+- An app that a workflow uses cannot be removed in Gravitre. The journey confirmed that refusal.
+- After an outage, a shared read may avoid that app for up to 15 minutes, even if it is back.
+- Speech, the language model and Freshservice are stand-ins, and the Voice client is scripted. The stand-in model repeats the tool's sentence, so this does not show how a real model would word it.
+
+**Next.** Partial completion (M2-14).
+
 ### M2 checklist against existing evidence (2026-12-27)
 
-Every requirement in the Master Plan's M2 section, mapped to what already exists. No test was run to write this. **M2 is OPEN.** Of 22 rows, 0 are met on a final build: 7 SCOPED PASS, 8 PARTIAL, 2 MISSING, 3 BLOCKED, 2 NOT STARTED.
+Every requirement in the Master Plan's M2 section, mapped to what already exists. No test was run to write the first version; slice 6 updated it. **M2 is OPEN.** Of 22 rows, 0 are met on a final build: 9 SCOPED PASS, 8 PARTIAL, 0 MISSING, 3 BLOCKED, 2 NOT STARTED.
 
 - **SCOPED PASS** means it passed for one Play, on synthetic data, on the commit named. It does not certify the final build.
 - **PARTIAL** means some proof exists and the missing part is named.
@@ -2513,16 +2564,16 @@ Every requirement in the Master Plan's M2 section, mapped to what already exists
 | M2-03 | Review evidence-backed options | PARTIAL | M1 S2 and saved-decision checks on `e03579a4` (51979601646, 51979601677) | A person reviewing the options and their evidence on screen, then choosing |
 | M2-04 | Route an eligible action for approval | SCOPED PASS | Slices 1, 3 and 4: Voice start, separate reviewer, Web approval | Final build only |
 | M2-05 | The same verified result on every supported surface | PARTIAL | Web and Voice agree on the run, approval and outcome (slices 1, 3). Chat reads the waiting run (slice 5) | Chat showing the finished result. A measured, verified business result: these journeys end with measurements still being confirmed |
-| M2-06 | Unavailable connector | MISSING | Unit tests refuse a disconnected connector before any write, for example `test_write_connector_readiness.py` | A waiting Goal whose app is disconnected or down, checked on Web, Chat and Voice |
+| M2-06 | Unavailable connector | SCOPED PASS | Slice 6 above, [52064652854](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652854) on `36ac201b`: down at the start, down just before the write, and access revoked | Access lost between the last read and the write gets no specific reason. Other connectors |
 | M2-07 | Approval denial | SCOPED PASS | Slice 4, [52048194716](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52048194716) | Rejection at a pause inside a run |
 | M2-08 | Revoked access | SCOPED PASS | Slice 5 above, for member removal and a change to viewer | The partner (MSP) access, audit and billing cases listed as not tested in slice 5 |
 | M2-09 | Cross-tenant and wrong-workspace requests | PARTIAL | The MSP browser journey covers a wrong workspace and a rival workspace on Web. M1 covers no cross-tenant effect. Many unit tests | An outsider asking for the same Goal, run and approval through Chat and Voice |
 | M2-10 | Worker restart | SCOPED PASS | Slice 1: the server was killed after the write and the run recovered | Final build only |
 | M2-11 | Replay | SCOPED PASS | Slices 1 and 3: one write and one receipt after repeats | Final build only |
 | M2-12 | Disconnection | SCOPED PASS | Slice 3: the Voice socket dropped and reconnected | A silent network loss was not tested |
-| M2-13 | Connector timeout | MISSING | Unit tests: a write that times out is reported as uncertain and not retried, `test_outcome_ownership_write_safety.py` | A write that times out in the journey, once when the provider applied it and once when it did not |
+| M2-13 | Connector timeout | SCOPED PASS | Slice 6 above, [52064652854](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652854) on `36ac201b`: applied, not applied, and changed by someone else | An identical change within 15 seconds is credited to the run. `updated_at` not checked on live Freshservice. Other connectors |
 | M2-14 | Partial completion | PARTIAL | Slice 1 covers an interruption between the write and its receipt. Unit tests cover partial runs | A run where one step succeeds and a later one fails, reported honestly on every surface |
-| M2-15 | No lost work, unauthorized or duplicate effect, or false completion | PARTIAL | Held in slices 1 to 5 | Closes when M2-06, 09, 13 and 14 do |
+| M2-15 | No lost work, unauthorized or duplicate effect, or false completion | PARTIAL | Held in slices 1 to 6 | Closes when M2-09 and M2-14 do |
 | M2-16a | Accessibility, automated | PARTIAL | WCAG checks found no serious issue on 16 pages in three browsers, run locally on fixtures at an older commit (`FRONT_T4_VERIFICATION.md`). No CI workflow runs them | The same checks in CI on the final build |
 | M2-16b | Accessibility, real screen reader | **BLOCKED** | None. Owner: Front | A tester runs the [signed-in Goal and approval journey](FRONT_HUMAN_VERIFICATION_CHECKLIST.md#g-m2-signed-in-goal-and-approval-journey-with-a-screen-reader). No tester or machine is named |
 | M2-17 | Signed desktop | **BLOCKED** | Unsigned Linux QA build only. Owner: Desktop | The signed installer on a clean machine for each system in the table below. No certificates, signed installer or machines are available |
@@ -2535,8 +2586,8 @@ Every requirement in the Master Plan's M2 section, mapped to what already exists
 
 | # | Work | Closes | Needs |
 |---|---|---|---|
-| 1 | Connector down, then connector timeout, in one harness case set | M2-06, M2-13 | Engineering |
-| 2 | One step succeeds and a later step fails | M2-14, and M2-15 with 1 and 3 | Engineering |
+| 1 | DONE in slice 6: connector down, then connector timeout | M2-06, M2-13 | |
+| 2 | One step succeeds and a later step fails | M2-14, and M2-15 with 3 | Engineering |
 | 3 | An outsider and a wrong workspace on Web, Chat and Voice | M2-09 | Engineering |
 | 4 | One full customer journey in the browser, from connecting to the same verified result on Web, Chat and Voice | M2-01, 02, 03, 05 | Engineering |
 | 5 | Run the existing accessibility checks in CI | M2-16a | Engineering |
