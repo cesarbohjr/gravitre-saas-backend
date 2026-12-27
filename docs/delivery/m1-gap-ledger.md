@@ -2441,18 +2441,20 @@ Commit `9675cf568e1a6864169c08caf71193e417ebf177`, tree `27c6d422290143010dbeb35
 
 ### M2 slice 5 — a reviewer loses access while a Voice-started Goal waits, on Web, Chat and Voice (2026-12-27)
 
-**Verdict: PENDING.** The revocation journey passed in CI on `7b47007a`. Checks on the final code are still running. Synthetic data, for the one-process server used today. This does not complete M2.
+**Verdict: SCOPED PASS** for removing a workspace member, and for making one a viewer, while their action waits. Synthetic data, for the one-process server used today. The untested partner (MSP) cases below stay open. This does not complete M2.
 
 Commit `ce24b5b2c61449cc2eb82ad2bb9636fccf4b91a0`, tree `f7bd43c9bd460971e1da7d8abc8ee482461f9b56`. The slice landed in `e32b6e38`, `7b47007a`, `d7a2e01f` and `ce24b5b2`. Owner: Core, Front, Voice and Integration.
 
 | Check | Run | Commit | Result |
 |---|---|---|---|
-| Revocation, denial, sync and reconnect journeys | [52057556334](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52057556334) | `7b47007a` | PASS. Recovery and timing still running |
+| All six journeys | [52057556334](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52057556334) | `7b47007a` | PASS |
 | Web regression and build | [52057556323](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52057556323) | `7b47007a` | PASS |
 | Backend regression | [52057556332](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52057556332) | `7b47007a` | PASS |
-| All six journeys, with the stricter page check | [52058231584](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058231584) | `d7a2e01f` | RUNNING |
-| Backend regression | [52058611008](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058611008) | `ce24b5b2` | RUNNING. One job stopped at a Docker download error before its tests began, so it has no result yet |
-| MSP browser journey | [52058610940](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058610940) | `ce24b5b2` | RUNNING |
+| All six journeys, with the stricter page check | [52058231584](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058231584) | `d7a2e01f` | PASS |
+| Backend regression | [52058611008](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058611008) | `ce24b5b2` | PASS on the second attempt. In the first, the partner database job stopped at a Docker download error (503) before its tests began. Only that job and the summary job that needs its result were run again. The dedicated provider sandbox was skipped, as deferred |
+| MSP browser journey | [52058610940](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52058610940) | `ce24b5b2` | PASS |
+
+**What changed between the tested commits.** From `7b47007a` to `ce24b5b2`, only the partner programme service, its unit tests and four lines of the journey's own page check changed. No Web file changed, so the Web result on `7b47007a` still applies. The backend regression and the MSP browser journey ran again on `ce24b5b2`. The stricter page check ran in all six journeys on `d7a2e01f`. The six journeys have not run on `ce24b5b2` itself. Their setup approves a partner link, which `ce24b5b2` changed. That path passed there in the MSP browser journey, and the next slice reruns all six on later code.
 
 | Surface | Result | Evidence |
 |---|---|---|
@@ -2476,6 +2478,11 @@ Commit `ce24b5b2c61449cc2eb82ad2bb9636fccf4b91a0`, tree `f7bd43c9bd460971e1da7d8
 
 **Review.** An independent AI reviewer started by this session rejected the first version of the slice and the first version of the partner detach fix. The faults it found were fixed, and it accepted the final code, including the fix for overlapping approval and detach.
 
+**Not tested: partner (MSP) access, audit and billing**
+- NOT TESTED on a real database or in a browser: a partner's access ending on detach, withdrawal or decline while they have Web, Chat or Voice open.
+- NOT TESTED on a real database: an approval that overlaps a detach, withdrawal or decline.
+- NOT TESTED: the audit entry and billing after a detach that fails partway. The known faults are in the gaps below.
+
 **Gaps**
 - If the server ever runs as several processes, another process can keep a removed member's access for up to 20 seconds.
 - If an approval and a detach overlap and the database fails or the server stops during the clean-up, partner access can remain and a retry does nothing. Remove that person through normal member removal.
@@ -2487,11 +2494,11 @@ Commit `ce24b5b2c61449cc2eb82ad2bb9636fccf4b91a0`, tree `f7bd43c9bd460971e1da7d8
 - Viewers can still create, plan and edit Goals through other routes. They cannot start or approve one.
 - Speech, the language model and Freshservice are stand-ins, and the Voice client is scripted. The stand-in model repeats the tool's result, so this does not show how a real model would word it.
 
-**Next.** The [M2 checklist](#m2-checklist-against-existing-evidence-2026-12-27) below sets the order. No new run starts before it.
+**Next.** Unavailable connector and connector timeout (M2-06 and M2-13), in the order set by the [M2 checklist](#m2-checklist-against-existing-evidence-2026-12-27).
 
 ### M2 checklist against existing evidence (2026-12-27)
 
-Every requirement in the Master Plan's M2 section, mapped to what already exists. No test was run to write this. **M2 is OPEN.** Of 22 rows, 0 are met on a final build: 6 SCOPED PASS, 9 PARTIAL, 2 MISSING, 3 BLOCKED, 2 NOT STARTED.
+Every requirement in the Master Plan's M2 section, mapped to what already exists. No test was run to write this. **M2 is OPEN.** Of 22 rows, 0 are met on a final build: 7 SCOPED PASS, 8 PARTIAL, 2 MISSING, 3 BLOCKED, 2 NOT STARTED.
 
 - **SCOPED PASS** means it passed for one Play, on synthetic data, on the commit named. It does not certify the final build.
 - **PARTIAL** means some proof exists and the missing part is named.
@@ -2508,7 +2515,7 @@ Every requirement in the Master Plan's M2 section, mapped to what already exists
 | M2-05 | The same verified result on every supported surface | PARTIAL | Web and Voice agree on the run, approval and outcome (slices 1, 3). Chat reads the waiting run (slice 5) | Chat showing the finished result. A measured, verified business result: these journeys end with measurements still being confirmed |
 | M2-06 | Unavailable connector | MISSING | Unit tests refuse a disconnected connector before any write, for example `test_write_connector_readiness.py` | A waiting Goal whose app is disconnected or down, checked on Web, Chat and Voice |
 | M2-07 | Approval denial | SCOPED PASS | Slice 4, [52048194716](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52048194716) | Rejection at a pause inside a run |
-| M2-08 | Revoked access | PARTIAL | Slice 5 above. The journey passed on `7b47007a` | Results on the final code, then the gaps listed in slice 5 |
+| M2-08 | Revoked access | SCOPED PASS | Slice 5 above, for member removal and a change to viewer | The partner (MSP) access, audit and billing cases listed as not tested in slice 5 |
 | M2-09 | Cross-tenant and wrong-workspace requests | PARTIAL | The MSP browser journey covers a wrong workspace and a rival workspace on Web. M1 covers no cross-tenant effect. Many unit tests | An outsider asking for the same Goal, run and approval through Chat and Voice |
 | M2-10 | Worker restart | SCOPED PASS | Slice 1: the server was killed after the write and the run recovered | Final build only |
 | M2-11 | Replay | SCOPED PASS | Slices 1 and 3: one write and one receipt after repeats | Final build only |
