@@ -44,6 +44,12 @@ def test_someone_who_already_approved_is_waiting_for_another_approver(store):
     assert rules.viewer_can_approve(store, ORG, run, REVIEWER) is True
     store.table("run_approvals").insert({"run_id": "run", "approver_id": REVIEWER, "status": "approved"}).execute()
     assert rules.viewer_can_approve(store, ORG, run, REVIEWER) is False
+    # A gate inside the run is a new decision for the same person.
+    assert rules.viewer_can_approve(store, ORG, {**run, "status": "awaiting_approval"}, REVIEWER) is True
+    # Every approval is in but the run didn't start: approving again is how it is retried.
+    store.table("organization_members").insert({"org_id": ORG, "user_id": "second", "role": "admin"}).execute()
+    store.table("run_approvals").insert({"run_id": "run", "approver_id": "second", "status": "approved"}).execute()
+    assert rules.viewer_can_approve(store, ORG, run, REVIEWER) is True
 
 
 async def test_a_rejection_is_not_recorded_as_a_failed_execution(monkeypatch):

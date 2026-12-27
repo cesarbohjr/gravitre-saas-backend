@@ -92,6 +92,7 @@ test("run and Goal pages show the run rejected", async ({ browser }) => {
     await expect(page.locator("main")).toContainText(/cancelled|rejected|not approved/i, { timeout: 180_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     const decisionButtons = (await approve(page).count()) + (await page.getByRole("button", { name: "Reject", exact: true }).count())
+      + (await page.getByRole("button", { name: "Run again", exact: true }).count())
     seen[role] = { run: (await page.locator("main").innerText()).slice(0, 5000), goal: goal.slice(0, 6000), decisionButtons, goalLinksRun }
     write({ seen })
     await context.close()
