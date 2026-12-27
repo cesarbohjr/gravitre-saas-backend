@@ -39,7 +39,7 @@ from typing import Any
 
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
-from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+from app.services.approved_measurement_source import OBSERVED_BEFORE, RECEIPT_SOURCE_ARG
 
 logger = get_logger(__name__)
 
@@ -350,6 +350,7 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
     """Provider read-back with the receipt's bound connector and original args (never raises)."""
     from app.services.outcome_reconciliation import (
         ReconciliationResult,
+        change_is_this_write,
         reconcile_uncertain_write,
     )
     from app.services.tool_service import tool_context_from_step
@@ -394,18 +395,25 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
             if revision is None:
                 return ReconciliationResult("unknown", "approved_source_mismatch")
             ctx = replace(ctx, expected_measurement_source=source)
+        sealed = {k: v for k, v in safe_normalize_stored_dict(receipt, key="original_args").items()
+                  if k not in (RECEIPT_SOURCE_ARG, "_gravitre_recovery_environment")}
         result = reconcile_uncertain_write(
             ctx=ctx,
             invoke_action=str(receipt.get("invoke_action") or ""),
             # The approved measurement source is receipt provenance, never a provider argument: it is not a
             # sealed value to read back (A9, #638 7683610046).
-            args={k: v for k, v in safe_normalize_stored_dict(receipt, key="original_args").items() if k not in (RECEIPT_SOURCE_ARG, "_gravitre_recovery_environment")},
+            args=sealed,
             confirm_sealed_values=True,
             # A create found by natural key must have been made at or after this write's dispatch commit.
             created_not_before=receipt.get("dispatch_committed_at"),
         )
         if next_step and _deal_read_revision(client, run, receipt, source) != revision:
             return ReconciliationResult("unknown", "approved_source_changed")
+        if (result.state == "applied" and isinstance(source, dict) and OBSERVED_BEFORE in source
+                and not change_is_this_write(source[OBSERVED_BEFORE], sealed,
+                                             (result.evidence or {}).get("record_updated_at"),
+                                             receipt.get("dispatch_committed_at"))):
+            return replace(result, state="unknown", detail="change_not_attributable")
         return result
     except Exception as exc:  # noqa: BLE001
         logger.info("stale_run_reconcile_failed run_id=%s err=%s", run.get("id"), exc)

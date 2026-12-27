@@ -37,6 +37,16 @@ def _reported_account(remote: Any) -> str | None:
     return freshservice_account(config.get("subdomain")) if isinstance(config, dict) else None
 
 
+def _unreachable(exc: Exception) -> bool:
+    """The service didn't answer or said it is down, as opposed to refusing this connection."""
+    return isinstance(exc, httpx.TransportError) or (
+        isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500)
+
+
+def _unavailable(vendor: str) -> ToolError:
+    return ToolError(f"{vendor} could not be reached", code="connector_unavailable")
+
+
 def _managed_connector(
     ctx: ToolContext,
     vendor: str,
@@ -110,6 +120,8 @@ def _managed_connection(
         if remote.get("error") or remote.get("errors"):
             raise ValueError("Invalid managed credentials")
     except (httpx.HTTPError, ValueError) as exc:
+        if _unreachable(exc):
+            raise _unavailable(vendor) from exc
         raise ToolAuthExpiredError("Managed account ownership or authorization could not be verified") from exc
     pinned = config.get("freshservice_subdomain") if vendor == "freshservice" else None
     if check_account and pinned is not None and (
@@ -163,12 +175,18 @@ def _proxy_json(
             raise ToolAuthExpiredError(
                 f"{vendor} managed authorization was rejected by the provider"
             ) from exc
+        if method == "GET" and _unreachable(exc):  # A write that fails this way may have been applied.
+            raise _unavailable(vendor) from exc
         raise ToolValidationError(
             f"{vendor} request failed ({status})"
         ) from exc
     except httpx.TimeoutException as exc:
+        if method == "GET":
+            raise _unavailable(vendor) from exc
         raise ToolError(f"{vendor} request timed out", code="connector_timeout") from exc
     except httpx.TransportError as exc:
+        if method == "GET":
+            raise _unavailable(vendor) from exc
         raise ToolError(f"{vendor} request failed: {exc}") from exc
 
     try:
@@ -326,6 +344,13 @@ def _refuse(scope: str, message: str) -> ToolValidationError:
     return ToolValidationError(message, code=f"freshservice_binding_{scope}")
 
 
+def _refuse_unavailable(exc: ToolError) -> None:
+    """An app that didn't answer is not a scope that moved. Every other refusal keeps its own scope code."""
+    if exc.code == "connector_unavailable":
+        raise ToolValidationError("Freshservice was not available to check the approved ticket; nothing was sent",
+                                  code="connector_unavailable") from exc
+
+
 def _same_id(observed: Any, bound: Any) -> bool:
     identifier = freshservice_provider_id(observed)
     return identifier is not None and identifier == freshservice_provider_id(bound)
@@ -375,6 +400,7 @@ def verify_freshservice_write_binding(
         conn, connection_id, integration_id, remote = _managed_connection(
             ctx, "freshservice", {"connector_id": connector_id}, check_account=False)
     except ToolError as exc:
+        _refuse_unavailable(exc)
         raise _refuse("tenant", "The approved Freshservice connection could not be confirmed for this organization") from exc
     if conn.get("id") != connector_id or conn.get("org_id") != ctx.org_id:
         raise _refuse("tenant", "The approved Freshservice connection belongs to another organization")
@@ -398,6 +424,7 @@ def verify_freshservice_write_binding(
         data = _proxy_json(ctx, vendor="freshservice", connection_id=connection_id, integration_id=integration_id,
                            method="GET", endpoint=f"/api/v2/tickets/{ticket_id}")
     except ToolError as exc:
+        _refuse_unavailable(exc)
         raise _refuse("ticket", "Freshservice did not confirm the approved ticket before the write") from exc
     ticket = data.get("ticket") if isinstance(data.get("ticket"), dict) else None
     if (ticket is None or not _same_id(ticket.get("id"), args["ticket_id"])
@@ -405,7 +432,9 @@ def verify_freshservice_write_binding(
             or not _same_id(ticket.get("client_id"), binding.get("providerClientId"))):
         raise _refuse("ticket", "The approved ticket moved to another workspace or client")
     return {"connector_id": connector_id, "account": pinned, "ticket_id": int(ticket_id),
-            "workspace_id": int(ticket["workspace_id"]), "client_id": int(ticket["client_id"])}
+            "workspace_id": int(ticket["workspace_id"]), "client_id": int(ticket["client_id"]),
+            # What the ticket held just before this write, so a later read can tell whose change it shows.
+            "observed_before": {"status": ticket.get("status"), "updated_at": ticket.get("updated_at")}}
 
 
 MANAGED_SERVICE_DESK_TOOL_EXECUTORS = {

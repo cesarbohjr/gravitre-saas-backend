@@ -5,6 +5,8 @@ import re
 from typing import Any
 
 RECEIPT_SOURCE_ARG = "_approved_measurement_source"
+# On that source: what the record held just before the write. Never part of the source's identity.
+OBSERVED_BEFORE = "observed_before"
 READ_EXPECTED_SOURCE = "_expected_measurement_source"
 
 

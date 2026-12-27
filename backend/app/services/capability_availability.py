@@ -171,6 +171,8 @@ def classify_failure(error: Any) -> str | None:
         return None
     if code in {"auth_expired", "connector_not_connected"}:
         return "auth_expired"
+    if code == "connector_unavailable":  # Raised only for reads and checks, never for a write that was sent.
+        return "unhealthy"
     if code == "missing_scope":
         return "permission_denied"
     if code == "rate_limited":

@@ -1210,9 +1210,13 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             else:
                 code = ERROR_CODE_STEP_FAILED
                 message = "Step execution failed"
+                from app.services.run_stop_reason import step_stop
                 from app.workflows.handlers import ToolStepFailedError
 
-                if isinstance(exc, ToolStepFailedError) and exc.reason_code:
+                stop = step_stop(exc.reason_code) if isinstance(exc, ToolStepFailedError) else None
+                if stop:
+                    code, message = stop
+                elif isinstance(exc, ToolStepFailedError) and exc.reason_code:
                     # Non-sensitive cause for operators and clients: the connector's
                     # reason code only, never its message or the call's arguments.
                     message = f"Step execution failed ({exc.reason_code})"
@@ -1352,7 +1356,9 @@ def _handle_node_failure(
             "error_code": code,
         },
     )
-    result = _NodeRunResult(node_id, step_index, halt="failed", error=str(exc))
+    # These have a sentence written for people; the exception's own text is for operators.
+    said = message if code in ("outcome_uncertain", "connector_unavailable", "connector_not_connected") else str(exc)
+    result = _NodeRunResult(node_id, step_index, halt="failed", error=said)
     result.rate_limited = rate_limited
     return result
 

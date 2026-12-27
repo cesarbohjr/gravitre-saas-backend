@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
@@ -230,6 +230,29 @@ def _reconcile_by_id(
             and reason not in {"requested_field_unobserved", "entity_id_mismatch:readback"}):
         reason = "record_values_not_comparable"
     return ReconciliationResult("unknown", reason, record_id, read_action, checked.as_dict())
+
+
+# How long after dispatch the source system may date a change and still have it count as this write's.
+_APPLIED_WITHIN = timedelta(seconds=15)
+
+
+def change_is_this_write(before: Any, sealed: dict[str, Any], updated_at: Any, committed_at: Any) -> bool:
+    """Whether a record that now holds the sealed values got them from this write.
+
+    The values alone don't show that: someone else may have made the same change. ``before`` is what
+    the record held just before dispatch. The write is credited only if the record held something else
+    then, and the source system dates its last change after that and within seconds of the dispatch.
+    A missing or unreadable value is no proof.
+    """
+    from app.services.outcome_verification import _flatten_requested, _values_match
+
+    if not isinstance(before, dict):
+        return False
+    requested = _flatten_requested(sealed)
+    if not requested or any(before.get(k) is None or _values_match(before[k], v) for k, v in requested.items()):
+        return False
+    was, now, sent = _as_time(before.get("updated_at")), _as_time(updated_at), _as_time(committed_at)
+    return bool(was and now and sent) and was < now <= sent + _APPLIED_WITHIN
 
 
 def _created_at(node: dict[str, Any]) -> datetime | None:

@@ -1389,7 +1389,7 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             if desk:
                 assert read_creation(fresh, run_id, workflow_id, legacy=False, metered=False) == identities
                 if desk.bound:
-                    assert source == desk.source
+                    assert {k: v for k, v in source.items() if k != "observed_before"} == desk.source
                     desk.check_bound(restored, run_id, receipt_id, http, auth(REQUESTER), calls, settings)
                 else:
                     assert source is None

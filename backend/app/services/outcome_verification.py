@@ -51,6 +51,8 @@ class VerificationEvidence:
     verified_at: str = dc_field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     # Per-field read-back comparisons ({field, sealed, observed, match}), recorded in require_all mode.
     compared: tuple[dict[str, Any], ...] = ()
+    # When the source system says the record last changed, as read back.
+    record_updated_at: str | None = None
 
     @property
     def mismatch(self) -> bool:
@@ -64,7 +66,7 @@ class VerificationEvidence:
             "verified_at": self.verified_at,
             "follow_up_attempted": self.follow_up_attempted,
         }
-        for key in ("action", "read_action", "resource_id", "field", "expected", "observed", "effect", "detail"):
+        for key in ("action", "read_action", "resource_id", "field", "expected", "observed", "effect", "detail", "record_updated_at"):
             value = getattr(self, key)
             if value not in (None, ""):
                 out[key] = value
@@ -375,6 +377,13 @@ def _values_match(observed: Any, expected: str) -> bool:
         return False
 
 
+def _updated_at(payload: dict[str, Any]) -> str | None:
+    from app.services.field_assert_verify import find_stored_value
+
+    value = find_stored_value(payload, "updated_at")
+    return value if isinstance(value, str) else None
+
+
 def _assert_requested_fields(
     evidence: VerificationEvidence,
     *,
@@ -558,6 +567,7 @@ def _assert_requested_fields(
                     detail="follow_up_fields_confirmed",
                     follow_up_attempted=True,
                     compared=tuple(trail),
+                    record_updated_at=_updated_at(payload) if require_all else None,
                 )
             return evidence
     except Exception as exc:  # noqa: BLE001

@@ -5939,7 +5939,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 if prepared_binding is not None:
                     # A sealed Objective write is re-verified against the provider
                     # before dispatch commits: a refusal here sends nothing.
-                    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
+                    from app.services.approved_measurement_source import (
+                        OBSERVED_BEFORE, RECEIPT_SOURCE_ARG, measurement_source,
+                    )
                     from app.services.write_invoke_idempotency import bind_write_recovery_context
 
                     if prepared_binding.get("action") != action:
@@ -5995,6 +5997,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                             "connector_id": verified["connector_id"], "environment": ctx.environment_name,
                             "account": verified["account"], "record_id": verified["ticket_id"],
                         })
+                        if source is not None and OBSERVED_BEFORE in verified:
+                            source = {**source, OBSERVED_BEFORE: verified[OBSERVED_BEFORE]}
                         # Store observed provenance on this fenced receipt, not in the provider arguments.
                         # This remains available even if the worker dies after the write.
                         if source is None or not bind_write_recovery_context(

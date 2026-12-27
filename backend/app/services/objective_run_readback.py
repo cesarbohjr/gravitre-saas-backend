@@ -8,6 +8,7 @@ from typing import Any
 
 from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
 from app.services.objective_execution_scope import objective_environment_id
+from app.services.run_stop_reason import stop_reasons
 from app.services.objective_performance_intelligence import (
     _indexed, _lineage, _map, _time, _uuid, qualified_objective_decisions,
 )
@@ -65,6 +66,8 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
 
     partial = len(linked) != len(window) or len(runs) > 50
     if linked:
+        for rid, stop in stop_reasons(client, org, {rid: r["status"] for rid, r in linked.items()}).items():
+            linked[rid]["stopReason"] = stop
         approvals = (client.table("approvals").select("id,run_id,org_id,status").eq("org_id", org)
                      .eq("type", "workflow").in_("run_id", list(linked))
                      .order("requested_at", desc=True).limit(501).execute().data or [])
