@@ -4,10 +4,10 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 
 // Driven by scripts/ci/m2/journey.py. "approve": the reviewer signs in and approves the one waiting
 // action, once. The server is killed while this request is open, so any answer (or none) is recorded,
-// not asserted. "readback": what the run and Goal pages show the reviewer and the requester afterwards.
+// not asserted. "waiting": the same pages before the decision, for both people. "readback": what the run and Goal pages show the reviewer and the requester afterwards.
 type Person = { email: string; password: string }
 type Input = {
-  phase: "approve" | "readback"; run: string; goal: string; org: string; orgName: string; statement: string
+  phase: "approve" | "waiting" | "readback"; run: string; goal: string; org: string; orgName: string; statement: string
   out: string; reviewer: Person; requester: Person
 }
 const input = JSON.parse(fs.readFileSync(process.env.M2_BROWSER ?? "", "utf-8")) as Input
@@ -37,6 +37,32 @@ test("approve the waiting action", async ({ page }) => {
   await page.waitForTimeout(1_000)
   write({ clicks: 1, posts, answer, shownBefore: shown.slice(0, 3000), shownAfter: (await page.locator("main").innerText()).slice(0, 3000) })
   expect(posts).toBe(1)
+})
+
+test("run and Goal pages show the run waiting", async ({ browser }) => {
+  test.skip(input.phase !== "waiting")
+  const seen: Record<string, { run: string; goal: string; goalLinksRun: boolean }> = {}
+  for (const role of ["reviewer", "requester"] as const) {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    await signIn(page, input[role])
+    await page.goto(`/runs/${input.run}`)
+    await expect(page.locator("main")).toContainText("Waiting for approval", { timeout: 180_000 })
+    if (role === "reviewer") await expect(approve(page)).toBeEnabled({ timeout: 60_000 })
+    const run = await page.locator("main").innerText()
+    await page.goto(`/goals/${input.goal}`)
+    await expect(page.getByRole("heading", { level: 1, name: input.statement })).toBeVisible({ timeout: 180_000 })
+    await expect(page.getByRole("list", { name: "What happened with this run" })).toHaveCount(1, { timeout: 60_000 })
+    await page.waitForLoadState("networkidle").catch(() => undefined)
+    const goal = await page.locator("main").innerText()
+    const goalLinksRun = (await page.locator(`a[href*="${input.run}"]`).count()) > 0
+    seen[role] = { run: run.slice(0, 3000), goal: goal.slice(0, 6000), goalLinksRun }
+    write({ agrees: false, seen })
+    await context.close()
+  }
+  const agrees = Object.values(seen).every((s) => s.goalLinksRun && /Decision\s+Waiting/i.test(s.goal)
+    && !/Run finished|Decision\s+Approved/i.test(s.goal))
+  write({ agrees, seen })
 })
 
 test("run and Goal pages show the final state", async ({ browser }) => {

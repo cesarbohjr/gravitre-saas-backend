@@ -6,6 +6,7 @@ receipt, the recovery scheduler, the Next.js app and Chromium.
 Stand-ins: speech recognition, speech synthesis, the language model, Nango/Freshservice.
 
     journey.py recovery      the integrated journey, killed after the provider applied the write
+    journey.py reconnect     Voice drops while the Goal waits for approval, comes back, then Web approves
     journey.py normal N      N uninterrupted runs for the timing baseline (approval over the same route)
 
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
@@ -232,12 +233,13 @@ def heard(since: float, conversation: str) -> list[dict]:
     return [e for e in events if e["at"] >= since and e.get("conversation") == conversation]
 
 
-async def _speak(case: dict, text: str, *, wait: float) -> dict:
+async def _speak(case: dict, text: str, *, wait: float, drop_when=None) -> dict:
     conversation, began = case["conversation"], time.time()
     http.post(f"{STUB}/_m2/say", json={"conversation": conversation, "text": text})
     url = f"ws://127.0.0.1:{API_PORT}/api/voice/pipecat/ws?org_id={case['org']}&conversation_id={conversation}"
     pcm = base64.b64encode(struct.pack("<320h", *(round(4000 * math.sin(math.pi * i / 16)) for i in range(320)))).decode()
     messages: list[dict] = []
+    dropped_at = None
     async with websockets.connect(url, additional_headers={"Authorization": "Bearer " + case["requester"]["token"]},
                                   max_size=None, proxy=None) as ws:
         first = json.loads(await asyncio.wait_for(ws.recv(), 60))
@@ -248,7 +250,7 @@ async def _speak(case: dict, text: str, *, wait: float) -> dict:
                 if isinstance(raw, str):
                     message = json.loads(raw)
                     messages.append({"at": time.time(), "type": message.get("type"),
-                                     **{k: message[k] for k in ("text", "error", "conversation_id") if k in message}})
+                                     **{k: message[k] for k in ("text", "delta", "error", "conversation_id") if k in message}})
 
         async def microphone():  # real time, 20 ms frames, like the browser client
             while True:
@@ -260,6 +262,10 @@ async def _speak(case: dict, text: str, *, wait: float) -> dict:
             deadline = time.time() + wait
             while time.time() < deadline:
                 await asyncio.sleep(0.1)
+                if drop_when and await asyncio.to_thread(drop_when):
+                    dropped_at = time.time()
+                    ws.transport.abort()  # the network goes away: no close message, nothing more is heard
+                    break
                 ended = [m["at"] for m in messages if m["type"] == "assistant_turn.complete"]
                 audio = [e["at"] for e in heard(began, conversation) if e["event"] == "first_audio_frame_ready"]
                 if ended and audio and time.time() - max(ended[-1], audio[-1]) > 2.5:  # let the last words play out
@@ -273,14 +279,19 @@ async def _speak(case: dict, text: str, *, wait: float) -> dict:
     audio = [e for e in events if e["event"] == "first_audio_frame_ready"]
     # The acknowledgement ("One moment.") is spoken first; the outcome is the sentence that says it.
     outcome = next((e["at"] for e in audio if OUTCOME in e["text"]), None)
-    return {"said": text, "accepted_at": accepted, "first_audio_at": audio[0]["at"] if audio else None,
+    return {"said": text, "opened_at": began, "conversation": first.get("conversation_id"), "dropped_at": dropped_at,
+            "accepted_at": accepted, "first_audio_at": audio[0]["at"] if audio else None,
             "outcome_audio_at": outcome,
-            "spoken": " ".join(e["text"] for e in audio), "errors": [m for m in messages if m["type"] == "error"],
+            "spoken": " ".join(e["text"] for e in audio),
+            # What this socket itself delivered. "spoken" is the server's log for the whole conversation, so after a
+            # drop it can also hold words the lost connection was still producing.
+            "delivered": "".join(m.get("delta", "") for m in messages if m["type"] == "assistant_text"),
+            "audio_messages": sum(m["type"] == "audio" for m in messages), "errors": [m for m in messages if m["type"] == "error"],
             "messages": [m["type"] for m in messages if m["type"] != "audio"]}
 
 
-def speak(case: dict, text: str, *, wait: float = 60) -> dict:
-    turn = asyncio.run(_speak(case, text, wait=wait))
+def speak(case: dict, text: str, *, wait: float = 60, drop_when=None) -> dict:
+    turn = asyncio.run(_speak(case, text, wait=wait, drop_when=drop_when))
     print("VOICE", json.dumps({k: turn[k] for k in ("said", "spoken", "errors", "messages")})[:900], flush=True)
     return turn
 
@@ -445,6 +456,84 @@ def recovery(stack: Stack) -> None:
           and STATEMENT.replace("%", " percent") in final["spoken"], EVIDENCE["surfaces"])
 
 
+# ---------------------------------------------------------------- Voice drops while the Goal waits for approval
+def reconnect(stack: Stack) -> None:
+    case = saved_goal()
+    reset_ticket()
+    server = stack.api.pid
+    asked = speak(case, START)
+    check("voice_asks_before_starting", not runs_of(case) and "start the goal" in asked["spoken"].lower(), asked)
+    # The connection is lost as soon as the run is saved. How much of the reply had arrived by then varies.
+    dropped = speak(case, "Yes", drop_when=lambda: any(r["status"] == "pending_approval" for r in runs_of(case)))
+    runs = runs_of(case)
+    check("connection_lost_with_one_waiting_run", dropped["dropped_at"] and len(runs) == 1
+          and runs[0]["status"] == "pending_approval", [dropped, runs])
+    run = runs[0]["run_id"]
+    EVIDENCE["ids"] = {k: case[k] for k in ("goal", "revision", "org", "conversation")} | {
+        "run": run, "playRun": runs[0]["play_run_id"]}
+
+    def linked(status: str) -> tuple[list[dict], list[str]]:
+        """The Goal's runs as Core links them, and the approvals on them that have this status."""
+        links = (call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"]).json()
+                 .get("linkedRecords") or {}).get("runs") or []
+        return links, [a["approvalId"] for x in links for a in x["approvals"] if a["status"] == status]
+
+    _, asked_for = linked("pending")
+    check("one_approval_is_waiting", len(asked_for) == 1, asked_for)
+    EVIDENCE["ids"]["approval"] = asked_for[0]
+
+    def unchanged(name: str, *detail) -> None:
+        links, waiting_for = linked("pending")
+        check(name, runs_of(case) == runs and [x["runId"] for x in links] == [run] and waiting_for == asked_for
+              and links[0]["approvalStatus"] == "pending_approval"
+              and not writes_of(case) and not receipts_of(case) and not approvals_of(case)
+              and fixture()["ticket"]["ticket"]["status"] == 2,
+              [runs_of(case), links, writes_of(case), receipts_of(case), *detail])
+
+    back = speak(case, ASK)
+    check("reconnected_voice_says_the_goal_is_waiting", back["conversation"] == case["conversation"]
+          and back["audio_messages"] and not back["errors"] and all("latest run is waiting for approval" in back[k] for k in ("delivered", "spoken"))
+          and STATEMENT.lower().replace("%", " percent") in back["delivered"].lower().replace("%", " percent"), back)
+    unchanged("same_goal_and_run_after_reconnect_and_no_write", back)
+    # Unsure whether it started, the person asks again.
+    again = [speak(case, START), speak(case, "Yes")]
+    check("asking_again_reaches_the_same_run", "already started" in again[1]["delivered"].lower(), again)
+    unchanged("asking_again_starts_nothing_new", again)
+    waiting = browser(case, "waiting", run)
+    check("web_shows_the_same_run_waiting", waiting["agrees"], waiting)
+    unchanged("no_write_before_approval")
+
+    web = browser(case, "approve", run)
+    check("one_web_approval_by_the_reviewer", web["clicks"] == 1 and web["posts"] == 1 and web["answer"] == 200, web)
+    done = until("the run", 120, lambda: next((r for r in runs_of(case) if r["status"] not in
+                 {"pending_approval", "running", "queued", "approved"}), None))
+    receipts, writes = receipts_of(case), writes_of(case)
+    check("one_effect_one_receipt", done["run_id"] == run and done["status"] == "completed" and len(runs_of(case)) == 1
+          and len(writes) == 1 and writes[0]["ticket_id"] == 4242 and writes[0]["body"].get("status") == 4
+          and fixture()["ticket"]["ticket"]["status"] == 4 and len(receipts) == 1 and receipts[0]["status"] == "completed"
+          and receipts[0]["committed"] and receipts[0]["run_id"] == run, [done, writes, receipts])
+    approvals = approvals_of(case)
+    check("one_recorded_approval", len(approvals) == 1 and case["reviewer"]["id"] in json.dumps(approvals[0]["row"]), approvals)
+
+    final = speak(case, ASK)
+    progress = call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"]).json()
+    seen = browser(case, "readback", run)
+    EVIDENCE["surfaces"] = {"voice_waiting": back["delivered"], "voice_again": again[1]["delivered"], "voice_final": final["delivered"],
+                            "web_waiting": waiting, "web_final": seen, "core_links": progress.get("linkedRecords")}
+    EVIDENCE["timing"]["reconnect"] = {"n": 1, "reply_text_before_the_drop": dropped["delivered"],
+                                       "dropped_to_new_socket_opening_s": round(back["opened_at"] - dropped["dropped_at"], 3)}
+    links, approved = linked("approved")
+    check("same_goal_run_and_approval_in_core", [x["runId"] for x in links] == [run] and approved == asked_for
+          and links[0]["approvalStatus"] == "approved", links)
+    pending = str(progress["measurementsAwaitingVerification"])
+    shown = all(re.search(rf"still being confirmed\s+{pending}\b", seen["seen"][who]["goal"], re.I) for who in seen["seen"])
+    check("web_and_voice_agree", seen["agrees"] and shown and OUTCOME in final["delivered"] and OUTCOME in final["spoken"] and final["audio_messages"]
+          and f"{pending} measurements are still being confirmed" in final["delivered"]
+          and STATEMENT.lower().replace("%", " percent") in final["delivered"].lower().replace("%", " percent"), EVIDENCE["surfaces"])
+    check("nothing_changed_after_readback", writes_of(case) == writes and receipts_of(case) == receipts
+          and [r["run_id"] for r in runs_of(case)] == [run] and stack.api.pid == server and stack.api.poll() is None)
+
+
 # ---------------------------------------------------------------- timing
 def legs(case: dict, confirmed: dict, run: str, approved_at: float | None, readback: dict, seen: float) -> dict:
     row = next(r for r in runs_of(case) if r["run_id"] == run)
@@ -582,7 +671,7 @@ def main() -> None:
         if sys.argv[1] == "normal":
             normal(int(sys.argv[2]))
         else:
-            {"recovery": lambda: recovery(stack), "sync": sync}[sys.argv[1]]()
+            {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "sync": sync}[sys.argv[1]]()
         EVIDENCE["result"] = "PASS"
     except BaseException as exc:
         EVIDENCE["result"] = "FAIL"
