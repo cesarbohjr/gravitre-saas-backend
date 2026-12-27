@@ -493,7 +493,14 @@ def without_earlier_resolution(task_state: dict[str, Any], message: str) -> dict
 
     A turn may hold a snapshot saved by the previous one. "Yes" is read as a
     confirmation; the question after it is not, and must not lose its tools.
+    While a task still waits on the person, the next message continues it, so its
+    reading stays ("Tell her it's ready" fills in an email, not a web search).
     """
+    from app.services.pending_reply_classifier import PENDING_AWAITING_STATUSES
+
+    pending = task_state.get("pending_task")
+    if isinstance(pending, dict) and pending.get("status") in PENDING_AWAITING_STATUSES:
+        return task_state
     if (task_state.get("cognitive_resolution_needs") is None
             or task_state.get("cognitive_resolution_message") == (message or "").strip()):
         return task_state

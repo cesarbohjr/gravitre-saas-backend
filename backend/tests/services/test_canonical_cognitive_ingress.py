@@ -266,3 +266,8 @@ def test_a_reading_of_the_last_message_does_not_carry_into_the_next_question() -
     assert "assistant_objective_progress" in offered("How is my goal doing?")
     assert offered("Yes") == tools[:3]  # The message it was read from keeps its own reading.
     assert saved["cognitive_resolution_needs"] == {"reason": "reference_confirm"}
+    # An open task keeps its reading: the next message is an answer to it.
+    drafting = {**saved, "pending_task": {"status": "awaiting_params"}}
+    assert without_earlier_resolution(drafting, "Tell her it is ready") is drafting
+    assert without_earlier_resolution({**saved, "pending_task": {"status": "completed"}}, "How is my goal doing?")[
+        "cognitive_resolution_needs"] is None

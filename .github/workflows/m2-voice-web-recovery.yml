@@ -11,6 +11,7 @@ on:
       - 'playwright.m2-local.config.ts'
       - 'backend/app/connectors/health_monitor_service.py'
       - 'backend/app/services/assistant_goal_start.py'
+      - 'backend/app/services/canonical_cognitive_resolution.py'
       - 'backend/app/services/conversational_execution_service.py'
       - 'backend/app/services/objective_progress_read.py'
       - 'backend/app/services/pipecat_voice/voice_goal_readback.py'
