@@ -2393,4 +2393,48 @@ Verdict: **PASS** for this slice. It is not M2 certification or a release go-ahe
 - The server kept running. Slice 1 covers a server crash.
 - Speech, the language model and Freshservice are stand-ins. Business results stay unverified, and Voice and Web both say so.
 
-**Next M2 slice.** Approval denial, end to end: the reviewer rejects the waiting Goal in Web, nothing is written, Voice and Web both say it was not approved, and asking again does not revive it. Include one defect seen in this journey: the Goal page tells the requester "A decision is waiting on you", although the requester cannot approve their own run. Owner: Core and Front. Status: OPEN.
+**Next M2 slice.** Approval denial, done below.
+
+### M2 slice 4 — a reviewer rejects a Voice-started Goal in Web, and it stays rejected (2026-12-27)
+
+**Verdict: PASS** for a rejection before the run starts, on synthetic data. This does not complete M2.
+
+Commit `9675cf568e1a6864169c08caf71193e417ebf177`, tree `27c6d422290143010dbeb35066b5bd265dcf9686`. Owner: Core and Front.
+
+| Check | CI | Commit |
+|---|---|---|
+| Voice to Web journeys: `denial` (21 of 21), and `recovery`, `reconnect`, `sync` and `timing` again because shared files changed | [52048194716](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52048194716) success | `9675cf56` |
+| Complete backend regression | [52048194773](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52048194773) success; live-provider job skipped by design | `9675cf56` |
+| Web regression and build | [52047883302](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52047883302) success | `a01abaf4` |
+| Signed Goal in Chromium | [52047883221](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52047883221) success | `a01abaf4` |
+| Backend startup, static checks | [52047883219](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52047883219), [52047883228](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52047883228) success | `a01abaf4` |
+
+`9675cf56` differs from `a01abaf4` in one backend file, its test and the journey's browser spec. No web app file differs.
+
+| Exercised | Result | Evidence |
+|---|---|---|
+| Whose decision it is | PASS | The reviewer saw "A decision is waiting on you" and the controls. The requester saw "Waiting for an approver" on the Goal and run pages, with no approve button. The requester's direct approval request got 403 and recorded nothing |
+| Rejection in the browser | PASS | One reject request, answered 200. The same run ended cancelled and rejected, and the same approval record became rejected |
+| Nothing happened | PASS | No external write, no receipt, first step never started, ticket unchanged. Checked again after the approved control finished |
+| Web and Voice agree | PASS | Web said "A decision was declined" to both people. Voice said "Its latest run was not approved" |
+| Audit | PASS | The existing audit record shows the rejection under the reviewer, and no approval |
+| The same request in the original Voice conversation | PASS | It reached Goal start, which opened nothing. One run, still rejected. Voice said the run wasn't approved and that the decision stands |
+| Late approval and run again | PASS | 400 for the approval, 409 for run again by either person |
+| Matched approved Goal | PASS | One write and one committed receipt on its own run |
+
+**What changed**
+- Core tells each signed-in viewer whether a waiting Goal decision is theirs, using the existing reviewer eligibility rule. It is wording only. No one's approval authority changed, and each approval point still checks for itself.
+- Voice used to answer a repeat with "That run didn't finish". It now says the run wasn't approved. The rejection is no longer recorded as a failed execution to learn from.
+- "Run again" on a rejected Goal run is refused with a clear message, and the button is gone. Before, the request failed with a server error.
+
+**Review.** An independent AI reviewer started by this session accepted the first version. It rejected a follow-up edit that would have hidden approve buttons at a pause inside a run from people who had approved its start. That was fixed before the final commit, and the reviewer accepted it.
+
+**Gaps**
+- Rejection at a pause inside a run was not exercised. From reading the code, that run ends as failed, so Voice may still say it "didn't finish", and the new run-again refusal may not apply.
+- The Approvals page still groups every waiting item under "Waiting on you", including a requester's own run. The server still refuses their approval.
+- A different member can still start the same plan after a rejection. That is a new request with its own approval, not a repeat, and it was not exercised.
+- "Run again" on other runs appears to fail with a server error, because the database does not accept the `retry` trigger type. It was seen here on a Goal run before the refusal was added. Not fixed in this slice.
+- If the call drops before Voice speaks the refusal, its recovery line may be vague. Found by reading, not reproduced.
+- Chat was not exercised. The Voice client is scripted, and speech, the language model and Freshservice are stand-ins.
+
+**Next M2 slice.** Access revocation across Web, Chat and Voice, as its own slice. Owner: Core, Front and Voice. Status: OPEN.
