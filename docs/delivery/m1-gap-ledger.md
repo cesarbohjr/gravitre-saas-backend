@@ -2549,17 +2549,31 @@ Each case is a saved Goal started by Voice and approved once in Web by a separat
 
 ### M2 slices 7 to 10 — partial completion, outsider access, the customer journey, accessibility in CI, and unanswered writes (2026-12-27)
 
-**Verdict: SCOPED PASS** for M2-14, M2-09, M2-15, M2-01, M2-02, M2-03, M2-05 and M2-16a, on synthetic data. This does not complete M2.
+**Verdict: SCOPED PASS** for M2-14, M2-09, M2-15, M2-01, M2-02, M2-03, M2-05, M2-10, M2-13 and M2-16a, on synthetic data. This does not complete M2.
 
 **Pinned build (M2-20):** commit `5394cd1e4d5b6b2c2085a14ff9fc62ed299a2f37`, tree `7ade37aca565020fcbd15c5d499caa7bb61bf71f`. Owner: Core, Front, Voice and Integration.
 
 | Check | Run | Result |
 |---|---|---|
 | All eleven M2 journeys | [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251) | PASS |
-| Backend regression | [52169663221](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663221) | PASS. The dedicated provider sandbox was skipped, as deferred |
+| Backend regression | [52169663221](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663221) | PASS: 23,256 general and 14 partner tests, none skipped. The four live-provider sandbox tests are DEFERRED, so the summary file as a whole says `passed: false` |
 | Web regression and build | [52163123801](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123801) | PASS on `79169c29`, carried over |
 | Accessibility: Chromium desktop and phone, Firefox, WebKit | [52163123829](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123829) | PASS on `79169c29`, carried over |
 | Backend static and startup | [52169663244](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663244), [52169663294](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663294) | PASS |
+
+**Named assertions**, each in `evidence.json` of that journey's original file:
+
+| Row | Journey | Assertions |
+|---|---|---|
+| M2-14 | `partial` | `the_first_change_was_made_and_the_second_was_not_sent`, `no_surface_claims_it_finished`, `the_finished_change_cannot_be_retried`, `nothing_retries_it_by_itself`, `only_the_missing_change_was_made`, `the_control_makes_both_changes_once`. Refusing a retry whose inputs were replaced is a unit test, in `test_gov_q1_hold_round2.py` |
+| M2-09 | `outsider` | `stranger_learns_nothing_anywhere`, `stranger_changed_nothing`, `reviewer_in_another_workspace_learns_nothing_anywhere`, `reviewer_in_another_workspace_changed_nothing`, `the_right_person_in_the_right_workspace_finishes_it` |
+| M2-01 | `customer` | `the_workspace_starts_empty`, `connected_on_the_website` |
+| M2-02, M2-03 | `customer` | `options_and_evidence_are_shown_before_saving`, `only_a_ticket_the_service_desk_has_is_accepted` |
+| M2-05 | `customer` | `the_change_was_read_back_and_measured`, `web_shows_the_measured_result`, `chat_says_the_measured_result`, `voice_says_the_measured_result`, `still_one_run_one_write_one_receipt` |
+| M2-13 | `timeout` | `no_success_is_claimed_someone_else`, `the_source_did_not_prove_it_someone_else`, `the_run_never_earns_their_change`, `nothing_retries_it_later`, `one_write_and_one_receipt_control` |
+| M2-10, M2-11 | `recovery` | `killed_after_effect_before_receipt`, `one_effect_one_unconfirmed_receipt_after_recovery`, `the_ticket_was_read_and_did_not_prove_it`, `replay_changes_nothing` |
+
+**Originals kept.** All 77 original CI files from this build and `79169c29` were downloaded, matched against GitHub's own digests and given to the owner as one private archive (sha256 `23e9f7a4997d46df58b49355f9cbc91d1da83526ab20883ec14f961a4670e905`). On GitHub, backend and web files expire on 2027-01-03, and journey and accessibility files on 2027-01-26.
 
 **Why the pin moved.** `79169c294763ee26974fd95aa95fd87507e73073` (tree `2bab297682206b7ea8b743fd7569b249ba3211b3`) passed every check: journeys [52163123864](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123864), backend [52163123877](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123877), web [52163123801](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123801), accessibility [52163123829](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123829), startup [52163123823](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123823) and static [52163123947](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123947). It still credited a run with someone else's change made within 15 seconds, so it could not be final.
 
