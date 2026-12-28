@@ -1,5 +1,31 @@
 # Screenshot baseline review
 
+## Current set (2026-12-28)
+
+- **Source.** `19164f20393b5ed0af4592ca4fbc69b0b59a139f`, tree `2afea7e7`, `next build` BUILD_ID `yyY5-xFLAV43AuU0dtxpq`, served by `next start`. All 32 pictures come from [one CI capture](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52368894014) (artifact `18082131621`) and are byte-identical to it.
+- **Browsers.** Chromium 149.0.7827.55, Firefox 151.0 and WebKit 26.5, the versions already in `BROWSER.json`. Desktop is 1280×800; phone is Pixel 7, Chromium only.
+- **Sample dates.** The server must run with `E2E_SHOT_NOW=2026-12-09T12:00:00Z`, the same moment as the page clock. Without it the dates in the pictures won't match.
+- **Approval.** The repository owner reviewed all 32 pairs of the earlier `27a86132` capture on 2026-12-28 and approved the new look with changes. Those changes are in this set. The owner then directed that this set replace the saved pictures. This is a picture review, not hands-on sign-off.
+- **Repeatability.** Against the `ad5698d2` capture, 22 of 32 pictures were identical. The other 10 differ only by faint shading inside the artwork, below the 0.2% limit of the comparison.
+- **Not run.** The comparison itself against this set. No CI job runs it; the existing job only captures.
+
+| Page | Desktop Chromium | Phone Chromium | Firefox | WebKit |
+|---|---|---|---|---|
+| goal-detail | `31436ff3…` | `2937e5bb…` | `c277684a…` | `d6b6f284…` |
+| approvals | `469dfbf5…` | `214e297b…` | `ee940d03…` | `2227036c…` |
+| run-detail | `a472336d…` | `a8ddcda1…` | `6d35d3c8…` | `b52b3a40…` |
+| assignment-detail | `ead6976a…` | `fa787628…` | `ed27a2af…` | `9597ba32…` |
+| billing-states | `9955535c…` | `29cef7af…` | `a861c164…` | `52c695be…` |
+| home | `c96d29a5…` | `2a76bf23…` | `deac485a…` | `59cf2793…` |
+| play-detail | `0e5b0550…` | `060c173b…` | `7c163915…` | `40d27455…` |
+| settings-enterprise | `c56b3afb…` | `7580e88a…` | `3aff3482…` | `8fc54ca8…` |
+
+## Earlier sets and how to refresh
+
+The two records below describe the sets this one replaced. The refresh steps still apply.
+
+### Chromium set of 2026-12-09
+
 - **Source:** 5efd2dece (tree 02706a0af), `next build` BUILD_ID `bYwOdAocs2oqYEPF--C-A`, served by `next start`, Next.js 16.4.5.
 - **Runner:** Playwright 1.61.1, pinned Chromium (build 1228), Linux.
 - **Projects:** `desktop-chromium` (1280×800) and `mobile-chromium` (Pixel 7).
