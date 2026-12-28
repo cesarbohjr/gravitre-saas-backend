@@ -46,7 +46,11 @@ def real_audit_api(monkeypatch, request):
                 CREATE ROLE audit_member NOLOGIN;
                 CREATE ROLE audit_authenticator LOGIN NOINHERIT;
                 GRANT audit_member TO audit_authenticator;
-                CREATE TABLE organization_members (org_id uuid, user_id uuid, PRIMARY KEY(org_id,user_id));
+                CREATE TABLE organization_members (org_id uuid, user_id uuid, role text DEFAULT 'member',
+                    PRIMARY KEY(org_id,user_id));
+                CREATE TABLE organizations (id uuid PRIMARY KEY, settings jsonb);
+                CREATE TABLE users (id uuid PRIMARY KEY, org_id uuid, auth_user_id uuid, email text);
+                GRANT SELECT ON organizations, users TO audit_member;
                 CREATE TABLE audit_events (
                     id uuid PRIMARY KEY, org_id uuid NOT NULL, created_at timestamptz NOT NULL,
                     action text, actor_id uuid, resource_type text, resource_id uuid, metadata jsonb);
@@ -78,7 +82,7 @@ def real_audit_api(monkeypatch, request):
                 conn.execute(f'CREATE POLICY own_rows ON {table} FOR SELECT TO audit_member USING '
                              f'(EXISTS (SELECT 1 FROM organization_members m WHERE m.org_id={table}.org_id))')
                 conn.execute(f'GRANT SELECT ON {table} TO audit_member')
-            conn.execute("INSERT INTO organization_members VALUES (%s,%s),(%s,%s)",
+            conn.execute("INSERT INTO organization_members (org_id,user_id) VALUES (%s,%s),(%s,%s)",
                          (ORG_A, ACTOR_A, ORG_B, ACTOR_B))
             conn.execute("INSERT INTO workflow_runs (id,org_id,environment,status,created_at,workflow_id,required_approvals,approval_status) VALUES (%s,%s,'default','completed',%s,NULL,0,NULL),"
                          "(%s,%s,'default','completed',%s,NULL,0,NULL)",
@@ -332,7 +336,7 @@ def test_capped_customer_reader_truthful_truncation(real_audit_api, monkeypatch,
     assert audit._fetch_rows(api.client, ORG_B, None) == []
     logs, truncated = audit._prepare_logs(api.client, ORG_A, action=None,
         user_id=None, entity_type=None, from_dt=None, to_dt=None,
-        category=None, outcome=None, q=None)
+        category=None, outcome=None, q=None, viewer={"user_id": ACTOR_A})
     assert [log["id"] for log in logs] == EXPECTED[:scan_limit]
     assert truncated is (scan_limit < len(EXPECTED))
     summary = audit.audit_summary(_user={"user_id": ACTOR_A}, org_id=ORG_A, settings=mock_settings)
@@ -343,3 +347,22 @@ def test_capped_customer_reader_truthful_truncation(real_audit_api, monkeypatch,
     assert body["truncated"] is truncated and body["total"] == min(scan_limit, len(EXPECTED))
     csv = audit.export_audit(exporter=({"user_id": ACTOR_A}, ORG_A), settings=mock_settings, format="csv")
     assert csv.headers["X-Audit-Truncated"] == str(truncated).lower()
+
+
+@pytest.mark.parametrize("real_audit_api", ["capped"], indirect=True)
+def test_a_low_row_limit_leaves_no_teammate_email_in_a_members_records(real_audit_api):
+    from app.services.member_email_visibility import EmailFilter
+    api = real_audit_api
+    emails = [f"person{n}@example.test" for n in range(7)]
+    for n, email in enumerate(emails):
+        # Even ones have this home workspace; odd ones are members whose home is another workspace.
+        login = str(UUID(int=500 + n))
+        api.conn.execute("INSERT INTO users VALUES (%s,%s,%s,%s)",
+                         (str(UUID(int=400 + n)), ORG_B if n % 2 else ORG_A, login, email))
+        if n % 2:
+            api.conn.execute("INSERT INTO organization_members (org_id,user_id) VALUES (%s,%s)", (ORG_A, login))
+    # The server reads as the service. Here the reader may otherwise see only its own membership.
+    api.conn.execute(f"CREATE POLICY as_service ON organization_members FOR SELECT TO audit_member USING (org_id='{ORG_A}')")
+    shown = EmailFilter.for_viewer(api.client, ORG_A, {"user_id": ACTOR_A, "email": "me@example.test"})
+    assert not shown.manager
+    assert shown.teammates == frozenset(emails)
