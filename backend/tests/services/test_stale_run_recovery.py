@@ -148,12 +148,37 @@ def test_apply_transitions_marks_steps_and_audits():
 
 def test_run_finished_by_worker_meanwhile_is_not_overwritten():
     db = _DB()
-    decision = srr.decide(db.rows["workflow_runs"][1], [], now=NOW, threshold=T, verifying_threshold=VT)
+    decision = srr.decide(db.rows["workflow_runs"][1], [db.rows["workflow_steps"][1]], now=NOW, threshold=T, verifying_threshold=VT)
     db.rows["workflow_runs"][1]["status"] = "completed"  # worker finished after the scan
     with patch("app.workflows.audit.write_audit_event") as audit:
         assert srr._apply(db, decision, NOW) is False
     assert db.rows["workflow_runs"][1]["status"] == "completed"
     audit.assert_not_called()
+
+
+def test_a_run_whose_first_step_never_began_is_closed_by_the_database():
+    """There it is closed and its charge taken back in one go; a step that began meanwhile keeps the charge."""
+    db, asked = _DB(), []
+    waiting = [{"id": "s9", "step_type": "noop", "status": "pending", "started_at": None}]
+    for steps in ([], waiting):
+        decision = srr.decide(db.rows["workflow_runs"][1], steps, now=NOW, threshold=T, verifying_threshold=VT)
+        assert decision.never_started and decision.to_status == "failed"
+    for answer, applied, status in (("changed", False, "running"), ("reversed", True, "running"), ("held", True, "running"),
+                                    ("started", True, "failed")):
+        db.rpc = lambda name, args, answer=answer: SimpleNamespace(
+            execute=lambda: asked.append((name, args["p_from_status"])) or SimpleNamespace(data=answer))
+        with (patch("app.workflows.audit.write_audit_event"), patch("app.services.interrupted_start_recovery.write_audit_event"),
+              patch("app.workflows.repository.mirror_legacy_run_to_contract")):
+            assert srr._apply(db, decision, NOW) is applied
+        assert db.rows["workflow_runs"][1]["status"] == status
+    assert asked == [("close_unstarted_run", "running")] * 4
+
+
+def test_an_old_run_approved_a_moment_ago_is_not_stale():
+    run = {**_DB().rows["workflow_runs"][1], "status": "running"}
+    assert srr.decide(run, [], now=NOW, threshold=T, verifying_threshold=VT)
+    just_now = {**run, "running_since": (NOW - timedelta(minutes=1)).isoformat()}
+    assert srr.decide(just_now, [], now=NOW, threshold=T, verifying_threshold=VT) is None
 
 
 def test_scheduler_is_off_by_default():

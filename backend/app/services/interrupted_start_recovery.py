@@ -4,8 +4,8 @@ A start saves the run, its approval scope, its charge and its steps one after an
 stop in between leaves a waiting run that was never finished, or a Play that says it is running with no run. Nothing
 has been sent anywhere at that point, because a waiting run does nothing until it is approved.
 
-* A run without all its steps is closed as failed, so it can be started again. It is never finished or charged here:
-  whether its charge was saved is unknown, and the steps are only saved after it.
+* A run without all its steps is closed as failed, so it can be started again. The database closes it and takes back
+  its charge in one go, exactly once, and holds it for a person if anything shows that work began.
 * A Play is linked to every run that was fully set up, whatever became of it since, so its approval and its result
   reach its Goal. While one of its runs is still unfinished the Play waits for the next sweep.
 * A Play none of whose runs was set up is closed as failed.
@@ -40,22 +40,35 @@ def never_set_up(run: dict[str, Any], steps: list[dict[str, Any]]) -> bool:
             and all(s.get("status") == "pending" and not s.get("started_at") for s in steps))
 
 
-def _close_run(client: Any, run: dict[str, Any], now: datetime) -> bool:
-    closed = (client.table("workflow_runs")
-              .update({"status": "failed", "completed_at": now.isoformat(), "error_message": CLOSED})
-              .eq("id", run["id"]).eq("org_id", run["org_id"]).eq("status", "pending_approval").execute().data)
-    if not closed:
-        return False
+def close_unstarted_run(client: Any, run: dict[str, Any], message: str, actor: str, idle_before: datetime) -> str:
+    """Close a run that never started and take back its charge; the database decides, and says what it did.
+
+    A run set running at or after ``idle_before`` is left alone: it may only be waiting for its worker.
+    """
+    outcome = str(client.rpc("close_unstarted_run", {
+        "p_org_id": str(run["org_id"]), "p_run_id": str(run["id"]), "p_from_status": run["status"],
+        "p_message": message[:1000], "p_idle_before": idle_before.isoformat()}).execute().data)
+    if outcome not in {"reversed", "nothing_charged", "refund_due", "held", "started", "changed", "already"}:
+        raise ValueError(f"Unexpected answer to closing a run: {outcome[:80]}")
+    if outcome not in {"reversed", "nothing_charged", "refund_due", "held"}:
+        return outcome
     try:
         from app.workflows.repository import mirror_legacy_run_to_contract
 
         mirror_legacy_run_to_contract(client, str(run["id"]))
     except Exception as exc:  # noqa: BLE001
         logger.info("interrupted_start_mirror_skipped run_id=%s error=%s", run["id"], type(exc).__name__)
-    write_audit_event(client, org_id=str(run["org_id"]), actor_id=ACTOR, action="workflow.run.recovered",
+    if outcome in {"refund_due", "held"}:
+        logger.error("run_charge_needs_a_person run_id=%s outcome=%s", run["id"], outcome)
+    write_audit_event(client, org_id=str(run["org_id"]), actor_id=actor, action="workflow.run.recovered",
                       resource_type="workflow_run", resource_id=str(run["id"]),
-                      metadata={"from_status": "pending_approval", "to_status": "failed", "reason": "start_interrupted"})
-    return True
+                      metadata={"from_status": run["status"], "to_status": "flagged_for_review" if outcome == "held" else "failed",
+                                "reason": "start_interrupted", "charge": outcome})
+    return outcome
+
+
+def _close_run(client: Any, run: dict[str, Any], now: datetime) -> bool:
+    return close_unstarted_run(client, run, CLOSED, ACTOR, now) in {"reversed", "nothing_charged", "refund_due", "held"}
 
 
 def _steps(client: Any, run: dict[str, Any]) -> list[dict[str, Any]]:

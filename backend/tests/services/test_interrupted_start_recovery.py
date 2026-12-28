@@ -1,4 +1,4 @@
-"""A server stopped while starting a run: what is left is closed or linked, never charged, never run."""
+"""A server stopped while starting a run: what is left is closed or linked, its charge taken back, never run."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -65,6 +65,15 @@ class Table:
 class Db(dict):
     def table(self, name):
         return Table(self[name])
+
+    def rpc(self, name, asked):
+        """Stands in for the database's own check, which tests/db/test_unstarted_run_reversal_pg.py covers."""
+        assert name == "close_unstarted_run"
+        rows = [r for r in self["workflow_runs"] if r["id"] == asked["p_run_id"] and r["status"] == asked["p_from_status"]]
+        for row in rows:
+            row.update(status="failed", error_message=asked["p_message"])
+        answer = type("Answer", (), {"data": "reversed" if rows else "changed"})()
+        return type("Call", (), {"execute": lambda _self: answer})()
 
 
 @pytest.fixture
