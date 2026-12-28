@@ -1350,7 +1350,7 @@ def partial(stack: Stack) -> None:
     shown = {r: seen["web"][r]["run"] for r in ("reviewer", "requester")}
     check("voice_and_chat_say_it_was_partly_done", all(PARTLY in text for text in said.values()), said)
     check("a_question_does_not_ask_for_approval", "Awaiting approval" not in said["chat"], said["chat"])
-    check("both_people_see_it_partly_done_in_web", all("Some work finished, some did not. 1 of 2 steps finished." in text for text in shown.values()), shown)
+    check("both_people_see_it_partly_done_in_web", all("Partly done \u00b7 1 of 2 steps done" in text and "1 of 2 steps finished." in text for text in shown.values()), shown)
     check("no_surface_claims_it_finished", not [k for k, v in {**said, **shown}.items() if re.search(
         r"has finished|run finished|status is completed|All 2 steps finished|the steps finished|All 2 changes", v, re.I)], [said, shown])
 
@@ -1420,7 +1420,7 @@ def goal_partial(stack: Stack) -> None:
     said = pages(seen)
     shown = {r: seen["web"][r]["run"] for r in ("reviewer", "requester")}
     check("every_surface_says_it_was_partly_done_after_the_restart", all(PARTLY in text for text in said.values()), said)
-    check("both_people_see_which_steps_finished", all("Some work finished, some did not. 1 of 2 steps finished." in t for t in shown.values()), shown)
+    check("both_people_see_which_steps_finished", all("Partly done \u00b7 1 of 2 steps done" in t and "1 of 2 steps finished." in t for t in shown.values()), shown)
     check("the_goal_page_never_denies_the_change", all("A change may have been made" in seen["web"][r]["goal"] and "before any confirmed" not in
           seen["web"][r]["goal"] for r in ("reviewer", "requester")), {r: seen["web"][r]["goal"] for r in seen["web"]})
     check("no_surface_claims_the_goal_or_run_finished", not [k for k, v in {**said, **shown}.items() if re.search(

@@ -259,4 +259,8 @@ body{background:#f4f4f1}
 /* What was sent, exactly as sent, for whoever is deciding. */
 .exact { border-top: 1px solid var(--bs); }
 .exact summary { min-height: 40px; display: flex; align-items: center; padding: 0 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
-.exact pre { margin: 0; padding: 0 14px 12px; max-height: 260px; overflow: auto; font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.exact summary::before { content: ""; width: 6px; height: 6px; margin: 0 10px 0 2px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.exact[open] summary::before { transform: rotate(45deg); }
+.exact pre { margin: 0; padding: 0 14px 12px; max-height: 260px; overflow: auto; font: inherit; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* A long value wraps under itself, so it never reads as another field. */
+.exact pre span { display: block; min-height: 1em; padding-left: 18px; text-indent: -18px; }

@@ -21,6 +21,10 @@ on:
       - 'apps/web/lib/runs/**'
       - 'apps/web/lib/api.ts'
       - 'apps/web/__tests__/goals/**'
+      # These tests read evidence only this job makes, so a change to them has to run here.
+      - 'apps/web/__tests__/gravitre/**'
+      # What an approver sees before deciding.
+      - 'apps/web/components/approvals/**'
 permissions:
   contents: read
 concurrency:

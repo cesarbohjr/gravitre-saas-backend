@@ -18,6 +18,13 @@ function fileTitle(name: string): string {
   return plainLabel(name.replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[_-][0-9a-f]{8,}(?:-[0-9a-f-]+)?$/i, ""), "Result file")
 }
 
+/** A file type as people say it: "application/json" is a data file. */
+function fileKind(type: string | null | undefined): string {
+  const kind = (type ?? "").split("/").pop()!.split(";")[0].toLowerCase()
+  const known: Record<string, string> = { json: "Data file", csv: "CSV", pdf: "PDF", plain: "Text", markdown: "Text", html: "Web page" }
+  return known[kind] ?? ((type ?? "").includes("/") ? "File" : plainLabel(type))
+}
+
 export default function LiteDeliverablesPage() {
   const { user, loading } = useAuth()
   const { data, isLoading, error, mutate } = useSWR(
@@ -79,7 +86,7 @@ export default function LiteDeliverablesPage() {
                 {item.task_name ? <p className="break-words text-xs text-muted-foreground">{plainLabel(item.task_name)}</p> : null}
                 <div className="mt-1 flex items-center gap-2">
                   <Badge variant="outline" className="text-xs">
-                    {plainLabel(item.type)}
+                    {fileKind(item.type)}
                   </Badge>
                   {item.size_bytes == null ? null : (
                     <span className="text-xs text-muted-foreground">{`${Math.max(1, Math.round(item.size_bytes / 1024))} KB`}</span>

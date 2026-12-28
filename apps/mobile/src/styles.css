@@ -731,4 +731,8 @@ ul.d-rows, ol.d-rows { list-style: none; padding: 0; }
 
 /* What was sent, exactly as sent, for whoever is deciding. */
 .exact summary { min-height: 44px; display: flex; align-items: center; font-size: 15px; font-weight: 600; cursor: pointer; }
-.exact pre { margin: 0 0 8px; max-height: 40vh; overflow: auto; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.exact summary::before { content: ""; width: 6px; height: 6px; margin: 0 10px 0 2px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.exact[open] summary::before { transform: rotate(45deg); }
+.exact pre { margin: 0 0 8px; max-height: 40vh; overflow: auto; font: inherit; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+/* A long value wraps under itself, so it never reads as another field. */
+.exact pre span { display: block; min-height: 1em; padding-left: 18px; text-indent: -18px; }

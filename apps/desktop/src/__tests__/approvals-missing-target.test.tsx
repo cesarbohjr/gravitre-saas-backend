@@ -77,7 +77,7 @@ describe("Approvals the person can't approve", () => {
     await vi.waitFor(() => expect(detail()?.querySelector("h2")?.textContent).toBe("Set Freshservice ticket 4242 to Pending"))
     // The literal values that will be sent can be checked, folded away.
     expect(detail()!.querySelector("details.exact summary")?.textContent).toBe("Exact values")
-    expect(detail()!.querySelector("details.exact pre")?.textContent).toContain('"ticket_id": 4242')
+    expect(detail()!.querySelector("details.exact pre")?.textContent).toContain("Ticket ID: 4242")
     const names = [...detail()!.querySelectorAll("button")].map((b) => b.textContent ?? "")
     expect(names.some((n) => n.startsWith("Approve"))).toBe(false)
     expect(names.some((n) => n.startsWith("Reject"))).toBe(true)

@@ -438,18 +438,89 @@ export function summarySentence(waiting: number, breached: number): { lead: stri
 export type DetailRow = { term: string; value: string; mono?: boolean; href?: string }
 
 /**
- * What was sent, exactly as sent. The page says things in words; this is where someone deciding can check
- * the literal record ids and values. Null when there is nothing beyond the words.
+ * The values this request sends, one per line, exactly as sent. The page says things in words; this is where
+ * someone deciding can check the literal record ids and values. Field names are put in words, values never are.
+ * Only records Gravitre itself writes are left out. Anything else, known or not, is shown. Null when nothing is sent.
  */
 export function exactRequest(a: Approval): string | null {
-  const steps = a.steps.filter((s) => s.arguments && Object.keys(s.arguments).length).map((s) => ({ action: s.action ?? s.text, values: s.arguments }))
-  const sent = { ...(Object.keys(a.rawRequest ?? {}).length ? { request: a.rawRequest } : {}), ...(steps.length ? { steps } : {}) }
-  if (!Object.keys(sent).length) return null
-  try {
-    return JSON.stringify(sent, null, 2)
-  } catch {
-    return null
+  const raw = a.rawRequest ?? {}
+  const own = Object.entries(raw).filter(([key, value]) => !(isWorkflowGate(a) ? runRecord(key, value, a) : requestRecord(key, value, raw)))
+  const sent = own.flatMap(([key, value]) => (!isWorkflowGate(a) && SENT_AS.has(key) && isGroup(value) ? exactFields(value) : exactFields({ [key]: value })))
+  const blocks = [sayFields(sent)]
+  for (const step of a.steps) {
+    const lines = sayFields(exactFields(step.arguments ?? {}))
+    if (lines.length) blocks.push([step.text || plainLabel(step.action, "Step"), ...lines])
   }
+  const said = blocks.filter((lines) => lines.length).map((lines) => lines.join("\n"))
+  return said.length ? said.join("\n\n") : null
+}
+
+/** What Core adds to a run's own inputs. A person can name an input almost anything, so only Core's exact names count. */
+const RUN_RECORDS = new Set([
+  "_graph_execution", "paused_at_node", "approval_context", "approval_scope", "_approver_roles_source", "_approved_measurement_source",
+  "_approval_queue_id", "_transparency_log_id", "_core_opportunity_environment", "_core_objective_environment", "_core_objective_binding",
+  "_core_ticket_measurement", "_core_ticket_creation", "work_object_id", "work_object_type", "connector_output_refs",
+  "requires_outcome_verification", "terminal_outcome_version", "notification_emitted", "outcome_effect", "outcome_uncertain",
+  "outcome_verified", "outcome_rollup", "outcome_fanout", "outcome_fanout_version", "outcome_source", "outcome_actor_id",
+  "outcome_actor_required", "outcome_stream_published", "outcome_honesty_reason", "outcome_finalized", "outcome_event",
+  "outcome_recovery", "outcome_learning",
+])
+/** Written over a run's inputs only once the run has ended. */
+const ENDED_RUN_RECORDS = new Set(["summary", "verification", "verified_output", "step_results"])
+
+function runRecord(key: string, value: unknown, a: Approval): boolean {
+  if (key === "play") return isGroup(value) && value.execution_authority === "canonical_workflow_runtime"
+  if (key === "source") return value === "canvas" || value === "chat_orchestration"
+  if (key === "conversation_id" || key === "requested_by") return a.gateType === "chat_orchestration_plan"
+  return RUN_RECORDS.has(key) || (ENDED_RUN_RECORDS.has(key) && a.status !== "pending" && "terminal_outcome_version" in a.rawRequest)
+}
+
+/** What Core keeps beside the values of a chat, extension or tool request. The page already says what matters here. */
+const REQUEST_RECORDS = new Set([
+  "action", "tool", "tool_name", "invoke_action", "label", "entity", "integration", "server_name", "binding", "input_sha256",
+  "gate_type", "hitl_action_kind", "hitl_policy_id", "risk_level", "risk_derived", "impact", "estimated_impact", "approval_reason",
+  "conversation_id", "workflow_id", "workflow_name", "run_id", "goal_id", "org_id", "user_id", "approval_id", "server_id",
+  "mcp_tool_id", "mcp_execution_id", "target_digest", "confirmation_token", "type", "status", "source", "requires_approval",
+  "progress_steps", "dialogueMode",
+])
+const SENT_AS = new Set(["args", "arguments", "params", "parameters", "inputs"])
+
+function requestRecord(key: string, value: unknown, raw: Raw): boolean {
+  // The list repeats a tool's parameters as args, and an extension's page address inside its args.
+  if (key === "args" && isGroup(raw.parameters)) return JSON.stringify(value) === JSON.stringify(raw.parameters)
+  if (key === "page_url" && isGroup(raw.args)) return (raw.args as Raw).page_url === value
+  return REQUEST_RECORDS.has(key)
+}
+
+const isGroup = (value: unknown): value is Raw => value !== null && typeof value === "object" && !Array.isArray(value)
+
+type ExactField = { label: string; key: string; value: string }
+
+function exactFields(value: unknown, label = "", key = ""): ExactField[] {
+  if (value !== null && typeof value === "object" && Object.keys(value).length) {
+    return Object.entries(value).flatMap(([name, v]) => {
+      const word = Array.isArray(value) ? String(Number(name) + 1) : plainLabel(name.replace(/\s+/g, " ").replace(/([a-z])([A-Z])/g, "$1_$2"), name)
+      return exactFields(v, label ? `${label}, ${word}` : word, key ? `${key}.${name}` : name)
+    })
+  }
+  return label ? [{ label, key, value: exactValue(value) }] : []
+}
+
+/** The value itself. Text that could pass for another kind of value is quoted, and extra lines are marked as part of it. */
+function exactValue(value: unknown): string {
+  if (value === null || value === undefined) return "(none)"
+  if (typeof value === "object") return "(empty)"
+  if (typeof value !== "string") return String(value)
+  const lines = value.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
+  if (lines.length > 1) return ["", ...lines].join("\n  > ")
+  return value === "" || value !== value.trim() || /^(-?\d+(\.\d+)?|true|false|null|\(none\)|\(empty\)|".*")$/i.test(value) ? JSON.stringify(value) : value
+}
+
+/** Two fields that read the same are told apart by their stored names. */
+function sayFields(fields: ExactField[]): string[] {
+  const seen = new Map<string, number>()
+  for (const f of fields) seen.set(f.label, (seen.get(f.label) ?? 0) + 1)
+  return fields.map((f) => `${f.label}${seen.get(f.label)! > 1 ? ` (${f.key.replace(/\s+/g, " ")})` : ""}: ${f.value}`)
 }
 
 /** A value in words. Nested values are listed by name; an id is said to be one, never printed. */

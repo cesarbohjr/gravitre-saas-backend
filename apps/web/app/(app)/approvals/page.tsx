@@ -1177,8 +1177,8 @@ function DetailPane({
             {exact ? (
               <details className="dq-raw">
                 <summary>Exact values</summary>
-                <p className="dq-muted">What was sent, including record IDs.</p>
-                <pre tabIndex={0} aria-label="Exact values">{exact}</pre>
+                <p className="dq-muted">The values in this request, including record IDs.</p>
+                <pre tabIndex={0} aria-label="Exact values">{exact.split("\n").map((line, i) => <span key={i}>{line}</span>)}</pre>
               </details>
             ) : null}
             <SupportReference ids={{ Request: a.id, Run: runId, Workflow: a.context.workflowId }} />

@@ -83,7 +83,7 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
           {exact ? (
             <details className="exact">
               <summary>Exact values</summary>
-              <pre tabIndex={0} aria-label="Exact values">{exact}</pre>
+              <pre tabIndex={0} aria-label="Exact values">{exact.split("\n").map((line, i) => <span key={i}>{line}</span>)}</pre>
             </details>
           ) : null}
         </div>

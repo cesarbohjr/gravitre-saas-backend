@@ -47,7 +47,7 @@ describe.runIf(Boolean(evidencePath))("Voice Play pending outcome consumed by Fr
     expect(outcome.sections?.verification?.verified).not.toBe(true)
     const html = renderToStaticMarkup(<BusinessOutcomeView outcome={outcome} density="timeline" />)
     expect(html).toContain(`data-business-outcome-id="${outcome.id}"`)
-    expect(html).toContain("pending approval")
+    expect(html).toContain("Pending approval")
     expect(html).not.toContain('data-outcome-state="verified"')
     expect(html).not.toContain(">Verified<")
   })

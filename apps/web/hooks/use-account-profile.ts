@@ -9,7 +9,7 @@ import { useUserProfile } from "@/lib/user-profile-context"
 
 export function useAccountProfile() {
   const { user } = useAuth()
-  const { profile, getInitials, getFullName } = useUserProfile()
+  const { profile, getFullName } = useUserProfile()
 
   const { data, mutate, isLoading } = useSWR(
     user ? "account-profile-me" : null,
@@ -32,10 +32,8 @@ export function useAccountProfile() {
       authName
 
     const profileSynced = Boolean(user?.email && profile.email === user.email)
-    const initials =
-      profileSynced && getInitials().trim()
-        ? getInitials()
-        : initialsFromDisplayName(displayName, user?.email ?? serverUser?.email)
+    // "You" stands in until the name loads. It isn't anyone's initials.
+    const initials = displayName === "You" ? "" : initialsFromDisplayName(displayName, user?.email ?? serverUser?.email)
 
     // Canonical photo is the server user row. Auth metadata is only a bootstrap
     // until /api/auth/me has loaded, so Remove cannot disagree with the avatar.
@@ -57,5 +55,5 @@ export function useAccountProfile() {
       isLoading: Boolean(user) && isLoading,
       refresh: mutate,
     }
-  }, [user, serverUser, profile, getFullName, getInitials, isLoading, mutate])
+  }, [user, serverUser, profile, getFullName, isLoading, mutate])
 }
