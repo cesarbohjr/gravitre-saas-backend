@@ -24,10 +24,10 @@ export default function ModelStudioPage() {
   return (
     <AppShell title="Model Studio">
       <div className={INTELLIGENCE_PAGE_FRAME} data-composition="create">
-        <GravitrePageHeader
-          eyebrow="Models"
+        <GravitrePageHeader art="feature-assignment-workflow"
+          eyebrow="Build / Models"
           title="Model Studio"
-          description="Create, train, check and deploy a model, step by step. Datasets come from Intelligence › Data."
+          description="Create, train, check and deploy a model, step by step."
           icon={<NucleoIntelligence className="h-5 w-5" />}
           actions={<AskGravitreSummonButton label="Plan model work" prompt="Help me choose the purpose, preparation and evidence needed for model work. Keep registration, training, evaluation and deployment distinct." />}
         />

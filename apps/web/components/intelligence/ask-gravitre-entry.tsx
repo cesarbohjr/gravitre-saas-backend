@@ -52,13 +52,10 @@ export function AskGravitreEntry({
           <NucleoIntelligence className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className={TYPE.eyebrow}>Layer 3</p>
+          <p className={TYPE.eyebrow}>Intelligence</p>
           <h2 id="ask-gravitre-heading" className={TYPE.sectionTitle}>
             Ask Gravitre
           </h2>
-          <p className={cn(TYPE.bodyMuted, "mt-1")}>
-            One question away — the same assistant that answers everywhere else in the product.
-          </p>
         </div>
       </div>
 
@@ -78,7 +75,7 @@ export function AskGravitreEntry({
 
       {usingFallback ? (
         <p className={cn(TYPE.meta, "mt-3")}>
-          Showing example questions — a live daily briefing wasn&apos;t available for this org yet.
+          Example questions
         </p>
       ) : null}
 

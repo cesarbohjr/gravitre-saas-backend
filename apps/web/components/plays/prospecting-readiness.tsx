@@ -7,16 +7,16 @@ import { Button } from "@/components/ui/button"
 /** No example results or readiness claims. Live execution remains gated by canonical workflows. */
 export function ProspectingReadiness({ workflowCount }: { workflowCount: number }) {
   const steps = [
-    { title: "Prospect database", detail: "Tenant-scoped PostgreSQL migration required", icon: Database },
-    { title: "Enrichment connections", detail: "Hunter, Emailable, Apollo; Snov and MillionVerifier optional", icon: PlugZap },
-    { title: "Canonical workflow", detail: workflowCount ? `${workflowCount} workflow bindings present; review execution policy` : "Bind a reviewed prospecting workflow to activate", icon: Workflow },
-    { title: "Governed admission", detail: "Identity, email, source permissions and CASL review required", icon: ShieldCheck },
+    { title: "Prospect list", detail: "Ask Gravitre support to turn on the prospect list for this workspace", icon: Database },
+    { title: "Contact data apps", detail: "Connect Hunter, Emailable and Apollo. Snov and MillionVerifier are optional", icon: PlugZap },
+    { title: "Workflow", detail: workflowCount ? `${workflowCount} ${workflowCount === 1 ? "workflow" : "workflows"} linked. Review what each one may do` : "Link a prospecting workflow", icon: Workflow },
+    { title: "Contact review", detail: "A person checks identity, email, source permission and consent (CASL) for each contact", icon: ShieldCheck },
   ]
   return (
     <section className="rounded-[12px] border border-divide bg-[color:var(--g-surface-1)] p-4" aria-label="Prospecting setup requirements">
       <h2 className="text-[15px] font-semibold">Prospecting setup</h2>
       <p className="mt-1 text-xs leading-5 text-muted-foreground">
-        Discover and qualify businesses, then review contacts before any CRM action. No email sending is enabled.
+        Find and qualify businesses, then review contacts before anything reaches your CRM. This play does not send email.
       </p>
       <ol className="mt-4 space-y-3">
         {steps.map(({ title, detail, icon: Icon }, index) => (

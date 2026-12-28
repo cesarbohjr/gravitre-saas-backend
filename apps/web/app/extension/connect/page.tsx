@@ -319,9 +319,9 @@ function ExtensionConnectInner() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-[color:var(--g-canvas)] text-[color:var(--g-text-primary)]">
-      <header className="flex h-12 items-center gap-2.5 border-b border-[color:var(--g-border-subtle)] bg-[color:var(--g-surface-1)] px-5">
-        <MarkTile />
-        <span className="text-[15px] font-semibold">Gravitre</span>
+      <header className="flex h-12 items-center gap-2.5 bg-[#0B0C0C] px-5">
+        <GravitreMark className="h-4 text-[#19C37D]" title="" aria-hidden />
+        <span className="text-[15px] font-semibold text-white">Gravitre</span>
       </header>
       <main className="flex flex-1 items-start justify-center px-4 py-10 sm:items-center">
         <section

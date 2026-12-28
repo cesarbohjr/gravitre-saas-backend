@@ -57,3 +57,35 @@ describe("Approvals opened from a link or notification", () => {
     host.remove()
   })
 })
+
+describe("Approvals the person can't approve", () => {
+  it("offers no Approve, the A key does nothing, and the screen leads with the change", async () => {
+    const posts: string[] = []
+    const blocked = {
+      ...row("apr_1", "SLA Rescue"), gate_type: "execute", requested_by_name: "Maya Torres", viewer_can_approve: false,
+      steps: [{ text: "Set the ticket status", access: "write", app: "freshservice", action: "freshservice.tickets.update_status", arguments: { ticket_id: 4242, status: 3 } }],
+    }
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") posts.push(url)
+      return url.endsWith("/api/approvals") ? json({ approvals: [blocked] }) : json({})
+    }))
+    const host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    await act(async () => root.render(<StoreProvider session={session} onSession={() => {}}><Grab /><Approvals /></StoreProvider>))
+    const detail = () => host.querySelector('[aria-label="Approval detail"]')
+    await vi.waitFor(() => expect(detail()?.querySelector("h2")?.textContent).toBe("Set Freshservice ticket 4242 to Pending"))
+    // The literal values that will be sent can be checked, folded away.
+    expect(detail()!.querySelector("details.exact summary")?.textContent).toBe("Exact values")
+    expect(detail()!.querySelector("details.exact pre")?.textContent).toContain('"ticket_id": 4242')
+    const names = [...detail()!.querySelectorAll("button")].map((b) => b.textContent ?? "")
+    expect(names.some((n) => n.startsWith("Approve"))).toBe(false)
+    expect(names.some((n) => n.startsWith("Reject"))).toBe(true)
+    expect(store!.canApprove).toBe(true)
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" })))
+    expect(store!.toasts).toEqual([])
+    expect(posts).toEqual([])
+    await act(async () => root.unmount())
+    host.remove()
+  })
+})

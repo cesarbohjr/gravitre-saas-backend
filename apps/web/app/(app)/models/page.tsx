@@ -203,7 +203,7 @@ export default function ModelsPage() {
     setBaseModel(preset.baseModel)
     setCreateOpen(true)
     toast.message("Template applied", {
-      description: "Customize name, base model, and task profile before creating.",
+      description: "Check the name and details, then create it.",
     })
   }
 
@@ -228,7 +228,7 @@ export default function ModelsPage() {
         base_model: baseModel.trim() || undefined,
         task_type: taskType.trim() || undefined,
       })
-      toast.success("Model registered")
+      toast.success("Model created")
       setCreateOpen(false)
       setSelectedTemplateLayer(null)
       setName("")
@@ -242,7 +242,7 @@ export default function ModelsPage() {
         err instanceof Error
           ? err.message
           : "Failed to create model"
-      toast.error(message.includes("Upgrade required") ? "Upgrade to Control or Command to register models" : message)
+      toast.error(message.includes("Upgrade required") ? "Upgrade to Control or Command to create models" : message)
     } finally {
       setIsCreating(false)
     }
@@ -264,7 +264,7 @@ export default function ModelsPage() {
   return (
     <AppShell title={SURFACE_COPY.models.title}>
       <div className={INTELLIGENCE_PAGE_FRAME} data-composition="understand">
-        <GravitrePageHeader
+        <GravitrePageHeader art="moment-focus-time"
           eyebrow="Build / Models"
           titleScale="display"
           title={SURFACE_COPY.models.title}
@@ -297,7 +297,7 @@ export default function ModelsPage() {
               {error ? (
                 <WorkSectionErrorCard
                   title="Could not load models"
-                  message={error instanceof Error ? error.message : "Unknown error"}
+                  message={error instanceof Error ? error.message : "Try again in a moment."}
                   error={error}
                   onRetry={() => void refresh()}
                 />
@@ -331,7 +331,6 @@ export default function ModelsPage() {
                   <span className="text-sm font-medium text-[color:var(--g-text-primary)]">
                     Built-in models, training runs and fine-tunes
                   </span>
-                  <span className={TYPE.meta}>Models Gravitre provides, and the fine-tuning jobs behind your own.</span>
                 </span>
                 <ChevronDown
                   className="h-4 w-4 shrink-0 text-[color:var(--g-text-muted)] transition-transform group-open:rotate-180"
@@ -358,7 +357,7 @@ export default function ModelsPage() {
                         Training runs
                       </h2>
                       <p className={cn(TYPE.bodyMuted, "mt-0.5")}>
-                        Fine-tuning jobs and their progress. Datasets for them live in Intelligence › Data.
+                        Datasets are in Intelligence › Data.
                       </p>
                     </div>
                     <Suspense fallback={<p className={TYPE.bodyMuted}>Loading training runs…</p>}>
@@ -371,7 +370,6 @@ export default function ModelsPage() {
                       <h2 id="models-fine-tunes-heading" className={TYPE.cardTitle}>
                         Fine-tuned models
                       </h2>
-                      <p className={cn(TYPE.bodyMuted, "mt-0.5")}>Finished fine-tunes and which agents use them.</p>
                     </div>
                     <Suspense fallback={<p className={TYPE.bodyMuted}>Loading fine-tuned models…</p>}>
                       <TrainingWorkbench embedded section="models" />
@@ -400,10 +398,10 @@ export default function ModelsPage() {
           <DialogHeader className="shrink-0 space-y-3 border-b border-border/60 px-6 pb-4 pt-6">
             <DialogTitle className="flex items-center gap-2 pr-8">
               <Layers3 className="h-4 w-4 text-[color:var(--g-emerald-deep)]" />
-              Register model
+              New model
             </DialogTitle>
             <DialogDescription className="text-left">
-              Creates a draft model. Train, evaluate, and inspect runs in{" "}
+              Creates a draft. Train and test it in{" "}
               <Link href={APP_ROUTES.intelligenceModelStudio} className="text-primary underline-offset-4 hover:underline">
                 Model Studio
               </Link>
@@ -415,7 +413,7 @@ export default function ModelsPage() {
                   Template: {activeTemplateLayer.title}
                 </p>
                 <p className="mt-1 leading-relaxed text-foreground/80">
-                  Pre-filled for this type. Adjust name, base model, or task before creating.
+                  Filled in for you. Change anything you like.
                 </p>
               </div>
             ) : null}
@@ -557,9 +555,7 @@ export default function ModelsPage() {
               </Select>
               {baseModelOptions.some((o) => o.availability === "requires_connection") ? (
                 <p className="text-xs text-warning">
-                  Platform LLMs (OpenAI, Anthropic, Google, xAI) are always selectable. Warehouse and
-                  tabular bases stay in the list but are disabled until you connect the matching
-                  source on{" "}
+                  Some base models need a connected data source first. Add one in{" "}
                   <Link href="/connectors" className="underline underline-offset-2">
                     Connectors
                   </Link>
@@ -567,13 +563,12 @@ export default function ModelsPage() {
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  All platform foundation models for this type are listed. Switch model type above to
-                  see classifier, forecaster, or anomaly bases.
+                  Change the model type above to see other base models.
                 </p>
               )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="task-type">Task profile (optional)</Label>
+              <Label htmlFor="task-type">Task (optional)</Label>
               <Select
                 value={taskType}
                 onValueChange={(v) => {
@@ -582,8 +577,8 @@ export default function ModelsPage() {
                 }}
               >
                 <SelectTrigger id="task-type">
-                  <SelectValue placeholder="Select task profile">
-                    {taskType ? formatType(taskType) : "Select task profile"}
+                  <SelectValue placeholder="Choose a task">
+                    {taskType ? formatType(taskType) : "Choose a task"}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>

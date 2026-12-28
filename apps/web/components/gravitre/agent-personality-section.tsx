@@ -81,8 +81,8 @@ export function AgentPersonalitySection({
           />
         ) : (
           <p className="text-[13px] text-muted-foreground">
-            Voice assignment requires a full or manager seat. Lite seats can use
-            voice on agents already assigned to their department.
+            Only full and manager seats can choose a voice. Lite seats can use voice with
+            agents assigned to their department.
           </p>
         )}
       </SettingRow>

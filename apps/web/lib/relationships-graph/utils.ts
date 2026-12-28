@@ -2,6 +2,7 @@ import {
   entityTypeLabel,
   relationshipTypeLabel,
 } from "@/lib/learning-ui-copy"
+import { plainLabel } from "@/lib/display-names"
 import type { GraphNodeData, KnowledgeNodeRow, RelationshipRow, SortKey } from "./types"
 
 export function entityKey(entityType: unknown, entityId: unknown): string {
@@ -59,6 +60,14 @@ export function buildEntityLabelMap(relationships: RelationshipRow[]): Map<strin
   return map
 }
 
+/** An id saved without a name, as words: "term_northwind" → "Northwind". */
+function readableId(type: string, id: string): string {
+  if (!/^[a-z0-9]+(?:[_:-][a-z0-9]+)+$/i.test(id) && !/^[a-z0-9]{20,}$/i.test(id)) return id
+  const words = id.replace(/^(?:term|dept|department|agent|customer|company|person|deal|product|vendor)[_:-]/i, "").replace(/[_:-]+/g, " ").trim()
+  if (!words || /\d{3,}|[0-9a-f]{8}/i.test(words) || !/[a-z]{3}/i.test(words)) return `Unnamed ${entityTypeLabel(type).toLowerCase()}`
+  return plainLabel(words)
+}
+
 export function makeLabelFor(
   glossaryById: Record<string, string>,
   entityLabelMap?: Map<string, string>,
@@ -72,16 +81,16 @@ export function makeLabelFor(
     if (entityLabelMap?.has(key)) return entityLabelMap.get(key)!
     if (knowledgeNodeNames?.[id]) return knowledgeNodeNames[id]
     if (type === "glossary_term") {
-      return glossaryById[id] ?? id
+      return glossaryById[id] ?? readableId(type, id)
     }
     if (isSmokeTestEntityId(id)) {
       const suffix = id.split("-").pop() ?? id.slice(-4)
-      return `Smoke test ${entityTypeLabel(type)} (${suffix})`
+      return `Test ${entityTypeLabel(type).toLowerCase()} (${suffix})`
     }
     if (/^[0-9a-f-]{32,36}$/i.test(id)) {
-      return `${entityTypeLabel(type)} (${truncateEntityId(id, 8)})`
+      return `Unnamed ${entityTypeLabel(type).toLowerCase()}`
     }
-    return id
+    return readableId(type, id)
   }
 }
 

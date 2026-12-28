@@ -71,7 +71,7 @@ export function AccountSheet(props: {
         </ul>
       ) : null}
       <button className="btn acct-out" onClick={onSignOut}><Icon name="signout" size={20} />Sign out</button>
-      <p className="foot acct-foot">Signs this {android ? "phone" : "iPhone"} out and asks gravitre.app to end its session.</p>
+      <p className="foot acct-foot">Signs out this {android ? "phone" : "iPhone"}.</p>
       {onDeleteAccount ? (
         <>
           <button className="link acct-del" onClick={onDeleteAccount}>Delete account</button>

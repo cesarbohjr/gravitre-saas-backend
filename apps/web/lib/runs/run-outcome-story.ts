@@ -5,6 +5,8 @@
  * promotes one into the other.
  */
 
+import { plainLabel } from "@/lib/display-names"
+
 export type StoryTone = "green" | "amber" | "red" | "neutral"
 
 export type StoryStep = { name: string; status: string }
@@ -13,8 +15,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 const RUN_STATUS_LABELS: Record<string, string> = {
   completed: "Completed",
-  partial_success: "Partly completed",
-  verification_inconclusive: "Verification inconclusive",
+  partial_success: "Partly done",
+  verification_inconclusive: "Couldn’t confirm",
   failed: "Failed",
   running: "Running",
   verifying: "Verifying",
@@ -32,7 +34,7 @@ const RUN_STATUS_LABELS: Record<string, string> = {
 
 export function runStatusLabel(status: string): string {
   const key = status.trim().toLowerCase()
-  return RUN_STATUS_LABELS[key] ?? (key ? key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Not reported")
+  return RUN_STATUS_LABELS[key] ?? plainLabel(key, "Not reported")
 }
 
 export function runStatusTone(status: string): StoryTone {
@@ -92,7 +94,7 @@ export function runExecutionLead(status: string, rows: StoryStep[]): string {
         skipped ? `${plural(skipped, "step")} ${skipped === 1 ? "was" : "were"} skipped.` : "",
       ].filter(Boolean).join(" ")
     case "partial_success":
-      return `Some work finished, some did not. ${finished} of ${plural(total, "step")} finished. Check which ones before you run anything again, so a change isn’t made twice.`
+      return `${finished} of ${plural(total, "step")} finished. Check which ones before you run anything again, so a change isn’t made twice.`
     case "awaiting_approval":
     case "needs_approval":
       return waitingOn
@@ -111,18 +113,18 @@ export function runExecutionLead(status: string, rows: StoryStep[]): string {
     case "cancelled":
       return `The run was cancelled. ${finished} of ${plural(total, "step")} finished before that.`
     case "paused":
-      return "An operator paused the run. Resume it to continue from the saved checkpoint."
+      return "Paused. Resume it to continue from where it stopped."
     case "running":
       return total ? `Running now. ${finished} of ${plural(total, "step")} finished so far.` : "Running now."
     case "verifying":
-      return `${stepsDone}Gravitre is checking the source systems for proof.`
+      return `${stepsDone}Gravitre is checking the result in the connected app.`
     case "queued":
     case "pending":
-      return "Queued. It starts when a worker picks it up."
+      return "Waiting to start."
     case "verification_inconclusive":
       return failedStep
         ? `“${failedStep.name}” couldn't be confirmed. ${finished} of ${plural(total, "step")} finished before that.`
-        : `${stepsDone}The proof check came back inconclusive.`
+        : `${stepsDone}Gravitre couldn’t confirm the result.`
     case "flagged_for_review":
       return `${stepsDone}The run was flagged for a person to review.`
     default:
@@ -152,7 +154,7 @@ export type OutcomeCheck = {
 
 export function outcomeCheck({ loading, error, effects, hasProjection, unconfirmed, onGoal }: OutcomeCheckInput): OutcomeCheck {
   if (error) {
-    return { value: "Unavailable", tone: "amber", sentence: "The outcome check could not be loaded." }
+    return { value: "Unavailable", tone: "amber", sentence: "The result check didn’t load." }
   }
   if (effects.length > 0) {
     const missed = effects.filter((e) => e.result === "failure").length
@@ -164,12 +166,12 @@ export function outcomeCheck({ loading, error, effects, hasProjection, unconfirm
         }
       : { value: "Verified", tone: "green", sentence: "Its business effect was independently measured and met the target." }
   }
-  if (loading) return { value: "Checking", tone: "neutral", sentence: "Loading the outcome check." }
+  if (loading) return { value: "Checking", tone: "neutral", sentence: "Checking the result." }
   if (unconfirmed) {
     return { value: "Not confirmed", tone: "amber", sentence: "The change may or may not have been made. Check the connected app before you run it again." }
   }
   if (hasProjection && onGoal) {
-    return { value: "See the Goal", tone: "amber", sentence: "Finished isn't the same as verified: the Goal shows whether the source system confirmed the result." }
+    return { value: "See the Goal", tone: "amber", sentence: "The Goal shows whether the connected app confirmed the result." }
   }
   if (hasProjection) {
     return {
@@ -198,12 +200,12 @@ export function runReachedOutcome(status: string): boolean {
 /** Why there is nothing to check, in the run's own terms. */
 export function noOutcomeDetail(status: string): string {
   const key = status.trim().toLowerCase()
-  if (isApprovalWait(key)) return "An outcome is reported once the remaining steps run."
+  if (isApprovalWait(key)) return "A result appears once the remaining steps run."
   if (["rejected", "cancelled", "failed"].includes(key)) {
     return "The run stopped before finishing, so there is no business result to check."
   }
   if (["running", "verifying", "queued", "pending", "paused"].includes(key)) {
-    return "An outcome is reported once the run finishes."
+    return "A result appears once the run finishes."
   }
-  return "The run finished, but it did not report a business result. The steps list shows what each step wrote."
+  return "The run finished, but it did not report a business result."
 }

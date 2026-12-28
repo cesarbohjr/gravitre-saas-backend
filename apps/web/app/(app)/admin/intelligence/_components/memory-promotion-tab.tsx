@@ -139,7 +139,7 @@ export function MemoryPromotionTab({ enabled }: { enabled: boolean }) {
       <div className="space-y-6">
         <SectionCard
           title="Memories to share"
-          description="When the same useful fact shows up across agents and teams, review it here. Approve to make it available org-wide, or dismiss."
+          description="Approve a memory to share it with every agent, or dismiss it."
           icon={<Stack className="h-5 w-5" weight="duotone" aria-hidden />}
         >
           {candidates.length > 0 ? (

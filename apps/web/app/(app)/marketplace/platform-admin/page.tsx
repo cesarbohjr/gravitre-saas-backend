@@ -42,6 +42,7 @@ import {
 import { toast } from "@/components/agents/overlays/toast"
 import type { MarketplaceAssetSummary } from "@/types/api"
 import { Illustration } from "@/components/gravitre/illustration"
+import { plainListingText } from "@/lib/marketplace-text"
 
 function formatAssetType(assetType: string) {
   return assetType.replace(/_/g, " ")
@@ -87,12 +88,12 @@ function QueueRow({
             </Badge>
           </div>
           {asset.description ? (
-            <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-              {asset.description}
+            <p className="mt-1 text-sm text-muted-foreground">
+              {plainListingText(asset.description)}
             </p>
           ) : null}
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            <span>{asset.slug}</span>
+            
             {asset.orgId ? <span>Org {asset.orgId.slice(0, 8)}…</span> : null}
             {asset.publisherDisplayName ? (
               <span>
@@ -108,7 +109,7 @@ function QueueRow({
               {asset.businessOutcome ? (
                 <p>
                   <span className="font-medium text-foreground">Outcome:</span>{" "}
-                  {asset.businessOutcome}
+                  {plainListingText(asset.businessOutcome)}
                 </p>
               ) : null}
               {asset.useCase ? (
@@ -233,7 +234,7 @@ function CurationRow({
             </Badge>
             <AssetTrustBadges asset={asset} />
           </div>
-          <p className="text-xs text-muted-foreground">{asset.slug}</p>
+          
         </div>
         <div className="flex flex-col gap-3 sm:items-end">
           <div className="flex items-center gap-2">
@@ -457,9 +458,8 @@ export default function MarketplacePlatformAdminPage() {
   if (!isPlatformAdmin) {
     return (
       <AppShell title="Platform review">
-        <div className="mx-auto max-w-lg rounded-lg border bg-card p-6 text-center text-sm text-muted-foreground">
-          Platform admin access is required to review public marketplace
-          submissions.
+        <div className="mx-auto mt-8 w-[calc(100%-2rem)] max-w-lg shrink-0 rounded-lg border bg-card p-6 text-center text-sm text-muted-foreground">
+          Only Gravitre staff can open this page.
         </div>
       </AppShell>
     )

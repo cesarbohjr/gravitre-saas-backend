@@ -133,7 +133,7 @@ export function TrustSafetyRoles() {
       await mutate(next, { revalidate: false })
       focusNext.current = "edit-button"
       setDrafts(null)
-      toast.success("Role permissions saved", { description: "The server enforces the new permissions from the next request." })
+      toast.success("Role permissions saved", { description: "The new permissions apply now." })
     } catch (err) {
       const failure = saveFailureMessage(err, "Could not save role permissions")
       setSaveError(failure.message)
@@ -160,13 +160,13 @@ export function TrustSafetyRoles() {
     <>
       <Hero
         art="roles"
-        eyebrow="Role permissions · access control"
+        eyebrow="Role permissions"
         big={data ? cards.length : "–"}
         unit="roles defined"
         advice={
           error && !data
             ? "Role permissions could not be loaded."
-            : "Roles decide who can approve writes, install packs, manage connectors and people, and export the audit trail. Changes apply to everyone on the role as soon as you save."
+            : "Choose what each role can do. Saved changes apply right away."
         }
         actions={
           <>
@@ -199,7 +199,7 @@ export function TrustSafetyRoles() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div>
               <div style={{ fontWeight: 600, fontSize: 16 }}>Roles</div>
-              <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Rename roles, describe them, add your own or delete ones nobody is on. Admin always keeps full access.</div>
+              <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Admin always keeps full access. You can delete a role once nobody is on it.</div>
             </div>
             <button type="button" className="ts-btn line sm" onClick={addRole} disabled={drafts.length >= MAX_ROLES}>
               <Icon name="plus" size={14} />New role
@@ -285,14 +285,14 @@ export function TrustSafetyRoles() {
         ) : !data ? (
           <div style={{ padding: "28px 20px", fontSize: 14, color: "#A3333D" }}>Role permissions could not be loaded.</div>
         ) : caps.length === 0 ? (
-          <div style={{ padding: "28px 20px", fontSize: 14, color: "#55564F" }}>Your organization has no role capabilities on record.</div>
+          <div style={{ padding: "28px 20px", fontSize: 14, color: "#55564F" }}>No role permissions are set up yet.</div>
         ) : view === "matrix" || editing || !cur ? (
-          <div className="ts-tblwrap" role="region" aria-label="Role permissions table" tabIndex={0}>
-            <div style={{ minWidth: 560 }}>
+          <div className="ts-tblwrap ts-roletbl" role="region" aria-label="Role permissions table" tabIndex={0} style={{ ["--n" as string]: (columns ?? cards).length }}>
+            <div className="ts-roletblin">
               <div className="ts-tr" style={{ ["--cols" as string]: cols, padding: "0 20px", background: "#F7F7F4", borderBottom: "1px solid #EFEFEA" }}>
                 <div className="ts-th" style={{ paddingLeft: 0 }}>Capability</div>
                 {columns
-                  ? columns.map((d) => <div key={d.id} className="ts-th" style={{ textAlign: "center", overflow: "hidden", textOverflow: "ellipsis" }}>{d.name.trim() || "New role"}</div>)
+                  ? columns.map((d) => <div key={d.id} className="ts-th" style={{ textAlign: "center", whiteSpace: "normal", overflowWrap: "anywhere" }}>{d.name.trim() || "New role"}</div>)
                   : cards.map((c) => <div key={c.role} className="ts-th" style={{ textAlign: "center" }}>{c.name}</div>)}
               </div>
               {caps.map((cap) => (

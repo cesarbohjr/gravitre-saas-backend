@@ -139,7 +139,7 @@ export function FindDataSection({
           providerId: result.providerId,
           providerLabel: providerLabel(result.providerId),
           label: dataset.dataset_id,
-          description: dataset.description || "No description reported.",
+          description: dataset.description || "No description.",
           tags: readableTags(dataset.tags),
           fit: computeFit(terms, externalHaystack(dataset)),
           restricted: dataset.gated || dataset.private,
@@ -571,7 +571,7 @@ function PreviewPanel({
                 <CheckRow ok={false}>The provider doesn&apos;t allow importing this dataset</CheckRow>
               ) : null}
               <CheckRow ok={false}>
-                {license ? `License: ${license}. Review it before commercial use` : "License not reported. Review the license before commercial use"}
+                {license ? `License: ${license}. Review it before commercial use` : "License not listed. Check it before commercial use"}
               </CheckRow>
             </ul>
           </div>

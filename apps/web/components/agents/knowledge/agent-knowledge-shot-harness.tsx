@@ -118,7 +118,7 @@ export function AgentKnowledgeShotHarness() {
     summary: {
       sourceCount: assignments.length,
       indexedLabel: String(assignments.length),
-      healthLabel: "fresh",
+      healthLabel: "Good",
       lastSyncLabel: "Sep 8, 4:00 PM",
     },
     assignedPackIds,
@@ -177,17 +177,18 @@ export function AgentKnowledgeShotHarness() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6" data-testid="agent-knowledge-shot">
-      <GravitrePageHeader
+      <GravitrePageHeader art="spot-knowledge"
+        className="px-0 pt-0 sm:px-0 sm:pt-0"
         eyebrow="Agent knowledge"
         title={SHOT_AGENT_NAME}
-        description="Assign expert packs and organization knowledge without copying content into private storage."
+        description="Files, connected apps and instructions this agent can draw on."
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <GravitreMetric label="Sources" value={String(workspace.summary.sourceCount)} />
-        <GravitreMetric label="Indexed" value={workspace.summary.indexedLabel} />
-        <GravitreMetric label="Freshness" value={workspace.summary.healthLabel} />
-        <GravitreMetric label="Last sync" value={workspace.summary.lastSyncLabel} />
+        <GravitreMetric label="Ready to use" value={workspace.summary.indexedLabel} />
+        <GravitreMetric label="Knowledge health" value={workspace.summary.healthLabel} />
+        <GravitreMetric label="Last updated" value={workspace.summary.lastSyncLabel} />
       </div>
 
       <div className="flex flex-wrap gap-2 border-b border-border pb-2">

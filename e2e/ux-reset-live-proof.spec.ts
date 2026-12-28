@@ -65,7 +65,7 @@ test.describe("UX Reset live proof — morph, voice/tools, AuthGate, agent strea
     })
     await expect.poll(async () => (await readAiDebug(page))?.voicePresence).toBe("listening")
 
-    const composer = page.getByPlaceholder(/Ask, delegate, or search/i)
+    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
     await composer.fill("Search Northwind knowledge.")
     await composer.press("Enter")
     await expect.poll(async () => (await readAiDebug(page))?.streamStatus).toMatch(/submitted|streaming/)
@@ -106,7 +106,7 @@ test.describe("UX Reset live proof — morph, voice/tools, AuthGate, agent strea
     await page.goto("/e2e/shots/agent-chat")
     await waitForRuntime(page)
     await expect.poll(async () => (await readAiDebug(page))?.agentScopeId).toBe("agt_lead_triage")
-    const composer = page.getByPlaceholder(/Ask, delegate, or search/i)
+    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
     await composer.fill("What should I prioritize today?")
     await composer.press("Enter")
     await expect.poll(() => posts.length).toBe(1)

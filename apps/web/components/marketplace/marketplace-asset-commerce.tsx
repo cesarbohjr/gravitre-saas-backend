@@ -120,7 +120,7 @@ export function ConnectorChecklist({
   items,
   profile,
   title = "Apps to connect",
-  description = "Required apps block install until connected. Optional apps unlock more automation.",
+  description = "Connect the required apps before you install.",
 }: {
   items: MarketplaceConnectorChecklistItem[]
   profile?: AgentConnectorProfile
@@ -314,8 +314,7 @@ export function PackContentsPreview({
 export function NonAdminPurchaseNotice() {
   return (
     <p className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-      Ask your org admin or owner to purchase and install this asset into your
-      workspace.
+      Ask a workspace admin or owner to buy and install this.
     </p>
   )
 }

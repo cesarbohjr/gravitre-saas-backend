@@ -47,18 +47,18 @@ async function open(page: Page, status: string) {
 const entry = (page: Page) => page.locator("#ledger li.gl-entry").first()
 
 for (const [status, title] of [
-  ["failed", "Run failed"],
-  ["partial_success", "Run stopped partway"],
+  ["failed", "Failed"],
+  ["partial_success", "Stopped partway"],
 ] as const) {
   test(`approved run that stopped before any effect (${status}) reads approved and stopped, never completed or credited`, async ({ page }) => {
     const errors = await open(page, status)
     const row = entry(page)
     await expect(row).toHaveCount(1)
-    await expect(row.getByRole("link", { name: title })).toBeVisible()
+    await expect(row.locator(".gl-badge").getByText(title)).toBeVisible()
     const steps = row.getByRole("list", { name: "What happened with this run" }).getByRole("listitem")
-    await expect(steps.nth(1)).toHaveText(/Decision\s+Approved/)
-    await expect(steps.nth(2)).not.toHaveText(/Confirmed by the source system/)
-    await expect(steps.nth(3)).toHaveText(/Goal measurement\s+Not counted/)
+    await expect(steps.nth(0)).toHaveText(/Decision\s+Approved/)
+    await expect(steps.nth(1)).not.toHaveText(/Confirmed in the connected app/)
+    await expect(steps.nth(2)).toHaveText(/This goal\s+Not counted/)
     // Nothing on the row or ledger claims progress, completion or credit, and it isn't "Running".
     await expect(row).not.toContainText(/Running|in progress|Verified|completed|credited|counted toward/i)
     await expect(page.locator("#ledger")).not.toContainText(/Verified success|SLA met|moved the goal/i)
@@ -74,18 +74,18 @@ for (const c of [
   {
     status: "verification_inconclusive",
     kind: "inconclusive",
-    title: "Checked, no proof of a change",
-    confirmation: /Provider confirmation\s+Checked, couldn't be confirmed/,
+    title: "Change not confirmed",
+    confirmation: /Change\s+Checked, but not confirmed/,
     next: /A check couldn't confirm a change/,
     nextDetail: "doesn't retry",
   },
-  { status: "paused", kind: "paused", title: "Run paused", confirmation: /Provider confirmation\s+Paused before any confirmed change/, next: null, nextDetail: null },
+  { status: "paused", kind: "paused", title: "Paused", confirmation: /Change\s+Paused before any confirmed change/, next: null, nextDetail: null },
   {
     status: "flagged_for_review",
     kind: "flagged",
-    title: "Run flagged for review",
-    confirmation: /Provider confirmation\s+Held for review/,
-    next: /A run is flagged for review/,
+    title: "Held for review",
+    confirmation: /Change\s+Held for review/,
+    next: /A run is held for review/,
     nextDetail: "someone with access reviews it",
   },
 ] as const) {
@@ -93,11 +93,11 @@ for (const c of [
     const errors = await open(page, c.status)
     const row = entry(page)
     await expect(row).toHaveAttribute("data-kind", c.kind)
-    await expect(row.getByRole("link", { name: c.title })).toBeVisible()
+    await expect(row.locator(".gl-badge").getByText(c.title)).toBeVisible()
     const steps = row.getByRole("list", { name: "What happened with this run" }).getByRole("listitem")
-    await expect(steps.nth(1)).toHaveText(/Decision\s+Approved/)
-    await expect(steps.nth(2)).toHaveText(c.confirmation)
-    await expect(steps.nth(3)).toHaveText(/Goal measurement\s+Not counted/)
+    await expect(steps.nth(0)).toHaveText(/Decision\s+Approved/)
+    await expect(steps.nth(1)).toHaveText(c.confirmation)
+    await expect(steps.nth(2)).toHaveText(/This goal\s+Not counted/)
     // Case-sensitive "Running" is the badge; the honest copy may say "isn't running".
     await expect(row).not.toContainText(/\bRunning\b|[Ii]n progress|[Vv]erified|[Cc]ompleted|[Cc]redited|counted toward|[Ff]ailed/)
     // The flagged run is not a decision waiting on this person, and nothing offers to resume or approve.

@@ -47,6 +47,7 @@ import {
 } from "lucide-react"
 import { toast } from "@/components/agents/overlays/toast"
 import type { MarketplaceAssetSummary } from "@/types/api"
+import { plainListingText } from "@/lib/marketplace-text"
 
 function OrgAssetRow({
   asset,
@@ -119,8 +120,8 @@ function OrgAssetRow({
             </Badge>
           </div>
           {asset.description ? (
-            <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-              {asset.description}
+            <p className="mt-1 text-sm text-muted-foreground">
+              {plainListingText(asset.description)}
             </p>
           ) : null}
           {asset.reviewFeedback ? (
@@ -128,7 +129,7 @@ function OrgAssetRow({
               Review feedback: {asset.reviewFeedback}
             </p>
           ) : null}
-          <p className="mt-1 text-xs text-muted-foreground">{asset.slug}</p>
+          
         </div>
         {showReviewActions && onApprove && onReject ? (
           <div className="flex shrink-0 gap-2">
@@ -434,7 +435,7 @@ export default function MarketplaceOrgAdminPage() {
 
   if (roleLoading)
     return (
-      <AppShell title="Org marketplace admin">
+      <AppShell title="Workspace listings">
         <p role="status" className="p-6">
           Checking organization permissions…
         </p>
@@ -442,7 +443,7 @@ export default function MarketplaceOrgAdminPage() {
     )
   if (!isAdmin) {
     return (
-      <AppShell title="Org marketplace admin">
+      <AppShell title="Workspace listings">
         <div className="bg-[color:var(--g-canvas)] px-[var(--np-page-pad-sm)] py-6 sm:px-[var(--np-page-pad)]">
           <GravitreSurface className="mx-auto max-w-lg text-center text-sm text-muted-foreground">
             Admin access is required to review org-published assets.
@@ -459,9 +460,9 @@ export default function MarketplaceOrgAdminPage() {
         data-composition="operate"
       >
         <GravitrePageHeader
-          eyebrow="Gravitre Marketplace"
-          title="Org marketplace admin"
-          description="Create drafts, publish internally, or submit to the public catalog after publisher onboarding."
+          eyebrow="Marketplace"
+          title="Workspace listings"
+          description="Create listings and choose who can see them."
           icon={<Shield className="h-5 w-5" />}
           actions={
             <div className="flex flex-wrap gap-2">

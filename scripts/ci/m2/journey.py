@@ -1597,7 +1597,7 @@ def customer(stack: Stack) -> None:
     case.update(goal=web["goal"], connector=linked[0]["id"], connection=None)
     started = runs_of(case)
     check("one_run_waits_and_nothing_changed", len(started) == 1 and started[0]["status"] == "pending_approval" and not fixture()["writes"]
-          and not receipts_of(case) and fixture()["ticket"]["ticket"]["status"] == 2 and "waiting for your approval" in web["started"], [started, web["started"]])
+          and not receipts_of(case) and fixture()["ticket"]["ticket"]["status"] == 2 and "Started, waiting for approval" in web["started"], [started, web["started"]])
     case["run"] = started[0]["run_id"]
 
     done = approve_and_read("customer", case)

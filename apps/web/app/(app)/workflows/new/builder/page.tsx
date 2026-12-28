@@ -44,7 +44,7 @@ export default function NewWorkflowPage() {
         })
         if (!workflow.id || !isPersistableWorkflowId(workflow.id)) {
           throw new Error(
-            "The API returned no usable workflow ID. Check Workflows before creating another.",
+            "Couldn't confirm that the workflow was created. Check Workflows before trying again.",
           )
         }
         createdId.current = workflow.id
@@ -55,7 +55,7 @@ export default function NewWorkflowPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Could not create the workflow. Your draft is retained.",
+          : "Could not create the workflow. Your draft is kept.",
       )
     } finally {
       lock.current = false
@@ -70,9 +70,9 @@ export default function NewWorkflowPage() {
         data-composition="create"
       >
         <GravitrePageHeader
-          eyebrow="Workflows / Create"
-          title="Give the work a direction"
-          description="Define the outcome, then connect the steps in the builder."
+          eyebrow="Automate"
+          title="New workflow"
+          description="Name it, then add steps in the builder."
           actions={
             <Button variant="ghost" asChild>
               <Link href="/workflows">Back to workflows</Link>
@@ -116,7 +116,7 @@ export default function NewWorkflowPage() {
                   id="workflow-description"
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}
-                  placeholder="Who is this for, and what should the builder account for?"
+                  placeholder="Who is this for, and what should it take into account?"
                 />
               </div>
             </fieldset>
@@ -132,7 +132,7 @@ export default function NewWorkflowPage() {
             ) : null}
             {savedId ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Workflow created. Continue to its builder to configure and save steps.
+                Workflow created. Add its steps next.
               </p>
             ) : null}
             <Button type="submit" disabled={busy || !user || !name.trim()}>
@@ -148,11 +148,11 @@ export default function NewWorkflowPage() {
             <p className={TYPE.eyebrow}>Next in the builder</p>
             <ol className="space-y-3 text-sm text-muted-foreground">
               <li>Choose sources and agents.</li>
-              <li>Connect steps and approval gates.</li>
-              <li>Save and review a dry run.</li>
+              <li>Connect steps and approvals.</li>
+              <li>Save and do a test run.</li>
             </ol>
             <p className="border-t border-[color:var(--g-border-subtle)] pt-3 text-sm text-muted-foreground">
-              Creating this workflow does not execute it or set a schedule.
+              Nothing runs until you start it or add a schedule.
             </p>
           </aside>
         </div>

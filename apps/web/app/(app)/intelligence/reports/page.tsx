@@ -147,7 +147,7 @@ function IntelligenceReportsInner() {
   return (
     <AppShell title={copy.title}>
       <div className={INTELLIGENCE_PAGE_FRAME}>
-        <GravitrePageHeader
+        <GravitrePageHeader art="spot-reports"
           eyebrow={copy.eyebrow}
           titleScale="display"
           title={copy.title}

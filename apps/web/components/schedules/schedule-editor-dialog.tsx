@@ -29,11 +29,11 @@ import type { WorkflowSchedule, WorkflowScheduleType } from "@/types/api"
 const RECURRENCE_PRESETS = [
   { id: "hourly", label: "Every hour", cron: "0 * * * *" },
   { id: "every-6h", label: "Every 6 hours", cron: "0 */6 * * *" },
-  { id: "daily", label: "Daily at midnight (UTC cron)", cron: "0 0 * * *" },
+  { id: "daily", label: "Daily at midnight (UTC)", cron: "0 0 * * *" },
   { id: "weekdays", label: "Weekdays at 9:00", cron: "0 9 * * 1-5" },
   { id: "weekly", label: "Weekly (Sunday midnight)", cron: "0 0 * * 0" },
   { id: "monthly", label: "Monthly (1st at midnight)", cron: "0 0 1 * *" },
-  { id: "custom", label: "Custom cron", cron: "" },
+  { id: "custom", label: "Custom", cron: "" },
 ] as const
 
 const COMMON_TIMEZONES = [
@@ -168,7 +168,7 @@ export function ScheduleEditorDialog({
         return
       }
       if (scheduleType === "recurring" && !payload.cron_expression) {
-        toast.error("Cron expression is required")
+        toast.error("Enter a schedule")
         setSaving(false)
         return
       }
@@ -177,7 +177,7 @@ export function ScheduleEditorDialog({
         ? await workflowsApi.updateSchedule(targetWorkflowId, initial.scheduleId, payload)
         : await workflowsApi.createSchedule(targetWorkflowId, payload)
 
-      if (!saved?.id) throw new Error("No schedule ID was returned. Refresh schedules before trying again.")
+      if (!saved?.id) throw new Error("Couldn't confirm the schedule was saved. Refresh before trying again.")
       toast.success(isEdit ? "Schedule updated" : "Schedule created")
       onOpenChange(false)
       onSaved?.(saved)
@@ -198,8 +198,7 @@ export function ScheduleEditorDialog({
             {isEdit ? "Edit schedule" : "New schedule"}
           </DialogTitle>
           <DialogDescription>
-            Schedule a workflow to run once or on a recurring cadence. Times use the selected timezone
-            for recurring cron evaluation.
+            Run a workflow once, or on repeat.
           </DialogDescription>
         </DialogHeader>
 
@@ -278,7 +277,7 @@ export function ScheduleEditorDialog({
           ) : (
             <>
               <div className="space-y-2">
-                <Label>Recurrence</Label>
+                <Label>Repeats</Label>
                 <Select value={presetId} onValueChange={handlePresetChange}>
                   <SelectTrigger>
                     <SelectValue />
@@ -294,7 +293,7 @@ export function ScheduleEditorDialog({
               </div>
               {(presetId === "custom" || !RECURRENCE_PRESETS.find((p) => p.id === presetId)?.cron) && (
                 <div className="space-y-2">
-                  <Label htmlFor="schedule-cron">Cron expression</Label>
+                  <Label htmlFor="schedule-cron">Custom schedule (cron)</Label>
                   <Input
                     id="schedule-cron"
                     className="font-mono"
@@ -307,9 +306,6 @@ export function ScheduleEditorDialog({
                   />
                 </div>
               )}
-              {presetId !== "custom" && RECURRENCE_PRESETS.find((p) => p.id === presetId)?.cron ? (
-                <p className="font-mono text-xs text-muted-foreground">{cron}</p>
-              ) : null}
               <div className="space-y-2">
                 <Label htmlFor="schedule-ends-at">Ends at (optional)</Label>
                 <Input

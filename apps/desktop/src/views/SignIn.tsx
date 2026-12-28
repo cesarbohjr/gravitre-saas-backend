@@ -105,7 +105,7 @@ function SignInFlow({ notice }: { notice: string | null }) {
         <H>Sign-in timed out</H>
         <P>We didn't hear back from your browser within 5 minutes.</P>
         <Actions>
-          <button className="btn btn-p btn-lg" onClick={() => void start()}>
+          <button className="btn btn-k btn-lg" onClick={() => void start()}>
             Try again
           </button>
           <button
@@ -141,7 +141,7 @@ function SignInFlow({ notice }: { notice: string | null }) {
         ) : null}
         <Actions>
           <button
-            className="btn btn-p btn-lg"
+            className="btn btn-k btn-lg"
             onClick={() => {
               const challenge = heldChallenge(pending.code)
               if (APP_BASE && challenge) void openWeb(APP_BASE, linkFor(pending.code, challenge))
@@ -168,7 +168,7 @@ function SignInFlow({ notice }: { notice: string | null }) {
         </p>
       ) : null}
       <Actions>
-        <button className="btn btn-p btn-lg" onClick={() => void start()}>
+        <button className="btn btn-k btn-lg" onClick={() => void start()}>
           Sign in with your browser
         </button>
       </Actions>
@@ -192,7 +192,7 @@ export function SignedIn({ onDone }: { onDone: () => void }) {
         </span>
       ) : null}
       <Actions>
-        <button className="btn btn-p btn-lg" autoFocus onClick={onDone}>
+        <button className="btn btn-k btn-lg" autoFocus onClick={onDone}>
           Get started
         </button>
       </Actions>
@@ -209,7 +209,7 @@ export function Unsupported({ release }: { release: DesktopRelease }) {
       <H>This version is no longer supported</H>
       <P>Update to keep using Gravitre. Your conversations and approvals are safe on the server.</P>
       <Actions>
-        <button className="btn btn-p btn-lg" onClick={() => web("/download")}>
+        <button className="btn btn-k btn-lg" onClick={() => web("/download")}>
           Update now
         </button>
         {release.notes ? (

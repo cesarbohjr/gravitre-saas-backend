@@ -1,3 +1,4 @@
+import { plainLabel } from "@/lib/display-names"
 import type { BusinessOutcomeDto } from "@/components/gravitre/business-outcome/business-outcome-view"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { runDetailRefreshInterval } from "@/lib/runs/run-outcome-display"
@@ -58,11 +59,11 @@ export function presentRunOutcomeProjection(outcome: BusinessOutcomeDto): Busine
 export function formatRunOutcomeProjection(outcome: BusinessOutcomeDto): string | null {
   if (presentRunOutcomeProjection(outcome) !== outcome) return null
   return [
-    "# Core outcome projection",
+    "# What the run reported",
     "",
-    "Workflow summary only. This is not independent verification of the outcome.",
+    "This is the run's own summary, not independent proof of the result.",
     "",
-    ...[outcome.title ? `Title: ${outcome.title}` : "", outcome.status ? `Run outcome status: ${outcome.status}` : "", outcome.sections?.summary ?? ""].filter(Boolean),
+    ...[outcome.title ? `Title: ${outcome.title}` : "", outcome.status ? `Status: ${plainLabel(outcome.status)}` : "", outcome.sections?.summary ?? ""].filter(Boolean),
   ].join("\n")
 }
 

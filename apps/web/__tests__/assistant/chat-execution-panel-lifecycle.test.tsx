@@ -16,7 +16,7 @@ const env = (customer_stage: string, semantic_stage: string, execution_verified 
 
 describe("ChatExecutionPanel follows Core's lifecycle, not success alone", () => {
   it.each([
-    ["accepted", "APPROVED", "Ready to execute"],
+    ["accepted", "APPROVED", "Ready to run"],
     ["accepted", "AWAITING_APPROVAL", "Awaiting approval"],
     ["failed", "FAILED", "Action failed"],
     ["cancelled", "CANCELLED", "Action cancelled"],
@@ -37,7 +37,7 @@ describe("ChatExecutionPanel follows Core's lifecycle, not success alone", () =>
   it("does not let an accepted lifecycle mask explicit uncertainty", () => {
     const out = html(write({ ...env("accepted", "APPROVED"), error_code: "outcome_uncertain" }))
     expect(out).toContain("Outcome unconfirmed")
-    expect(out).not.toContain("Ready to execute")
+    expect(out).not.toContain("Ready to run")
     expect(out).not.toContain("Task completed")
   })
 

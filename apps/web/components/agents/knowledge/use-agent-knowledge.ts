@@ -9,6 +9,7 @@ import {
   sourcesApi,
   type AgentKnowledgeAssignment,
 } from "@/lib/api"
+import { freshnessLabelText } from "@/lib/intelligence/visibility-helpers"
 import type { SourceSyncHistoryItem } from "@/types/api"
 import type { SourceIngestionSnapshot } from "./source-ingestion-indicator"
 import {
@@ -190,12 +191,12 @@ export function useAgentKnowledge(
     () => ({
       sourceCount: assignmentData
         ? assignments.filter((a) => a.enabled !== false).length
-        : "Not reported",
+        : "Not available",
       indexedLabel:
         capabilities?.connectedKnowledgeSources?.length != null
           ? String(capabilities.connectedKnowledgeSources.length)
-          : "Not reported",
-      healthLabel: capabilities?.freshnessStatus ?? "Not reported",
+          : "Not available",
+      healthLabel: capabilities?.freshnessStatus ? freshnessLabelText(capabilities.freshnessStatus) : "Not available",
       lastSyncLabel: lastSyncedAt
         ? new Date(lastSyncedAt).toLocaleString(undefined, {
             month: "short",
@@ -284,7 +285,7 @@ export function useAgentKnowledge(
     async (assignment: AgentKnowledgeAssignment) => {
       if (!assignment.id || assignment.fromConfig) {
         toast.error(
-          "Legacy config-only sources must be re-assigned through the new flow.",
+          "Assign this source again first, then remove it.",
         )
         return false
       }
@@ -327,7 +328,7 @@ export function useAgentKnowledge(
           metadata: { origin: "native_text" },
         })
         if (!source.id) {
-          throw new Error("The server did not return a knowledge source.")
+          throw new Error("Gravitre couldn't confirm the text was saved.")
         }
         const ingest = await ragAdminApi.ingestText({
           sourceId: source.id,
@@ -335,14 +336,14 @@ export function useAgentKnowledge(
           text,
         })
         if (!ingest.ingest_id) {
-          throw new Error("The source was created, but ingestion was not accepted.")
+          throw new Error("The text was saved, but Gravitre couldn't start reading it.")
         }
         await agentKnowledgeApi.createAssignment(
           agentId,
           buildOrgSourceAssignmentPayload({ id: source.id, name: title }),
         )
         toast.success(
-          `${title} was accepted for ingestion and assigned to ${agentName}. Indexing is not complete until the ingest job finishes.`,
+          `${title} added to ${agentName}. It can be used once Gravitre has finished reading it.`,
         )
         await Promise.allSettled([
           mutateAssignments(),

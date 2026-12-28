@@ -1,14 +1,16 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { useMemo, useRef, useState } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { useRouter, useParams } from "next/navigation"
 import Link from "next/link"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { AdaptiveDataView } from "@/components/gravitre/adaptive-data-view"
-import { StatusBadge } from "@/components/gravitre/status-badge"
 import { ConnectorIcon } from "@/components/gravitre/connector-icon"
-import { GravitreMetric, GravitrePageHeader } from "@/components/gravitre/nodus-product"
+import { HeroPill, PageHero } from "@/components/gravitre/page-hero"
+import { BandPanel } from "@/components/workspace/band-panel"
+import { SourcesArt } from "@/components/agents/art/agents-art"
 import { sourceTypeVendorKey } from "@/lib/brand-vendor"
 import { EnvironmentBadge } from "@/components/gravitre/environment-badge"
 import { SourceQueryPanel } from "@/components/gravitre/source-query-panel"
@@ -34,7 +36,6 @@ import {
   ExternalLink,
   Loader2,
 } from "lucide-react"
-import { NucleoConnector } from "@/components/icons/nucleo/semantic"
 import {
   Dialog,
   DialogContent,
@@ -43,13 +44,6 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog"
 
-const statusVariants: Record<string, "success" | "warning" | "error" | "info" | "muted"> = {
-  connected: "success",
-  disconnected: "muted",
-  error: "error",
-  syncing: "info",
-}
-
 function formatRelative(iso: string | undefined): string {
   if (!iso) return "Not reported"
   const timestamp = new Date(iso)
@@ -57,10 +51,20 @@ function formatRelative(iso: string | undefined): string {
   const diffMs = Date.now() - timestamp.getTime()
   const minutes = Math.max(0, Math.floor(diffMs / 60000))
   if (minutes < 1) return "Just now"
-  if (minutes < 60) return `${minutes}m ago`
+  const ago = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"} ago`
+  if (minutes < 60) return ago(minutes, "minute")
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
+  if (hours < 24) return ago(hours, "hour")
+  return ago(Math.floor(hours / 24), "day")
+}
+
+/** How a sync started, in plain words. Blank reads as not reported, never as a person. */
+function syncStartedBy(trigger: unknown): string {
+  const value = typeof trigger === "string" ? trigger.trim().toLowerCase() : ""
+  if (!value) return "Start not reported"
+  if (/schedul|interval|auto/.test(value)) return "Started on a schedule"
+  if (/manual|user/.test(value)) return "Started by a person"
+  return plainLabel(value)
 }
 
 interface SchemaTable {
@@ -168,7 +172,7 @@ export default function SourceDetailPage() {
         key.startsWith("/api/sources") || key.startsWith("/api/intelligence") ||
         key.startsWith("intelligence/")
       ))
-      toast.success("Source removed from active retrieval")
+      toast.success("Source removed. Agents can no longer read it.")
       router.push("/sources")
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : "Delete failed")
@@ -210,74 +214,50 @@ export default function SourceDetailPage() {
   const lastSync = (source.lastSync ?? source.last_sync ?? source.lastSyncAt) as string | undefined
   const tables = schemaData && Array.isArray((schemaData as { tables?: unknown }).tables) ? schemaTables.length : source.tables ?? source.tablesCount
 
-
   return (
     <AppShell title={name}>
-      <div data-composition="manage">
-        <GravitrePageHeader
-          eyebrow="Sources"
-          title={name}
-          description={String(source.description ?? (source.type ? `${source.type} data source` : "Source lifecycle, grounding and dependent work"))}
-          icon={<NucleoConnector className="h-5 w-5" />}
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge variant={statusVariants[status] ?? "muted"} dot>
-                {status}
-              </StatusBadge>
-              {environment ? <EnvironmentBadge environment={environment} /> : <span className="text-xs text-muted-foreground">Environment not reported</span>}
-              <AskGravitreSummonButton label="Explain this source" prompt="Explain this source’s grounding, freshness and dependent work." />
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-9 gap-2"
-                onClick={() => void handleTestConnection()}
-                disabled={busy}
-              >
-                {testingConnection ? <Loader2 className="h-4 w-4 animate-spin" /> : <Activity className="h-4 w-4" />}
-                Test Connection
-              </Button>
-              <Button size="sm" className="h-9 gap-2" onClick={() => void handleSync()} disabled={busy}>
-                {syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-                Sync Now
-              </Button>
-            </div>
-          }
-        >
-          <div className="flex items-center gap-3 pt-1">
-            <ConnectorIcon
-              vendor={sourceTypeVendorKey(String(source.type ?? ""))}
-              name={name}
-              size="sm"
-              showStatusIndicator={false}
-            />
-            <span className="text-xs text-muted-foreground">{String(source.type ?? "")}</span>
-          </div>
-        </GravitrePageHeader>
-
-        <div className="space-y-6 px-[var(--np-page-pad-sm)] py-6 sm:px-[var(--np-page-pad)]">
-          {error ? <WorkSectionErrorCard title="Source refresh unavailable" message="Showing the last returned source. Retry to refresh its lifecycle and counts." onRetry={() => void mutate()} /> : null}
-          <section className="grid grid-cols-1 gap-[var(--np-kpi-gap)] sm:grid-cols-2 lg:grid-cols-4">
-            <GravitreMetric
-              label="Status"
-              value={status.charAt(0).toUpperCase() + status.slice(1)}
-              hint="Connection lifecycle"
-            />
-            <GravitreMetric
-              label="Tables"
-              value={formatCount(tables)}
-              hint="From schema when available"
-            />
-            <GravitreMetric
-              label="Records"
-              value={formatCount(records)}
-              hint="Reported row volume"
-            />
-            <GravitreMetric
-              label="Last sync"
-              value={formatRelative(lastSync)}
-              hint="Most recent sync"
-            />
-          </section>
+      <div data-composition="manage" className="mx-auto max-w-6xl">
+        <div className="space-y-5 px-[var(--np-page-pad-sm)] pb-8 pt-5 sm:px-[var(--np-page-pad)]">
+          <PageHero
+            art={<SourcesArt broken={status === "error" ? 1 : 0} />}
+            eyebrow="Source"
+            back={{ href: "/sources", label: "Sources" }}
+            title={name}
+            pills={
+              <>
+                <HeroPill tone={status === "connected" ? "green" : status === "error" ? "red" : undefined}>
+                  {plainLabel(status)}
+                </HeroPill>
+                {environment ? <EnvironmentBadge environment={environment} /> : null}
+                {source.type ? (
+                  <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                    <ConnectorIcon vendor={sourceTypeVendorKey(String(source.type))} name={name} size="sm" showStatusIndicator={false} />
+                    {plainLabel(String(source.type))}
+                  </span>
+                ) : null}
+              </>
+            }
+            description={String(source.description ?? "Data your agents can read.")}
+            stats={[
+              { label: "Tables", value: reportedNumber(tables) === null ? (schemaLoading ? null : undefined) : formatCount(tables) },
+              { label: "Records", value: reportedNumber(records) === null ? undefined : formatCount(records) },
+              { label: "Last sync", value: lastSync ? formatRelative(lastSync) : undefined },
+            ]}
+            buttons={
+              <>
+                <Button onClick={() => void handleSync()} disabled={busy}>
+                  {syncing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />}
+                  Sync now
+                </Button>
+                <Button variant="outline" onClick={() => void handleTestConnection()} disabled={busy}>
+                  {testingConnection ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Activity className="h-4 w-4" aria-hidden />}
+                  Test connection
+                </Button>
+                <AskGravitreSummonButton className="px-2 text-sm" label="Explain this source" prompt="Explain what this source contains, how fresh it is and what uses it." />
+              </>
+            }
+          />
+          {error ? <WorkSectionErrorCard title="Couldn't refresh this source" message="You're seeing the last loaded details." onRetry={() => void mutate()} /> : null}
 
           {testMessage ? (
             <div role="status" className={cn("border-l-2 p-3 text-sm", testSucceeded ? "border-[color:var(--g-brand)] text-[color:var(--g-brand-active)]" : "border-destructive text-destructive")}>
@@ -285,25 +265,24 @@ export default function SourceDetailPage() {
             </div>
           ) : null}
 
-          <div className="grid gap-6 lg:grid-cols-3">
-          <div className="lg:col-span-2 space-y-6">
-            <div className="rounded-lg border border-border bg-card p-5">
-              <h2 className="text-sm font-semibold text-foreground mb-4">Overview</h2>
-              <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+          <div className="min-w-0 space-y-5 lg:col-span-2">
+            <BandPanel title="Overview">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <p className="text-xs text-muted-foreground font-medium">Connection</p>
-                  <p className="text-sm text-foreground mt-1 font-mono">
+                  <p className="mt-1 break-words text-sm text-foreground [overflow-wrap:anywhere]">
                     {source.connectionHost
                       ? `${String(source.connectionHost)}:${String(source.connectionPort ?? "")}`
                       : source.connectorId
-                      ? `Connector ${String(source.connectorId).slice(0, 8)}…`
+                      ? "Through a connected app"
                       : "Not reported"}
                   </p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground font-medium">Database</p>
-                  <p className="text-sm text-foreground mt-1 font-mono">
-                    {String(source.connectionDatabase ?? "—")}
+                  <p className="mt-1 break-words text-sm text-foreground [overflow-wrap:anywhere]">
+                    {String(source.connectionDatabase ?? "Not reported")}
                   </p>
                 </div>
                 <div>
@@ -313,16 +292,12 @@ export default function SourceDetailPage() {
                   </p>
                 </div>
               </div>
-            </div>
+            </BandPanel>
 
             <SourceQueryPanel sourceId={sourceId} suggestions={suggestions} />
 
-            <div className="rounded-lg border border-border bg-card p-5">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-semibold text-foreground">Schema preview</h2>
-                <span className="text-xs text-muted-foreground">{formatCount(tables)} tables</span>
-              </div>
-              {schemaError ? <WorkSectionErrorCard title="Could not refresh schema" onRetry={() => void mutateSchema()} /> : null}
+            <BandPanel title="Tables" note={schemaTables.length > 20 ? `First 20 of ${formatCount(schemaTables.length)}` : undefined}>
+              {schemaError ? <WorkSectionErrorCard title="Couldn't load the tables" onRetry={() => void mutateSchema()} /> : null}
               <AdaptiveDataView className="border-0">
                 <table className="w-full text-xs">
                   <thead>
@@ -336,14 +311,14 @@ export default function SourceDetailPage() {
                     {schemaTables.length === 0 ? (
                       <tr>
                         <td colSpan={3} className="px-3 py-6 text-center text-muted-foreground">
-                          {schemaLoading ? "Loading schema…" : !Array.isArray((schemaData as { tables?: unknown } | undefined)?.tables) ? "Schema not reported" : "No schema tables returned"}
+                          {schemaLoading ? "Loading tables…" : !Array.isArray((schemaData as { tables?: unknown } | undefined)?.tables) ? "Tables not reported" : "No tables found"}
                         </td>
                       </tr>
                     ) : (
                       schemaTables.slice(0, 20).map((table) => (
                         <tr key={`${table.schema ?? "public"}.${table.name}`} className="border-b border-border/50">
                           <td className="py-2 px-3 font-mono text-foreground">{table.name}</td>
-                          <td className="py-2 px-3 text-muted-foreground">{table.schema ?? "—"}</td>
+                          <td className="py-2 px-3 text-muted-foreground">{table.schema ?? "Not reported"}</td>
                           <td className="py-2 px-3 text-muted-foreground">{table.columns?.length ?? "Not reported"}</td>
                         </tr>
                       ))
@@ -351,16 +326,15 @@ export default function SourceDetailPage() {
                   </tbody>
                 </table>
               </AdaptiveDataView>
-            </div>
+            </BandPanel>
 
-            <div className="rounded-lg border border-border bg-card p-5">
-              <h2 className="text-sm font-semibold text-foreground mb-4">Sync history</h2>
+            <BandPanel title="Sync history">
               <div className="space-y-2">
                 {historyError ? <WorkSectionErrorCard title="Could not refresh sync history" onRetry={() => void mutateHistory()} /> : null}
                 {history.length === 0 ? (
                   <div>
                   {!historyLoading ? <Illustration name="moment-focus-time" width={120} className="mb-2" /> : null}
-                  <p className="text-xs text-muted-foreground">{historyLoading ? "Loading sync history…" : !Array.isArray((historyData as { history?: unknown } | undefined)?.history) ? "Sync history not reported" : "No sync history returned."}</p>
+                  <p className="text-xs text-muted-foreground">{historyLoading ? "Loading sync history…" : !Array.isArray((historyData as { history?: unknown } | undefined)?.history) ? "Syncs not reported" : "No syncs yet."}</p>
                   </div>
                 ) : (
                   history.map((item) => {
@@ -380,7 +354,7 @@ export default function SourceDetailPage() {
                                 : String(item.error ?? "Sync failed")}
                             </p>
                             <p className="text-xs text-muted-foreground">
-                              {formatRelative(String(item.createdAt ?? ""))} · {String(item.trigger ?? "manual")}
+                              {formatRelative(String(item.createdAt ?? ""))} · {syncStartedBy(item.trigger)}
                             </p>
                           </div>
                         </div>
@@ -392,34 +366,21 @@ export default function SourceDetailPage() {
                   })
                 )}
               </div>
-            </div>
+            </BandPanel>
           </div>
 
-          <div className="space-y-6">
-            <div className="rounded-lg border border-border bg-card p-5">
-              <h2 className="text-sm font-semibold text-foreground mb-4">Quick stats</h2>
+          <div className="min-w-0 space-y-5">
+            <BandPanel title="Details">
               <div className="space-y-4 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Created</span>
                   <span className="text-foreground">{formatRelative(String(source.createdAt ?? ""))}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Type ID</span>
-                  <span className="font-mono text-foreground">{String(source.typeId ?? "—")}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Tables</span>
-                  <span className="text-foreground">{formatCount(tables)}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Records</span>
-                  <span className="text-foreground">{formatCount(records)}</span>
-                </div>
-              </div>
-            </div>
 
-            <div className="rounded-lg border border-border bg-card p-5">
-              <h2 className="text-sm font-semibold text-foreground mb-4">Actions</h2>
+              </div>
+            </BandPanel>
+
+            <BandPanel title="Actions">
               <div className="space-y-2">
                 <Button variant="outline" size="sm" className="w-full h-9 justify-start gap-2" asChild>
                   <Link
@@ -431,14 +392,14 @@ export default function SourceDetailPage() {
                     })}
                   >
                     <ExternalLink className="h-4 w-4" />
-                    Use in new Workflow
+                    Use in a new workflow
                   </Link>
                 </Button>
                 {source.connectorId ? (
                   <Button variant="outline" size="sm" className="w-full h-9 justify-start gap-2" asChild>
                     <Link href={`/connectors/${String(source.connectorId)}`}>
                       <ExternalLink className="h-4 w-4" />
-                      Open linked Connector
+                      Open connected app
                     </Link>
                   </Button>
                 ) : null}
@@ -454,7 +415,7 @@ export default function SourceDetailPage() {
                   Remove source
                 </Button>
               </div>
-            </div>
+            </BandPanel>
           </div>
         </div>
         </div>
@@ -465,7 +426,7 @@ export default function SourceDetailPage() {
           <DialogHeader>
             <DialogTitle>Remove source</DialogTitle>
             <DialogDescription>
-              This removes {name} from active sources and excludes its documents from retrieval. It does not confirm permanent deletion of all stored or derived data. This action cannot be undone from this page.
+              Agents can no longer read {name}. Some stored copies may remain. You can&apos;t undo this here.
             </DialogDescription>
           </DialogHeader>
           {deleteError ? <p role="alert" className="text-sm text-destructive">{deleteError}</p> : null}

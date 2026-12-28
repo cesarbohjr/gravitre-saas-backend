@@ -1,5 +1,6 @@
 import type { AuditLog } from "@/types/api"
 import { categorizeAuditEvent } from "@/lib/audit-category"
+import { looksLikeCode, personName, plainLabel } from "@/lib/display-names"
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -8,17 +9,8 @@ function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value)
 }
 
-function titleCase(value: string): string {
-  return value
-    .replace(/[._-]+/g, " ")
-    .split(" ")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-    .join(" ")
-}
-
 function humanizeKey(key: string): string {
-  return titleCase(key.replace(/([a-z])([A-Z])/g, "$1 $2"))
+  return plainLabel(key.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase())
 }
 
 function humanizeValue(key: string, value: unknown): string {
@@ -30,9 +22,9 @@ function humanizeValue(key: string, value: unknown): string {
     if (!trimmed) return ""
     if (isUuid(trimmed)) return "record"
     if (/^(auth_expired|pending_auth|connected|disconnected|failed|success)$/i.test(trimmed)) {
-      return titleCase(trimmed.replace(/_/g, " "))
+      return plainLabel(trimmed.toLowerCase())
     }
-    return trimmed
+    return looksLikeCode(trimmed) ? plainLabel(trimmed, "record") : trimmed
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return "none"
@@ -75,6 +67,13 @@ const ACTION_LABELS: Record<string, string> = {
   "approval.requested": "Approval requested",
   "billing.plan.changed": "Subscription plan changed",
   "settings.updated": "Settings updated",
+  "tool.invoke.requested": "App action started",
+  "tool.invoke.completed": "App action finished",
+  "tool.invoke.failed": "App action failed",
+  "tool.invoke.deferred": "App action delayed, trying again",
+  "tool.invoke.blocked": "App action blocked",
+  "tool.invoke.skipped": "App action skipped",
+  "tool.invoke.outcome_uncertain": "App action not confirmed",
 }
 
 export function formatAuditActionLabel(action: string | null | undefined): string {
@@ -82,14 +81,13 @@ export function formatAuditActionLabel(action: string | null | undefined): strin
   const normalized = action.trim().toLowerCase()
   if (ACTION_LABELS[normalized]) return ACTION_LABELS[normalized]
   if (ACTION_LABELS[action.trim()]) return ACTION_LABELS[action.trim()]
-  return titleCase(action.replace(/\./g, " "))
+  return plainLabel(normalized, "System event")
 }
 
 export function formatAuditEntityLabel(log: AuditLog): string {
-  if (log.entity_name?.trim()) return log.entity_name.trim()
-  const entityType = log.entity_type ? titleCase(log.entity_type) : "Item"
-  if (log.entity_id && !isUuid(log.entity_id)) return log.entity_id
-  return entityType
+  const name = log.entity_name?.trim()
+  if (name && !looksLikeCode(name)) return name
+  return plainLabel(log.entity_type, "Item")
 }
 
 export type AuditSummary = {
@@ -111,7 +109,7 @@ export function summarizeAuditDetails(
 
   if (!details || Object.keys(details).length === 0) {
     return {
-      summary: "No additional details were recorded for this event.",
+      summary: "No additional details.",
       bullets: [],
       categoryLabel: category.label,
     }
@@ -190,7 +188,7 @@ export function summarizeAuditDetails(
   }
 
   return {
-    summary: "System recorded this activity.",
+    summary: "Gravitre recorded this.",
     bullets: [],
     categoryLabel: category.label,
   }
@@ -201,11 +199,11 @@ export function summarizeAuditLog(log: AuditLog): AuditSummary {
     action: log.action,
     entityType: log.entity_type,
   })
-  const actor = log.user_name || log.user_email || "System"
+  const actor = log.user_name || log.user_email ? personName(log.user_name, log.user_email) : "Gravitre"
   const actionLabel = formatAuditActionLabel(log.action)
   const entity = formatAuditEntityLabel(log)
 
-  if (fromDetails.summary.startsWith("No additional details")) {
+  if (fromDetails.summary === "No additional details.") {
     return {
       ...fromDetails,
       summary: `${actor} ${actionLabel.toLowerCase()} for ${entity}.`,

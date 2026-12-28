@@ -53,6 +53,8 @@
   color: var(--gv-text);
   background: var(--gv-canvas);
   min-height: 100%;
+  /* Keep full height: if the page shrinks, the shell's end spacer lands over it and takes its clicks. */
+  flex-shrink: 0;
 }
 .dark .gv-ws {
   /* Fills carry white text: #087a51 is 5.37:1 under white; #0b8a5c was 4.37:1. */

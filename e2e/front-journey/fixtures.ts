@@ -114,12 +114,12 @@ export function goalProgress(over: { attributed?: Record<string, number>; status
       status: "available",
       truncated: false,
       runs: [
-        { runId: "run_pending", playRunId: "prun_1", status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "appr_1", status: "pending" }], viewerCanApprove: true, approvalsTruncated: false, verifiedOutcomes: [] },
-        { runId: "run_rejected", playRunId: "prun_2", status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "appr_2", status: "rejected" }], approvalsTruncated: false, verifiedOutcomes: [] },
-        { runId: "run_ticket", playRunId: "prun_3", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_3", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "out_1", receiptId: "rcpt_1", verifiedAt: "2026-12-08T07:30:00Z", result: "success" }] },
-        { runId: "run_done", playRunId: "prun_4", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
-        { runId: "run_verifying", playRunId: "prun_5", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
-        { runId: "run_unknown", playRunId: "prun_6", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
+        { runId: "run_pending", playRunId: "prun_1", playKey: "ticket_triage", status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "appr_1", status: "pending" }], viewerCanApprove: true, approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_rejected", playRunId: "prun_2", playKey: "ticket_triage", status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "appr_2", status: "rejected" }], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_ticket", playRunId: "prun_3", playKey: "ticket_triage", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_3", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "out_1", receiptId: "rcpt_1", verifiedAt: "2026-12-08T07:30:00Z", result: "success" }] },
+        { runId: "run_done", playRunId: "prun_4", playKey: "ticket_triage", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_verifying", playRunId: "prun_5", playKey: "ticket_triage", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_unknown", playRunId: "prun_6", playKey: "ticket_triage", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
       ],
     },
   }

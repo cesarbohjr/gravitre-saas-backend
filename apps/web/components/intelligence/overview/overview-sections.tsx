@@ -268,8 +268,8 @@ export function DataReadinessCard({
               <span className="io-dot" style={{ background: linked >= 2 ? "#19C37D" : "#E2A33A" }} />
               <span>
                 {linked >= 2
-                  ? `${linked} business areas have a connected app. Gravitre doesn't match records across apps into one count yet, so it doesn't claim how many accounts they share. One rich source gives value on its own; apps from different areas unlock broader findings.`
-                  : "One rich source gives value on its own; apps from different areas unlock broader findings."}
+                  ? `${linked} business areas have a connected app. Connect apps from different areas for broader findings.`
+                  : "Connect apps from different areas for broader findings."}
               </span>
             </div>
             <div className="dr-next">
@@ -718,7 +718,7 @@ export function HowGravitreThinks({
       <SectionHead
         id="think-h"
         title="How Gravitre thinks"
-        sub="Your knowledge goes in, Gravitre reasons about it, and useful actions come out. Nothing is changed in your apps without the approvals you set."
+        sub="Nothing changes in your apps without the approvals you set."
       />
       <div className="io-card io-think">
         <div className="io-mesh" aria-hidden />
@@ -748,7 +748,7 @@ export function HowGravitreThinks({
             </span>
             <span style={{ fontSize: 17, fontWeight: 600 }}>Understands, predicts and explains</span>
             <span style={{ fontSize: 14, color: "#CBCBC3", lineHeight: 1.5 }}>
-              Seven abilities work together on every question, using only what is relevant.
+              Seven abilities work together on every question.
             </span>
             <button
               type="button"
@@ -849,7 +849,7 @@ export function RecentActivity({
         <SectionHead
           id="feed-h"
           title="Recent insights and activity"
-          sub="What Gravitre noticed, did, and learned. Open any item for the details."
+          sub="What Gravitre noticed, did and learned."
         />
         <div className="io-seg" role="tablist" aria-label="Filter activity">
           {FEED_FILTERS.map((f) => (

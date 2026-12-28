@@ -33,7 +33,7 @@ describe("governed run detail actions", () => {
 
   it("presents execution step counts without styling unverified outcomes as verified", () => {
     expect(runProgressPresentation("queued")).toEqual({ label: "Queued", tone: "neutral" })
-    expect(runProgressPresentation("completed")).toEqual({ label: "Execution steps finished", tone: "neutral" })
+    expect(runProgressPresentation("completed")).toEqual({ label: "Steps finished", tone: "neutral" })
     expect(runProgressPresentation("partial_success").tone).toBe("warning")
     expect(runProgressPresentation("verification_inconclusive").tone).toBe("warning")
     expect(runProgressPresentation("flagged_for_review").tone).toBe("warning")

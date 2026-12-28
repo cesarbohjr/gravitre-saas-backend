@@ -22,7 +22,7 @@ export default function AgentCapabilitiesPage({ params }: { params: Promise<{ id
   return (
     <AppShell title="Agent capabilities">
       <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-8" data-composition="manage">
-        <GravitrePageHeader eyebrow="AI Team · Access" title="Capabilities" description="Reported skills, connector access, and knowledge for this agent." actions={
+        <GravitrePageHeader art="roster-operations" className="px-0 pt-0 sm:px-0 sm:pt-0" eyebrow="AI Team" title="Capabilities" actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="min-h-11" asChild><Link href={`/agents/${id}/knowledge`}>Assigned sources</Link></Button>
             <Button variant="outline" className="min-h-11" asChild><Link href={`/agents/${id}`}>Agent profile</Link></Button>
@@ -32,7 +32,7 @@ export default function AgentCapabilitiesPage({ params }: { params: Promise<{ id
         {isLoading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
-            Loading capability profile…
+            Loading…
           </div>
         ) : null}
 
@@ -52,11 +52,11 @@ export default function AgentCapabilitiesPage({ params }: { params: Promise<{ id
 
         {!isLoading && !error && !profile ? (
           <p className="text-sm text-muted-foreground">
-            No capability profile yet. Run the agent on{" "}
+            Nothing to show yet.{" "}
             <OpenGravitreAIButton className="text-primary underline-offset-4 hover:underline">
-              Gravitre AI
+              Ask Gravitre
             </OpenGravitreAIButton>{" "}
-            to populate learning signals.
+            to use this agent, then check back.
           </p>
         ) : null}
       </div>

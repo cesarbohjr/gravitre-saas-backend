@@ -391,6 +391,32 @@ def _verification(
             detail="The stored evidence does not confirm the approved update.",
         )
 
+    # The run already judged each change on its own evidence. That verdict decides
+    # here too: a summary or a link must not outrank "0 of 1 changes confirmed".
+    counted = params.get("verification")
+    if isinstance(counted, dict) and counted.get("method") == "workflow_step_rollup" and counted.get("consequential_step_count"):
+        total = counted["consequential_step_count"]
+        confirmed = counted.get("verified_step_count") or 0
+        if counted.get("verified") is True and confirmed == total and str(status).lower() == "completed":
+            return VerificationSection(
+                verified=True,
+                method="workflow_step_rollup",
+                detail="Every change in this run was confirmed in the connected app.",
+            )
+        accepted = str(params.get("outcome_effect") or "").strip().lower() == "accepted_async"
+        count = f"{confirmed} of {total} changes {'was' if confirmed == 1 else 'were'} confirmed in the connected app."
+        return VerificationSection(
+            verified=False,
+            confidence="accepted_unproven" if accepted else None,
+            method="workflow_step_rollup",
+            detail=count,
+            finding=count,
+            next_actions=[
+                "Open the record in the connected app and check whether the change is there.",
+                "Don't run this again until you have checked, so the change isn't made twice.",
+            ],
+        )
+
     effect = str(
         params.get("outcome_effect")
         or structured.get("outcome_effect")
@@ -482,6 +508,12 @@ def _verification(
                     "not read it back from the source system yet."
                 ),
             )
+        # Named apart from a reported result below, so a screen never mixes the two.
+        return VerificationSection(
+            verified=True,
+            method="source_read_back",
+            detail="Gravitre read the record back from the source system and it held the change.",
+        )
     if body or external or result_url:
         return VerificationSection(
             verified=True,

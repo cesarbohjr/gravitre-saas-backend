@@ -265,7 +265,7 @@ function Standout({
         </span>
         <div style={{ minWidth: 0 }}>
           <div className="nm">{agent.name}</div>
-          <div className="sub">{[agent.role || agent.departmentLabel, agent.model !== "default" ? agent.model : null].filter(Boolean).join(" · ")}</div>
+          <div className="sub">{agent.role || agent.departmentLabel}</div>
         </div>
       </div>
       <div
@@ -287,7 +287,7 @@ function Standout({
           <div className="lbl">tasks today</div>
         </div>
         <div>
-          <div className="num">{rate ?? "Not reported"}</div>
+          <div className="num">{rate ?? "Not available"}</div>
           <div className="lbl">success</div>
         </div>
       </div>
@@ -329,7 +329,7 @@ export function RosterTeamView({
       <section className="gv-rise rs-hero">
         <div className="gv-card rs-hero-main">
           <div>
-            <div className="gv-eyebrow">Your AI workforce</div>
+            <div className="gv-eyebrow">AI team</div>
             <h1>
               {plural(agents.length, "agent")}, ready when you are.
             </h1>
@@ -348,7 +348,7 @@ export function RosterTeamView({
             </div>
             <div className="rs-stat">
               <div className="k">Tasks done today</div>
-              <div className="v">{statsAvailable ? tasksToday : <small>Not reported</small>}</div>
+              <div className="v">{statsAvailable ? tasksToday : <small>Not available</small>}</div>
             </div>
             <div className="rs-stat">
               <div className="k">Departments covered</div>

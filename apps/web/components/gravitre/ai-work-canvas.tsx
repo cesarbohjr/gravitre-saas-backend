@@ -41,11 +41,11 @@ export function GravitreAIWorkCanvas({
     outcome === "verifying" || outcome === "uncertain"
       ? AI_RUNTIME_STATE_COPY[outcome].detail
       : !ok
-      ? executionResult?.body || (pendingTask ? "Awaiting confirmation." : null)
+      ? executionResult?.body || (pendingTask ? "Waiting for approval." : null)
       : executionResult?.structured?.completionCard?.whatHappened ||
         executionResult?.structured?.whatThisMeans ||
         executionResult?.body ||
-        (pendingTask ? "Awaiting confirmation." : null)
+        (pendingTask ? "Waiting for approval." : null)
   const rows = executionResult ? canonicalArtifactRows(executionResult) : []
   const planId = executionResult?.structured?.plan_id || executionResult?.entity_id
   const observationIds =
@@ -63,7 +63,7 @@ export function GravitreAIWorkCanvas({
       data-gravitre-work-canvas=""
       className="flex h-full min-h-0 flex-col overflow-y-auto border-l border-divide p-4"
     >
-      <p className={TYPE.eyebrow}>{pendingTask ? "EXECUTE" : "Artifact"}</p>
+      <p className={TYPE.eyebrow}>{pendingTask ? "Waiting" : "Result"}</p>
       <h2 className={cn(TYPE.sectionTitle, "mt-2")}>{title}</h2>
       {kind ? (
         <p className={cn(TYPE.meta, "mt-1")} data-testid="canonical-artifact-kind">

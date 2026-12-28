@@ -12,6 +12,7 @@ import "@/components/connectors/redesign/connectors.css"
 import { marketplaceApi } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import type { MarketplaceFederatedConnectorSummary } from "@/types/api"
+import { plainListingText } from "@/lib/marketplace-text"
 
 type Filter = "all" | "certified" | "free" | "paid"
 
@@ -97,7 +98,7 @@ function PartnerCard({ asset }: { asset: MarketplaceFederatedConnectorSummary })
         </div>
         {asset.description ? (
           <p className="cn-sub" style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>
-            {asset.description}
+            {plainListingText(asset.description)}
           </p>
         ) : null}
         <div className="cn-row-flex" style={{ gap: 8, marginTop: "auto", paddingTop: 4 }}>

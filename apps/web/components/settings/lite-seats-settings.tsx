@@ -27,10 +27,11 @@ import { LiteSeatsPanel } from "./lite-seats-panel"
 import "./lite-seats.css"
 
 const HEADER = {
+  art: "moment-welcome",
   crumb: "Settings / People and plan",
   title: "Lite seats",
   description:
-    "Give approvers and occasional users a Lite seat by department. Lite users can run assigned workflows and approve work, but building still needs a full seat.",
+    "Lite users can run the workflows you assign and approve work. Building needs a full seat.",
 }
 
 type View = "cards" | "table"

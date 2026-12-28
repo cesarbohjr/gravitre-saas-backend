@@ -50,7 +50,7 @@ export default function SourceAgentAssignmentsPage() {
     try {
       if (row.assigned && row.assignmentId) {
         await agentKnowledgeApi.deleteAssignment(row.agentId, row.assignmentId)
-        toast.success(`${row.agentName} unassigned — knowledge base was not deleted`)
+        toast.success(`${row.agentName} can no longer read this source`)
       } else {
         await agentKnowledgeApi.createAssignment(
           row.agentId,
@@ -68,7 +68,7 @@ export default function SourceAgentAssignmentsPage() {
   }
 
   return (
-    <AppShell title={`${sourceName} — Agents`}>
+    <AppShell title={`${sourceName}: agents`}>
       <div className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
         <Link
           href={`/sources/${sourceId}`}
@@ -79,9 +79,9 @@ export default function SourceAgentAssignmentsPage() {
         </Link>
 
         <GravitrePageHeader
-          eyebrow="Organization knowledge"
+          eyebrow="Agents that use this source"
           title={sourceName}
-          description={`Used by ${assignedCount} agent${assignedCount === 1 ? "" : "s"}. Assign or remove without deleting the underlying knowledge base.`}
+          description={`Used by ${assignedCount} agent${assignedCount === 1 ? "" : "s"}. Removing an agent keeps the source.`}
         />
 
         {isLoading ? (
@@ -91,7 +91,7 @@ export default function SourceAgentAssignmentsPage() {
         ) : agents.length === 0 ? (
           <div className="py-8 text-center">
             <Illustration name="moment-welcome" width={160} className="mx-auto mb-3" />
-            <p className="text-sm text-muted-foreground">No agents in this organization yet.</p>
+            <p className="text-sm text-muted-foreground">No agents yet.</p>
           </div>
         ) : (
           <ul className="divide-y divide-border rounded-xl border border-border/70">

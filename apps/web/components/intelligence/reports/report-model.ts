@@ -3,6 +3,7 @@
  * design's stat cards and evidence trail. Nothing here invents a value:
  * when a source has no data the card says so ("—" / No evidence).
  */
+import { withoutCodes } from "@/lib/intelligence/plain-memory"
 import { connectorNeedsSignIn } from "@/components/intelligence/impact/impact-model"
 import type { IntelligencePageContextResponse, OutcomeAttributionPath, OutcomePathStep } from "@/lib/api"
 import type { ReportTemplateId } from "@/lib/intelligence/saved-intelligence-views"
@@ -76,7 +77,7 @@ export const TRAIL_STEP_KINDS = [
 export type TrailStepKind = (typeof TRAIL_STEP_KINDS)[number]
 
 export const TRAIL_STEP_LABEL: Record<TrailStepKind, string> = {
-  objective: "Objective",
+  objective: "Goal",
   signal: "Signal",
   prediction: "Prediction",
   agent_workflow: "Agent",
@@ -87,17 +88,17 @@ export const TRAIL_STEP_LABEL: Record<TrailStepKind, string> = {
 
 /** Which Gravitre record each step is read from (see backend intelligence_outcome_path.py). */
 export const TRAIL_STEP_SOURCE: Record<TrailStepKind, string> = {
-  objective: "Objective scope",
+  objective: "Your goals",
   signal: "Business signals",
   prediction: "Forecasts",
   agent_workflow: "Agents",
   action: "Activity log",
-  outcome: "Outcome events",
+  outcome: "Recorded results",
   business_impact: "Impact",
 }
 
 export const TRAIL_STEP_MISSING_TEXT: Record<TrailStepKind, string> = {
-  objective: "No objective covers this part of the business yet.",
+  objective: "No goal covers this part of the business yet.",
   signal: "No business signal has been recorded here yet.",
   prediction: "Gravitre has not forecast anything for this yet.",
   agent_workflow: "No agent or workflow has picked this up yet.",
@@ -107,7 +108,7 @@ export const TRAIL_STEP_MISSING_TEXT: Record<TrailStepKind, string> = {
 }
 
 export const TRAIL_STEP_FILL: Record<TrailStepKind, string> = {
-  objective: "This fills in when an objective is set for this part of the business.",
+  objective: "This fills in when a goal is set for this part of the business.",
   signal: "This fills in when a connected source reports a business signal.",
   prediction: "This fills in when Gravitre forecasts what happens next.",
   agent_workflow: "This fills in when an agent or workflow acts on the prediction.",
@@ -117,7 +118,7 @@ export const TRAIL_STEP_FILL: Record<TrailStepKind, string> = {
 }
 
 export const TRAIL_STEP_CONTINUES: Record<TrailStepKind, string> = {
-  objective: "an objective covers this scope",
+  objective: "a goal covers this area",
   signal: "a connected source reports a signal",
   prediction: "Gravitre forecasts what happens next",
   agent_workflow: "an agent acts on this prediction",
@@ -139,6 +140,14 @@ export type TrailStep = {
 
 const TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/
 
+/** "objective:tickets_resolved" → "Tickets resolved". The step already says it is a goal. */
+function plainStepLabel(label: string | null | undefined): string {
+  const text = (label ?? "").trim().replace(/^objective\s*:\s*/i, "")
+  if (!text) return ""
+  const plain = withoutCodes(text)
+  return plain ? plain[0].toUpperCase() + plain.slice(1) : ""
+}
+
 export function toTrailSteps(path: OutcomeAttributionPath | null | undefined): TrailStep[] {
   if (!path) return []
   const byKind = new Map<string, OutcomePathStep>()
@@ -148,12 +157,15 @@ export function toTrailSteps(path: OutcomeAttributionPath | null | undefined): T
     const present = Boolean(step?.present)
     const evidence = (step?.evidence ?? []).map((line) => line.trim()).filter(Boolean)
     const recorded = evidence.find((line) => TIMESTAMP_RE.test(line)) ?? null
-    // Raw linked-record ids and timestamps are shown in the source record block, not as proof.
-    const proof = evidence.filter((line) => !TIMESTAMP_RE.test(line) && !/^linked record /i.test(line))
+    // Record ids, timestamps and notes about how the page is built are not proof a person can use.
+    const proof = evidence
+      .filter((line) => !TIMESTAMP_RE.test(line) && !/^linked record /i.test(line) && !/^canonical \w+ projection\b/i.test(line))
+      .map((line) => withoutCodes(line))
+      .filter(Boolean)
     return {
       n: index + 1,
       kind,
-      label: present ? (step?.label?.trim() || TRAIL_STEP_LABEL[kind]) : "Not yet",
+      label: present ? (plainStepLabel(step?.label) || TRAIL_STEP_LABEL[kind]) : "Not yet",
       present,
       proof,
       sourceRecordId: present ? (step?.sourceRecordId?.trim() || null) : null,
@@ -182,7 +194,7 @@ export function pickTrailPath(paths: OutcomeAttributionPath[] | null | undefined
 export function trailHeadline(steps: TrailStep[], path: OutcomeAttributionPath | null): string | null {
   const lastPresent = [...steps].reverse().find((s) => s.present && s.kind !== "objective")
   if (lastPresent) return lastPresent.label
-  return path?.scopeLabel?.trim() || null
+  return plainStepLabel(path?.scopeLabel) || null
 }
 
 export function formatRecordedAt(value: string | null, now: Date = new Date()): string {
@@ -327,31 +339,31 @@ export function buildTemplateKpis(template: ReportTemplateId, src: ReportSources
         : {
             label: "Waiting for approval",
             value: String(awaiting),
-            note: awaiting ? "Pending governed actions" : "Nothing waiting on a person",
+            note: awaiting ? "Waiting for someone to decide" : "Nothing waiting on a person",
             evidence: "measured",
           }
       : pending("Waiting for approval"),
     src.connectorsLoading && !src.connectors
-      ? pending("Connectors needing sign-in")
+      ? pending("Apps to sign in to")
       : src.connectorsError
-        ? { label: "Connectors needing sign-in", value: "—", note: "Could not load connectors", evidence: "none" }
+        ? { label: "Apps to sign in to", value: "—", note: "Could not load apps", evidence: "none" }
         : {
-            label: "Connectors needing sign-in",
+            label: "Apps to sign in to",
             value: String(signIn.length),
             note: signIn.length
               ? signIn
                   .slice(0, 2)
                   .map((c) => c.name)
                   .join(", ") + (signIn.length > 2 ? ` and ${signIn.length - 2} more` : "")
-              : "All connectors signed in",
+              : "All apps signed in",
             evidence: "measured",
           },
     src.auditLoading && src.auditTotal == null
-      ? pending("Audit events")
+      ? pending("Recorded changes")
       : src.auditError || src.auditTotal == null
-        ? { label: "Audit events", value: "—", note: "Audit log not available", evidence: "none" }
+        ? { label: "Recorded changes", value: "—", note: "Audit log not available", evidence: "none" }
         : {
-            label: "Audit events",
+            label: "Recorded changes",
             value: String(src.auditTotal),
             note: src.auditTotal ? "Changes recorded this period" : "Nothing changed this period",
             evidence: "measured",

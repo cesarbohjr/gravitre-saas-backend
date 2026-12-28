@@ -116,12 +116,12 @@ export function AvailableConnectorsStrip({
             onClick={() => onSelect(entry.type)}
             data-discovery-provider={entry.vendorKey}
             title={entry.description || entry.type}
-            className="group flex w-[176px] shrink-0 snap-start items-center gap-2.5 rounded-md border border-[color:var(--g-border-default)] bg-[color:var(--g-surface-1)] px-3 py-2.5 text-left transition-colors hover:border-[color:var(--g-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-[color:var(--graphite-700)] dark:bg-[color:var(--carbon-900)]"
+            className="group flex w-[208px] shrink-0 snap-start items-center gap-2.5 rounded-md border border-[color:var(--g-border-default)] bg-[color:var(--g-surface-1)] px-3 py-2.5 text-left transition-colors hover:border-[color:var(--g-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-[color:var(--graphite-700)] dark:bg-[color:var(--carbon-900)]"
           >
             <ProviderLogo provider={entry.vendorKey} label={entry.type} size="lg" decorative />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-foreground">{entry.type}</span>
-              <span className="block truncate text-[11.5px] text-muted-foreground">{entry.category || "Connector"}</span>
+              <span className="block text-[13px] font-medium text-foreground">{entry.type}</span>
+              <span className="block text-[12px] text-muted-foreground">{entry.category || "Connector"}</span>
             </span>
             <Plus
               className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"

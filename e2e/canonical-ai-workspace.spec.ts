@@ -155,7 +155,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await openHelper(page)
     await waitForRuntime(page)
 
-    const composer = page.getByPlaceholder(/Ask, delegate, or search/i)
+    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
     await expect(composer).toBeVisible({ timeout: 30_000 })
     await composer.fill("What is the Northwind pipeline?")
     await composer.press("Enter")
@@ -177,7 +177,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await waitForRuntime(page)
     const instance = (await readAiDebug(page))?.currentInstanceId
 
-    const composer = page.getByPlaceholder(/Ask, delegate, or search/i)
+    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
     await composer.fill("Continue this answer.")
     await composer.press("Enter")
     await page.locator("[data-chat-window-control='minimizeToHelper']").click()
@@ -230,7 +230,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await helper.press("Enter")
     await waitForRuntime(page)
     expect((await readAiDebug(page))?.liveInstanceCount).toBe(1)
-    const composer = page.getByPlaceholder(/Ask, delegate, or search/i)
+    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
     await expect(composer).toBeVisible()
     await page.keyboard.press("Escape")
     const afterEscape = await readAiDebug(page)
@@ -266,7 +266,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
       api?.restoreFromHelper()
     })
     await waitForRuntime(page)
-    const composer = page.getByPlaceholder(/Ask, delegate, or search/i)
+    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
     await composer.fill("What is slow in our AI pipeline?")
     await composer.press("Enter")
     // Dev-mode Strict Mode can post the first prompt twice; wait for the workflows-page post itself.
@@ -286,7 +286,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await expect.poll(async () => (await readAiDebug(page))?.agentScopeName).toBe("Inbound Lead Triage")
     await expect(page.locator("[data-gravitre-ai-context]")).toContainText("Talking with Inbound Lead Triage")
     expect((await readAiDebug(page))?.liveInstanceCount).toBe(1)
-    const composer = page.getByPlaceholder(/Ask, delegate, or search/i)
+    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
     await expect(composer).toBeVisible({ timeout: 30_000 })
     await composer.fill("What should I prioritize today?")
     await composer.press("Enter")
@@ -361,7 +361,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     const posts = await mockCanonicalChat(page)
     await page.goto("/e2e/shots/ai?prompt=hello-from-query&mode=chat")
     await waitForRuntime(page)
-    const composer = page.getByPlaceholder(/Ask, delegate, or search/i)
+    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
     await expect(composer).toBeVisible({ timeout: 60_000 })
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("fullscreen")
     await expect.poll(() => posts.length).toBeGreaterThanOrEqual(1)

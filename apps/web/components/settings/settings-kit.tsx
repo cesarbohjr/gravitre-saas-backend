@@ -366,12 +366,28 @@ export function SetHeader({
   title,
   description,
   actions,
+  art,
 }: {
   crumb: ReactNode
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
+  /** Library scene; with it the header is the page's hero card. */
+  art?: string
 }) {
+  if (art) {
+    return (
+      <section className="gs-card gs-hero" data-page-hero="">
+        <SetArt name={art} className="gs-hero-art" />
+        <div className="gs-hero-copy">
+          <span className="gs-eyebrow">{crumb}</span>
+          <h1>{title}</h1>
+          {description ? <p>{description}</p> : null}
+          {actions ? <div className="gs-head-actions">{actions}</div> : null}
+        </div>
+      </section>
+    )
+  }
   return (
     <div className="gs-head">
       <div>

@@ -41,7 +41,7 @@ export function SixQuestionsPanel({
   const byQuestion = new Map(answers.map((a) => [a.question, a]))
   return (
     <div className={cn("grid gap-3 sm:grid-cols-2", className)}>
-      {QUESTION_ORDER.map((question) => {
+      {QUESTION_ORDER.filter((question) => byQuestion.has(question)).map((question) => {
         const entry = byQuestion.get(question)
         const isGap = entry?.isGap ?? !entry
         return (
@@ -61,7 +61,7 @@ export function SixQuestionsPanel({
                 isGap ? "italic text-muted-foreground" : "text-foreground/90",
               )}
             >
-              {entry?.answer ?? "Not answered yet — no real data for this question."}
+              {entry?.answer ?? "Not available yet."}
             </p>
           </div>
         )

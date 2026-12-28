@@ -124,9 +124,7 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
           Health access for {provider?.name ?? "your partner"}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          Without access, your partner sees only your plan and billing status. Health access also lets one person on
-          their team see whether this workspace is healthy, how many members it has and its usage totals. They never
-          see conversations, documents or memory, and you can remove access at any time.
+          One person on their team can also see whether this workspace is healthy, its member count and usage totals. They never see conversations, documents or memory. Without this, your partner sees only your plan and billing status.
         </p>
       </div>
 
@@ -226,7 +224,7 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
                     <span className="font-medium text-foreground">
                       {personLabel({ name: event.actor_name, email: event.actor_email }, "Someone")}
                     </span>{" "}
-                    {AUDIT_LABEL[event.action] ?? event.action} · {fmt(event.recorded_at)}
+                    {AUDIT_LABEL[event.action] ?? "changed access"} · {fmt(event.recorded_at)}
                   </li>
                 ))}
               </ul>

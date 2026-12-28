@@ -24,7 +24,7 @@ afterEach(() => { act(() => root.unmount()); container.remove() })
 it("keeps omitted measurements unreported and preserves actual zeros", () => {
   state.data = { summary: { tasks_completed: 0, success_rate: 0, by_workflow: [] } }
   act(() => root.render(<LiteResultsPage />))
-  expect(container.textContent).toContain("Avg completion (hrs): Not reported")
+  expect(container.textContent).toContain("Average hours to finish: Not available")
   expect(container.textContent).toContain("0%")
   expect(container.textContent).toContain("Workflows used: 0")
 })
@@ -39,14 +39,15 @@ it.each([[LiteTasksPage, "No tasks yet."], [LiteDeliverablesPage, "No deliverabl
 it("renders an unknown task status without inventing progress", () => {
   state.data = { tasks: [{ id: "task", status: "unrecognized", workflow_name: "Review", created_at: "2026-10-04T00:00:00Z" }] }
   act(() => root.render(<LiteTasksPage />))
-  expect(container.textContent).toContain("Not reported")
+  expect(container.textContent).toContain("Status not available")
+  expect(container.textContent).not.toMatch(/\d+%/)
 })
 it("prevents duplicate cancellations while the real API is pending", async () => {
   let finish!: () => void
   state.cancel.mockImplementation(() => new Promise<void>(resolve => { finish = resolve }))
   state.data = { tasks: [{ id: "task", status: "pending", workflow_name: "Review", progress: null, created_at: "2026-10-04T00:00:00Z" }] }
   act(() => root.render(<LiteTasksPage />))
-  expect(container.textContent).toContain("Progress not reported")
+  expect(container.textContent).not.toMatch(/\d+%/)
   const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Cancel")!
   act(() => button.click())
   expect(button.disabled).toBe(true)

@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -402,7 +403,7 @@ export default function MarketplaceBillingPage() {
       >
         <GravitrePageHeader
           title="Partner revenue & payouts"
-          description="Connect Stripe, sync pending asset payouts, and manage connector pricing."
+          description="Get paid for your listings and set connector prices."
           icon={<DollarSign className="h-5 w-5" />}
           actions={
             <div className="flex flex-wrap gap-2">
@@ -450,11 +451,11 @@ export default function MarketplaceBillingPage() {
                 <p className="text-sm text-muted-foreground">
                   Status:{" "}
                   <span className="font-mono text-foreground">
-                    {account?.connectStatus ?? "Not reported"}
+                    {plainLabel(account?.connectStatus, "Not reported")}
                   </span>
                   {readyForPayouts
                     ? " · ready for payouts"
-                    : " · onboarding required for transfers"}
+                    : " · finish setup to get paid"}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {!readyForPayouts ? (
@@ -520,11 +521,10 @@ export default function MarketplaceBillingPage() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <p className="text-sm font-medium">
-                      Unified asset payout sync
+                      Listing payouts
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Retry Stripe Connect transfers for pending paid asset
-                      purchases.
+                      Send payouts for sales that are still pending.
                       {data?.platformFeeBps != null
                         ? ` Creator share: ${100 - data.platformFeeBps / 100}% after ${data.platformFeeBps / 100}% platform fee.`
                         : null}
@@ -561,8 +561,7 @@ export default function MarketplaceBillingPage() {
                       aria-hidden
                     />
                     <p className="text-muted-foreground">
-                      Finish Stripe Connect onboarding before asset payout
-                      transfers can run.
+                      Finish setting up Stripe to get paid.
                     </p>
                   </div>
                 ) : null}
@@ -677,8 +676,7 @@ export default function MarketplaceBillingPage() {
                             </td>
                             <td className="px-3 py-2">
                               <Badge variant={payoutStatusVariant(row.status)}>
-                                {row.status}
-                              </Badge>
+                                {plainLabel(row.status)} </Badge>
                             </td>
                             <td className="px-3 py-2 text-muted-foreground">
                               {row.createdAt
@@ -748,15 +746,13 @@ export default function MarketplaceBillingPage() {
                         {data.recentUsage.map((row) => (
                           <tr key={row.id} className="border-t border-border">
                             <td className="px-3 py-2 font-mono">
-                              {row.action}
-                            </td>
+                              {plainLabel(row.action, "Action")} </td>
                             <td className="px-3 py-2 tabular-nums">
                               {formatUsd(row.partnerEarningsCents)}
                             </td>
                             <td className="px-3 py-2">
                               <Badge variant="outline">
-                                {row.transferStatus}
-                              </Badge>
+                                {plainLabel(row.transferStatus)} </Badge>
                             </td>
                             <td className="px-3 py-2 text-muted-foreground">
                               {row.createdAt

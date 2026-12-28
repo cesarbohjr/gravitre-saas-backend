@@ -5,6 +5,7 @@ import { DepartmentCover, ListingBadge } from "@/components/marketplace/identity
 import { AgentIdentityEditor } from "@/components/gravitre/agent-identity-editor"
 import { presentAgentStatus, agentStatusIsLiveWork } from "@/lib/agent-runtime-status"
 import { identityDepartmentFor } from "@/lib/listing-identity"
+import { agentDisplayName } from "@/lib/agents-roster"
 import { cn } from "@/lib/utils"
 import type { Agent } from "@/types/api"
 
@@ -33,6 +34,7 @@ export function AgentDetailHeader({
   /** Stats strip, below a hairline. */
   children?: ReactNode
 }) {
+  const name = agentDisplayName(agent.name)
   const dept = identityDepartmentFor(agent.department)
   const status = presentAgentStatus(agent.status)
   const live = agentStatusIsLiveWork(agent.status)
@@ -40,7 +42,7 @@ export function AgentDetailHeader({
 
   return (
     <section
-      aria-label={`${agent.name} identity`}
+      aria-label={`${name} profile`}
       data-agent-identity=""
       className="overflow-hidden rounded-[14px] border border-[#e4e4df] bg-white text-[#141513] dark:border-[#2a2c29] dark:bg-[#171917] dark:text-[#ededE8]"
     >
@@ -64,12 +66,12 @@ export function AgentDetailHeader({
           />
         </div>
         <div className="min-w-0 flex-1 lg:pt-4">
-          <div className="flex items-center gap-2">
-            <h1 className="min-w-0 truncate text-[28px] font-semibold leading-tight tracking-[-0.02em] sm:text-[32px]">{agent.name}</h1>
+          <div className="flex items-start gap-2">
+            <h1 className="min-w-0 break-words text-[28px] font-semibold leading-tight tracking-[-0.02em] sm:text-[32px]">{name}</h1>
             <AgentIdentityEditor agent={agent} trigger="icon" />
           </div>
           <p className="mt-1.5 max-w-[640px] text-[15px] leading-relaxed text-[#55564f] dark:text-[#a3a49c]">
-            {agent.description || "No description yet. Add one with the pencil so teammates know what this agent does."}
+            {agent.description || "No description yet. Add one with the pencil."}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ddf3e8] px-2.5 py-1 text-[13px] font-semibold text-[#0a6b47] data-[tone=muted]:bg-[#efefea] data-[tone=muted]:text-[#55564f] data-[tone=failed]:bg-[#f8e4e6] data-[tone=failed]:text-[#a3333d] dark:bg-[#143022] dark:text-[#6fd59a]"
@@ -94,7 +96,7 @@ export function AgentStat({ label, value, hint }: { label: string; value: string
     <div className="min-w-0 px-5 py-4 sm:px-7">
       <dt className="text-[13px] text-[#55564f] dark:text-[#a3a49c]">{label}</dt>
       <dd className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</dd>
-      {hint ? <dd className="mt-1 text-xs text-[#8a8b85]">{hint}</dd> : null}
+      {hint ? <dd className="mt-1 text-xs text-[#66675f] dark:text-[#a3a49c]">{hint}</dd> : null}
     </div>
   )
 }

@@ -32,6 +32,6 @@ export function supersededByOf(raw: MaybeAttempt): string | null {
 /** What the person reads under an interrupted attempt. Never says the later attempt worked. */
 export function interruptedAttemptNote(hasLaterAttempt: boolean): string {
   return hasLaterAttempt
-    ? "This attempt stopped before it finished and isn't running. It's kept for the record. A later attempt of this step replaced it; check that attempt's own status for what happened."
-    : "This attempt stopped before it finished and isn't running. It's kept for the record."
+    ? "This attempt stopped before it finished and isn't running. A later attempt replaced it; check that attempt's own status for what happened."
+    : "This attempt stopped before it finished and isn't running."
 }

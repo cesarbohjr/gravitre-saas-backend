@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { ConnectorChecklist, PackContentsPreview, assetRequiresPurchase } from "@/components/marketplace/marketplace-asset-commerce"
 import type { MarketplaceAssetSummary } from "@/types/api"
+import { plainListingText } from "@/lib/marketplace-text"
 
 export function PackPreviewSheet({
   asset,
@@ -30,13 +31,13 @@ export function PackPreviewSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full overflow-y-auto bg-[color:var(--g-canvas)] sm:max-w-lg">
         <SheetHeader>
-          <p className="text-xs font-semibold text-[color:var(--g-emerald-deep)]">Explore / {asset.department || "Pack preview"}</p>
+          <p className="text-xs font-semibold text-[color:var(--g-emerald-deep)]"> {asset.department || "Pack preview"}</p>
           <SheetTitle className="pr-5 font-sans text-2xl font-medium">{asset.title}</SheetTitle>
-          <SheetDescription>{asset.description}</SheetDescription>
+          <SheetDescription>{plainListingText(asset.description)}</SheetDescription>
         </SheetHeader>
 
         <div className="space-y-4 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {asset.businessOutcome ? <p className="rounded-[10px] bg-[color:var(--g-emerald-pale)] p-4 text-sm leading-6 text-[color:var(--g-carbon)]">{asset.businessOutcome}</p> : null}
+          {asset.businessOutcome ? <p className="rounded-[10px] bg-[color:var(--g-emerald-pale)] p-4 text-sm leading-6 text-[color:var(--g-carbon)]">{plainListingText(asset.businessOutcome)}</p> : null}
           {asset.installed ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2.5 py-1 text-xs font-medium text-success">
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />

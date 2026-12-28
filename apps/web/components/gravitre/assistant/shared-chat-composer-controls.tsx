@@ -142,7 +142,7 @@ export function SharedChatComposerControls({
   className,
   trailingExtras,
   leadingExtras,
-  placeholder = "Ask, delegate, or search…",
+  placeholder = "Ask Gravitre",
   inputRef,
   onKeyDown,
   textareaRows = 1,

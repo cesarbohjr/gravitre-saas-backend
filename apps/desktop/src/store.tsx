@@ -4,6 +4,7 @@ import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, typ
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
 import { applyZoom, nextZoom, zoomKeyOf, zoomLabel } from "./lib/zoom"
+import { askedFor } from "./lib/decision"
 import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
 import { agentChoiceKey, clearAllAgentChoices, effectiveAgentChoice, readAgentChoice, saveAgentChoice } from "./lib/agent-choice"
 import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
@@ -300,9 +301,9 @@ export function StoreProvider({
       if (seen && prefsRef.current.notifyApprovals && !notificationsHeld(prefsRef.current)) {
         const fresh = rows.filter((a) => !seen.has(a.id))
         if (fresh.length === 1) {
-          notify({ title: "Approval needed", body: `${fresh[0].title} · requested by ${fresh[0].requestedBy}`, open: { view: "appr", select: fresh[0].id }, approval: fresh[0] }, activeScope)
+          notify({ title: "Approval needed", body: `${askedFor(fresh[0])} · ${fresh[0].requestedBy}`, open: { view: "appr", select: fresh[0].id }, approval: fresh[0] }, activeScope)
         } else if (fresh.length > 1) {
-          notify({ title: "Approvals needed", body: `${fresh.length} new requests are waiting on you`, open: { view: "appr" } }, activeScope)
+          notify({ title: "Approvals needed", body: `${fresh.length} new requests need a decision`, open: { view: "appr" } }, activeScope)
         }
       }
       seenApprovals.current = ids
@@ -450,7 +451,7 @@ export function StoreProvider({
   }, [toast])
 
   const recoveryKeyNow = useCallback(() => scopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
-  const decisionUnconfirmed = useCallback((a: Approval) => markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title }), [recoveryKeyNow])
+  const decisionUnconfirmed = useCallback((a: Approval) => markUnconfirmed(recoveryKeyNow(), { id: a.id, title: askedFor(a) }), [recoveryKeyNow])
   const jobKeyNow = useCallback(() => jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
   const jobDecisionUnconfirmed = useCallback(
     (a: { id: string; title: string }) => markUnconfirmed(jobKeyNow(), { id: a.id, title: a.title }),
@@ -490,18 +491,18 @@ export function StoreProvider({
         if (typeof navigator !== "undefined" && navigator.onLine === false) {
           // Not sent at all, so it is safe to say so; it goes back in the queue (and the tray count).
           release()
-          toast(`You're offline, so the approval for ${a.title} wasn't sent. It's still waiting for you.`, "error")
+          toast(`You're offline, so the approval for ${askedFor(a)} wasn't sent. It's still waiting.`, "error")
           return
         }
         try {
           const result = await api.approve(a.id, activeScope)
           if (!activeScope()) return
           // Only Core's answer decides what this says (the same rules as the web queue).
-          const receipt = approvalReceipt(a.title, result)
+          const receipt = approvalReceipt(askedFor(a), result)
           toast(receipt.text, receipt.tone)
         } catch (err) {
           if (activeScope() && !(err instanceof SignedOutError)) {
-            if (approvalOutcomeUnknown(err)) markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title })
+            if (approvalOutcomeUnknown(err)) markUnconfirmed(recoveryKeyNow(), { id: a.id, title: askedFor(a) })
             const receipt = approvalFailure(err)
             toast(receipt.text, receipt.tone)
           }
@@ -519,7 +520,7 @@ export function StoreProvider({
         release()
         hideToast()
       }
-      setToasts((t) => [...t.slice(-2), { id, text: `Approval scheduled: ${a.title}`, tone: "ok", undo: { until: Date.now() + APPROVAL_UNDO_MS, cancel } }])
+      setToasts((t) => [...t.slice(-2), { id, text: `Approving: ${askedFor(a)}`, tone: "ok", undo: { until: Date.now() + APPROVAL_UNDO_MS, cancel } }])
     },
     [api, approvalWindow, loadApprovals, recoveryKeyNow, toast],
   )

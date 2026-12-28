@@ -21,12 +21,12 @@ export function IntelligenceGraphList({
       className="rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] p-3"
       data-testid="intelligence-graph-list"
     >
-      <p className={TYPE.eyebrow}>Graph list</p>
+      <p className={TYPE.eyebrow}>List</p>
       <p className={cn(TYPE.meta, "mt-0.5")}>
-        Same snapshot nodes as the canvas — keyboard-readable without shrinking the map.
+        Everything on the map, as a list.
       </p>
       {rows.length === 0 ? (
-        <p className="mt-3 text-sm text-muted-foreground">No nodes in this lens yet.</p>
+        <p className="mt-3 text-sm text-muted-foreground">Nothing here yet.</p>
       ) : (
         <ul className="mt-3 max-h-[56vh] space-y-1 overflow-y-auto" role="list">
           {rows.map((row) => (

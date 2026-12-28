@@ -10,7 +10,7 @@ export function ApprovalSimulationPreview({
   if (!simulation || Object.keys(simulation).length === 0) return null
   return (
     <div className="mb-3 rounded-xl border border-border bg-card/50 p-3">
-      <p className="mb-2 text-xs font-medium text-muted-foreground">Simulation preview</p>
+      <p className="mb-2 text-xs font-medium text-muted-foreground">What would happen</p>
       <SimulationCard simulation={simulation} />
     </div>
   )

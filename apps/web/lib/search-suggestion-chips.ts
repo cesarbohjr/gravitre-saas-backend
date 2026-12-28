@@ -112,7 +112,7 @@ export function buildOrgSearchChips(
 }
 
 const FALLBACK_SEARCH_PLACEHOLDERS = [
-  "Search agents, workflows, connectors...",
+  "Search your workspace",
   "Try: failed runs in production",
   "Try: agents active in marketing",
 ] as const
@@ -126,7 +126,7 @@ export function buildSearchPlaceholders(
   org: OrgContextSnapshot | undefined,
   history: SearchHistoryItem[],
 ): string[] {
-  const primary = "Search agents, workflows, connectors..."
+  const primary = "Search your workspace"
   if (!org) return buildFallbackSearchPlaceholders()
 
   const tryLines = buildOrgSearchChips(org, history)

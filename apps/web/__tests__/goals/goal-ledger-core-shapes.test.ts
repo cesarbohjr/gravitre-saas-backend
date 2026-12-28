@@ -109,8 +109,8 @@ describe("one receipt is one write in the trace (LOCAL FIXTURE)", () => {
     const effects = ["sla_met_pct", "tickets_triaged"].map((outcomeId) => ({ outcomeId, receiptId: "rc1", verifiedAt: "2026-12-08T10:00:00Z", result: "success" as const }))
     const [row] = buildLedger(available([run("r1", { verifiedOutcomes: effects })]))
     const step = buildTrace(row).find((s) => s.key === "confirmed")!
-    expect(step.text).toBe("Confirmed by the source system: one write, 2 outcomes on its receipt")
+    expect(step.text).toBe("Confirmed in the connected app")
     const [two] = buildLedger(available([run("r2", { verifiedOutcomes: [effects[0], { ...effects[1], receiptId: "rc2" }] })]))
-    expect(buildTrace(two).find((s) => s.key === "confirmed")!.text).toBe("Confirmed by the source system, 2 results")
+    expect(buildTrace(two).find((s) => s.key === "confirmed")!.text).toBe("2 changes confirmed in the connected app")
   })
 })

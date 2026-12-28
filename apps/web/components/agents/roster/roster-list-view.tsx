@@ -69,7 +69,7 @@ function Insights({ agents, statsAvailable }: { agents: RosterAgent[]; statsAvai
           </div>
           <div className="body">
             {!statsAvailable
-              ? "Today's runs are not reported yet. "
+              ? "Today's runs aren't available yet. "
               : ran.length === 0
                 ? "No agent has run a task today. "
                 : ran.length === 1
@@ -504,7 +504,7 @@ export function RosterListView({
                           </span>
                         </div>
                       ) : (
-                        <span className="rs-quiet">Not reported</span>
+                        <span className="rs-quiet">Not available</span>
                       )}
                     </td>
                     <td style={{ fontWeight: 600, color: rate ? "var(--gv-brand-strong)" : undefined }}>
@@ -514,10 +514,10 @@ export function RosterListView({
                       <AppChips apps={a.apps} max={3} />
                     </td>
                     <td className="gv-mono" style={{ fontSize: 12, color: "var(--gv-muted)" }}>
-                      {a.model}
+                      {MODEL_OPTIONS.find((m) => m.id === a.model)?.name ?? (a.model === "default" ? "Standard" : a.model)}
                     </td>
                     <td style={{ color: "var(--gv-muted)", fontSize: 13 }}>
-                      {statsAvailable ? formatLastActive(a.lastActiveAt) : "Not reported"}
+                      {statsAvailable ? formatLastActive(a.lastActiveAt) : "Not available"}
                     </td>
                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                       <GiveTaskLink agent={a} />

@@ -1,4 +1,5 @@
 import { normalizeApprovals, type Approval } from "@web/components/approvals/decision-queue/model"
+import { personName } from "@web/lib/display-names"
 import { safeLink, type LinkScope } from "./links"
 import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
 import type { DesktopSession } from "./session"
@@ -317,7 +318,7 @@ export function createApi(store: SessionStore) {
       return {
         userId: str(body.user_id),
         email,
-        name: str(user.full_name) || str(user.display_name) || email.split("@")[0] || "You",
+        name: personName(str(user.full_name) || str(user.display_name), email, "You"),
         role: str(body.role) || null,
         orgId: str(body.org_id) || null,
         organizations: orgs

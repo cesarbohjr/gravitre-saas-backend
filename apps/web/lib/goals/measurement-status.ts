@@ -28,14 +28,15 @@ export function measurementStatus(p: Counts): MeasurementStatus {
   return { pendingUnit: "action", pending: count(p.actionsAwaitingVerification) ?? 0, closedWithoutCredit: closed }
 }
 
-const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`
+/** A measurement is a result to the person reading it. */
+export const countOf = (n: number, unit: "measurement" | "action") => `${n} ${unit === "measurement" ? "result" : "action"}${n === 1 ? "" : "s"}`
 
-/** "1 measurement still being confirmed" (or, from an older Core, "2 actions still being confirmed"). Null when none. */
+/** "1 result still being confirmed" (or, from an older Core, "2 actions still being confirmed"). Null when none. */
 export function pendingLine(s: MeasurementStatus): string | null {
-  return s.pending > 0 ? `${plural(s.pending, s.pendingUnit)} still being confirmed` : null
+  return s.pending > 0 ? `${countOf(s.pending, s.pendingUnit)} still being confirmed` : null
 }
 
-/** "2 measurements closed without credit". Final: these will not be confirmed later. Null when none or unknown. */
+/** "2 results closed, not counted". Final: these will not be confirmed later. Null when none or unknown. */
 export function closedLine(s: MeasurementStatus): string | null {
-  return s.closedWithoutCredit && s.closedWithoutCredit > 0 ? `${plural(s.closedWithoutCredit, "measurement")} closed without credit` : null
+  return s.closedWithoutCredit && s.closedWithoutCredit > 0 ? `${countOf(s.closedWithoutCredit, "measurement")} closed, not counted` : null
 }

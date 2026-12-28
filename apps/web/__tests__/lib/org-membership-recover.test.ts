@@ -33,4 +33,19 @@ describe("recoverSelectedOrgAfterMembershipDenied", () => {
     expect(next).toBe("org-real")
     expect(getSelectedOrgFromStorage()?.id).toBe("org-real")
   })
+
+  it("picks up a new name for the same workspace", async () => {
+    window.localStorage.setItem(ORG_STORAGE_KEY, JSON.stringify({ id: "org-real", name: "Old name" }))
+    vi.doMock("@/lib/api", () => ({
+      organizationsApi: { list: vi.fn().mockResolvedValue({ organizations: [{ id: "org-other", name: "Other" }, { id: "org-real", name: "New name" }] }) },
+      authApi: { me: vi.fn() },
+    }))
+    const { ensureSelectedOrg, getSelectedOrgFromStorage, WORKSPACE_RENAMED } = await import("@/lib/org-context")
+    const renamed = vi.fn()
+    window.addEventListener(WORKSPACE_RENAMED, renamed)
+    expect(await ensureSelectedOrg(true)).toBe("org-real")
+    expect(getSelectedOrgFromStorage()).toEqual({ id: "org-real", name: "New name" })
+    await ensureSelectedOrg(true)
+    expect(renamed).toHaveBeenCalledTimes(1)
+  })
 })

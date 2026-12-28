@@ -132,6 +132,8 @@ def rollup_summary(outcome: Any, status: str) -> str:
     if not outcome.consequential:
         return ""
     if status == RUN_STATUS_COMPLETED:
+        if outcome.consequential == 1:
+            return "The change was confirmed in the source system."
         return f"All {outcome.consequential} changes confirmed in the source systems."
     if status == "verification_inconclusive":
         return (

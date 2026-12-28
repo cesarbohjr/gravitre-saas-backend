@@ -20,7 +20,7 @@ import type {
   ObjectiveVerifiedEffect,
 } from "@/lib/api"
 import { TICKET_STATUS_ACTION } from "@/lib/planned-change"
-import { measurementStatus } from "@/lib/goals/measurement-status"
+import { countOf, measurementStatus } from "@/lib/goals/measurement-status"
 
 export type RunKind =
   | "approval" // a decision is waiting on a person
@@ -235,11 +235,11 @@ export function ledgerNotes(progress: Pick<ObjectiveProgress, "linkedRecords" | 
     notes.push("Gravitre can't read this goal's runs right now. Nothing here means nothing happened.")
     return notes
   }
-  if (records.truncated) notes.push("Showing the newest 50 runs. Older runs aren't listed here and may hold more results.")
+  if (records.truncated) notes.push("Showing the newest 50 runs. Older runs may hold more results.")
   if (runs.some((r) => r.approvalsTruncated)) notes.push("Some runs have more decisions than are listed. Open the run to see them all.")
-  if (runs.some((r) => r.repeatedReceipt)) notes.push("A receipt appears on more than one run. It's one result, and it's counted once here.")
+  if (runs.some((r) => r.repeatedReceipt)) notes.push("Two runs share one result. It's counted once.")
   if (progress.attributionStatus === "partial" || (records.truncated && progress.attributionStatus === "available"))
-    notes.push("The confirmed total is incomplete: some results aren't measured or listed yet. Measurements can be positive or negative, so the rest may raise or lower it.")
+    notes.push("The total from this goal's runs is incomplete. Results still to come may raise or lower it.")
   return notes
 }
 
@@ -286,7 +286,7 @@ export function decisionHref(run: Pick<LedgerRun, "runId" | "status" | "href">):
 /** The single most useful next step, from what Core reports. Never invents work. */
 export function nextAction(input: {
   progress: Pick<ObjectiveProgress, "target" | "current" | "remaining" | "plan" | "actionsAwaitingVerification"> &
-    Partial<Pick<ObjectiveProgress, "measurementsAwaitingVerification" | "measurementsClosedWithoutCredit" | "confirmedInput">>
+    Partial<Pick<ObjectiveProgress, "measurementsAwaitingVerification" | "measurementsClosedWithoutCredit" | "confirmedInput" | "linkedRecords">>
   runs: LedgerRun[]
 }): NextAction {
   const { progress, runs } = input
@@ -296,7 +296,7 @@ export function nextAction(input: {
     return {
       kind: "problem",
       title: "Close the older request first",
-      detail: "The plan changed after this request was made, so approving it can't start it. While it's open, the same Play can't start again. Open the run and reject it.",
+      detail: "The plan changed after this request, so approving it won't start it. The same Play can't start again until it's closed. Open the run and reject it.",
       href: outdated.href,
       cta: "Open the older run",
     }
@@ -315,7 +315,7 @@ export function nextAction(input: {
     return {
       kind: "approver",
       title: theirs ? "Waiting for an approver" : "A decision is waiting",
-      detail: theirs ? "Someone else has to decide this one. Nothing changes until it's approved." : "Nothing changes until it's approved.",
+      detail: theirs ? "Someone else has to decide. Nothing changes until it's approved." : "Nothing changes until it's approved.",
       href: waiting[0].href,
       cta: "View the run",
     }
@@ -342,7 +342,7 @@ export function nextAction(input: {
     return {
       kind: "problem",
       title: "A check couldn't confirm a change",
-      detail: "The source system was checked and showed no proof, so nothing is counted. Gravitre doesn't retry it on its own.",
+      detail: "We couldn't confirm the change in the connected app, so nothing is counted. Gravitre doesn't retry it on its own.",
       href: inconclusive.href,
       cta: "See what happened",
     }
@@ -350,8 +350,8 @@ export function nextAction(input: {
   if (flagged)
     return {
       kind: "problem",
-      title: "A run is flagged for review",
-      detail: "It's held until someone with access reviews it. Nothing more runs and nothing is counted until then.",
+      title: "A run is held for review",
+      detail: "Nothing more runs until someone with access reviews it.",
       href: flagged.href,
       cta: "See the run",
     }
@@ -370,7 +370,7 @@ export function nextAction(input: {
     return {
       kind: "check",
       title: latest.kind === "awaiting" ? "Gravitre is checking the result" : "A run is working now",
-      detail: "Nothing to do yet. Its result shows here once the source system confirms it.",
+      detail: "Nothing to do yet. The result shows here once it's confirmed.",
       href: latest.href,
       cta: "View the run",
     }
@@ -392,8 +392,10 @@ export function nextAction(input: {
   if (measures.pending > 0)
     return {
       kind: "wait",
-      title: `${measures.pending} ${measures.pendingUnit}${measures.pending === 1 ? " is" : "s are"} still being confirmed`,
-      detail: "Each result counts once the source system confirms it. Nothing to do yet.",
+      title: `${countOf(measures.pending, measures.pendingUnit)} ${measures.pending === 1 ? "is" : "are"} still being confirmed`,
+      detail: measures.pending > 1 && measures.pendingUnit === "measurement"
+        ? "Nothing to do yet. One change can have several results. Each counts once it's confirmed."
+        : "Nothing to do yet. Each result counts once it's confirmed.",
     }
   if (latest?.kind === "evidence_unavailable" || latest?.kind === "run_finished")
     return {
@@ -403,12 +405,12 @@ export function nextAction(input: {
       href: latest.href,
       cta: "See what happened",
     }
-  if (runnable.some((s) => s.status === "ready" && Object.values(s.capabilityActions ?? {}).includes(TICKET_STATUS_ACTION)) && !progress.confirmedInput && runs.length === 0)
-    return { kind: "start", title: "Choose the ticket to change", detail: "Gravitre needs to know which ticket the plan should change, and its new status. Nothing changes yet.", cta: "Choose the ticket" }
+  if (runnable.some((s) => s.status === "ready" && Object.values(s.capabilityActions ?? {}).includes(TICKET_STATUS_ACTION)) && !progress.confirmedInput && runs.length === 0 && progress.linkedRecords?.status !== "unavailable")
+    return { kind: "start", title: "Choose the ticket to change", detail: "Pick the ticket and its new status. Nothing changes yet.", cta: "Choose the ticket" }
   return {
     kind: "start",
     title: runnable.length ? "Start the plan" : "No plan steps yet",
-    detail: runnable.length ? "Any change to your systems waits for approval first." : "Gravitre found no Play that can move this number with your current connections.",
+    detail: runnable.length ? "Any change to your systems waits for approval first." : "Gravitre found no Play for this goal with your current connections.",
     ...(runnable.length ? { cta: "Go to the plan" } : {}),
   }
 }

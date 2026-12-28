@@ -1,21 +1,24 @@
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
+import { withoutIds } from "@/lib/plain-english"
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 const ERROR_TRANSLATIONS: Array<{ pattern: RegExp; message: string; fix?: string }> = [
   {
     pattern: /agent step requires metadata\.agent_id or config\.agent_id/i,
-    message: "This workflow step is missing the agent it should run.",
-    fix: "Open the workflow builder, select this agent step, and choose an agent from the team.",
+    message: "This step has no agent to run it.",
+    fix: "Open the workflow and choose an agent for this step.",
   },
   {
     pattern: /clay\.crm\.sync requires records or record/i,
     message: "HubSpot sync had no contact records to write.",
-    fix: "Ensure Apollo search / Clay push completed with contacts, then re-run. Records should flow automatically from prior steps.",
+    fix: "Check that the earlier steps found contacts, then run it again.",
   },
   {
     pattern: /clay\.leads\.push requires records/i,
     message: "Clay push had no contact records to send.",
-    fix: "Ensure Apollo contacts search returned people, then re-run from the Clay push step.",
+    fix: "Check that the Apollo search found people, then retry this step.",
   },
   {
     // Core's own sentence, so this page gives the same advice as the Goal page, Chat and Voice.
@@ -25,18 +28,18 @@ const ERROR_TRANSLATIONS: Array<{ pattern: RegExp; message: string; fix?: string
   },
   {
     pattern: /connector.*auth|unauthorized|401|403|token.*expired|reconnect/i,
-    message: "The connector lost authentication and could not complete the step.",
+    message: "The app’s sign-in expired, so this step couldn’t finish.",
     fix: "Reconnect the connector, then retry this step.",
   },
   {
     pattern: /timeout|timed out/i,
     message: "The step took too long and was stopped.",
-    fix: "Increase the step timeout or retry during off-peak hours.",
+    fix: "Retry it, or give the step more time in the workflow.",
   },
   {
     pattern: /approval.*required|awaiting approval/i,
-    message: "This step is waiting for someone to approve it before it can continue.",
-    fix: "Review the approval queue and approve or reject the pending action.",
+    message: "This step is waiting for approval.",
+    fix: "Open Approvals to decide.",
   },
 ]
 
@@ -44,17 +47,8 @@ function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value)
 }
 
-function titleCase(value: string): string {
-  return value
-    .replace(/[._-]+/g, " ")
-    .split(" ")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-    .join(" ")
-}
-
 function humanizeKey(key: string): string {
-  return titleCase(key.replace(/([a-z])([A-Z])/g, "$1 $2"))
+  return plainLabel(key.replace(/([a-z])([A-Z])/g, "$1_$2").replace(/\s+/g, "_").toLowerCase(), "Value")
 }
 
 function formatPrimitive(value: unknown): string | null {
@@ -66,9 +60,17 @@ function formatPrimitive(value: unknown): string | null {
     if (!trimmed) return null
     if (isUuid(trimmed)) return null
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) return null
-    return trimmed
+    if (/^(?=.*[a-f])(?=.*\d)[0-9a-f-]{12,}$/i.test(trimmed)) return null
+    return /^[a-z0-9]+(_[a-z0-9]+)+$/.test(trimmed) ? plainLabel(trimmed) : withoutIds(trimmed) || null
   }
   return null
+}
+
+/** An app's own message is kept. A bare code, stored data or an id in it is not something to read. */
+function errorText(message: string): string {
+  if (/^[[{]/.test(message)) return "This step didn’t finish."
+  if (!/\s/.test(message)) return looksLikeCode(message) ? plainLabel(message, "This step didn’t finish.") : message
+  return withoutIds(message) || "This step didn’t finish."
 }
 
 export type StepErrorSummary = {
@@ -85,9 +87,9 @@ export function summarizeStepError(message: string | null | undefined): StepErro
     }
   }
   if (trimmed.startsWith("ERROR:")) {
-    return { title: trimmed.replace(/^ERROR:\s*/i, "") }
+    return { title: errorText(trimmed.replace(/^ERROR:\s*/i, "")) }
   }
-  return { title: trimmed }
+  return { title: errorText(trimmed) }
 }
 
 export function summarizeStepPayload(
@@ -118,9 +120,9 @@ export function summarizeStepPayload(
   if (bullets.length === 0) {
     const keys = Object.keys(value)
     if (keys.length === 1 && Object.keys(value[keys[0]] as object ?? {}).length === 0) {
-      return { summary: "No input was passed into this step.", bullets: [] }
+      return { summary: "Nothing was passed into this step.", bullets: [] }
     }
-    return { summary: "Step data was recorded.", bullets: [] }
+    return { summary: "Details were saved, but there is nothing to read here.", bullets: [] }
   }
 
   if (bullets.length === 1) {
@@ -194,11 +196,11 @@ export function summarizeActivityLog(raw: string): StepActivitySummary {
 
   const facts: StepActivityFact[] = []
   const stepType = formatPrimitive(parsed.step_type) || formatPrimitive(parsed.stepType)
-  if (stepType) facts.push({ label: "Step type", value: stepType })
+  if (stepType) facts.push({ label: "Kind of step", value: stepKindLabel(stepType) })
 
   const duration = parsed.duration_ms ?? parsed.durationMs
   if (typeof duration === "number" && Number.isFinite(duration)) {
-    facts.push({ label: "Duration", value: `${duration} ms` })
+    facts.push({ label: "Duration", value: duration < 1000 ? "Under a second" : `${(duration / 1000).toFixed(1)} seconds` })
   }
   const attempts = parsed.attempts
   if (typeof attempts === "number" && attempts > 1) {
@@ -218,7 +220,8 @@ export function summarizeActivityLog(raw: string): StepActivitySummary {
   if (action) facts.push({ label: "Action", value: humanizeConnectorAction(action) || action })
 
   const instruction = formatPrimitive(config?.instruction) || formatPrimitive(config?.task)
-  if (instruction) {
+  // An instruction written in stored names ("records=$enriched_records") is for the machine, not a reader.
+  if (instruction && !/\$\w|\w[._]\w+[._=]\w/.test(instruction)) {
     facts.push({
       label: "Instruction",
       value: instruction.length > 160 ? `${instruction.slice(0, 157)}…` : instruction,
@@ -228,8 +231,8 @@ export function summarizeActivityLog(raw: string): StepActivitySummary {
   const upstream = (input?.upstream_outputs as Record<string, unknown> | undefined) || undefined
   const upstreamCount = countKeys(upstream)
   facts.push({
-    label: "Upstream inputs",
-    value: upstreamCount === 0 ? "None passed into this step" : `${upstreamCount} prior step(s)`,
+    label: "From earlier steps",
+    value: upstreamCount === 0 ? "None" : `${upstreamCount} ${upstreamCount === 1 ? "step" : "steps"}`,
   })
 
   const paramSources =
@@ -240,26 +243,20 @@ export function summarizeActivityLog(raw: string): StepActivitySummary {
       .slice(0, 4)
       .map(([key, spec]) => {
         if (spec && typeof spec === "object" && !Array.isArray(spec) && "from_step" in spec) {
-          const binding = spec as { from_step?: unknown; path?: unknown }
-          const path = Array.isArray(binding.path)
-            ? binding.path.map(String).join(".")
-            : ""
-          const fromStep = String(binding.from_step ?? "")
-          return `${humanizeKey(key)} ← ${fromStep}${path ? `.${path}` : ""}`
+          return `${humanizeKey(key)}: from an earlier step`
         }
         if (typeof spec === "string" && spec.startsWith("$")) {
-          return `${humanizeKey(key)} ← run param ${spec}`
+          return `${humanizeKey(key)}: set when the run starts`
         }
         const text = formatPrimitive(spec)
         return text ? `${humanizeKey(key)}: ${text}` : humanizeKey(key)
       })
-    facts.push({ label: "Bindings", value: bindings.join(" · ") })
+    facts.push({ label: "Values used", value: bindings.join("; ") })
   }
 
-  const errorMessage =
-    formatPrimitive(parsed.error_message) ||
-    formatPrimitive(parsed.errorMessage) ||
-    formatPrimitive(parsed.error)
+  // Kept as stored so known errors are still recognized; what's shown goes through summarizeStepError.
+  const errorMessage = [parsed.error_message, parsed.errorMessage, parsed.error]
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0)
   if (errorMessage) {
     const translated = summarizeStepError(errorMessage)
     facts.push({ label: "Error", value: translated?.title || errorMessage })
@@ -272,7 +269,7 @@ export function summarizeActivityLog(raw: string): StepActivitySummary {
       facts.push({ label: "Result", value: summarized.summary })
     }
   } else if (output == null && !errorMessage) {
-    facts.push({ label: "Result", value: "No output recorded" })
+    facts.push({ label: "Result", value: "Nothing recorded" })
   }
 
   const headline =
@@ -281,7 +278,7 @@ export function summarizeActivityLog(raw: string): StepActivitySummary {
       : action
         ? `${humanizeConnectorAction(action) || action} ran`
         : stepType
-          ? `${stepType} step`
+          ? stepKindLabel(stepType)
           : "Step activity"
 
   return {
@@ -333,6 +330,23 @@ export function summarizeStepActivity(logs: unknown): StepActivitySummary[] {
 export function humanizeConnectorAction(action: string | undefined): string | null {
   if (!action) return null
   const [vendor, ...rest] = action.split(".")
-  if (!vendor || rest.length === 0) return titleCase(action.replace(/\./g, " "))
-  return `${titleCase(vendor)} · ${titleCase(rest.join(" "))}`
+  if (!vendor || rest.length === 0) return plainLabel(action) || null
+  return `${plainLabel(vendor)}: ${plainLabel(rest.join("_")).toLowerCase()}`
+}
+
+const STEP_KIND_LABELS: Record<string, string> = {
+  approval: "Approval",
+  connector: "Changes a connected app",
+  invoke_tool: "Uses a connected app",
+  agent: "Agent",
+  council: "Agents decide together",
+  source: "Reads data",
+  task: "Task",
+  condition: "Decision",
+  decision: "Decision",
+}
+
+/** What kind of step it is, in words. */
+export function stepKindLabel(stepType: string): string {
+  return STEP_KIND_LABELS[stepType.toLowerCase()] ?? plainLabel(stepType, "Step")
 }

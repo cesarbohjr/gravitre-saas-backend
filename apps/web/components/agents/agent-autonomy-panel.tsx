@@ -11,6 +11,8 @@ import { useOrgAdmin } from "@/lib/use-org-admin"
 import { ProviderLogo } from "@/components/gravitre/provider-logo"
 import { formatVendorLabel } from "@/lib/connectors"
 import { cn } from "@/lib/utils"
+import { permissionPhrase } from "@/lib/agents-roster"
+import { plainLabel } from "@/lib/display-names"
 import {
   deriveAutonomyLabel,
   type CapabilitySnapshot,
@@ -24,21 +26,21 @@ import {
 export const AUTONOMY_LEVELS = [
   {
     id: "read_only",
-    label: "READ ONLY",
+    label: "Read only",
     icon: Eye,
-    summary: "Can inspect and analyze only.",
+    summary: "Can look things up, but can't change anything.",
   },
   {
     id: "write_with_approval",
-    label: "ACT WITH APPROVAL",
+    label: "Acts with approval",
     icon: Hand,
-    summary: "Write actions are prepared and require human approval.",
+    summary: "Prepares changes and waits for a person to approve them.",
   },
   {
     id: "autonomous",
-    label: "ACT WITHIN POLICY",
+    label: "Acts within your rules",
     icon: Zap,
-    summary: "Only explicitly policy-authorized actions may run unattended.",
+    summary: "Makes only the changes your rules allow without asking.",
   },
 ] as const
 
@@ -104,6 +106,7 @@ export function AgentAutonomyPanel({
   const {
     data: profile,
     error: profileError,
+    isLoading: profileLoading,
     mutate: mutateProfile,
   } = useSWR<CapabilityProfile>(
     agentId ? `/api/agents/${agentId}/capabilities` : null,
@@ -139,16 +142,11 @@ export function AgentAutonomyPanel({
   const level = status
     ? (AUTONOMY_LEVELS.find((l) => l.id === effectiveLevel) ?? null)
     : null
-  const kinds =
-    status?.effective?.allowedActionKinds ?? record?.allowedActionKinds ?? []
   const patterns =
     status?.effective?.allowedToolPatterns ?? record?.allowedToolPatterns ?? []
   const overrides = Object.entries(record?.approvalRuleOverrides ?? {})
   const connectors = profile?.allowedConnectors ?? []
-  const canWrite = level
-    ? level.id !== "read_only" &&
-      kinds.some((k) => k === "write" || k === "delete")
-    : false
+  const missing = profileLoading || isLoading ? "Loading…" : "Not available right now"
 
   return (
     <section
@@ -165,15 +163,13 @@ export function AgentAutonomyPanel({
             id="agent-autonomy-heading"
             className="text-[13px] font-semibold text-foreground"
           >
-            Autonomy and access
+            What this agent can do on its own
           </h3>
-          <p className="mt-0.5 text-[12px] text-muted-foreground">
-            What policy lets this agent read, execute and change.
-          </p>
         </div>
         {record?.updatedAt ? (
           <span className="text-[11.5px] text-muted-foreground">
-            Policy updated {new Date(record.updatedAt).toLocaleDateString()}
+            Rules updated{" "}
+            {new Date(record.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
           </span>
         ) : null}
       </header>
@@ -197,7 +193,7 @@ export function AgentAutonomyPanel({
       ) : null}
       {error || profileError || snapshotError ? (
         <WorkSectionErrorCard
-          title="Could not refresh policy evidence"
+          title="Could not refresh this agent's rules"
           error={error || profileError || snapshotError}
           onRetry={() => {
             void mutate()
@@ -207,14 +203,14 @@ export function AgentAutonomyPanel({
         />
       ) : null}
       {isLoading && !status ? (
-        <p className="py-2 text-sm text-muted-foreground">Loading policy…</p>
+        <p className="py-2 text-sm text-muted-foreground">Loading rules…</p>
       ) : null}
       <div
         role="img"
         aria-label={
           level
-            ? `Autonomy: ${level.label}`
-            : "Autonomy: governed by organization policy"
+            ? `What this agent can do on its own: ${level.label}`
+            : "What this agent can do on its own: set by your organization's rules"
         }
         className="relative grid grid-cols-1 gap-px sm:grid-cols-3 overflow-hidden rounded-[10px] border border-[color:var(--g-border-default)] bg-[color:var(--g-border-subtle)] dark:border-[color:var(--graphite-700)]"
       >
@@ -263,55 +259,47 @@ export function AgentAutonomyPanel({
       {!isLoading && !level ? (
         <p className="mt-2 text-[12px] text-muted-foreground">
           {error
-            ? "Identity policy could not be loaded."
-            : "No agent identity policy set. Organization approval policy governs every action."}
+            ? "This agent's rules could not be loaded."
+            : "This agent has no rules of its own. Your organization's approval rules apply."}
         </p>
       ) : null}
 
       <dl className="mt-2">
         <Row label="Can read">
           <Chips
-            items={profile?.availableReadActions ?? []}
+            items={(profile?.availableReadActions ?? []).map(permissionPhrase)}
             empty={
               !profile
-                ? "Not reported"
-                : kinds.includes("read")
-                  ? "Read allowed; no connector scopes granted"
-                  : "—"
+                ? missing
+                : "No app data yet"
             }
           />
         </Row>
-        <Row label="Can execute">
+        <Row label="Can change">
           {level?.id === "read_only" ? (
             <span className="text-muted-foreground">
-              Nothing — read-only policy
+              Nothing
             </span>
           ) : (
             <Chips
-              items={profile?.availableWriteActions ?? []}
-              empty={
-                !profile
-                  ? "Not reported"
-                  : canWrite
-                    ? "Writes allowed; no connector write scopes granted"
-                    : "—"
-              }
+              items={(profile?.availableWriteActions ?? []).map(permissionPhrase)}
+              empty={!profile ? missing : "Nothing in your apps yet"}
             />
           )}
         </Row>
-        <Row label="Requires approval">
+        <Row label="Needs approval">
           {level?.id === "write_with_approval" ? (
-            <span>Every write action</span>
+            <span>Every change</span>
           ) : level?.id === "autonomous" ? (
             <span className="text-muted-foreground">
-              Only explicitly policy-authorized actions can run unattended;
+              Anything your rules don&apos;t allow, and all
               high-risk actions still require approval.
             </span>
           ) : level?.id === "read_only" ? (
-            <span className="text-muted-foreground">Not applicable</span>
+            <span className="text-muted-foreground">Nothing to approve</span>
           ) : (
             <span className="text-muted-foreground">
-              Set by organization policy
+              Set by your organization&apos;s rules
             </span>
           )}
           {overrides.length ? (
@@ -322,16 +310,14 @@ export function AgentAutonomyPanel({
                   className="flex items-center gap-1.5 text-[12px] text-muted-foreground"
                 >
                   <ShieldCheck className="h-3 w-3" aria-hidden />
-                  <span className="font-mono text-[11.5px] text-foreground">
-                    {kind}
-                  </span>
-                  : {OVERRIDE_LABEL[rule] ?? rule}
+                  <span className="text-foreground">{permissionPhrase(kind)}:</span>{" "}
+                  {OVERRIDE_LABEL[rule] ?? plainLabel(rule)}
                 </li>
               ))}
             </ul>
           ) : null}
         </Row>
-        <Row label="Where it can act">
+        <Row label="Apps">
           {connectors.length ? (
             <span className="flex flex-wrap gap-2">
               {connectors.map((c) => (
@@ -347,16 +333,13 @@ export function AgentAutonomyPanel({
           ) : (
             <span className="text-muted-foreground">
               {profile
-                ? "No connector permissions granted"
-                : "Connector permissions not reported"}
+                ? "None allowed yet"
+                : missing}
             </span>
           )}
           {patterns.length ? (
             <span className="mt-1 block text-[12px] text-muted-foreground">
-              Tools limited to:{" "}
-              <span className="font-mono text-[11.5px]">
-                {patterns.join(", ")}
-              </span>
+              Limited to: {patterns.map(permissionPhrase).join(", ")}
             </span>
           ) : null}
         </Row>
@@ -378,46 +361,17 @@ export function AgentAutonomyPanel({
               {status?.usageToday ? (
                 <span className="text-muted-foreground">
                   {" "}
-                  · used today {status.usageToday.actions} actions
+                  · {status.usageToday.actions} used today
                 </span>
               ) : null}
             </span>
           ) : (
             <span className="text-muted-foreground">
-              {status ? "No limits set" : "Daily limits not reported"}
+              {status ? "No limits set" : missing}
             </span>
           )}
         </Row>
       </dl>
-    </section>
-  )
-}
-
-/**
- * Strength radar slot. The backend has no measured per-dimension strength
- * scores, so this states that plainly instead of drawing a shape.
- */
-export function AgentStrengthProfile({ className }: { className?: string }) {
-  return (
-    <section
-      aria-labelledby="agent-strength-heading"
-      data-review-surface="agent-strength"
-      className={cn(
-        "border-y border-[color:var(--g-border-default)] py-3",
-        className,
-      )}
-    >
-      <h3
-        id="agent-strength-heading"
-        className="text-[13px] font-semibold text-foreground"
-      >
-        Strength profile
-      </h3>
-      <p className="mt-1 text-[12px] text-muted-foreground">
-        Not measured. Gravitre does not yet score agents per dimension
-        (reasoning, research, execution, reliability), so no radar is drawn.
-        Success rate is the only measured performance signal.
-      </p>
     </section>
   )
 }

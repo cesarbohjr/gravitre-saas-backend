@@ -15,10 +15,10 @@ describe("status-language (Phase 2.5 — honest status translation)", () => {
   it("distinguishes artifact and deployment metadata from runtime evidence", () => {
     expect(describeStatus("untrained").phrase).toBe("Needs training")
     expect(describeStatus("training").phrase).toBe("Learning from your data")
-    expect(describeStatus("trained").phrase).toBe("Trained artifact available")
-    expect(describeStatus("deployed").phrase).toBe("Version deployed")
-    expect(describeStatus("trained").detail).toContain("does not establish successful inference")
-    expect(describeStatus("deployed").detail).toContain("requires separate evidence")
+    expect(describeStatus("trained").phrase).toBe("Trained")
+    expect(describeStatus("deployed").phrase).toBe("Live")
+    expect(describeStatus("trained").detail).toContain("hasn’t been shown to improve results")
+    expect(describeStatus("deployed").detail).toContain("checked separately")
     expect(describeStatus("evaluating").phrase).toBe("Checking performance")
     expect(describeStatus("stale").phrase).toBe("Needs updating")
     expect(describeStatus("failed").phrase).toBe("Training needs attention")
@@ -26,19 +26,19 @@ describe("status-language (Phase 2.5 — honest status translation)", () => {
   })
 
   it("is case- and whitespace-insensitive on real API status strings", () => {
-    expect(describeStatus(" TRAINED ").phrase).toBe("Trained artifact available")
+    expect(describeStatus(" TRAINED ").phrase).toBe("Trained")
     expect(describeStatus("Heuristic").phrase).toBe("Estimating with rules")
   })
 
   it("never fabricates a friendly phrase for a genuinely unmapped status — humanizes and discloses the gap", () => {
     const result = describeStatus("some_new_status_nobody_mapped_yet")
-    expect(result.phrase).toBe("Some New Status Nobody Mapped Yet")
-    expect(result.detail).toContain("No business-language mapping exists yet")
+    expect(result.phrase).toBe("Some new status nobody mapped yet")
+    expect(result.detail).toBe("")
   })
 
   it("falls back honestly for null/undefined/empty status", () => {
-    expect(describeStatus(null).phrase).toBe("Status unknown")
-    expect(describeStatus(undefined).phrase).toBe("Status unknown")
-    expect(describeStatus("").phrase).toBe("Status unknown")
+    expect(describeStatus(null).phrase).toBe("Not checked yet")
+    expect(describeStatus(undefined).phrase).toBe("Not checked yet")
+    expect(describeStatus("").phrase).toBe("Not checked yet")
   })
 })

@@ -5,7 +5,7 @@ import { HANDOFF_LOST, parseHandoffLink, redeemHandoff, redemptionMessage, takeV
 import { desktopRelease, type DesktopRelease } from "./lib/api"
 import { BUILD_PROFILE } from "./lib/profile"
 import { updatePlan } from "./lib/update"
-import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
+import { Avatar, Icon, Mark, WorkspaceTile, type IconName } from "./ui"
 import { CommandBar, LinkPromptCard, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
 import { SignIn, SignedIn, Unsupported } from "./views/SignIn"
 import { Home } from "./views/Home"
@@ -78,7 +78,7 @@ function UpdateBanner({ latest, notes }: { latest: string; notes: string | null 
           What's new ↗
         </button>
       ) : null}
-      <button className="btn btn-p btn-sm" onClick={() => web("/download")}>
+      <button className="btn btn-k btn-sm" onClick={() => web("/download")}>
         Download update
       </button>
       <button className="ib" aria-label="Dismiss" onClick={() => setDismissed(true)}>
@@ -139,8 +139,8 @@ function Rail() {
     return (
       <nav className="crail" aria-label="Main">
         <span style={{ height: 6 }} />
-        <MarkTile size={24} />
-        <span style={{ height: 14 }} />
+        <Mark width={28} height={16} color="#19c37d" />
+        <span style={{ height: 18 }} />
         {NAV.map(([v, label, icon]) => (
           <button key={v} className={`cn ${view === v ? "on" : ""}`} aria-current={view === v ? "page" : undefined} aria-label={label} title={label} onClick={() => go(v)}>
             <Icon name={icon} />
@@ -162,7 +162,7 @@ function Rail() {
   return (
     <nav className="rail" aria-label="Main">
       <div className="brand">
-        <MarkTile size={24} />
+        <Mark width={28} height={16} color="#19c37d" />
         <span style={{ fontWeight: 600, fontSize: 15 }}>Gravitre</span>
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -186,15 +186,15 @@ function Rail() {
       </div>
       <button className="wsbox" onClick={() => setOverlay("ws")} aria-label={`Switch workspace, current ${wsName}`}>
         <WorkspaceTile name={wsName} />
-        <span className="ell" style={{ flex: 1, textAlign: "left", fontSize: 13, fontWeight: 600 }}>
+        <span className="wrap" style={{ flex: 1, textAlign: "left", fontSize: 13, fontWeight: 600 }}>
           {wsName}
         </span>
         <Icon name="chevrons" size={14} style={{ color: "var(--t3)" }} />
       </button>
       <button className={`mebtn ${view === "settings" ? "on" : ""}`} onClick={() => setOverlay("user")} aria-label="Account menu">
         <Avatar name={me?.name || "You"} size={24} color="var(--carbon)" />
-        <span className="ell" style={{ flex: 1, fontSize: 13 }}>
-          {view === "settings" ? "Settings" : me?.name || "Account"}
+        <span className="wrap" style={{ flex: 1, fontSize: 13 }}>
+          {me?.name || "Account"}
         </span>
       </button>
     </nav>

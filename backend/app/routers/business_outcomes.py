@@ -6,6 +6,7 @@ all receive the same DTO from these endpoints.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -16,6 +17,8 @@ from app.auth.dependencies import get_current_user, get_environment_context, get
 from app.config import Settings, get_settings
 from app.services.business_outcome.pipeline import PipelineContext, run_business_outcome_pipeline
 from app.workflows.repository import get_run_with_steps, get_supabase_client
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/business-outcomes", tags=["business-outcomes"])
 
@@ -39,7 +42,7 @@ def list_business_outcomes(
         client.table("workflow_runs")
         .select(
             "id, status, approval_status, required_approvals, created_at, completed_at, "
-            "error_message, parameters, definition_snapshot, environment"
+            "error_message, parameters, definition_snapshot, environment, workflow_id, triggered_by"
         )
         .eq("org_id", org_id)
         .eq("environment", environment_name)
@@ -62,7 +65,26 @@ def list_business_outcomes(
         if lifecycle_state and dto.get("lifecycleState") != lifecycle_state:
             continue
         items.append(dto)
+    _name_outcomes(client, org_id, items, {str(row["id"]): row for row in rows})
     return {"businessOutcomes": items, "count": len(items)}
+
+
+def _name_outcomes(client: Any, org_id: str, items: list[dict[str, Any]], runs: dict[str, dict[str, Any]]) -> None:
+    """Add the workflow's name and who started it. A name we can't read is left out, never replaced by an id."""
+    from app.services.activity_feed_service import workflow_names
+    from app.services.decision_queue_enrichment import member_labels
+
+    shown = {str(item.get("id")): runs.get(str(item.get("id"))) or {} for item in items}
+    try:
+        workflows = workflow_names(client, org_id, {str(r["workflow_id"]) for r in shown.values() if r.get("workflow_id")})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("outcome workflow name lookup failed error=%s", type(exc).__name__)
+        workflows = {}
+    people = member_labels(client, {str(r["triggered_by"]) for r in shown.values() if r.get("triggered_by")})
+    for item in items:
+        run = shown[str(item.get("id"))]
+        item["workflowName"] = workflows.get(str(run.get("workflow_id") or ""))
+        item["requestedByName"] = people.get(str(run.get("triggered_by") or ""))
 
 
 def _project_from_run(

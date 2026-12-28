@@ -83,3 +83,56 @@ def test_recent_activity_distinguishes_empty_from_unavailable(monkeypatch):
             response = client.get("/api/activity/recent")
             assert response.status_code == 503
             assert response.json() == {"detail": "Activity feed unavailable"}
+
+
+def _run_feed(broken: bool = False):
+    calls: list[tuple] = []
+    data = {
+        "activity_events": [
+            {"id": "a1", "event_type": "run_completed", "title": "Workflow run completed", "status": "completed",
+             "entity_type": "workflow_run", "entity_id": "r1", "metadata": {"notification_id": "n1"}},
+            {"id": "a2", "event_type": "run_completed", "title": "Workflow run finished with partial success",
+             "status": "completed", "entity_type": "workflow_run", "entity_id": "r2"},
+            {"id": "a3", "event_type": "run_completed", "title": "Workflow run completed", "status": "completed",
+             "entity_type": "workflow_run", "entity_id": "r3"},
+        ],
+        "workflow_runs": [{"id": "r1", "workflow_id": "w1"}, {"id": "r2", "workflow_id": "w2"}],
+        "workflows": [{"id": "w1", "name": "Close stalled tickets"}],
+        "workflow_defs": [{"id": "w2", "name": "Weekly digest"}],
+    }
+
+    class Query:
+        def __init__(self, table):
+            self.table = table
+
+        def __getattr__(self, method):
+            def step(*args, **_kwargs):
+                calls.append((self.table, method, args))
+                return self
+            return step
+
+        def execute(self):
+            if broken and self.table == "workflow_runs":
+                raise ConnectionError("down")
+            return SimpleNamespace(data=data[self.table])
+
+    return SimpleNamespace(table=Query), calls
+
+
+def test_run_entries_name_their_workflow_and_never_show_partial_as_done():
+    client, calls = _run_feed()
+    rows = list_recent_activity(client, org_id="org-1", user_id="user-1")
+
+    assert [r["metadata"].get("workflow_name") for r in rows] == ["Close stalled tickets", "Weekly digest", None]
+    assert rows[0]["metadata"]["notification_id"] == "n1"
+    assert [r["status"] for r in rows] == ["completed", "partial_success", "completed"]
+    # Every lookup stays inside the workspace.
+    for table in ("activity_events", "workflow_runs", "workflows", "workflow_defs"):
+        assert (table, "eq", ("org_id", "org-1")) in calls
+
+
+def test_failed_name_lookup_keeps_the_feed():
+    client, _ = _run_feed(broken=True)
+    rows = list_recent_activity(client, org_id="org-1", user_id="user-1")
+    assert [r["id"] for r in rows] == ["a1", "a2", "a3"]
+    assert rows[1]["status"] == "partial_success"

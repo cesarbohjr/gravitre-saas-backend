@@ -104,7 +104,7 @@ export function EnterpriseRoi({ isAdmin }: { isAdmin: boolean }) {
   return (
     <>
       <div className="ent-intro">
-        <p>What each agent costs against the labor value of the work it finished. Set your team&apos;s hourly rate to tune the estimate.</p>
+        <p>What each agent costs against the value of the work it finished.</p>
         <div className="ent-actions" style={{ alignItems: "center" }}>
           <label className="ent-rate">
             Hourly rate
@@ -158,7 +158,7 @@ export function EnterpriseRoi({ isAdmin }: { isAdmin: boolean }) {
                 <b>Set your hourly rate</b>
                 <p>
                   {isAdmin
-                    ? "Enter what an hour of your team's time costs, fully loaded. Labor value is calculated from it, nothing is assumed."
+                    ? "Enter what an hour of your team's time costs to see labor value."
                     : "An admin needs to set the team's hourly rate before labor value can be shown."}
                 </p>
               </div>
@@ -244,7 +244,7 @@ export function EnterpriseRoi({ isAdmin }: { isAdmin: boolean }) {
                   {data.hiddenWithoutEstimate > 0
                     ? ` ${data.hiddenWithoutEstimate} ${data.hiddenWithoutEstimate === 1 ? "agent" : "agents"} with finished tasks ${data.hiddenWithoutEstimate === 1 ? "is" : "are"} hidden until minutes per task are set.`
                     : ""}{" "}
-                  Cost is measured model spend. Labor value is an estimate from your inputs.
+                  Cost is what was spent. Labor value is an estimate.
                 </div>
               </section>
             </>

@@ -25,7 +25,7 @@ describe("the same receipt on replay counts once", () => {
   it("one run listing the same outcome twice shows one verified result", () => {
     const [row] = buildLedger(records([run("r1", [ok("o1", "rcpt_1"), ok("o1", "rcpt_1")])]))
     expect(row.effects).toHaveLength(1)
-    expect(runTrace(row)[2].text).toBe("Confirmed by the source system")
+    expect(runTrace(row)[1].text).toBe("Confirmed in the connected app")
   })
 
   it("two distinct outcomes in one run stay two", () => {
@@ -39,10 +39,10 @@ describe("the same receipt on replay counts once", () => {
       ["r2", false],
       ["r1", true],
     ])
-    expect(runTrace(rows[1])[2].text).toBe("Same receipt as a newer run listed here: one result, not two")
+    expect(runTrace(rows[1])[1].text).toBe("Same result as a newer run here. It's one change, not two")
     expect(countBy(rows).verified).toBe(1)
     expect(ledgerNotes({ linkedRecords: records([]), attributionStatus: "available" }, rows)).toContain(
-      "A receipt appears on more than one run. It's one result, and it's counted once here.",
+      "Two runs share one result. It's counted once.",
     )
   })
 

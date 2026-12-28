@@ -34,22 +34,22 @@ const METHODS: {
   {
     value: "majority_vote",
     label: "Majority vote",
-    hint: "Use the position supported by most council participants.",
+    hint: "Goes with what most agents support.",
   },
   {
     value: "unanimous",
     label: "Unanimous",
-    hint: "Seek agreement across all council participants.",
+    hint: "Looks for agreement from every agent.",
   },
   {
     value: "weighted_vote",
     label: "Weighted vote",
-    hint: "Weight reported council opinions by their confidence estimates.",
+    hint: "Counts more confident agents for more.",
   },
   {
     value: "chair_decides",
     label: "Chair decides",
-    hint: "Use the chair's position when the council reports one.",
+    hint: "The coordinator has the final say.",
   },
 ]
 type Draft = { id: number; agentId: string; task: string }
@@ -182,7 +182,7 @@ export function StartSwarmDialog({
     try {
       const org = await ensureSelectedOrg(true)
       if (!org)
-        throw new Error("Workspace membership is required to start a run.")
+        throw new Error("You need to be a member of this workspace to start a run.")
       const run = await agentSwarmApi.start({
         parentAgentId,
         objective: objective.trim(),
@@ -198,7 +198,7 @@ export function StartSwarmDialog({
       onStarted(run.id)
     } catch {
       setError(
-        "Could not start this run. Your objective and subtasks are retained; try again.",
+        "Could not start this run. Your text is kept. Try again.",
       )
     } finally {
       lock.current = false
@@ -212,13 +212,12 @@ export function StartSwarmDialog({
         data-composition="create"
       >
         <DialogHeader>
-          <p className={TYPE.eyebrow}>Coordinate / New run</p>
+          <p className={TYPE.eyebrow}>New run</p>
           <DialogTitle className="font-sans">
-            Give each agent a clear part
+            Start a multi-agent run
           </DialogTitle>
           <DialogDescription>
-            Set one objective, divide the work, then review the council’s
-            reported recommendation. Starting a run dispatches the subtasks.
+            Set one question and split the work. The agents start as soon as you do.
           </DialogDescription>
         </DialogHeader>
         {loadingAgents ? (
@@ -234,7 +233,7 @@ export function StartSwarmDialog({
               className="min-h-11"
               onClick={() => void retryAgents()}
             >
-              Retry agents
+              Try again
             </Button>
           </div>
         ) : null}
@@ -246,15 +245,14 @@ export function StartSwarmDialog({
         {installsError ? (
           <div className="text-sm text-muted-foreground">
             <p>
-              Pack preferences are unavailable. You can choose workspace agents
-              below.
+              Suggested agents aren’t available. Choose agents below.
             </p>
             <Button
               variant="ghost"
               className="min-h-11"
               onClick={() => void retryInstalls()}
             >
-              Retry pack preferences
+              Try again
             </Button>
           </div>
         ) : null}
@@ -311,10 +309,8 @@ export function StartSwarmDialog({
             </div>
           </div>
           <p className={TYPE.meta}>
-            Roster suggestions use available workspace agents and pack
-            preferences. You can change every role.{" "}
-            {METHODS.find((m) => m.value === decisionMethod)?.hint} Council
-            confidence is an estimate, not proof of execution.
+            
+            {METHODS.find((m) => m.value === decisionMethod)?.hint}
           </p>
           <section className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -335,7 +331,7 @@ export function StartSwarmDialog({
                 }}
               >
                 <Plus className="mr-1 h-4 w-4" />
-                Add subtask
+                Add a part
               </Button>
             </div>
             {subtasks.map((s, index) => (
@@ -354,7 +350,7 @@ export function StartSwarmDialog({
                 <div className="min-w-0 space-y-2">
                   <div className="flex items-center gap-2">
                     <label className="sr-only" htmlFor={`swarm-worker-${s.id}`}>
-                      Agent for subtask {index + 1}
+                      Agent for part {index + 1}
                     </label>
                     <select
                       id={`swarm-worker-${s.id}`}
@@ -374,7 +370,7 @@ export function StartSwarmDialog({
                     <Button
                       variant="ghost"
                       className="min-h-11 min-w-11 shrink-0"
-                      aria-label={`Remove subtask ${index + 1}`}
+                      aria-label={`Remove part ${index + 1}`}
                       disabled={subtasks.length === 1}
                       onClick={() =>
                         setSubtasks((rows) =>
@@ -387,7 +383,7 @@ export function StartSwarmDialog({
                   </div>
                   <Input
                     className="min-h-11"
-                    aria-label={`Task for subtask ${index + 1}`}
+                    aria-label={`Task for part ${index + 1}`}
                     value={s.task}
                     onChange={(e) => update(s.id, { task: e.target.value })}
                     placeholder="Describe this agent’s part"
@@ -396,7 +392,7 @@ export function StartSwarmDialog({
               </div>
             ))}
             <p className={TYPE.meta}>
-              Complete every subtask or remove it before starting.
+              Fill in every part or remove it before starting.
             </p>
           </section>
         </fieldset>

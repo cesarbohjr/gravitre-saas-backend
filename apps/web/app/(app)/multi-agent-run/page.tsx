@@ -28,6 +28,7 @@ import { ensureSelectedOrg } from "@/lib/org-context"
 import { formatSwarmReadableText } from "@/lib/swarm-result-format"
 import { DEPARTMENT_BY_ID, normalizeAgentsPayload, toRosterAgent, type RosterAgent } from "@/lib/agents-roster"
 import type { AgentSwarmRun } from "@/types/api"
+import { plainLabel } from "@/lib/display-names"
 import { cn } from "@/lib/utils"
 import { DepartmentGlyph } from "@/components/agents/department-icon"
 
@@ -60,7 +61,7 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 function deptName(id: AgentDepartmentId) {
-  return DEPARTMENT_BY_ID.get(id)?.name ?? id
+  return DEPARTMENT_BY_ID.get(id)?.name ?? plainLabel(id)
 }
 
 function relative(iso: string | null | undefined) {
@@ -132,7 +133,7 @@ function MultiAgentRunContent() {
         .then((id) => {
           if (!cancelled) {
             setOrgId(id)
-            if (!id) setOrgError("Workspace membership is required to load runs.")
+            if (!id) setOrgError("You need to be a member of this workspace to see its runs.")
           }
         })
         .catch(() => {
@@ -267,7 +268,7 @@ function MultiAgentRunContent() {
                   <AskGravitreSummonButton
                     className="rs-ask"
                     label="Review this run"
-                    prompt="Review the selected multi-agent run’s reported contributions, disagreements and final recommendation."
+                    prompt="Review what each agent said in this run, where they disagreed, and the final recommendation."
                   />
                 ) : null}
                 <button type="button" className="gv-btn outline" onClick={refresh} disabled={!orgId || isValidating}>
@@ -318,7 +319,7 @@ function MultiAgentRunContent() {
                 </span>
                 <span className="v">
                   {data ? stats.completed : "–"}
-                  <small>last 30</small>
+                  {data ? <small>of the last 30</small> : null}
                 </span>
               </button>
               <button
@@ -333,7 +334,7 @@ function MultiAgentRunContent() {
                 </span>
                 <span className="v">
                   {data ? stats.review : "–"}
-                  <small>{stats.review > 0 ? "to review" : "All clear"}</small>
+                  {data ? <small>{stats.review > 0 ? "to review" : "All clear"}</small> : null}
                 </span>
               </button>
             </div>
@@ -342,10 +343,12 @@ function MultiAgentRunContent() {
           <section aria-labelledby="latest-heading" className="as-dark ma-latest">
             <div className="ma-latest-head">
               <span className="eb">Latest recommendation</span>
-              <span className="ma-latest-pill">
-                <i />
-                {data ? latestPill : "Loading"}
-              </span>
+              {data || !error ? (
+                <span className="ma-latest-pill">
+                  <i />
+                  {data ? latestPill : "Loading"}
+                </span>
+              ) : null}
             </div>
             <div className="ma-latest-body">
               <span className="ma-latest-ic">
@@ -372,13 +375,15 @@ function MultiAgentRunContent() {
                     </button>
                   </div>
                 </>
+              ) : !data ? (
+                <h2 id="latest-heading">{error ? "Not available right now" : "Loading your runs"}</h2>
               ) : (
                 <>
-                  <h2 id="latest-heading">No council runs yet</h2>
-                  <p>When your agents agree on their first recommendation, it will be featured right here.</p>
+                  <h2 id="latest-heading">No recommendation yet</h2>
+                  <p>Your agents&apos; first recommendation will appear here.</p>
                   <div className="ma-actions">
                     <button type="button" className="as-gbtn" onClick={() => startStarter(pick)} disabled={!orgId}>
-                      Start your first run
+                      {runs.length ? "Start a run" : "Start your first run"}
                     </button>
                   </div>
                 </>
@@ -397,7 +402,7 @@ function MultiAgentRunContent() {
         {error ? (
           <WorkSectionErrorCard
             title="Couldn't load multi-agent runs"
-            message="We couldn't fetch your run history. Check your connection and try again."
+            message="Check your connection and try again."
             error={error}
             onRetry={() => void mutate()}
           />
@@ -405,7 +410,7 @@ function MultiAgentRunContent() {
         {agentsError ? (
           <WorkSectionErrorCard
             title="Couldn't load your agents"
-            message="The council preview needs your roster. Try again."
+            message="Check your connection and try again."
             error={agentsError}
             onRetry={() => void mutateAgents()}
           />
@@ -421,9 +426,6 @@ function MultiAgentRunContent() {
                 </h2>
                 <span className="n">{agentsData ? councilSize : ""}</span>
               </div>
-              <p className="as-copy">
-                Agents from different departments split one question, talk it through and agree on one recommendation.
-              </p>
             </div>
             <ol className="ma-steps">
               {[
@@ -447,8 +449,8 @@ function MultiAgentRunContent() {
                 <path d="M12 8v5M12 16h.01" />
               </svg>
               <span>
-                A recommendation is advice, not proof that anything was done. Actions still wait for your approval, and your{" "}
-                <Link href={APP_ROUTES.training}>guardrails</Link> apply inside every run.
+                A recommendation is advice. Actions still wait for your approval, and your{" "}
+                <Link href={APP_ROUTES.training}>guardrails</Link> apply.
               </span>
             </div>
             <button
@@ -499,8 +501,8 @@ function MultiAgentRunContent() {
             </div>
             <p className="as-copy">
               {runs.length === 0
-                ? "Nothing yet. Preview a starter question in the council above, then run it."
-                : "Your latest 30 council runs. Open one to see each agent's part, the evidence and the recommendation."}
+                ? "No runs yet. Pick a question to start."
+                : "Your latest 30 runs."}
             </p>
             <div role="group" aria-label="Filter runs" className="as-filter">
               {FILTERS.map((f) => (
@@ -632,7 +634,7 @@ function RunCard({ run, selected, onSelect }: { run: AgentSwarmRun; selected: bo
         <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
           <span className="ma-card-title">{run.objective}</span>
           <span className="ma-card-sub">
-            {[agents > 0 ? `${agents} agents` : null, when].filter(Boolean).join(" · ") || "Not reported"}
+            {[agents > 0 ? `${agents} ${agents === 1 ? "agent" : "agents"}` : null, when].filter(Boolean).join(" · ")}
           </span>
         </div>
       </div>
@@ -643,7 +645,7 @@ function RunCard({ run, selected, onSelect }: { run: AgentSwarmRun; selected: bo
       ) : null}
       <div className="ma-card-foot">
         <span className={cn("gv-pill", run.status === "completed" ? "brand" : run.status === "failed" ? "red" : active ? "blue" : "neutral")}>
-          {STATUS_LABEL[run.status] ?? "Not reported"}
+          {STATUS_LABEL[run.status] ?? "Status not available"}
         </span>
         <span className="ma-card-sub">Open</span>
       </div>

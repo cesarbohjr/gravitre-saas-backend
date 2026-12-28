@@ -65,7 +65,7 @@ export function DayView({
           </p>
           <p className="text-xs text-muted-foreground">
             {dayOccurrences.length === 0
-              ? "No items scheduled — full day timeline kept open"
+              ? "Nothing scheduled"
               : `${dayOccurrences.length} item${dayOccurrences.length === 1 ? "" : "s"}`}
           </p>
         </div>

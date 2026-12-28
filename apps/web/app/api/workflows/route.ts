@@ -53,6 +53,19 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/** Names are unique in a workspace. A second "New workflow" becomes "New workflow 2" instead of a workflow that can't be edited. */
+async function freeWorkflowName(supabase: ReturnType<typeof createSupabaseRouteClient>, orgId: string, wanted: string) {
+  const name = wanted.trim() || "New workflow"
+  const lists = await Promise.all(
+    ["workflow_defs", "workflows"].map((table) => supabase.from(table).select("name").eq("org_id", orgId)),
+  )
+  const taken = new Set(lists.flatMap(({ data }) => ((data ?? []) as Array<{ name: string | null }>).map((row) => row.name)))
+  for (let n = 1; ; n += 1) {
+    const candidate = n === 1 ? name : `${name} ${n}`
+    if (!taken.has(candidate)) return candidate
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const supabase = createSupabaseRouteClient(request)
@@ -67,7 +80,7 @@ export async function POST(request: NextRequest) {
 
     const insertPayload = {
       org_id: orgId,
-      name: String(snake.name ?? "New Workflow"),
+      name: await freeWorkflowName(supabase, orgId, String(snake.name ?? "New workflow")),
       description: (snake.description as string | undefined) ?? null,
       status: "draft",
       environment: (snake.environment as string | undefined) ?? "production",

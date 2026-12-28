@@ -7,6 +7,7 @@
  *   run, and is replay-safe for the same inputs (Core fingerprints them; there is no
  *   Idempotency-Key). An unknown outcome is settled by calling `resolve` again, never by assuming.
  */
+import { plainLabel } from "@/lib/display-names"
 import { classifyWriteFailure } from "@/lib/write-outcome"
 import { ApiRequestError, type ObjectivePeriod, type ObjectivePromotionRequest, type ObjectiveResolution } from "@/lib/api"
 
@@ -48,7 +49,7 @@ function alternativesOf(contract: Record<string, unknown> | null): { metricKey: 
   return list.flatMap((c) => {
     const o = obj(c)
     const key = str(o?.metricKey)
-    return key ? [{ metricKey: key, label: str(o?.label) ?? key.replace(/_/g, " ") }] : []
+    return key ? [{ metricKey: key, label: str(o?.label) ?? plainLabel(key) }] : []
   })
 }
 
@@ -61,7 +62,7 @@ export function readPreview(resolution: ObjectiveResolution): PromotionPreview {
   const metricKey = str(contract?.metricKey)
   const plan = obj(brief?.plan)
   if (resolution.status === "clarification_required" || !metricKey || !plan) {
-    return { kind: "clarify", question: str(contract?.question) ?? summary ?? "Core needs more detail before this goal can be measured.", alternatives: alternativesOf(contract) }
+    return { kind: "clarify", question: str(contract?.question) ?? summary ?? "Gravitre needs more detail before it can measure this goal.", alternatives: alternativesOf(contract) }
   }
   const target = obj(contract?.target)
   const period = isPeriod(target?.period) ? target.period : "month"
@@ -73,7 +74,7 @@ export function readPreview(resolution: ObjectiveResolution): PromotionPreview {
   return {
     kind: "ready",
     metricKey,
-    metricLabel: str(contract?.metricLabel) ?? metricKey.replace(/_/g, " "),
+    metricLabel: str(contract?.metricLabel) ?? plainLabel(metricKey),
     unit: str(contract?.unit),
     target: relative ? null : num(target?.value),
     period,
@@ -117,7 +118,7 @@ export function promotionFailure(err: unknown): PromotionFailure {
       return { kind: "stale", message: "This goal changed since you opened it, or it's no longer a draft. Reload it and review again." }
     if (err.status === 403) return { kind: "refused", message: "Only owners and admins can make a goal measurable." }
     if (err.status === 404) return { kind: "refused", message: "This goal isn't in the current workspace. Nothing was changed." }
-    if (err.status === 422) return { kind: "refused", message: err.message || "Core can't measure this metric or target. Pick another and preview again." }
+    if (err.status === 422) return { kind: "refused", message: err.message || "Gravitre can't measure this. Pick another measure or target and preview again." }
   }
   if (err instanceof TypeError || (err instanceof DOMException && err.name === "AbortError")) return { kind: "unknown" }
   // Timeouts, an answer withheld after a workspace switch, and errors without a status may have

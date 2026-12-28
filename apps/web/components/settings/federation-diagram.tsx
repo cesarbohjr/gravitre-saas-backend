@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * "Your org, Mutual consent, Partner org" diagram from the Federation design
+ * "You, Mutual consent, Partner" diagram from the Federation design
  * (p17), ported as JSX. Colours come from the kit's --gs-* tokens so it reads
  * in light and dark; the moving dot is skipped for reduced motion.
  */
@@ -34,21 +34,21 @@ export function FederationConsentDiagram() {
       width="100%"
       style={{ maxWidth: 460, display: "block" }}
       role="img"
-      aria-label="Your org and a partner org connected through mutual consent"
+      aria-label="Youanization and a partner, connected once both agree"
     >
       <rect x={0} y={0} width={420} height={150} rx={16} fill="var(--gs-tile)" />
       <g>
         <rect x={30} y={42} width={78} height={66} rx={14} fill="var(--gs-card)" stroke="var(--gs-border)" />
         <Building x={30} />
         <text x={69} y={128} textAnchor="middle" fontSize={12} fill="var(--gs-ink-3)" fontFamily="inherit">
-          Your org
+          You
         </text>
       </g>
       <g>
         <rect x={312} y={42} width={78} height={66} rx={14} fill="var(--gs-card)" stroke="var(--gs-border)" />
         <Building x={312} />
         <text x={351} y={128} textAnchor="middle" fontSize={12} fill="var(--gs-ink-3)" fontFamily="inherit">
-          Partner org
+          Partner
         </text>
       </g>
       <path d="M112 75 H 308" stroke="var(--gs-off)" strokeWidth={2} strokeDasharray="5 6" className="gs-flow2" />

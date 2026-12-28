@@ -1,4 +1,5 @@
 import { formatPercent, readString } from "@/lib/intelligence/helpers"
+import { plainLabel } from "@/lib/display-names"
 import { STATUS } from "@/lib/design-system"
 import type { DomainHealthEntry } from "@/lib/intelligence/visibility-types"
 
@@ -13,9 +14,9 @@ export function healthLabelText(label: string | undefined): string {
     case "needs_attention":
       return "Needs attention"
     case "insufficient_data":
-      return "Insufficient data"
+      return "Not enough data yet"
     default:
-      return label ? label.replace(/_/g, " ") : "Unknown"
+      return label ? label.replace(/_/g, " ") : "Not checked yet"
   }
 }
 
@@ -56,9 +57,9 @@ export function learningLevelLabel(level: string | undefined): string {
     case "low":
       return "Low confidence"
     case "insufficient_data":
-      return "Insufficient data"
+      return "Not enough data yet"
     default:
-      return level ? level.replace(/_/g, " ") : "Insufficient data"
+      return level ? level.replace(/_/g, " ") : "Not enough data yet"
   }
 }
 
@@ -72,8 +73,11 @@ export function freshnessLabelText(value: string | undefined): string {
     case "needs_attention":
     case "stale":
       return "Needs attention"
+    case "":
+    case "unknown":
+      return "Not checked yet"
     default:
-      return value ? value.replace(/_/g, " ") : "Unknown"
+      return plainLabel(value)
   }
 }
 
@@ -93,9 +97,9 @@ export function scoreLabelText(label: string | undefined): string {
     case "needs_attention":
       return "Needs attention"
     case "insufficient_data":
-      return "Insufficient data"
+      return "Not enough data yet"
     default:
-      return label ? label.replace(/_/g, " ") : "Insufficient data"
+      return label ? label.replace(/_/g, " ") : "Not enough data yet"
   }
 }
 

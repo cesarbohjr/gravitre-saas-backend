@@ -92,7 +92,7 @@ function IntelligenceLearningInner() {
         className={INTELLIGENCE_PAGE_FRAME}
         data-composition="understand"
       >
-        <GravitrePageHeader
+        <GravitrePageHeader art="spot-knowledge"
           eyebrow={copy.eyebrow}
           titleScale="display"
           title={viewCopy.title}

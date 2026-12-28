@@ -15,9 +15,10 @@ export function AIModelsSettings({ isAdmin }: { isAdmin: boolean }) {
   return (
     <>
       <SetHeader
+        art="spot-agents"
         crumb="Settings / Workspace"
         title="AI models"
-        description="How Gravitre picks models for your agents, how chat memory matches the people and channels you mention, and which customer data it may use."
+        description="How Gravitre picks models, remembers people, and uses customer data."
       />
       <section className="gs-card aimodels-routing" aria-label="Model routing">
         <div className="aimodels-routing-copy">
@@ -29,9 +30,7 @@ export function AIModelsSettings({ isAdmin }: { isAdmin: boolean }) {
             </div>
           </div>
           <p>
-            Each task goes to the model that fits it best. Quick lookups use a fast model, reasoning and writing use a
-            deeper one. Workspace level overrides are not available yet, so nothing here can drift from what actually
-            runs.
+            Quick lookups use a fast model. Reasoning and writing use a deeper one. You can’t change this for your workspace yet.
           </p>
         </div>
         <div className="aimodels-diagram" role="img" aria-label="Routing example: a task goes to the fast model for lookups and routing, or the deep model for reasoning and writing">

@@ -7,6 +7,7 @@
  * The only made-up content is the design's example memory, shown only while
  * "Preview with an example memory" is on and always badged "Example".
  */
+import { withoutCodes } from "@/lib/intelligence/plain-memory"
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { toast } from "@/components/intelligence/overlays/toast"
@@ -104,7 +105,7 @@ function QueueCard({ item, selected, onSelect }: { item: MemoryItem; selected: b
         )}
         {seen ? <span className={TYPE.meta}>{seen}</span> : null}
       </span>
-      <span className="text-sm leading-relaxed text-[color:var(--g-text-primary)]">{item.content}</span>
+      <span className="text-sm leading-relaxed text-[color:var(--g-text-primary)]">{withoutCodes(item.content)}</span>
       {item.confidence != null ? <ConfidenceBar value={item.confidence} /> : null}
     </button>
   )
@@ -186,7 +187,7 @@ function impactNote(item: MemoryItem): string {
     parts.push(
       scope === "Not set"
         ? "If approved, Gravitre writes this to the memory of the agents it applies to."
-        : `If approved, every agent in ${scope === "Whole org" ? "your organization" : scope.toLowerCase().endsWith("teams") ? `those ${scope}` : `the ${scope}`} uses this in its runs and answers.`,
+        : `If approved, every agent in ${scope === "Everyone" ? "your organization" : scope.toLowerCase().endsWith("teams") ? `those ${scope}` : `the ${scope}`} uses this in its runs and answers.`,
     )
   } else if (item.kind === "auto") {
     parts.push("Gravitre shared this automatically. Roll it back to remove it from every agent that received it.")
@@ -385,7 +386,7 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
         >
           <div className="flex items-center justify-between gap-3">
             <h2 id="memory-inspector-heading" className={TYPE.cardTitle}>
-              Inspector
+              Details
             </h2>
             {selectedCandidate ? (
               <span className={TYPE.meta}>
@@ -421,7 +422,7 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
                 </label>
               ) : (
                 <blockquote className="text-lg font-medium leading-snug tracking-[-0.01em] text-[color:var(--g-text-primary)]">
-                  “{selectedCandidate.content}”
+                  “{withoutCodes(selectedCandidate.content)}”
                 </blockquote>
               )}
 
@@ -514,7 +515,7 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
                     title={isExample ? "This is an example. There is nothing to approve." : undefined}
                     onClick={() => void run("approve", selectedCandidate)}
                   >
-                    {busy === "approve" ? "Approving…" : "Approve for org"}
+                    {busy === "approve" ? "Approving…" : "Approve for everyone"}
                   </Button>
                   <Button
                     variant="outline"
@@ -541,7 +542,7 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
             </>
           ) : (
             <p className={TYPE.bodyMuted}>
-              Pick a memory from the review queue to see where it came from. The inspector stays closed until then.
+              Pick a memory to see where it came from.
             </p>
           )}
         </section>

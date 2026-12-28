@@ -56,7 +56,7 @@ test.describe("SMB first governed Play: start safeguard", () => {
   test("control: a confirmed start sends once and links the approval", async ({ page }) => {
     const errors = await open(page, { [START]: confirmed })
     await runButton(page).click()
-    await expect(page.getByRole("link", { name: /Review workflow approval/ })).toBeVisible()
+    await expect(page.getByRole("link", { name: "Review approval", exact: true })).toBeVisible()
     expect(await calls(page, START)).toBe(1)
     await expect(runButton(page)).toBeEnabled()
     expect(errors).toEqual([])

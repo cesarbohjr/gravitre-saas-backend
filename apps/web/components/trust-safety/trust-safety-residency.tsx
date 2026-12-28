@@ -27,7 +27,7 @@ export function TrustSafetyResidency({ residency }: { residency: ResidencyData }
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
     } catch {
-      toast.error("Could not copy the storage prefix")
+      toast.error("Could not copy the storage location")
     }
   }
 
@@ -36,7 +36,7 @@ export function TrustSafetyResidency({ residency }: { residency: ResidencyData }
     const ok = await confirmTrustSafety({
       title: `Set data region to ${pending.label}?`,
       description:
-        "New data is stored in this region. Existing data is not copied automatically, and connector tokens may need to be authorized again.",
+        "New data is stored in this region. Existing data is not copied automatically, and connected apps may need to be reconnected.",
       confirmLabel: "Set region",
       tone: "default",
     })
@@ -57,7 +57,7 @@ export function TrustSafetyResidency({ residency }: { residency: ResidencyData }
     <>
       <div className="ts-sechead" style={{ marginTop: 8 }}>
         <span className="ts-eyebrow">Data residency</span>
-        <span style={{ fontSize: 13, color: "#55564F" }}>Where run artifacts, memory and connector tokens are stored</span>
+        <span style={{ fontSize: 13, color: "#55564F" }}>Where your runs, memory and app sign-ins are stored</span>
       </div>
       <section className="ts-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
         <div style={{ display: "flex", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
@@ -91,7 +91,7 @@ export function TrustSafetyResidency({ residency }: { residency: ResidencyData }
                       {region.id.toUpperCase()}
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
                         <span style={{ fontWeight: 600 }}>{region.label}</span>
                         {region.current ? (
                           <Pill bg={TONE.ok.bg} fg={TONE.ok.fg} dot="#19C37D" live>Current</Pill>
@@ -103,9 +103,9 @@ export function TrustSafetyResidency({ residency }: { residency: ResidencyData }
                         {region.current
                           ? region.available
                             ? "Your data is stored here"
-                            : "Set for this workspace, but this deployment runs elsewhere. Contact Gravitre support."
+                            : "Set for this workspace, but your data is in another region today. Contact Gravitre support."
                           : region.available
-                            ? "This deployment's region"
+                            ? "Where Gravitre runs today"
                             : "Arranged with Gravitre support"}
                       </div>
                     </div>
@@ -136,15 +136,9 @@ export function TrustSafetyResidency({ residency }: { residency: ResidencyData }
               })}
             </div>
             <div>
-              <div style={{ fontSize: 13, color: "#55564F", marginBottom: 6 }}>Storage prefix</div>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <div
-                  className="ts-mono"
-                  style={{ flex: 1, minWidth: 0, background: "#F7F7F4", border: "1px solid #EFEFEA", borderRadius: 10, padding: "11px 12px", fontSize: 13, color: "#33342F", overflowWrap: "anywhere" }}
-                >
-                  {data.storagePrefix}
-                </div>
-                <button type="button" className="ts-btn line sm" aria-label="Copy storage prefix" onClick={() => void copyPrefix()}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+                <span style={{ fontSize: 13, color: "#55564F" }}>Storage location, for support requests</span>
+                <button type="button" className="ts-btn line sm" aria-label="Copy storage location" onClick={() => void copyPrefix()}>
                   <Icon name="copy" size={15} />
                   {copied ? "Copied" : "Copy"}
                 </button>

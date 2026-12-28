@@ -11,13 +11,13 @@ const older = { actionsAwaitingVerification: 1 }
 describe("Goal measurement states (Core 3974b89fe)", () => {
   it("partial: one measurement still being confirmed, one action, nothing closed", () => {
     const s = measurementStatus(partial)
-    expect(pendingLine(s)).toBe("1 measurement still being confirmed")
+    expect(pendingLine(s)).toBe("1 result still being confirmed")
     expect(closedLine(s)).toBeNull()
   })
   it("terminal no-credit: final, never 'still being confirmed'", () => {
     const s = measurementStatus(terminal)
     expect(pendingLine(s)).toBeNull()
-    expect(closedLine(s)).toBe("2 measurements closed without credit")
+    expect(closedLine(s)).toBe("2 results closed, not counted")
   })
   it("fully credited: neither pending nor closed", () => {
     const s = measurementStatus(full)
@@ -31,8 +31,8 @@ describe("Goal measurement states (Core 3974b89fe)", () => {
   })
   it("the two counts are never added together", () => {
     const s = measurementStatus({ actionsAwaitingVerification: 1, measurementsAwaitingVerification: 2, measurementsClosedWithoutCredit: 3 })
-    expect(pendingLine(s)).toBe("2 measurements still being confirmed")
-    expect(closedLine(s)).toBe("3 measurements closed without credit")
+    expect(pendingLine(s)).toBe("2 results still being confirmed")
+    expect(closedLine(s)).toBe("3 results closed, not counted")
     expect(`${pendingLine(s)} ${closedLine(s)}`).not.toMatch(/\b5\b/)
   })
   it("ignores malformed counts", () => {
@@ -40,7 +40,7 @@ describe("Goal measurement states (Core 3974b89fe)", () => {
   })
   it("next action: waits on pending measurements; closed without credit alone is not a wait", () => {
     const base = { target: 40, current: 10, remaining: 30, plan: [{ playKey: "p", name: "Follow up", why: "", status: "ready", movesPrimary: true }] }
-    expect(nextAction({ progress: { ...base, ...partial }, runs: [] })).toMatchObject({ kind: "wait", title: "1 measurement is still being confirmed" })
+    expect(nextAction({ progress: { ...base, ...partial }, runs: [] })).toMatchObject({ kind: "wait", title: "1 result is still being confirmed" })
     expect(nextAction({ progress: { ...base, ...terminal }, runs: [] }).kind).toBe("start")
     expect(nextAction({ progress: { ...base, ...full }, runs: [] }).kind).toBe("start")
     expect(nextAction({ progress: { ...base, actionsAwaitingVerification: 2 }, runs: [] })).toMatchObject({ kind: "wait", title: "2 actions are still being confirmed" })

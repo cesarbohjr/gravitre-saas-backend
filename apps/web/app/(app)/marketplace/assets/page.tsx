@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/agents/overlays/toast"
 import { AskGravitreSummonButton } from "@/components/intelligence/ask-gravitre-summon-button"
 import { usePublishGravitreAISelection } from "@/components/gravitre/ai-workspace-provider"
+import { PageHero } from "@/components/gravitre/page-hero"
 import { InstallStepperSheet } from "@/components/marketplace/install-experience"
 import { isFreeAsset } from "@/components/marketplace/marketplace-asset-commerce"
 import {
@@ -347,9 +348,9 @@ function MarketplaceAssetsContent() {
     if (purchase !== "success" || !purchaseSlug || !assets.length) return
     const asset = assets.find((row) => row.slug === purchaseSlug)
     if (asset) {
-      toast.info("Checkout returned", {
+      toast.info("Back from checkout", {
         eyebrow: "Marketplace",
-        description: "Installation will check your workspace entitlement before proceeding.",
+        description: "Open the listing to install it.",
       })
       setInstallTarget(asset)
       setInstallOpen(true)
@@ -395,7 +396,7 @@ function MarketplaceAssetsContent() {
   )
 
   const emptyMessage = useMemo(() => {
-    if (readinessFilter !== "all") return "No listings match this readiness."
+    if (readinessFilter !== "all") return "Nothing matches this setup filter."
     if (priceFilter === "free") return "No free listings match the current filters."
     if (priceFilter === "paid") return "No paid listings match the current filters."
     if (debouncedSearch) return "No listings match your search."
@@ -422,8 +423,23 @@ function MarketplaceAssetsContent() {
         data-composition="discover"
       >
         <div className="mx-auto flex max-w-[1240px] flex-col gap-6">
-          <header className="mp-head">
-            <h1 className="mp-title">Marketplace</h1>
+          <PageHero
+            art="market-product"
+            eyebrow="Library"
+            title="Marketplace"
+            description="Ready-made agents, workflows and packs you can add to your workspace."
+            stats={[
+              {
+                label: categories?.totalAssets === 1 ? "Listing" : "Listings",
+                value: categories?.totalAssets ?? (categoryError ? undefined : null),
+              },
+              ...typeOptions
+                .filter((option) => option.id !== "all" && option.count)
+                .slice(0, 3)
+                .map((option) => ({ label: option.label, value: option.count })),
+            ]}
+          />
+          <div className="mp-head">
             <div role="tablist" aria-label="Listing type" className="mp-tabs">
               {typeOptions.map((option) => (
                 <button
@@ -446,7 +462,7 @@ function MarketplaceAssetsContent() {
                   type="search"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder={catalogTotal ? `Search ${catalogTotal} listings` : "Search the catalog"}
+                  placeholder={catalogTotal ? `Search ${catalogTotal} ${catalogTotal === 1 ? "listing" : "listings"}` : "Search the catalog"}
                   aria-label="Search the catalog"
                 />
               </label>
@@ -490,7 +506,7 @@ function MarketplaceAssetsContent() {
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-          </header>
+          </div>
 
           {featured.length > 0 ? (
             <section aria-labelledby="marketplace-featured-heading" className="flex flex-col gap-4">
@@ -501,7 +517,7 @@ function MarketplaceAssetsContent() {
                   <AskGravitreSummonButton
                     className="ml-3"
                     label="Ask for a pick"
-                    prompt="Help me find a Marketplace listing that fits my connected apps and inspect its required systems, permissions and readiness."
+                    prompt="Help me find a Marketplace listing that fits my connected apps."
                   />
                 </span>
               </div>
@@ -560,13 +576,13 @@ function MarketplaceAssetsContent() {
 
             {error || federatedError || categoryError ? (
               <div role="alert" className="flex flex-col items-start gap-2 border-l-2 border-[color:var(--g-warmth)] pl-4 text-sm">
-                <p>Some catalog data could not be refreshed. Loaded listings remain available.</p>
+                <p>Some listings couldn&apos;t be refreshed.</p>
                 <button
                   type="button"
                   className="mp-btn ghost"
                   onClick={() => void Promise.allSettled([mutate(), refreshFederated(), refreshCategories()])}
                 >
-                  Retry catalog
+                  Try again
                 </button>
               </div>
             ) : null}

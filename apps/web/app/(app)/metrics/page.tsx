@@ -4,8 +4,8 @@ import { useId, useState } from "react"
 import useSWR from "swr"
 import { motion } from "framer-motion"
 import { useRouter } from "next/navigation"
+import { PageHero } from "@/components/gravitre/page-hero"
 import { AppShell } from "@/components/gravitre/app-shell"
-import { GravitrePageHeader } from "@/components/gravitre/nodus-product"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { NucleoIntelligence } from "@/components/icons/nucleo/semantic"
 import { Button } from "@/components/ui/button"
@@ -153,7 +153,7 @@ function formatMetricValue(
   value: number | null | undefined,
   format: (n: number) => string,
 ): string {
-  if (value == null) return isLoading ? "—" : "Not reported"
+  if (value == null) return isLoading ? "—" : "Not available"
   return format(value)
 }
 
@@ -269,6 +269,14 @@ function normalizeInsights(payload: unknown): MetricInsight[] {
 }
 
 // Metric card with trend visualization
+/** Daily points arrive as "2026-12-28"; the chart says "Dec 28". Hours stay as they are. */
+function axisDay(raw: unknown) {
+  const value = String(raw ?? "")
+  return /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(`${value}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    : value
+}
+
 function MetricCard({ 
   title, 
   value, 
@@ -276,7 +284,8 @@ function MetricCard({
   changeLabel,
   icon: Icon,
   trend,
-  accentColor = "blue"
+  accentColor = "emerald",
+  lowerIsBetter = false,
 }: { 
   title: string
   value: string
@@ -284,15 +293,15 @@ function MetricCard({
   changeLabel?: string
   icon: typeof Activity
   trend?: number[]
-  accentColor?: "blue" | "emerald" | "amber" | "red"
+  accentColor?: "emerald" | "amber"
+  /** A rise in this number is worse, so its change is coloured the other way round. */
+  lowerIsBetter?: boolean
 }) {
   const isPositive = change === undefined ? null : change >= 0
   const gradientId = `metric-${useId().replace(/:/g, "")}`
   const accents = {
-    blue: { color: "var(--g-electric)", surface: "bg-[color:color-mix(in_srgb,var(--g-electric)_6%,var(--card))]" },
-    emerald: { color: "var(--g-emerald)", surface: "bg-[color:color-mix(in_srgb,var(--g-emerald)_8%,var(--card))]" },
-    amber: { color: "var(--g-warmth)", surface: "bg-[color:color-mix(in_srgb,var(--g-warmth)_10%,var(--card))]" },
-    red: { color: "var(--g-danger)", surface: "bg-[color:color-mix(in_srgb,var(--g-danger)_7%,var(--card))]" },
+    emerald: { color: "var(--g-emerald)" },
+    amber: { color: "var(--g-warmth)" },
   }
   const accent = accents[accentColor]
 
@@ -300,15 +309,15 @@ function MetricCard({
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className={cn("relative overflow-hidden rounded-[10px] border border-divide", accent.surface)}
+      className="relative overflow-hidden rounded-[14px] border border-divide bg-[color:var(--g-surface-1)]"
     >
       <div className="relative p-4">
-        <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
           <p className="flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground"><Icon className="size-4 shrink-0" style={{ color: accent.color }} aria-hidden />{title}</p>
           {change !== undefined && (
             <div className={cn(
               "flex items-center gap-1 text-xs font-medium",
-              isPositive ? "text-success" : "text-destructive"
+              isPositive !== lowerIsBetter ? "text-success" : "text-destructive"
             )}>
               {isPositive ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
               {isPositive ? "+" : ""}{change}%
@@ -382,8 +391,8 @@ function InsightCard({ insight, onClick }: { insight: MetricInsight; onClick?: (
           <Icon className={cn("h-4 w-4", cfg.color)} />
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-foreground mb-0.5">{insight.title}</p>
-          <p className="text-xs text-muted-foreground line-clamp-2">{insight.description}</p>
+          <p className="text-sm font-medium text-foreground mb-0.5">{insight.title.replace(/^(\d+)(.*?)\(s\)/, (_, n: string, noun: string) => `${n}${noun}${n === "1" ? "" : "s"}`)}</p>
+          <p className="break-words text-xs text-muted-foreground">{insight.description}</p>
           <p className="text-[10px] text-muted-foreground mt-1">{insight.timestamp}</p>
         </div>
         <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" tabIndex={-1} aria-hidden="true">
@@ -436,10 +445,10 @@ export default function MetricsPage() {
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
-      toast.success("Metrics exported successfully")
+      toast.success("Exported")
     } catch (err) {
       console.error("[v0] Export failed:", err)
-      toast.error("Failed to export metrics")
+      toast.error("Couldn’t export. Try again.")
     } finally {
       setIsExporting(false)
     }
@@ -489,91 +498,91 @@ export default function MetricsPage() {
   const overview = normalizeOverview(overviewData)
   const series = normalizeSeries(seriesData)
   const insights = normalizeInsights(insightsData)
-  const runData = series.runVolume
-  const latencyData = series.latencyDistribution
+  const runData = series.runVolume.map((point) => ({ ...point, time: axisDay(point.time) }))
+  const latencyData = series.latencyDistribution.map((point) => ({ ...point, time: axisDay(point.time) }))
   const latencySpikeTime = series.latencySpikeTime
   const { days: throughputData, target: throughputTarget } = normalizeWeeklyThroughput(throughputDataRaw)
 
   return (
     <AppShell title={SURFACE_COPY.pages.metrics.title}>
       <div className="flex h-full flex-col bg-[color:var(--g-canvas)]" data-composition="understand">
-        <GravitrePageHeader
-          eyebrow="Intelligence · Operational health"
-          title={SURFACE_COPY.pages.metrics.headline}
-          description={SURFACE_COPY.pages.metrics.description}
-          icon={<NucleoIntelligence className="h-5 w-5" />}
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-8 gap-2">
-                    <Calendar className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Last</span> {timeRangeOptions.find(o => o.value === timeRange)?.label.replace("Last ", "") || "7 days"}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {timeRangeOptions.map((option) => (
-                    <DropdownMenuItem 
-                      key={option.value}
-                      onSelect={() => {
-                        setTimeRange(option.value)
-                        toast.success(`Showing ${option.label.toLowerCase()}`)
-                      }}
-                      className="gap-2"
-                    >
-                      {option.label}
-                      {timeRange === option.value && <Check className="h-3.5 w-3.5 ml-auto" />}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <Button 
-                variant="outline" 
-                size="sm" 
-                className="h-8 w-8 p-0 md:w-auto md:px-3 md:gap-2" 
-                onClick={handleRefresh}
-                aria-label="Refresh metrics"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${isLoading || isValidating ? "animate-spin" : ""}`} />
-              </Button>
-              <Button
-                variant={autoRefresh ? "default" : "outline"}
-                size="sm"
-                className="h-8 gap-2"
-                onClick={() => setAutoRefresh(!autoRefresh)}
-                aria-pressed={autoRefresh}
-              >
-                <Activity className={`h-3.5 w-3.5 ${autoRefresh ? "animate-pulse" : ""}`} />
-                <span className="sr-only sm:not-sr-only">{autoRefresh ? "Live" : "Paused"}</span>
-              </Button>
-              <Button 
-                variant="outline" 
-                size="sm" 
-                className="h-8 gap-2"
-                onClick={handleExport}
-                disabled={isExporting}
-              >
-                <Download className={`h-3.5 w-3.5 ${isExporting ? "animate-pulse" : ""}`} />
-                <span className="sr-only sm:not-sr-only">{isExporting ? "Exporting..." : "Export"}</span>
-              </Button>
-            </div>
-          }
-        >
-          <a
-            href="/intelligence"
-            className="inline-flex min-h-11 items-center text-sm text-primary underline-offset-4 hover:underline"
-          >
-            Back to Intelligence hub
-          </a>
-        </GravitrePageHeader>
 
         {/* Focusable so keyboard users can scroll it (axe scrollable-region-focusable). */}
         <div className="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} role="region" aria-label="Metrics">
-          <div className="p-4 md:p-6 space-y-4 md:space-y-6">
+          <div className="space-y-4 p-4 pb-24 md:space-y-6 md:p-6 md:pb-28">
+            <PageHero
+              eyebrow="Metrics"
+              title="Run performance"
+              description="How many runs finished, and how fast."
+              art="spot-reports"
+              actions={
+                <div className="flex flex-wrap items-center gap-2">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" size="sm" className="h-11 gap-2">
+                        <Calendar className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Last</span> {timeRangeOptions.find(o => o.value === timeRange)?.label.replace("Last ", "") || "7 days"}
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {timeRangeOptions.map((option) => (
+                        <DropdownMenuItem 
+                          key={option.value}
+                          onSelect={() => {
+                            setTimeRange(option.value)
+                            toast.success(`Showing ${option.label.toLowerCase()}`)
+                          }}
+                          className="gap-2"
+                        >
+                          {option.label}
+                          {timeRange === option.value && <Check className="h-3.5 w-3.5 ml-auto" />}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <Button 
+                    variant="outline" 
+                    size="sm" 
+                    className="h-11 w-11 p-0" 
+                    onClick={handleRefresh}
+                    aria-label="Refresh metrics"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isLoading || isValidating ? "animate-spin" : ""}`} />
+                  </Button>
+                  <Button
+                    variant={autoRefresh ? "default" : "outline"}
+                    size="sm"
+                    className="h-11 gap-2"
+                    onClick={() => setAutoRefresh(!autoRefresh)}
+                    aria-pressed={autoRefresh}
+                  >
+                    <Activity className={`h-3.5 w-3.5 ${autoRefresh ? "animate-pulse" : ""}`} />
+                    <span className="sr-only sm:not-sr-only">{autoRefresh ? "Live" : "Paused"}</span>
+                  </Button>
+                  <Button 
+                    variant="outline" 
+                    size="sm" 
+                    className="h-11 gap-2"
+                    onClick={handleExport}
+                    disabled={isExporting}
+                  >
+                    <Download className={`h-3.5 w-3.5 ${isExporting ? "animate-pulse" : ""}`} />
+                    <span className="sr-only sm:not-sr-only">{isExporting ? "Exporting..." : "Export"}</span>
+                  </Button>
+                </div>
+              }
+            >
+              <a
+                href="/intelligence"
+                className="inline-flex min-h-11 items-center text-sm text-primary underline-offset-4 hover:underline"
+              >
+                Back to Intelligence
+              </a>
+            </PageHero>
             {overviewError ? (
               <WorkSectionErrorCard
                 title="Could not load metrics"
-                message={overviewError instanceof Error ? overviewError.message : "Overview values were not reported."}
+                message={overviewError instanceof Error ? overviewError.message : "Try again in a moment."}
                 onRetry={() => void mutateOverview()}
               />
             ) : null}
@@ -585,7 +594,6 @@ export default function MetricsPage() {
                 change={overview?.changes?.totalRuns ?? undefined}
                 trend={overview?.trends?.totalRuns}
                 icon={Activity}
-                accentColor="blue"
               />
               <MetricCard
                 title="Success rate"
@@ -593,42 +601,39 @@ export default function MetricsPage() {
                 change={overview?.changes?.successRate ?? undefined}
                 trend={overview?.trends?.successRate}
                 icon={CheckCircle2}
-                accentColor="emerald"
               />
               <MetricCard
-                title="Records processed"
+                title="Records handled"
                 value={formatMetricValue(isLoading, overview?.recordsProcessed, formatRecordsCount)}
                 change={overview?.changes?.recordsProcessed ?? undefined}
                 trend={overview?.trends?.recordsProcessed}
                 icon={Zap}
-                accentColor="blue"
               />
               <MetricCard
-                title="Avg latency"
-                value={formatMetricValue(isLoading, overview?.avgLatency, (n) => `${Math.round(n)}ms`)}
+                title="Average time"
+                value={formatMetricValue(isLoading, overview?.avgLatency, (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`))}
                 change={overview?.changes?.avgLatency ?? undefined}
                 trend={overview?.trends?.avgLatency}
                 icon={Clock}
+                lowerIsBetter
                 accentColor={overview?.changes?.avgLatency && overview.changes.avgLatency > 0 ? "amber" : "emerald"}
               />
               <MetricCard
-                title="Active connectors"
+                title="Connected apps"
                 value={
                   overview?.activeConnectors == null && overview?.totalConnectors == null
-                    ? isLoading ? "—" : "Not reported"
+                    ? isLoading ? "—" : "Not available"
                     : `${overview?.activeConnectors ?? "—" }/${overview?.totalConnectors ?? "—"}`
                 }
                 icon={Activity}
-                accentColor="blue"
               />
             </div>
 
-            {/* Main Charts + Meson Insights */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6">
               {/* Run Volume Chart */}
               <div className="lg:col-span-2 overflow-hidden rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] shadow-[var(--np-shadow)]">
                 <div className="flex items-center justify-between border-b border-divide px-4 py-3">
-                  <h3 className="text-sm font-medium text-foreground">Execution volume</h3>
+                  <h3 className="text-sm font-medium text-foreground">Runs</h3>
                   <div className="flex items-center gap-4 text-xs">
                     <div className="flex items-center gap-1.5">
                       <span className="h-2 w-2 rounded-full bg-success" />
@@ -684,9 +689,10 @@ export default function MetricsPage() {
               <div className="overflow-hidden rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] shadow-[var(--np-shadow)]">
                 <div className="flex items-center gap-2 border-b border-divide px-4 py-3">
                   <NucleoIntelligence className="h-4 w-4 text-[color:var(--g-emerald-deep)]" />
-                  <h3 className="text-sm font-medium text-foreground">Meson insights</h3>
+                  <h3 className="text-sm font-medium text-foreground">What stands out</h3>
                 </div>
                 <div className="p-3 space-y-2 max-h-[280px] overflow-auto">
+                  {insightsData && insights.length === 0 ? <p className="text-sm text-muted-foreground">Nothing stands out in this period.</p> : null}
                   {insights.map((insight) => (
                     <InsightCard key={insight.id} insight={insight} />
                   ))}
@@ -699,16 +705,16 @@ export default function MetricsPage() {
               {/* Latency Chart with anomaly markers */}
               <div className="overflow-hidden rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] shadow-[var(--np-shadow)]">
                 <div className="flex items-center justify-between border-b border-divide px-4 py-3">
-                  <h3 className="text-sm font-medium text-foreground">Latency distribution</h3>
+                  <h3 className="text-sm font-medium text-foreground">How long runs take, in milliseconds</h3>
                   {latencySpikeTime ? (
                     <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-warning/10">
                       <AlertTriangle className="h-3 w-3 text-warning" />
                       <span className="text-[10px] font-medium text-warning">
-                        Spike detected at {latencySpikeTime}
+                        Slowest at {latencySpikeTime}
                       </span>
                     </div>
                   ) : latencyData.length === 0 ? (
-                    <span className="text-[10px] text-muted-foreground">No latency samples in range</span>
+                    <span className="text-[10px] text-muted-foreground">No runs in this period</span>
                   ) : null}
                 </div>
                 <div className="p-4">
@@ -716,8 +722,8 @@ export default function MetricsPage() {
                     <LineChart data={latencyData}>
                       <defs>
                         <linearGradient id="latencyGlow" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="var(--g-electric)" stopOpacity={0.3} />
-                          <stop offset="100%" stopColor="var(--g-electric)" stopOpacity={0} />
+                          <stop offset="0%" stopColor="var(--g-emerald)" stopOpacity={0.3} />
+                          <stop offset="100%" stopColor="var(--g-emerald)" stopOpacity={0} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--g-border-subtle)" vertical={false} />
@@ -727,23 +733,23 @@ export default function MetricsPage() {
                       {latencySpikeTime ? (
                         <ReferenceLine x={latencySpikeTime} stroke="var(--g-warmth)" strokeDasharray="3 3" />
                       ) : null}
-                      <Line type="monotone" dataKey="p50" name="P50" stroke="var(--g-electric)" strokeWidth={2} dot={false} />
-                      <Line type="monotone" dataKey="p95" name="P95" stroke="var(--g-warmth)" strokeWidth={2} dot={false} />
-                      <Line type="monotone" dataKey="p99" name="P99" stroke="var(--g-danger)" strokeWidth={2} dot={false} />
+                      <Line type="monotone" dataKey="p50" name="Typical" stroke="var(--g-emerald)" strokeWidth={2} dot={false} />
+                      <Line type="monotone" dataKey="p95" name="Slowest 5%" stroke="var(--g-warmth)" strokeWidth={2} dot={false} />
+                      <Line type="monotone" dataKey="p99" name="Slowest 1%" stroke="var(--g-danger)" strokeWidth={2} dot={false} />
                     </LineChart>
                   </ResponsiveContainer>
                   <div className="flex items-center justify-center gap-6 mt-3">
                     <div className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-full bg-primary" />
-                      <span className="text-xs text-muted-foreground">P50</span>
+                      <span className="h-2 w-2 rounded-full bg-[color:var(--g-emerald)]" />
+                      <span className="text-xs text-muted-foreground">Typical</span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-full bg-warning" />
-                      <span className="text-xs text-muted-foreground">P95</span>
+                      <span className="h-2 w-2 rounded-full bg-[color:var(--g-warmth)]" />
+                      <span className="text-xs text-muted-foreground">Slowest 5%</span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-full bg-destructive" />
-                      <span className="text-xs text-muted-foreground">P99</span>
+                      <span className="h-2 w-2 rounded-full bg-[color:var(--g-danger)]" />
+                      <span className="text-xs text-muted-foreground">Slowest 1%</span>
                     </div>
                   </div>
                 </div>
@@ -752,11 +758,11 @@ export default function MetricsPage() {
               {/* Throughput with target line */}
               <div className="overflow-hidden rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] shadow-[var(--np-shadow)]">
                 <div className="border-b border-divide px-4 py-3">
-                  <h3 className="text-sm font-medium text-foreground">Weekly throughput</h3>
+                  <h3 className="text-sm font-medium text-foreground">Records handled by day</h3>
                 </div>
                 <div className="p-4">
                   {!throughputData ? (
-                    <p className="py-10 text-sm text-muted-foreground">Weekly throughput is not reported for this range.</p>
+                    <p className="py-10 text-sm text-muted-foreground">Nothing to show for this period.</p>
                   ) : (
                   <ResponsiveContainer width="100%" height={200}>
                     <BarChart data={throughputData}>
@@ -780,7 +786,7 @@ export default function MetricsPage() {
                       <Bar 
                         dataKey="records" 
                         name="Records"
-                        fill="var(--g-electric)"
+                        fill="var(--g-emerald)"
                         radius={[4, 4, 0, 0]}
                       />
                     </BarChart>

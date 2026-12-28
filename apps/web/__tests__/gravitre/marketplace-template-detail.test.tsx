@@ -107,7 +107,7 @@ it("shows install readiness, Connect links and details from real asset data", ()
   const details = host.querySelector(".td-details")?.textContent ?? ""
   expect(details).toContain("Workflow")
   expect(details).toContain("Free")
-  expect(details).toMatch(/Approval gates1/)
+  expect(details).toMatch(/Approval steps1/)
 })
 
 it("wires Install to the install sheet and Clone as draft to the clone API", async () => {
@@ -135,5 +135,5 @@ it("asks non-admins to involve an admin instead of offering install", () => {
   state.isAdmin = false
   render()
   expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Install to workspace")).toBe(false)
-  expect(host.textContent).toContain("An org admin or owner installs templates")
+  expect(host.textContent).toContain("Only a workspace admin or owner can install this")
 })

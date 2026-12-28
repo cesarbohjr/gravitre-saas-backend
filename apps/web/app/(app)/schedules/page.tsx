@@ -28,7 +28,7 @@ import { ensureSelectedOrg, getQuickOrgId } from "@/lib/org-context"
 import { ConnectionsQueueArt, QuietHoursArt, SchedulesArt } from "@/components/dashboard/art/dashboard-art"
 import { DEFAULT_QUIET, PREFERENCES_KEY, notificationPrefsApi, timeZoneLabel } from "@/lib/settings-api/notifications"
 import { cn } from "@/lib/utils"
-import type { ScheduleOccurrence } from "@/lib/schedules"
+import { plainItem, type ScheduleOccurrence } from "@/lib/schedules"
 import { WeekView } from "./_components/week-view"
 import { GanttView } from "./_components/gantt-view"
 import { ListView } from "./_components/list-view"
@@ -76,7 +76,7 @@ function needsReconnect(connector: ConnectorRow): boolean {
 }
 
 function connectorName(connector: ConnectorRow): string {
-  return String(connector.name || connector.type || "a connector")
+  return String(connector.name || connector.type || "An app")
 }
 
 export default function SchedulesPage() {
@@ -124,7 +124,8 @@ function SchedulesCalendar() {
     return { from, to }
   }, [grid])
 
-  const { items, isLoading, error, refresh, coverage } = useSchedules({ from: range.from.toISOString(), to: range.to.toISOString() })
+  const { items: rawItems, isLoading, error, refresh, coverage } = useSchedules({ from: range.from.toISOString(), to: range.to.toISOString() })
+  const items = useMemo(() => rawItems.map(plainItem), [rawItems])
 
   const { data: workflowData } = useSWR(user ? ["schedules-workflows"] : null, () => workflowsApi.list(), {
     revalidateOnFocus: false,
@@ -263,7 +264,7 @@ function SchedulesCalendar() {
         </div>
         <div className="ov-hero-copy">
           <div className="ov-hero-eb">
-            <span className="ov-eyebrow">Automate / Schedules</span>
+            <span className="ov-eyebrow">Automate</span>
             {error && items.length ? (
               <span className="ov-fresh stale" role="status">
                 <i aria-hidden />
@@ -281,8 +282,7 @@ function SchedulesCalendar() {
           </div>
           <h1 id="schedules-hero">Schedules</h1>
           <p className="ov-lead">
-            Every timed run across your workflows on one calendar. See what is running now, what failed and what comes
-            next, then fix the hotspots first.
+            Every workflow run, past and planned, on one calendar.
           </p>
           <div className="ov-stats">
             <Stat value={loading ? null : runningNow} label="Running now" tone="green" onClick={() => setShown(new Set<RunState>(["running"]))} />
@@ -384,8 +384,8 @@ function SchedulesCalendar() {
         {coverage !== "complete" && !loading && !error ? (
           <p className="ov-alert" role="status" style={{ margin: "12px 16px 0", color: "var(--ov-amber-ink)", background: "var(--ov-amber-bg)" }}>
             {coverage === "truncated"
-              ? "This month has more runs than the calendar loads at once, so the oldest runs in it are not shown and the counts on this page are lower than the real totals."
-              : "Only the latest runs are available right now, so this calendar may not show the whole month and its counts may be lower than the real totals."}
+              ? "This month has too many runs to show. The oldest ones are missing, so counts are lower than the real totals."
+              : "Only the latest runs are available right now. Some runs may be missing from this month and its counts."}
           </p>
         ) : null}
 
@@ -396,7 +396,7 @@ function SchedulesCalendar() {
                 {/* eslint-disable-next-line @next/next/no-img-element -- static library scene */}
                 <img src="/illustrations/moment-error.svg" alt="" width={160} />
                 <b>Couldn&apos;t load schedules</b>
-                <p>We couldn&apos;t reach the schedules service. Please try again.</p>
+                <p>Check your connection and try again.</p>
                 <button type="button" className="ov-btn sm" onClick={refresh}>
                   Try again
                 </button>
@@ -488,7 +488,6 @@ function SchedulesCalendar() {
               {selectedDay.toLocaleDateString(undefined, { weekday: "short", month: "long", day: "numeric" })}
               {isToday ? " · Today" : ""}
             </h3>
-            <p className="desc">{isToday ? "Live and completed runs so far" : "Runs and schedules on this day"}</p>
             <div className="au-facts">
               <div className="au-fact">
                 <b>{dayAll.length}</b>
@@ -498,14 +497,16 @@ function SchedulesCalendar() {
                 <b style={dayCounts.failed ? { color: "var(--ov-red-ink)" } : undefined}>{dayCounts.failed}</b>
                 <span>Failed</span>
               </div>
-              <div className="au-fact">
-                <b>{daySuccess === null ? "None" : `${daySuccess}%`}</b>
-                <span>Success</span>
-              </div>
+              {daySuccess === null ? null : (
+                <div className="au-fact">
+                  <b>{daySuccess}%</b>
+                  <span>Success</span>
+                </div>
+              )}
             </div>
             {dayEntries.length === 0 ? (
               <p className="ov-side-empty" style={{ padding: 0 }}>
-                {loading ? "Loading runs..." : "Nothing on this day for the runs you are showing."}
+                {loading ? "Loading runs..." : "Nothing on this day."}
               </p>
             ) : (
               <ol className="au-agenda">
@@ -526,7 +527,7 @@ function SchedulesCalendar() {
             )}
             {dayEntries.length > 8 ? (
               <button type="button" className="au-linkbtn" onClick={() => setView("list")}>
-                See all {dayEntries.length} runs in List
+                See all {dayEntries.length}
               </button>
             ) : null}
             <div className="au-side-foot">
@@ -551,8 +552,8 @@ function SchedulesCalendar() {
         <article className="au-hot">
           <header>
             <div>
-              <span className="au-eyebrow">Failure hotspots</span>
-              <b>{monthHotspots.length ? "Fix these first" : "No failures this month"}</b>
+              <span className="au-eyebrow">Failures</span>
+              <b>{monthHotspots.length ? "Failing most this month" : "No failures this month"}</b>
             </div>
             {monthCounts.failed ? (
               <span className="ov-chip red bold">
@@ -573,15 +574,14 @@ function SchedulesCalendar() {
                   </li>
                 ))}
               </ol>
-              <p>
-                {monthHotspots[0].name} accounts for {monthHotspots[0].count} of {monthCounts.failed} failures this month.
-                {monthCredential
-                  ? ` ${monthCredential} ${monthCredential === 1 ? "failure mentions" : "failures mention"} a sign in or credential problem, so reconnecting may clear them.`
-                  : ""}
-              </p>
+              {monthCredential ? <p>
+                {monthCredential === 1
+                  ? "1 failure mentions a sign-in problem. Reconnecting the app may fix it."
+                  : `${monthCredential} failures mention a sign-in problem. Reconnecting the app may fix them.`}
+              </p> : null}
             </>
           ) : (
-            <p style={{ borderTop: 0, paddingTop: 0 }}>Failed runs will be grouped here by workflow so you can see what to fix first.</p>
+            <p style={{ borderTop: 0, paddingTop: 0 }}>Workflows that fail appear here, most failures first.</p>
           )}
         </article>
 
@@ -598,7 +598,7 @@ function SchedulesCalendar() {
                     ? `${connectorName(brokenConnectors[0])} needs to be reconnected`
                     : `${brokenConnectors.length} connections need attention`}
                 </b>
-                <p>Runs that read from or write to a disconnected app fail until it is reconnected.</p>
+                <p>Runs that use this app fail until it is reconnected.</p>
                 <Link className="ov-btn sm au-feature-act" href="/connectors">
                   {brokenConnectors.length === 1 ? `Reconnect ${connectorName(brokenConnectors[0])}` : "Open connectors"}
                 </Link>
@@ -606,7 +606,7 @@ function SchedulesCalendar() {
             ) : (
               <>
                 <b>{connectorData ? "Every connection is signed in" : "Connections"}</b>
-                <p>When a sign in expires, the runs that depend on it fail. You will see it here first.</p>
+                <p>An app that needs to be reconnected appears here.</p>
                 <Link className="ov-btn sm au-feature-act" href="/connectors">
                   Open connectors
                 </Link>
@@ -624,8 +624,8 @@ function SchedulesCalendar() {
             <b>{quiet.enabled ? `Alerts wait from ${quiet.from} to ${quiet.to}` : "Quiet hours are off"}</b>
             <p>
               {quiet.enabled
-                ? `Email and Slack alerts are held until ${quiet.to} ${timeZoneLabel(quiet.timezone)}. Requests that need your OK still reach you. Runs keep their schedule.`
-                : "Hold email and Slack alerts overnight. Runs keep their schedule, and requests that need your OK still reach you."}
+                ? `Email and Slack alerts are held until ${quiet.to} ${timeZoneLabel(quiet.timezone)}. Approval requests still reach you, and runs keep their schedule.`
+                : "Hold email and Slack alerts overnight. Approval requests still reach you, and runs keep their schedule."}
             </p>
             <Link className="ov-btn sm au-feature-act" href="/settings?section=notifications">
               Edit quiet hours
@@ -653,8 +653,8 @@ function SchedulesCalendar() {
             <AlertDialogTitle>Retry {retryScope?.label}?</AlertDialogTitle>
             <AlertDialogDescription>
               This starts a fresh run of {retryScope?.entries.length === 1 ? "1 workflow" : `${retryScope?.entries.length ?? 0} workflows`}:{" "}
-              {retryScope?.entries.map((e) => e.name).join(", ")}. Each workflow is retried once from its latest failed run,
-              not once per failure.
+              {retryScope?.entries.map((e) => e.name).join(", ")}. Each workflow is
+              retried once.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

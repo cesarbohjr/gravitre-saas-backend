@@ -40,7 +40,7 @@ export function MobileBottomNav() {
               <Link
                 href={item.href}
                 className={cn(
-                  "flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-medium transition-colors",
+                  "flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium transition-colors",
                   active
                     ? "text-[color:var(--g-brand)]"
                     : "text-[color:var(--g-text-muted)] hover:text-[color:var(--g-text-primary)]",
@@ -51,7 +51,7 @@ export function MobileBottomNav() {
                   size="sm"
                   className={cn(active ? "text-[color:var(--g-brand)]" : "text-current")}
                 />
-                <span className="max-w-full truncate">{item.name}</span>
+                <span className="whitespace-nowrap">{item.name}</span>
               </Link>
             </li>
           )

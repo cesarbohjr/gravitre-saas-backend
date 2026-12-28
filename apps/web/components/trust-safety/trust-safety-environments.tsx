@@ -47,7 +47,7 @@ export function TrustSafetyEnvironments() {
     ? error ? "Environments could not be loaded." : "Loading environments."
     : missing.length === 0
       ? "Every stage is set up. Promote changes from Development to Staging to Production."
-      : `${missing.map((s) => s.name).join(" and ")} ${missing.length === 1 ? "is" : "are"} not set up yet. Add ${missing.length === 1 ? "it" : "them"} so changes are tested before they reach real records.`
+      : `${new Intl.ListFormat("en").format(missing.map((s) => s.name))} ${missing.length === 1 ? "is" : "are"} not set up yet. Add ${missing.length === 1 ? "it" : "them"} so changes are tested before they reach real records.`
 
   async function create(stage: StageView) {
     if (!isAdmin) return toast.error("Admin role required to create environments.")
@@ -108,7 +108,7 @@ export function TrustSafetyEnvironments() {
       <Hero
         art="envs"
         artState={{ stages: [Boolean(stages[0]?.live), Boolean(stages[1]?.live), Boolean(stages[2]?.live)] }}
-        eyebrow="Environments · deployment"
+        eyebrow="Environments"
         big={data ? liveCount : "–"}
         unit={`of ${stages.length} stages live`}
         bars={stages.map((s) => s.live)}
@@ -133,7 +133,7 @@ export function TrustSafetyEnvironments() {
       <section className="ts-card" style={{ padding: "20px 22px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div>
-            <div className="ts-eyebrow">Deployment pipeline</div>
+            <div className="ts-eyebrow">Stages</div>
             <div style={{ fontWeight: 600, marginTop: 4 }}>Promote changes stage by stage</div>
           </div>
           {data && missing.length > 0 ? (
@@ -142,7 +142,7 @@ export function TrustSafetyEnvironments() {
             </Pill>
           ) : null}
         </div>
-        <div aria-label="Pipeline stages" role="group" style={{ display: "flex", alignItems: "center", marginTop: 18, overflowX: "auto", paddingBottom: 4 }}>
+        <div aria-label="Pipeline stages" role="group" className="ts-stages">
           {stages.map((s, i) => {
             const tone = s.live ? TONE.ok : TONE.mute
             const lineC = s.live ? "#19C37D" : "#D3D3CC"
@@ -150,7 +150,7 @@ export function TrustSafetyEnvironments() {
             return (
               <Fragment key={s.id}>
                 {i > 0 ? (
-                  <svg width="64" height="20" viewBox="0 0 64 20" aria-hidden="true" style={{ flex: "0 0 auto" }}>
+                  <svg width="64" height="20" viewBox="0 0 64 20" aria-hidden="true" className="ts-hide-sm" style={{ flex: "0 0 auto" }}>
                     <path d="M4 10 H 60" stroke={lineC} strokeWidth="2" strokeDasharray="5 5" className="ts-flow2" />
                     <path d="M54 5 l6 5 -6 5" stroke={lineC} strokeWidth="2" fill="none" />
                   </svg>
@@ -189,7 +189,6 @@ export function TrustSafetyEnvironments() {
                     <span className={`ts-dot${env.live ? " ts-live" : ""}`} style={{ background: env.live ? "#19C37D" : "#8A8B85" }} />
                     {env.live ? "Active" : env.env ? "Off" : "Not set up"}
                   </span>
-                  <span className="ts-mono" style={{ fontSize: 12 }}>{env.id}</span>
                 </div>
               </div>
               {env.env && isAdmin && !env.env.isDefault ? (
@@ -213,9 +212,9 @@ export function TrustSafetyEnvironments() {
                   })}
                 </div>
                 <div style={{ padding: "0 22px 20px" }}>
-                  <div style={{ fontSize: 13, color: "#55564F", marginBottom: 6 }}>API endpoint</div>
+                  <div style={{ fontSize: 13, color: "#55564F", marginBottom: 6 }}>API address</div>
                   <div className="ts-mono" style={{ background: "#F7F7F4", border: "1px solid #EFEFEA", borderRadius: 10, padding: "11px 12px", fontSize: 13, color: "#55564F", overflowWrap: "anywhere" }}>
-                    {env.env.apiUrl ?? "No endpoint yet. It appears after the first deploy."}
+                    {env.env.apiUrl ?? "No address yet. It appears after the first deploy."}
                   </div>
                 </div>
               </>
@@ -242,12 +241,12 @@ export function TrustSafetyEnvironments() {
             <div className="ts-mini">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>Only admins promote</div>
-                <div style={{ fontSize: 12, color: "#55564F" }}>Promoting a workflow version to Staging or Production needs the Admin role, and each promotion is written to the audit trail.</div>
+                <div style={{ fontSize: 12, color: "#55564F" }}>Moving a workflow to Staging or Production needs an admin. Each move is in the audit trail.</div>
               </div>
               <Pill bg={TONE.ok.bg} fg={TONE.ok.fg} dot={TONE.ok.dot}>Enforced</Pill>
             </div>
           </section>
-          <Note><strong>Organization wide.</strong> Environment changes apply to everyone in this workspace.</Note>
+          <Note>Changes here apply to everyone in this workspace.</Note>
         </aside>
       </div>
     </>

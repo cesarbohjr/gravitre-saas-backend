@@ -29,8 +29,8 @@ describe("profile helpers", () => {
     expect(describeUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) CriOS/129.0 Mobile Safari/604.1")).toBe(
       "Chrome on iOS",
     )
-    expect(describeUserAgent("")).toBe("Unknown device")
-    expect(describeUserAgent("curl/8.0")).toBe("Unknown device")
+    expect(describeUserAgent("")).toBe("Another device")
+    expect(describeUserAgent("curl/8.0")).toBe("Another device")
   })
 
   it("seeds the form from the server and only fills gaps from browser-only values", () => {

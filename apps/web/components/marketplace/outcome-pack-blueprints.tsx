@@ -25,18 +25,18 @@ function Blueprints({ orgId, onCreated }: { orgId: string | null; onCreated: () 
       const response = await apiFetch(`${endpoint}/${encodeURIComponent(id)}/draft`, { method: "POST" })
       if (!response.ok) throw new Error("Could not prepare this draft. Retry or check workspace access.")
       await onCreated()
-      setMessage("Workspace draft ready. Review skill packages, connect apps, and prepare the OBSERVE installation before collecting evidence.")
+      setMessage("Draft ready. Review its skills and connect its apps next.")
     } catch (cause) { setMessage(formatUnknownError(cause)) }
     finally { lock.current = false; setBusy(false) }
   }
   return <section aria-label="Outcome Pack blueprints" className="space-y-3 rounded-md border p-4">
-    <h2 className="font-semibold">Start from an Outcome Pack blueprint</h2>
-    <p className="text-sm text-muted-foreground">Creates a private workspace draft. Blueprints carry no production certification or measured savings.</p>
-    {error ? <Button variant="outline" onClick={() => void mutate()}>Retry blueprints</Button> : !data ? <p role="status">Loading blueprints…</p> :
+    <h2 className="font-semibold">Start from a template</h2>
+    <p className="text-sm text-muted-foreground">Creates a private draft in your workspace. Its results aren&apos;t verified yet.</p>
+    {error ? <Button variant="outline" onClick={() => void mutate()}>Try again</Button> : !data ? <p role="status">Loading templates…</p> :
       <ul className="grid gap-3 sm:grid-cols-2">{data.blueprints.map(pack => <li key={pack.id} className="space-y-2 rounded-md border p-3">
         <h3 className="text-sm font-semibold">{pack.title}</h3>
-        <p className="text-xs">{pack.playCount} Plays · {pack.agentCount} agents · {pack.skillPackages.length} skill packages</p>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void create(pack.id)}>Prepare workspace draft</Button>
+        <p className="text-xs">{pack.playCount} Plays · {pack.agentCount} agents · {pack.skillPackages.length} skills</p>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void create(pack.id)}>Create draft</Button>
       </li>)}</ul>}
     {message ? <p role="status" className="text-sm">{message}</p> : null}
   </section>

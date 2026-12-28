@@ -267,40 +267,40 @@ export function memoryCategoryLabel(value: unknown): string {
 export const RELATIONSHIPS_ONBOARDING = {
   title: "Give Gravitre a few certain facts",
   lead:
-    "Gravitre can learn relationships automatically, but adding the people, companies, customers, and products you already know gives it trusted anchors for resolving names and grounding future answers.",
-  cta: "Add first entity",
-  sheetTitle: "Add your first organization entity",
+    "Add the people, customers and products you already know so agents recognize them.",
+  cta: "Add the first one",
+  sheetTitle: "Add your first fact",
   sheetLead:
-    "This gives Gravitre a confirmed reference point it can use to recognize names and connect learned relationships.",
-  successToast: "Entity added. Gravitre will use it as confirmed organization knowledge.",
+    "Agents will recognize this name in their work.",
+  successToast: "Added. Gravitre will use it as a confirmed fact.",
 } as const
 
 export const RELATIONSHIPS_GUIDE = {
   title: "How things relate",
   lead:
-    "Customers, deals, people, and systems Gravitre has connected. Select a node or link to see why it exists. Drag to pan; zoom with the controls, a pinch, or Ctrl + scroll.",
+    "Select anything to see why it’s linked.",
   nodesTitle: "Organization knowledge",
   nodesBody:
-    "Entities you add by hand: companies, people, customers, vendors, products. Agents use them to recognize names in your org instead of guessing.",
-  nodesHint: "Add a few real names your team already uses so agents can resolve them in answers.",
+    "Companies, people and products you add by hand.",
+  nodesHint: "Add a few names your team already uses.",
   linksTitle: "Learned relationships",
   linksBody:
-    "Connections Gravitre infers over time between terms, agents, and work. Review them; archive ones that are noise so answers stay consistent.",
-  linksHint: "These fill in as Learning runs on indexed sources and glossary terms. You do not create them here.",
+    "Links Gravitre works out over time. Archive any that don’t help.",
+  linksHint: "These fill in as your agents work.",
   nodesSectionDescription:
-    "Manual entities agents use to ground answers in your org. Not pricing or entitlement controls.",
+    "Names agents use in their answers.",
   linksSectionDescription:
-    "Learned links between terms, agents, and work. Archive noise; keep what helps agents stay consistent.",
+    "Archive any that don’t help.",
   nodesEmpty:
-    "No organization knowledge yet. Add a company, employee, customer, vendor, or product so agents can resolve those names when answering.",
+    "Nothing added yet. Start with a customer, person or product.",
   linksEmpty:
-    "No learned relationships yet. They appear as Learning runs over indexed sources and glossary terms.",
+    "No links yet. They appear as Gravitre learns from your work.",
 } as const
 
 /** Smoke / CI test entities — filter-only in UI; deletion requires explicit admin choice. */
 export const RELATIONSHIPS_SMOKE_DATA = {
   visibleCallout:
-    "Test entities (smoke-churn-acct-*) are hidden by default. They come from automated smoke runs, not customer records. This view is filter-only — contact an admin to delete or rebuild graph data.",
+    "Test records are hidden.",
   filterOnlyNote:
-    "Smoke test pollution is classified, not deleted, until an operator chooses relabel, archive, or force-rebuild.",
+    "Hiding test records doesn’t delete them.",
 } as const

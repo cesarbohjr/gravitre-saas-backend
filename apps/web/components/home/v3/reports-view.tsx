@@ -195,7 +195,7 @@ function VolumeBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
   const buckets = d?.buckets ?? []
   const series = d?.series ?? []
   if (d && d.totals.runs === 0) {
-    return <EmptyNote art="spot-reports" text="No runs in this range yet. A test run fills every chart here." href={APP_ROUTES.workflows} cta="Run a workflow" />
+    return <EmptyNote art="spot-reports" text="No runs in this range yet. Run a workflow to fill these charts." href={APP_ROUTES.workflows} cta="Run a workflow" />
   }
   const mx = Math.max(1, ...buckets.map((b) => b.total))
   const stepv = Math.pow(10, Math.floor(Math.log10(Math.max(mx / 4, 1))))
@@ -260,7 +260,7 @@ function SuccessBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
   const e = ease(ctx.t(idx))
   const pts = (d?.buckets ?? []).map((b, i, all) => ({ i, n: all.length, v: b.successRate })).filter((p) => p.v != null) as Array<{ i: number; n: number; v: number }>
   if (d && pts.length === 0) {
-    return <EmptyNote art="moment-focus-time" text="No finished runs in this range yet, so there is no success rate to chart." />
+    return <EmptyNote art="moment-focus-time" text="No finished runs in this range yet." />
   }
   const lo = Math.min(85, ...pts.map((p) => Math.floor(p.v / 5) * 5))
   const hi = 100
@@ -364,7 +364,7 @@ function GaugeBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, width: "100%", marginTop: 18 }}>
         <div style={{ background: "var(--gv-hover)", borderRadius: 10, padding: "10px 12px" }}>
-          <div style={{ fontSize: 12, color: "var(--gv-muted)" }}>Executing</div>
+          <div style={{ fontSize: 12, color: "var(--gv-muted)" }}>Working</div>
           <div style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{u ? `${fmt(u.executingHours * e)} h` : "—"}</div>
         </div>
         <div style={{ background: "var(--gv-hover)", borderRadius: 10, padding: "10px 12px" }}>
@@ -421,7 +421,7 @@ function FunnelBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
   const top = stages[0]?.value ?? 0
   const cols = ["#0A6B47", "#19C37D", "#19C37D", "#2B59E0"]
   if (ctx.data && stages.every((s) => s.value === 0)) {
-    return <EmptyNote art="dept-sales" text="No lead activity recorded yet. Connect your CRM and turn on the Growth plays to fill this pipeline." href={APP_ROUTES.plays} cta="Open plays" />
+    return <EmptyNote art="dept-sales" text="No lead activity recorded yet. Connect your CRM and turn on the growth Plays." href={APP_ROUTES.plays} cta="Open Plays" />
   }
   return (
     <div style={{ display: "grid", gap: 12, marginTop: "auto" }}>
@@ -459,7 +459,7 @@ function MonitorBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
       .map((a) => ({ key: a.id, agentId: a.id, name: a.name, model: a.model ?? null, runs: 0, completed: 0, failed: 0, successRate: null, latencyP50Sec: null, lastRunAt: null, spark: Array(12).fill(0) as number[] })),
   ]
   if (d && rows.length === 0) {
-    return <EmptyNote art="spot-agents" text="No agents yet. Hire one and its runs show up here." href={`${APP_ROUTES.agents}/new`} cta="Hire an agent" />
+    return <EmptyNote art="spot-agents" text="No agents yet. Their runs appear here." href={`${APP_ROUTES.agents}/new`} cta="Hire an agent" />
   }
   return (
     <div style={{ overflowX: "auto", margin: "0 -20px -20px" }}>
@@ -467,11 +467,10 @@ function MonitorBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
         <thead>
           <tr className="gv-thead" style={{ textAlign: "left", color: "var(--gv-muted)", fontSize: 11 }}>
             <th style={{ padding: "10px 20px", fontWeight: 500 }}>Agent</th>
-            <th style={{ padding: 10, fontWeight: 500 }}>Model</th>
             <th style={{ padding: 10, fontWeight: 500 }}>Status</th>
             <th style={{ padding: 10, fontWeight: 500, textAlign: "right" }}>Runs</th>
             <th style={{ padding: 10, fontWeight: 500, textAlign: "right" }}>Success</th>
-            <th style={{ padding: 10, fontWeight: 500 }}>Latency p50</th>
+            <th style={{ padding: 10, fontWeight: 500 }}>Typical time</th>
             <th style={{ padding: "10px 20px", fontWeight: 500 }}>Last run</th>
           </tr>
         </thead>
@@ -480,13 +479,12 @@ function MonitorBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
             const agent = m.agentId ? byId.get(m.agentId) : undefined
             const state = agent ? workforceState(agent.status) : "available"
             const status =
-              state === "executing" ? { label: "Executing", bg: "var(--gv-mint)", fg: "var(--gv-brand-strong)", dot: "#19C37D", ping: true }
+              state === "executing" ? { label: "Working", bg: "var(--gv-mint)", fg: "var(--gv-brand-strong)", dot: "#19C37D", ping: true }
               : state === "attention" ? { label: "Needs attention", bg: "var(--gv-red-bg)", fg: "var(--gv-red)", dot: "#C2412D", ping: false }
               : state === "paused" ? { label: "Paused", bg: "var(--gv-subtle)", fg: "var(--gv-muted)", dot: "#8A8B85", ping: false }
               : { label: "Active", bg: "var(--gv-mint)", fg: "var(--gv-brand-strong)", dot: "#19C37D", ping: true }
             const color = seriesColor(series, m.key)
             const peak = Math.max(1, ...m.spark)
-            const model = m.model ?? agent?.model ?? null
             return (
               <tr key={m.key}>
                 <td style={{ padding: "14px 20px", fontWeight: 600 }}>
@@ -499,7 +497,6 @@ function MonitorBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
                     )}
                   </span>
                 </td>
-                <td className={MONO} style={{ padding: "14px 10px", fontSize: 13, color: "var(--gv-muted)" }}>{model && model !== "auto" ? model : m.agentId ? "auto" : "—"}</td>
                 <td style={{ padding: "14px 10px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 8, background: status.bg, color: status.fg, fontSize: 13, fontWeight: 500, padding: "4px 10px", borderRadius: 999 }}>
                     <span className={status.ping ? "gv-ping" : undefined} style={{ width: 8, height: 8, borderRadius: "50%", display: "inline-block", background: status.dot }} />
@@ -530,13 +527,13 @@ function MonitorBody({ ctx, idx }: { ctx: Ctx; idx: number }) {
 
 function widgetSub(type: ReportsWidgetType, range: ReportsRange) {
   const long = RANGE_LONG[range]
-  if (type === "volume") return `${long} · stacked by agent`
-  if (type === "success") return `${long} · completed vs failed runs`
+  if (type === "volume") return `${long} · by agent`
+  if (type === "success") return `${long} · completed and failed runs`
   if (type === "donut") return long
-  if (type === "gauge") return "Share of agent hours spent executing"
+  if (type === "gauge") return "Share of agent hours spent working"
   if (type === "heat") return "Runs by weekday and 2 hour block"
-  if (type === "funnel") return "Marketing Agent to Sales Agent handoff"
-  if (type === "monitor") return "Live agents · model, status, latency, last run"
+  if (type === "funnel") return "From marketing to sales"
+  if (type === "monitor") return ""
   return ""
 }
 
@@ -659,7 +656,7 @@ export function ReportsView({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
             <div>
               <div style={{ fontWeight: 600, fontSize: 16 }}>KPI library</div>
-              <div style={{ fontSize: 14, color: "var(--gv-muted)" }}>Click a widget to add it to the end of your layout, then drag it into place.</div>
+              <div style={{ fontSize: 14, color: "var(--gv-muted)" }}>Choose one to add it, then drag it into place.</div>
             </div>
             <button type="button" className="gv-ctl" aria-label="Close library" onClick={closeLibrary}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
@@ -698,7 +695,7 @@ export function ReportsView({
 
       {widgets.length === 0 ? (
         <div className="gv-w" style={{ alignItems: "center", textAlign: "center" }}>
-          <EmptyNote art="spot-reports" text="Your board is empty. Add a KPI to start your master view." />
+          <EmptyNote art="spot-reports" text="Your report is empty. Add a number to start." />
         </div>
       ) : null}
 

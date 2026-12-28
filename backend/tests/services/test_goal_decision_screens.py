@@ -1,4 +1,5 @@
 """What the approval, run and Goal screens are told: whose decision it is, what it changes, and what happened to it."""
+from types import SimpleNamespace
 import pytest
 
 from app.outcome_packs.memory_store import MemoryStore
@@ -131,3 +132,48 @@ def test_one_list_reads_each_goal_once(store, monkeypatch):
         "org_id": ORG, "objective_id": "goal", "revision_id": rev}}}} for i, rev in enumerate(["now", "old", "now"])]
     assert rules.outdated_runs(store, ORG, runs) == {"1"}
     assert reads == ["goal"]
+
+
+def test_messages_name_the_workflow_and_never_show_its_id(store):
+    from app.routers.workflows import _workflow_label
+    from app.services.gravitre_voice import format_operator_message
+    from app.workflows.step_outcome import rollup_summary
+
+    store.table("workflows").insert({"id": "wf-9", "org_id": ORG, "name": "SLA Rescue"}).execute()
+    store.table("workflows").insert({"id": "wf-8", "org_id": "another-org", "name": "Theirs"}).execute()
+    assert _workflow_label(store, ORG, "wf-9", None) == "SLA Rescue"
+    assert _workflow_label(store, ORG, "wf-9", "Named in the run") == "Named in the run"
+    assert _workflow_label(store, ORG, "wf-8", None) == "A workflow run"
+
+    class Down:
+        def table(self, _name):
+            raise RuntimeError("no database")
+
+    assert _workflow_label(Down(), ORG, "wf-9", "") == "A workflow run"
+    assert "waiting for approval" in format_operator_message("approval_needed_requester", label="SLA Rescue")
+    done = SimpleNamespace(consequential=1, verified=1, unverified=0, succeeded=1, status="completed")
+    assert rollup_summary(done, "completed") == "The change was confirmed in the source system."
+
+
+def test_a_generated_address_is_not_shown_as_a_name(store):
+    store.table("users").insert({"id": "u1", "auth_user_id": "a1", "email": "maya.torres@example.com"}).execute()
+    store.table("users").insert({"id": "u2", "auth_user_id": "a2", "email": "smoke-8f3a91bc@example.com"}).execute()
+    assert queue.member_labels(store, {"a1", "a2"}) == {"a1": "Maya Torres", "a2": "A teammate"}
+
+
+def test_activity_items_name_the_owner_and_the_workflow(store):
+    from app.services.work_object_service import get_work_object, list_work_objects
+
+    run_id = "21ec275f-4f5f-455b-9cae-a186c0834691"
+    store.table("users").insert({"id": "u1", "auth_user_id": "a1", "full_name": "Daniel Kim"}).execute()
+    store.table("workflows").insert({"id": "wf-9", "org_id": ORG, "name": "SLA Rescue"}).execute()
+    base = {"org_id": ORG, "status": "in_progress", "last_activity_at": "2026-12-28T00:00:00Z"}
+    store.table("work_objects").insert({**base, "id": "w1", "title": f"Objective {run_id}", "objective": f"Objective {run_id}",
+                                        "owner_user_id": "a1", "outcome": {"latest_workflow_id": "wf-9"}}).execute()
+    store.table("work_objects").insert({**base, "id": "w2", "title": "Renew Acme", "objective": f"Renew Acme {run_id} by June",
+                                        "owner_user_id": "gone"}).execute()
+    items = {item["id"]: item for item in list_work_objects(store, org_id=ORG)}
+    assert (items["w1"]["title"], items["w1"]["ownerName"], items["w1"]["objective"]) == ("SLA Rescue", "Daniel Kim", None)
+    assert (items["w2"]["title"], items["w2"]["ownerName"]) == ("Renew Acme", None)
+    assert items["w2"]["objective"] == "Renew Acme by June"
+    assert get_work_object(store, org_id=ORG, work_object_id="w1")["title"] == "SLA Rescue"

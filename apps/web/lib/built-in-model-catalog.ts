@@ -1,3 +1,4 @@
+import { plainLabel } from "@/lib/display-names"
 /**
  * Novice-friendly metadata for GIBE built-in catalog models.
  * Technical ids stay as keys; UI should prefer label / summary / whyItMatters.
@@ -48,7 +49,7 @@ export const BUILT_IN_MODEL_DOMAINS: BuiltInModelDomain[] = [
   {
     id: "search",
     title: "Search & knowledge",
-    summary: "Improve answers, ranking, and what the org remembers.",
+    summary: "Improve answers, ranking, and what your organization remembers.",
     order: 3,
   },
   {
@@ -72,7 +73,7 @@ export const BUILT_IN_MODEL_DOMAINS: BuiltInModelDomain[] = [
   {
     id: "future",
     title: "Coming capabilities",
-    summary: "Platform roadmap models — not trainable in your org yet.",
+    summary: "Not available yet.",
     order: 7,
   },
 ]
@@ -83,16 +84,16 @@ const GUIDES: BuiltInModelGuide[] = [
     label: "Question router",
     summary: "Figures out what someone is asking so the right tools and departments respond.",
     whyItMatters:
-      "Without enough labeled questions, Gravitre guesses intent with rules. Training makes routing match how your org actually talks.",
-    dataExplainer: "Needs enough labeled chat/query examples before org-specific training is reliable.",
+      "Until it’s trained, Gravitre uses built-in rules. Training teaches it how your team talks.",
+    dataExplainer: "Needs enough example questions.",
     domain: "learning",
-    howToFeed: "Keep using chat and workflows — labeled query history fills this automatically.",
+    howToFeed: "Keep using chat and workflows. This fills in as you go.",
   },
   {
     id: "workflow_anomaly_detector",
     label: "Workflow anomaly detector",
     summary: "Flags unusual workflow behavior that may mean a bottleneck or failure pattern.",
-    whyItMatters: "Early warnings beat firefighting. More completed runs teach what “normal” looks like for your org.",
+    whyItMatters: "Early warnings beat firefighting. More completed runs teach what “normal” looks like for your team.",
     dataExplainer: "Needs a baseline of workflow runs before anomalies can be distinguished from noise.",
     domain: "workflows",
     howToFeed: "Run production workflows regularly so history accumulates.",
@@ -109,41 +110,41 @@ const GUIDES: BuiltInModelGuide[] = [
     id: "workflow_success_predictor",
     label: "Run success predictor",
     summary: "Scores the chance a workflow will succeed before or during execution.",
-    whyItMatters: "Lets operators intervene on risky runs earlier — advisory, not auto-blocking.",
+    whyItMatters: "Lets people step in on risky runs earlier. It never blocks a run itself.",
     dataExplainer: "Needs enough completed runs (success and failure) to learn risk patterns.",
     domain: "workflows",
   },
   {
     id: "retrieval_ranker",
     label: "Answer quality ranker",
-    summary: "Orders knowledge chunks so the most helpful sources surface first in RAG answers.",
+    summary: "Puts the most helpful sources first in answers.",
     whyItMatters: "Better ranking means fewer wrong or vague answers from your knowledge base.",
-    dataExplainer: "Needs evaluated responses / chunk feedback before org ranking beats the default.",
+    dataExplainer: "Needs ratings on past answers.",
     domain: "search",
-    howToFeed: "Rate or approve assistant answers; helpfulness outcomes train this model.",
+    howToFeed: "Rate answers in Ask Gravitre.",
   },
   {
     id: "query_clusterer",
     label: "Topic cluster finder",
     summary: "Groups recurring questions to reveal knowledge gaps and themes.",
-    whyItMatters: "Shows what people keep asking — so you know what docs or agents to improve.",
+    whyItMatters: "Shows what people keep asking, so you know what docs or agents to improve.",
     dataExplainer: "Needs a variety of distinct queries before clusters are meaningful.",
     domain: "search",
   },
   {
     id: "memory_promotion_scorer",
     label: "Memory promotion scorer",
-    summary: "Prioritizes which memories should be promoted into durable org knowledge.",
+    summary: "Picks which memories are worth sharing with everyone.",
     whyItMatters: "Stops noise from becoming “truth” while surfacing high-value facts faster.",
-    dataExplainer: "Needs resolved promotion decisions (approve/reject history).",
+    dataExplainer: "Needs past approve and reject decisions on memories.",
     domain: "search",
   },
   {
     id: "retrieval_memory_learner",
     label: "Unified retrieval learner",
     summary: "Combines retrieval and memory signals so search quality improves over time.",
-    whyItMatters: "Keeps chat grounded in what worked for your org, not only generic ranking.",
-    dataExplainer: "Improves as retrieval and memory outcomes accumulate across learning versions.",
+    whyItMatters: "Keeps answers based on what worked for your team.",
+    dataExplainer: "Improves as more answers are rated.",
     domain: "search",
   },
   {
@@ -158,7 +159,7 @@ const GUIDES: BuiltInModelGuide[] = [
   {
     id: "churn_risk_scorer",
     label: "Customer churn risk",
-    summary: "Scores which customers look likely to cancel or not renew — advisory only.",
+    summary: "Scores which customers look likely to cancel or not renew. It only suggests.",
     whyItMatters: "Gives CS and account teams time to intervene before revenue walks out.",
     dataExplainer: "Needs labeled customer risk signals (cancel, non-renew, closed-lost outcomes).",
     domain: "customer",
@@ -167,8 +168,8 @@ const GUIDES: BuiltInModelGuide[] = [
   {
     id: "cf_matrix_factorizer",
     label: "Smart recommendations",
-    summary: "Soft-ranks next actions or items from how people in your org interact.",
-    whyItMatters: "Surfaces what similar users found useful — without hard-coding rules for every case.",
+    summary: "Suggests next actions from how your team works.",
+    whyItMatters: "Shows what similar people found useful.",
     dataExplainer: "Needs enough recent scored interactions across multiple people and items.",
     domain: "customer",
   },
@@ -210,7 +211,7 @@ const GUIDES: BuiltInModelGuide[] = [
     label: "Relationship graph scorer",
     summary: "Scores entity relationships across your knowledge graph at larger scale.",
     whyItMatters: "Helps discover non-obvious links between people, accounts, and knowledge.",
-    dataExplainer: "Requires a large relationship graph and specialized compute — platform gated.",
+    dataExplainer: "Needs a large map of relationships.",
     domain: "future",
   },
   {
@@ -218,7 +219,7 @@ const GUIDES: BuiltInModelGuide[] = [
     label: "Image & document router",
     summary: "Routes image and document tasks to the right vision-capable path.",
     whyItMatters: "Lets workflows handle attachments without forcing everything through text-only models.",
-    dataExplainer: "Activates with vision-capable model routing — partially available on the platform.",
+    dataExplainer: "Partly available today.",
     domain: "future",
   },
   {
@@ -226,15 +227,15 @@ const GUIDES: BuiltInModelGuide[] = [
     label: "Smart labeling helper",
     summary: "Picks the most uncertain examples for humans to label next.",
     whyItMatters: "You spend labeling time where it improves models the most.",
-    dataExplainer: "Needs live prediction uncertainty from the inference path.",
+    dataExplainer: "Needs live predictions first.",
     domain: "future",
   },
   {
     id: "meta_learning",
     label: "Fast adaptor",
-    summary: "Helps models adapt quickly when your org’s patterns shift.",
+    summary: "Helps models adapt quickly when your patterns shift.",
     whyItMatters: "Reduces retrain lag when products, seasons, or processes change.",
-    dataExplainer: "Platform capability tied to broader federated/meta learning readiness.",
+    dataExplainer: "Not available yet.",
     domain: "future",
   },
   {
@@ -242,7 +243,7 @@ const GUIDES: BuiltInModelGuide[] = [
     label: "Rules + AI reasoner",
     summary: "Combines language models with structured business rules.",
     whyItMatters: "Keeps answers creative where allowed and strict where policy matters.",
-    dataExplainer: "Today’s equivalent is LLM + injected structured rules; full model is roadmap.",
+    dataExplainer: "Not available yet. Today Gravitre follows the rules you write.",
     domain: "future",
   },
   {
@@ -250,13 +251,13 @@ const GUIDES: BuiltInModelGuide[] = [
     label: "Agent planner",
     summary: "Learns better multi-step plans from agent trajectories and outcomes.",
     whyItMatters: "Makes agents less brittle on complex, multi-tool work.",
-    dataExplainer: "Needs accumulated agent trajectory and outcome data over time.",
+    dataExplainer: "Needs a longer history of agent work.",
     domain: "future",
   },
   {
     id: "world_model",
     label: "Business world model",
-    summary: "Long-horizon model of how actions ripple through your org’s outcomes.",
+    summary: "Long-horizon model of how actions affect your results over time.",
     whyItMatters: "Supports strategy simulation once enough history and causal tools exist.",
     dataExplainer: "Requires months of outcome history plus causal analysis becoming active.",
     domain: "future",
@@ -271,26 +272,26 @@ const GUIDES: BuiltInModelGuide[] = [
   },
   {
     id: "federated_learning",
-    label: "Cross-org learning",
-    summary: "Learn patterns across orgs without sharing raw private data.",
-    whyItMatters: "Could improve rare-event models — disabled until legal/consent gates clear.",
-    dataExplainer: "Requires legal review, consent, and many participating orgs. Disabled today.",
+    label: "Learning across organizations",
+    summary: "Learns patterns across organizations without sharing private data.",
+    whyItMatters: "Could help predict rare events. It’s off today.",
+    dataExplainer: "Needs legal review and each organization’s consent. Off today.",
     domain: "future",
   },
   {
     id: "diffusion_model",
     label: "Image generation",
     summary: "Creates images via a connected generation provider.",
-    whyItMatters: "Useful for creative assets inside workflows — not a business predictor.",
-    dataExplainer: "Activates when an image-generation connector/provider is wired.",
+    whyItMatters: "Useful for creative work inside workflows.",
+    dataExplainer: "Needs an image generation app connected.",
     domain: "future",
   },
   {
     id: "self_supervised_embeddings",
     label: "Self-taught embeddings",
-    summary: "Learns richer vector representations from unlabeled org text.",
-    whyItMatters: "Only needed if current embeddings show a clear quality gap.",
-    dataExplainer: "Platform activates if retrieval quality gaps justify the cost.",
+    summary: "Learns meaning from your own text.",
+    whyItMatters: "Only needed if search quality drops.",
+    dataExplainer: "Not available yet.",
     domain: "future",
   },
 ]
@@ -303,10 +304,10 @@ export function getBuiltInModelGuide(modelId: string): BuiltInModelGuide {
   return (
     BUILT_IN_MODEL_GUIDES[modelId] ?? {
       id: modelId,
-      label: modelId.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-      summary: "Gravitre built-in model for org learning.",
-      whyItMatters: "Training on your org’s verified signals makes predictions match your business.",
-      dataExplainer: "The progress bar shows how close you are to the minimum data needed for reliable training.",
+      label: plainLabel(modelId),
+      summary: "A built-in Gravitre model.",
+      whyItMatters: "Training on your own data makes predictions match your business.",
+      dataExplainer: "Needs enough examples to train.",
       domain: "learning" as BuiltInModelDomainId,
     }
   )
@@ -331,8 +332,8 @@ export function orgModelRuntimeStatus(row?: { runtime_status?: string; artifact_
 
 export function statusLabel(status: string): string {
   const s = status.toLowerCase()
-  if (s === "trained") return "Trained for your org"
-  if (s === "heuristic") return "Using fallback rules"
+  if (s === "trained") return "Trained on your data"
+  if (s === "heuristic") return "Using built-in rules"
   if (s === "disabled") return "Unavailable"
   if (s === "planned") return "Coming later"
   return status.replace(/_/g, " ")
@@ -342,7 +343,7 @@ export function statusLabel(status: string): string {
 export function statusShortLabel(status: string): string {
   const s = status.toLowerCase()
   if (s === "trained") return "Trained"
-  if (s === "heuristic") return "Rules fallback"
+  if (s === "heuristic") return "Built-in rules"
   if (s === "disabled") return "Off"
   if (s === "planned") return "Roadmap"
   return status.replace(/_/g, " ")

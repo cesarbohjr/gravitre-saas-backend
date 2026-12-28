@@ -95,8 +95,7 @@ export function AgentReferenceFoldersEditor({
           <div>
             <p className="text-sm font-medium text-foreground">Reference cloud folders</p>
             <p className="text-xs text-muted-foreground text-pretty">
-              Link folders from Google Drive, OneDrive, Dropbox, and other cloud storage. Gravitre reads
-              from existing folders — nothing is uploaded.
+              Folders this agent can read. Your files stay where they are.
             </p>
           </div>
         </div>
@@ -137,7 +136,7 @@ export function AgentReferenceFoldersEditor({
                 className="mt-1 w-full rounded-md border border-border bg-secondary px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
               />
               <p className="mt-1 text-[11px] text-muted-foreground">
-                Use the folder path as it appears in your cloud drive. Subfolders are supported.
+                As it appears in your cloud drive. Subfolders are included.
               </p>
             </div>
 

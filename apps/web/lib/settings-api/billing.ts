@@ -190,7 +190,7 @@ export function invoiceRows(invoices: Array<Invoice & { number?: string | null; 
       label,
       number: invoice.number || invoice.id,
       amount: formatMoney(invoice.amount_cents, invoice.currency) ?? "",
-      status: status ? status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ") : "Unknown",
+      status: status ? status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ") : "Not available",
       tone: INVOICE_TONES[status] ?? "neutral",
       downloadUrl: invoice.pdf_url || invoice.hosted_invoice_url || null,
     }

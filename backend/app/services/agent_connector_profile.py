@@ -103,8 +103,8 @@ def recommendations(agent: dict[str, Any]) -> dict[str, Any]:
         catalog = get_vendor_spec(vendor)
         managed_supported = bool(managed and managed.provider and catalog and catalog.all_actions())
         supported = vendor in CONNECTORS or managed_supported
-        fallback = ((managed.display_name, "Use authorized records through the managed connector; individual action readiness is checked at execution.")
-                    if managed_supported else (UNSUPPORTED.get(vendor, vendor.replace("_", " ").title()), "This integration is not supported for governed execution yet."))
+        fallback = ((managed.display_name, "Work with the records you allow in this app. Each action is checked before it runs.")
+                    if managed_supported else (UNSUPPORTED.get(vendor, vendor.replace("_", " ").title()), "Gravitre can't make changes in this app yet."))
         label, benefit = CONNECTORS.get(vendor, fallback)
         # legacy defaults must never supply an unsupported connect link.
         rows.append({"connectorType": vendor, "label": label, "priority": i+1,
@@ -113,8 +113,8 @@ def recommendations(agent: dict[str, Any]) -> dict[str, Any]:
                      "required": False, "requiredForExecution": True,
                      "connectPath": ("/connectors?" + urlencode({"type": vendor, **({"agentId": agent["id"]} if agent.get("id") and agent.get("asset_type") != "ai_agent" else {})})) if supported else None})
     return {"schemaVersion": SCHEMA_VERSION, "recommendations": rows, "offlineCapabilities": list(OFFLINE),
-            "noIntegrationRationale": None if rows else "This agent can work from conversation and supplied evidence; no external integration is needed for its advisory role.",
-            "authorityNote": "Connection status is not permission to execute. Account access, scopes, IAM, quotas and write approvals are checked for every action."}
+            "noIntegrationRationale": None if rows else "This agent gives advice from what you tell it, so it doesn't need a connected app.",
+            "authorityNote": "Connecting an app doesn't let this agent use it. Access, limits and approvals are checked for every action."}
 
 
 def resolve_profile(agent: dict[str, Any], *, org_id: str, connectors: list[dict[str, Any]]) -> dict[str, Any]:

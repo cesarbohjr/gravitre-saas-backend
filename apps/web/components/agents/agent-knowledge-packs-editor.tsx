@@ -87,7 +87,7 @@ export function AgentKnowledgePacksEditor({ value, onChange, department, classNa
         <div className="text-xs text-muted-foreground capitalize">{pack.department}</div>
         {pack.hold ? (
           <div className="mt-1 text-[11px] text-warning">
-            Content sourcing on hold
+            Not updating right now
           </div>
         ) : null}
       </button>
@@ -98,19 +98,9 @@ export function AgentKnowledgePacksEditor({ value, onChange, department, classNa
     <div className={cn("space-y-3", className)}>
       <div className="flex items-center gap-2 text-sm font-medium text-foreground">
         <BookOpen className="h-4 w-4" />
-        Expert knowledge packs
+        Expert packs
       </div>
-      <p className="text-xs text-muted-foreground">
-        Assign department knowledge packs alongside company knowledge. Shared packs are
-        platform-curated and never mixed into private company files.
-        {dept ? (
-          <>
-            {" "}
-            Recommendations for <span className="font-medium text-foreground">{dept}</span> are
-            highlighted first — you can still assign any pack.
-          </>
-        ) : null}
-      </p>
+      <p className="text-xs text-muted-foreground">Ready-made knowledge from Gravitre. It is never mixed with your own files.</p>
       {recommended.length > 0 ? (
         <div className="space-y-2">
           <p className="text-xs font-medium text-foreground">Recommended for {dept}</p>

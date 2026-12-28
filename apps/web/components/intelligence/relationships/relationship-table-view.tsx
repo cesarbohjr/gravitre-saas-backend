@@ -37,13 +37,13 @@ export function RelationshipTableView({ workspace }: { workspace: RelationshipsW
   if (relationships.length === 0 && !showArchived) {
     return (
       <p className="p-6 text-sm leading-relaxed text-[color:var(--g-text-muted)]">
-        No learned relationships yet. They appear as Learning runs over indexed sources and glossary terms.
+        Nothing here yet. Links appear as Gravitre learns from your work.
       </p>
     )
   }
 
   if (filtered.length === 0) {
-    return <p className="p-6 text-sm text-[color:var(--g-text-muted)]">No relationships match these filters.</p>
+    return <p className="p-6 text-sm text-[color:var(--g-text-muted)]">Nothing matches these filters.</p>
   }
 
   return (
@@ -102,7 +102,7 @@ export function RelationshipTableView({ workspace }: { workspace: RelationshipsW
                       <Badge
                         variant="outline"
                         className={`tabular-nums ${confidenceTone(confidence)}`}
-                        title={`${confidence.toFixed(2)} (estimate)`}
+                        title={`${Math.round(confidence * 100)}% (estimate)`}
                       >
                         {confidenceLabel(confidence)}
                       </Badge>

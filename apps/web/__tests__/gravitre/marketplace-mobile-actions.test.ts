@@ -11,7 +11,7 @@ describe("marketplace pack detail mobile actions", () => {
   it("keeps uninstall available on the mobile action bar for authorized users", () => {
     expect(slugPage).toContain("marketplace-mobile-actions")
     expect(slugPage).toContain("handleUninstall")
-    expect(slugPage).toContain("More asset actions")
+    expect(slugPage).toContain("More actions")
     expect(slugPage).toContain("Uninstall")
   })
 

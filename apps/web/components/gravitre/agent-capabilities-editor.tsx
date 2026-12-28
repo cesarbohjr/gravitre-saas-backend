@@ -15,7 +15,6 @@ import {
   capabilityNamesFromIds,
   customCapabilityNames,
   DEFAULT_MAX_ACTIONS_PER_HOUR,
-  guardrailNamesFromIds,
 } from "@/lib/agent-config-catalog"
 import { MaxActionsPerHourInput } from "@/components/gravitre/max-actions-per-hour-input"
 import { useConnectedAgentApps } from "@/lib/agent-connected-apps"
@@ -63,7 +62,6 @@ export function AgentCapabilitiesEditor({
       .map((id) => ({ id, name: id.replace(/_/g, " "), type: "", connected: false }))
     return [...connected, ...missing]
   }, [apps, systemIds])
-  const appName = (id: string) => appChoices.find((app) => app.id === id)?.name ?? id
 
   const resolvedCapabilityNames = useMemo(
     () => capabilityNamesFromIds(capabilityIds, customCapabilities),
@@ -96,8 +94,7 @@ export function AgentCapabilitiesEditor({
             Capabilities
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            Describe this agent’s intended skills. Labels do not grant runtime
-            access.
+            What this agent is good at. App access is set separately, below.
           </p>
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -151,7 +148,7 @@ export function AgentCapabilitiesEditor({
                 }
                 aria-label={`Remove ${name}`}
                 className="min-h-11 break-words rounded-full border border-border bg-card px-2.5 py-1 text-xs text-foreground"
-                title="Remove custom capability"
+                title="Remove skill"
               >
                 {name} ×
               </button>
@@ -171,7 +168,7 @@ export function AgentCapabilitiesEditor({
                 addCustomCapability()
               }
             }}
-            placeholder="Add a custom capability…"
+            placeholder="Add another skill…"
             className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-secondary px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
           />
           <Button
@@ -274,8 +271,8 @@ export function AgentCapabilitiesEditor({
             Safety rules
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            Slow down and Workspace limits are enforced on every action this
-            agent takes. Spending caps live under Governance.
+            Slow down and Workspace limits apply to everything this agent
+            does. Set spending limits under Rules.
           </p>
         </div>
         <div className="space-y-2">
@@ -319,10 +316,6 @@ export function AgentCapabilitiesEditor({
         {guardrailIds.includes("rate-limit") && onMaxActionsPerHourChange ? (
           <MaxActionsPerHourInput value={maxActionsPerHour} onChange={onMaxActionsPerHourChange} />
         ) : null}
-        <p className="text-[11px] text-muted-foreground">
-          Selected apps: {systemIds.map(appName).join(", ") || "every connected app"} ·
-          Gates: {guardrailNamesFromIds(guardrailIds).join(", ") || "none"}
-        </p>
       </section>
     </div>
   )

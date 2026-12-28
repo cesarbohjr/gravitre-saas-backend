@@ -22,14 +22,12 @@ import {
 import { AskGravitreSummonButton } from "@/components/intelligence/ask-gravitre-summon-button"
 import type { ConnectorAgentRef, ConnectorAttention, VendorCapability } from "@/components/connectors/connector-operating"
 import { CONNECTOR_DEPARTMENTS, type ConnectorDepartmentId } from "@/components/connectors/department-filter"
-import { toast } from "@/components/connectors/overlays/toast"
-import { knowledgeSyncApi } from "@/lib/api"
 import { fetcher } from "@/lib/fetcher"
 import { listAvailableConnectors, connectorVendorKey, type CatalogConnectorEntry } from "@/lib/connectors"
-import { KNOWLEDGE_SYNC_KEY, sourceStatusMeta, type KnowledgeSource, type KnowledgeSyncOverview } from "@/lib/settings-api/enterprise"
+import { KNOWLEDGE_SYNC_KEY, sourceStatusMeta, type KnowledgeSyncOverview } from "@/lib/settings-api/enterprise"
 import type { Workflow } from "@/types/api"
 import { FirstRunArt, HubHeroArt, StarterSetArt, StarterSetIcon, VendorTile, type StarterDept } from "./art"
-import { relativeTime, usageSentence, type PlayRef } from "./connector-usage"
+import { relativeTime, relativeTimeInline, usageSentence, type PlayRef } from "./connector-usage"
 import { coverFor } from "./vendor-look"
 
 export type HubConnector = {
@@ -148,41 +146,42 @@ export function HubHero({
       </div>
       <div className="cn-hero-body">
         <div className="cn-crumbs">
-          <span className="cn-eyebrow">Integrate / Connectors</span>
+          <span className="cn-eyebrow">Integrate</span>
           <button
             type="button"
             className={`cn-live${checkedAt ? "" : " stale"}`}
             onClick={onRefresh}
             disabled={refreshing}
-            title="Check live status now"
+            title="Check every connection now"
           >
             {refreshing ? <Loader2 size={12} className="cno-spin" aria-hidden /> : <span className="d" aria-hidden />}
-            {refreshing ? "Checking live status" : checkedAt ? `Live · checked ${relativeTime(new Date(checkedAt).toISOString())}` : "Not checked yet"}
+            {refreshing ? "Checking" : checkedAt ? `Checked ${relativeTimeInline(new Date(checkedAt).toISOString())}` : "Not checked yet"}
           </button>
         </div>
         <h1 id="cn-title" className="cn-h1">
           Connectors
         </h1>
         <p className="cn-lede">
-          The systems your agents, workflows and plays act on. Each one moves from connected, to authorized, to granted the
-          permissions it needs, to ready for agents.
+          Connect the apps your agents and workflows work in.
         </p>
         <div className="cn-tiles">
           <button type="button" className="cn-tile good" onClick={() => onFilter("connected")}>
             <span className="v">{readyCount}</span>
             <span className="l">Ready for agents</span>
           </button>
-          <button type="button" className="cn-tile" onClick={() => onFilter("syncing")}>
-            <span className="v">{syncingCount}</span>
-            <span className="l">Syncing now</span>
-          </button>
+          {syncingCount > 0 ? (
+            <button type="button" className="cn-tile" onClick={() => onFilter("syncing")}>
+              <span className="v">{syncingCount}</span>
+              <span className="l">Syncing now</span>
+            </button>
+          ) : null}
           <button type="button" className={`cn-tile ${attentionCount > 0 ? "bad" : ""}`} onClick={() => onFilter("attention")}>
             <span className="v">{attentionCount}</span>
             <span className="l">Need attention</span>
           </button>
           <Link href="/plays" className={`cn-tile ${playsWaiting > 0 ? "warn" : ""}`} style={{ textDecoration: "none" }}>
             <span className="v">{playsLoaded ? playsWaiting : "–"}</span>
-            <span className="l">Plays waiting on a connector</span>
+            <span className="l">Plays waiting for an app</span>
           </Link>
         </div>
         <div className="cn-row-flex">
@@ -191,7 +190,7 @@ export function HubHero({
           </button>
           <button type="button" className="gv-btn outline" onClick={onRefresh} disabled={refreshing}>
             {refreshing ? <Loader2 size={15} className="cno-spin" aria-hidden /> : null}
-            Check live status
+            Check connections
           </button>
           <AskGravitreSummonButton
             className="cn-btn-text"
@@ -206,17 +205,16 @@ export function HubHero({
 
 /* ------------------------------------------------------------ Fabric */
 
-export type FabricPhase = { id: string; label: string; hint: string; count: number | null; tone: "neutral" | "done" | "live" | "risk" }
+export type FabricPhase = { id: string; label: string; count: number | null; tone: "neutral" | "done" | "live" | "risk" }
 
+/** Where systems are stuck between being added and being usable. Nothing to show once every system can act. */
 export function CapabilityFabric({ phases, total }: { phases: FabricPhase[]; total: number }) {
+  if (phases.every((phase) => (phase.tone === "risk" ? phase.count === 0 : phase.count === total))) return null
   return (
-    <section className="cn-card cn-fabric" aria-label="Capability fabric">
-      <div className="cn-row-flex">
-        <span className="cn-eyebrow">Capability fabric</span>
-        <span className="cn-sub" style={{ margin: 0 }}>
-          How far each system has come
-        </span>
-      </div>
+    <section className="cn-card cn-fabric" aria-labelledby="cn-setup-h">
+      <h2 id="cn-setup-h" className="cn-h2" style={{ fontSize: 15 }}>
+        Setup progress
+      </h2>
       <div className="cn-phases">
         {phases.map((phase) => {
           const pct = phase.count == null || total === 0 ? 0 : Math.round((phase.count / total) * 100)
@@ -224,7 +222,6 @@ export function CapabilityFabric({ phases, total }: { phases: FabricPhase[]; tot
             <div key={phase.id} className={`cn-phase ${phase.tone}`}>
               <span className="n">{phase.count ?? "–"}</span>
               <span className="l">{phase.label}</span>
-              <span className="h">{phase.hint}</span>
               <span className="bar" aria-hidden>
                 <i style={{ width: `${phase.tone === "neutral" ? 100 : pct}%` }} />
               </span>
@@ -308,7 +305,7 @@ export function HubFilters({
         </button>
         <button type="button" aria-pressed={view === "topology"} onClick={() => onView("topology")}>
           <Network size={15} aria-hidden />
-          Topology
+          Map
         </button>
       </div>
     </nav>
@@ -399,7 +396,7 @@ export function SystemsTable({
           <h2 id="cn-sys-h" className="cn-h2" style={{ fontSize: 15 }}>
             {title}
           </h2>
-          <div className="cn-sub">{rows.length} shown · select a row to inspect</div>
+          <div className="cn-sub">{rows.length} {rows.length === 1 ? "system" : "systems"}</div>
         </div>
         <button type="button" className="gv-btn outline sm" onClick={onExport} disabled={rows.length === 0}>
           <Download size={14} aria-hidden />
@@ -440,10 +437,10 @@ export function SystemsTable({
                 <span className="cn-td" role="cell" style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <VendorTile vendor={c.vendorKey || c.type} category={c.category} />
                   <span style={{ minWidth: 0 }}>
-                    <span className="cn-ellip" style={{ display: "block", fontWeight: 600, fontSize: 14 }}>
+                    <span style={{ display: "block", fontWeight: 600, fontSize: 14, overflowWrap: "anywhere" }}>
                       {c.name}
                     </span>
-                    <span className="cn-ellip" style={{ display: "block", fontSize: 12, color: "var(--gv-muted)" }}>
+                    <span style={{ display: "block", fontSize: 12, color: "var(--gv-muted)" }}>
                       {categoryLabel(c)}
                       {c.environment === "staging" ? " · Staging" : ""}
                     </span>
@@ -452,14 +449,14 @@ export function SystemsTable({
                 <span className="cn-td" role="cell">
                   <StatusPill status={row.status} label={row.statusLabel} />
                 </span>
-                <span className="cn-td cn-ellip" role="cell" data-label="Access" style={{ color: "var(--gv-text-2)" }}>
+                <span className="cn-td" role="cell" data-label="Access" style={{ color: "var(--gv-text-2)" }}>
                   {row.access || "–"}
                 </span>
-                <span className="cn-td cn-ellip" role="cell" data-label="Used by" style={{ color: "var(--gv-text-2)" }}>
+                <span className="cn-td" role="cell" data-label="Used by" style={{ color: "var(--gv-text-2)" }}>
                   {row.usedBy || "Not used yet"}
                 </span>
                 <span className="cn-td cn-mono" role="cell" data-label="Last sync" style={{ color: "var(--gv-muted)", fontSize: 12.5 }}>
-                  {c.lastSyncAt ? relativeTime(c.lastSyncAt) : c.lastSync}
+                  {c.lastSyncAt ? relativeTime(c.lastSyncAt) : c.lastSync || "Never"}
                 </span>
                 <span className="cn-td" role="cell" data-row-menu style={{ padding: "0 6px" }}>
                   {menu(c)}
@@ -604,13 +601,13 @@ export function HubInspector({
           <ReadyRow
             ok={a.scopesValid}
             label="Permissions granted"
-            value={a.scopesValid ? (scopes ? `${scopes} scopes` : "Granted") : "Missing"}
+            value={a.scopesValid ? (scopes ? `${scopes} ${scopes === 1 ? "permission" : "permissions"}` : "Granted") : "Missing"}
           />
           <ReadyRow ok={a.executable} wait={!a.executable} label="Agents can act" value={a.executable ? "Yes" : "Paused"} />
         </ul>
       ) : (
         <p className="cn-sub" style={{ margin: 0 }}>
-          {statusLabel}. Run a live check to see each readiness step.
+          {statusLabel}. Test it to see what is ready.
         </p>
       )}
       <div className="cn-mini" style={{ flexDirection: "column", alignItems: "stretch", gap: 4 }}>
@@ -627,7 +624,7 @@ export function HubInspector({
                   <span className="cn-ico sm blue" style={{ width: 26, height: 26, borderRadius: 8 }} aria-hidden>
                     <Bot size={14} />
                   </span>
-                  <span className="cn-ellip">{agent.name}</span>
+                  <span>{agent.name}</span>
                 </Link>
               </li>
             ))}
@@ -637,7 +634,7 @@ export function HubInspector({
                   <span className="cn-ico sm" style={{ width: 26, height: 26, borderRadius: 8 }} aria-hidden>
                     <WorkflowIcon size={14} />
                   </span>
-                  <span className="cn-ellip">{w.name} · workflow</span>
+                  <span>{w.name} · workflow</span>
                 </Link>
               </li>
             ))}
@@ -647,7 +644,7 @@ export function HubInspector({
                   <span className="cn-ico sm warn" style={{ width: 26, height: 26, borderRadius: 8 }} aria-hidden>
                     <Zap size={14} />
                   </span>
-                  <span className="cn-ellip">
+                  <span>
                     {p.name} · play{p.waiting ? ", waiting" : ""}
                   </span>
                 </Link>
@@ -694,12 +691,11 @@ export function HubInspector({
 }
 
 /** Shown in the side column when no row is picked: the next thing worth doing. */
-export function HubSideSummary({ readyCount, total, attention, onPick }: { readyCount: number; total: number; attention: ConnectorAttention[]; onPick: (id: string) => void }) {
+export function HubSideSummary({ attention, onPick }: { attention: ConnectorAttention[]; onPick: (id: string) => void }) {
   return (
     <section className="cn-card cn-pad">
-      <div className="cn-eyebrow">Inspector</div>
       <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>
-        {readyCount} of {total} systems can take actions. Select a row to see its readiness, what uses it and what to do next.
+        Select a system to see what is ready and what uses it.
       </p>
       {attention[0] ? (
         <button type="button" className="cn-btn-text sm" style={{ alignSelf: "flex-start", padding: 0 }} onClick={() => onPick(attention[0].connector.id)}>
@@ -714,86 +710,68 @@ export function HubSideSummary({ readyCount, total, attention, onPick }: { ready
 
 const SOURCE_PILL: Record<string, string> = { green: "connected", blue: "syncing", red: "attention", neutral: "neutral", amber: "amber" }
 
-export function KnowledgeCard({ isAdmin }: { isAdmin: boolean }) {
-  const { data, mutate } = useSWR<KnowledgeSyncOverview>(KNOWLEDGE_SYNC_KEY, fetcher, { revalidateOnFocus: false })
-  const [busy, setBusy] = useState<string | null>(null)
+/** What syncs into Knowledge, read only. Admins get the full section with its controls instead. */
+export function KnowledgeCard() {
+  const { data } = useSWR<KnowledgeSyncOverview>(KNOWLEDGE_SYNC_KEY, fetcher, { revalidateOnFocus: false })
   const sources = data?.sources ?? []
   if (!data) return null
   const blocked = Boolean(data.ingestionDisabled || data.heldReason)
 
-  const run = async (source: KnowledgeSource) => {
-    setBusy(source.connectorId)
-    try {
-      await knowledgeSyncApi.triggerConnectorSync(source.connectorId, { fullSync: false })
-      toast.success(`${source.name} synced to Knowledge`, { vendor: source.type, topic: "Knowledge" })
-      await mutate()
-    } catch (err) {
-      toast.error(`${source.name} did not sync`, {
-        vendor: source.type,
-        topic: "Knowledge",
-        description: err instanceof Error ? err.message : "Try again in a moment.",
-      })
-    } finally {
-      setBusy(null)
-    }
-  }
-
   return (
     <section className="cn-card cn-pad" aria-labelledby="cn-ks-h">
-      <div className="cn-row-flex" style={{ fontWeight: 600 }}>
+      <div className="cn-row-flex">
         <span className="cn-ico sm blue" aria-hidden>
           <BookOpen size={15} />
         </span>
-        <span id="cn-ks-h">Knowledge sync</span>
+        <h2 id="cn-ks-h" className="cn-h2" style={{ fontSize: 15 }}>
+          Knowledge sync
+        </h2>
       </div>
       <p className="cn-sub" style={{ margin: 0, lineHeight: 1.5 }}>
-        Content these systems feed into Knowledge, so agents can cite it.
-        {blocked ? " Ingestion is paused for this workspace." : ""}
+        {sources.length === 0
+          ? "Connect Notion, Confluence, HubSpot or Zendesk so agents can use and cite what is in them."
+          : "Agents can use and cite the content in these systems."}
+        {blocked ? " Syncing is paused for this workspace." : ""}
       </p>
-      {sources.length === 0 ? (
-        <p className="cn-sub" style={{ margin: 0 }}>
-          No connected system feeds Knowledge yet.
-        </p>
-      ) : (
-        sources.slice(0, 5).map((source) => {
-          const meta = sourceStatusMeta(source.status)
-          const canRun = isAdmin && !blocked && !source.heldReason && (meta.cta === "Sync now" || meta.cta === "Retry")
-          const detail =
-            source.status === "syncing"
-              ? "Syncing now"
-              : source.lastSyncAt
-                ? `${source.docs14d.toLocaleString()} docs in 14 days · synced ${relativeTime(source.lastSyncAt)}`
-                : source.status === "not_configured"
-                  ? "Not synced to Knowledge"
-                  : "Never synced"
-          return (
-            <div key={source.connectorId} className="cn-mini">
-              <VendorTile vendor={source.type} size="sm" />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="cn-ellip" style={{ fontSize: 14, fontWeight: 500 }}>
-                  {source.name}
-                </div>
-                <div className="cn-ellip" style={{ fontSize: 12, color: "var(--gv-muted)" }}>
-                  {detail}
-                </div>
-              </div>
-              {canRun && source.status !== "healthy" ? (
-                <button type="button" className="cn-btn-text sm" disabled={busy === source.connectorId} onClick={() => void run(source)}>
-                  {busy === source.connectorId ? <Loader2 size={13} className="cno-spin" aria-hidden /> : null}
-                  {meta.cta === "Retry" ? "Retry" : "Turn on"}
-                </button>
-              ) : (
-                <span className={`cn-pill ${SOURCE_PILL[meta.tone] ?? "neutral"}`}>{source.status === "healthy" ? "On" : meta.label}</span>
-              )}
+      {sources.slice(0, 5).map((source) => {
+        const meta = sourceStatusMeta(source.status)
+        const detail =
+          source.status === "syncing"
+            ? "Syncing now"
+            : source.lastSyncAt
+              ? `${source.docs14d.toLocaleString()} documents in 14 days · synced ${relativeTimeInline(source.lastSyncAt)}`
+              : source.status === "not_configured"
+                ? "Not turned on"
+                : "Never synced"
+        return (
+          <div key={source.connectorId} className="cn-mini">
+            <VendorTile vendor={source.type} size="sm" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 500, overflowWrap: "anywhere" }}>{source.name}</div>
+              <div style={{ fontSize: 12, color: "var(--gv-muted)" }}>{detail}</div>
             </div>
-          )
-        })
+            <span className={`cn-pill ${SOURCE_PILL[meta.tone] ?? "neutral"}`}>{source.status === "healthy" ? "On" : meta.label}</span>
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+/** Admins: the full sync section once something can sync, a short prompt before that (not a page of zeros). */
+export function KnowledgeSection({ children }: { children: ReactNode }) {
+  const { data } = useSWR<KnowledgeSyncOverview>(KNOWLEDGE_SYNC_KEY, fetcher, { revalidateOnFocus: false })
+  const nothingYet = Boolean(data) && data!.sources.length === 0 && data!.lastSyncAt == null
+  return (
+    <section id="knowledge-sync" aria-label="Knowledge sync" className="gv-set flex scroll-mt-20 flex-col gap-3">
+      {nothingYet ? (
+        <KnowledgeCard />
+      ) : (
+        <>
+          <h2 className="cn-h2">Knowledge sync</h2>
+          {children}
+        </>
       )}
-      {isAdmin ? (
-        <a href="#knowledge-sync" className="cn-btn-text sm" style={{ alignSelf: "flex-start", padding: 0 }}>
-          All sources and sync history <ArrowRight size={14} aria-hidden />
-        </a>
-      ) : null}
     </section>
   )
 }
@@ -852,24 +830,23 @@ export function FirstRun({ sets, onAdd }: { sets: StarterSet[]; onAdd: (preset?:
           <FirstRunArt />
         </div>
         <div className="cn-hero-body" style={{ flex: "1 1 360px" }}>
-          <div className="cn-eyebrow">Connectors · get started</div>
+          <div className="cn-eyebrow">Integrate</div>
           <h1 className="cn-h1">Connect your first system</h1>
           <p className="cn-lede">
-            Connectors are what your agents and workflows can act on. Each one moves through four steps, and nothing writes to
-            your apps until you say so.
+            Connect an app and your agents can work in it. Nothing changes in your apps until you allow it.
           </p>
           <ol className="cn-path">
             <li>
               <span className="cn-pn">1</span>Connect a system
             </li>
             <li>
-              <span className="cn-pn">2</span>Authorize access
+              <span className="cn-pn">2</span>Sign in
             </li>
             <li>
-              <span className="cn-pn">3</span>Grant the permissions agents need
+              <span className="cn-pn">3</span>Allow the permissions agents need
             </li>
             <li>
-              <span className="cn-pn go">4</span>Agents can act, with approvals on
+              <span className="cn-pn go">4</span>Agents can act, and ask for approval first
             </li>
           </ol>
           <div className="cn-row-flex">
@@ -889,7 +866,7 @@ export function FirstRun({ sets, onAdd }: { sets: StarterSet[]; onAdd: (preset?:
           Start with a team
         </h2>
         <span className="cn-sub" style={{ margin: 0 }}>
-          We suggest the systems that team&apos;s agents use most
+          Apps each team uses most
         </span>
       </div>
       <div className="cn-grid3">
@@ -914,7 +891,7 @@ function StarterSetCard({ set, onConnect }: { set: StarterSet; onConnect: () => 
         <StarterSetIcon dept={set.dept} />
         <span style={{ display: "flex", flexDirection: "column", minWidth: 0, gap: 2 }}>
           <span style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.25 }}>{set.label} starter set</span>
-          <span className="cn-ellip" style={{ fontSize: 12.5, color: "var(--gv-muted)" }}>
+          <span style={{ fontSize: 12.5, color: "var(--gv-muted)" }}>
             {set.apps.map((a) => a.type).join(", ")}
           </span>
         </span>

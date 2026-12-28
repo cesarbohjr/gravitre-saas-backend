@@ -21,7 +21,7 @@ export function confidenceBandLabel(band: ConfidenceBand): string {
     case "low":
       return "Low confidence"
     default:
-      return "Insufficient data"
+      return "Not enough data yet"
   }
 }
 
@@ -70,7 +70,7 @@ export function formatDateTimeHuman(value: unknown): string {
   if (!value || typeof value !== "string") return "—"
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) return "—"
-  return parsed.toLocaleString()
+  return parsed.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
 }
 
 /** Plain-English sentence from promotion audit decision_reasoning — never raw JSON. */

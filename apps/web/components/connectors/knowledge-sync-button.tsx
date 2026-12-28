@@ -41,13 +41,13 @@ export function KnowledgeSyncButton({
     setLoading(true)
     try {
       await knowledgeSyncApi.triggerConnectorSync(connectorId, { fullSync: false })
-      toast.success("Knowledge sync queued", {
+      toast.success("Sync started", {
         description: isAdmin
-          ? "Incremental sync started. Use Enterprise → Knowledge Sync for full sync."
-          : "Your connector content will be ingested into the knowledge base.",
+          ? "Only what changed since the last sync. For everything, use Full sync on the Connectors page."
+          : "Agents can use the content when it finishes.",
       })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to start knowledge sync")
+      toast.error(err instanceof Error ? err.message : "The sync didn’t start")
     } finally {
       setLoading(false)
     }
@@ -67,7 +67,7 @@ export function KnowledgeSyncButton({
       ) : (
         <BookOpen className="h-4 w-4" aria-hidden />
       )}
-      Sync knowledge
+      Sync now
     </Button>
   )
 }

@@ -54,7 +54,7 @@ function AiCompatibilityRedirect() {
 
   return (
     <div className="flex min-h-[40vh] items-center justify-center px-4 text-sm text-[color:var(--g-text-muted)]">
-      Opening Gravitre AI…
+      Opening Ask Gravitre
     </div>
   )
 }

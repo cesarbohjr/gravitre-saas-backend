@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ART } from "../art"
 import type { ContextSourcesSummary } from "@web/lib/context-sources"
-import { policyLine } from "@web/components/approvals/decision-queue/model"
+import { askedFor, rowMeta } from "../lib/decision"
 import { useStore } from "../store"
 import { AgentAvatar, Art, ErrorLine, Icon, Logo, MOD, type IconName } from "../ui"
 import { clock, dayLabel } from "../lib/model"
@@ -37,7 +37,7 @@ const SURFACE: Record<Surface, { label: string; icon: IconName; started: string 
 }
 
 function startedLine(c: Conversation | undefined): string {
-  if (!c) return "New conversation"
+  if (!c) return ""
   const where = c.surface ? SURFACE[c.surface].started : "Started"
   const d = dayLabel(c.createdAt)
   return `${where} · ${d === "Today" ? "today" : d === "Yesterday" ? "yesterday" : d} ${clock(c.createdAt)}`
@@ -254,7 +254,7 @@ export function Ask() {
                 <button key={c.id} className={`cv ${c.id === convId ? "on" : ""}`} aria-current={c.id === convId ? "true" : undefined} onClick={() => void openConv(c.id)}>
                   <AgentAvatar id={agentId} size={20} />
                   <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
-                    <span className="ell" style={{ fontSize: 13, fontWeight: 600 }}>
+                    <span className="wrap" style={{ fontSize: 13, fontWeight: 600 }}>
                       {c.title}
                     </span>
                     <span className="sub ell">{c.preview || "No messages yet"}</span>
@@ -272,9 +272,9 @@ export function Ask() {
         </div>
       </section>
       <section className="dpane" aria-label="Conversation">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px 10px 24px", borderBottom: "1px solid var(--bs)" }}>
-          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-            <span className="ell" style={{ fontSize: 15, fontWeight: 600 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 10px", padding: "12px 16px 10px 24px", borderBottom: "1px solid var(--bs)" }}>
+          <div style={{ flex: "1 1 220px", minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <span className="wrap" style={{ fontSize: 15, fontWeight: 600 }}>
               {title}
             </span>
             <span className="sub">{startedLine(conv)}</span>
@@ -311,7 +311,7 @@ export function Ask() {
                   <Art src={ART.conversation} width={180} style={{ marginBottom: 6 }} />
                   <span style={{ fontSize: 20, fontWeight: 600 }}>What should {agent} work on?</span>
                   <span className="sub" style={{ fontSize: 13 }}>
-                    {agent} checks your connected apps, plans multi-step work, and asks before changing anything.
+                    {agent} asks before changing anything.
                   </span>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center", marginTop: 6 }}>
                     {STARTERS.slice(0, 3).map((t) => (
@@ -358,10 +358,10 @@ export function Ask() {
                         <div className="card" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", boxShadow: "none" }}>
                           <Logo fallback="·" style={{ width: 28, height: 28 }} />
                           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-                            <span className="ell" style={{ fontSize: 13, fontWeight: 600 }}>
+                            <span className="wrap" style={{ fontSize: 13, fontWeight: 600 }}>
                               {m.pending.title}
                             </span>
-                            <span className="sub ell">
+                            <span className="sub wrap">
                               {m.pending.steps.length ? `${m.pending.steps.length} ${m.pending.steps.length === 1 ? "step" : "steps"} · ` : ""}
                               Nothing changes until it's approved
                             </span>
@@ -413,14 +413,14 @@ export function Ask() {
               lastSources.used.map((s, i) => (
                 <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
                   <Logo system={s.kind} fallback="·" />
-                  <span className="ell" style={{ flex: 1, minWidth: 0 }}>
+                  <span className="wrap" style={{ flex: 1 }}>
                     {s.name}
                   </span>
                   {s.freshness ? <span className="sub">{s.freshness}</span> : null}
                 </div>
               ))
             ) : (
-              <span className="sub">{lastSources?.summary || "Sources show here after an answer that used your connected data."}</span>
+              <span className="sub">{lastSources?.summary || "Sources show here after an answer uses them."}</span>
             )}
             {lastSources?.skipped.map((s, i) => (
               <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--t3)" }}>
@@ -442,7 +442,7 @@ export function Ask() {
               {attached.map((a) => (
                 <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
                   <Icon name={a.icon} size={14} style={{ color: "var(--t3)" }} />
-                  <span className="ell" style={{ flex: 1 }}>
+                  <span className="wrap" style={{ flex: 1 }}>
                     {a.label}
                   </span>
                   <span className="sub">{clock(a.at)}</span>
@@ -452,15 +452,15 @@ export function Ask() {
           ) : null}
           {related.length ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Waiting on approval</h3>
+              <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Waiting for a decision</h3>
               {related.map((a) => (
                 <div key={a.id} className="card" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6, boxShadow: "none" }}>
                   <span className="pill st-wait" style={{ alignSelf: "flex-start" }}>
                     <span className="dot" />
                     Needs approval
                   </span>
-                  <span style={{ fontSize: 13, fontWeight: 600 }}>{a.title}</span>
-                  <span className="sub">{policyLine(a)}</span>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{askedFor(a)}</span>
+                  <span className="sub">{rowMeta(a)}</span>
                   <button className="link" style={{ alignSelf: "flex-start" }} onClick={() => go({ view: "appr", select: a.id })}>
                     Review
                   </button>

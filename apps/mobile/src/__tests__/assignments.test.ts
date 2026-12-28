@@ -86,7 +86,7 @@ describe("mobile assignment decisions", () => {
   it("Core's list settles a held decision; until then it says it still waits", async () => {
     await run(api(new TypeError("Load failed")))
     expect(reconcileJobs(jobScope, [{ id: "job-1", title: waiting.title, status: "waiting" }])[0]).toMatch(/still shows as waiting/)
-    expect(reconcileJobs(jobScope, [{ id: "job-1", title: waiting.title, status: "done" }])[0]).toMatch(/Core shows it as done/)
+    expect(reconcileJobs(jobScope, [{ id: "job-1", title: waiting.title, status: "done" }])[0]).toMatch(/It is now done/)
     expect(isUnconfirmed(jobScope, "job-1")).toBe(false)
   })
 })

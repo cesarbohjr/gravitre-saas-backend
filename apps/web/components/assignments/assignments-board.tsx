@@ -17,10 +17,10 @@ import { WsArt } from "@/components/workspace/ws-art"
 export type LaneId = "queued" | "running" | "waiting" | "delivered"
 
 export const LANES: Array<{ id: LaneId; label: string; empty: string }> = [
-  { id: "queued", label: "Queued", empty: "Nothing queued. New assignments wait here for a free agent." },
-  { id: "running", label: "Executing", empty: "No agent working" },
-  { id: "waiting", label: "Waiting on you", empty: "Assignments pause here when they need your input or an approval." },
-  { id: "delivered", label: "Delivered", empty: "Finished assignments land here with their outcome." },
+  { id: "queued", label: "Queued", empty: "New assignments wait here for a free agent." },
+  { id: "running", label: "Working", empty: "No agent working" },
+  { id: "waiting", label: "Waiting for a decision", empty: "Assignments that need an answer or an approval appear here." },
+  { id: "delivered", label: "Delivered", empty: "Finished assignments appear here." },
 ]
 
 export function laneOf(assignment: DemoAssignment): LaneId {
@@ -120,7 +120,7 @@ export function AssignComposer({
           id="gvAssign"
           ref={inputRef}
           className="asg-composer-input"
-          placeholder="Describe the work, for example: enrich the 40 newest HubSpot contacts"
+          placeholder="Describe the work"
           value={text}
           onChange={(event) => {
             setText(event.target.value)
@@ -165,9 +165,8 @@ export function AssignComposer({
         </p>
       ) : null}
       <div className="asg-composer-note">
-        <span>Every write to an app pauses in the</span>
-        <Link href="/approvals">Decision queue</Link>
-        <span>before it runs.</span>
+        <span>Changes to your apps wait for approval first.</span>
+        <Link href="/approvals">See approvals</Link>
       </div>
     </section>
   )
@@ -184,13 +183,13 @@ function FlagPill({ flag }: { flag: NonNullable<DemoAssignment["flag"]> }) {
 
 function statusPill(assignment: DemoAssignment): { label: string; tone: string } | null {
   if (assignment.jobStatus === "paused") return { label: "Paused", tone: "neutral" }
-  if (assignment.status === "needs_approval") return { label: "Needs your decision", tone: "amber" }
+  if (assignment.status === "needs_approval") return { label: "Needs a decision", tone: "amber" }
   return null
 }
 
 function cardSummary(assignment: DemoAssignment): string | null {
-  if (assignment.status === "needs_approval") return assignment.approvalPrompt ?? "The agent paused for your decision before continuing."
-  if (assignment.status === "failed") return assignment.blocker ?? "The job stopped without reporting a reason."
+  if (assignment.status === "needs_approval") return assignment.approvalPrompt ?? "The agent is waiting for a decision."
+  if (assignment.status === "failed") return assignment.blocker ?? "It stopped without giving a reason."
   if (assignment.status === "completed") return assignment.resultSummary ?? (assignment.flag?.needsLook ? assignment.blocker ?? null : null)
   if (assignment.status === "running") return assignment.currentStepDetail ?? null
   return null
@@ -223,7 +222,7 @@ export function AssignmentCard({ assignment }: { assignment: DemoAssignment }) {
         {assignment.status === "running" ? (
           <div className="asg-card-live">
             <span className="gv-ping" style={{ background: "var(--gv-accent)" }} aria-hidden />
-            {progress !== null ? `${progress}% reported` : "Working now"}
+            {progress !== null ? `${progress}% done, says the agent` : "Working now"}
           </div>
         ) : null}
         {hasStats ? (
@@ -247,7 +246,7 @@ export function AssignmentCard({ assignment }: { assignment: DemoAssignment }) {
             ) : null}
             {typeof assignment.confidence === "number" ? (
               <div className="asg-stat">
-                <div className="asg-stat-label">Confidence</div>
+                <div className="asg-stat-label">Agent’s confidence</div>
                 <div className="asg-stat-value">{assignment.confidence}%</div>
               </div>
             ) : null}
@@ -286,11 +285,11 @@ export function BoardLanes({ byLane }: { byLane: Map<LaneId, DemoAssignment[]> }
                 <WsArt
                   src="/illustrations/ws-assignments-paused-stack.svg"
                   alt="Three paused agent cards resting in a stack"
-                  status="0 executing"
+                  status="None working"
                   tone="grey"
                 />
                 <div className="asg-lane-illus-title">No agent working</div>
-                <div className="asg-lane-illus-body">Describe a job above and it starts here, live.</div>
+                <div className="asg-lane-illus-body">Describe a job above to start one.</div>
               </div>
             ) : (
               <div className="gv-empty">{lane.empty}</div>

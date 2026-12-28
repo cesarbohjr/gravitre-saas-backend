@@ -100,7 +100,7 @@ export function AssetPricingEditor({
       setError(
         err instanceof Error
           ? err.message
-          : "Pricing could not be saved. Your edits are retained.",
+          : "Pricing could not be saved. Your edits are kept.",
       )
     } finally {
       lock.current = false

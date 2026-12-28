@@ -4,6 +4,7 @@
  * writes). Nothing is invented: a field the backend does not send is left out.
  */
 
+import { looksLikeCode, personName, plainLabel } from "../../../lib/display-names"
 import { plannedWrite, type PlannedWrite } from "../../../lib/planned-change"
 
 export type QueueTab = "pending" | "breached" | "approved" | "rejected"
@@ -145,10 +146,20 @@ function riskOf(value: unknown): RiskLevel | null {
 }
 
 function formatRequester(value: string | null): string {
-  if (!value || value === "system") return "System"
-  if (/^[0-9a-f-]{36}$/i.test(value)) return "Team member"
-  if (value.includes("@")) return value.split("@")[0].replace(/[._]/g, " ")
-  return value
+  if (!value || value === "system") return "Gravitre"
+  return personName(value)
+}
+
+/** A person's name from a field that may hold an id; null when the field is empty. */
+function named(value: unknown): string | null {
+  const raw = str(value)
+  return raw ? personName(raw) : null
+}
+
+/** A title or action someone wrote is kept; a stored key is put into words. */
+function words(value: string | null, fallback = ""): string {
+  if (!value) return fallback
+  return looksLikeCode(value) ? plainLabel(value, fallback) : value
 }
 
 function normalizePolicy(raw: unknown): ApprovalPolicy | null {
@@ -191,7 +202,7 @@ export function normalizeApproval(input: Raw): Approval {
         .filter((d): d is Raw => Boolean(d))
         .map((d) => ({
           approverId: str(pick(d, "approver_id", "approverId")),
-          approverName: str(pick(d, "approver_name", "approverName")),
+          approverName: named(pick(d, "approver_name", "approverName")),
           status: str(d.status) ?? "",
           comment: str(d.comment),
           decidedAt: str(pick(d, "decided_at", "decidedAt")),
@@ -200,7 +211,7 @@ export function normalizeApproval(input: Raw): Approval {
   const tool = str(pick(ctx, "tool_name", "invoke_action")) ?? null
   return {
     id: String(input.id ?? ""),
-    title: str(input.title) ?? "Approval request",
+    title: words(str(input.title), "Approval request"),
     description: str(input.description) ?? "",
     type: str(input.type) ?? "workflow",
     gateType,
@@ -218,10 +229,7 @@ export function normalizeApproval(input: Raw): Approval {
       return raw && raw.includes("@") ? raw : null
     })(),
     requestedAt: str(pick(input, "requestedAt", "requested_at")),
-    reviewedBy: (() => {
-      const raw = str(pick(input, "reviewedByName", "reviewed_by_name"))
-      return raw ? formatRequester(raw) : null
-    })(),
+    reviewedBy: named(pick(input, "reviewedByName", "reviewed_by_name")),
     reviewedAt: str(pick(input, "reviewedAt", "reviewed_at")),
     reviewComment: str(pick(input, "review_comment", "reviewComment")),
     slaDeadline: str(pick(input, "slaDeadline", "sla_deadline")),
@@ -237,7 +245,7 @@ export function normalizeApproval(input: Raw): Approval {
           .map((row) => obj(row))
           .filter((row): row is Raw => Boolean(row))
           .map((row) => ({
-            text: str(row.text) ?? str(row.action) ?? "Step",
+            text: words(str(row.text) ?? str(row.action), "Step"),
             app: str(row.app),
             action: str(row.action),
             access: str(row.access) === "write" ? ("write" as const) : ("read" as const),
@@ -250,12 +258,12 @@ export function normalizeApproval(input: Raw): Approval {
     editableParameters: obj(pick(input, "editable_parameters", "editableParameters")),
     editBlockedReason: str(pick(input, "edit_blocked_reason", "editBlockedReason")),
     editedAt: str(pick(input, "edited_at", "editedAt")),
-    editedBy: str(pick(input, "edited_by_name", "editedByName")),
+    editedBy: named(pick(input, "edited_by_name", "editedByName")),
     snoozedUntil: str(pick(input, "snoozed_until", "snoozedUntil")),
-    snoozedBy: str(pick(input, "snoozed_by_name", "snoozedByName")),
+    snoozedBy: named(pick(input, "snoozed_by_name", "snoozedByName")),
     delegatedToId: str(pick(input, "delegated_to", "delegatedToId")),
-    delegatedTo: str(pick(input, "delegated_to_name", "delegatedToName")),
-    delegatedBy: str(pick(input, "delegated_by_name", "delegatedByName")),
+    delegatedTo: named(pick(input, "delegated_to_name", "delegatedToName")),
+    delegatedBy: named(pick(input, "delegated_by_name", "delegatedByName")),
     delegatedAt: str(pick(input, "delegated_at", "delegatedAt")),
     delegateNote: str(pick(input, "delegate_note", "delegateNote")),
     context: {
@@ -311,7 +319,7 @@ export function isExtensionGate(a: Approval) {
 
 export function typeLabel(a: Approval): string {
   if (a.gateType === "browser_extension_workflow") return "Extension workflow"
-  if (isExtensionGate(a)) return "Extension write"
+  if (isExtensionGate(a)) return "Extension change"
   if (a.gateType === "chat_orchestration_plan") return "Chat plan"
   if (isWorkflowGate(a)) return "Workflow run"
   return "Connector write"
@@ -329,8 +337,7 @@ export function environmentLabel(env: string): string | null {
 }
 
 export function humanize(key: string): string {
-  const spaced = key.replace(/[_.-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim().toLowerCase()
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+  return plainLabel(key.replace(/([a-z])([A-Z])/g, "$1_$2").replace(/\s+/g, "_").toLowerCase(), "Value")
 }
 
 /** Impact text is a sentence: keep its words, capitalise only the first letter. */
@@ -373,11 +380,25 @@ export function formatDate(value: string | null, now = Date.now()): string | nul
   if (t == null) return null
   const d = new Date(t)
   const sameDay = new Date(now).toDateString() === d.toDateString()
-  const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+  const thisYear = new Date(now).getFullYear() === d.getFullYear()
+  const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" as const }) })
   if (sameDay) {
     return `Today, ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
   }
   return date
+}
+
+/** "just now" / "4 minutes ago" / "2 hours ago", then the date. */
+export function timeAgo(value: string | null, now = Date.now()): string | null {
+  const t = parseTime(value)
+  if (t == null) return null
+  const mins = Math.floor((now - t) / 60_000)
+  if (mins < 1) return "just now"
+  if (mins < 60) return `${mins} ${mins === 1 ? "minute" : "minutes"} ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`
+  const date = formatDate(value, now)
+  return date ? `on ${date}` : null
 }
 
 export function isPastSla(a: Approval, now = Date.now()): boolean {
@@ -387,14 +408,14 @@ export function isPastSla(a: Approval, now = Date.now()): boolean {
   return deadline != null && deadline < now
 }
 
-/** "SLA breached · waiting 3 days" / "Due in 2 h · waiting 40 min" */
+/** "Overdue · waiting 3 days" / "Due in 2 h · waiting 40 min" */
 export function slaLine(a: Approval, now = Date.now()): { text: string; breached: boolean } | null {
   if (a.status !== "pending") return null
   const requested = parseTime(a.requestedAt)
   const waiting = requested != null ? `waiting ${formatDuration(now - requested)}` : null
   const deadline = parseTime(a.slaDeadline)
   if (isPastSla(a, now)) {
-    return { text: ["SLA breached", waiting].filter(Boolean).join(" · "), breached: true }
+    return { text: ["Overdue", waiting].filter(Boolean).join(" · "), breached: true }
   }
   if (deadline != null) {
     return { text: [`Due in ${formatDuration(deadline - now)}`, waiting].filter(Boolean).join(" · "), breached: false }
@@ -402,18 +423,12 @@ export function slaLine(a: Approval, now = Date.now()): { text: string; breached
   return waiting ? { text: waiting.charAt(0).toUpperCase() + waiting.slice(1), breached: false } : null
 }
 
-/** Headline under the page title, from the live counts only. */
+/** Under the page title, from the live counts only. The queue is shared, so it never says whose decisions they are. */
 export function summarySentence(waiting: number, breached: number): { lead: string; rest: string } {
-  if (waiting === 0) {
-    return { lead: "No pending decisions", rest: ". New requests appear here the moment an agent pauses." }
-  }
-  // The queue is shared: a count of it never says whose decisions they are.
-  const lead = waiting === 1 ? "1 pending decision" : `${waiting} pending decisions`
-  let sla: string
-  if (breached === 0) sla = waiting === 1 ? ", and it is within its SLA." : ", all within their SLA."
-  else if (breached === waiting) sla = waiting === 1 ? ", and it is past its SLA." : ", all past their SLA."
-  else sla = `, ${breached} past ${breached === 1 ? "its" : "their"} SLA.`
-  return { lead, rest: `${sla} Nothing in a request runs until someone who can approve it decides.` }
+  if (waiting === 0) return { lead: "Nothing is waiting for approval.", rest: "" }
+  const lead = waiting === 1 ? "1 request is waiting" : `${waiting} requests are waiting`
+  const late = breached === 0 ? "." : breached === waiting ? (waiting === 1 ? " and overdue." : ", all overdue.") : `, ${breached} overdue.`
+  return { lead, rest: `${late} Nothing changes until someone approves.` }
 }
 
 /* ------------------------------------------------------------------ */
@@ -422,20 +437,43 @@ export function summarySentence(waiting: number, breached: number): { lead: stri
 
 export type DetailRow = { term: string; value: string; mono?: boolean; href?: string }
 
-function displayValue(value: unknown): string | null {
-  if (value === null || value === undefined) return null
-  if (typeof value === "string") return value.trim() ? value : null
-  if (typeof value === "number" || typeof value === "boolean") return value === true ? "Yes" : value === false ? "No" : String(value)
-  if (Array.isArray(value)) {
-    const parts = value.map((v) => displayValue(v)).filter(Boolean)
-    return parts.length ? parts.join(", ") : null
-  }
+/**
+ * What was sent, exactly as sent. The page says things in words; this is where someone deciding can check
+ * the literal record ids and values. Null when there is nothing beyond the words.
+ */
+export function exactRequest(a: Approval): string | null {
+  const steps = a.steps.filter((s) => s.arguments && Object.keys(s.arguments).length).map((s) => ({ action: s.action ?? s.text, values: s.arguments }))
+  const sent = { ...(Object.keys(a.rawRequest ?? {}).length ? { request: a.rawRequest } : {}), ...(steps.length ? { steps } : {}) }
+  if (!Object.keys(sent).length) return null
   try {
-    const json = JSON.stringify(value)
-    return json.length > 120 ? `${json.slice(0, 117)}...` : json
+    return JSON.stringify(sent, null, 2)
   } catch {
     return null
   }
+}
+
+/** A value in words. Nested values are listed by name; an id is said to be one, never printed. */
+function displayValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === "string") {
+    const text = value.trim()
+    if (!text) return null
+    if (/^(?=.*[a-f])(?=.*\d)[0-9a-f-]{12,}$/i.test(text)) return "One saved record"
+    // Web addresses, file names and typed text are what will be sent, so they stay exactly as they are.
+    return /^[a-z0-9]+(_[a-z0-9]+)+$/.test(text) ? plainLabel(text) : value
+  }
+  if (typeof value === "number" || typeof value === "boolean") return value === true ? "Yes" : value === false ? "No" : String(value)
+  if (Array.isArray(value)) {
+    const all = value.map((v) => displayValue(v)).filter(Boolean)
+    const records = all.filter((v) => v === "One saved record").length
+    const parts = records > 1 ? [...all.filter((v) => v !== "One saved record"), `${records} saved records`] : all
+    return parts.length ? parts.join(", ") : null
+  }
+  const parts = Object.entries(value as Raw)
+    .map(([key, v]) => [humanize(key), displayValue(v)])
+    .filter(([, v]) => v)
+    .map(([key, v]) => `${key}: ${v}`)
+  return parts.length ? parts.join("; ") : null
 }
 
 const HIDDEN_ARG_KEYS = new Set(["page_url", "extension_page_url", "org_id", "user_id", "conversation_id"])
@@ -492,7 +530,7 @@ export function whatWillHappen(a: Approval): DetailRow[] {
       }
     }
     for (const step of a.steps.filter((s) => s.mayChange))
-      rows.push({ term: "May also change", value: `${step.text}. An agent decides what this step does.` })
+      rows.push({ term: "May also change", value: `${step.text}. The agent decides this while it runs.` })
     rows.push({ term: "Action", value: a.gateType === "chat_orchestration_plan" ? "Run the chat plan" : "Run the workflow" })
     if (ctx.entity) {
       rows.push({
@@ -510,24 +548,22 @@ export function whatWillHappen(a: Approval): DetailRow[] {
       })
     }
   } else {
-    const action = ctx.label || ctx.action
+    const action = words(ctx.label || ctx.action || ctx.tool)
     if (action) rows.push({ term: "Action", value: action })
-    const app = ctx.integration ? titleCase(ctx.integration) : ctx.entity
+    const app = ctx.integration ? plainLabel(ctx.integration) : ctx.entity
     if (app || env) rows.push({ term: "App", value: [app, env].filter(Boolean).join(" · ") })
-    if (ctx.tool) rows.push({ term: "Tool", value: ctx.tool, mono: true })
     const args = ctx.args ?? {}
     for (const [key, value] of Object.entries(args)) {
       if (HIDDEN_ARG_KEYS.has(key)) continue
       const shown = displayValue(value)
       if (shown) rows.push({ term: humanize(key), value: shown })
-      if (rows.length >= 9) break
     }
     if (ctx.pageUrl) {
       let host = ctx.pageUrl
       try {
         host = new URL(ctx.pageUrl).hostname
       } catch {
-        /* keep raw */
+        /* not a web address: shown as sent */
       }
       rows.push({ term: "Proposed on", value: host })
     }
@@ -545,29 +581,39 @@ const SCOPE_PHRASE: Record<string, string> = {
 
 function rolesPhrase(roles: string[] | undefined): string | null {
   if (!roles || roles.length === 0) return null
-  const named = roles.map((r) => r.toLowerCase())
+  const named = roles.map((r) => plainLabel(r).toLowerCase())
   if (named.length === 1) return `an ${named[0]}`.replace(/^an ([^aeiou])/, "a $1")
   return `${named.slice(0, -1).join(", ")} or ${named[named.length - 1]}`
 }
 
+/** "Admins and owners" */
+function approversPhrase(roles: string[]): string {
+  const named = roles.map((r) => `${plainLabel(r).toLowerCase()}s`)
+  const text = named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** "write" is Gravitre's word for it; people say "change". */
+const kindWord = (kind: string) => (kind === "write" ? "change" : plainLabel(kind).toLowerCase())
+
 export function policyCopy(a: Approval): { title: string; body: string } | null {
   const p = a.policy
   if (!p) return null
-  const kind = p.actionKind || "write"
+  const kind = kindWord(p.actionKind || "write")
   const needs = (n?: number | null) => (n && n > 1 ? `${n} approvals` : "1 approval")
   const roles = rolesPhrase(p.approverRoles)
   if (p.source === "hitl") {
     if (p.missing) {
       return {
-        title: "Paused by a Human-in-the-loop policy that no longer exists.",
-        body: "The policy was removed after this request arrived. The request still needs a decision.",
+        title: "The policy that paused this no longer exists.",
+        body: "It was removed after this arrived. This still needs a decision.",
       }
     }
-    const kinds = p.actionKinds && p.actionKinds.length ? p.actionKinds.join(", ") : kind
+    const kinds = p.actionKinds && p.actionKinds.length ? p.actionKinds.map(kindWord).join(", ") : kind
     return {
-      title: `Policy: ${p.name ?? "Human-in-the-loop policy"}.`,
+      title: `Policy: ${p.name ?? "Approval policy"}.`,
       body: [
-        `Set in Human-in-the-loop. Covers ${kinds} actions for ${SCOPE_PHRASE[p.scope ?? "org"] ?? "this workspace"}.`,
+        `Covers ${kinds} actions for ${SCOPE_PHRASE[p.scope ?? "org"] ?? "this workspace"}.`,
         `Needs ${needs(p.requiredApprovals)}${roles ? ` from ${roles}` : ""}.`,
         p.enabled === false ? "The policy has since been turned off." : null,
       ]
@@ -577,13 +623,13 @@ export function policyCopy(a: Approval): { title: string; body: string } | null 
   }
   if (p.source === "hitl_default") {
     return {
-      title: `No Human-in-the-loop policy covers this ${kind}, so it waits for an admin.`,
-      body: "Writes and deletes always need approval unless a policy says otherwise.",
+      title: `No policy covers this ${kind}, so it waits for an admin.`,
+      body: "Changes and deletions need approval unless a policy says otherwise.",
     }
   }
   if (p.source === "extension_confirm") {
     return {
-      title: "Writes proposed in the browser extension wait for a confirmation.",
+      title: "Changes proposed in the browser extension wait for a confirmation.",
       body: "The person who proposed it or an admin can decide. It runs as the person who proposed it.",
     }
   }
@@ -595,7 +641,7 @@ export function policyCopy(a: Approval): { title: string; body: string } | null 
         : `Workflow runs need ${needs(p.requiredApprovals)} by default.`
   return {
     title: scopeTitle,
-    body: roles ? `Approvers: ${p.approverRoles!.join(", ")}.` : "Approvers: workspace admins.",
+    body: roles ? `${approversPhrase(p.approverRoles!)} can approve.` : "Workspace admins can approve.",
   }
 }
 
@@ -618,8 +664,8 @@ export function activity(a: Approval, now = Date.now()): ActivityEvent[] {
   if (passedSla) {
     events.push({
       key: "sla",
-      title: a.status === "pending" ? "Passed its SLA with no decision" : "Passed its SLA before a decision",
-      detail: a.status === "pending" ? "Flagged in Past SLA" : formatDate(a.slaDeadline, now),
+      title: a.status === "pending" ? "Overdue with no decision" : "Decided after it was due",
+      detail: a.status === "pending" ? "Listed under Overdue" : formatDate(a.slaDeadline, now),
       tone: "red",
     })
   }
@@ -649,12 +695,12 @@ export function activity(a: Approval, now = Date.now()): ActivityEvent[] {
 
 export function lockNote(a: Approval): string {
   if (isExtensionGate(a)) {
-    return "Approving runs it through the same confirmation the extension uses with its server issued token, as the person who proposed it."
+    return "Approving makes this change as the person who proposed it."
   }
   if (a.gateType === "chat_connector_write") {
-    return "Approving runs the staged write through the same gate used for chat confirmations."
+    return "Approving makes this change now."
   }
-  return "Approving records your decision and lets the run start. It doesn't mean the work is finished: the run shows what happened next."
+  return "Approving lets the run start. Open the run to see whether it finished."
 }
 
 export function matchesQuery(a: Approval, query: string): boolean {
@@ -697,9 +743,9 @@ export function policyLine(a: Approval): string {
   const p = a.policy
   if (!p) return a.context.approvalReason ?? "Not reported"
   const n = p.requiredApprovals && p.requiredApprovals > 1 ? `${p.requiredApprovals} approvals` : "one approval"
-  if (p.source === "hitl") return p.missing ? "A policy that no longer exists" : p.name ?? `Human-in-the-loop: ${n}`
-  if (p.source === "hitl_default") return `Writes need ${n} by default`
-  if (p.source === "extension_confirm") return "Extension writes need a confirmation"
+  if (p.source === "hitl") return p.missing ? "A policy that no longer exists" : p.name ?? `Approval policy: ${n}`
+  if (p.source === "hitl_default") return `Changes need ${n} by default`
+  if (p.source === "extension_confirm") return "Extension changes need a confirmation"
   if (a.gateType === "chat_orchestration_plan") return `Chat plans need ${n}`
   if (p.scope === "workflow") return `This workflow needs ${n}`
   if (p.scope === "org") return `Workflow runs need ${n}`

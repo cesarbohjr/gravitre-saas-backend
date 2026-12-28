@@ -10,6 +10,7 @@ import { settingsApi, type ApprovalRules } from "@/lib/api"
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { listAudit, rangeStart } from "@/lib/settings-api/audit"
 import { eventActor, eventTitle, isErrorEvent } from "@/components/settings/audit-model"
+import { personName } from "@/lib/display-names"
 import type { User } from "@/types/api"
 import { confirmTrustSafety } from "./overlays/confirm"
 import { TrustSafetyDialog, TrustSafetyField } from "./overlays/dialog"
@@ -139,8 +140,8 @@ export function TrustSafetyPolicies({ state, onOpenAudit }: { state: PolicyState
   const changes = (recent.data?.logs ?? []).slice(0, 2)
   const locked = !isAdmin || !rules.data
 
-  const deptName = useMemo(() => new Map(departments.map((d) => [String(d.id), String(d.name || d.id)])), [departments])
-  const userName = useMemo(() => new Map(members.map((m) => [String(m.id), String(m.email || m.full_name || m.id)])), [members])
+  const deptName = useMemo(() => new Map(departments.map((d) => [String(d.id), String(d.name || "Team")])), [departments])
+  const userName = useMemo(() => new Map(members.map((m) => [String(m.id), personName(m.full_name, m.email)])), [members])
 
   const saver = useApprovalRuleSaver(state, !locked)
   const saveRule = (patch: RulePatch, key: string) => saver.save(patch, key)
@@ -180,9 +181,9 @@ export function TrustSafetyPolicies({ state, onOpenAudit }: { state: PolicyState
   const advice = !rules.data
     ? rules.error ? "Approval rules could not be loaded." : "Loading approval rules."
     : !values.twoApprovalsHighRisk
-      ? "Turn on two approvals for high risk actions so money, deletes and bulk changes need a second person."
+      ? "Turn on two approvals so high risk actions need a second person."
       : !values.escalatePastDue
-        ? "Turn on escalation so requests past the decision window reach the next approver."
+        ? "Turn on escalation so late requests reach the next approver."
         : "Write and delete actions wait for a person, and nothing sits past its decision window."
 
   return (
@@ -190,7 +191,7 @@ export function TrustSafetyPolicies({ state, onOpenAudit }: { state: PolicyState
       <Hero
         art="policies"
         artState={{ rules: rules.data ? RULES.map((r) => Boolean(values[r.key])) : undefined }}
-        eyebrow="Policies · guardrail coverage"
+        eyebrow="Policies"
         big={on ?? "–"}
         unit={`of ${RULES.length} rules on`}
         bars={RULES.map((r) => Boolean(rules.data && values[r.key]))}
@@ -216,7 +217,7 @@ export function TrustSafetyPolicies({ state, onOpenAudit }: { state: PolicyState
             <div className="ts-cardhead">
               <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                 <div style={{ fontWeight: 600 }}>Approval rules</div>
-                <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Applied to every agent, workflow and chat write</div>
+                <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>For every agent, workflow and chat</div>
               </div>
             </div>
             {RULES.map((r) => {
@@ -249,7 +250,7 @@ export function TrustSafetyPolicies({ state, onOpenAudit }: { state: PolicyState
               <div className="ts-cardhead">
                 <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                   <div style={{ fontWeight: 600 }}>Policies by team or person</div>
-                  <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Fine tune who approves what. More specific policies win when several match.</div>
+                  <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>The most specific policy applies.</div>
                 </div>
                 <button type="button" className="ts-btn line sm" onClick={() => setEditing("new")}>
                   <Icon name="plus" size={15} width={2} />
@@ -267,8 +268,8 @@ export function TrustSafetyPolicies({ state, onOpenAudit }: { state: PolicyState
                   const scope = p.scope_type === "org"
                     ? "Whole organization"
                     : p.scope_type === "department"
-                      ? `Team · ${deptName.get(p.department_id ?? "") ?? p.department_id}`
-                      : `Person · ${userName.get(p.subject_user_id ?? "") ?? p.subject_user_id}`
+                      ? `Team: ${deptName.get(p.department_id ?? "") ?? "A team"}`
+                      : `Person: ${userName.get(p.subject_user_id ?? "") ?? "A teammate"}`
                   return (
                     <div key={p.id} className="ts-sec">
                       <span className={p.enabled ? "ts-ico" : "ts-ico mute"}><Icon name="users" /></span>
@@ -308,7 +309,7 @@ export function TrustSafetyPolicies({ state, onOpenAudit }: { state: PolicyState
             )}
             <button type="button" className="ts-btn text sm" style={{ alignSelf: "flex-start", padding: "0 4px" }} onClick={onOpenAudit}>Open audit trail</button>
           </section>
-          <Note>{isAdmin ? "Policies apply organization wide and every change is recorded." : "Only owners and admins can change policies. You can see what is set."}</Note>
+          <Note>{isAdmin ? "Policies apply to everyone here. Every change is recorded." : "Only owners and admins can change policies. You can see what is set."}</Note>
         </aside>
       </div>
       {isAdmin ? (
@@ -414,7 +415,7 @@ function PolicyDialog({
         <TrustSafetyField label="Person" htmlFor="ts-policy-person">
           <select id="ts-policy-person" className="tso-in" value={userId} onChange={(e) => setUserId(e.target.value)}>
             <option value="">Choose a person</option>
-            {members.map((m) => <option key={m.id} value={m.id}>{m.email || m.full_name || m.id}</option>)}
+            {members.map((m) => <option key={m.id} value={m.id}>{m.full_name && m.email ? `${personName(m.full_name, m.email)} (${m.email})` : personName(m.full_name, m.email)}</option>)}
           </select>
         </TrustSafetyField>
       ) : null}

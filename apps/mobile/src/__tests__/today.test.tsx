@@ -116,7 +116,7 @@ describe("Today", () => {
   it("nothing waiting or running is said plainly", async () => {
     await act(async () => root.render(<Today api={api({ approvals: async () => [], jobs: async () => [] })} name={null} stillCurrent={() => true} onTab={() => {}} onBack={() => {}} />))
     await flush()
-    expect(host.textContent).toContain("Nothing needs you right now.")
+    expect(host.textContent).toContain("Nothing needs a decision right now.")
     expect(host.textContent).toContain("No finished work yet.")
   })
 

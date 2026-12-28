@@ -1,6 +1,7 @@
 "use client"
 
 import { motion, useReducedMotion } from "framer-motion"
+import { plainLabel } from "@/lib/display-names"
 import { cn } from "@/lib/utils"
 
 export type SourceIngestionSnapshot = {
@@ -12,11 +13,11 @@ export type SourceIngestionSnapshot = {
 
 function customerStatus(status?: string): string {
   const s = (status ?? "").toLowerCase()
-  if (s === "syncing" || s === "processing") return "Indexing"
+  if (s === "syncing" || s === "processing") return "Reading"
   if (s === "active" || s === "connected" || s === "ready") return "Ready"
   if (s === "error" || s === "failed") return "Failed"
   if (s === "inactive" || s === "disconnected") return "Inactive"
-  return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Unknown"
+  return plainLabel(s)
 }
 
 export function SourceIngestionIndicator({ snapshot }: { snapshot: SourceIngestionSnapshot }) {
@@ -45,10 +46,10 @@ export function SourceIngestionIndicator({ snapshot }: { snapshot: SourceIngesti
           {customerStatus(snapshot.status)}
         </span>
         {snapshot.documentCount != null ? (
-          <span className="tabular-nums">{snapshot.documentCount} indexed chunks</span>
+          <span className="tabular-nums">{snapshot.documentCount} {snapshot.documentCount === 1 ? "section" : "sections"} ready</span>
         ) : null}
         {snapshot.lastSyncAt ? (
-          <span>Synced {new Date(snapshot.lastSyncAt).toLocaleString()}</span>
+          <span>Updated {new Date(snapshot.lastSyncAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</span>
         ) : null}
       </div>
       {indexing ? (
@@ -71,7 +72,6 @@ export function SourceIngestionIndicator({ snapshot }: { snapshot: SourceIngesti
               />
             </div>
           )}
-          <p className="text-[10px] text-[color:var(--g-text-muted)]">Creating searchable knowledge…</p>
         </div>
       ) : null}
     </div>

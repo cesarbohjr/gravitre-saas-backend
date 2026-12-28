@@ -24,9 +24,12 @@ EMAIL_PREF_KEYS: dict[str, str] = {
     "payment_failed": "email_payment_failed",
 }
 
-GRAVITRE_PRIMARY = "#0091FF"
-GRAVITRE_ACCENT = "#7C3AED"
+GRAVITRE_PRIMARY = "#0B8A5C"
+GRAVITRE_ACCENT = "#19C37D"
+GRAVITRE_HEADER = "#0B0C0C"
 GRAVITRE_SLATE = "#0F172A"
+# Colours the settings page saved before anyone chose one: not a workspace's own brand.
+_UNCHANGED_DEFAULTS = {GRAVITRE_SLATE, "#0091FF"}
 _HEX_RE = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
 
@@ -179,7 +182,7 @@ def _absolute_asset_url(base_url: str, value: str | None) -> str | None:
 def _platform_email_brand(settings: Settings, app_base_url: str) -> EmailBrandContext:
     brand_name = (settings.notification_email_brand_name or "Gravitre").strip() or "Gravitre"
     logo_override = (settings.notification_email_logo_url or "").strip()
-    logo_url = _absolute_asset_url(app_base_url, logo_override) or f"{app_base_url}/logo-white.svg"
+    logo_url = _absolute_asset_url(app_base_url, logo_override) or f"{app_base_url}/icon-192x192.png"
     primary = _normalize_hex(settings.notification_email_primary_color or GRAVITRE_PRIMARY, GRAVITRE_PRIMARY)
     accent = _normalize_hex(settings.notification_email_accent_color or GRAVITRE_ACCENT, GRAVITRE_ACCENT)
     return EmailBrandContext(
@@ -212,7 +215,7 @@ def load_org_email_branding(client: Any, org_id: str, settings: Settings) -> Ema
     logo_url = _absolute_asset_url(defaults.app_base_url, branding.get("logoUrl")) or defaults.logo_url
 
     org_primary = branding.get("primaryColor")
-    if org_primary and str(org_primary).strip() and str(org_primary).upper() != GRAVITRE_SLATE:
+    if org_primary and str(org_primary).strip() and str(org_primary).strip().upper() not in _UNCHANGED_DEFAULTS:
         primary_color = _normalize_hex(org_primary, defaults.primary_color)
     else:
         primary_color = defaults.primary_color
@@ -323,25 +326,20 @@ def _send_via_org_email_connector(
         return False
 
 
-def _topology_nodes_html(primary: str, accent: str) -> str:
-    """Email-safe hub topology accent (Integration Hub metaphor)."""
+def _header_html(brand: EmailBrandContext, eyebrow: str, headline: str) -> str:
+    """Logo, name and headline. Gravitre's own dark bar, or the workspace's colour when it set one."""
+    own = brand.primary_color.upper() == GRAVITRE_PRIMARY
+    logo_width = 40 if brand.logo_url.endswith("/icon-192x192.png") else 120
     return f"""
-    <table role="presentation" cellspacing="0" cellpadding="0" style="margin:18px auto 0;">
-      <tr>
-        <td align="center" style="padding:0 6px;">
-          <div style="width:10px;height:10px;border-radius:999px;background:{primary};opacity:0.95;"></div>
-        </td>
-        <td style="width:28px;height:2px;background:linear-gradient(90deg,{primary},{accent});font-size:0;line-height:0;">&nbsp;</td>
-        <td align="center" style="padding:0 6px;">
-          <div style="width:14px;height:14px;border-radius:999px;background:#ffffff;box-shadow:0 0 0 3px rgba(255,255,255,0.35);"></div>
-        </td>
-        <td style="width:28px;height:2px;background:linear-gradient(90deg,{accent},{primary});font-size:0;line-height:0;">&nbsp;</td>
-        <td align="center" style="padding:0 6px;">
-          <div style="width:10px;height:10px;border-radius:999px;background:{accent};opacity:0.95;"></div>
-        </td>
-      </tr>
-    </table>
-    """
+                <img src="{html.escape(brand.logo_url)}" alt="{html.escape(brand.brand_name)} logo" width="{logo_width}" style="display:block;max-width:{logo_width}px;height:auto;border:0;border-radius:8px;color:#ffffff;" />
+                <div style="margin-top:18px;font-family:'Geist Mono',ui-monospace,Menlo,Consolas,monospace;font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:{'#cbcbc3' if own else '#ffffff'};">
+                  {html.escape(eyebrow)}
+                </div>
+                <h1 style="margin:6px 0 0;font-size:26px;line-height:1.2;font-weight:600;color:#ffffff;">{html.escape(headline)}</h1>"""
+
+
+def _header_color(brand: EmailBrandContext) -> str:
+    return GRAVITRE_HEADER if brand.primary_color.upper() == GRAVITRE_PRIMARY else brand.primary_color
 
 
 def build_swarm_completion_email(
@@ -356,11 +354,10 @@ def build_swarm_completion_email(
     dissenting_opinions: list[str] | None = None,
 ) -> tuple[str, str]:
     summary = format_readable_text(final_recommendation, 900) or "Your multi-agent run finished successfully."
-    decision_label = decision_method.replace("_", " ").title()
     confidence_pct = int(final_confidence * 100) if final_confidence is not None else None
     view_url = f"{brand.app_base_url}/agents/swarm?runId={swarm_run_id}"
-    subject = f"{brand.brand_name} · Swarm complete — {objective[:64]}"
-    preheader = format_readable_text(summary, 120) or f"Council recommendation ready for: {objective[:80]}"
+    subject = f"{brand.brand_name} · Recommendation ready: {objective[:64]}"
+    preheader = format_readable_text(summary, 120) or f"Recommendation ready for: {objective[:80]}"
 
     steps_html = ""
     if next_steps:
@@ -372,7 +369,7 @@ def build_swarm_completion_email(
                   {index}
                 </div>
               </td>
-              <td valign="top" style="padding:0 0 12px;color:#334155;font-size:14px;line-height:1.55;">
+              <td valign="top" style="padding:0 0 12px;color:#33342f;font-size:14px;line-height:1.55;">
                 {html.escape(step)}
               </td>
             </tr>
@@ -382,7 +379,7 @@ def build_swarm_completion_email(
         steps_html = f"""
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px;">
           <tr>
-            <td style="padding-bottom:10px;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;">
+            <td colspan="2" style="padding-bottom:10px;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#55564f;">
               Suggested next steps
             </td>
           </tr>
@@ -393,7 +390,7 @@ def build_swarm_completion_email(
     dissent_html = ""
     if dissenting_opinions:
         items = "".join(
-            f"<li style='margin:0 0 8px;color:#92400e;font-size:13px;line-height:1.5;'>{html.escape(format_readable_text(item, 180))}</li>"
+            f"<li style='margin:0 0 8px;color:#8a5a06;font-size:13px;line-height:1.5;'>{html.escape(format_readable_text(item, 180))}</li>"
             for item in dissenting_opinions[:3]
             if item
         )
@@ -401,8 +398,8 @@ def build_swarm_completion_email(
             dissent_html = f"""
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:18px;">
               <tr>
-                <td style="border-radius:12px;border:1px dashed #fcd34d;background:#fffbeb;padding:14px 16px;">
-                  <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#b45309;margin-bottom:8px;">
+                <td style="border-radius:12px;border:1px dashed #e5c98f;background:#fbf1dc;padding:14px 16px;">
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#8a5a06;margin-bottom:8px;">
                     Alternate views
                   </div>
                   <ul style="margin:0;padding-left:18px;">{items}</ul>
@@ -415,7 +412,7 @@ def build_swarm_completion_email(
     if confidence_pct is not None:
         confidence_chip = f"""
         <td style="padding-right:8px;padding-bottom:8px;">
-          <span style="display:inline-block;padding:6px 10px;border-radius:999px;background:#eff6ff;color:{brand.primary_color};font-size:12px;font-weight:600;border:1px solid #dbeafe;">
+          <span style="display:inline-block;padding:6px 10px;border-radius:999px;background:#f3fbf7;color:{brand.primary_color};font-size:12px;font-weight:600;border:1px solid #cfe9dc;">
             {confidence_pct}% confidence
           </span>
         </td>
@@ -425,8 +422,8 @@ def build_swarm_completion_email(
     if not brand.hide_powered_by:
         footer_powered = f"""
         <tr>
-          <td align="center" style="padding:16px 24px 24px;color:#94a3b8;font-size:11px;line-height:1.5;">
-            Sent by {html.escape(brand.brand_name)} on Gravitre
+          <td align="center" style="padding:16px 24px 24px;color:#55564f;font-size:11px;line-height:1.5;">
+            Sent by {html.escape(brand.brand_name)}{"" if brand.brand_name == "Gravitre" else " with Gravitre"}
           </td>
         </tr>
         """
@@ -438,49 +435,29 @@ def build_swarm_completion_email(
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{html.escape(subject)}</title>
   </head>
-  <body style="margin:0;padding:0;background:#eef2ff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <body style="margin:0;padding:0;background:#f4f4f1;font-family:Geist,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#141513;">
     <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;">
       {html.escape(preheader)}
     </div>
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:linear-gradient(180deg,#eef2ff 0%,#f8fafc 45%,#f1f5f9 100%);padding:32px 12px;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f4f1;padding:32px 12px;">
       <tr>
         <td align="center">
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;">
             <tr>
-              <td style="border-radius:20px 20px 0 0;padding:28px 28px 22px;background:linear-gradient(135deg,{brand.primary_color} 0%,{brand.accent_color} 100%);color:#ffffff;">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-                  <tr>
-                    <td align="left" style="padding-bottom:8px;">
-                      <img src="{html.escape(brand.logo_url)}" alt="{html.escape(brand.brand_name)} logo" width="120" style="display:block;max-width:120px;height:auto;border:0;" />
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>
-                      <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;opacity:0.88;">
-                        Multi-Agent Run · {html.escape(brand.brand_name)}
-                      </div>
-                      <h1 style="margin:8px 0 0;font-size:28px;line-height:1.15;font-weight:700;color:#ffffff;">
-                        Council reached a decision
-                      </h1>
-                      <p style="margin:10px 0 0;font-size:14px;line-height:1.5;color:rgba(255,255,255,0.92);">
-                        Your parallel agents finished and merged their work into one recommendation.
-                      </p>
-                    </td>
-                  </tr>
-                </table>
-                {_topology_nodes_html(brand.primary_color, brand.accent_color)}
+              <td style="border-radius:16px 16px 0 0;padding:28px;background:{_header_color(brand)};color:#ffffff;">
+                {_header_html(brand, "Agent team", "Your agents reached a recommendation")}
               </td>
             </tr>
             <tr>
-              <td style="background:#ffffff;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:28px;">
+              <td style="background:#ffffff;border-left:1px solid #e4e4df;border-right:1px solid #e4e4df;padding:28px;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:18px;">
                   <tr>
-                    <td style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;padding-bottom:6px;">
-                      Objective
+                    <td style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#55564f;padding-bottom:6px;">
+                      You asked for
                     </td>
                   </tr>
                   <tr>
-                    <td style="font-size:17px;line-height:1.45;font-weight:600;color:#0f172a;">
+                    <td style="font-size:17px;line-height:1.45;font-weight:600;color:#141513;">
                       {html.escape(objective)}
                     </td>
                   </tr>
@@ -489,21 +466,16 @@ def build_swarm_completion_email(
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:8px;">
                   <tr>
                     {confidence_chip}
-                    <td style="padding-right:8px;padding-bottom:8px;">
-                      <span style="display:inline-block;padding:6px 10px;border-radius:999px;background:#f8fafc;color:#475569;font-size:12px;font-weight:600;border:1px solid #e2e8f0;">
-                        {html.escape(decision_label)}
-                      </span>
-                    </td>
                   </tr>
                 </table>
 
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                   <tr>
-                    <td style="border-radius:16px;background:linear-gradient(180deg,#f8fafc 0%,#ffffff 100%);border:1px solid #dbeafe;padding:18px 18px 16px;box-shadow:0 10px 30px rgba(15,23,42,0.06);">
+                    <td style="border-radius:16px;background:#f7f7f4;border:1px solid #e4e4df;padding:18px;">
                       <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:{brand.primary_color};margin-bottom:8px;">
-                        Council recommendation
+                        Recommendation
                       </div>
-                      <div style="font-size:16px;line-height:1.65;color:#1e293b;">
+                      <div style="font-size:16px;line-height:1.65;color:#141513;">
                         {html.escape(summary)}
                       </div>
                     </td>
@@ -516,15 +488,8 @@ def build_swarm_completion_email(
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:28px;">
                   <tr>
                     <td align="center">
-                      <a href="{html.escape(view_url)}" style="display:inline-block;background:{brand.primary_color};color:#ffffff;text-decoration:none;padding:14px 24px;border-radius:999px;font-size:14px;font-weight:700;box-shadow:0 8px 20px rgba(37,99,235,0.25);">
-                        View full swarm results
-                      </a>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td align="center" style="padding-top:12px;">
-                      <a href="{html.escape(view_url)}" style="color:#64748b;font-size:12px;text-decoration:underline;">
-                        {html.escape(view_url)}
+                      <a href="{html.escape(view_url)}" style="display:inline-block;background:{brand.primary_color};color:#ffffff;text-decoration:none;padding:14px 24px;border-radius:10px;font-size:14px;font-weight:600;">
+                        View the full result
                       </a>
                     </td>
                   </tr>
@@ -532,7 +497,7 @@ def build_swarm_completion_email(
               </td>
             </tr>
             <tr>
-              <td style="background:#ffffff;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 20px 20px;">
+              <td style="background:#ffffff;border:1px solid #e4e4df;border-top:0;border-radius:0 0 16px 16px;">
                 {footer_powered}
               </td>
             </tr>
@@ -609,15 +574,13 @@ def _simple_completion_email(
 ) -> tuple[str, str]:
     subject = f"{brand.brand_name} · {subject_prefix}"
     html_body = f"""<!DOCTYPE html>
-<html lang="en"><body style="margin:0;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;color:#0f172a;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;">
-    <tr><td style="padding:24px;background:linear-gradient(135deg,{brand.primary_color},{brand.accent_color});color:#fff;border-radius:16px 16px 0 0;">
-      <div style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">{html.escape(brand.brand_name)}</div>
-      <h1 style="margin:8px 0 0;font-size:22px;">{html.escape(headline)}</h1>
+<html lang="en"><body style="margin:0;padding:24px;font-family:Geist,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f1;color:#141513;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e4e4df;border-radius:16px;">
+    <tr><td style="padding:24px;background:{_header_color(brand)};color:#fff;border-radius:16px 16px 0 0;">{_header_html(brand, brand.brand_name, headline)}
     </td></tr>
     <tr><td style="padding:24px;">
-      <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#334155;">{html.escape(summary)}</p>
-      <a href="{html.escape(view_url)}" style="display:inline-block;background:{brand.primary_color};color:#fff;text-decoration:none;padding:12px 18px;border-radius:999px;font-weight:600;">{html.escape(cta_label)}</a>
+      <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#33342f;">{html.escape(summary)}</p>
+      <a href="{html.escape(view_url)}" style="display:inline-block;background:{brand.primary_color};color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600;">{html.escape(cta_label)}</a>
     </td></tr>
   </table>
 </body></html>"""

@@ -61,11 +61,18 @@ afterEach(() => {
 describe("phone approval detail, native design", () => {
   it("shows Core's request: who asked, what will happen, the app, and a way to open it on gravitre.app", () => {
     render()
-    expect(host.textContent).toContain("Ava · Connector write from chat")
+    expect(host.textContent).toContain("Ava asked")
     expect(host.textContent).toContain("Marketing qualified")
     expect(host.textContent).toContain("Why it's waiting")
     act(() => button("Open on gravitre.app")!.click())
     expect(openWeb).toHaveBeenCalledWith("/approvals?id=ap%201")
+  })
+
+  it("offers no Approve when Core says this person can't approve it, and still offers Reject", () => {
+    act(() => root.render(<ApprovalDetail approval={{ ...write, viewerCanApprove: false }} environment="production" held={false} online busy={false} onBack={() => {}} onDecide={onDecide} openWeb={openWeb} />))
+    expect(button("Approve")).toBeUndefined()
+    expect(button("Reject")).toBeDefined()
+    expect(host.textContent).not.toContain("Approving makes this change now")
   })
 
   it("Reject opens a labelled dialog with the reason box focused; there is only one Reject while it is open", () => {

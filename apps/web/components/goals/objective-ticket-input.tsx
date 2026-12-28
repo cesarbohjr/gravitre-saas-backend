@@ -10,7 +10,7 @@ import { FRESHSERVICE_STATUSES as STATUSES, TICKET_STATUS_ACTION as TICKET_ACTIO
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { classifyWriteFailure } from "@/lib/write-outcome"
 
-const FIELD = "min-h-11 w-full rounded-md border border-[color:var(--g-border)] bg-transparent px-3 text-sm"
+const FIELD = "min-h-11 w-full rounded-md border border-[color:var(--g-border-default)] bg-transparent px-3 text-sm"
 
 type Props = { progress: ObjectiveProgress; scope: RequestWorkspaceScope | undefined; onChanged: () => void; /** A run of this goal still waiting for approval. */ waitingRunHref?: string }
 
@@ -79,7 +79,7 @@ export function ObjectiveTicketInput({ progress, scope, onChanged, waitingRunHre
       else if (failure.kind === "refused" || failure.kind === "existing") setError(`${(failure.detail ?? "Gravitre refused this ticket").replace(/[.\s]+$/, "")}. Nothing was saved.`)
       else if (failure.kind === "not_sent") setError("Nothing was sent, because your workspace changed.")
       else {
-        setError("Gravitre couldn't confirm whether the ticket was saved. Check the plan's latest revision below before trying again.")
+        setError("Gravitre couldn't confirm whether the ticket was saved. Reload this page to check before trying again.")
         onChanged()
       }
     } finally {
@@ -89,14 +89,14 @@ export function ObjectiveTicketInput({ progress, scope, onChanged, waitingRunHre
   }
 
   return (
-    <section aria-labelledby={`${id}-title`} className="mb-4 space-y-3 rounded-md border border-[color:var(--g-border)] p-4">
+    <section aria-labelledby={`${id}-title`} className="gv-card mb-4 space-y-3 p-5">
       <h3 id={`${id}-title`} className="text-base font-semibold">{chosen && !saved ? `The ticket chosen for ${step.name}` : `Choose the ticket ${step.name} should change`}</h3>
       {input && chosenStatus && !saved ? (
-        <p className="text-sm" data-testid="chosen-ticket">Chosen: <strong>ticket {input.ticketId}</strong>, new status <strong>{chosenStatus}</strong>. It changes only after someone approves it.</p>
+        <p className="text-sm" data-testid="chosen-ticket">Chosen: <strong>ticket {input.ticketId}</strong>, new status <strong>{chosenStatus}</strong>.</p>
       ) : null}
       <p className={TYPE.bodyMuted}>
-        {chosen && !saved ? input ? "To change a different ticket, choose it here. " : "A ticket is already chosen for this plan. Choosing again replaces it. " : ""}
-        Gravitre reads the ticket in Freshservice before it accepts it. The change still waits for approval.
+        {chosen && !saved ? input ? "To change another ticket, choose it here. " : "This plan already has a ticket. Choosing again replaces it. " : ""}
+        Gravitre checks that the ticket exists. The change still waits for approval.
       </p>
       {waitingRunHref && !saved ? (
         <p role="note" className="text-sm">

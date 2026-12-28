@@ -9,6 +9,8 @@
  * A Play is never shown as acting because it could act.
  */
 import type { PlayInstallation, PlayListItem, PlayOperatingMode } from "@/lib/api"
+import { plainLabel } from "@/lib/display-names"
+import { resolveProvider } from "@/lib/provider-registry"
 
 export type PlayTier = "off" | "observe" | "recommend" | "act"
 export type PlayReadinessState = "ready" | "connector" | "setup"
@@ -24,7 +26,7 @@ export const TIER_LABEL: Record<PlayTier, string> = {
 
 export const READINESS_LABEL: Record<PlayReadinessState, string> = {
   ready: "Ready",
-  connector: "Needs a connector",
+  connector: "Needs an app",
   setup: "Needs setup",
 }
 
@@ -115,6 +117,58 @@ export function connectorChips(item: PlayListItem): Array<{ vendor: string; read
   })
 }
 
+export function vendorName(slug: string): string {
+  return resolveProvider(slug)?.name ?? slug.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function joinOr(names: string[]): string {
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`
+}
+
+/** "connector group hunter | snov: not configured" -> the vendors it names. */
+export function blockerVendors(blocker: string): string[] | null {
+  const match = /^connector group (.+?):\s*(.+)$/i.exec(blocker.trim())
+  if (!match) return null
+  const vendors = match[1].split("|").map((vendor) => vendor.trim()).filter(Boolean)
+  return vendors.length ? vendors : null
+}
+
+const ACTION_VERBS = new Set(["add", "assign", "create", "delete", "discover", "enroll", "find", "get", "list", "read", "reply", "search", "send", "update", "upsert", "verify"])
+
+/** "hubspot.deals.update" -> "update deals in HubSpot". */
+function actionName(tool: string): string {
+  const [vendor, ...rest] = tool.trim().split(".")
+  if (!rest.length) return `use ${plainLabel(tool).toLowerCase()}`
+  const words = plainLabel(rest.join("_")).toLowerCase().split(" ")
+  const verb = words[words.length - 1]
+  const phrase = words.length > 1 && ACTION_VERBS.has(verb)
+    ? [verb === "upsert" ? "add or update" : verb === "reply" ? "reply to" : verb, ...words.slice(0, -1)]
+    : ["use", ...words]
+  return `${phrase.join(" ")} in ${vendorName(vendor)}`
+}
+
+/** A readiness blocker (app/plays/readiness.py) as a sentence. Its stored keys are never shown. */
+export function blockerText(blocker: string): string {
+  const text = blocker.trim()
+  const vendors = blockerVendors(text)
+  if (vendors) return `Connect ${joinOr(vendors.map(vendorName))} to use this play.`
+  const action = /^(read|write) action group (.+?):/i.exec(text)
+  if (action) {
+    const names = Array.from(new Set(action[2].split("|").map(actionName)))
+    return `Needs permission to ${joinOr(names)}.`
+  }
+  const signal = /^signal (.+?):\s*(.+)$/i.exec(text)
+  if (signal) {
+    const name = plainLabel(signal[1]).toLowerCase()
+    return /no events/i.test(signal[2]) ? `No activity for ${name} in the last 30 days.` : `Not receiving ${name} yet.`
+  }
+  const metric = /^outcome metric (.+?):/i.exec(text)
+  if (metric) return `Results for ${plainLabel(metric[1]).toLowerCase()} can't be measured yet.`
+  const verification = /^verification (.+?):/i.exec(text)
+  if (verification) return `Gravitre can't confirm this yet: ${actionName(verification[1])}.`
+  return /_|\.\w/.test(text) ? "Something this play needs isn't set up yet." : text
+}
+
 export type RungState = "earned" | "current" | "locked"
 
 /** Observe / Recommend / Act as the side pane shows them. */
@@ -134,8 +188,8 @@ export function ladder(item: PlayListItem): Array<{ tier: Exclude<PlayTier, "off
 
 const NEXT_MODE: Record<PlayTier, { mode: PlayOperatingMode; tier: Exclude<PlayTier, "off">; label: string } | null> = {
   off: { mode: "OBSERVE", tier: "observe", label: "Turn on Observe" },
-  observe: { mode: "RECOMMEND", tier: "recommend", label: "Grant Recommend" },
-  recommend: { mode: "ACT WITH APPROVAL", tier: "act", label: "Grant Act" },
+  observe: { mode: "RECOMMEND", tier: "recommend", label: "Turn on Recommend" },
+  recommend: { mode: "ACT WITH APPROVAL", tier: "act", label: "Turn on Act with approval" },
   act: null,
 }
 

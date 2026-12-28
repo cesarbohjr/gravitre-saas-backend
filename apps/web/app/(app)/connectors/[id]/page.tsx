@@ -6,6 +6,7 @@ import Link from "next/link"
 import useSWR, { mutate as globalMutate } from "swr"
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Bot,
   Check,
@@ -45,6 +46,7 @@ import {
 import {
   SYNC_INTERVALS,
   relativeTime,
+  relativeTimeInline,
   syncIntervalLabel,
   usageSentence,
   usePlays,
@@ -64,6 +66,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
+import { plainLabel } from "@/lib/display-names"
 import { fetcher as apiFetcher, formatUnknownError } from "@/lib/fetcher"
 import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
 import { useAuth } from "@/lib/auth-context"
@@ -183,10 +186,10 @@ function formatDate(value: string | null | undefined): string {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }
 
-/** Same authority levels as Plays: reads observe, approved writes recommend, the rest act. */
-function authorityOf(action: ConnectorActionDefinition): { label: "Observe" | "Recommend" | "Act"; cls: string } {
-  if (action.kind === "read") return { label: "Observe", cls: "observe" }
-  return action.requiresApproval ? { label: "Recommend", cls: "recommend" } : { label: "Act", cls: "act" }
+/** Whether an action waits for a person before it runs. */
+function approvalOf(action: ConnectorActionDefinition): { label: string; cls: string } {
+  if (action.kind !== "read" && action.requiresApproval) return { label: "Needs approval", cls: "recommend" }
+  return { label: "Can run on its own", cls: "observe" }
 }
 
 const AUDIT_LABELS: Record<string, string> = {
@@ -200,7 +203,7 @@ const AUDIT_LABELS: Record<string, string> = {
   "connector.oauth.completed": "Sign-in completed",
   "connector.oauth.reconnect_started": "Reconnect started",
   "connector.oauth.reconnected": "Reconnected",
-  "connector.auth.failed": "Authorization failed",
+  "connector.auth.failed": "Sign-in failed",
   "connector.approval.decided": "Action approval decided",
   "connector.approval.action_mismatch": "Approval did not match the action",
   "connector.phi_capable.updated": "PHI setting changed",
@@ -211,8 +214,7 @@ const AUDIT_LABELS: Record<string, string> = {
 
 function auditLabel(action: string): string {
   if (AUDIT_LABELS[action]) return AUDIT_LABELS[action]
-  const tail = action.replace(/^connector\./, "").replace(/[._]+/g, " ").trim()
-  return tail ? tail.charAt(0).toUpperCase() + tail.slice(1) : action
+  return plainLabel(action.replace(/^connector\./, ""), "Connector updated")
 }
 
 function csvCell(value: unknown): string {
@@ -271,7 +273,7 @@ function ActionsTable({ actions, usedBy }: { actions: ConnectorActionDefinition[
   if (actions.length === 0) {
     return (
       <p className="cn-sub" style={{ margin: 0, padding: "16px 20px" }}>
-        The capability catalog lists no live actions for this system yet.
+        Agents can’t do anything in this app yet.
       </p>
     )
   }
@@ -279,27 +281,26 @@ function ActionsTable({ actions, usedBy }: { actions: ConnectorActionDefinition[
     <div className="cn-tblwrap" role="table" aria-label="Actions">
       <div className="cn-atr head" role="row">
         <span className="cn-td cn-th" role="columnheader">Action</span>
-        <span className="cn-td cn-th" role="columnheader">Kind</span>
-        <span className="cn-td cn-th" role="columnheader">Authority</span>
-        <span className="cn-td cn-th" role="columnheader">Used by</span>
+        <span className="cn-td cn-th" role="columnheader">Type</span>
+        <span className="cn-td cn-th" role="columnheader">Approval</span>
+        <span className="cn-td cn-th" role="columnheader">Workflows</span>
       </div>
       {actions.map((action) => {
-        const auth = authorityOf(action)
+        const auth = approvalOf(action)
         const users = usedBy(action)
         return (
           <div className="cn-atr" role="row" key={action.tool}>
             <span className="cn-td" role="cell" style={{ minWidth: 0 }}>
-              <span className="cn-ellip" style={{ display: "block", fontWeight: 500 }}>{action.name}</span>
-              <span className="key cn-ellip">{action.tool}</span>
+              <span style={{ display: "block", fontWeight: 500 }}>{action.name}</span>
             </span>
             <span className="cn-td" role="cell">
-              <span className={`cn-tag ${action.kind === "read" ? "read" : "write"}`}>{action.kind === "read" ? "Read" : "Write"}</span>
+              <span className={`cn-tag ${action.kind === "read" ? "read" : "write"}`}>{action.kind === "read" ? "Read" : "Change"}</span>
             </span>
             <span className="cn-td" role="cell">
               <span className={`cn-tag ${auth.cls}`}>{auth.label}</span>
             </span>
-            <span className="cn-td cn-ellip" role="cell" style={{ fontSize: 13, color: users.length ? "var(--gv-text-2)" : "var(--gv-muted)" }}>
-              {users.length ? users.map((w) => w.name).join(", ") : "—"}
+            <span className="cn-td" role="cell" data-empty={users.length ? undefined : ""} style={{ fontSize: 13, color: users.length ? "var(--gv-text-2)" : "var(--gv-muted)" }}>
+              {users.length ? users.map((w) => w.name).join(", ") : "None yet"}
             </span>
           </div>
         )
@@ -324,7 +325,7 @@ function UsageList({
   if (agents.length + workflows.length + plays.length === 0) {
     return (
       <p className="cn-sub" style={{ margin: 0, padding: "16px 20px" }}>
-        No agents, workflows or plays use {connector.type} yet. Give an agent access to {connector.type} from its settings, or add it to a workflow step.
+        No agents, workflows or plays use {connector.type} yet. Give an agent access to {connector.type} in its settings, or add it to a workflow step.
       </p>
     )
   }
@@ -337,8 +338,8 @@ function UsageList({
             <Bot size={18} />
           </span>
           <span className="body">
-            <span className="t cn-ellip" style={{ display: "block" }}>{agent.name}</span>
-            <span className="s cn-ellip" style={{ display: "block" }}>{["Agent", agent.department, agent.role].filter(Boolean).join(" · ")}</span>
+            <span className="t" style={{ display: "block" }}>{agent.name}</span>
+            <span className="s" style={{ display: "block" }}>{["Agent", agent.department, agent.role].filter(Boolean).join(" · ")}</span>
           </span>
           {pill}
         </Link>
@@ -349,8 +350,8 @@ function UsageList({
             <WorkflowIcon size={18} />
           </span>
           <span className="body">
-            <span className="t cn-ellip" style={{ display: "block" }}>{w.name}</span>
-            <span className="s cn-ellip" style={{ display: "block" }}>{["Workflow", w.description].filter(Boolean).join(" · ")}</span>
+            <span className="t" style={{ display: "block" }}>{w.name}</span>
+            <span className="s" style={{ display: "block" }}>{["Workflow", w.description].filter(Boolean).join(" · ")}</span>
           </span>
           {pill}
         </Link>
@@ -361,9 +362,9 @@ function UsageList({
             <Zap size={18} />
           </span>
           <span className="body">
-            <span className="t cn-ellip" style={{ display: "block" }}>{p.name}</span>
-            <span className="s cn-ellip" style={{ display: "block" }}>
-              Play · {p.ready ? "ready to run" : p.waiting ? "waiting on a connector" : "needs setup"}
+            <span className="t" style={{ display: "block" }}>{p.name}</span>
+            <span className="s" style={{ display: "block" }}>
+              Play · {p.ready ? "ready to run" : p.waiting ? "waiting for another app" : "needs setup"}
             </span>
           </span>
           {paused || !p.ready ? <StatusPill status="offline" label={paused ? "Paused" : "Not ready"} /> : <StatusPill status="connected" label="Ready" />}
@@ -544,11 +545,11 @@ export default function ConnectorDetailPage() {
     setTesting(true)
     try {
       const result = await connectorsApi.testConnection(connector.id)
-      if (result.success) toast.success(`${connector.type} answered`, { vendor, topic: "Live check", description: result.message })
-      else toast.warning(`${connector.type} did not pass the check`, { vendor, topic: "Live check", description: result.message })
+      if (result.success) toast.success(`${connector.type} answered`, { vendor, topic: "Connection check", description: result.message })
+      else toast.warning(`${connector.type} didn’t pass the check`, { vendor, topic: "Connection check", description: result.message })
       await refresh()
     } catch (err) {
-      toast.error("Live check failed", { vendor, topic: "Live check", description: formatUnknownError(err) })
+      toast.error("The check didn’t finish", { vendor, topic: "Connection check", description: formatUnknownError(err) })
     } finally {
       setTesting(false)
     }
@@ -647,13 +648,13 @@ export default function ConnectorDetailPage() {
           { state: a.configured ? "ok" : "bad", title: "Connected", sub: a.configured ? `Linked ${formatDate(connector.createdAt) || ""}`.trim() : "Setup needed" },
           {
             state: authorized ? "ok" : "bad",
-            title: "Authorized",
-            sub: !a.authenticated ? "Not signed in" : a.tokenValid ? "Valid" : `Token expired${isOAuth ? " · reconnect" : " · replace the key"}`,
+            title: "Signed in",
+            sub: !a.authenticated ? "Not signed in" : a.tokenValid ? "Valid" : isOAuth ? "Expired. Reconnect to fix it." : "Expired. Replace the key.",
           },
           {
             state: a.scopesValid ? "ok" : authorized ? "bad" : "wait",
             title: "Permissions granted",
-            sub: a.scopesValid ? (scopes.length ? `${scopes.length} scopes` : "Granted") : "A required scope is missing",
+            sub: a.scopesValid ? (scopes.length ? `${scopes.length} ${scopes.length === 1 ? "permission" : "permissions"}` : "Granted") : "A permission is missing",
           },
         ]
         const firstBad = list.findIndex((s) => s.state === "bad")
@@ -667,101 +668,98 @@ export default function ConnectorDetailPage() {
     : []
   const doneSteps = steps.filter((s) => s.state === "ok").length
 
-  const statusTile = (() => {
-    const cls = status === "attention" ? "bad" : status === "connected" ? "good" : status === "syncing" ? "blue" : ""
-    const label = status === "attention" ? (expired ? "Reconnect needed" : attention?.actionLabel ?? "Needs attention") : status === "connected" ? "Connected" : status === "syncing" ? "Syncing" : "Offline"
-    const sub = expired && tokenExpiresAt ? `Since ${formatDate(tokenExpiresAt)}` : a?.lastCheckedAt ? `Checked ${relativeTime(a.lastCheckedAt).toLowerCase()}` : "Not checked yet"
-    return { cls, label, sub }
-  })()
+  const attentionLabel = expired ? "Reconnect needed" : attention?.actionLabel ?? "Needs attention"
 
   const primaryFix = attention
     ? attention.action === "reconnect"
       ? { label: `Reconnect ${connector.type}`, run: () => void handleReconnect() }
       : attention.action === "configure"
         ? { label: attention.actionLabel, run: () => setConfigureOpen(true) }
-        : { label: "Run a live check", run: () => void handleTest() }
+        : { label: "Check connection", run: () => void handleTest() }
     : null
 
   const tabs: Array<{ id: Tab; label: string; n?: number }> = [
     { id: "overview", label: "Overview" },
     { id: "actions", label: "Actions", n: liveActions.length },
     { id: "used", label: "Used by", n: usageCount },
-    { id: "credentials", label: "Credentials" },
+    { id: "credentials", label: "Sign-in" },
     { id: "audit", label: "Audit trail", n: activity?.total ?? events.length },
   ]
 
   const authMethod = isOAuth
-    ? `OAuth 2.0 · ${connector.authProvider === "managed" ? "managed" : "direct"}`
+    ? `Sign in with ${connector.type}`
     : connector.authType === "webhook"
       ? "Webhook"
       : "API key"
 
+  // Managed sign-ins keep their tokens elsewhere, so the check's answer counts as well as a stored token.
+  const signedIn = Boolean(connector.credentials?.hasOAuthTokens || a?.authenticated)
   const tokenRow = isOAuth ? (
     <div className="cn-code">
       <span>
-        {connector.credentials?.hasOAuthTokens
-          ? expired
-            ? `Stored · expired${tokenExpiresAt ? ` ${formatDate(tokenExpiresAt)}` : ""}`
+        {!signedIn
+          ? "Not signed in yet"
+          : expired
+            ? `Expired${tokenExpiresAt ? ` ${formatDate(tokenExpiresAt)}` : ""}`
             : tokenExpiresAt
-              ? `Stored · refreshes ${formatDateTime(tokenExpiresAt)}`
-              : "Stored"
-          : "Not authorized yet"}
+              ? `Signed in, renews ${formatDateTime(tokenExpiresAt)}`
+              : "Signed in"}
       </span>
-      {expired ? <StatusPill status="attention" label="Expired" /> : connector.credentials?.hasOAuthTokens ? <StatusPill status="connected" label="Valid" /> : null}
+      {expired ? <StatusPill status="attention" label="Expired" /> : null}
     </div>
   ) : (
     <div className="cn-code">
-      <span>{connector.maskedApiKey ? `Stored · ${connector.maskedApiKey}` : "Not set"}</span>
+      <span>{connector.maskedApiKey ? `Saved, ${connector.maskedApiKey}` : "Not set"}</span>
       {expired ? <StatusPill status="attention" label="Rejected" /> : null}
     </div>
   )
 
   const credentialsCard = (full: boolean) => (
-    <section className="cn-card cn-pad" aria-label="Credentials" data-testid="connector-detail-config">
+    <section className="cn-card cn-pad" aria-label="Sign-in" data-testid="connector-detail-config">
       <div className="cn-row-flex" style={{ gap: 10, fontWeight: 600 }}>
         <span className="cn-ico sm warn" aria-hidden>
           <KeyRound size={15} />
         </span>
-        Credentials
+        Sign-in
       </div>
       <p className="cn-sub" style={{ margin: 0, fontSize: 13 }}>
-        Secrets are write only. Gravitre encrypts them and never shows them again, not even to admins.
+        Encrypted, and never shown again, not even to admins.
       </p>
       <div className="cn-field">
-        Auth method
+        Method
         <div className="cn-code">
           <span>{authMethod}</span>
         </div>
       </div>
       <div className="cn-field">
-        {isOAuth ? "Access token" : "API key"}
+        {isOAuth ? "Sign-in" : "API key"}
         {tokenRow}
       </div>
       {isOAuth ? (
         <div className="cn-field">
-          Granted scopes
-          {scopes.length ? (
-            <div className="cn-scopes">
-              {(full ? scopes : scopes.slice(0, 4)).map((s) => (
-                <span key={s} className="cn-scope">
-                  {s}
-                </span>
-              ))}
-              {!full && scopes.length > 4 ? (
-                <button type="button" className="cn-scope" onClick={() => setTab("credentials")}>
-                  +{scopes.length - 4} more
-                </button>
-              ) : null}
-            </div>
+          Permissions
+          {scopes.length === 0 ? (
+            <span style={{ color: "var(--gv-muted)" }}>{signedIn ? `${connector.type} doesn’t list them.` : "Shown after you sign in."}</span>
+          ) : full ? (
+            <details>
+              <summary style={{ cursor: "pointer" }}>{scopes.length} granted. Show the names {connector.type} uses</summary>
+              <div className="cn-scopes" style={{ marginTop: 8 }}>
+                {scopes.map((s) => (
+                  <span key={s} className="cn-scope">
+                    {s}
+                  </span>
+                ))}
+              </div>
+            </details>
           ) : (
-            <span style={{ color: "var(--gv-muted)" }}>{connector.credentials?.hasOAuthTokens ? "The provider did not report scopes." : "Shown after sign-in."}</span>
+            <span>{scopes.length} granted</span>
           )}
         </div>
       ) : null}
       <div className="cn-row-flex" style={{ gap: 8 }}>
         {isOAuth ? (
           <button type="button" className="gv-btn outline sm" onClick={() => void handleReconnect()}>
-            Reconnect with OAuth
+            Sign in again
           </button>
         ) : (
           <button type="button" className="gv-btn outline sm" onClick={() => setConfigureOpen(true)}>
@@ -770,7 +768,7 @@ export default function ConnectorDetailPage() {
         )}
         {!full && isOAuth && scopes.length ? (
           <button type="button" className="cn-btn-text sm" onClick={() => setTab("credentials")}>
-            Review scopes
+            Review permissions
           </button>
         ) : null}
       </div>
@@ -817,7 +815,7 @@ export default function ConnectorDetailPage() {
     <section className="cn-card cn-pad" aria-label="Remove connector">
       <div style={{ fontWeight: 600 }}>Remove connector</div>
       <p className="cn-sub" style={{ margin: 0, fontSize: 13 }}>
-        Stops every agent and workflow that uses {connector.type} and removes synced data on your retention schedule. Your {connector.type} account is not changed.
+        Agents and workflows that use {connector.type} stop. Synced data is removed on your retention schedule. Your {connector.type} account isn’t changed.
       </p>
       <button
         type="button"
@@ -839,18 +837,18 @@ export default function ConnectorDetailPage() {
 
   const readinessCard = (
     <Card
-      title="Ready to act"
+      title={steps.length > 0 && doneSteps === steps.length ? "Ready for agents" : "Setup"}
       sub={
         steps.length
           ? doneSteps === steps.length
-            ? "All 4 steps done · agents can act now"
-            : `${doneSteps} of ${steps.length} steps done${steps.filter((s) => s.state === "bad").length === 1 ? " · one fix away from live" : ""}`
-          : "Run a live check to see each step"
+            ? undefined
+            : `${doneSteps} of ${steps.length} steps done`
+          : "Check the connection to see each step"
       }
       action={
         steps.length ? null : (
           <button type="button" className="gv-btn outline sm" disabled={testing} onClick={() => void handleTest()}>
-            {testing ? <Loader2 size={14} className="cno-spin" aria-hidden /> : null} Run live check
+            {testing ? <Loader2 size={14} className="cno-spin" aria-hidden /> : null} Check connection
           </button>
         )
       }
@@ -869,7 +867,6 @@ export default function ConnectorDetailPage() {
     <Card
       title={`What agents can do in ${connector.type}`}
       label="Actions"
-      sub="The lowest authority each action needs. Same levels as Plays: Observe reads, Recommend asks you first, Act runs inside guardrails."
       action={
         !full && liveActions.length > 6 ? (
           <button type="button" className="cn-btn-text sm" onClick={() => setTab("actions")}>
@@ -886,8 +883,8 @@ export default function ConnectorDetailPage() {
 
   const usageCard = (
     <Card
-      title={`Agents, workflows and plays using ${connector.type}`}
-      sub={usageCount ? (paused ? `All paused until ${connector.type} ${expired ? "is reconnected" : "can act again"}` : `${usage} rely on it`) : undefined}
+      title={`Who uses ${connector.type}`}
+      sub={usageCount ? (paused ? `All paused until ${connector.type} ${expired ? "is reconnected" : "can act again"}` : usage) : undefined}
     >
       <UsageList connector={connector} agents={agents} workflows={workflows} plays={plays} paused={paused} />
     </Card>
@@ -896,7 +893,7 @@ export default function ConnectorDetailPage() {
   const auditCard = (
     <Card
       title="Audit trail"
-      sub={activity ? `${activity.total} ${activity.total === 1 ? "event" : "events"} recorded for this connector` : "Loading events…"}
+      sub={activity ? `${activity.total} ${activity.total === 1 ? "event" : "events"}` : "Loading events…"}
       action={
         <button type="button" className="gv-btn outline sm" onClick={exportAudit}>
           <Download size={14} aria-hidden /> Export CSV
@@ -908,12 +905,7 @@ export default function ConnectorDetailPage() {
           {events.map((e) => (
             <li key={e.id}>
               <time dateTime={e.createdAt ?? undefined}>{formatDateTime(e.createdAt)}</time>
-              <span>
-                {auditLabel(e.action)}
-                <span className="cn-sub" style={{ fontSize: 12, marginLeft: 8, fontFamily: "var(--font-mono), monospace" }}>
-                  {e.action}
-                </span>
-              </span>
+              <span>{auditLabel(e.action)}</span>
             </li>
           ))}
         </ul>
@@ -931,15 +923,15 @@ export default function ConnectorDetailPage() {
         <div className="gv-ws" data-composition="manage" style={{ minHeight: "100%", background: "var(--gv-canvas)" }}>
           <div className="cn-page" data-testid="connector-detail-b">
             <div className="cn-crumbs">
-              <nav aria-label="Breadcrumb" className="cn-eyebrow">
-                <Link href="/connectors" style={{ color: "inherit", textDecoration: "none" }}>
-                  Integrate / Connectors
-                </Link>{" "}
-                / {connector.name}
+              <nav aria-label="Breadcrumb">
+                <Link href="/connectors" className="cn-btn-text sm" style={{ paddingLeft: 0 }}>
+                  <ArrowLeft size={14} aria-hidden /> Connectors
+                </Link>
+                <span className="cn-eyebrow" style={{ marginLeft: 10, verticalAlign: "middle" }}>Connector</span>
               </nav>
               <button type="button" className={`cn-live${a?.lastCheckedAt ? "" : " stale"}`} onClick={() => void handleTest()} disabled={testing}>
                 <span className="d" aria-hidden />
-                {testing ? "Checking…" : a?.lastCheckedAt ? `Checked ${relativeTime(a.lastCheckedAt).toLowerCase()}` : "Not checked yet"}
+                {testing ? "Checking…" : a?.lastCheckedAt ? `Checked ${relativeTimeInline(a.lastCheckedAt)}` : "Not checked yet"}
               </button>
             </div>
 
@@ -947,7 +939,6 @@ export default function ConnectorDetailPage() {
               <div className="cn-cover">
                 <ConnectorCover vendor={vendor} category={connector.category} />
                 <span className="cn-cover-chips">
-                  <span>Connector</span>
                   <span className="dark">{[dept, cover.label].filter(Boolean).join(" · ")}</span>
                 </span>
               </div>
@@ -958,13 +949,13 @@ export default function ConnectorDetailPage() {
                     <h1 className="cn-h1" style={{ margin: 0 }}>
                       {connector.name}
                     </h1>
-                    <StatusPill status={status} label={status === "attention" ? statusTile.label : undefined} />
+                    <StatusPill status={status} label={status === "attention" ? attentionLabel : undefined} />
                     <span className={`cn-pill ${connector.environment === "production" ? "connected" : "amber"}`}>
                       {connector.environment === "production" ? "Production" : "Staging"}
                     </span>
                   </div>
                   <p className="cn-sub" style={{ margin: "6px 0 0" }}>
-                    {[connector.description, authMethod, connector.createdAt ? `added ${formatDate(connector.createdAt)}` : ""].filter(Boolean).join(" · ")}
+                    {[connector.description, connector.createdAt ? `Added ${formatDate(connector.createdAt)}` : ""].filter(Boolean).join(" · ")}
                   </p>
                 </div>
                 <div className="cn-row-flex" style={{ gap: 8 }}>
@@ -999,7 +990,7 @@ export default function ConnectorDetailPage() {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => void handleTest()}>
-                        <RefreshCw className="mr-2 h-4 w-4" aria-hidden /> Run live check
+                        <RefreshCw className="mr-2 h-4 w-4" aria-hidden /> Check connection
                       </DropdownMenuItem>
                       <DropdownMenuItem onSelect={exportAudit}>
                         <Download className="mr-2 h-4 w-4" aria-hidden /> Export audit log
@@ -1021,7 +1012,7 @@ export default function ConnectorDetailPage() {
                 </span>
                 <div style={{ flex: "1 1 320px", minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 15 }}>
-                    {expired && tokenExpiresAt ? `Authorization expired on ${formatDateTime(tokenExpiresAt)}` : attention.problem}
+                    {expired && tokenExpiresAt ? `Sign-in expired ${formatDateTime(tokenExpiresAt)}` : attention.problem}
                   </div>
                   <div className="cn-sub" style={{ marginTop: 2, lineHeight: 1.5 }}>
                     {attention.evidence}
@@ -1037,25 +1028,20 @@ export default function ConnectorDetailPage() {
             ) : null}
 
             <div className="cn-tiles">
-              <div className={`cn-tile ${statusTile.cls}`}>
-                <span className="l">Status</span>
-                <span className="v" style={{ fontSize: 20 }}>{statusTile.label}</span>
-                <span className="s">{statusTile.sub}</span>
-              </div>
               <div className="cn-tile">
                 <span className="l">Last successful sync</span>
                 <span className="v" style={{ fontSize: 20 }}>{formatDateTime(connector.lastSyncAt)}</span>
-                <span className="s">{connector.recordsSynced ? `${connector.recordsSynced.toLocaleString()} records` : "No records synced yet"}</span>
+                <span className="s">{connector.recordsSynced ? `${connector.recordsSynced.toLocaleString()} records` : "Nothing synced yet"}</span>
               </div>
               <div className="cn-tile">
                 <span className="l">Sync interval</span>
                 <span className="v" style={{ fontSize: 20 }}>{syncIntervalLabel(connector.syncFrequency)}</span>
-                <span className="s">{paused ? "Paused while access is blocked" : "Running on schedule"}</span>
+                {paused ? <span className="s">Paused until the connection works</span> : null}
               </div>
               <button type="button" className="cn-tile" onClick={() => setTab("actions")}>
-                <span className="l">Actions available</span>
-                <span className="v" style={{ fontSize: 20 }}>{totalActions ? `${liveActions.length} of ${totalActions}` : "—"}</span>
-                <span className="s">{capability ? `${capability.read} read · ${capability.write} write` : "Not in the capability catalog"}</span>
+                <span className="l">Actions agents can use</span>
+                <span className="v" style={{ fontSize: 20 }}>{totalActions ? liveActions.length === totalActions ? totalActions : `${liveActions.length} of ${totalActions}` : "None"}</span>
+                <span className="s">{capability ? `${capability.read} read · ${capability.write} change` : ""}</span>
               </button>
             </div>
 
@@ -1129,10 +1115,10 @@ function KnowledgeSyncRow({ connectorId, vendor, status }: { connectorId: string
   return (
     <div className="cn-mini">
       <div style={{ flex: "1 1 auto", minWidth: 0 }}>
-        <div style={{ fontWeight: 600, fontSize: 14 }}>Sync to Knowledge</div>
+        <div style={{ fontWeight: 600, fontSize: 14 }}>Use as knowledge</div>
         <div style={{ fontSize: 12, color: "var(--gv-muted)" }}>
           {["active", "healthy", "connected"].includes(status.toLowerCase())
-            ? "Agents can cite what this system holds. Runs on the interval above."
+            ? "Agents can cite what this app holds."
             : "Paused until the connection works again."}
         </div>
       </div>

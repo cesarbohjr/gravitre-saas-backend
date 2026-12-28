@@ -40,7 +40,7 @@ async function open(page: Page, overrides: Overrides) {
   await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
   await installOverrides(page, { ...persona.smbOwner, [`/api/agent-jobs/${JOB}`]: { body: waitingJob }, ...overrides })
   await page.goto("/e2e/shots/assignment-detail")
-  await page.getByRole("button", { name: "Review and decide" }).click()
+  await page.getByRole("button", { name: "Review", exact: true }).click()
   return errors
 }
 
@@ -56,14 +56,14 @@ test.describe("Assignment: an unconfirmed decision", () => {
     await expect(notice(page)).toContainText("may or may not have gone through")
     await expect(notice(page)).toBeFocused()
     await expect(dialog(page).getByRole("button", { name: "Approve" })).toBeDisabled()
-    await expect(dialog(page).getByRole("button", { name: "Reject with note" })).toBeDisabled()
+    await expect(dialog(page).getByRole("button", { name: "Reject", exact: true })).toBeDisabled()
     await expect(page.getByText("Upstream timed out")).toHaveCount(0)
     await expect(page.getByText(/^Approved$/)).toHaveCount(0)
     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-approval-unconfirmed.png` })
 
     await page.keyboard.press("Escape")
     await expect(dialog(page)).toHaveCount(0)
-    await expect(page.getByRole("button", { name: "Review and decide" })).toBeDisabled()
+    await expect(page.getByRole("button", { name: "Review", exact: true })).toBeDisabled()
     await expect(notice(page)).toBeVisible()
     await page.waitForTimeout(400)
     expect(await calls(page, APPROVE)).toBe(1)

@@ -385,7 +385,7 @@ it("goal planning uses actual connections, draft persistence and unreported tele
   expect(JSON.parse(state.fetch.mock.calls[0][1].body).status).toBe("draft")
   expect(host.textContent).toContain("Review balances")
   expect(host.textContent).toContain("Not reported")
-  expect(host.textContent).toContain("Not required by this proposal")
+  expect(host.textContent).toContain("Not needed for this plan")
   expect(host.textContent).toContain("Open workflow builder")
   expect(host.querySelector('a[href="/goals/goal-real"]')).not.toBeNull()
 })
@@ -477,11 +477,11 @@ it("retries failed plan generation on the saved draft without creating another g
   change("textarea", "Reduce overdue balances")
   await click("Continue")
   await click("Generate plan")
-  expect(host.textContent).toContain("Plan generation failed")
+  expect(host.textContent).toContain("saved as a draft, but the plan couldn't be made")
   await click("Generate plan")
   expect(state.fetch.mock.calls[2][0]).toBe("/api/goals/goal-real")
   expect(state.fetch.mock.calls[2][1].method).toBe("PATCH")
-  expect(host.textContent).toContain("Proposed steps not reported")
+  expect(host.textContent).toContain("This plan has no steps")
 })
 it("locks goal dismissal and duplicate save while persistence is pending", async () => {
   const pending = deferred<ReturnType<typeof response>>()
@@ -540,7 +540,7 @@ it("retains cached reviews on error and does not show an empty state without a r
   const key = JSON.stringify(["marketplace-reviews", "pack"])
   state.entries[key] = { error: new Error("Unavailable") }
   render(<AssetReviewsSection assetRef="pack" />)
-  expect(host.textContent).toContain("Could not refresh reviews")
+  expect(host.textContent).toContain("Couldn't refresh reviews")
   expect(host.textContent).not.toContain("No reviews returned")
   expect(host.textContent).not.toContain("Submit review")
   state.entries[key] = {
@@ -653,7 +653,7 @@ it("mobile asset menu asks for confirmation before uninstall and retains a refus
   expect(state.uninstall).not.toHaveBeenCalled()
   await click("Confirm uninstall")
   expect(state.uninstall).toHaveBeenCalledWith("pack")
-  expect(host.textContent).toContain("did not confirm uninstall")
+  expect(host.textContent).toContain("Couldn't confirm the uninstall")
   expect(host.textContent).toContain("Keep current state")
 })
 

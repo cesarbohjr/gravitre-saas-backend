@@ -92,7 +92,7 @@ export function MeasuredGoalDialog({ scope, open, onOpenChange, onChanged }: Pro
         <DialogHeader>
           <DialogTitle>Set a measured goal</DialogTitle>
           <DialogDescription>
-            Say the business result you want. You&rsquo;ll review how it counts and the options before anything is saved.
+            Say the result you want. You&rsquo;ll review it before anything is saved.
           </DialogDescription>
         </DialogHeader>
 
@@ -110,7 +110,7 @@ export function MeasuredGoalDialog({ scope, open, onOpenChange, onChanged }: Pro
             id={field}
             rows={2}
             maxLength={500}
-            className="w-full rounded-md border border-[color:var(--g-border)] bg-transparent px-3 py-2 text-sm"
+            className="w-full rounded-md border border-[color:var(--g-border-default)] bg-transparent px-3 py-2 text-sm"
             placeholder="Reduce SLA breaches by 20% this quarter"
             value={statement}
             disabled={busy !== null || unconfirmed}
@@ -142,7 +142,7 @@ export function MeasuredGoalDialog({ scope, open, onOpenChange, onChanged }: Pro
               <h3 id={`${field}-options`} className="text-base font-semibold">
                 {ready.options.length ? `Options in this plan (${ready.options.length})` : "No option is available yet"}
               </h3>
-              {ready.options.length ? <p className="text-sm">Each option is a Play: a ready-made job Gravitre can run for you. After saving, you decide what to start.</p> : null}
+              {ready.options.length ? <p className="text-sm">Each option is a Play: a ready-made job Gravitre can run. You choose what to start after saving.</p> : null}
               <ul className="divide-y divide-divide">
                 {ready.options.map((option) => (
                   <li key={option.playKey} className="space-y-1 py-3">
@@ -170,7 +170,7 @@ export function MeasuredGoalDialog({ scope, open, onOpenChange, onChanged }: Pro
               ) : null}
             </section>
             <p className={TYPE.bodyMuted}>
-              Saving starts nothing. The target is an aim, not a promise, and only results your systems confirm will count.
+              Saving starts nothing. Only results your connected apps confirm will count.
             </p>
           </div>
         ) : null}

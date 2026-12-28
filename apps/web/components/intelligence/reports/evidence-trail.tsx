@@ -41,9 +41,9 @@ export function EvidenceTrail({
   async function copyRecord(id: string) {
     try {
       await navigator.clipboard.writeText(id)
-      toast.success("Source record copied")
+      toast.success("Copied")
     } catch {
-      toast.error("Could not copy. Select the id and copy it instead.")
+      toast.error("Could not copy. Try again.")
     }
   }
 
@@ -62,7 +62,7 @@ export function EvidenceTrail({
             {steps.length
               ? "How this result came about, step by step. Select a step to see the proof behind it."
               : loading
-                ? "Reading the latest outcome from your live data."
+                ? "Reading the latest result."
                 : "When Gravitre records a signal, forecast or outcome, the trail behind it appears here."}
           </p>
         </div>
@@ -170,7 +170,7 @@ export function EvidenceTrail({
                     </blockquote>
                   </div>
                 ) : (
-                  <p className={cn(TYPE.meta, "mt-4")}>The source record is the proof for this step.</p>
+                  <p className={cn(TYPE.meta, "mt-4")}>The saved record is the proof for this step.</p>
                 )
               ) : (
                 <p className="mt-4 flex items-start gap-2 rounded-[var(--np-radius-md)] border border-dashed border-[color:var(--g-brand-border)] bg-[color:var(--g-surface-1)] px-4 py-3 text-sm text-[color:var(--g-text-secondary)]">
@@ -181,17 +181,16 @@ export function EvidenceTrail({
             </div>
 
             <div className={cn(RADIUS.card, "border border-[color:var(--g-border-subtle)] p-4 sm:p-5")}>
-              <p className={cn(TYPE.meta, "font-mono ig-caps tracking-[0.1em]")}>Source record</p>
+              <p className={cn(TYPE.meta, "font-mono ig-caps tracking-[0.1em]")}>Record</p>
               <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
-                <code className="min-w-0 break-all rounded-[var(--np-radius-md)] bg-[color:var(--g-surface-2)] px-2 py-1 font-mono text-xs text-[color:var(--g-text-primary)]">
-                  {current.sourceRecordId ?? "None yet"}
-                </code>
+                {current.sourceRecordId ? null : <span className="text-sm text-[color:var(--g-text-muted)]">None yet</span>}
                 {current.sourceRecordId ? (
                   <button
                     type="button"
                     onClick={() => copyRecord(current.sourceRecordId!)}
                     className="inline-flex min-h-11 items-center rounded-[var(--np-radius-md)] border border-[color:var(--g-border-default)] px-2.5 text-xs font-medium hover:bg-[color:var(--g-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-7"
-                    aria-label="Copy source record id"
+                    aria-label="                    Copy record reference
+ source record id"
                   >
                     Copy
                   </button>
@@ -213,7 +212,7 @@ export function EvidenceTrail({
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Link href={APP_ROUTES.intelligencePredictive} className={LINK_PRIMARY}>
-                    Fix it in Forecasts
+                    See forecasts
                   </Link>
                   <Link href={APP_ROUTES.intelligencePerformance} className={LINK_OUTLINE}>
                     See impact

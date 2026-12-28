@@ -72,9 +72,9 @@ describe("desktop approvals without a confirmed answer", () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
     await approveAndWait()
     expect(approveCalls).toBe(0)
-    expect(toastTexts()).toContain("You're offline, so the approval for Send invoice wasn't sent. It's still waiting for you.")
+    expect(toastTexts()).toContain("You're offline, so the approval for Send invoice wasn't sent. It's still waiting.")
     expect(listUnconfirmed(scopeKey("org_a", "production"))).toEqual([])
-    // "Still waiting for you" must be true: it is back in the queue, not hidden as if sent.
+    // "Still waiting" must be true: it is back in the queue, not hidden as if sent.
     expect(latest!.holding.has("apr_1")).toBe(false)
     expect(latest!.approvals.data.map((a) => a.id)).toEqual(["apr_1"])
   })
@@ -92,7 +92,7 @@ describe("desktop approvals without a confirmed answer", () => {
     state.history = [row("apr_1", "approved", "Dana")]
     await act(async () => { await latest!.refresh("approvals") })
     await vi.waitFor(() =>
-      expect(toastTexts()).toContain("Your earlier decision on Send invoice is confirmed: Core recorded it as approved by Dana."))
+      expect(toastTexts()).toContain("Your earlier decision on Send invoice is confirmed: approved by Dana."))
     expect(listUnconfirmed(scopeKey("org_a", "production"))).toEqual([])
     expect(approveCalls).toBe(1)
   })

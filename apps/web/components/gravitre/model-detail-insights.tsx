@@ -1,5 +1,6 @@
 "use client"
 
+import { appDisplayName } from "@/lib/agents-roster"
 import Link from "next/link"
 import { motion, useReducedMotion } from "framer-motion"
 import {
@@ -10,7 +11,6 @@ import {
   Circle,
   FlaskConical,
   Layers,
-  Link2,
   Rocket,
   Target,
   Workflow,
@@ -38,14 +38,24 @@ const availabilityBadge: Record<string, string> = {
   requires_connection: "bg-warning/10 text-warning-text border-warning/25",
 }
 
+const LIFECYCLE_DETAIL: Record<(typeof ML_LIFECYCLE_STEPS)[number]["id"], string> = {
+  draft: "Choose what it predicts.",
+  training: "Learn from your data.",
+  validating: "Check it on examples it hasn’t seen.",
+  ready: "Trained and ready to deploy.",
+  deployed: "Used by workflows and agents.",
+}
+
 function formatMetricKey(key: string): string {
-  return key.replace(/_/g, " ")
+  const known: Record<string, string> = { f1: "F1", auc: "AUC", roc_auc: "ROC AUC", rmse: "RMSE", mae: "MAE" }
+  const text = key.replace(/_/g, " ")
+  return known[key.toLowerCase()] ?? text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 function formatMetricValue(value: unknown): string {
   if (value == null) return "—"
-  if (typeof value === "number") return Number.isInteger(value) ? String(value) : value.toFixed(4)
-  if (typeof value === "object") return JSON.stringify(value)
+  if (typeof value === "number") return String(Number(value.toFixed(4)))
+  if (typeof value === "object") return "Recorded"
   return String(value)
 }
 
@@ -53,11 +63,11 @@ function formatDate(value?: string | null): string {
   if (!value) return "—"
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return "—"
-  return date.toLocaleString()
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
 }
 
 function formatBytes(bytes?: number | null): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "Not reported"
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "Not available"
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
@@ -115,19 +125,19 @@ export function ModelDetailInsights({
   const sixQuestionsAnswers: SixQuestionsAnswer[] = [
     {
       question: "what",
-      answer: typeMeta?.tagline ?? "Org-scoped model entry tracked through training, validation, and deployment.",
+      answer: typeMeta?.tagline ?? "A model your organization trains and runs.",
     },
     { question: "why", answer: guidance.headline },
     {
       question: "learnsFrom",
       answer: model.datasetId
-        ? `${guidance.datasetHint} Linked dataset: ${model.datasetId}.`
+        ? `${guidance.datasetHint} A dataset is linked.`
         : guidance.datasetHint,
     },
     hasVersions && liveMetricEntries.length > 0
       ? {
           question: "howWell",
-          answer: `v${liveVersion?.version} — ${liveMetricEntries
+          answer: `Version ${liveVersion?.version}: ${liveMetricEntries
             .slice(0, 4)
             .map(([key, value]) => `${formatMetricKey(key)}: ${formatMetricValue(value)}`)
             .join(", ")}.`,
@@ -140,14 +150,8 @@ export function ModelDetailInsights({
           isGap: true,
         },
     {
-      question: "whereUsed",
-      answer:
-        "Not tracked at the individual workflow or agent level yet — a real, disclosed gap. Reference this model's ID from Meson inference nodes or agent tool configs once deployed to use it live.",
-      isGap: true,
-    },
-    {
       question: "howToImprove",
-      answer: `${guidance.bullets[0] ?? "Add more training data."} Then start a new run on Training and deploy the resulting version.`,
+      answer: `${guidance.bullets[0] ?? "Add more training data."} Then train a new version and deploy it.`,
     },
   ]
 
@@ -166,17 +170,6 @@ export function ModelDetailInsights({
                 {typeMeta.label}
               </Badge>
             ) : null}
-            <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              {typeMeta?.tagline ??
-                "Org-scoped model entry tracked through training, validation, and deployment."}
-              {model.taskType ? (
-                <>
-                  {" "}
-                  Task profile:{" "}
-                  <span className="text-foreground/90">{model.taskType.replace(/_/g, " ")}</span>.
-                </>
-              ) : null}
-            </p>
             {typeMeta ? (
               <p className="text-xs text-muted-foreground">
                 Common uses: {typeMeta.examples.join(" · ")}
@@ -199,9 +192,6 @@ export function ModelDetailInsights({
       </motion.section>
 
       <div>
-        <p className="mb-2 text-xs font-semibold text-muted-foreground">
-          Quick answers
-        </p>
         <SixQuestionsPanel answers={sixQuestionsAnswers} />
       </div>
 
@@ -209,7 +199,7 @@ export function ModelDetailInsights({
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-sm font-medium">
             <Workflow className="h-4 w-4 text-muted-foreground" />
-            Model lifecycle
+            Progress
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -238,7 +228,7 @@ export function ModelDetailInsights({
                     )}
                   </div>
                   <p className="text-xs font-medium">{step.label}</p>
-                  <p className="mt-1 text-[10px] leading-snug text-muted-foreground">{step.detail}</p>
+                  <p className="mt-1 text-[10px] leading-snug text-muted-foreground">{LIFECYCLE_DETAIL[step.id]}</p>
                 </motion.div>
               )
             })}
@@ -316,10 +306,9 @@ export function ModelDetailInsights({
                             : "Needs connector"}
                       </Badge>
                     </div>
-                    <p className="pt-1 font-mono text-[10px] text-muted-foreground">{baseModelOption.id}</p>
                   </>
                 ) : (
-                  <p className="text-xs text-muted-foreground font-mono">{model.baseModel}</p>
+                  <p className="text-xs text-muted-foreground">Custom base model</p>
                 )}
               </>
             ) : (
@@ -336,11 +325,11 @@ export function ModelDetailInsights({
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm">
-            {!connectionsReported ? <p className="text-xs text-muted-foreground">Connection evidence not reported.</p> : connectedDataSources.length > 0 ? (
+            {!connectionsReported ? <p className="text-xs text-muted-foreground">Connections aren’t available right now.</p> : connectedDataSources.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {connectedDataSources.map((source) => (
                   <Badge key={source} variant="secondary" className="capitalize text-[10px]">
-                    {source.replace(/_/g, " ")}
+                    {appDisplayName(source)}
                   </Badge>
                 ))}
               </div>
@@ -435,7 +424,7 @@ export function ModelDetailInsights({
               <Link href="/models#training" className="text-primary underline-offset-4 hover:underline">
                 Training runs
               </Link>{" "}
-              and link it to this registry entry.
+              and link it to this model.
             </p>
           ) : (
             <ul className="space-y-2">
@@ -466,7 +455,7 @@ export function ModelDetailInsights({
                       <span className="text-xs text-muted-foreground">{formatDate(version.createdAt)}</span>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                      <span>Artifact: {formatBytes(version.artifactSizeBytes)}</span>
+                      <span>Size: {formatBytes(version.artifactSizeBytes)}</span>
                       {metricEntries.length > 0 ? (
                         metricEntries.slice(0, 6).map(([key, value]) => (
                           <span key={key}>
@@ -474,7 +463,7 @@ export function ModelDetailInsights({
                           </span>
                         ))
                       ) : (
-                        <span>No metrics recorded</span>
+                        <span>No scores recorded</span>
                       )}
                     </div>
                   </motion.li>
@@ -489,21 +478,21 @@ export function ModelDetailInsights({
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-base">
             <Activity className="h-4 w-4 text-success" />
-            Inference smoke test
+            Test this model
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           {!canInfer ? (
             <p className="text-sm text-muted-foreground">
-              Train at least one version and deploy before running live inference against production.
+              Train and deploy a version first.
             </p>
           ) : (
             <>
               <p className="text-xs text-muted-foreground">
-                Run this input against the deployed model. The returned response is shown below.
+                Send a sample input to the live model.
               </p>
               <Textarea
-                aria-label="Inference input JSON"
+                aria-label="Test input"
                 value={inferenceJson}
                 onChange={(e) => onInferenceJsonChange(e.target.value)}
                 rows={6}
@@ -515,7 +504,7 @@ export function ModelDetailInsights({
                   Reset sample
                 </Button>
                 <Button className="min-h-11" size="sm" disabled={isPredicting} onClick={onRunInference}>
-                  {isPredicting ? "Running…" : "Run inference"}
+                  {isPredicting ? "Running…" : "Run test"}
                 </Button>
               </div>
               {predictError ? (
@@ -533,16 +522,6 @@ export function ModelDetailInsights({
         </CardContent>
       </Card>
 
-      <div className="rounded-xl border border-border/50 bg-secondary/20 p-4 text-xs text-muted-foreground">
-        <p className="flex items-center gap-1.5 font-medium text-foreground/90">
-          <Link2 className="h-3.5 w-3.5" />
-          Wire into workflows
-        </p>
-        <p className="mt-2">
-          Reference this model ID from Meson inference nodes or agent tool configs once deployed.
-          Roll back by redeploying a prior version from this page.
-        </p>
-      </div>
     </div>
   )
 }

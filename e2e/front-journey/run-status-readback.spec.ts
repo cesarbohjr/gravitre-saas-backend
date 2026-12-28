@@ -59,7 +59,7 @@ test.describe("Run detail: honest status from pending to verified (synthetic fix
     const { errors, main, outcomeCheck } = await open(page, { run: { ...base, status: "awaiting_approval" }, steps: [approve("awaiting_approval"), write("pending")] })
     await expect(page.getByRole("status").filter({ hasText: "Waiting for approval · 0 of 2 steps done" })).toBeVisible()
     await expect(page.getByText("Nothing after that step has run yet.")).toBeVisible()
-    await expect(outcomeCheck).toContainText("No outcome reported")
+    await expect(outcomeCheck).toContainText("No result reported")
     await expect(main).not.toContainText(VERIFIED_CLAIM)
     expect(errors).toEqual([])
   })
@@ -117,7 +117,7 @@ test.describe("Run detail: honest status from pending to verified (synthetic fix
   test("committed: approval and a receipt finish execution but are not a verified outcome", async ({ page }) => {
     const { errors, main, outcomeCheck } = await open(page, committedRun)
     await expect(page.getByText("All 2 steps finished. No business result was reported to check.")).toBeVisible()
-    await expect(outcomeCheck).toContainText("No outcome reported")
+    await expect(outcomeCheck).toContainText("No result reported")
     await expect(main).not.toContainText(VERIFIED_CLAIM)
     expect(errors).toEqual([])
   })

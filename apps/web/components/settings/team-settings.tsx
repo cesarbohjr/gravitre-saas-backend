@@ -8,7 +8,6 @@ import { Armchair, Loader2, MailPlus, Search, Send, UserCheck, Users, X } from "
 import { toast } from "@/components/agents/overlays/toast"
 import { UserAccountAvatar } from "@/components/gravitre/user-account-avatar"
 import {
-  SetArt,
   SetError,
   SetHeader,
   SetNote,
@@ -56,7 +55,6 @@ import {
 } from "@/lib/settings-api/team"
 import type { LiteSeatsResponse, User } from "@/types/api"
 import "./team.css"
-import { TeamInviteArt } from "@/components/dashboard/art/dashboard-art"
 
 export function TeamSettings({
   members,
@@ -199,6 +197,7 @@ export function TeamSettings({
 
   const header = (
     <SetHeader
+      art="settings-team"
       crumb="Settings / People and plan"
       title="Team members"
       description="Invite people, set their role and see who has access."
@@ -445,7 +444,6 @@ export function TeamSettings({
       </section>
 
       <section className="gs-card team-promo">
-        <SetArt ratio="320 / 180"><TeamInviteArt /></SetArt>
         <div>
           <div className="gs-eyebrow">Better together</div>
           <h3>Bring in the people who approve the work</h3>

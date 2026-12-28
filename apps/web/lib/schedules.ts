@@ -1,6 +1,7 @@
 import cronstrue from "cronstrue"
 import { CronExpressionParser } from "cron-parser"
 import type { Run, TrainingJob, Workflow, WorkflowSchedule } from "@/types/api"
+import { looksLikeCode, personName, plainLabel } from "@/lib/display-names"
 
 /**
  * Unified schedules domain model.
@@ -132,7 +133,7 @@ export const KIND_STYLES: Record<ScheduleKind, KindStyle> = {
     border: "border-schedule-workflow/45",
   },
   task: {
-    label: "Task",
+    label: "Run",
     color: "var(--schedule-task)",
     solidBg: "bg-schedule-task",
     softBg: "bg-schedule-task/15",
@@ -163,12 +164,12 @@ export const STATUS_LABELS: Record<ScheduleStatus, string> = {
 // Cron helpers
 // ---------------------------------------------------------------------------
 
-/** Human-readable cron description, falling back to the raw expression. */
+/** Human-readable cron description. An expression it can't read is named, not printed. */
 export function describeCron(expression: string): string {
   try {
     return cronstrue.toString(expression, { use24HourTimeFormat: true })
   } catch {
-    return expression
+    return "Custom schedule"
   }
 }
 
@@ -231,8 +232,8 @@ export function fromWorkflowSchedule(
     endsAt: schedule.endsAt || schedule.ends_at,
     name,
     meta: {
-      Cron: cron || undefined,
-      Type: scheduleType,
+      Repeats: cron && scheduleType !== "once" ? describeCron(cron) : undefined,
+      Type: scheduleType === "once" ? "One-time" : "Recurring",
       Timezone: schedule.timezone || "UTC",
       Created: schedule.createdAt || schedule.created_at,
     },
@@ -259,6 +260,70 @@ function mapRunStatus(status: string | undefined): ScheduleStatus {
   }
 }
 
+const RUN_WORD: Record<string, string> = {
+  pending: "Waiting to start",
+  queued: "Waiting to start",
+  in_progress: "Running",
+  pending_approval: "Waiting for approval",
+  awaiting_approval: "Waiting for approval",
+  succeeded: "Completed",
+  success: "Completed",
+  error: "Failed",
+  manual: "Started by a person",
+  schedule: "Started by a schedule",
+  scheduled: "Started by a schedule",
+  dry_run: "Test run",
+}
+
+/** A run's status or type in plain words. */
+export function runWord(value: string | null | undefined): string {
+  const key = (value ?? "").trim().toLowerCase().replace(/\s+/g, "_")
+  return RUN_WORD[key] ?? plainLabel(key)
+}
+
+/**
+ * Who or what started a run: the name the API resolved, "Schedule" for a timed run, or "A teammate"
+ * when it sent only a user id. The id is never shown.
+ */
+export function runStarter(run: Run): string | undefined {
+  const more = run as Run & { triggered_by_name?: string | null; triggerType?: string | null; trigger_type?: string | null }
+  const name = more.triggeredByName ?? more.triggered_by_name
+  if (name) return personName(name)
+  const type = (more.triggerType ?? more.trigger_type ?? "").toLowerCase()
+  if (type === "schedule" || type === "scheduled") return "Schedule"
+  const by = run.triggered_by || run.triggeredBy
+  if (!by) return undefined
+  if (/^schedule(d|r)?$/i.test(by)) return "Schedule"
+  return looksLikeCode(by) ? "A teammate" : personName(by)
+}
+
+export function formatDuration(ms: number | undefined): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null
+  const secs = Math.round(ms / 1000)
+  if (secs < 60) return `${secs}s`
+  const mins = Math.floor(secs / 60)
+  if (mins < 60) return `${mins}m ${secs % 60}s`
+  return `${Math.floor(mins / 60)}h ${mins % 60}m`
+}
+
+/** `GET /api/schedules` rows carry stored values ("pending_approval · manual", a cron, a model id). Say them plainly. */
+export function plainItem(item: ScheduledItem): ScheduledItem {
+  if (item.kind === "workflow") {
+    const cron = item.cron && item.subtitle === item.cron ? describeCron(item.cron) : item.subtitle
+    return cron === item.subtitle ? item : { ...item, subtitle: cron }
+  }
+  if (item.kind === "job") {
+    const named = !/^Training job \(/.test(item.title)
+    const dataset = item.subtitle && !looksLikeCode(item.subtitle) && !/^(queued|training|completed|failed|pending)$/i.test(item.subtitle) ? item.subtitle : null
+    return { ...item, title: named ? item.title : (dataset ?? "Training job"), subtitle: "Training job" }
+  }
+  return {
+    ...item,
+    title: item.workflowName || item.title.replace(/^Run · /, "").replace(/^workflow$/, "Workflow"),
+    subtitle: (item.subtitle ?? "").split(" · ").map(runWord).filter((word) => word && word !== "Execute").join(" · ") || "Run",
+  }
+}
+
 export function fromRun(run: Run): ScheduledItem {
   const started = run.started_at || run.startedAt
   const completed = run.completed_at || run.completedAt
@@ -268,17 +333,20 @@ export function fromRun(run: Run): ScheduledItem {
     kind: "task",
     // Keep task titles distinct from purple "Workflow schedule" chips.
     title: `Run · ${name}`,
-    subtitle: run.run_type ? `${run.run_type} run` : "Run",
+    subtitle: [runWord(run.status), runWord(run.run_type)].filter(Boolean).join(" · ") || "Run",
     status: mapRunStatus(run.status),
     startedAt: started,
     completedAt: completed,
     lastRunAt: completed || started,
     workflowId: run.workflow_id || run.workflowId,
+    workflowName: run.workflow_name || run.workflowName,
+    durationMs: run.duration_ms ?? run.durationMs,
+    error: run.error_message || run.errorMessage || run.error,
     meta: {
-      Status: run.status,
-      "Triggered by": run.triggered_by || run.triggeredBy,
+      Status: runWord(run.status) || undefined,
+      "Triggered by": runStarter(run),
       "Records processed": run.records_processed ?? run.recordsProcessed,
-      Duration: run.duration_ms ?? run.durationMs,
+      Duration: formatDuration(run.duration_ms ?? run.durationMs) ?? undefined,
     },
   }
 }
@@ -303,14 +371,13 @@ export function fromTrainingJob(job: TrainingJob): ScheduledItem {
     id: `job-${job.id}`,
     kind: "job",
     title: job.dataset_name || "Training job",
-    subtitle: job.model_base ? `Fine-tune · ${job.model_base}` : "Training job",
+    subtitle: "Training job",
     status: mapJobStatus(job.status),
     startedAt: job.started_at,
     completedAt: job.completed_at,
     lastRunAt: job.completed_at || job.started_at || job.created_at,
     progress: job.progress,
     meta: {
-      "Base model": job.model_base,
       Progress: typeof job.progress === "number" ? `${job.progress}%` : undefined,
       Accuracy: job.metrics?.accuracy,
       Loss: job.metrics?.loss,
@@ -466,25 +533,25 @@ export function sampleScheduledItems(anchor = new Date()): ScheduledItem[] {
       id: "sample-job-1",
       kind: "job",
       title: "Support classifier",
-      subtitle: "Fine-tune · gpt-4o-mini",
+      subtitle: "Training job",
       status: "running",
       startedAt: day(0, 13),
       lastRunAt: day(0, 13),
       progress: 62,
       isSample: true,
-      meta: { "Base model": "gpt-4o-mini", Progress: "62%" },
+      meta: { Progress: "62%" },
     },
     {
       id: "sample-job-2",
       kind: "job",
       title: "Intent ranker",
-      subtitle: "Fine-tune · gpt-4o-mini",
+      subtitle: "Training job",
       status: "completed",
       completedAt: day(3, 10),
       lastRunAt: day(3, 10),
       progress: 100,
       isSample: true,
-      meta: { "Base model": "gpt-4o-mini", Accuracy: 0.94 },
+      meta: { Accuracy: 0.94 },
     },
   ]
 }

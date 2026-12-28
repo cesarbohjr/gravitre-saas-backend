@@ -214,7 +214,7 @@ export function AgentIdentityEditor({ agent, trigger = "button" }: AgentIdentity
                 </option>
               ))}
             </select>
-            <p className="text-xs text-[#55564f] dark:text-[#a3a49c]">Sets the team lane, scene, color and icon.</p>
+            <p className="text-xs text-[#55564f] dark:text-[#a3a49c]">Sets its team, color and icon.</p>
           </div>
 
           <div className="space-y-1.5">

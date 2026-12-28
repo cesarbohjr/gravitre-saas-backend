@@ -40,7 +40,7 @@ export async function reconnectConnector(connector: ReconnectTarget, onConnected
         await onConnected?.()
       }
     } catch (err) {
-      toast.error("Failed to reconnect", { vendor, topic: "Reconnect", description: formatUnknownError(err) })
+      toast.error("It didn’t reconnect", { vendor, topic: "Reconnect", description: formatUnknownError(err) })
     }
     return
   }
@@ -54,10 +54,10 @@ export async function reconnectConnector(connector: ReconnectTarget, onConnected
     window.location.assign(authorizationUrl)
   } catch (err) {
     console.error("[connectors] OAuth reconnect failed:", err)
-    toast.error("Failed to start OAuth", {
+    toast.error("Sign-in didn’t start", {
       vendor,
       topic: "Reconnect",
-      description: err instanceof Error ? err.message : `${connector.type} OAuth may not be configured`,
+      description: err instanceof Error ? err.message : `Sign-in for ${connector.type} may not be set up yet.`,
     })
   }
 }

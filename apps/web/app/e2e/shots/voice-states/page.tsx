@@ -53,7 +53,7 @@ function InputPill({
       data-shot={active ? `wave-${speaker}` : "wave-idle"}
     >
       <GravitreWave speaker={speaker} active={active} compact />
-      <span className="flex-1 text-xs text-muted-foreground">Ask, delegate, or search…</span>
+      <span data-testid="composer-placeholder" className="flex-1 text-xs text-muted-foreground">Ask Gravitre</span>
       {label ? (
         <span
           className={

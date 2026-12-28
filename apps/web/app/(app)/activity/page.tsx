@@ -4,8 +4,8 @@
  * Activity hub: BusinessOutcome list, WorkObjects and Failure Alerts, laid out to
  * the "Gravitre Agents v4" design (hero, segmented views, Outcomes inspector).
  *
- * The inspector shows the run trace, a suggested next step, summary and
- * verification, then evidence / explanation / execution proof / diff / undo.
+ * The inspector shows the steps, the next step, what happened and the outcome
+ * check, then folds for evidence, why, what was sent, before and undo.
  * Every value comes from the BusinessOutcome DTO; nothing is invented.
  */
 
@@ -19,7 +19,6 @@ import { AppShell } from "@/components/gravitre/app-shell"
 import { WsPage } from "@/components/workspace/ws-page"
 import { OvPager } from "@/components/workspace/ov-pager"
 import type { BusinessOutcomeDto } from "@/components/gravitre/business-outcome/business-outcome-view"
-import { buildActivityTraceStages, type ActivityTraceStage } from "@/components/activity/activity-trace-panel"
 import { CenteredLoader } from "@/components/gravitre/gravitre-loader"
 import { ActivityArt, HeroArt, type HeroArtState } from "@/components/agents/art/agents-art"
 import { FailureAlertsPanel } from "@/components/workflows/failure-alerts-panel"
@@ -31,7 +30,15 @@ import { useAuth } from "@/lib/auth-context"
 import { resolveProvider } from "@/lib/provider-registry"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
+import { SupportReference } from "@/components/gravitre/support-reference"
+import { timeAgo } from "@/components/approvals/decision-queue/model"
+import { looksLikeCode, personName, plainLabel } from "@/lib/display-names"
+import { withoutIds } from "@/lib/plain-english"
+import { isStatusTitle } from "@/lib/runs/run-outcome-display"
+import { humanizeConnectorAction } from "@/lib/runs/step-summary"
+import { isRejected, outcomeLine, outcomeTitle, plainFields, plainStatus, statusWord, stepStates, verdictOf } from "./activity-words"
 import "@/components/workspace/ops-v4.css"
+import "./activity.css"
 
 type ActivityTab = "all" | "objects" | "failures"
 
@@ -42,6 +49,7 @@ type WorkObjectDto = {
   title?: string
   objective?: string | null
   owner?: string | null
+  ownerName?: string | null
   status?: string
   priority?: string
   externalEntityType?: string | null
@@ -71,13 +79,13 @@ const STATUS_OPTIONS = [
   ["failed", "Failed"],
   ["completed", "Completed"],
   ["running", "Running"],
-  ["partial_success", "Partial success"],
-  ["flagged_for_review", "Flagged for review"],
+  ["partial_success", "Partly done"],
+  ["flagged_for_review", "Needs a review"],
 ] as const
 
 const LIFECYCLE_OPTIONS = [
   ["all", "All"],
-  ["presented", "Presented"],
+  ["presented", "Reported"],
   ["verified", "Verified"],
   ["created", "Created"],
   ["approved", "Approved"],
@@ -103,14 +111,18 @@ const OBJECT_PRIORITIES = [
   ["all", "All priorities"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["critical", "Critical"],
 ] as const
 
+/** "5 minutes ago", "Dec 3". */
+function when(value: string): string {
+  const text = (timeAgo(value) ?? "").replace(/^on /, "")
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 function asOutcome(raw: Record<string, unknown>): BusinessOutcomeDto {
   return raw as unknown as BusinessOutcomeDto
 }
 
 function humanize(value: string | null | undefined): string {
-  const text = String(value ?? "").replace(/[_-]+/g, " ").trim()
-  if (!text) return ""
-  return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase()
+  return plainLabel(String(value ?? "").toLowerCase())
 }
 
 function statusTone(status: string | null | undefined): "green" | "red" | "amber" | undefined {
@@ -130,6 +142,7 @@ function isException(outcome: BusinessOutcomeDto): boolean {
 
 function appName(slug: string | null | undefined): string {
   if (!slug) return ""
+  if (["unknown", "none", "other"].includes(slug.toLowerCase())) return ""
   return resolveProvider(slug)?.name ?? humanize(slug)
 }
 
@@ -140,40 +153,6 @@ function updatedLabel(at: number | null, now: number): string {
   const mins = Math.floor(secs / 60)
   if (mins < 60) return `Updated ${Math.max(1, mins)} min ago`
   return `Updated ${Math.floor(mins / 60)} h ago`
-}
-
-/** The design's four-beat trace: the outcome itself is the page title, and an unproven check reads as "not confirmed", not as a second failure. */
-function traceStages(outcome: BusinessOutcomeDto): ActivityTraceStage[] {
-  return buildActivityTraceStages(outcome)
-    .filter((stage) => stage.id !== "outcome")
-    .map((stage) =>
-      stage.id === "verification" && stage.status !== "completed"
-        ? { ...stage, label: "Verify", status: "pending", summary: "Could not confirm" }
-        : stage.id === "verification"
-          ? { ...stage, label: "Verify" }
-          : stage,
-    )
-}
-
-function stageDot(stage: ActivityTraceStage): "ok" | "fail" | "run" | "" {
-  if (stage.status === "completed") return "ok"
-  if (stage.status === "failed") return "fail"
-  if (stage.status === "running" || stage.status === "awaiting_approval") return "run"
-  return ""
-}
-
-function stageLabel(stage: ActivityTraceStage): string {
-  return stage.label === stage.label.toUpperCase() ? humanize(stage.label) : stage.label
-}
-
-type Verdict = { tone: "green" | "red" | "amber"; label: string; code: string | null }
-
-function verdictOf(outcome: BusinessOutcomeDto): Verdict {
-  const v = outcome.sections?.verification
-  const code = v?.checkFailed || v?.method || null
-  if (v?.verified === true || (v?.verified == null && v?.confidence === "verified")) return { tone: "green", label: "Verified", code }
-  if (v?.confidence === "accepted_unproven") return { tone: "amber", label: "Accepted, not yet proven", code }
-  return { tone: "red", label: "Not verified", code }
 }
 
 type NextStep = {
@@ -204,12 +183,7 @@ function nextStepOf(outcome: BusinessOutcomeDto): NextStep | null {
 }
 
 function proofFields(outcome: BusinessOutcomeDto): Array<[string, string]> {
-  const args = outcome.sections?.metadata?.actionArgs ?? outcome.sections?.metadata?.action_args
-  if (!args || typeof args !== "object") return []
-  return Object.entries(args as Record<string, unknown>).map(([k, v]) => [
-    k,
-    typeof v === "string" ? v : JSON.stringify(v),
-  ])
+  return plainFields(outcome.sections?.metadata?.actionArgs ?? outcome.sections?.metadata?.action_args)
 }
 
 function SelectField({
@@ -237,6 +211,31 @@ function SelectField({
   )
 }
 
+function Fold({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details>
+      <summary>
+        <ChevronRight size={16} aria-hidden />
+        <span className="l">{label}</span>
+      </summary>
+      <div className="body">{children}</div>
+    </details>
+  )
+}
+
+function FieldList({ fields }: { fields: Array<[string, string]> }) {
+  return (
+    <dl>
+      {fields.map(([k, v]) => (
+        <div key={k} style={{ display: "contents" }}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 function OutcomeDetail({
   outcome,
   onRetry,
@@ -251,54 +250,52 @@ function OutcomeDetail({
   pager?: ReactNode
 }) {
   const s = outcome.sections
-  const stages = traceStages(outcome)
+  const steps = stepStates(outcome)
   const verdict = verdictOf(outcome)
   const step = nextStepOf(outcome)
   const fields = proofFields(outcome)
-  const links = s?.evidence?.links ?? []
-  const tone = statusTone(outcome.status || outcome.lifecycleState)
-  const kicker = [humanize(outcome.kind), (outcome.lifecycleState ?? "").toLowerCase()].filter(Boolean).join(" · ")
+  const before = s?.diff?.available ? plainFields(s.diff.prior) : []
+  const diffNote = withoutIds(s?.diff?.note ?? "")
+  const why = withoutIds(s?.explanation ?? "")
+  const links = (s?.evidence?.links ?? []).filter((link) => link.href && !(outcome.runId && link.href.startsWith(`/runs/${outcome.runId}`)))
+  const tone = isRejected(outcome) ? "red" : statusTone(outcome.status || outcome.lifecycleState)
+  const line = outcomeLine(outcome)
 
   return (
     <>
       <div className="ov-detail-top start">
         <div className="ov-col">
-          {kicker ? <span className="ov-kicker">{kicker}</span> : null}
-          <h3>{outcome.title || "Untitled outcome"}</h3>
+          {outcome.createdAt ? <span className="ov-kicker">{when(outcome.createdAt)}</span> : null}
+          <h3>{outcomeTitle(outcome)}</h3>
         </div>
         <span className="ov-top-right">
-          {outcome.status ? (
+          {statusWord(outcome) ? (
             <span className={cn("ov-pill", tone)}>
               <span className="ov-dot" aria-hidden />
-              {humanize(outcome.status)}
+              {statusWord(outcome)}
             </span>
           ) : null}
           {pager}
         </span>
       </div>
 
-      {stages.length > 0 ? (
+      {steps.length > 0 ? (
         <div className="ov-trace">
-          <b>Run trace</b>
+          <b>Steps</b>
           <ol>
-            {stages.map((stage) => {
-              const dot = stageDot(stage)
-              return (
-                <li key={stage.id}>
-                  <span className="mk">
-                    <span className={cn("dot", dot)} aria-hidden>
-                      {dot === "ok" ? "✓" : dot === "fail" ? "!" : ""}
-                    </span>
-                    <span className={cn("ln", dot === "ok" && "ok")} aria-hidden />
+            {steps.map((item, index) => (
+              <li key={`${index}-${item.label}`}>
+                <span className="mk">
+                  <span className={cn("dot", item.dot)} aria-hidden>
+                    {item.dot === "ok" ? "✓" : item.dot === "fail" ? "!" : ""}
                   </span>
-                  <b>{stageLabel(stage)}</b>
-                  <span>
-                    <span className="ov-sr">{humanize(stage.status)}. </span>
-                    {stage.summary || humanize(stage.status)}
-                  </span>
-                </li>
-              )
-            })}
+                  <span className={cn("ln", item.dot === "ok" && "ok")} aria-hidden />
+                </span>
+                <b>{item.label}</b>
+                <span>{item.word}</span>
+                {item.summary ? <span>{item.summary}</span> : null}
+              </li>
+            ))}
           </ol>
         </div>
       ) : null}
@@ -309,8 +306,8 @@ function OutcomeDetail({
             <Sparkles size={16} />
           </span>
           <div className="bd">
-            <b>Suggested next step</b>
-            <p>{step.text}</p>
+            <b>Next step</b>
+            <p>{withoutIds(step.text)}</p>
             <div className="ov-actions">
               {step.fix?.href ? (
                 /^https?:/i.test(step.fix.href) ? (
@@ -329,7 +326,7 @@ function OutcomeDetail({
               ) : null}
               {isException(outcome) ? (
                 <button type="button" className="ov-btn sm" onClick={onRetry} disabled={retrying}>
-                  {retrying ? "Retrying..." : "Retry safely"}
+                  {retrying ? "Retrying…" : "Retry"}
                 </button>
               ) : null}
             </div>
@@ -338,139 +335,82 @@ function OutcomeDetail({
       ) : null}
 
       <div className="ov-cards2">
+        {line ? (
+          <div className="ov-card2">
+            <b>What happened</b>
+            <p>{line}</p>
+          </div>
+        ) : null}
         <div className="ov-card2">
-          <b>Summary</b>
-          <p>{s?.summary || "No summary reported."}</p>
-        </div>
-        <div className="ov-card2">
-          <b>Verification</b>
+          <b>Outcome check</b>
           <span className={cn("ov-verdict", verdict.tone)}>
             <span className="ov-dot" aria-hidden />
             {verdict.label}
           </span>
-          {verdict.code ? <span className="code">{verdict.code}</span> : null}
+          {verdict.detail ? <p>{verdict.detail}</p> : null}
         </div>
       </div>
 
-      <div className="ov-acc">
-        <details>
-          <summary>
-            <ChevronRight size={16} aria-hidden />
-            <span className="l">Evidence</span>
-            <span className="m">View in Gravitre</span>
-          </summary>
-          <div className="body">
-            {links.length === 0 && !s?.evidence?.entityId ? <p>No evidence links reported.</p> : null}
-            {s?.evidence?.entityId ? (
-              <p>
-                {humanize(s.evidence.entityType) || "Record"} {s.evidence.entityId}
-                {s.evidence.integration ? ` in ${appName(s.evidence.integration)}` : ""}
-              </p>
-            ) : null}
-            <div className="links">
-              {links.map((link) =>
-                /^https?:/i.test(link.href) ? (
-                  <a key={link.href} href={link.href} target="_blank" rel="noreferrer">
-                    {link.label || link.href}
-                  </a>
-                ) : (
-                  <Link key={link.href} href={link.href}>
-                    {link.label || link.href}
-                  </Link>
-                ),
-              )}
-              {outcome.runId ? <Link href={`/runs/${outcome.runId}?trace=1`}>View in Gravitre</Link> : null}
-            </div>
-          </div>
-        </details>
-        <details>
-          <summary>
-            <ChevronRight size={16} aria-hidden />
-            <span className="l">Explanation</span>
-            <span className="m">Why the agent did this</span>
-          </summary>
-          <div className="body">
-            <p>{s?.explanation || s?.verification?.detail || "No explanation recorded for this outcome."}</p>
-          </div>
-        </details>
-        <details>
-          <summary>
-            <ChevronRight size={16} aria-hidden />
-            <span className="l">Execution proof</span>
-            <span className="m">
-              {fields.length} field{fields.length === 1 ? "" : "s"}
-            </span>
-          </summary>
-          <div className="body">
-            {fields.length === 0 ? (
-              <p>No action arguments were recorded.</p>
-            ) : (
-              <dl>
-                {fields.map(([k, v]) => (
-                  <div key={k} style={{ display: "contents" }}>
-                    <dt>{k}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </div>
-        </details>
-        <details>
-          <summary>
-            <ChevronRight size={16} aria-hidden />
-            <span className="l">Diff</span>
-            <span className="m">What changed</span>
-          </summary>
-          <div className="body">
-            {s?.diff?.available && s.diff.prior ? (
-              <>
-                <p>Before this action:</p>
-                <pre>{JSON.stringify(s.diff.prior, null, 2)}</pre>
-              </>
-            ) : null}
-            <p>{s?.diff?.note || (s?.diff?.available ? "" : "No before-and-after was captured for this action.")}</p>
-          </div>
-        </details>
-        <details>
-          <summary>
-            <ChevronRight size={16} aria-hidden />
-            <span className="l">Undo</span>
-            <span className="m">{s?.undo?.available ? "Available" : "Nothing to undo"}</span>
-          </summary>
-          <div className="body">
-            {s?.undo?.available ? (
-              <>
-                <p>{s.undo.compensatingAction ? `Undo runs ${s.undo.compensatingAction}.` : "This action can be undone."}</p>
-                <button
-                  type="button"
-                  className="ov-btn sm"
-                  onClick={() => onAsk(`Undo this outcome: ${outcome.title ?? "the selected action"}. Confirm with me before running it.`)}
-                >
-                  Ask Gravitre to undo
-                </button>
-              </>
-            ) : (
-              <p>{s?.undo?.honestUnavailableReason || "There is nothing to undo for this outcome."}</p>
-            )}
-          </div>
-        </details>
-      </div>
+      {links.length || why || fields.length || before.length || diffNote || s?.undo?.available || s?.undo?.honestUnavailableReason ? (
+        <div className="ov-acc">
+          {links.length ? (
+            <Fold label="Evidence">
+              <div className="links">
+                {links.map((link) =>
+                  /^https?:/i.test(link.href) ? (
+                    <a key={link.href} href={link.href} target="_blank" rel="noreferrer">{link.label || "Open the record"}</a>
+                  ) : (
+                    <Link key={link.href} href={link.href}>{link.label || "Open the record"}</Link>
+                  ),
+                )}
+              </div>
+            </Fold>
+          ) : null}
+          {why && !isStatusTitle(why) && why !== line ? <Fold label="Why"><p>{why}</p></Fold> : null}
+          {fields.length ? <Fold label="What was sent"><FieldList fields={fields} /></Fold> : null}
+          {before.length || diffNote ? (
+            <Fold label="Before this change">
+              {before.length ? <FieldList fields={before} /> : null}
+              {diffNote ? <p>{diffNote}</p> : null}
+            </Fold>
+          ) : null}
+          {s?.undo?.available ? (
+            <Fold label="Undo">
+              <p>{humanizeConnectorAction(s.undo.compensatingAction ?? "") ?? "This action can be undone."}</p>
+              <button
+                type="button"
+                className="ov-btn sm"
+                onClick={() => onAsk(`Undo this outcome: ${outcomeTitle(outcome)}. Confirm with me before running it.`)}
+              >
+                Ask Gravitre to undo
+              </button>
+            </Fold>
+          ) : s?.undo?.honestUnavailableReason ? (
+            <Fold label="Undo"><p>{withoutIds(s.undo.honestUnavailableReason)}</p></Fold>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="ov-foot start">
         {outcome.runId ? (
           <Link className="ov-btn dark" href={`/runs/${outcome.runId}?trace=1`}>
-            View the run
+            Open run
           </Link>
         ) : null}
         <AskGravitreSummonButton
           className="ov-btn"
-          label="Ask Gravitre about this"
+          label="Ask about this"
           prompt="Explain this outcome's reported state, evidence and next action. Do not assume completion means verification."
         />
+        <SupportReference className="act-support" ids={{ Run: outcome.runId, Result: outcome.id === outcome.runId ? null : outcome.id }} />
       </div>
     </>
   )
+}
+
+function objectTitle(workObject: WorkObjectDto): string {
+  const title = withoutIds(workObject.title ?? "")
+  return title && !looksLikeCode(title) ? title : plainLabel(title) || humanize(workObject.objectType) || "Work item"
 }
 
 function WorkObjectDetail({
@@ -485,58 +425,58 @@ function WorkObjectDetail({
   pager?: ReactNode
 }) {
   const tone = statusTone(workObject.status)
+  // An owner or agent the API doesn't name is left out; its id says nothing.
+  const facts = ([
+    ["Owner", workObject.ownerName ? personName(workObject.ownerName, null, "") : ""],
+    ["Priority", humanize(workObject.priority)],
+    ["Apps", [...new Set((workObject.systemsInvolved || []).map(appName))].filter(Boolean).join(", ")],
+    ["Agents", (workObject.agentsInvolved || []).filter((agent) => !looksLikeCode(agent)).join(", ")],
+  ] as const).filter(([, value]) => value)
   return (
     <>
       <div className="ov-detail-top start">
         <div className="ov-col">
           <span className="ov-kicker">
-            {[humanize(workObject.objectType) || "Objective", humanize(workObject.department)].filter(Boolean).join(" · ")}
+            {[humanize(workObject.objectType), humanize(workObject.department)].filter(Boolean).join(", ")}
           </span>
-          <h3>{workObject.title || "Untitled work object"}</h3>
+          <h3>{objectTitle(workObject)}</h3>
         </div>
         <span className="ov-top-right">
           <span className={cn("ov-pill", tone)}>
             <span className="ov-dot" aria-hidden />
-            {humanize(workObject.status || "identified")}
+            {plainStatus(workObject.status || "identified")}
           </span>
           {pager}
         </span>
       </div>
-      <p className="desc">{workObject.objective || "No objective recorded yet."}</p>
+      {workObject.objective && !looksLikeCode(workObject.objective) ? <p className="desc">{withoutIds(workObject.objective)}</p> : null}
       <div className="ov-wo-grid">
-        <span>
-          <strong>Owner:</strong> {workObject.owner || "Unassigned"}
-        </span>
-        <span>
-          <strong>Priority:</strong> {humanize(workObject.priority) || "Not set"}
-        </span>
-        <span>
-          <strong>Systems:</strong> {(workObject.systemsInvolved || []).map(appName).join(", ") || "None"}
-        </span>
-        <span>
-          <strong>Agents:</strong> {(workObject.agentsInvolved || []).join(", ") || "None"}
-        </span>
+        {facts.map(([label, value]) => (
+          <span key={label}>
+            <strong>{label}:</strong> {value}
+          </span>
+        ))}
       </div>
       <div className="ov-card2">
-        <b>Lifecycle timeline</b>
+        <b>What was done</b>
         {loading ? (
-          <p>Loading...</p>
+          <p>Loading…</p>
         ) : events.length === 0 ? (
-          <p>No attributed actions yet.</p>
+          <p>Nothing yet.</p>
         ) : (
           <ul className="ov-events">
             {events.map((event) => (
               <li key={event.id}>
                 <span className="row">
-                  <b>{event.actionName || humanize(event.eventType) || "Action"}</b>
+                  <b>{humanizeConnectorAction(event.actionName ?? "") || humanize(event.eventType) || "Action"}</b>
                   <span className={cn("ov-status", statusTone(event.actionStatus || "completed"))}>
                     <i aria-hidden />
-                    {humanize(event.actionStatus || "completed")}
+                    {plainStatus(event.actionStatus || "completed")}
                   </span>
                 </span>
                 <span>
                   {event.systemName ? `${appName(event.systemName)} · ` : ""}
-                  {event.createdAt ? new Date(event.createdAt).toLocaleString() : "Time not recorded"}
+                  {event.createdAt ? when(event.createdAt) : "Time not recorded"}
                 </span>
                 {event.runId ? (
                   <Link href={`/runs/${event.runId}`}>
@@ -666,14 +606,14 @@ function ActivityPageInner() {
         ? {
             kind: "work_object",
             id: selectedWorkObject.id,
-            label: selectedWorkObject.title?.trim() || selectedWorkObject.objective?.trim() || selectedWorkObject.id,
+            label: objectTitle(selectedWorkObject),
           }
         : null
       : tab === "all" && selectedOutcome
         ? {
             kind: "outcome",
             id: selectedOutcome.id || selectedOutcome.runId || "",
-            label: selectedOutcome.title?.trim() || "Outcome",
+            label: outcomeTitle(selectedOutcome),
           }
         : null,
   )
@@ -716,7 +656,7 @@ function ActivityPageInner() {
     if (!selectedOutcome) return
     if (!selectedOutcome.runId) {
       ask(
-        `Retry "${selectedOutcome.title ?? "this action"}" safely. First check whether it already took effect so nothing is duplicated, then confirm with me.`,
+        `Retry "${outcomeTitle(selectedOutcome)}" safely. First check whether it already took effect so nothing is duplicated, then confirm with me.`,
       )
       return
     }
@@ -804,7 +744,7 @@ function ActivityPageInner() {
   const heroArtState: HeroArtState = !statsReady
     ? {}
     : exceptionIds.length === 0
-      ? { status: outcomes.length > 0 ? "No failures in recent work" : "Nothing has run yet", tone: "green" }
+      ? { status: outcomes.length > 0 ? "No recent failures" : "Nothing has run yet", tone: "green" }
       : viewingFailure
         ? {
             status: "Viewing a failed step",
@@ -816,9 +756,6 @@ function ActivityPageInner() {
             tone: "red",
             action: { label: "Show failure", onClick: nextFailure },
           }
-
-  const verifiedLabel =
-    statsReady && summary.completed > 0 && summary.verified >= summary.completed ? "Verified, all of them" : "Verified"
 
   const stat = (value: number, label: string, onClick: () => void, extra?: { tone?: string; live?: boolean }) => (
     <button type="button" className={cn("ov-stat", extra?.tone)} onClick={onClick}>
@@ -832,14 +769,14 @@ function ActivityPageInner() {
 
   const segments: Array<{ id: ActivityTab; label: string; count?: number }> = [
     { id: "all", label: "All", count: isLoading ? undefined : outcomes.length },
-    { id: "objects", label: "Work objects", count: workObjectsLoading ? undefined : workObjects.length },
+    { id: "objects", label: "Work items", count: workObjectsLoading ? undefined : workObjects.length },
     { id: "failures", label: "Failures" },
   ]
 
   return (
     <AppShell>
       <WsPage wide={false}>
-        <div className="ov-page" data-composition="operate">
+        <div className="ov-page act-page" data-composition="operate">
           <section aria-labelledby="activity-hero" className="ov-hero">
             <HeroArt
               art={<ActivityArt failed={exceptionIds.length > 0} />}
@@ -847,7 +784,7 @@ function ActivityPageInner() {
             />
             <div className="ov-hero-copy">
               <div className="ov-hero-eb">
-                <span className="ov-eyebrow">Operate / Work in motion</span>
+                <span className="ov-eyebrow">Runs and results</span>
                 {error ? (
                   <span className="ov-fresh stale" role="status">
                     <i aria-hidden />
@@ -859,14 +796,13 @@ function ActivityPageInner() {
                 ) : (
                   <span className="ov-fresh">
                     <i aria-hidden />
-                    {isValidating && updatedAt ? "Refreshing..." : updatedLabel(updatedAt, now)}
+                    {isValidating && updatedAt ? "Refreshing…" : updatedLabel(updatedAt, now)}
                   </span>
                 )}
               </div>
               <h1 id="activity-hero">Activity</h1>
               <p className="ov-lead">
-                Every outcome your agents produce, with the evidence to prove it. Exceptions rise to the top, the rest stays
-                out of your way.
+                What Gravitre did, and what it could confirm.
               </p>
               <div className="ov-stats">
                 {stat(summary.running, "Running", () => { setTab("all"); setStatus("running") }, {
@@ -875,7 +811,7 @@ function ActivityPageInner() {
                 })}
                 {stat(summary.approval, "Need approval", () => router.push("/approvals"))}
                 {stat(summary.completed, "Completed", () => { setTab("all"); setStatus("completed") })}
-                {stat(summary.verified, verifiedLabel, () => { setTab("all"); setLifecycle("verified") })}
+                {stat(summary.verified, "Verified", () => { setTab("all"); setLifecycle("verified") })}
               </div>
               <div className="ov-actions">
                 <button
@@ -888,11 +824,11 @@ function ActivityPageInner() {
                   }
                 >
                   <Sparkles size={16} aria-hidden />
-                  Explain this work
+                  Ask for a summary
                 </button>
                 <button type="button" className="ov-btn" onClick={() => void exportAudit()} disabled={exporting}>
                   <Download size={16} aria-hidden />
-                  {exporting ? "Exporting..." : "Export audit"}
+                  {exporting ? "Exporting…" : "Export audit trail"}
                 </button>
               </div>
             </div>
@@ -911,11 +847,11 @@ function ActivityPageInner() {
             {tab === "all" ? (
               <>
                 <SelectField label="Status" value={status} onChange={setStatus} options={STATUS_OPTIONS} />
-                <SelectField label="Lifecycle" value={lifecycle} onChange={setLifecycle} options={LIFECYCLE_OPTIONS} />
+                <SelectField label="Stage" value={lifecycle} onChange={setLifecycle} options={LIFECYCLE_OPTIONS} />
                 <input
                   className="ov-input"
-                  aria-label="Connector"
-                  placeholder="Connector, for example hubspot"
+                  aria-label="App"
+                  placeholder="App, such as HubSpot"
                   value={integration}
                   onChange={(e) => setIntegration(e.target.value)}
                 />
@@ -948,19 +884,13 @@ function ActivityPageInner() {
                     <i />
                     <i />
                   </span>
-                  <h2 id="activity-panel">{tab === "objects" ? "Work objects" : "Outcomes"}</h2>
+                  <h2 id="activity-panel">{tab === "objects" ? "Work items" : "Results"}</h2>
                 </div>
-                {tab === "all" && selectedOutcome?.runId ? (
-                  <Link className="ov-band-link" href={`/runs/${selectedOutcome.runId}?trace=1`}>
-                    Open run
-                    <ExternalLink size={14} aria-hidden />
-                  </Link>
-                ) : null}
               </div>
 
               {panelError ? (
                 <div className="ov-alert" role="alert" style={{ margin: 16 }}>
-                  <span>Could not load {tab === "objects" ? "work objects" : "activity"}.</span>
+                  <span>{tab === "objects" ? "Work items" : "Activity"} didn’t load.</span>
                   <button
                     type="button"
                     className="ov-btn sm"
@@ -976,23 +906,23 @@ function ActivityPageInner() {
                   <div className="ov-list-head">Recent</div>
                   {panelLoading ? (
                     <div className="ov-placeholder" aria-busy="true">
-                      <span>Loading...</span>
+                      <span>Loading…</span>
                     </div>
                   ) : currentRows.length === 0 ? (
                     <div className="ov-empty">
                       <b>
                         {hasActiveFilters
-                          ? `No matching ${tab === "objects" ? "work objects" : "activity"}`
+                          ? `No matching ${tab === "objects" ? "work items" : "activity"}`
                           : tab === "objects"
-                            ? "No work objects yet"
+                            ? "No work items yet"
                             : "No activity yet"}
                       </b>
                       <span>
                         {hasActiveFilters
-                          ? "No results for these filters. Try widening them to see more."
+                          ? "Try fewer filters."
                           : tab === "objects"
-                            ? "Complete connector actions in chat or runs and work objects will be attributed here."
-                            : "Run a workflow or complete work in chat, and results land here automatically."}
+                            ? "Tickets, deals and other records Gravitre works on appear here."
+                            : "Results appear here after a workflow runs."}
                       </span>
                       {hasActiveFilters ? (
                         <button type="button" className="ov-btn sm" onClick={resetFilters}>
@@ -1008,7 +938,7 @@ function ActivityPageInner() {
                     <div
                       className="ov-items"
                       role="listbox"
-                      aria-label={tab === "objects" ? "Work object list" : "Recent activity"}
+                      aria-label={tab === "objects" ? "Work items" : "Recent activity"}
                     >
                       {tab === "objects"
                         ? workObjects.map((workObject, index) => {
@@ -1030,17 +960,15 @@ function ActivityPageInner() {
                                 onClick={() => setSelectedWorkObjectId(workObject.id)}
                               >
                                 <span className="row">
-                                  <span className="t">{workObject.title || "Untitled work object"}</span>
+                                  <span className="t">{objectTitle(workObject)}</span>
                                   <span className={cn("ov-status", tone)}>
                                     <i aria-hidden />
-                                    {humanize(workObject.status || "identified").toLowerCase()}
+                                    {plainStatus(workObject.status || "identified")}
                                   </span>
                                 </span>
-                                <span className="s">{workObject.objective || "No objective yet"}</span>
+                                {workObject.objective && !looksLikeCode(workObject.objective) ? <span className="s">{withoutIds(workObject.objective)}</span> : null}
                                 <span className="ov-chips">
-                                  {workObject.objectType ? <span className="ov-tag">{workObject.objectType}</span> : null}
-                                  {workObject.department ? <span className="ov-tag">{workObject.department}</span> : null}
-                                  {(workObject.systemsInvolved || []).slice(0, 2).map((sys) => (
+                                  {[...new Set([humanize(workObject.objectType), ...(workObject.systemsInvolved || []).slice(0, 2).map(appName)])].filter(Boolean).map((sys) => (
                                     <span key={sys} className="ov-tag">
                                       {sys}
                                     </span>
@@ -1052,10 +980,9 @@ function ActivityPageInner() {
                         : outcomes.map((outcome, index) => {
                             const id = outcomeKey(outcome)
                             const active = selectedOutcome != null && outcomeKey(selectedOutcome) === id
-                            const tone = statusTone(outcome.status || outcome.lifecycleState)
-                            const tags = [outcome.sections?.evidence?.integration, outcome.source].filter(
-                              (t): t is string => typeof t === "string" && t.length > 0,
-                            )
+                            const tone = isRejected(outcome) ? "red" : statusTone(outcome.status || outcome.lifecycleState)
+                            const app = appName(outcome.sections?.evidence?.integration) || appName(outcome.source)
+                            const line = outcomeLine(outcome)
                             return (
                               <button
                                 key={id}
@@ -1073,23 +1000,17 @@ function ActivityPageInner() {
                                 onClick={() => setSelectedOutcomeId(id)}
                               >
                                 <span className="row">
-                                  <span className="t">{outcome.title || "Untitled outcome"}</span>
+                                  <span className="t">{outcomeTitle(outcome)}</span>
                                   {outcome.status || outcome.lifecycleState ? (
                                     <span className={cn("ov-status", tone)}>
                                       <i aria-hidden />
-                                      {humanize(outcome.status || outcome.lifecycleState).toLowerCase()}
+                                      {statusWord(outcome)}
                                     </span>
                                   ) : null}
                                 </span>
-                                <span className="s">{outcome.sections?.summary || "No summary"}</span>
-                                {tags.length > 0 ? (
-                                  <span className="ov-chips">
-                                    {tags.map((tag) => (
-                                      <span key={tag} className="ov-tag">
-                                        {tag}
-                                      </span>
-                                    ))}
-                                  </span>
+                                {line ? <span className="s">{line}</span> : null}
+                                {app || outcome.requestedByName || outcome.createdAt ? (
+                                  <span className="meta">{[outcome.requestedByName, app, outcome.createdAt ? when(outcome.createdAt) : ""].filter(Boolean).join(" · ")}</span>
                                 ) : null}
                               </button>
                             )
@@ -1113,7 +1034,7 @@ function ActivityPageInner() {
                     </button>
                     {panelLoading ? (
                       <div className="ov-placeholder" aria-busy="true">
-                        <span>Loading...</span>
+                        <span>Loading…</span>
                       </div>
                     ) : tab === "objects" && selectedWorkObject ? (
                       <WorkObjectDetail
@@ -1134,7 +1055,7 @@ function ActivityPageInner() {
                     ) : (
                       <div className="ov-placeholder">
                         <b>Nothing selected</b>
-                        <span>Pick an item from the list to inspect it.</span>
+                        <span>Choose an item from the list.</span>
                       </div>
                     )}
                   </div>

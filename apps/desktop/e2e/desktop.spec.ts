@@ -207,7 +207,7 @@ test("offline: the window says so, an approval made offline is not sent and stay
   await expect(page.getByText("Offline", { exact: true }).first()).toBeVisible()
   await page.getByRole("button", { name: /^Approve\b/ }).click()
   // The undo window (4 s) runs first; only then does the app decide whether to send.
-  await expect(page.getByText(/You're offline, so the approval for Send renewal email wasn't sent\. It's still waiting for you\./)).toBeVisible({ timeout: 8_000 })
+  await expect(page.getByText(/You're offline, so the approval for Send renewal email wasn't sent\. It's still waiting\./)).toBeVisible({ timeout: 8_000 })
   expect(approves, "nothing is sent while offline").toEqual([])
   await expect(page.getByText("Send renewal email").first()).toBeVisible()
   await check(page, "Approvals offline")

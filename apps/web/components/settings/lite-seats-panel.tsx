@@ -368,7 +368,7 @@ function AssignedResources({ department, onChanged }: { department: LiteDepartme
 
   const nameOf = (a: LiteAssignment) => {
     const hit = optionsFor(a.resource_type)?.data?.find((o) => o.id === a.resource_id)
-    return hit?.name ?? `${a.resource_id.slice(0, 8)}…`
+    return hit?.name ?? `Unnamed ${typeLabel(a.resource_type).toLowerCase()}`
   }
   const typeLabel = (t: LiteResourceType) => LITE_RESOURCE_TYPES.find((x) => x.id === t)?.label ?? t
 

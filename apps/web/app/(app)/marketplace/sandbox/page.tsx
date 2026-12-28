@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -51,7 +52,7 @@ export default function MarketplaceSandboxPage() {
       })
       await Promise.allSettled([mutate()])
     } catch (err) {
-      toast.error("Could not provision sandbox", {
+      toast.error("Couldn't create the sandbox", {
         description: err instanceof Error ? err.message : "Try again",
       })
     } finally {
@@ -67,7 +68,7 @@ export default function MarketplaceSandboxPage() {
     try {
       await marketplaceApi.resetSandbox()
       toast.success("Sandbox reset", {
-        description: "Demo agents and connectors re-seeded.",
+        description: "Its test agents and connectors are back to the start.",
       })
       await Promise.allSettled([mutate()])
     } catch (err) {
@@ -87,10 +88,10 @@ export default function MarketplaceSandboxPage() {
       setDemoResult(result)
       if (result.success) {
         toast.success("Marketplace demo completed", {
-          description: `${result.tickets.length} ticket(s) from ${result.action}`,
+          description: `${result.tickets.length} ${result.tickets.length === 1 ? "ticket" : "tickets"} found`,
         })
       } else {
-        toast.error("Demo invoke failed", {
+        toast.error("Test failed", {
           description:
             result.errorMessage ?? "Check connector and agent permissions.",
         })
@@ -126,9 +127,9 @@ export default function MarketplaceSandboxPage() {
         data-composition="operate"
       >
         <GravitrePageHeader
-          eyebrow="Marketplace · Sandbox"
-          title="Partner connector sandbox"
-          description="Isolated org with demo agents, Acme Tools mock connector, and a smoke-test workflow for partner QA."
+          eyebrow="Marketplace"
+          title="Connector sandbox"
+          description="A separate test workspace for trying your connector."
           icon={<FlaskConical className="h-5 w-5" />}
           actions={
             <div className="flex gap-2">
@@ -161,12 +162,10 @@ export default function MarketplaceSandboxPage() {
             <div className="rounded-lg border border-border bg-card p-5 space-y-4">
               <div>
                 <p className="text-sm font-medium">{data.sandboxOrgName}</p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Org ID: {data.sandboxOrgId}
-                </p>
+                
                 {data.seededAt && (
                   <p className="text-xs text-muted-foreground">
-                    Last seeded: {new Date(data.seededAt).toLocaleString()}
+                    Test data added: {new Date(data.seededAt).toLocaleString()}
                   </p>
                 )}
               </div>
@@ -174,9 +173,9 @@ export default function MarketplaceSandboxPage() {
                 {data.welcomeMessage}
               </p>
               <ul className="text-xs text-muted-foreground list-disc pl-4 space-y-1">
-                <li>Integration QA Agent with Acme Tools permissions</li>
-                <li>Pre-connected Acme Tools connector (demo API key)</li>
-                <li>Partner connector smoke test workflow</li>
+                <li>A test agent that can use Acme Tools</li>
+                <li>A connected test app, Acme Tools</li>
+                <li>A test workflow</li>
               </ul>
               <div className="flex flex-wrap gap-2 pt-2">
                 <Button
@@ -220,12 +219,11 @@ export default function MarketplaceSandboxPage() {
                   <div>
                     <p className="text-sm font-medium">
                       {demoResult.success
-                        ? "Demo invoke succeeded"
-                        : "Demo invoke failed"}
+                        ? "Test worked"
+                        : "Test failed"}
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      {demoResult.agentName} → {demoResult.connectorName} ·{" "}
-                      {demoResult.action}
+                      {demoResult.agentName} used {demoResult.connectorName}
                     </p>
                   </div>
 
@@ -236,7 +234,6 @@ export default function MarketplaceSandboxPage() {
                           key={String(ticket.id)}
                           className="text-muted-foreground"
                         >
-                          #{String(ticket.id)} —{" "}
                           {String(ticket.subject ?? "Ticket")}
                         </li>
                       ))}
@@ -266,13 +263,13 @@ export default function MarketplaceSandboxPage() {
                                 key={entry.id}
                                 className="border-t border-border"
                               >
-                                <td className="px-3 py-2 font-mono">
-                                  {entry.action}
+                                <td className="px-3 py-2">
+                                  {plainLabel(entry.action, "Action")}
                                 </td>
                                 <td className="px-3 py-2 text-muted-foreground">
                                   {entry.createdAt
                                     ? new Date(entry.createdAt).toLocaleString()
-                                    : "—"}
+                                    : "Not reported"}
                                 </td>
                               </tr>
                             ))}
@@ -287,8 +284,7 @@ export default function MarketplaceSandboxPage() {
           ) : (
             <div className="rounded-lg border border-dashed border-border bg-card/50 p-8 text-center space-y-4">
               <p className="text-sm text-muted-foreground">
-                No sandbox yet for this workspace. Provisioning creates a
-                separate org — your production data stays untouched.
+                No sandbox yet. Creating one doesn&apos;t touch your live data.
               </p>
               <Button
                 onClick={() => void handleProvision()}
@@ -300,7 +296,7 @@ export default function MarketplaceSandboxPage() {
                 ) : (
                   <FlaskConical className="h-4 w-4" />
                 )}
-                Provision partner sandbox
+                Create sandbox
               </Button>
             </div>
           )}
@@ -309,7 +305,7 @@ export default function MarketplaceSandboxPage() {
       {resetOpen ? (
         <MarketplaceDecisionDialog
           title="Reset sandbox demo data?"
-          description="This re-seeds the sandbox agents and connectors. Review any sandbox work you need to keep before continuing."
+          description="This replaces everything in the sandbox. Save any work you need first."
           actionLabel="Confirm sandbox reset"
           destructive
           onCancel={() => setResetOpen(false)}

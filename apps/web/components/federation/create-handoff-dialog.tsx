@@ -223,11 +223,11 @@ export function CreateHandoffDialog({
                       id="handoff-to-agent"
                       value={toAgentId}
                       onChange={(e) => setToAgentId(e.target.value)}
-                      placeholder="Partner agent UUID"
+                      placeholder="Partner agent ID"
                       className="font-mono text-xs"
                     />
                     {trimmedToAgent.length > 0 && !validToAgent ? (
-                      <p className="text-xs text-destructive">Enter a valid agent UUID or leave blank.</p>
+                      <p className="text-xs text-destructive">That agent ID doesn’t look right. Fix it or leave it blank.</p>
                     ) : null}
                   </div>
                 </div>

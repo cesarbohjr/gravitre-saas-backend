@@ -1,5 +1,7 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
+import { resolveProvider } from "@/lib/provider-registry"
 import { confirmDialog } from "@/components/agents/overlays/confirm"
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
@@ -161,6 +163,12 @@ function feedLine(event: SourceIngestionEvent, source: Source | undefined): { te
   if (event.status === "fail") return { text: `Sync failed · ${when}`, tone: "fail" }
   const records = event.records != null ? ` · ${formatCompactCount(event.records)} records` : ""
   return { text: `Synced${records} · ${when}`, tone: "ok" }
+}
+
+/** "postgresql" is a stored key; show the product's name. */
+function sourceTypeName(source: { typeId?: string; type: string }): string {
+  const key = source.typeId || source.type
+  return resolveProvider(key)?.name ?? (key === "manual" ? "Added by hand" : plainLabel(key, "Source"))
 }
 
 export default function SourcesPage() {
@@ -337,8 +345,7 @@ export default function SourcesPage() {
               </div>
               <h1 id="sources-hero">Sources</h1>
               <p className="ov-lead">
-                Connected databases and warehouses your agents and workflows can query. Fix what is broken first, then keep
-                everything fresh.
+                Data your agents and workflows can read.
               </p>
               <div className="ov-stats">
                 <button
@@ -361,7 +368,7 @@ export default function SourcesPage() {
                     {loaded ? ingestingCount : <span className="ov-skel-n" />}
                     {ingestingCount > 0 ? <i className="ov-live" aria-hidden /> : null}
                   </span>
-                  <span className="k">Ingesting now</span>
+                  <span className="k">Syncing now</span>
                 </div>
                 <div className="ov-stat">
                   <span className="v">{loaded ? formatCompactCount(tablesFound) : <span className="ov-skel-n" />}</span>
@@ -400,7 +407,7 @@ export default function SourcesPage() {
                     <i />
                   </span>
                   <h2 id="sources-fix-first">Fix these first</h2>
-                  <span className="note">Agents cannot read from these sources until they reconnect</span>
+                  <span className="note">Agents can&apos;t read these until they are reconnected</span>
                 </div>
               </div>
               <div className="ov-fixgrid">
@@ -411,7 +418,7 @@ export default function SourcesPage() {
                       <div className="who">
                         <b>{source.name}</b>
                         <span>
-                          {source.typeId || source.type} · {source.status === "error" ? "failed" : "disconnected"}{" "}
+                          {sourceTypeName(source)} · {source.status === "error" ? "failed" : "disconnected"}{" "}
                           {source.lastSyncAt ? source.lastSync.toLowerCase() : "at an unknown time"}
                         </span>
                       </div>
@@ -431,7 +438,7 @@ export default function SourcesPage() {
                         {mutatingSourceId === source.id ? "Reconnecting..." : "Reconnect"}
                       </button>
                       <button type="button" className="ov-btn sm" onClick={() => setErrorLogFor(source)}>
-                        View error log
+                        View sync history
                       </button>
                     </div>
                   </article>
@@ -476,8 +483,7 @@ export default function SourcesPage() {
                 <div className="ov-empty">
                   <b>No data sources yet</b>
                   <p>
-                    Sources are the business data your agents reason over. Once connected, Gravitre ingests it, discovers the
-                    schema and makes it available as evidence.
+                    Add a database, spreadsheet or file so agents can use your data.
                   </p>
                   <button type="button" className="ov-btn dark sm" onClick={() => openAdd(null)}>
                     <Plus size={14} aria-hidden />
@@ -486,7 +492,7 @@ export default function SourcesPage() {
                 </div>
               ) : tableRows.length === 0 && sources.length > 0 ? (
                 <div className="ov-empty">
-                  <b>{tableFilter === "errors" ? "Nothing is broken" : "No data warehouses connected"}</b>
+                  <b>{tableFilter === "errors" ? "No failing sources" : "No data warehouses connected"}</b>
                   <button type="button" className="ov-linkbtn" onClick={() => setTableFilter("all")}>
                     Show all sources
                   </button>
@@ -527,7 +533,7 @@ export default function SourcesPage() {
                                   <SourceMark source={source} small />
                                   <span className="nm">
                                     <b>{source.name}</b>
-                                    <span>{source.typeId || source.type}</span>
+                                    <span>{sourceTypeName(source)}</span>
                                   </span>
                                 </button>
                               </td>
@@ -573,14 +579,14 @@ export default function SourcesPage() {
                     </span>
                     <span>
                       <i />
-                      No report
+                      Not reported
                     </span>
                   </div>
                 </>
               )}
             </section>
 
-            <aside className="ov-side" aria-label="Source operations">
+            <aside className="ov-side" aria-label="Source details">
               {selectedSource && !compactInspector ? (
                 <section className="ov-panel" aria-labelledby="sources-selected">
                   <div className="ov-band">
@@ -614,7 +620,7 @@ export default function SourcesPage() {
                       <i />
                       <i />
                     </span>
-                    <h2 id="sources-ingestion">Recent ingestion</h2>
+                    <h2 id="sources-ingestion">Recent syncs</h2>
                   </div>
                 </div>
                 {feed.length === 0 ? (
@@ -651,7 +657,7 @@ export default function SourcesPage() {
                 <span className="ov-sq slate" aria-hidden />
                 <h2 id="sources-connect">Connect a system</h2>
               </div>
-              <p>Give agents grounded answers by connecting the place your numbers already live. Read only by default.</p>
+              <p>Agents can only read this data unless you allow more.</p>
               <Link href="/connectors">Browse every connector</Link>
             </div>
             <div className="ov-tiles">
@@ -686,7 +692,7 @@ export default function SourcesPage() {
         <SheetContent className="w-full overflow-y-auto pb-[env(safe-area-inset-bottom)] sm:max-w-[540px]">
           <SheetHeader className="pr-14">
             <SheetTitle className="font-sans">{selectedSource?.name ?? "Source"}</SheetTitle>
-            <SheetDescription>Connection, schema and workflow context for the selected source.</SheetDescription>
+            <SheetDescription>Details for this source.</SheetDescription>
           </SheetHeader>
           {selectedSource ? (
             <div className="px-4 pb-6">
@@ -699,8 +705,8 @@ export default function SourcesPage() {
       <Sheet open={Boolean(errorLogFor)} onOpenChange={(open) => { if (!open) setErrorLogFor(null) }}>
         <SheetContent className="w-full overflow-y-auto pb-[env(safe-area-inset-bottom)] sm:max-w-[540px]">
           <SheetHeader className="pr-14">
-            <SheetTitle className="font-sans">Error log · {errorLogFor?.name ?? "Source"}</SheetTitle>
-            <SheetDescription>Every sync and connection change recorded for this source, newest first.</SheetDescription>
+            <SheetTitle className="font-sans">Sync history: {errorLogFor?.name ?? "Source"}</SheetTitle>
+            <SheetDescription>Newest first.</SheetDescription>
           </SheetHeader>
           <div className="space-y-3 px-4 pb-6 text-sm">
             {errorLogFor?.lastSyncError ? (

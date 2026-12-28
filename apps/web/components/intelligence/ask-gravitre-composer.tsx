@@ -122,7 +122,7 @@ export function AskGravitreComposer({
 
       {usingFallback && !isMap ? (
         <p className={cn(TYPE.meta, "mt-3")}>
-          Showing example questions — a live daily briefing wasn&apos;t available for this org yet.
+          Example questions
         </p>
       ) : null}
 

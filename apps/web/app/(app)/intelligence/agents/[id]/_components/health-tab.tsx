@@ -36,7 +36,7 @@ export function HealthTab({ agent, enabled }: { agent: Agent; enabled: boolean }
       
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-medium text-muted-foreground">Execution mode</CardTitle>
+          <CardTitle className="text-sm font-medium text-muted-foreground">How it works</CardTitle>
         </CardHeader>
         <CardContent>
           <ExecutionModeBadge source={{ execution_mode: "advisory_only" }} showMeta />
@@ -45,7 +45,7 @@ export function HealthTab({ agent, enabled }: { agent: Agent; enabled: boolean }
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-medium text-muted-foreground">Connected tools</CardTitle>
+          <CardTitle className="text-sm font-medium text-muted-foreground">Apps</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="text-2xl font-bold">{toolsCount}</div>

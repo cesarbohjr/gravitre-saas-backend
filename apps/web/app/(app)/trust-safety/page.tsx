@@ -107,7 +107,7 @@ function TrustSafetyContent() {
             <div className="ts-eyebrow">Governance</div>
             <h1 style={{ margin: "6px 0 0", fontSize: 34, lineHeight: 1.1, fontWeight: 600, letterSpacing: "-0.02em" }}>Trust &amp; Safety</h1>
             <p style={{ margin: "8px 0 0", fontSize: 15, color: "#55564F", maxWidth: 640, lineHeight: 1.5 }}>
-              Review what agents ask to do, trace what happened, and set the controls that keep people and agents inside safe limits.
+              Decide what agents can do, and see what they did.
             </p>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>

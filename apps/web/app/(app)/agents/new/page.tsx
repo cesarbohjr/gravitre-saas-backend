@@ -20,6 +20,7 @@ import {
 } from "lucide-react"
 import { AgentIdentityAvatar } from "@/components/gravitre/agent-identity-avatar"
 import { Illustration } from "@/components/gravitre/illustration"
+import { plainLabel } from "@/lib/display-names"
 import { cn } from "@/lib/utils"
 import { ModelSelector } from "@/components/gravitre/model-selector"
 import { AgentReferenceFoldersEditor } from "@/components/agents/agent-reference-folders-editor"
@@ -252,10 +253,9 @@ export default function NewAgentPage() {
     return (
       <AppShell title="Add team member">
         <div className="flex h-full min-h-0 w-full flex-col bg-[color:var(--g-canvas)]" data-composition="create">
-        <GravitrePageHeader
+        <GravitrePageHeader art="spot-agents"
           eyebrow="AI Team"
           title="Add team member"
-          description="Configure purpose, skills, apps, and limits for a new agent."
           icon={<NucleoWorkflow className="h-5 w-5" />}
         />
           <div className="px-[var(--np-page-pad-sm)] py-8 sm:px-[var(--np-page-pad)]">
@@ -275,10 +275,9 @@ export default function NewAgentPage() {
   return (
     <AppShell title="Add team member">
       <div className="flex h-full min-h-0 w-full flex-col bg-[color:var(--g-canvas)]" data-composition="create">
-        <GravitrePageHeader
+        <GravitrePageHeader art="spot-agents"
           eyebrow="AI Team"
           title="Add team member"
-          description="Configure purpose, skills, apps, and limits for a new agent."
           icon={<NucleoWorkflow className="h-5 w-5" />}
           actions={
             <Button variant="outline" asChild>
@@ -334,9 +333,6 @@ export default function NewAgentPage() {
               <div className="space-y-6">
                 <div>
                   <h2 className="text-xl font-semibold text-foreground">Name this agent</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    The name is first-class identity — the agent will know and respond to it in text and voice.
-                  </p>
                 </div>
 
                 <div className="space-y-4">
@@ -367,9 +363,6 @@ export default function NewAgentPage() {
                         </option>
                       ))}
                     </select>
-                    <p className="mt-1.5 text-xs text-muted-foreground">
-                      Assign this agent to a team lane on the Agents roster (TEAM / LIST / GRAPH).
-                    </p>
                   </div>
 
                   <div>
@@ -383,7 +376,7 @@ export default function NewAgentPage() {
                       className="mt-1.5 w-full rounded-md border border-border bg-secondary px-4 py-2.5 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring resize-none"
                     />
                     <p className="mt-1.5 text-xs text-muted-foreground">
-                      Be specific about what tasks this agent should handle
+                      List the tasks it should handle.
                     </p>
                   </div>
 
@@ -411,9 +404,7 @@ export default function NewAgentPage() {
                   {/* Model Selection */}
                   <div>
                     <label className="text-sm font-medium text-foreground">Default model</label>
-                    <p className="mt-0.5 text-xs text-muted-foreground mb-2">
-                      Choose the AI model that powers this agent&apos;s reasoning
-                    </p>
+                    <div className="mb-2" />
                     <ModelSelector
                       value={agentModel}
                       onChange={setAgentModel}
@@ -431,9 +422,9 @@ export default function NewAgentPage() {
             {currentStep === 2 && (
               <div className="space-y-6">
                 <div>
-                  <h2 className="text-xl font-semibold text-foreground">Select capabilities</h2>
+                  <h2 className="text-xl font-semibold text-foreground">Choose its skills</h2>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Choose what this agent can do. You can add more later.
+                    You can add more later.
                   </p>
                 </div>
 
@@ -477,10 +468,7 @@ export default function NewAgentPage() {
             {currentStep === 3 && (
               <div className="space-y-6">
                 <div>
-                  <h2 className="text-xl font-semibold text-foreground">Connect systems & reference folders</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Select connected apps and link cloud folders this agent should read for department knowledge
-                  </p>
+                  <h2 className="text-xl font-semibold text-foreground">Choose its apps and knowledge</h2>
                 </div>
 
                 <p className="text-sm text-muted-foreground">
@@ -542,7 +530,7 @@ export default function NewAgentPage() {
                   href="/connectors"
                   className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
                 >
-                  Manage connected systems
+                  Manage apps
                   <ArrowRight className="h-3 w-3" />
                 </Link>
 
@@ -565,7 +553,7 @@ export default function NewAgentPage() {
                 <div>
                   <h2 className="text-xl font-semibold text-foreground">Set safety rules</h2>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Choose what this AI can and can&apos;t do on its own
+                    You can change these at any time.
                   </p>
                 </div>
 
@@ -613,18 +601,6 @@ export default function NewAgentPage() {
                 {selectedGuardrails.includes("rate-limit") ? (
                   <MaxActionsPerHourInput value={maxActionsPerHour} onChange={setMaxActionsPerHour} />
                 ) : null}
-
-                <div className="rounded-lg border border-warning/50 bg-warning/10 p-4">
-                  <div className="flex items-start gap-3">
-                    <AlertTriangle className="h-5 w-5 text-warning shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-sm font-medium text-foreground">You can change these later</p>
-                      <p className="text-sm text-muted-foreground">
-                        Adjust the rules anytime as you see how your AI performs
-                      </p>
-                    </div>
-                  </div>
-                </div>
               </div>
             )}
 
@@ -633,9 +609,6 @@ export default function NewAgentPage() {
               <div className="space-y-6">
                 <div>
                   <h2 className="text-xl font-semibold text-foreground">Review and create</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Review your new AI team member before adding them
-                  </p>
                 </div>
 
                 <div className="rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] shadow-[var(--np-shadow)] divide-y divide-border">
@@ -669,8 +642,8 @@ export default function NewAgentPage() {
                       <li>
                         Spoken voice:{" "}
                         {voiceProfileIsConfigured(voiceProfile)
-                          ? voiceProfile.voice_key || voiceProfile.voice_id || "Configured"
-                          : "Org default (not assigned)"}
+                          ? plainLabel(voiceProfile.voice_key) || "Your chosen voice"
+                          : "Your organization's default"}
                       </li>
                       <li>Response style: {responseStyleLabel(responseStyle)}</li>
                     </ul>
@@ -691,7 +664,7 @@ export default function NewAgentPage() {
 
                   {/* Connected Systems */}
                   <div className="p-5">
-                    <p className="text-xs font-medium text-muted-foreground">Connected systems</p>
+                    <p className="text-xs font-medium text-muted-foreground">Apps</p>
                     {selectedSystems.length === 0 ? (
                       <p className="mt-2 text-sm text-muted-foreground">Every connected app</p>
                     ) : null}
@@ -809,7 +782,7 @@ export default function NewAgentPage() {
                 {isCreating ? (
                   <>
                     <LoadingIndicator size="xs" />
-                    Creating...
+                    Creating…
                   </>
                 ) : (
                   <>

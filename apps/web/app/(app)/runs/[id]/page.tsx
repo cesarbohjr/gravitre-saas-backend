@@ -12,7 +12,6 @@ import { approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
 import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { PulseDot } from "@/components/gravitre/visual"
-import { GravitreSurface } from "@/components/gravitre/nodus-product"
 import { WsPage } from "@/components/workspace/ws-page"
 import { ActivityArt, ApprovalsArt, HeroArt } from "@/components/agents/art/agents-art"
 import { AskGravitreSummonButton } from "@/components/intelligence/ask-gravitre-summon-button"
@@ -50,6 +49,8 @@ import { followRunOutcomeTransition, formatRunOutcomeProjection, outcomeMatchesR
 import { useAuth } from "@/lib/auth-context"
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { APP_ROUTES } from "@/lib/app-routes"
+import { SupportReference } from "@/components/gravitre/support-reference"
+import { looksLikeCode, personName, plainLabel } from "@/lib/display-names"
 import { cn } from "@/lib/utils"
 import { ExecutionTimeline, type ExecutionStepView } from "@/components/runs/execution-timeline"
 import { RunObservabilityConsole } from "@/components/runs/run-observability-console"
@@ -58,13 +59,12 @@ import {
   BusinessOutcomeView,
   type BusinessOutcomeDto,
 } from "@/components/gravitre/business-outcome/business-outcome-view"
-import { summarizeStepError, humanizeLogLine, normalizeStepLogs } from "@/lib/runs/step-summary"
+import { summarizeStepError, humanizeLogLine, normalizeStepLogs, stepKindLabel, humanizeConnectorAction } from "@/lib/runs/step-summary"
 import {
   collectRunSystems,
-  lastCompletedStepSummary,
   runDetailRefreshInterval,
   isPlaceholderTitle,
-  runOutcomeHeadline,
+  isStatusTitle,
   rollbackRunReceipt,
   compensationForContext,
   graphApprovalMode,
@@ -85,6 +85,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Textarea } from "@/components/ui/textarea"
+import { withoutIds } from "@/lib/plain-english"
 import { changeNeverStarted, everyStepRecorded, runChange } from "@/lib/planned-change"
 import {
   isApprovalWait,
@@ -97,7 +98,6 @@ import {
   runStatusLabel,
   runStatusTone,
 } from "@/lib/runs/run-outcome-story"
-import { EvidenceChip, grammarToneForStepStatus } from "@/components/gravitre/creative-grammar"
 import type { ApprovalBatchView, RunCompensationSummary, RunDetailResponse, RunStatus } from "@/types/api"
 import { INTERRUPTED_ATTEMPT_LABEL, interruptedAttemptNote, isInterruptedAttempt, supersededByOf } from "@/lib/runs/step-attempt"
 import "@/components/workspace/ops-v4.css"
@@ -109,11 +109,16 @@ const ACCESS_LOST = /no longer have access/i
 /** The pressed button is gone, so focus goes to what replaced it. */
 const accessLostRef = (node: HTMLElement | null) => { node?.focus() }
 
-/** Who started the run, by name. An account id means nothing to a person, so it's never shown. */
+/** Who started the run, by name. An account id or a stored key means nothing to a person, so it's never shown. */
 function startedBy(run: Pick<RunView, "triggeredBy" | "triggeredByName">, viewerId: string): string {
   if (run.triggeredBy === viewerId) return "Started by you"
-  if (run.triggeredByName) return `Started by ${run.triggeredByName}`
-  return /^[0-9a-f-]{36}$/i.test(run.triggeredBy) ? "Started by a teammate" : `Triggered by ${run.triggeredBy}`
+  if (run.triggeredByName) return `Started by ${personName(run.triggeredByName, null, "a teammate")}`
+  const source = run.triggeredBy.toLowerCase()
+  if (!source || source === "-" || source === "unknown") return "Started"
+  if (source.includes("schedul")) return "Started on a schedule"
+  if (/webhook|event|trigger/.test(source)) return "Started by a connected app"
+  if (/^(system|service)/.test(source)) return "Started by Gravitre"
+  return `Started by ${personName(run.triggeredBy, null, "a teammate")}`
 }
 
 /** The element that says why Approve is unavailable while the exact writes aren't shown. */
@@ -160,17 +165,17 @@ interface RunView {
 
 function formatDurationMs(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "Not reported"
-  if (ms < 1000) return `${ms}ms`
+  if (ms < 1000) return "Under a second"
   const seconds = Math.round(ms / 1000)
-  if (seconds < 60) return `${seconds}s`
+  if (seconds < 60) return `${seconds} ${seconds === 1 ? "second" : "seconds"}`
   const minutes = Math.floor(seconds / 60)
   const rem = seconds % 60
-  return `${minutes}m ${rem}s`
+  return `${minutes} min ${rem} s`
 }
 
 function formatTimestamp(value: string | null | undefined): string {
   if (!value || !Number.isFinite(Date.parse(value))) return "Not reported"
-  return new Date(value).toLocaleString()
+  return new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 }
 
 function normalizeStepStatus(status: string): StepStatus {
@@ -271,32 +276,12 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
   }
 }
 
-const stepStatusIcons = {
-  completed: CheckCircle,
-  running: Play,
-  failed: AlertCircle,
-  pending: Clock,
-  skipped: Pause,
-  awaiting_approval: Clock,
-  interrupted: History,
-}
-
-const stepStatusColors: Record<StepStatus, string> = {
-  completed: "text-success",
-  running: "text-info",
-  failed: "text-destructive",
-  pending: "text-warning",
-  skipped: "text-muted-foreground",
-  awaiting_approval: "text-warning",
-  interrupted: "text-muted-foreground",
-}
-
 export default function RunDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const { identity, loading } = useApprovalWorkspace()
   if (!identity) {
     return (
-      <AppShell title="Run detail">
+      <AppShell title="Run result">
         <div className="px-[var(--np-page-pad)] py-8">
           {loading ? <Spinner size="lg" /> : <p>Select a workspace and sign in to view this run.</p>}
         </div>
@@ -420,7 +405,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     run.status === "approved"
   const canResumePaused = run.status === "paused"
   const canCompensate = run.status === "failed" && isAdmin
-  // Core says this person can't approve it, for example because they asked for it. Reject stays available.
+  // Core says this person can't approve it, for example because they asked for it. You can still reject.
   // Out of date is the same for everyone: an approval can no longer start this run, and only rejecting it helps.
   const approverElsewhere = run.viewerCanApprove === false || Boolean(run.planChanged)
   /** Core's own words once it says this person was removed: nothing on this page can be decided after that. */
@@ -479,13 +464,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const durableEffects = businessOutcome && !businessOutcomeError && scope.isCurrent?.()
     ? scopedDurableEffects(businessOutcomePayload?.durableEvidence, data?.run, id, scope)
     : []
-  const outcomeHeadline = runOutcomeHeadline({
-    businessTitle: businessOutcome?.title,
-    goal: run.goal,
-    lastCompletedSummary: lastCompletedStepSummary(steps),
-  })
-  const recordedSystems = collectRunSystems(steps)
-  const recordedOutput = lastCompletedStepSummary(steps)
+  const recordedSystems = collectRunSystems(steps).map((system) => plainLabel(system)).filter(Boolean)
 
   const mutationLock = useRef(false)
 
@@ -496,7 +475,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   async function handlePause() {
     if (!canActInCurrentScope()) return
     if (!isAdmin) {
-      toast.error("Admin access required to pause runs")
+      toast.error("Only admins can pause a run")
       return
     }
     if (mutationLock.current) return
@@ -523,7 +502,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   async function handleCancel() {
     if (!canActInCurrentScope()) return
     if (!isAdmin) {
-      toast.error("Admin access required to cancel runs")
+      toast.error("Only admins can cancel a run")
       return
     }
     if (mutationLock.current) return
@@ -556,13 +535,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       if (!canActInCurrentScope()) return
       const href = recoveryRunHref(id, result?.run_id)
       if (!href) {
-        toast.error("Retry run not identified", {
-          description: "Check Activity before requesting another retry.",
+        toast.error("Couldn’t find the new run", {
+          description: "Check Activity before you try again.",
         })
         await refreshRunEvidence(mutate, refreshOutcome)
         return
       }
-      toast.success("Execution retry requested")
+      toast.success("New run started")
       window.location.assign(href)
     } catch (err) {
       if (!canActInCurrentScope()) return
@@ -639,7 +618,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       setShowRollbackConfirm(false)
     } catch (err) {
       if (!canActInCurrentScope()) return
-      setRollbackError(err instanceof Error ? err.message : "Failed to initiate rollback. Please try again.")
+      setRollbackError(err instanceof Error ? err.message : "Couldn’t start the undo. Try again.")
     } finally {
       mutationLock.current = false
       setIsRollingBack(false)
@@ -649,7 +628,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const handleCompensate = async () => {
     if (!canActInCurrentScope()) return
     if (!isAdmin || authLoading) {
-      toast.error("Admin access required to run compensations")
+      toast.error("Only admins can clean up a run")
       return
     }
     if (mutationLock.current) return
@@ -660,13 +639,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       const summary = await runsApi.compensate(id, scope)
       if (!canActInCurrentScope()) return
       setCompensationReceipt({ runId: id, environment: run.environment, summary })
-      toast.success("Compensation run finished", {
-        description: `${summary.compensated} compensated · ${summary.failed} failed · ${summary.skipped} skipped`,
+      toast.success("Clean-up finished", {
+        description: `${summary.compensated} undone, ${summary.failed} failed, ${summary.skipped} skipped`,
       })
       await refreshRunEvidence(mutate, refreshOutcome)
     } catch (err) {
       if (!canActInCurrentScope()) return
-      toast.error("Compensation failed", {
+      toast.error("Clean-up failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
     } finally {
@@ -709,7 +688,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
         void mutate().catch(() => undefined)
         return
       }
-      toast.error("Could not resolve approval", {
+      toast.error("Couldn’t save your decision", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
     } finally {
@@ -753,7 +732,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
         void mutate().catch(() => undefined)
         return
       }
-      toast.error("Could not submit batch approval", {
+      toast.error("Couldn’t save your decisions", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
     } finally {
@@ -765,7 +744,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const handleExecuteApproval = async (decision: "approved" | "rejected", comment?: string) => {
     if (!canActInCurrentScope() || !canResolveExecuteApproval || unconfirmedDecisions.has(id)) return
     if (!isAdmin) {
-      toast.error("Admin access required to approve execute runs")
+      toast.error("Only admins can approve this run")
       return
     }
     if (mutationLock.current) return
@@ -789,7 +768,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
         void mutate().catch(() => undefined)
         return
       }
-      toast.error("Approval action failed", {
+      toast.error("Couldn’t save your decision", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
       // The refusal may mean this person can no longer see the run either. Read it again now.
@@ -818,11 +797,12 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
 
   const headerTitle =
     run.isChatOrchestration
-      ? run.goal || "Chat orchestration"
-      : run.workflowName || run.workflowId || "Workflow run"
-  const headline = outcomeHeadline ?? headerTitle
-  // The workflow name is only worth repeating when the headline is an outcome, not the workflow itself.
-  const showWorkflowName = headline.trim().toLowerCase() !== headerTitle.trim().toLowerCase()
+      ? run.goal || "Chat plan"
+      : run.workflowName && !looksLikeCode(run.workflowName) ? run.workflowName : plainLabel(run.workflowName, "Workflow run")
+
+  // What the run reports it did, when it says something. A title that only repeats the status isn't a headline.
+  const reportedTitle = withoutIds(businessOutcome?.title ?? "")
+  const headline = reportedTitle && !isPlaceholderTitle(reportedTitle) && !isStatusTitle(reportedTitle) && !looksLikeCode(reportedTitle) ? reportedTitle : headerTitle
 
   const statusTone = runStatusTone(run.status)
   const storySteps = steps.map((step) => ({ name: step.name, status: step.status }))
@@ -882,7 +862,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       }
       status={`${runStatusLabel(run.status)} · ${stepsDone} of ${run.stepsTotal} steps done`}
       tone={statusTone === "neutral" ? undefined : statusTone}
-      action={{ label: traceOpen ? "Hide trace" : "Open trace", onClick: () => openTrace(!traceOpen) }}
+      action={{ label: traceOpen ? "Hide step details" : "See step details", onClick: () => openTrace(!traceOpen) }}
     />
   )
 
@@ -940,7 +920,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       ) : null}
       <AskGravitreSummonButton
         className="au-ask"
-        label="Ask Gravitre about this run"
+        label="Ask about this run"
         prompt={`Explain run ${id} (${headerTitle}): what it did, whether its outcome was verified, and what I should do next.`}
       />
     </div>
@@ -948,18 +928,18 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
 
   if (!data) {
     return (
-      <AppShell title={`Run ${id}`}>
+      <AppShell title="Run result">
         <WsPage wide={false}>
           <div className="ov-page ro-page" data-composition="operate">
             <section className="ov-panel">
               <div className="ov-band">
                 <div className="ov-band-l">
                   <span className="ov-dots" aria-hidden><i /><i /><i /></span>
-                  <h2>Run outcome</h2>
+                  <h2>Run result</h2>
                 </div>
                 <Link href={APP_ROUTES.activity} className="ro-back">
                   <ArrowLeft className="h-4 w-4" aria-hidden />
-                  Back to activity
+                  Back to Activity
                 </Link>
               </div>
               <div className="ov-empty" aria-busy={isLoading}>
@@ -978,7 +958,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       <span role="alert" tabIndex={-1} ref={accessLostRef}>{ACCESS_REMOVED_MESSAGE} Ask a workspace owner to add you again, or switch to another workspace.</span>
                     ) : (
                       <>
-                        <span>This run could not be loaded in this workspace. Check that the right workspace is selected.</span>
+                        <span>Check that the right workspace is selected, then try again.</span>
                         <button type="button" className="ov-btn sm" onClick={() => void mutate()}>Try again</button>
                       </>
                     )}
@@ -993,7 +973,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   }
 
   return (
-    <AppShell title={`Run ${id}`}>
+    <AppShell title="Run result">
       <WsPage wide={false}>
         <div className="ov-page ro-page" data-composition="operate">
           <section aria-labelledby="run-outcome-title" className="ov-hero" data-review-surface="run-outcome">
@@ -1021,11 +1001,9 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 </span>
                 {["production", "staging"].includes(run.environment)
                   ? <span className="au-tag">{run.environment === "production" ? "Production" : "Staging"}</span>
-                  : <span className="au-tag">Environment not reported</span>}
-                {showWorkflowName ? <span className="au-tag">{headerTitle}</span> : null}
+                  : null}
+                {headline !== headerTitle ? <span className="au-tag">{headerTitle}</span> : null}
                 <span>{run.isChatOrchestration ? "Started from chat" : startedBy(run, identity.userId)}</span>
-                <span aria-hidden>·</span>
-                <code>{id}</code>
               </div>
               <p className="ov-lead">{heroLead}</p>
               {run.plannedChange ? (
@@ -1039,7 +1017,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <span className="v">
                     {stepsDone}<small>/ {run.stepsTotal}</small>
                   </span>
-                  <span className="k">{stepsSkipped ? `Steps done · ${stepsSkipped} skipped` : "Steps done"}</span>
+                  <span className="k">{stepsSkipped ? `Steps done, ${stepsSkipped} skipped` : "Steps done"}</span>
                 </div>
                 <div className={cn("ov-stat", check.tone === "neutral" ? undefined : check.tone)}>
                   <span className="v">{checkValue}</span>
@@ -1058,7 +1036,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
               {canRetryStep && stepToFinish ? (
                 <p id="run-finish-note" className="m">Retrying repeats only “{stepToFinish.name}”. The finished steps aren&apos;t done again.</p>
               ) : partly && !changeUnconfirmed && !run.fromGoal ? (
-                <p className="m">Check what each step did below before you start this again. A new run repeats every step, including the finished ones.</p>
+                <p className="m">Check each step below first. A new run repeats every step, including the finished ones.</p>
               ) : null}
             </div>
           </section>
@@ -1107,25 +1085,25 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     </span>
                   ) : null
                 ) : (
-                  <p>This run needs an admin&apos;s approval before it can start. Approve to run it now, or reject to stop it. Approving records your decision; this page then shows what the run did.</p>
+                  <p>This run needs an admin&apos;s approval before it can start. Nothing changes until someone approves it.</p>
                 )}
                 {canResolveGraphApproval && targetOffer.state === "ready" ? (
                   <label className="flex items-start gap-2">
                     <input type="checkbox" checked={confirmedTargetKey === targetKey}
                       onChange={event => setConfirmedTargetKey(event.target.checked ? targetKey : null)} />
                     <span>Confirm measurement target of {targetOffer.currency} {targetOffer.amount} from {targetOffer.start} through the day before {targetOffer.endExclusive} (UTC).
-                      This is not a forecast or permission to make any additional changes.</span>
+                      This isn’t a forecast, and it allows no other changes.</span>
                   </label>
                 ) : null}
                 {canResolveGraphApproval && targetOffer.state === "unavailable" ? (
-                  <p role="alert" className="err">A verified measurement target is unavailable. Approval is paused; reject stays available.</p>
+                  <p role="alert" className="err">The measurement target didn&apos;t load, so approving is paused. You can still reject.</p>
                 ) : null}
                 {canResolveGraphApproval && proposedWrites.state === "ready" ? (
                   <ProposedWritesPanel writes={proposedWrites.writes} writesKey={proposedWrites.key} onShown={setShownWritesKey} />
                 ) : null}
                 {canResolveGraphApproval && proposedWrites.state === "unreadable" ? (
                   <p role="alert" className="err" id={WRITES_GATE_REASON_ID}>
-                    The exact changes this approval allows didn&apos;t load, so approving is paused. Reject stays available.
+                    The exact changes this approval allows didn&apos;t load, so approving is paused. You can still reject.
                   </p>
                 ) : null}
                 {canResolveGraphApproval && proposedWrites.state === "ready" && writesGateClosed ? (
@@ -1192,7 +1170,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       <AlertDialogTitle>Reject this request?</AlertDialogTitle>
                       <AlertDialogDescription>
                         {canResolveGraphApproval
-                          ? "This step won't be approved. What the run does next depends on how the workflow is set up. Say why; your reason is kept with this step."
+                          ? "This step won't be approved. The workflow decides what happens next. Say why, so others know."
                           : `${run.plannedChange ? `${run.plannedChange}: this won't be done.` : "The run stops here."} Say why, so the person who asked knows what to change.`}
                       </AlertDialogDescription>
                     </AlertDialogHeader>
@@ -1259,7 +1237,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 </div>
               </div>
               <div className="ro-attn-body">
-                <p>This run was paused by an operator. Resume to continue from the saved checkpoint.</p>
+                <p>Resume it to continue from where it stopped.</p>
                 <div className="ov-actions">
                   <button type="button" className="ov-btn sm dark" disabled={!isAdmin || isResuming} onClick={handleResumePaused}>
                     {isResuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
@@ -1290,7 +1268,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <div
                     className={cn("ro-track", progressTone)}
                     role="progressbar"
-                    aria-label="Execution step progress, not outcome verification"
+                    aria-label="Steps done"
                     aria-valuemin={0}
                     aria-valuemax={run.stepsTotal}
                     aria-valuenow={Math.min(stepsDone, run.stepsTotal)}
@@ -1299,7 +1277,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   </div>
                   {run.status === "running" && run.stepsCompleted === 0 ? (
                     <p className="ro-note">
-                      Waiting for the first step to finish. Cancelling may take effect before the next step; check the run status before retrying.
+                      Waiting for the first step to finish. If you cancel, this step may still finish.
                     </p>
                   ) : null}
                 </div>
@@ -1312,9 +1290,9 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
               {steps.length === 0 ? (
                 <div className="ov-empty">
                   <Illustration name="moment-focus-time" width={140} className="mx-auto" />
-                  <b>No steps recorded yet</b>
+                  <b>No steps yet</b>
                   <span>
-                    If this run shows completed with no work, its tools may not have written records. Check the connector and the approval queue.
+                    {run.status === "completed" ? "This run finished without recording its steps. Check the connected app." : "Steps appear here as the run works."}
                   </span>
                 </div>
               ) : (
@@ -1337,8 +1315,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                             <span className="sr-only">Step {index + 1}: </span>
                             {step.name}
                           </span>
-                          {step.stepType ? <span className="kind">{stepKindLabel(step.stepType)}</span> : null}
-                          {detail.action ? <span className="act">{detail.action}</span> : null}
+                          {detail.app || step.stepType ? <span className="kind">{detail.app ?? stepKindLabel(step.stepType!)}</span> : null}
                           {detail.summary ? <p className="sum">{detail.summary}</p> : null}
                           {detail.honesty ? <span className="warn">{detail.honesty}</span> : null}
                           {interrupted ? (
@@ -1357,7 +1334,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                           <span className={cn("ov-pill", tone)}>{rejectedHere ? "Rejected" : step.unconfirmed ? "Not confirmed" : STEP_STATUS_LABELS[step.status]}</span>
                           {detail.external ? (
                             <a className="ov-btn sm quiet" href={detail.external} target="_blank" rel="noopener noreferrer">
-                              Open in source
+                              Open the record
                               <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                             </a>
                           ) : null}
@@ -1367,24 +1344,18 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   })}
                 </ol>
               )}
-              {recordedSystems.length > 0 || recordedOutput || compensationSummary ? (
+              {recordedSystems.length > 0 || compensationSummary ? (
                 <dl className="ro-facts">
                   {recordedSystems.length > 0 ? (
                     <>
-                      <dt>Systems</dt>
+                      <dt>Apps</dt>
                       <dd>{recordedSystems.join(", ")}</dd>
-                    </>
-                  ) : null}
-                  {recordedOutput ? (
-                    <>
-                      <dt>Last output</dt>
-                      <dd>{recordedOutput}</dd>
                     </>
                   ) : null}
                   {compensationSummary ? (
                     <>
-                      <dt>Recoveries</dt>
-                      <dd>{compensationSummary.compensated} compensated · {compensationSummary.failed} failed</dd>
+                      <dt>Clean-up</dt>
+                      <dd>{compensationSummary.compensated} undone, {compensationSummary.failed} failed</dd>
                     </>
                   ) : null}
                 </dl>
@@ -1401,7 +1372,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 </div>
               </div>
               <p className="ro-sec-sub">
-                Finishing the steps and proving the business result are checked separately. A run can finish while its result is still unchecked.
+                Finishing the steps and proving the business result are checked separately.
               </p>
               <div className="ro-check">
                 {businessOutcomeError ? (
@@ -1409,10 +1380,10 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     <div className="hd">
                       <b>
                         <AlertCircle className="h-4 w-4 ic-bad" aria-hidden />
-                        Couldn&apos;t load the outcome check
+                        The result check didn&apos;t load
                       </b>
                     </div>
-                    <p>We don&apos;t know yet whether this run&apos;s result was verified.</p>
+                    <p>So this page can&apos;t say whether the result was verified.</p>
                     <div>
                       <button
                         type="button"
@@ -1454,32 +1425,40 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 ) : null}
 
                 {displayedOutcome ? (
-                  <section aria-label="Core outcome projection" className="ro-card">
+                  <section aria-label="What the run reported" className="ro-card">
                     <div className="hd">
                       <b>Reported by the run</b>
                       <span className="ov-pill amber">Not independently checked</span>
                     </div>
-                    {displayedOutcome.title && displayedOutcome.title !== headline && !isPlaceholderTitle(displayedOutcome.title) ? (
-                      <span className="t">{displayedOutcome.title}</span>
+                    {displayedOutcome.title && displayedOutcome.title !== headline && !isPlaceholderTitle(displayedOutcome.title) && !isStatusTitle(displayedOutcome.title) ? (
+                      <span className="t">{withoutIds(displayedOutcome.title)}</span>
                     ) : null}
                     {changeUnconfirmed ? (
                       <p>
-                        The connected app never confirmed the change, so Gravitre can&apos;t say whether it was made. Open the record there and check before you run it again.
+                        The connected app never confirmed the change. Check the record there before you run it again.
                       </p>
                     ) : projectionExport === null ? (
-                      <p>
-                        {run.status === "partial_success" ? "The run reported the part it finished." : "The run says it finished its change."} It is not independent proof of the result. {run.goalId ? "Open the Goal to see whether the source system confirmed it." : "Check the record in the connected app before you rely on it."}
-                      </p>
+                      <>
+                        {displayedOutcome.sections?.summary ? <p>{withoutIds(displayedOutcome.sections.summary)}</p> : null}
+                        <p>
+                          {run.status === "partial_success" ? "The run reported the part it finished." : "The run says it finished its change."} It is not independent proof of the result. {run.goalId ? "Open the Goal to see whether the source system confirmed it." : "Check the record in the connected app before you rely on it."}
+                        </p>
+                      </>
                     ) : (
                       <>
-                        {displayedOutcome.sections?.summary ? <p>{displayedOutcome.sections.summary}</p> : null}
+                        {displayedOutcome.sections?.summary ? <p>{withoutIds(displayedOutcome.sections.summary)}</p> : null}
                         <p className="m">
-                          This is the workflow&apos;s own summary of what it did. It is not independent proof of the result.
+                          It is not independent proof of the result.
                         </p>
                       </>
                     )}
+                    {displayedOutcome.sections?.verification?.nextActions?.length ? (
+                      <ul aria-label="What to do next">
+                        {displayedOutcome.sections.verification.nextActions.map((next) => <li key={next}>{withoutIds(next)}</li>)}
+                      </ul>
+                    ) : null}
                     <details>
-                      <summary>Full outcome record</summary>
+                      <summary>Full result</summary>
                       <BusinessOutcomeView outcome={displayedOutcome} density="timeline" />
                     </details>
                     {projectionExport === null ? null : (
@@ -1492,10 +1471,10 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                               if (!scope.isCurrent?.()) return
                               await navigator.clipboard.writeText(projectionExport)
                               if (!scope.isCurrent?.()) return
-                              toast.success("Core outcome projection copied")
+                              toast.success("Summary copied")
                             } catch (err) {
                               if (!scope.isCurrent?.()) return
-                              toast.error("Export failed", {
+                              toast.error("Couldn’t copy", {
                                 description: err instanceof Error ? err.message : "Please try again.",
                               })
                             }
@@ -1513,13 +1492,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   outcomeLoading ? (
                     <span className="ro-wait" role="status">
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                      Loading the outcome check…
+                      Checking the result…
                     </span>
                   ) : (
                     <div className="ro-none">
                       <span className="ic" aria-hidden><CircleDashed className="h-4 w-4" /></span>
                       <div>
-                        <b>No outcome reported</b>
+                        <b>No result reported</b>
                         <p>{noOutcomeDetail(run.status)}</p>
                       </div>
                     </div>
@@ -1540,83 +1519,30 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
               <div className="ov-band">
                 <div className="ov-band-l">
                   <ChevronRight className="chev h-4 w-4" aria-hidden />
-                  <h2>Trace and logs</h2>
+                  <h2>Step details</h2>
                 </div>
-                <span className="note">Drill-down into this run’s recorded steps, payloads and logs. No invented waterfall.</span>
               </div>
             </summary>
             <div className="ro-disc-body">
-              <GravitreSurface padded={false}>
-                <div className="border-b border-divide p-4">
-                  <h3 className="text-sm font-semibold text-foreground">Execution flow</h3>
-                  <p className="mt-0.5 text-xs text-muted-foreground">Steps in execution order with status</p>
-                </div>
-                <div className="p-4">
-                  {steps.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No steps recorded yet.</p>
-                  ) : (
-                    <div className="flex items-center gap-2 overflow-x-auto pb-2" data-creative-grammar="1">
-                      {steps.map((step, index) => {
-                        const StatusIcon = stepStatusIcons[step.status]
-                        const grammarKey = grammarToneForStepStatus(step.status)
-                        return (
-                          <div key={step.id} className="flex items-center gap-2">
-                            <div
-                              className={cn(
-                                "flex items-center gap-2 rounded-[var(--np-radius-md)] border bg-[color:var(--g-surface-2)] px-3 py-2",
-                                grammarKey === "failed" && "border-destructive/50",
-                                grammarKey === "waiting" && "border-warning/50",
-                                ["completed", "approved", "verified"].includes(grammarKey) && "border-[color:var(--g-brand-border)]",
-                                grammarKey === "running" && "border-info/40",
-                                grammarKey === "pending" && "border-divide",
-                              )}
-                              data-grammar-tone={grammarKey}
-                            >
-                              <StatusIcon className={`h-3.5 w-3.5 ${stepStatusColors[step.status]}`} />
-                              <span className="whitespace-nowrap text-xs font-medium text-foreground">{step.name}</span>
-                              {grammarKey === "waiting" ? (
-                                <EvidenceChip label="Needs approval" tone="waiting" />
-                              ) : grammarKey === "verified" ? (
-                                <EvidenceChip label="Verified" tone="evidence" />
-                              ) : grammarKey === "failed" ? (
-                                <EvidenceChip label={step.unconfirmed ? "Not confirmed" : "Failed"} tone={step.unconfirmed ? "waiting" : "error"} />
-                              ) : (
-                                <span className="rounded-[var(--np-radius-md)] bg-[color:var(--g-surface-1)] px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                  {STEP_STATUS_LABELS[step.status]}
-                                </span>
-                              )}
-                            </div>
-                            {index < steps.length - 1 && (
-                              <div
-                                className={cn(
-                                  "h-px w-4 shrink-0",
-                                  grammarKey === "verified" ? "bg-[color:var(--g-brand)]" : "bg-[color:var(--g-border-default)]",
-                                )}
-                              />
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              </GravitreSurface>
-
+              <dl className="ro-facts plain">
+                <dt>Started</dt>
+                <dd>{run.startedAt}</dd>
+                <dt>Took</dt>
+                <dd>{run.duration}</dd>
+                {run.recordsProcessed != null ? (
+                  <>
+                    <dt>Records</dt>
+                    <dd>{run.recordsProcessed}</dd>
+                  </>
+                ) : null}
+              </dl>
+              <ExecutionTimeline
+                steps={steps}
+                onRetryStep={canRetryStep ? handleRetryStep : undefined}
+                isRetrying={isRetryingStep}
+              />
               <RunObservabilityConsole runId={id} />
-
-              <GravitreSurface padded={false}>
-                <div className="border-b border-divide p-4">
-                  <h3 className="text-sm font-semibold text-foreground">Execution timeline</h3>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    Full step trace with payloads, logs, and connector details. Expand steps for raw data.
-                  </p>
-                </div>
-                <ExecutionTimeline
-                  steps={steps}
-                  onRetryStep={canRetryStep ? handleRetryStep : undefined}
-                  isRetrying={isRetryingStep}
-                />
-              </GravitreSurface>
+              <SupportReference ids={{ Run: id, Workflow: run.workflowId }} />
             </div>
           </details>
 
@@ -1624,17 +1550,17 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
             <div className="ov-band">
               <div className="ov-band-l">
                 <RotateCcw className="h-4 w-4" aria-hidden />
-                <h2 id="run-recover-title">Undo or repair</h2>
+                <h2 id="run-recover-title">Undo changes</h2>
               </div>
               {!isAdmin ? <span className="note">Admins only</span> : null}
             </div>
             <div className="ro-recover">
               <div className="ro-card">
                 <div className="hd">
-                  <b>Roll back this run</b>
+                  <b>Undo this run’s changes</b>
                 </div>
                 <p>
-                  Starts a separate run that reverses this run&apos;s changes. It may need approval, so check that run&apos;s outcome before assuming anything was reversed.
+                  Starts a separate run that tries to undo them. It may need approval. Nothing is undone until that run says so.
                 </p>
                 {rollbackError && (
                   <p className="flex items-center gap-2 text-destructive" role="alert">
@@ -1646,31 +1572,31 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <div role="status" className="space-y-2">
                     {rollbackReceipt.href ? (
                       <>
-                        <p>Rollback requested. Track its approval, execution and verification in the rollback run.</p>
+                        <p>Undo requested. Open that run to see whether it worked.</p>
                         <Link href={rollbackReceipt.href} className="ov-btn sm">
-                          Open rollback run
+                          Open the undo run
                         </Link>
                       </>
                     ) : (
-                      <p>The rollback response did not identify a separate run. Check Activity before requesting another rollback.</p>
+                      <p>Gravitre couldn’t find the undo run. Check Activity before you ask again.</p>
                     )}
                   </div>
                 ) : !showRollbackConfirm ? (
                   <div className="acts">
                     <button type="button" className="ov-btn sm" onClick={handleRequestRollback} disabled={!isAdmin}>
                       <RotateCcw className="h-4 w-4" aria-hidden />
-                      Request rollback
+                      Undo changes
                     </button>
                   </div>
                 ) : (
                   <div className="acts">
-                    <span className="text-sm">Start a rollback run for this run?</span>
+                    <span className="text-sm">Undo this run’s changes?</span>
                     <button type="button" className="ov-btn sm danger" onClick={handleConfirmRollback} disabled={isRollingBack}>
                       {isRollingBack ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-                      {isRollingBack ? "Requesting…" : "Yes, request rollback"}
+                      {isRollingBack ? "Requesting…" : "Yes, undo it"}
                     </button>
                     <button type="button" className="ov-btn sm quiet" onClick={handleCancelRollback} disabled={isRollingBack}>
-                      Keep as is
+                      Keep them
                     </button>
                   </div>
                 )}
@@ -1679,26 +1605,26 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
               {canCompensate && (
                 <div className="ro-card">
                   <div className="hd">
-                    <b>Run compensation</b>
+                    <b>Clean up after the failure</b>
                   </div>
-                  <p>Runs compensating actions for the side effects this failed run recorded.</p>
+                  <p>Undoes the changes this run made before it failed.</p>
                   <div className="acts">
                     <button type="button" className="ov-btn sm" onClick={handleCompensate} disabled={!isAdmin || isCompensating}>
                       {isCompensating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <RotateCcw className="h-4 w-4" aria-hidden />}
-                      Run compensation
+                      Clean up
                     </button>
                   </div>
                   {compensationSummary && (
                     <div className="space-y-2">
                       <p className="font-medium">
-                        {compensationSummary.compensated} compensated · {compensationSummary.failed} failed · {compensationSummary.skipped} skipped
+                        {compensationSummary.compensated} undone, {compensationSummary.failed} failed, {compensationSummary.skipped} skipped
                       </p>
                       {compensationSummary.results.length > 0 && (
-                        <ul className="font-mono text-xs">
+                        <ul>
                           {compensationSummary.results.map((result) => (
                             <li key={result.recordId}>
-                              {result.action}: {result.status}
-                              {result.error ? ` — ${result.error}` : ""}
+                              {humanizeConnectorAction(result.action) ?? "Change"}: {plainLabel(result.status).toLowerCase()}
+                              {result.error ? `. ${summarizeStepError(result.error)?.title ?? ""}` : ""}
                             </li>
                           ))}
                         </ul>
@@ -1732,27 +1658,11 @@ function stepTone(status: StepStatus): "green" | "amber" | "red" | "neutral" {
   return "neutral"
 }
 
-const STEP_KIND_LABELS: Record<string, string> = {
-  approval: "Approval",
-  connector: "Writes to a connected app",
-  agent: "Agent step",
-  source: "Reads data",
-  task: "Task",
-}
-
-function stepKindLabel(stepType: string): string {
-  return STEP_KIND_LABELS[stepType.toLowerCase()] ?? stepType.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())
-}
-
 /** What a step wrote, and anything that stops its write being taken as proof. */
 function stepResultDetail(step: ExecutionStepView) {
   const snap = step.outputSnapshot || {}
-  const summary =
-    typeof snap.summary === "string"
-      ? snap.summary
-      : typeof snap.message === "string"
-        ? snap.message
-        : step.errorMessage || null
+  const written = typeof snap.summary === "string" ? snap.summary : typeof snap.message === "string" ? snap.message : null
+  const summary = written ? humanizeLogLine(withoutIds(written)) : summarizeStepError(step.errorMessage)?.title ?? null
   const rawExternal =
     typeof snap.external_url === "string"
       ? snap.external_url
@@ -1773,24 +1683,24 @@ function stepResultDetail(step: ExecutionStepView) {
     /^https:\/\/app\.hubspot\.com\/contacts\/\d+\//.test(rawExternal)
   const honesty =
     alreadyExisted || effect === "already_existed"
-      ? "Existing record — no new create proven"
+      ? "It already existed. Nothing new was created that we can prove."
       : effect === "unknown"
-        ? "Write returned without durable proof"
+        ? "The app replied, but there is no proof the change was saved."
         : effect === "noop"
-          ? "No-op — vendor reported no change"
+          ? "The app reported no change."
           : effect === "accepted_async"
-            ? "Accepted asynchronously — completion not proven"
+            ? "The app accepted it, but hasn’t confirmed it’s done."
             : null
-  return { summary, action, honesty, external: rawExternal && portalOk ? rawExternal : null }
+  return { summary, app: action?.includes(".") ? plainLabel(action.split(".")[0]) || null : null, honesty, external: rawExternal && portalOk ? rawExternal : null }
 }
 
 function relativeStart(value: string | null | undefined): string | null {
   if (!value || !Number.isFinite(Date.parse(value))) return null
   const minutes = Math.round((Date.now() - Date.parse(value)) / 60000)
-  if (minutes < 1) return "Just now"
-  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 1) return "just now"
+  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }
 

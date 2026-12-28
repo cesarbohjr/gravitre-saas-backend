@@ -10,7 +10,7 @@ export function RelationshipLegend() {
   const [open, setOpen] = useState(false)
 
   return (
-    <div className="pointer-events-auto absolute bottom-3 left-3 z-10 max-w-[220px]">
+    <div className="pointer-events-auto absolute bottom-3 left-14 z-10 max-w-[220px]">
       <button
         type="button"
         className="flex w-full items-center justify-between gap-2 rounded-[var(--np-radius-md)] border border-divide bg-[color:var(--g-surface-1)]/95 px-2.5 py-1.5 text-xs font-medium text-[color:var(--g-text-muted)] shadow-[var(--np-shadow)] backdrop-blur-sm"
@@ -31,9 +31,8 @@ export function RelationshipLegend() {
             ))}
           </ul>
           <div className="border-t border-divide pt-2 space-y-1">
-            <p>── Confirmed entity (you added)</p>
-            <p>-- Learned relationship</p>
-            <p>-- Needs review (low confidence)</p>
+            <p>Solid line: learned link</p>
+            <p>Dashed line: low confidence, needs review</p>
           </div>
         </div>
       ) : null}

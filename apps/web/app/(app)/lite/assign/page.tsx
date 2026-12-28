@@ -4,7 +4,6 @@ import { Suspense, useMemo, useState } from "react"
 import { motion } from "framer-motion"
 import { useSearchParams, useRouter } from "next/navigation"
 import useSWR from "swr"
-import { Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -45,7 +44,7 @@ function LiteAssignContent() {
     try {
       inputs = inputsRaw.trim() ? JSON.parse(inputsRaw) : {}
     } catch {
-      toast.error("Inputs must be valid JSON")
+      toast.error("The extra details aren’t valid JSON. Nothing was sent.")
       return
     }
     setSubmitting(true)
@@ -62,7 +61,7 @@ function LiteAssignContent() {
 
   if (!loading && !isLoading && !user) {
     return (
-      <LitePageShell title="Assign work" description="Sign in to continue." icon={Send}>
+      <LitePageShell title="Assign work" description="Sign in to continue." art="ws-assignments-to-workflow">
         <p className="text-sm text-muted-foreground">Sign in required.</p>
       </LitePageShell>
     )
@@ -71,8 +70,8 @@ function LiteAssignContent() {
   return (
     <LitePageShell
       title="Assign work"
-      description="Pick a workflow and send work to your AI team."
-      icon={Send}
+      description="Pick a workflow to run."
+      art="ws-assignments-to-workflow"
       loading={loading || isLoading}
       loadingLabel="Loading workflows"
     >
@@ -107,7 +106,7 @@ function LiteAssignContent() {
                 )}
                 <p className="font-medium">{workflow.name}</p>
                 <p className="text-xs text-muted-foreground">
-                  {workflow.description || "No description"}
+                  {workflow.description}
                 </p>
               </motion.button>
             ))}
@@ -126,9 +125,10 @@ function LiteAssignContent() {
           />
         </div>
 
-        <div>
-          <label htmlFor="lite-assign-inputs" className="mb-2 block text-sm font-medium">
-            Inputs <span className="font-normal text-muted-foreground">(optional, JSON)</span>
+        <details open={Boolean(selectedWorkflow?.required_inputs?.length)}>
+          <summary className="cursor-pointer text-sm font-medium">Extra details</summary>
+          <label htmlFor="lite-assign-inputs" className="mb-2 mt-3 block text-sm font-medium">
+            Details <span className="font-normal text-muted-foreground">(optional, JSON)</span>
           </label>
           <Input
             id="lite-assign-inputs"
@@ -140,9 +140,9 @@ function LiteAssignContent() {
           <p id="lite-assign-inputs-hint" className="mt-2 text-xs text-muted-foreground">
             {selectedWorkflow?.required_inputs?.length
               ? `This workflow needs: ${selectedWorkflow.required_inputs.join(", ")}.`
-              : "Leave as {} if the workflow needs nothing extra."}
+              : "Leave this as it is if the workflow needs nothing extra."}
           </p>
-        </div>
+        </details>
 
         <Button onClick={handleSubmit} disabled={submitting} className="gap-2">
           {submitting ? (
@@ -161,7 +161,7 @@ export default function LiteAssignPage() {
   return (
     <Suspense
       fallback={
-        <LitePageShell title="Assign work" icon={Send} loading loadingLabel="Loading">
+        <LitePageShell title="Assign work" art="ws-assignments-to-workflow" loading loadingLabel="Loading">
           <span className="sr-only">Loading</span>
         </LitePageShell>
       }

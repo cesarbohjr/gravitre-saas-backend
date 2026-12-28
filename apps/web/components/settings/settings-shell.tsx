@@ -12,6 +12,7 @@ import {
   type SettingsGroup,
   type SettingsSectionId,
 } from "@/lib/settings-sections"
+import { SetHeader } from "./settings-kit"
 import "./settings-v5.css"
 import "./settings-kit.css"
 
@@ -111,6 +112,17 @@ interface SettingsShellProps {
   children: React.ReactNode
 }
 
+/** Hero scene for the pages that use this header. Governance pages draw their own hero below it. */
+const SECTION_ART: Partial<Record<SettingsSectionId, string>> = {
+  organization: "market-product",
+  organizations: "settings-organizations",
+  branding: "market-campaigns",
+  webhooks: "spot-connectors",
+  clients: "market-new-customers",
+  federation: "moment-team-meeting",
+  enterprise: "spot-reports",
+}
+
 /** "Settings / Workspace". */
 function crumbFor(group: SettingsGroup | undefined): string {
   if (!group) return "Settings"
@@ -158,14 +170,13 @@ export function SettingsShell({
         <main className="gs-main">
           <SettingsPills isAdmin={isAdmin} activeSection={activeSection} onSectionChange={onSectionChange} />
           {!hideHeader ? (
-            <div className="gs-head">
-              <div>
-                <span className="gs-crumb">{crumbText}</span>
-                <h1>{heading}</h1>
-                {lede ? <p>{lede}</p> : null}
-              </div>
-              {actions ? <div className="gs-head-actions">{actions}</div> : null}
-            </div>
+            <SetHeader
+              crumb={crumbText}
+              title={heading}
+              description={lede}
+              actions={actions}
+              art={SECTION_ART[activeSection]}
+            />
           ) : null}
           {children}
         </main>
@@ -190,8 +201,9 @@ function SettingsPills({
     const nav = row.current
     const current = nav?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!nav || !current) return
-    nav.scrollLeft = Math.max(0, current.offsetLeft - nav.clientWidth / 2 + current.clientWidth / 2)
-  }, [activeSection])
+    const box = current.getBoundingClientRect()
+    nav.scrollLeft += box.left + box.width / 2 - (nav.getBoundingClientRect().left + nav.clientWidth / 2)
+  }, [activeSection, isAdmin])
   const sections = SETTINGS_GROUPS.filter((group) => !group.locked || isAdmin).flatMap((group) =>
     settingsSectionsForGroup(group.id, isAdmin),
   )

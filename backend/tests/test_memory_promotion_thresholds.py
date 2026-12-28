@@ -140,14 +140,21 @@ async def test_workflow_pattern_never_auto_promotes():
                     {"workflow_id": "wf-1", "status": "failed", "error_message": "timeout"},
                 ]
             )
+        if name == "workflow_defs":
+            t.select.return_value.eq.return_value.in_.return_value.execute.return_value = MagicMock(
+                data=[{"id": "wf-1", "name": "SLA Rescue"}]
+            )
         return t
 
     client.table.side_effect = table
     with patch.object(service, "_client", return_value=client), patch.object(
         service, "_upsert_candidate", return_value=pending_candidate
-    ):
+    ) as saved:
         created = await service.detect_workflow_pattern_candidates("org-1")
     assert created
+    # A person reads this: the workflow's name, not its id.
+    content = saved.call_args.kwargs["content"]
+    assert content.startswith("\u201cSLA Rescue\u201d has failed 3 times") and "wf-1" not in content
     assert created[0]["status"] == MemoryPromotionStatus.PENDING_APPROVAL.value
     with pytest.raises(ValueError, match="Only glossary"):
         service._promote_candidate(

@@ -3,21 +3,11 @@
 import useSWR from "swr"
 import Link from "next/link"
 import { fetcher } from "@/lib/fetcher"
-import { cn } from "@/lib/utils"
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
+import { runStatusLabel } from "@/lib/runs/run-outcome-story"
+import { humanizeConnectorAction } from "@/lib/runs/step-summary"
 import { INTERRUPTED_ATTEMPT_LABEL, interruptedAttemptNote, isInterruptedAttempt, supersededByOf } from "@/lib/runs/step-attempt"
-import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Activity,
-  ArrowRightLeft,
-  Brain,
-  Clock,
-  Coins,
-  Gauge,
-  MessageSquare,
-  ShieldCheck,
-  Wrench,
-} from "lucide-react"
 
 export type RunObservabilityDto = {
   runId: string
@@ -86,32 +76,23 @@ function normalizeObservability(raw: Partial<RunObservabilityDto> | null | undef
 const observabilityFetcher = (url: string) =>
   fetcher(url).then((raw) => normalizeObservability(raw as Partial<RunObservabilityDto>))
 
-function formatMs(ms?: number | null): string {
-  if (ms == null || Number.isNaN(ms)) return "—"
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
+const EVENT_KIND: Record<string, string> = { step: "Step", tool: "App", handoff: "Handoff", approval: "Approval" }
+
+/** Named agents or departments only: an unnamed agent is "another agent", never its id. */
+function handoffLabel(h: { label?: unknown; fromDepartment?: unknown; toDepartment?: unknown }): string {
+  const label = typeof h.label === "string" && !looksLikeCode(h.label) ? h.label.trim() : ""
+  if (label) return label
+  const name = (value: unknown) => (typeof value === "string" ? plainLabel(value) : "") || "another agent"
+  return h.fromDepartment || h.toDepartment ? `${name(h.fromDepartment)} to ${name(h.toDepartment)}` : "One agent to another"
 }
 
-function Stat({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: typeof Clock
-  label: string
-  value: string
-}) {
-  return (
-    <div className="rounded-[var(--np-radius-md)] border border-divide bg-[color:var(--g-surface-2)] px-3 py-2">
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
-        <Icon className="h-3.5 w-3.5" />
-        {label}
-      </div>
-      <p className="mt-1 truncate text-sm font-medium text-foreground">{value}</p>
-    </div>
-  )
+function eventLabel(kind: string, event: Record<string, unknown>): string {
+  if (kind === "handoff") return handoffLabel(event)
+  const raw = String((kind === "step" ? event.name : event.tool || event.action) ?? "")
+  return kind === "tool" ? humanizeConnectorAction(raw) ?? "App action" : (looksLikeCode(raw) ? plainLabel(raw) : raw) || EVENT_KIND[kind] || plainLabel(kind, "Event")
 }
 
+/** Who worked on the run and in what order. Sits inside the run page's "Step details". */
 export function RunObservabilityConsole({ runId }: { runId: string }) {
   const { data, error, isLoading } = useSWR<RunObservabilityDto>(
     runId ? `/api/runs/${runId}/observability` : null,
@@ -119,219 +100,69 @@ export function RunObservabilityConsole({ runId }: { runId: string }) {
     { revalidateOnFocus: false },
   )
 
-  if (isLoading) {
-    return (
-      <div className="space-y-3 rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] p-4 shadow-[var(--np-shadow)]">
-        <Skeleton className="h-5 w-48" />
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-16 rounded-[var(--np-radius-md)]" />
-          ))}
-        </div>
-      </div>
-    )
+  if (isLoading) return <Skeleton className="h-16 rounded-[var(--np-radius-md)]" />
+  if (error || !data) {
+    return <p className="text-sm text-muted-foreground">The order of events didn&rsquo;t load.</p>
   }
 
-  if (error || !data) {
-    return (
-      <div className="rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] p-4 text-sm text-muted-foreground shadow-[var(--np-shadow)]">
-        Observability join unavailable for this run.
-      </div>
-    )
-  }
+  const sources = data.contextSources.map((src) => plainLabel(src)).filter(Boolean)
+  if (!data.replay.length && !data.agentHandoffs.length && !sources.length && !data.conversationId) return null
 
   return (
-    <section className="space-y-4 rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] p-4 shadow-[var(--np-shadow)]">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <section className="space-y-4 border-t border-divide pt-4" aria-label="Order of events">
+      {data.replay.length > 0 ? (
         <div>
-          <h2 className="text-sm font-semibold text-foreground">Run observability</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Joined view over existing audit, cognitive, outcome, and step stores — no private
-            chain-of-thought.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Badge variant="outline" className="text-[10px]">
-            {data.auditEventCount} audit events
-          </Badge>
-          <Badge variant="outline" className="text-[10px]">
-            {data.cognitiveTurns.length} cognitive turns
-          </Badge>
-          {data.approvalsRequired ? (
-            <Badge variant="outline" className="gap-1 text-[10px]">
-              <ShieldCheck className="h-3 w-3" />
-              Approvals required
-            </Badge>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        <Stat icon={Brain} label="Intent" value={data.intent || "—"} />
-        <Stat icon={MessageSquare} label="Model" value={data.modelUsed || "—"} />
-        <Stat icon={Clock} label="Latency" value={formatMs(data.latencyMs)} />
-        <Stat
-          icon={Coins}
-          label="Cost"
-          value={data.costUsd != null ? `$${Number(data.costUsd).toFixed(4)}` : "—"}
-        />
-        <Stat
-          icon={Gauge}
-          label="Confidence"
-          value={data.confidence != null ? String(data.confidence) : "—"}
-        />
-        <Stat icon={Activity} label="Result" value={data.finalResult.status || "—"} />
-        <Stat icon={Wrench} label="Tools" value={String(data.toolsCalled.length)} />
-        <Stat
-          icon={ArrowRightLeft}
-          label="Handoffs"
-          value={String(data.agentHandoffs.length)}
-        />
-      </div>
-
-      {data.agentHandoffs.length > 0 ? (
-        <div>
-          <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
-            Agent collaboration
-          </h3>
-          <ul className="space-y-1">
-            {data.agentHandoffs.slice(0, 12).map((h, idx) => {
-              const label =
-                h.label ||
-                (h.fromDepartment || h.toDepartment
-                  ? `${h.fromDepartment || "?"} → ${h.toDepartment || "?"}`
-                  : `Handoff ${(h.fromAgentId || "?").toString().slice(0, 8)} → ${(h.toAgentId || "?").toString().slice(0, 8)}`)
-              return (
-                <li
-                  key={`${h.action}-${idx}`}
-                  className="flex items-center justify-between gap-2 rounded-[var(--np-radius-md)] border border-divide px-2 py-1 text-xs"
-                >
-                  <span className="truncate font-medium">{label}</span>
-                  <span className="shrink-0 text-[10px] text-muted-foreground">
-                    {h.stance ? String(h.stance) : h.action?.replace("agent.", "") || "handoff"}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      ) : null}
-
-      {data.conversationId ? (
-        <p className="text-xs text-muted-foreground">
-          Conversation{" "}
-          <Link className="text-foreground underline-offset-2 hover:underline" href={`/ai?c=${data.conversationId}`}>
-            {data.conversationId.slice(0, 8)}…
-          </Link>
-        </p>
-      ) : null}
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div>
-          <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
-            Context sources
-          </h3>
-          {data.contextSources.length === 0 ? (
-            <p className="text-xs text-muted-foreground">None recorded</p>
-          ) : (
-            <ul className="flex flex-wrap gap-1.5">
-              {data.contextSources.map((src) => (
-                <li
-                  key={src}
-                  className="rounded-[var(--np-radius-md)] border border-divide bg-[color:var(--g-surface-2)] px-2 py-0.5 text-[11px] text-foreground"
-                >
-                  {src}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <div>
-          <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
-            Tools called
-          </h3>
-          {data.toolsCalled.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No tool.invoke.* audits for this run</p>
-          ) : (
-            <ul className="space-y-1">
-              {data.toolsCalled.slice(0, 12).map((tool, idx) => (
-                <li
-                  key={`${tool.tool}-${idx}`}
-                  className="flex items-center justify-between gap-2 rounded-[var(--np-radius-md)] border border-divide px-2 py-1 text-xs"
-                >
-                  <span className="truncate font-medium">{tool.tool || tool.action || "tool"}</span>
-                  <span
-                    className={cn(
-                      "shrink-0 text-xs font-medium",
-                      tool.status === "failed" ? "text-destructive" : "text-muted-foreground",
-                    )}
-                  >
-                    {tool.status || "—"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
-
-      <div>
-        <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
-          Replay (public path)
-        </h3>
-        {data.replay.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No replay events</p>
-        ) : (
+          <h3 className="mb-2 text-sm font-semibold text-foreground">Order of events</h3>
           <ol className="space-y-1">
             {data.replay.slice(0, 24).map((event, idx) => {
               const kind = String(event.kind || "event")
-              const label =
-                kind === "step"
-                  ? String(event.name || "Step")
-                  : kind === "tool"
-                    ? String(event.tool || event.action || "Tool")
-                    : kind === "handoff"
-                      ? String(
-                          event.label ||
-                            (event.fromDepartment || event.toDepartment
-                              ? `${event.fromDepartment || "?"} → ${event.toDepartment || "?"}`
-                              : `Handoff ${event.fromAgentId || "?"} → ${event.toAgentId || "?"}`),
-                        )
-                      : kind
               return (
-                <li
-                  key={`${kind}-${idx}`}
-                  className="flex items-center gap-2 rounded-[var(--np-radius-md)] border border-divide px-2 py-1 text-xs"
-                >
-                  <span className="w-16 shrink-0 text-xs font-medium text-muted-foreground">
-                    {kind}
-                  </span>
-                  <span className="truncate text-foreground">{label}</span>
+                <li key={`${kind}-${idx}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+                  <span className="w-16 shrink-0 text-xs text-muted-foreground">{EVENT_KIND[kind] ?? plainLabel(kind, "Event")}</span>
+                  <span className="min-w-0 flex-1 text-foreground [overflow-wrap:anywhere]">{eventLabel(kind, event)}</span>
                   {kind === "step" && isInterruptedAttempt(event) ? (
                     // Core keeps the stored status "running"; the optional disposition says this attempt is history.
-                    <span
-                      className="ml-auto shrink-0 rounded-[var(--np-radius-md)] border border-dashed border-border px-1 text-[10px] text-muted-foreground"
-                      data-attempt="interrupted"
-                      title={interruptedAttemptNote(!!supersededByOf(event))}
-                    >
-                      {INTERRUPTED_ATTEMPT_LABEL.toLowerCase()}
+                    <span className="text-xs text-muted-foreground" data-attempt="interrupted" title={interruptedAttemptNote(!!supersededByOf(event))}>
+                      {INTERRUPTED_ATTEMPT_LABEL}
                       <span className="sr-only">. {interruptedAttemptNote(!!supersededByOf(event))}</span>
                     </span>
                   ) : event.status ? (
-                    <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                      {String(event.status)}
-                    </span>
+                    <span className="text-xs text-muted-foreground">{runStatusLabel(String(event.status))}</span>
                   ) : null}
                 </li>
               )
             })}
           </ol>
-        )}
-      </div>
+          {data.replay.length > 24 ? <p className="mt-1 text-xs text-muted-foreground">Showing the first 24 of {data.replay.length}.</p> : null}
+        </div>
+      ) : null}
 
-      <p className="text-[10px] text-muted-foreground">
-        Sources: {Object.entries(data.sources).map(([k, v]) => `${k}=${v}`).join(" · ")}
-      </p>
+      {data.agentHandoffs.length > 0 ? (
+        <div>
+          <h3 className="mb-2 text-sm font-semibold text-foreground">Handoffs between agents</h3>
+          <ul className="space-y-1 text-sm">
+            {data.agentHandoffs.slice(0, 12).map((h, idx) => (
+              <li key={`${h.action}-${idx}`} className="[overflow-wrap:anywhere]">
+                {handoffLabel(h)}
+                {h.stance ? <span className="text-muted-foreground"> ({plainLabel(h.stance).toLowerCase()})</span> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {sources.length > 0 ? (
+        <p className="text-sm text-foreground">
+          <span className="text-muted-foreground">Information used: </span>
+          {[...new Set(sources)].join(", ")}
+        </p>
+      ) : null}
+
+      {data.conversationId ? (
+        <Link className="text-sm text-foreground underline underline-offset-2" href={`/ai?c=${data.conversationId}`}>
+          Open the conversation
+        </Link>
+      ) : null}
     </section>
   )
 }

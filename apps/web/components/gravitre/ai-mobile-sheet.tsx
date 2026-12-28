@@ -55,9 +55,9 @@
  * honestly in the Phase 4 delivery report, not silently absorbed.
  */
 
+import { GravitreMark } from "@/components/brand/gravitre-mark"
 import { useCallback, useRef, type ReactNode } from "react"
 import { Drawer } from "vaul"
-import { NucleoChat } from "@/components/icons/nucleo/semantic"
 import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
 import { cn } from "@/lib/utils"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
@@ -187,11 +187,11 @@ export function GravitreAIMobileSheet({
               ? "inset-0 rounded-none"
               : "h-[100dvh] pb-[var(--snap-point-height,0px)] rounded-t-[var(--g-radius-panel)]",
           )}
-          aria-label="Gravitre AI"
+          aria-label="Gravitre"
         >
-          <Drawer.Title className="sr-only">Gravitre AI</Drawer.Title>
+          <Drawer.Title className="sr-only">Gravitre</Drawer.Title>
           <Drawer.Description className="sr-only">
-            {`Gravitre AI conversation — ${copy.label.toLowerCase()}.`}
+            {`Gravitre conversation, ${copy.label.toLowerCase()}.`}
           </Drawer.Description>
           {!isFullscreen ? (
             <Drawer.Handle
@@ -199,17 +199,17 @@ export function GravitreAIMobileSheet({
               onClick={cycleUp}
               data-gravitre-mobile-sheet-handle=""
               className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-[color:var(--g-surface-2)]"
-              aria-label="Expand Gravitre AI"
+              aria-label="Expand Gravitre"
             />
           ) : null}
           <div className="flex shrink-0 items-center justify-between border-b border-divide px-3 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
               {leadingAction}
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--np-radius-sm)] bg-[color:var(--g-brand-soft)] text-[color:var(--g-brand)]">
-                <NucleoChat className="h-3.5 w-3.5" />
+                <GravitreMark title="" aria-hidden className="h-2.5 text-current" />
               </span>
               <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-[color:var(--g-text-primary)]">Gravitre AI</p>
+                <p className="truncate text-xs font-semibold text-[color:var(--g-text-primary)]">Ask Gravitre</p>
                 {titleAccessory}
               </div>
               <span

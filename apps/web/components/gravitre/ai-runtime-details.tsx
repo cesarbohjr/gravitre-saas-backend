@@ -1,5 +1,7 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
+import { SupportReference } from "@/components/gravitre/support-reference"
 import { useState, type ReactNode } from "react"
 import type { UIMessage } from "ai"
 import type { ChatExecutionResult, ChatPendingTask } from "@/components/gravitre/assistant/chat-execution-panel"
@@ -18,10 +20,10 @@ import { AI_RUNTIME_STATE_COPY, deriveAiRuntimeState, type AiRuntimeState } from
 const INSPECTABLE: ReadonlySet<AiRuntimeState> = new Set(["completed", "failed", "partial", "uncertain", "needs_approval", "blocked"])
 
 const ACTION_LABELS: Record<string, string> = {
-  create_assignment: "Create Gravitre assignment", create_agent: "Create agent",
+  create_assignment: "Create an assignment", create_agent: "Create agent",
   create_workflow: "Create draft workflow", execute_workflow: "Run workflow",
-  run_agent_task: "Run agent task", connector_orchestration: "Multi-step plan",
-  connector_action: "Connected-app action",
+  run_agent_task: "Run agent task", connector_orchestration: "Plan with several steps",
+  connector_action: "Change in a connected app",
 }
 const STATUS_LABELS: Record<string, string> = {
   awaiting_plan_confirm: "Waiting for plan approval", awaiting_step_confirm: "Waiting for step approval",
@@ -58,11 +60,9 @@ export function runtimeInspectorFields({
   executionResult?: ChatExecutionResult | null
   pendingTask?: ChatPendingTask | null
 }) {
-  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant")
   const turn = present([
     { label: "Status", value: AI_RUNTIME_STATE_COPY[state].label },
-    { label: "Conversation", value: conversationId ?? "Not saved yet", mono: Boolean(conversationId) },
-    lastAssistant && { label: "Last reply", value: lastAssistant.id, mono: true },
+    !conversationId && { label: "Conversation", value: "Not saved yet" },
   ])
   const steps = executionResult?.structured?.stepBreakdown ?? []
   const failedSteps = steps.filter((s) => s?.success === false).length
@@ -71,25 +71,19 @@ export function runtimeInspectorFields({
     ? present([
         { label: "Outcome", value: resultState === "completed" ? "Succeeded" : resultState === "failed" ? "Failed" : resultState === "idle" ? undefined : AI_RUNTIME_STATE_COPY[resultState].label },
         { label: "Action", value: executionResult.task_label ?? executionResult.title },
-        executionResult.success === false && { label: "Reason", value: executionResult.body || "The action failed before a more specific reason was returned." },
-        { label: "Integration", value: executionResult.integration ?? undefined },
-        Boolean(executionResult.entity_id) && {
-          label: "Record",
-          value: [executionResult.entity_type, executionResult.entity_id].filter(Boolean).join(" · "),
-          mono: true,
-        },
-        { label: "Run", value: executionResult.structured?.runId ?? undefined, mono: true },
+        executionResult.success === false && { label: "Reason", value: executionResult.body || "No reason was given." },
+        { label: "App", value: plainLabel(executionResult.integration) || undefined },
+        Boolean(executionResult.entity_type) && { label: "Record", value: plainLabel(executionResult.entity_type) },
         steps.length > 0 && { label: "Steps", value: failedSteps ? `${steps.length - failedSteps} of ${steps.length} finished` : `${steps.length} finished` },
       ])
     : []
   const task = pendingTask
     ? present([
         { label: "Action", value: pendingTask.params?.label ?? ACTION_LABELS[pendingTask.type ?? ""] ?? "Requested action" },
-        { label: "Integration", value: pendingTask.params?.integration === "platform" ? "Gravitre" : pendingTask.params?.integration },
-        { label: "Status", value: STATUS_LABELS[pendingTask.status ?? ""] ?? pendingTask.status?.replaceAll("_", " ") },
-        { label: "Risk", value: pendingTask.params?.risk_level },
+        { label: "App", value: pendingTask.params?.integration === "platform" ? "Gravitre" : plainLabel(pendingTask.params?.integration) || undefined },
+        { label: "Status", value: STATUS_LABELS[pendingTask.status ?? ""] ?? (plainLabel(pendingTask.status) || undefined) },
+        { label: "Risk", value: plainLabel(pendingTask.params?.risk_level) || undefined },
         { label: "Reason", value: pendingTask.params?.approval_reason },
-        { label: "Approval", value: pendingTask.params?.approval_id, mono: true },
       ])
     : []
   return { turn, result, task }
@@ -157,15 +151,15 @@ export function GravitreAIRuntimeDetails({
           {state === "failed" ? (
             executionResult?.success === false ? (
               <GravitreInspectorNotice tone="error" title="The requested action did not complete">
-                Gravitre received the turn, but the action itself failed. The Result section below shows the action and record that failed; retry only after the underlying integration or action error is resolved.
+                Gravitre got your message, but the action failed. Fix the problem below before you try again.
               </GravitreInspectorNotice>
             ) : failedSend?.answered ? (
               <GravitreInspectorNotice tone="error" title="Gravitre didn’t answer this message">
-                {failedSend.reason.replace(/[.!?]+$/, "")}. Gravitre replied with this before any answer started, so nothing was run for this message. Send it again once this is resolved.
+                {failedSend.reason.replace(/[.!?]+$/, "")}. Nothing was run for this message. Send it again once this is fixed.
               </GravitreInspectorNotice>
             ) : (
-              <GravitreInspectorNotice tone="error" title="The reply connection ended before completion was confirmed">
-                Gravitre did not receive a reliable browser-side completion signal. Reopen the conversation to recover any reply that was saved before retrying the action.
+              <GravitreInspectorNotice tone="error" title="The reply was cut off">
+                It may still have finished. Reopen the conversation to check before you try again.
               </GravitreInspectorNotice>
             )
           ) : state === "needs_approval" || state === "blocked" ? (
@@ -173,11 +167,11 @@ export function GravitreAIRuntimeDetails({
               Approve or reject in the conversation. Nothing runs from this panel.
             </GravitreInspectorNotice>
           ) : null}
-          <GravitreInspectorSection title="Turn">
+          <GravitreInspectorSection title="This message">
             <GravitreInspectorFields fields={turn} />
           </GravitreInspectorSection>
           {task.length > 0 ? (
-            <GravitreInspectorSection title="Pending action">
+            <GravitreInspectorSection title="Waiting">
               <GravitreInspectorFields fields={task} />
             </GravitreInspectorSection>
           ) : null}
@@ -186,6 +180,15 @@ export function GravitreAIRuntimeDetails({
               <GravitreInspectorFields fields={result} />
             </GravitreInspectorSection>
           ) : null}
+          <SupportReference
+            ids={{
+              Conversation: conversationId,
+              Reply: [...messages].reverse().find((m) => m.role === "assistant")?.id,
+              Record: executionResult?.entity_id,
+              Run: executionResult?.structured?.runId,
+              Approval: pendingTask?.params?.approval_id,
+            }}
+          />
         </GravitreInspector>
       ) : null}
     </>

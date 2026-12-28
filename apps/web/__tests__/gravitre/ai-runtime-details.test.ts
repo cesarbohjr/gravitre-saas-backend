@@ -41,9 +41,9 @@ describe("runtime inspector", () => {
     const { turn, result, task } = runtimeInspectorFields({ state: "completed", conversationId: "c-1", messages })
     expect(turn.map((f) => [f.label, f.value])).toEqual([
       ["Status", "Completed"],
-      ["Conversation", "c-1"],
-      ["Last reply", "a-1"],
     ])
+    // Conversation and reply ids are copied for support, never listed.
+    expect(JSON.stringify(turn)).not.toMatch(/c-1|a-1/)
     expect(result).toEqual([])
     expect(task).toEqual([])
   })

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { ART } from "../art"
-import { lockNote, policyLine, slaLine, titleCase, whatWillHappen, type Approval, type DetailRow } from "@web/components/approvals/decision-queue/model"
+import { approveOffered, cannotApproveNote, exactRequest, isWorkflowGate, lockNote, policyLine, titleCase, whatWillHappen, whoDecides, type Approval, type DetailRow } from "@web/components/approvals/decision-queue/model"
 import { useStore } from "../store"
 import { AgentAvatar, Empty, ErrorLine, Logo } from "../ui"
-import { age } from "../lib/model"
+import { askedFor, askedLine, dueLine, rowMeta } from "../lib/decision"
+import { age, systemName } from "../lib/model"
 import { identityOf } from "../lib/identity"
 import { approvalFailure, approvalOutcomeUnknown } from "../lib/receipt"
 import { missingApproval } from "../lib/open-links"
@@ -11,12 +12,13 @@ import { missingApproval } from "../lib/open-links"
 type Priority = "all" | "high" | "medium" | "low"
 
 /** Rows that describe the request rather than a value it writes. */
-const META_TERMS = new Set(["Action", "App", "Tool", "Workflow", "Environment", "Approvals needed", "Proposed on", "Impact", "Run"])
+const META_TERMS = new Set(["Action", "App", "Workflow", "Environment", "Approvals needed", "Proposed on", "Impact", "Run"])
 
-function approvers(a: Approval, canApprove: boolean): string {
+/** The roles that may decide, and whether that includes the person here: only when Core said so for this request. */
+function approvers(a: Approval): string {
   const roles = a.policy?.approverRoles
-  const who = roles && roles.length ? roles.map((r) => `${titleCase(r)}s`).join(", ") : a.policy?.source === "extension_confirm" ? "The person who proposed it, or Admins" : "Admins"
-  return canApprove ? `${who} · you` : who
+  const who = roles && roles.length ? roles.map((r, i) => (i ? `${r.replace(/_/g, " ").toLowerCase()}s` : `${titleCase(r)}s`)).join(roles.length === 2 ? " and " : ", ") : a.policy?.source === "extension_confirm" ? "The person who proposed it, or admins" : "Admins"
+  return a.viewerCanApprove === true ? `${who} (including you)` : who
 }
 
 function oldestFirst(a: Approval, b: Approval) {
@@ -24,7 +26,7 @@ function oldestFirst(a: Approval, b: Approval) {
 }
 
 export function Approvals() {
-  const { approvals, history, holding, nav, api, toast, refresh, go, web, agents, approveWithUndo, canApprove, decisionUnconfirmed } = useStore()
+  const { approvals, history, holding, nav, api, toast, refresh, go, web, agents, approveWithUndo, canApprove, decisionUnconfirmed, me } = useStore()
   const [priority, setPriority] = useState<Priority>("all")
   const [selected, setSelected] = useState<string | null>(nav.select ?? null)
   const [rejecting, setRejecting] = useState(false)
@@ -73,7 +75,7 @@ export function Approvals() {
 
   const approve = useCallback(
     (a: Approval) => {
-      if (!canApprove) return
+      if (!canApprove || !approveOffered(a)) return
       move(1)
       if (rows.length === 1 || rows[rows.length - 1].id === a.id) move(-1)
       approveWithUndo(a)
@@ -85,13 +87,13 @@ export function Approvals() {
     async (a: Approval) => {
       if (busy) return
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        toast(`You're offline, so the rejection for ${a.title} wasn't sent. It's still waiting for you.`, "error")
+        toast(`You're offline, so the rejection for ${askedFor(a)} wasn't sent. It's still waiting.`, "error")
         return
       }
       setBusy(true)
       try {
         await api.reject(a.id, reason.trim())
-        toast(`Rejected: ${a.title}`)
+        toast(`Rejected: ${askedFor(a)}`)
         setRejecting(false)
         setReason("")
         move(1)
@@ -128,11 +130,16 @@ export function Approvals() {
 
   const detail: DetailRow[] = sel ? whatWillHappen(sel) : []
   const fields = detail.filter((r) => !META_TERMS.has(r.term))
-  const meta = detail.filter((r) => META_TERMS.has(r.term) && r.term !== "Tool")
-  const sla = sel ? slaLine(sel) : null
+  // Kept only when it tells the approver something: the run has its own button, and production is the normal place.
+  const meta = detail.filter((r) => META_TERMS.has(r.term) && r.term !== "Run" && !(r.term === "Approvals needed" && r.value === "1"))
+  const heading = sel ? askedFor(sel) : ""
+  const exact = sel ? exactRequest(sel) : null
+  const due = sel ? dueLine(sel) : null
+  const run = sel ? isWorkflowGate(sel) : false
+  const app = sel ? sel.context.integration || sel.steps.find((s) => s.access === "write")?.app || null : null
+  const offered = sel ? approveOffered(sel) : false
   const who = sel ? identityOf(agents, sel.requestedBy) : null
   const shownFields = expanded ? fields : fields.slice(0, 6)
-  const subject = sel ? [sel.context.integration ? titleCase(sel.context.integration) : null, sel.context.label || sel.context.entity || null].filter(Boolean).join(" · ") : ""
   const convName = convId ? convTitle[convId] || "Open the conversation" : null
 
   return (
@@ -153,7 +160,7 @@ export function Approvals() {
         </div>
         <div className="scroll" style={{ flex: 1, padding: "0 8px 8px", display: "flex", flexDirection: "column", gap: 2 }}>
           {approvals.error && !approvals.at ? <ErrorLine message={approvals.error} onRetry={() => void refresh("approvals")} /> : null}
-          {rows.length === 0 ? <div className="sub" style={{ padding: 12 }}>{approvals.at ? (all.length ? "Nothing at this priority." : "Nothing is waiting on you.") : "Loading…"}</div> : null}
+          {rows.length === 0 ? <div className="sub" style={{ padding: 12 }}>{approvals.at ? (all.length ? "Nothing at this priority." : "Nothing is waiting.") : "Loading…"}</div> : null}
           {rows.map((a) => (
             <button
               key={a.id}
@@ -167,70 +174,70 @@ export function Approvals() {
               <AgentAvatar id={identityOf(agents, a.requestedBy)} size={26} />
               <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
                 <span style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                  <span className="ell" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
-                    {a.title}
+                  <span className="wrap" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
+                    {askedFor(a)}
                   </span>
-                  <span className="sub">{age(a.requestedAt)}</span>
+                  <span className="sub" style={{ whiteSpace: "nowrap" }}>{age(a.requestedAt)}</span>
                 </span>
-                <span className="sub ell">{canApprove ? `${a.requestedBy} · ${policyLine(a)}` : "Your role can't approve changes"}</span>
+                <span className="sub wrap">{rowMeta(a)}</span>
               </span>
-              <Logo system={a.context.integration} />
+              <Logo system={a.context.integration || a.steps.find((s) => s.access === "write")?.app || null} />
             </button>
           ))}
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "10px 14px", borderTop: "1px solid var(--bs)" }} className="sub">
           <span className="kbd">J</span>
           <span className="kbd">K</span> move <span style={{ width: 6 }} />
-          <span className="kbd">E</span> expand changes
+          <span className="kbd">E</span> show all changes
         </div>
       </section>
       {sel && who ? (
         <section className="dpane" aria-label="Approval detail">
           <div className="scroll fade" key={sel.id} style={{ flex: 1 }}>
             <div className="dhead">
+              <span className="eyebrow">Approval</span>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span className={`pill ${sla?.breached ? "st-fail" : "st-wait"}`}>
+                <span className={`pill ${due?.late ? "st-fail" : "st-wait"}`}>
                   <span className="dot" />
-                  {sla?.breached ? sla.text : `Waiting on you · ${age(sel.requestedAt) || "now"}`}
+                  {due?.text ?? "Waiting for a decision"}
                 </span>
+                {canApprove ? <span className="sub">{whoDecides(sel)}</span> : null}
                 <span style={{ flex: 1 }} />
                 <button className="mlink" onClick={() => web(`/trust-safety?tab=approvals&id=${encodeURIComponent(sel.id)}`)}>
-                  Open in Trust &amp; Safety ↗
+                  Open on web ↗
                 </button>
               </div>
-              <h2>{sel.title}</h2>
+              <h2>{heading}</h2>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--t2)" }}>
                 <AgentAvatar id={who} size={18} />
-                <span>
-                  Requested by {sel.requestedBy}
-                  {sel.description && sel.description !== sel.title ? ` · ${sel.description}` : ""}
-                </span>
+                <span>{askedLine(sel)}</span>
               </span>
+              {/* What the person wrote with it. Core's own "Workflow execution approval" says nothing. */}
+              {sel.description && sel.description !== heading && !/^workflow execution approval$/i.test(sel.description) ? <span style={{ fontSize: 13, color: "var(--t2)" }}>{sel.description}</span> : null}
             </div>
             <div style={{ padding: "16px 24px 24px", display: "flex", flexDirection: "column", gap: 14 }}>
               <div className="card" style={{ overflow: "hidden" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px" }}>
-                  <Logo system={sel.context.integration} fallback="·" style={{ width: 28, height: 28, fontSize: 10 }} />
-                  <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-                    <span className="ell" style={{ fontSize: 14, fontWeight: 600 }}>
-                      {subject || (meta.find((m) => m.term === "Action")?.value ?? "What happens if you approve")}
-                    </span>
+                <div className="sech">
+                  {app ? <Logo system={app} style={{ width: 28, height: 28, fontSize: 10 }} /> : null}
+                  <div className="wrap" style={{ flex: 1, display: "flex", flexDirection: "column" }}>
+                    <h3 style={{ fontSize: 14, color: "var(--t1)" }}>What will happen</h3>
                     <span className="sub">
-                      {fields.length ? `${fields.length} ${fields.length === 1 ? "field changes" : "fields change"}` : meta.find((m) => m.term === "Action")?.value || "Details weren't reported"}
+                      {[app ? systemName(app) : null, run ? (sel.steps.length ? `${sel.steps.length} ${sel.steps.length === 1 ? "step" : "steps"}` : null) : meta.find((m) => m.term === "Action")?.value].filter(Boolean).join(" · ") || "The details weren't reported"}
                     </span>
                   </div>
                   {sel.context.runId ? (
                     <button className="link" onClick={() => web(`/runs/${encodeURIComponent(sel.context.runId!)}`)}>
-                      View run ↗
+                      Open the run ↗
                     </button>
                   ) : null}
                 </div>
-                {fields.length ? (
+                {/* A run's one change is already the heading; only what the heading leaves out is listed. */}
+                {fields.length && !(fields.length === 1 && fields[0].value === heading) ? (
                   <table className="difft">
                     <thead>
                       <tr>
-                        <th style={{ width: "36%" }}>Field</th>
-                        <th>After approval</th>
+                        <th style={{ width: "36%" }}>{run ? "Kind" : "Field"}</th>
+                        <th>{run ? "Change" : "After approval"}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -257,23 +264,29 @@ export function Approvals() {
                         <span className="sub mono">{i + 1}</span>
                         <span style={{ flex: 1 }}>{s.text}</span>
                         {s.app ? <Logo system={s.app} /> : null}
-                        {s.access === "write" ? <span className="pill st-wait" style={{ height: 18, fontSize: 11 }}>Writes</span> : null}
+                        {s.access === "write" ? <span className="pill st-wait" style={{ height: 18, fontSize: 11 }}>Makes a change</span> : null}
                       </span>
                     ))}
                   </div>
                 ) : null}
+                {exact ? (
+                  <details className="exact">
+                    <summary>Exact values</summary>
+                    <pre tabIndex={0} aria-label="Exact values">{exact}</pre>
+                  </details>
+                ) : null}
               </div>
               <div className="card" style={{ overflow: "hidden" }}>
-                <div className="sech" style={{ paddingBottom: 10 }}>
+                <div className="sech">
                   <h2>Why this needs approval</h2>
                 </div>
                 <div className="kv">
-                  <span>Policy</span>
+                  <span>Rule</span>
                   <span>{policyLine(sel)}</span>
                 </div>
                 <div className="kv">
                   <span>Who can approve</span>
-                  <span>{approvers(sel, canApprove)}</span>
+                  <span>{approvers(sel)}</span>
                 </div>
                 {sel.context.riskLevel ? (
                   <div className="kv">
@@ -314,7 +327,7 @@ export function Approvals() {
                     rows={2}
                     autoFocus
                     className="field"
-                    placeholder={`${sel.requestedBy} sees your reason and can replan`}
+                    placeholder={`${sel.requestedBy} sees your reason`}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                     onKeyDown={(e) => {
@@ -324,10 +337,10 @@ export function Approvals() {
                     style={{ height: "auto", padding: "8px 10px", resize: "none" }}
                   />
                   <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                    <button className="btn btn-q btn-sm" onClick={() => setRejecting(false)}>
+                    <button className="btn btn-q btn-lg" onClick={() => setRejecting(false)}>
                       Cancel
                     </button>
-                    <button className="btn btn-dp btn-sm" disabled={busy} onClick={() => void reject(sel)}>
+                    <button className="btn btn-dp btn-lg" disabled={busy} onClick={() => void reject(sel)}>
                       Reject
                     </button>
                   </div>
@@ -337,14 +350,16 @@ export function Approvals() {
           </div>
           <div className="dfoot">
             <span className="sub" style={{ flex: 1 }}>
-              {canApprove ? lockNote(sel) : "Your role can't approve changes in this workspace. An admin can."}
+              {!canApprove ? "Your role can't approve changes in this workspace. An admin can." : offered ? lockNote(sel) : cannotApproveNote(sel, me?.userId ?? null)}
             </span>
             <button className="btn btn-d btn-lg" disabled={busy || !canApprove} onClick={() => setRejecting(true)}>
               Reject <span className="kbd">R</span>
             </button>
-            <button className="btn btn-p btn-lg" disabled={busy || !canApprove} onClick={() => approve(sel)}>
-              Approve <span className="kbd">A</span>
-            </button>
+            {offered ? (
+              <button className="btn btn-p btn-lg" disabled={busy || !canApprove} onClick={() => approve(sel)}>
+                Approve <span className="kbd">A</span>
+              </button>
+            ) : null}
           </div>
         </section>
       ) : asked ? (
@@ -357,7 +372,7 @@ export function Approvals() {
               {asked.kind === "holding"
                 ? "It runs when the undo window closes. Use Undo in the message at the bottom to stop it."
                 : asked.kind === "decided"
-                  ? "Nothing was decided from this link. See the decision in Trust & Safety."
+                  ? "Nothing was decided from this link. See the decision on the web."
                   : "It may have been decided by someone else, withdrawn or expired. Nothing was decided from this link."}
             </p>
             <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
@@ -367,14 +382,14 @@ export function Approvals() {
                 </button>
               ) : null}
               <button className="mlink" onClick={() => web(`/trust-safety?tab=approvals&id=${encodeURIComponent(nav.select || "")}`)}>
-                Open in Trust &amp; Safety ↗
+                Open on web ↗
               </button>
             </div>
           </div>
         </section>
       ) : (
         <section className="dpane">
-          {approvals.at ? <Empty art={ART.checklist} title="All clear" body="No decisions are waiting. New requests appear the moment an agent pauses for a person." /> : null}
+          {approvals.at ? <Empty art={ART.checklist} title="All clear" body="Nothing is waiting for a decision. New requests show here." /> : null}
         </section>
       )}
     </div>

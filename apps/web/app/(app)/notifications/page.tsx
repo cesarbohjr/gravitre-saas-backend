@@ -4,13 +4,16 @@ import { useRef, useState } from "react"
 import useSWR from "swr"
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
 import { AppShell } from "@/components/gravitre/app-shell"
-import { GravitreMetric, GravitrePageHeader } from "@/components/gravitre/nodus-product"
+import { WsPage } from "@/components/workspace/ws-page"
+import { WsArt } from "@/components/workspace/ws-art"
+import { groupNotifications, notificationText, notificationTime } from "@/lib/notification-rows"
+import "@/components/workspace/ops-v4.css"
+import "./notifications.css"
 import { Illustration } from "@/components/gravitre/illustration"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import {
-  Bell,
   Check,
   CheckCircle2,
   AlertCircle,
@@ -95,22 +98,6 @@ const typeConfig = {
   },
 }
 
-function formatRelativeTime(timestamp: string): string {
-  const date = new Date(timestamp)
-  if (Number.isNaN(date.getTime())) return "Time not reported"
-  const now = new Date()
-  const diffMs = now.getTime() - date.getTime()
-  const diffMins = Math.floor(diffMs / 60000)
-  const diffHours = Math.floor(diffMs / 3600000)
-  const diffDays = Math.floor(diffMs / 86400000)
-
-  if (diffMins < 1) return "Just now"
-  if (diffMins < 60) return `${diffMins}m ago`
-  if (diffHours < 24) return `${diffHours}h ago`
-  if (diffDays < 7) return `${diffDays}d ago`
-  return date.toLocaleDateString()
-}
-
 export default function NotificationsPage() {
   const { user } = useAuth()
   const reduceMotion = useReducedMotion()
@@ -136,6 +123,7 @@ export default function NotificationsPage() {
     return createdAt.toDateString() === new Date().toDateString()
   }).length
   const metricUnavailable = isLoading ? "—" : "Not reported"
+  const rows = groupNotifications(filteredNotifications, (n) => ({ title: n.title, body: n.body, url: n.url, read: n.is_read }))
 
   // Serialize inbox mutations, including rapid repeated clicks before React renders.
   const perform = async (operation: () => Promise<void>) => {
@@ -151,19 +139,22 @@ export default function NotificationsPage() {
       setPending(false)
     }
   }
-  const markAsRead = (id: string) => {
-    if (error || !notifications.some((n) => n.id === id && !n.is_read)) return
+  const markAsRead = (group: string[]) => {
+    const ids = group.filter((id) => notifications.some((n) => n.id === id && !n.is_read))
+    if (error || ids.length === 0) return
     return perform(async () => {
-      await notificationsApi.markRead(id)
-      await mutate((prev) => {
-        if (!prev) return prev
-        const wasUnread = prev.notifications.some((n) => n.id === id && !n.is_read)
-        return {
-          ...prev,
-          unread_count: wasUnread ? Math.max(prev.unread_count - 1, 0) : prev.unread_count,
-          notifications: prev.notifications.map((n) => n.id === id ? { ...n, is_read: true } : n),
-        }
-      }, { revalidate: false })
+      for (const id of ids) {
+        await notificationsApi.markRead(id)
+        await mutate((prev) => {
+          if (!prev) return prev
+          const wasUnread = prev.notifications.some((n) => n.id === id && !n.is_read)
+          return {
+            ...prev,
+            unread_count: wasUnread ? Math.max(prev.unread_count - 1, 0) : prev.unread_count,
+            notifications: prev.notifications.map((n) => n.id === id ? { ...n, is_read: true } : n),
+          }
+        }, { revalidate: false })
+      }
     })
   }
   const markAllAsRead = () => perform(async () => {
@@ -174,17 +165,19 @@ export default function NotificationsPage() {
     } : prev, { revalidate: false })
     toast.success("All notifications marked as read")
   })
-  const deleteNotification = (id: string) => perform(async () => {
-    await notificationsApi.delete(id)
-    await mutate((prev) => {
-      if (!prev) return prev
-      const deleted = prev.notifications.find((n) => n.id === id)
-      return {
-        ...prev,
-        unread_count: deleted && !deleted.is_read ? Math.max(prev.unread_count - 1, 0) : prev.unread_count,
-        notifications: prev.notifications.filter((n) => n.id !== id),
-      }
-    }, { revalidate: false })
+  const deleteNotification = (ids: string[]) => perform(async () => {
+    for (const id of ids) {
+      await notificationsApi.delete(id)
+      await mutate((prev) => {
+        if (!prev) return prev
+        const deleted = prev.notifications.find((n) => n.id === id)
+        return {
+          ...prev,
+          unread_count: deleted && !deleted.is_read ? Math.max(prev.unread_count - 1, 0) : prev.unread_count,
+          notifications: prev.notifications.filter((n) => n.id !== id),
+        }
+      }, { revalidate: false })
+    }
   })
   const archiveLoaded = () => perform(async () => {
     const ids = notifications.map((n) => n.id)
@@ -201,7 +194,7 @@ export default function NotificationsPage() {
     }, { revalidate: false })
     const failed = ids.length - archived.size
     if (failed) toast.error(`${failed} notification${failed === 1 ? "" : "s"} could not be archived. Try again.`)
-    else toast.success("Loaded notifications archived")
+    else toast.success("Notifications archived")
   })
 
   if (!user) {
@@ -220,31 +213,38 @@ export default function NotificationsPage() {
 
   return (
     <AppShell title="Notifications">
-      <div className="flex min-h-0 flex-col md:h-full" data-composition="operate">
-        <GravitrePageHeader
-          title="Notifications"
-          description="Review updates, open the work, and resolve what needs your attention."
-          family="operating"
-          icon={<Bell className="h-5 w-5" />}
-          actions={<>
-            <Button variant="outline" className="min-h-11 gap-2" onClick={markAllAsRead}
-              disabled={pending || isLoading || !!error || unreadCount === null || unreadCount === 0}>
-              <MailOpen className="h-4 w-4" />Mark all read
-            </Button>
-            <Button asChild variant="ghost" className="min-h-11 gap-2">
-              <Link href="/settings?section=notifications"><Settings className="h-4 w-4" />Settings</Link>
-            </Button>
-          </>}
-        >
-          <section aria-label="Inbox summary" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <GravitreMetric label="Unread" value={error ? "Not reported" : unreadCount ?? metricUnavailable}
-              hint="Across your inbox" warning={!error && (unreadCount ?? 0) > 0} />
-            <GravitreMetric label="Today" value={data && !error ? todayCount : metricUnavailable} hint="Received since midnight" />
-            <GravitreMetric label="Recent" value={data && !error ? notifications.length : metricUnavailable} hint="Latest 200 at most" />
-          </section>
-        </GravitrePageHeader>
+      <WsPage wide={false}>
+      <div className="ov-page ntf-page" data-composition="operate">
+        <section className="ov-hero" aria-labelledby="notifications-title">
+          <WsArt className="ov-hero-art" src="/illustrations/ws-approvals-inbox-tray.svg"
+            status={error || unreadCount === null ? null : unreadCount ? `${unreadCount} unread` : "All read"} tone={unreadCount ? "amber" : "green"} />
+          <div className="ov-hero-copy">
+            <div className="ov-hero-eb"><span className="ov-eyebrow">Inbox</span></div>
+            <h1 id="notifications-title">Notifications</h1>
+            <p className="ov-lead">What changed, and what needs you.</p>
+            <section aria-label="Inbox summary" className="ov-stats">
+              {([
+                ["Unread", error ? "Not reported" : unreadCount ?? metricUnavailable],
+                ["Today", data && !error ? todayCount : metricUnavailable],
+                ["Recent", data && !error ? notifications.length : metricUnavailable],
+              ] as const).map(([label, value]) => (
+                <div key={label} className={cn("ov-stat", label === "Unread" && !error && (unreadCount ?? 0) > 0 && "amber")}>
+                  <span className="k">{label}</span>
+                  <span className={cn("v", typeof value === "string" && "words")}>{value}</span>
+                </div>
+              ))}
+            </section>
+            <div className="ov-actions">
+              <button type="button" className="ov-btn" onClick={markAllAsRead}
+                disabled={pending || isLoading || !!error || unreadCount === null || unreadCount === 0}>
+                <MailOpen className="h-4 w-4" aria-hidden />Mark all read
+              </button>
+              <Link className="ov-btn quiet" href="/settings?section=notifications"><Settings className="h-4 w-4" aria-hidden />Notification settings</Link>
+            </div>
+          </div>
+        </section>
 
-        <div className="flex flex-col px-4 pb-4 sm:px-6 md:min-h-0 md:flex-1">
+        <div className="flex flex-col">
           <div className="flex flex-wrap items-center gap-3 py-3">
             <div role="group" aria-label="Read status" className="flex rounded-lg border border-border bg-card p-1">
               {(["all", "unread", "read"] as const).map((f) => (
@@ -266,48 +266,50 @@ export default function NotificationsPage() {
               </select>
             </label>
             {notifications.length > 0 && <Button variant="ghost" className="min-h-11 gap-2 sm:ml-auto"
-              disabled={pending || !!error} onClick={archiveLoaded}><Archive className="h-4 w-4" />Archive loaded</Button>}
+              disabled={pending || !!error} onClick={archiveLoaded}><Archive className="h-4 w-4" />{`Archive all ${notifications.length}`}</Button>}
           </div>
-          <p className="mb-3 text-xs text-muted-foreground">Showing up to 200 recent notifications. Filters apply to this list; the unread count covers your whole inbox.</p>
           {error && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-card p-4">
             <Illustration name="moment-error" width={96} className="hidden shrink-0 sm:block" />
-            <p className="flex-1 text-sm">Could not load notifications. {data ? "Showing previously loaded updates." : "Try again to see your inbox."}</p>
+            <p className="flex-1 text-sm">Could not load notifications. {data ? "Showing previously loaded updates." : "Try again."}</p>
             <Button variant="outline" className="min-h-11" onClick={() => void mutate()} disabled={pending}>Retry</Button>
           </div>}
-          <div aria-label="Notifications" aria-busy={isLoading || pending} className="rounded-xl border border-border bg-card md:min-h-0 md:flex-1 md:overflow-y-auto">
-            {isLoading ? <p role="status" className="p-6 text-sm text-muted-foreground">Loading notifications...</p>
+          <div aria-label="Notifications" aria-busy={isLoading || pending} className="overflow-hidden rounded-2xl border border-border bg-card">
+            {isLoading ? <p role="status" className="p-6 text-sm text-muted-foreground">Loading notifications…</p>
               : filteredNotifications.length === 0 ? (!error && <div className="px-4 py-16 text-center">
                 <Illustration name={filter !== "all" || typeFilter ? "moment-focus-time" : "moment-all-clear"} width={170} className="mx-auto mb-4" />
                 <p className="text-sm font-medium">{filter !== "all" || typeFilter ? "No matching notifications" : "No notifications"}</p>
-                <p className="mt-1 text-sm text-muted-foreground">{filter !== "all" || typeFilter ? "Try changing your filters." : "Your recent inbox is empty."}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{filter !== "all" || typeFilter ? "Try fewer filters." : "Updates about your runs and approvals appear here."}</p>
               </div>) : <AnimatePresence initial={false}>
-                {filteredNotifications.map((notification) => {
+                {rows.map(({ row: notification, ids, unread }) => {
+                  const title = notificationText(notification.title) || "Update"
+                  const body = notificationText(notification.body)
                   const config = typeConfig[notification.type] ?? typeConfig.system
                   const Icon = config.icon
                   return <motion.article key={notification.id} data-notification-id={notification.id}
                     initial={reduceMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }}
                     exit={reduceMotion ? undefined : { opacity: 0 }} transition={{ duration: reduceMotion ? 0 : 0.18 }}
                     className={cn("flex flex-col gap-2 border-b border-border p-4 last:border-b-0 sm:flex-row sm:items-start sm:gap-4",
-                      !notification.is_read && "bg-[color:var(--g-brand-soft)]/30")}>
-                    <Link href={notification.url || "/notifications"} onClick={() => void markAsRead(notification.id)}
+                      unread && "bg-[color:var(--g-brand-soft)]/30")}>
+                    <Link href={notification.url || "/notifications"} onClick={() => void markAsRead(ids)}
                       className="flex min-w-0 flex-1 gap-3 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[color:var(--g-brand)]">
                       <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-lg", config.bg)}><Icon className={cn("h-5 w-5", config.color)} /></div>
                       <div className="min-w-0 flex-1">
                         <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                          <span>{config.label}</span><span className={!notification.is_read ? "font-medium text-[color:var(--g-brand-active)]" : undefined}>{notification.is_read ? "Read" : "Unread"}</span>
-                          <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" />{formatRelativeTime(notification.created_at)}</span>
+                          <span>{config.label}</span><span className={unread ? "font-medium text-[color:var(--g-brand-active)]" : undefined}>{unread ? "Unread" : "Read"}</span>
+                          <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" />{notificationTime(notification.created_at)}</span>
+                          {ids.length > 1 ? <span>{ids.length} times</span> : null}
                         </div>
-                        <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">{notification.title}</p>
-                        <p className="mt-1 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{notification.body}</p>
+                        <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">{title}</p>
+                        {body && body !== title ? <p className="mt-1 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{body}</p> : null}
                       </div>
                     </Link>
                     <div className="flex shrink-0 items-center gap-1 pl-[52px] sm:pl-0">
-                      {!notification.is_read && <Button variant="ghost" className="min-h-11 min-w-11 gap-1.5 px-2"
-                        aria-label={`Mark as read: ${notification.title}`} disabled={pending || !!error} onClick={() => void markAsRead(notification.id)}>
+                      {unread && <Button variant="ghost" className="min-h-11 min-w-11 gap-1.5 px-2"
+                        aria-label={`Mark as read: ${title}`} disabled={pending || !!error} onClick={() => void markAsRead(ids)}>
                         <Check className="h-4 w-4" /><span className="sm:sr-only">Mark read</span>
                       </Button>}
                       <Button variant="ghost" className="min-h-11 min-w-11 gap-1.5 px-2 hover:text-destructive"
-                        aria-label={`Delete notification: ${notification.title}`} disabled={pending || !!error} onClick={() => void deleteNotification(notification.id)}>
+                        aria-label={`Delete notification: ${title}`} disabled={pending || !!error} onClick={() => void deleteNotification(ids)}>
                         <Trash2 className="h-4 w-4" /><span className="sm:sr-only">Delete</span>
                       </Button>
                     </div>
@@ -315,8 +317,10 @@ export default function NotificationsPage() {
                 })}
               </AnimatePresence>}
           </div>
+          {notifications.length >= 200 ? <p className="mt-3 text-xs text-muted-foreground">Showing the latest 200.</p> : null}
         </div>
       </div>
+      </WsPage>
     </AppShell>
   )
 }

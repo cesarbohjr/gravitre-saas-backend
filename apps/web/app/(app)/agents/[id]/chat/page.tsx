@@ -7,9 +7,11 @@
  * The page sets agent scope and summons the canonical Gravitre AI workspace.
  */
 
+import { TYPE } from "@/lib/design-system"
 import { use, useEffect } from "react"
 import Link from "next/link"
 import useSWR from "swr"
+import { agentDisplayName } from "@/lib/agents-roster"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { CenteredLoader } from "@/components/gravitre/gravitre-loader"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
@@ -66,7 +68,7 @@ export default function AgentChatPage({
       <AppShell title="Agent chat">
         <div className="p-6">
           <Illustration name={error ? "moment-error" : "moment-focus-time"} width={150} className="mb-4" />
-          {error ? <WorkSectionErrorCard title="Could not load agent" error={error} onRetry={() => void mutate()} /> : <p className="text-sm text-[color:var(--g-text-secondary)]">Agent not found or you don&apos;t have access.</p>}
+          {error ? <WorkSectionErrorCard title="Could not load agent" error={error} onRetry={() => void mutate()} /> : <p className="text-sm text-[color:var(--g-text-secondary)]">This agent doesn&apos;t exist, or you don&apos;t have access to it.</p>}
           <Link href="/agents" className="mt-3 inline-block text-sm font-medium text-[color:var(--g-brand)]">
             Back to AI Team
           </Link>
@@ -82,20 +84,17 @@ export default function AgentChatPage({
         data-gravitre-agent-chat-scope={agent.id}
       >
         {error ? <WorkSectionErrorCard title="Could not refresh agent" error={error} onRetry={() => void mutate()} /> : null}
-        <p className="text-xs font-medium text-[color:var(--g-text-tertiary)]">
-          Talking to this agent
-        </p>
+        <p className={TYPE.eyebrow}>AI Team</p>
         <h1 className="mt-2 font-sans text-2xl font-medium tracking-tight text-[color:var(--g-text-primary)]">
-          {agent.name}
+          {agentDisplayName(agent.name)}
         </h1>
-        <p className="mt-1 max-w-xl text-sm text-[color:var(--g-text-secondary)]">
-          {agent.role ? `${agent.role}. ` : ""}
-          Gravitre AI is scoped to this agent in your workspace.
-        </p>
+        {agent.role ? (
+          <p className="mt-1 max-w-xl text-sm text-[color:var(--g-text-secondary)]">{agent.role}</p>
+        ) : null}
         {canonicalPresentation === "minimized" ? (
           <div className="mt-4">
             <Button type="button" className="min-h-11" onClick={() => restoreFromHelper()}>
-              Continue talking to {agent.name}
+              Continue talking to {agentDisplayName(agent.name)}
             </Button>
           </div>
         ) : null}

@@ -15,16 +15,16 @@ describe("Wave E visibility helpers", () => {
   it("health labels map to executive-friendly text", () => {
     expect(healthLabelText("healthy")).toBe("Healthy")
     expect(healthLabelText("needs_attention")).toBe("Needs attention")
-    expect(healthLabelText("insufficient_data")).toBe("Insufficient data")
+    expect(healthLabelText("insufficient_data")).toBe("Not enough data yet")
   })
 
   it("learning level labels never expose internal reasoning", () => {
     expect(learningLevelLabel("high")).toBe("High confidence")
-    expect(learningLevelLabel("insufficient_data")).toBe("Insufficient data")
+    expect(learningLevelLabel("insufficient_data")).toBe("Not enough data yet")
   })
 
   it("executive score labels stay honest about insufficient data", () => {
-    expect(scoreLabelText("insufficient_data")).toBe("Insufficient data")
+    expect(scoreLabelText("insufficient_data")).toBe("Not enough data yet")
   })
 })
 

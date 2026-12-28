@@ -1,5 +1,6 @@
 "use client"
 
+import { personName } from "@/lib/display-names"
 import { useMemo, useState } from "react"
 import useSWR from "swr"
 import Link from "next/link"
@@ -110,12 +111,12 @@ export default function PlatformCsWorkspacePage() {
     try {
       const result = await platformApi.backfillHealthSnapshots({ limit: 25, lookbackDays: 30 })
       await mutate()
-      toast.success(`Backfilled ${result.backfilled} tenant snapshot${result.backfilled === 1 ? "" : "s"}`)
+      toast.success(`${result.backfilled} health check${result.backfilled === 1 ? "" : "s"} added`)
       if (result.errors.length > 0) {
-        toast.warning(`${result.errors.length} org(s) failed during backfill`)
+        toast.warning(`${result.errors.length} customer${result.errors.length === 1 ? "" : "s"} couldn’t be checked`)
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Snapshot backfill failed")
+      toast.error(err instanceof Error ? err.message : "Could not run the health checks")
     } finally {
       setBackfilling(false)
     }
@@ -128,12 +129,12 @@ export default function PlatformCsWorkspacePage() {
           <ShieldAlert className="h-10 w-10 mx-auto text-muted-foreground" />
           <h1 className="text-lg font-semibold">Platform access required</h1>
           <p className="text-sm text-muted-foreground">
-            Cross-org CS workspace is limited to Gravitre platform operators.
+            Only Gravitre staff can open this page.
           </p>
           <Button variant="outline" asChild>
             <Link href="/settings/enterprise?tab=cs">
               <ArrowLeft className="h-4 w-4 mr-2" />
-              Org CS dashboard
+              Your health dashboard
             </Link>
           </Button>
         </div>
@@ -148,10 +149,10 @@ export default function PlatformCsWorkspacePage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <HeartPulse className="h-5 w-5 text-primary" />
-              <h1 className="text-2xl font-semibold tracking-tight">Multi-tenant CS workspace</h1>
+              <h1 className="text-2xl font-semibold tracking-tight">Customer health</h1>
             </div>
             <p className="text-sm text-muted-foreground max-w-2xl">
-              Cross-org integration health rollups, snapshot backfill, and alert queue actions for Gravitre operators.
+              See which customers need attention.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -167,7 +168,7 @@ export default function PlatformCsWorkspacePage() {
                 ) : (
                   <Camera className="h-4 w-4 mr-2" />
                 )}
-                Backfill snapshots ({summary?.noSnapshot})
+                Run health checks ({summary?.noSnapshot})
               </Button>
             ) : null}
             <Button variant="outline" size="sm" onClick={() => void mutate()} disabled={isValidating}>
@@ -183,12 +184,12 @@ export default function PlatformCsWorkspacePage() {
 
         {summary ? (
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-            <SummaryTile label="Tenants" value={summary.total} />
+            <SummaryTile label="Customers" value={summary.total} />
             <SummaryTile label="Needs attention" value={summary.needsAttention ?? 0} tone="at_risk" />
             <SummaryTile label="Healthy" value={summary.healthy} tone="healthy" />
             <SummaryTile label="At risk" value={summary.atRisk} tone="at_risk" />
             <SummaryTile label="Critical" value={summary.critical} tone="critical" />
-            <SummaryTile label="No snapshot" value={summary.noSnapshot} />
+            <SummaryTile label="Not checked yet" value={summary.noSnapshot} />
           </div>
         ) : null}
 
@@ -227,18 +228,18 @@ export default function PlatformCsWorkspacePage() {
         {error ? (
           <Card className="border-destructive/30">
             <CardContent className="pt-6 text-sm text-destructive">
-              Failed to load tenant rollups.
+              Could not load customers.
             </CardContent>
           </Card>
         ) : isLoading && tenants.length === 0 ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading tenants…
+            Loading customers…
           </div>
         ) : tenants.length === 0 ? (
           <Card>
             <CardContent className="py-10 text-center text-sm text-muted-foreground">
-              No tenants match this filter.
+              No customers match this filter.
             </CardContent>
           </Card>
         ) : (
@@ -266,13 +267,13 @@ function AlertInboxPanel({
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="text-base flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-warning" />
-            Cross-org alert inbox
+            Alerts
           </CardTitle>
           <Button variant="ghost" size="sm" onClick={onRefresh}>
             Refresh
           </Button>
         </div>
-        <CardDescription>Open failure alerts and integration suggestions across tenants.</CardDescription>
+        <CardDescription>Open failures and suggestions for every customer.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 max-h-64 overflow-auto">
         {alerts.map((alert) => (
@@ -281,7 +282,7 @@ function AlertInboxPanel({
             className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-2 text-sm"
           >
             <div className="min-w-0 space-y-0.5">
-              <p className="font-medium truncate">
+              <p className="font-medium">
                 {alert.title}{" "}
                 <span className="text-muted-foreground font-normal">· {alert.orgName}</span>
               </p>
@@ -391,7 +392,7 @@ function TenantRow({
         toast.success(`Escalated ${tenant.name} to on-call`)
       } else {
         toast.warning(`Escalation recorded for ${tenant.name}`, {
-          description: result.deliveryError ?? "Webhook not configured",
+          description: result.deliveryError ?? "No alert channel is set up",
         })
       }
       onMutate()
@@ -416,9 +417,6 @@ function TenantRow({
             <CardTitle className="text-base flex items-center gap-2 flex-wrap">
               <Building2 className="h-4 w-4 text-muted-foreground" />
               {tenant.name}
-              {tenant.slug ? (
-                <span className="text-xs font-normal text-muted-foreground">/{tenant.slug}</span>
-              ) : null}
               {tenant.needsAttention ? (
                 <Badge variant="outline" className="border-warning/40 text-warning">
                   Needs attention
@@ -430,9 +428,8 @@ function TenantRow({
                 </Badge>
               ) : null}
             </CardTitle>
-            <CardDescription className="font-mono text-xs truncate">{tenant.orgId}</CardDescription>
             {tenant.assignedEmail ? (
-              <p className="text-xs text-muted-foreground">Assigned to {tenant.assignedEmail}</p>
+              <p className="text-xs text-muted-foreground">Assigned to {personName(null, tenant.assignedEmail)}</p>
             ) : null}
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -441,7 +438,7 @@ function TenantRow({
                 {grade.label}
               </Badge>
             ) : (
-              <Badge variant="outline">No snapshot</Badge>
+              <Badge variant="outline">Not checked yet</Badge>
             )}
             {tenant.healthScore != null ? (
               <Badge variant="secondary">{tenant.healthScore}/100</Badge>

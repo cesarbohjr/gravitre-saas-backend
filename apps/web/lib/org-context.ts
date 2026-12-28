@@ -4,6 +4,8 @@ export const DEFAULT_DEMO_ORG_ID = "00000000-0000-0000-0000-000000000001"
 export const SECONDARY_DEMO_ORG_ID = "11111111-1111-4111-8111-111111111111"
 
 export const ORG_STORAGE_KEY = "gravitre:selectedOrg"
+/** The selected workspace was renamed. Same workspace, so nothing else has to reload. */
+export const WORKSPACE_RENAMED = "gravitre:workspace-renamed"
 export const PLATFORM_ORG_VIEW_KEY = "gravitre:platformOrgView"
 
 export interface SelectedOrg {
@@ -266,6 +268,11 @@ export async function ensureSelectedOrg(force = false): Promise<string | null> {
       if (stored?.id && membershipIds.has(stored.id)) {
         cachedOrgId = stored.id
         confirmedOrgId = stored.id
+        const name = rows.find((org) => org.id === stored.id)?.name
+        if (name && name !== stored.name) {
+          window.localStorage.setItem(ORG_STORAGE_KEY, JSON.stringify({ id: stored.id, name }))
+          window.dispatchEvent(new Event(WORKSPACE_RENAMED))
+        }
         return stored.id
       }
 

@@ -104,7 +104,10 @@ def test_metrics_insights_derived_from_real_state(monkeypatch: pytest.MonkeyPatc
     assert isinstance(insights, list)
     assert len(insights) >= 1
     titles = {item["title"] for item in insights}
-    assert any("connector" in title.lower() for title in titles)
+    assert any("attention" in title for title in titles)
+    assert "connectors-offline" in {item["id"] for item in insights}
+    # Every link goes to a page that exists.
+    assert {item["actionUrl"] for item in insights} <= {"/activity", "/connectors", "/workflows"}
     assert all("Latency spike detected at 14:32" not in item["title"] for item in insights)
 
 

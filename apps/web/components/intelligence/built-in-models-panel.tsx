@@ -31,12 +31,12 @@ function dataSufficiencyProgress(
   }
   const byModel = (readiness?.by_model as Record<string, Record<string, unknown>> | undefined) ?? {}
   const entry = byModel[modelName]
-  if (!entry) return { value: null, label: "Not reported", available: 0, required: 0 }
+  if (!entry) return { value: null, label: "Not available", available: 0, required: 0 }
   const available = readNumber(entry.signals_available, 0)
   const required = readNumber(entry.min_required, 1)
   return {
     value: Math.min(100, Math.round((available / Math.max(required, 1)) * 100)),
-    label: `${available} / ${required} examples`,
+    label: `${available} of ${required} examples`,
     available,
     required,
   }
@@ -161,38 +161,38 @@ export function BuiltInModelsPanel() {
     <div className="space-y-2">
       <div className="space-y-5 pb-2">
         {isLoading && !data ? (
-          <p className="text-sm text-muted-foreground">Loading your org ML brain…</p>
+          <p className="text-sm text-muted-foreground">Loading models…</p>
         ) : items.length === 0 ? (
           <EmptyState title={copy.emptyTitle} description={copy.emptyDescription} />
         ) : (
           <>
             <section
-              className="grid grid-cols-2 gap-[var(--np-kpi-gap)] lg:grid-cols-4"
+              className="grid grid-cols-1 gap-[var(--np-kpi-gap)] sm:grid-cols-2 lg:grid-cols-4"
               aria-label="Built-in model counts"
             >
               <GravitreMetric
-                label="Artifacts loaded"
+                label="Trained"
                 value={metrics.active}
-                hint="Inference health is checked separately"
+                hint="Open a model to see if it’s been checked"
                 icon={<Pulse className="h-4 w-4" weight="duotone" aria-hidden />}
               />
               <GravitreMetric
                 label="Needs data"
                 value={metrics.needsData}
-                hint="Below example threshold"
+                hint="Not enough examples yet"
                 warning={metrics.needsData > 0}
                 icon={<Database className="h-4 w-4" weight="duotone" aria-hidden />}
               />
               <GravitreMetric
-                label="Not verified"
+                label="Not checked yet"
                 value={items.filter((row) => statusTone(row.status) === "unknown").length}
-                hint="No successful runtime check reported"
+                
                 icon={<CircleDashed className="h-4 w-4" aria-hidden />}
               />
               <GravitreMetric
-                label="With signals"
+                label="Learning"
                 value={metrics.withSignal}
-                hint="Readiness tracking started"
+                hint="Collecting examples"
                 icon={<Sparkle className="h-4 w-4" weight="duotone" aria-hidden />}
               />
             </section>

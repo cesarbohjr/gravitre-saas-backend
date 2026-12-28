@@ -176,7 +176,7 @@ export function timeZoneLabel(value: string | null | undefined): string | null {
 /** Browser and OS from a user agent: "Chrome on macOS". */
 export function describeUserAgent(userAgent: string | null | undefined): string {
   const ua = String(userAgent ?? "")
-  if (!ua.trim()) return "Unknown device"
+  if (!ua.trim()) return "Another device"
   const browser = /Edg(e|A|iOS)?\//.test(ua)
     ? "Edge"
     : /OPR\/|Opera/.test(ua)
@@ -204,7 +204,7 @@ export function describeUserAgent(userAgent: string | null | undefined): string 
   if (browser && os) return `${browser} on ${os}`
   if (browser) return browser
   if (os) return `Browser on ${os}`
-  return "Unknown device"
+  return "Another device"
 }
 
 /** Applies the Compact tables preference (settings-kit.css reacts to it). */

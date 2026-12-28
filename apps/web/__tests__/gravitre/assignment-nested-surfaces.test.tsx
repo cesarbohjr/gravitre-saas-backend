@@ -187,7 +187,7 @@ it("inserts useful brief starters", () => {
 })
 it("submits the existing context and opens the returned job immediately", async () => {
   createToReview()
-  await act(async () => click("Run task"))
+  await act(async () => click("Start assignment"))
   expect(state.submit).toHaveBeenCalledWith(
     "Research our audience and prepare a report",
     {
@@ -207,7 +207,7 @@ it("submits the existing context and opens the returned job immediately", async 
 it("links the job to the goal and work object it was assigned from", async () => {
   state.search = "goal=g1&workObject=w1"
   createToReview()
-  await act(async () => click("Run task"))
+  await act(async () => click("Start assignment"))
   expect(state.submit).toHaveBeenCalledWith(
     "Research our audience and prepare a report",
     expect.objectContaining({ agentId: "agent", goalId: "g1", workObjectId: "w1" }),
@@ -216,7 +216,7 @@ it("links the job to the goal and work object it was assigned from", async () =>
 it("preserves the review after submission failure", async () => {
   state.submit.mockRejectedValue(new Error("Permission denied"))
   createToReview()
-  await act(async () => click("Run task"))
+  await act(async () => click("Start assignment"))
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
     "Permission denied",
   )
@@ -232,8 +232,8 @@ it("prevents duplicate pending submissions", async () => {
       }),
   )
   createToReview()
-  click("Run task")
-  click("Run task")
+  click("Start assignment")
+  click("Start assignment")
   expect(state.submit).toHaveBeenCalledTimes(1)
   await act(async () => finish({ jobId: "created-job" }))
 })
@@ -256,10 +256,10 @@ it("does not classify write permissions as reads and preserves zero memory count
     ),
   )
   const heading = [...container.querySelectorAll("div")].find(
-    (el) => el.textContent?.trim() === "Can read / analyze",
+    (el) => el.textContent?.trim() === "Can read",
   )!
   expect(heading.parentElement?.textContent).not.toContain("Create CRM record")
-  expect(container.textContent).toContain("0 stored memories")
+  expect(container.textContent).toContain("0 memories")
 })
 it("identifies absent built-in models", () => {
   state.data["intelligence/models/catalog"] = {
@@ -274,8 +274,8 @@ it("does not fabricate model readiness", () => {
     catalog: { test_model: { status: "READY" } },
   }
   act(() => root.render(<ModelProfilePage />))
-  expect(container.textContent).toContain("Readiness: Not reported")
-  expect(container.textContent).toContain("Signals: Not reported")
+  expect(container.textContent).toContain("Readiness: Not available")
+  expect(container.textContent).toContain("Examples: Not available")
   expect(container.querySelector('[role="progressbar"]')).toBeNull()
 })
 it("shows memory actions without hover and separates zero confidence from unknown usage", () => {
@@ -286,10 +286,10 @@ it("shows memory actions without hover and separates zero confidence from unknow
           id: "memory",
           content: "Remember this",
           category: "fact",
-          source: "Not reported",
+          source: "Not available",
           confidence: 0,
           usageCount: null,
-          createdAt: "Not reported",
+          createdAt: "Not available",
           editable: true,
         }}
         onEdit={vi.fn()}
@@ -297,8 +297,8 @@ it("shows memory actions without hover and separates zero confidence from unknow
       />,
     ),
   )
-  expect(container.textContent).toContain("Reported confidence: 0%")
-  expect(container.textContent).toContain("UsageNot reported")
+  expect(container.textContent).toContain("Confidence: 0%")
+  expect(container.textContent).not.toMatch(/Used|Not yet|Not available/)
   expect(container.querySelector('[class*="opacity-0"]')).toBeNull()
   expect(
     [...container.querySelectorAll("button")].map((b) => b.textContent),
@@ -333,7 +333,7 @@ it("rejects arrays containing non-object inference inputs before calling the API
   await act(async () => click("Run inference"))
   expect(state.predict).not.toHaveBeenCalled()
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "non-empty JSON array of input objects",
+    "Enter a list with at least one input",
   )
 })
 it("retains a model when its cached data cannot refresh", () => {

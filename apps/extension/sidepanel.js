@@ -66,11 +66,11 @@ function renderHead() {
     return
   }
   if (state.view === "consent") {
-    gvSet(headEl, gvMarkTile(22), h("span", { class: "strong" }, "Gravitre"), h("span", { class: "grow" }), state.signedIn ? null : h("span", { class: "sub xs" }, "Step 1 of 2"))
+    gvSet(headEl, gvMark(24, 14, "#19c37d"), h("span", { class: "strong" }, "Gravitre"), h("span", { class: "grow" }), state.signedIn ? null : h("span", { class: "sub xs" }, "Step 1 of 2"))
     return
   }
   if (!state.signedIn || state.noAccess) {
-    gvSet(headEl, gvMarkTile(22), state.profile.orgName ? h("span", { class: "row strong", style: { gap: "6px", fontSize: "12px" } }, gvWsTile(state.profile.orgName, 18), state.profile.orgName) : null, h("span", { class: "grow" }))
+    gvSet(headEl, gvMark(24, 14, "#19c37d"), state.profile.orgName ? h("span", { class: "row strong", style: { gap: "6px", fontSize: "12px" } }, gvWsTile(state.profile.orgName, 18), state.profile.orgName) : null, h("span", { class: "grow" }))
     return
   }
   const who = agent()
@@ -95,6 +95,7 @@ function renderHead() {
     ),
   )
   gvSet(headEl, 
+    gvMark(24, 14, "#19c37d"),
     gvWorkspaceButton(state.profile.orgName, state.profile.organizations, state.orgId, switchOrg),
     agentBtn,
     h("span", { class: "grow" }),
@@ -220,7 +221,7 @@ function stateCard(icon, title, text, ...actions) {
 function renderSignedOut() {
   if (state.expired) {
     gvSet(bodyEl, 
-      stateCard("lock", "Your session expired", "Sign in again to pick up where you left off. Your conversations are saved.", h("button", { class: "btn btn-p btn-block", onclick: () => void gvSend({ type: "OPEN_CONNECT" }) }, "Sign in again")),
+      stateCard("lock", "Your session expired", "Sign in again to pick up where you left off. Your conversations are saved.", h("button", { class: "btn btn-k btn-block", onclick: () => void gvSend({ type: "OPEN_CONNECT" }) }, "Sign in again")),
     )
     return
   }
@@ -231,7 +232,7 @@ function renderSignedOut() {
       gvMarkTile(44),
       h("span", { style: { fontSize: "18px", fontWeight: "600" } }, "Gravitre in your browser"),
       h("span", { class: "sub", style: { fontSize: "13px", color: "var(--t2)" } }, "Ask about any page, run Plays and approve requests without switching tabs."),
-      h("button", { class: "btn btn-p btn-lg btn-block", onclick: () => void gvSend({ type: "OPEN_CONNECT" }) }, "Connect Gravitre"),
+      h("button", { class: "btn btn-k btn-lg btn-block", onclick: () => void gvSend({ type: "OPEN_CONNECT" }) }, "Connect Gravitre"),
       h("span", { class: "sub xs" }, "Opens gravitre.app to sign in. Works with your company's single sign-on."),
       h("button", { class: "mlink", onclick: () => web("/get-started") }, "New to Gravitre? Create a workspace ↗"),
     ),
@@ -240,7 +241,7 @@ function renderSignedOut() {
 
 function renderNoAccess() {
   const others = (state.profile.organizations || []).filter((o) => o.id !== state.orgId)
-  const btn = h("button", { class: "btn btn-p btn-sm" }, "Switch workspace")
+  const btn = h("button", { class: "btn btn-k btn-sm" }, "Switch workspace")
   btn.addEventListener("click", () => {
     if (!others.length) return void gvSend({ type: "OPEN_CONNECT" })
     gvMenu(btn, others.map((o) => ({ label: o.name || "Workspace", icon: gvWsTile(o.name || "W", 16), run: () => switchOrg(o.id) })))
@@ -306,7 +307,7 @@ function renderConsent() {
       h(
         "button",
         {
-          class: "btn btn-p btn-block",
+          class: "btn btn-k btn-block",
           onclick: async () => {
             state.prefs = await gvSavePrefs({ consentAt: new Date().toISOString() })
             setView("ask")
@@ -884,7 +885,7 @@ async function linkPlanToApproval(reply) {
   state.approvals = res.approvals.map(gvApproval)
   const hit = state.approvals.find((a) => a.conversationId && a.conversationId === state.conversationId)
   if (hit && reply.plan) {
-    if (canApprove()) {
+    if (canApprove() && hit.canApprove) {
       reply.plan.approve = async () => {
         reply.plan.status = "running"
         renderAll()
@@ -1215,7 +1216,7 @@ function approvalCard(a) {
     {
       class: "row",
       "aria-expanded": open ? "true" : "false",
-      style: { width: "100%", border: 0, background: "transparent", padding: "10px 12px", cursor: "pointer", textAlign: "left", alignItems: "flex-start" },
+      style: { width: "100%", border: 0, background: "var(--s2)", padding: "10px 12px", cursor: "pointer", textAlign: "left", alignItems: "flex-start" },
       onclick: () => {
         state.open = open ? null : a.id
         state.rejecting = null
@@ -1239,7 +1240,7 @@ function approvalCard(a) {
     )
   }
   if (rejecting) {
-    const ta = h("textarea", { class: "field", rows: "2", placeholder: `${a.requester} sees your reason and can replan.`, "aria-label": "Why are you rejecting this?", style: { resize: "none" } })
+    const ta = h("textarea", { class: "field", rows: "2", placeholder: `${a.requester} sees your reason.`, "aria-label": "Why are you rejecting this?", style: { resize: "none" } })
     ta.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         state.rejecting = null
@@ -1278,7 +1279,7 @@ function approvalCard(a) {
     h(
       "div",
       { class: "row", style: { padding: "8px 12px", borderTop: "1px solid var(--bs)" } },
-      h("span", { class: "sub xs grow" }, canApprove() ? "" : "Your role can't approve changes"),
+      h("span", { class: "sub xs grow" }, !canApprove() ? "Your role can't approve changes. An admin can." : a.canApprove ? "" : "You can't approve this one. Someone else has to."),
       h(
         "button",
         {
@@ -1291,7 +1292,7 @@ function approvalCard(a) {
         },
         "Reject",
       ),
-      h("button", { class: "btn btn-sm btn-p", disabled: !canApprove(), onclick: () => decide(a, true) }, "Approve"),
+      a.canApprove ? h("button", { class: "btn btn-sm btn-p", disabled: !canApprove(), onclick: () => decide(a, true) }, "Approve") : null,
     ),
   )
   return card
@@ -1305,13 +1306,13 @@ function renderApprovals() {
     h(
       "div",
       { class: "row" },
-      h("span", { class: "strong grow" }, state.approvalsAt ? (rows.length ? `${rows.length} waiting for you` : "Nothing waiting for you") : "Approvals"),
-      h("button", { class: "link", onclick: () => web("/trust-safety?tab=approvals") }, "Open in Trust & Safety ↗"),
+      h("span", { class: "strong grow" }, state.approvalsAt ? (rows.length ? `${rows.length} waiting for a decision` : "Nothing is waiting") : "Approvals"),
+      h("button", { class: "link", onclick: () => web("/trust-safety?tab=approvals") }, "Open on web ↗"),
     ),
   ]
   if (state.error) parts.push(errorLine(state.error, () => void loadApprovals()))
   if (!state.approvalsAt && !state.error) parts.push(h("div", { class: "skel" }), h("div", { class: "skel" }))
-  else if (!rows.length) parts.push(h("div", { class: "empty" }, h("span", { style: { color: "var(--br)" } }, gvIcon("shieldok", 28)), h("b", null, "You're all caught up"), h("span", null, "When an agent needs your OK, it shows up here.")))
+  else if (!rows.length) parts.push(h("div", { class: "empty" }, h("span", { style: { color: "var(--br)" } }, gvIcon("shieldok", 28)), h("b", null, "All clear"), h("span", null, "New requests show here.")))
   parts.push(...rows.map(approvalCard))
   gvSet(bodyEl, ...parts)
   bodyEl.querySelector(`[data-id="${CSS.escape(state.open || "")}"]`)?.scrollIntoView({ block: "nearest" })
@@ -1325,10 +1326,8 @@ function renderApprovals() {
         h("span", { class: "kbd" }, "J"),
         h("span", { class: "kbd" }, "K"),
         "move",
-        h("span", { class: "kbd", style: { marginLeft: "8px" } }, "A"),
-        "approve",
-        h("span", { class: "kbd", style: { marginLeft: "8px" } }, "R"),
-        "reject",
+        canApprove() && rows.find((a) => a.id === state.open)?.canApprove ? [h("span", { class: "kbd", style: { marginLeft: "8px" } }, "A"), "approve"] : null,
+        canApprove() ? [h("span", { class: "kbd", style: { marginLeft: "8px" } }, "R"), "reject"] : null,
       ),
     )
   }
@@ -1345,7 +1344,7 @@ document.addEventListener("keydown", (e) => {
     state.open = rows[Math.min(rows.length - 1, Math.max(0, i + (key === "j" ? 1 : -1)))].id
     state.rejecting = null
     renderAll()
-  } else if (key === "a" && canApprove()) decide(rows[i], true)
+  } else if (key === "a" && canApprove() && rows[i]?.canApprove) decide(rows[i], true)
   else if (key === "r" && canApprove()) {
     state.rejecting = rows[i].id
     renderAll()
@@ -1380,7 +1379,7 @@ function renderActivity() {
   const parts = [h("span", { class: "strong" }, "Recent assignments and runs")]
   if (state.jobsError) parts.push(errorLine(state.jobsError, () => void loadJobs()))
   if (!state.jobs && !state.jobsError) parts.push(h("div", { class: "skel" }), h("div", { class: "skel" }), h("div", { class: "skel" }))
-  else if (state.jobs && !state.jobs.length) parts.push(h("div", { class: "empty" }, h("b", null, "No assignments yet"), h("span", null, "Hand an objective to an agent on the web or from Ask.")))
+  else if (state.jobs && !state.jobs.length) parts.push(h("div", { class: "empty" }, h("b", null, "No assignments yet"), h("span", null, "Give an agent some work on the web or in Ask.")))
   if (state.jobs?.length) {
     parts.push(
       h(

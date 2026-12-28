@@ -25,10 +25,12 @@ function readApproval(raw: Record<string, unknown>): PendingApproval {
   const title =
     String(raw.title ?? "").trim() ||
     String(raw.workflow_name ?? raw.workflowName ?? "").trim() ||
-    "Approval waiting"
+    "A request"
   return {
     id: String(raw.id),
     title,
+    viewerCanApprove: typeof raw.viewer_can_approve === "boolean" ? raw.viewer_can_approve : typeof raw.viewerCanApprove === "boolean" ? raw.viewerCanApprove : null,
+    planChanged: (raw.plan_changed ?? raw.planChanged) === true,
     description: typeof raw.description === "string" ? raw.description : null,
     action: typeof ctx.action === "string" ? ctx.action : null,
     requestedByName:
@@ -114,7 +116,7 @@ export function HomeDashboard({ enabled, orgId, userId, userName }: HomeDashboar
                 aria-pressed={view === id}
                 onClick={() => changeView(id)}
               >
-                {id === "ai" ? "AI Native" : "Reports"}
+                {id === "ai" ? "Overview" : "Reports"}
               </button>
             ))}
           </div>
@@ -137,7 +139,7 @@ export function HomeDashboard({ enabled, orgId, userId, userName }: HomeDashboar
             />
           ) : (
             <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, fontSize: 14, color: "var(--gv-muted)" }}>
-              <span className="gv-ping" style={{ background: "#19C37D", width: 8, height: 8 }} /> Live · updated just now
+              <span className="gv-ping" style={{ background: "#19C37D", width: 8, height: 8 }} /> Live
             </div>
           )}
         </div>

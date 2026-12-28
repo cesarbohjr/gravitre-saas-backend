@@ -48,7 +48,7 @@ const accept = (page: Page) => partners(page).getByRole("button", { name: "Accep
 test.describe("Enterprise federation follows Core's consent and the selected workspace (fixtures)", () => {
   test("a member sees the invite as pending, with no consent or invite controls", async ({ page }) => {
     const errors = await open(page, persona.smbMember)
-    await expect(partners(page).getByText("Fabrikam Health")).toBeVisible()
+    await expect(partners(page).getByText("Fabrikam Health", { exact: true })).toBeVisible()
     await expect(partners(page).getByText("Pending consent")).toBeVisible()
     await expect(page.getByText("Admin access required to invite partners")).toBeVisible()
     await expect(accept(page)).toHaveCount(0)

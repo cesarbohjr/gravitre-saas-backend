@@ -73,9 +73,10 @@ export function NotificationSettings(_props: { isAdmin?: boolean }) {
 
   const header = (
     <SetHeader
+      art="ws-approvals-inbox-tray"
       crumb="Settings / Workspace"
       title="Notifications"
-      description="Choose where each kind of update reaches you. Urgent things default to more places, digests to fewer."
+      description="Choose where each kind of update reaches you."
       actions={
         <button
           type="button"
@@ -262,7 +263,7 @@ export function NotificationSettings(_props: { isAdmin?: boolean }) {
                 <SetIco icon={TriangleAlert} tone="warn" />
                 <div>
                   <b>Slack is not connected</b>
-                  <span>Slack switches stay on hold until it is</span>
+                  <span>Slack updates start once you connect it</span>
                 </div>
               </div>
               <Link href="/connectors" className="gs-btn line sm">

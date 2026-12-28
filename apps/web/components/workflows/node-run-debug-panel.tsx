@@ -1,5 +1,7 @@
 "use client"
 
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
+import { runStatusLabel } from "@/components/workflows/workflow-fleet-model"
 import useSWR from "swr"
 import { businessOutcomesApi, runsApi } from "@/lib/api"
 import {
@@ -8,6 +10,20 @@ import {
 } from "@/components/gravitre/business-outcome/business-outcome-view"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { Skeleton } from "@/components/ui/skeleton"
+
+/** The readable values a step returned. Ids, stored keys and nested data stay in the full run. */
+export function outputFacts(output: Record<string, unknown>): Array<[string, string]> {
+  return Object.entries(output).flatMap(([key, value]): Array<[string, string]> => {
+    if (/(^|_)ids?$|Ids?$|confidence|reasoning/.test(key)) return []
+    const label = plainLabel(key.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase())
+    if (!label) return []
+    if (typeof value === "boolean") return [[label, value ? "Yes" : "No"]]
+    if (typeof value === "number") return [[label, value.toLocaleString()]]
+    if (typeof value !== "string" || !value.trim()) return []
+    const words = looksLikeCode(value) ? plainLabel(value) : value
+    return words ? [[label, words]] : []
+  })
+}
 
 export function NodeRunDebugPanel({
   runId,
@@ -58,8 +74,8 @@ export function NodeRunDebugPanel({
   if (runError) {
     return (
       <WorkSectionErrorCard
-        title="Could not load run debug"
-        message="Refresh or open the full run report."
+        title="Could not load this step"
+        message="Refresh, or open the full run."
       />
     )
   }
@@ -68,11 +84,11 @@ export function NodeRunDebugPanel({
     <div className="space-y-4 rounded-lg border border-border bg-secondary/30 p-3">
       <div>
         <p className="text-xs font-semibold text-muted-foreground">
-          Run debug
+          Last run
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
-          Step status for <span className="font-medium text-foreground">{nodeName}</span>
-          {stepStatus ? ` · ${stepStatus}` : " · no matching step yet"}
+          <span className="font-medium text-foreground">{nodeName}</span>
+          {stepStatus ? ` · ${runStatusLabel(stepStatus)}` : " · hasn't run yet"}
         </p>
         {stepError ? (
           <p className="mt-2 rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
@@ -84,7 +100,7 @@ export function NodeRunDebugPanel({
       {stepOutput && Object.keys(stepOutput).length > 0 ? (
         <div>
           <p className="text-xs font-semibold text-muted-foreground">
-            Step output
+            Result
           </p>
           {(() => {
             const reasoning =
@@ -115,7 +131,7 @@ export function NodeRunDebugPanel({
             return (
               <div className="mt-2 rounded-md border border-[color:var(--g-signal)]/25 bg-[color:var(--g-signal-surface)] px-2 py-1.5">
                 <p className="text-xs font-semibold text-[color:var(--g-signal)]">
-                  Branch reasoning (Module C)
+                  Why this path
                 </p>
                 {reasoning ? (
                   <p className="mt-1 text-xs text-foreground">{reasoning}</p>
@@ -124,15 +140,20 @@ export function NodeRunDebugPanel({
                   <p className="mt-1 text-[10px] text-muted-foreground">
                     {isEstimate !== false ? "Estimated confidence" : "Confidence"}{" "}
                     {Math.round(confidence * 100)}%
-                    {source ? ` · ${source}` : ""}
                   </p>
                 ) : null}
               </div>
             )
           })()}
-          <pre className="mt-1 max-h-40 overflow-auto rounded-md bg-muted/40 p-2 text-[10px]">
-            {JSON.stringify(stepOutput, null, 2)}
-          </pre>
+          <dl className="mt-1 max-h-40 space-y-1 overflow-auto rounded-md bg-muted/40 p-2 text-xs">
+            {outputFacts(stepOutput).map(([label, value]) => (
+              <div key={label} className="flex flex-wrap gap-x-2">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="min-w-0 break-words text-foreground">{value}</dd>
+              </div>
+            ))}
+            {outputFacts(stepOutput).length === 0 ? <div className="text-muted-foreground">Open the full run to see what this step returned.</div> : null}
+          </dl>
         </div>
       ) : null}
 
@@ -141,7 +162,7 @@ export function NodeRunDebugPanel({
       ) : businessOutcome && !outcomeError ? (
         <div>
           <p className="mb-2 text-xs font-semibold text-muted-foreground">
-            Business outcome (run-level)
+            Result of the whole run
           </p>
           <BusinessOutcomeView outcome={businessOutcome} density="timeline" />
         </div>

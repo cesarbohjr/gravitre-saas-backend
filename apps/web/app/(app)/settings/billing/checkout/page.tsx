@@ -88,7 +88,7 @@ function CheckoutForm({ planCode, billingInterval, returnUrl, discountLine }: Ch
 
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Shield className="h-3.5 w-3.5 shrink-0" />
-        Payments are processed securely by Stripe. Your card is saved for renewals.
+        Stripe processes your payment. Your card is saved for renewals.
       </div>
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
@@ -125,7 +125,7 @@ function CheckoutForm({ planCode, billingInterval, returnUrl, discountLine }: Ch
 // looks like an internal/configuration failure, but keep short, clearly
 // user-actionable validation messages intact.
 const FRIENDLY_BILLING_ERROR =
-  "Billing is temporarily unavailable. Please try again in a moment — if the problem persists, contact support."
+  "Billing isn’t available right now. Try again in a moment, or contact support."
 
 function sanitizeCheckoutError(message: string): string {
   const normalized = message.trim()
@@ -272,7 +272,7 @@ function BillingCheckoutPageInner() {
 
           {!stripePublishableKey && (
             <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-              Stripe is not configured. Set NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY in your environment.
+              Card payments aren’t available right now. Contact support to finish upgrading.
             </div>
           )}
 

@@ -1,5 +1,5 @@
 /**
- * What happened with one run, in the order a customer decides on it: what was proposed, what was
+ * What happened with one run, in the order a customer decides on it: what was
  * decided, what the provider independently confirmed, and what was measured for the goal.
  *
  * Built only from Core's linked run (CR-3). Core measures the goal's metric as a total, not per run,
@@ -13,12 +13,12 @@ import { whenLabel } from "@/lib/goals/outcome-ledger"
 export type TraceState = "done" | "action" | "waiting" | "stopped" | "unknown" | "skipped"
 
 export type TraceStep = {
-  key: "proposed" | "decision" | "confirmed" | "measured"
+  /** The receipt behind a confirmed result. Kept for checks, never shown. */
+  receiptId?: string
+  key: "decision" | "confirmed" | "measured"
   label: string
   state: TraceState
   text: string
-  /** A receipt reference Core returned for a confirmed result. */
-  receiptId?: string
   at?: string
 }
 
@@ -38,22 +38,17 @@ function decision(run: LedgerRun): TraceStep {
 }
 
 function confirmed(run: LedgerRun): TraceStep {
-  const base = { key: "confirmed" as const, label: "Provider confirmation" }
+  const base = { key: "confirmed" as const, label: "Change" }
   const success = run.effects.find((e) => e.result === "success")
   if (run.repeatedReceipt) {
     const first = run.effects[0]
-    return { ...base, state: "skipped", text: "Same receipt as a newer run listed here: one result, not two", receiptId: first.receiptId, at: first.verifiedAt }
+    return { ...base, state: "skipped", text: "Same result as a newer run here. It's one change, not two", receiptId: first.receiptId, at: first.verifiedAt }
   }
   if (success) {
     // One receipt is one confirmed write, however many outcomes (metrics) it carries.
     const ok = run.effects.filter((e) => e.result === "success")
     const receipts = new Set(ok.map((e) => e.receiptId)).size
-    const text =
-      receipts > 1
-        ? `Confirmed by the source system, ${receipts} results`
-        : ok.length > 1
-          ? `Confirmed by the source system: one write, ${ok.length} outcomes on its receipt`
-          : "Confirmed by the source system"
+    const text = receipts > 1 ? `${receipts} changes confirmed in the connected app` : "Confirmed in the connected app"
     return {
       ...base,
       state: "done",
@@ -64,21 +59,21 @@ function confirmed(run: LedgerRun): TraceStep {
   }
   if (run.effects.length) {
     const failed = run.effects[0]
-    return { ...base, state: "stopped", text: "The source system confirmed it didn't succeed", receiptId: failed.receiptId, at: failed.verifiedAt }
+    return { ...base, state: "stopped", text: "The connected app shows it didn't succeed", receiptId: failed.receiptId, at: failed.verifiedAt }
   }
   if (run.stopReason?.reason === "change_unconfirmed") return { ...base, state: "unknown", text: "Not confirmed. The change may or may not have been made" }
   switch (run.kind) {
     case "awaiting":
-      return { ...base, state: "waiting", text: "Waiting for the source system" }
+      return { ...base, state: "waiting", text: "Checking the connected app" }
     case "evidence_unavailable":
-      return { ...base, state: "unknown", text: "Proof unavailable. Unknown, not a failure" }
+      return { ...base, state: "unknown", text: "Not confirmed yet. That doesn't mean it failed" }
     case "run_finished":
       return { ...base, state: "unknown", text: "No confirmed change" }
     case "interrupted":
       // Some steps finished, and Core's linked run doesn't say whether one of them made a change.
       return { ...base, state: "unknown", text: "Stopped partway. A change may have been made" }
     case "inconclusive":
-      return { ...base, state: "stopped", text: "Checked, couldn't be confirmed" }
+      return { ...base, state: "stopped", text: "Checked, but not confirmed" }
     case "paused":
       return { ...base, state: "waiting", text: "Paused before any confirmed change" }
     case "flagged":
@@ -92,19 +87,18 @@ function confirmed(run: LedgerRun): TraceStep {
 }
 
 function measured(run: LedgerRun, confirmation: TraceStep): TraceStep {
-  const base = { key: "measured" as const, label: "Goal measurement" }
+  const base = { key: "measured" as const, label: "This goal" }
   if (run.repeatedReceipt) return { ...base, state: "skipped", text: "Not counted again" }
   if (confirmation.state === "done")
-    return { ...base, state: "waiting", text: "Counts only when Core measures the goal. Core reports the goal's total, not each run's share" }
+    return { ...base, state: "waiting", text: "Counts only when the goal's number is next measured" }
   if (run.kind === "awaiting" || run.kind === "approval" || run.kind === "in_progress")
-    return { ...base, state: "waiting", text: "Not counted until the source system confirms a change" }
+    return { ...base, state: "waiting", text: "Counts only once the change is confirmed" }
   return { ...base, state: "skipped", text: "Not counted" }
 }
 
 export function runTrace(run: LedgerRun): TraceStep[] {
   const confirmation = confirmed(run)
   return [
-    { key: "proposed", label: "Proposed", state: "done", text: "A Play proposed this run for the goal" },
     decision(run),
     confirmation,
     measured(run, confirmation),

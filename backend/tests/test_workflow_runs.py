@@ -27,11 +27,13 @@ def test_run_list_returns_real_data(mock_client):
             "approval_status": "not_required",
             "created_at": "2026-06-07T10:00:00+00:00",
             "environment": "production",
+            "triggered_by": "user-7",
         }
     ]
     wf_chain = chain_mock(data=[{"id": "wf-1", "name": "sync-customers"}])
     runs_chain = chain_mock(data=runs, count=1)
-    sb = table_client({"workflow_runs": runs_chain, "workflows": wf_chain, "workflow_defs": wf_chain})
+    sb = table_client({"workflow_runs": runs_chain, "workflows": wf_chain, "workflow_defs": wf_chain,
+                       "users": chain_mock(data=[{"auth_user_id": "user-7", "full_name": "Maya Torres"}])})
     mock_client.return_value = sb
     authenticate()
     response = client.get("/api/runs")
@@ -39,6 +41,9 @@ def test_run_list_returns_real_data(mock_client):
     body = response.json()
     assert body["total"] == 1
     assert body["runs"][0]["workflowName"] == "sync-customers"
+    # Pages show who started a run by name; the id alone means nothing to them.
+    assert body["runs"][0]["triggeredByName"] == "Maya Torres"
+    assert client.get("/api/workflows/runs").json()["runs"][0]["triggered_by_name"] == "Maya Torres"
 
 
 @patch("app.routers.workflows._execute_workflow_with_context")

@@ -15,9 +15,9 @@ import { cn } from "@/lib/utils"
  */
 
 const ADVISORY_COPY = {
-  short: "Advisory only",
-  full: "Advisory only — human approval is required before any write action executes.",
-  visibility: "Advisory only — visibility signals do not auto-execute changes.",
+  short: "Suggestions only",
+  full: "Suggestions only. Nothing changes without your approval.",
+  visibility: "Suggestions only. Nothing changes on its own.",
 } as const
 
 export type AdvisoryTone = keyof typeof ADVISORY_COPY

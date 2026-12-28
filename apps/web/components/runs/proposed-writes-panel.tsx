@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect } from "react"
+import { plainLabel } from "@/lib/display-names"
+import { humanizeConnectorAction } from "@/lib/runs/step-summary"
 import type { ProposedWrite, ProposedWriteEntry } from "@/lib/proposed-writes"
 
 function Entries({ label, entries }: { label: string; entries: ProposedWriteEntry[] }) {
@@ -11,7 +13,7 @@ function Entries({ label, entries }: { label: string; entries: ProposedWriteEntr
       <dl className="mt-1 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         {entries.map((e) => (
           <div key={e.key} className="contents">
-            <dt className="font-mono text-xs text-muted-foreground">{e.key}</dt>
+            <dt className="text-xs text-muted-foreground">{plainLabel(e.key.toLowerCase(), "Value")}</dt>
             <dd className="whitespace-pre-wrap break-all font-mono text-xs text-foreground" data-exact-value="">{e.value}</dd>
           </div>
         ))}
@@ -45,8 +47,7 @@ export function ProposedWritesPanel({
         {writes.map((w) => (
           <li key={`${w.nodeId}:${w.fingerprint}`} className="space-y-2 rounded-md border border-border p-3" data-proposed-write={w.nodeId}>
             <p className="text-sm">
-              <span className="text-muted-foreground">Action </span>
-              <span className="font-mono font-medium text-foreground">{w.action}</span>
+              <span className="font-medium text-foreground">{humanizeConnectorAction(w.action) ?? "Change"}</span>
             </p>
             <Entries label="Record" entries={w.target} />
             <Entries label="Fields and values" entries={w.fields} />
@@ -56,17 +57,26 @@ export function ProposedWritesPanel({
                 Contains characters that are normally invisible, shown as ⟦U+…⟧.
               </p>
             ) : null}
-            <p className="text-xs text-muted-foreground">
-              Fingerprint{" "}
+            {/* The stored names, for anyone who has to match this change exactly. */}
+            <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer">Exact names</summary>
+              <p className="mt-1 [overflow-wrap:anywhere]">
+                <span className="font-mono text-foreground">{w.action}</span>
+                {": "}
+                <span className="font-mono">{[...w.target, ...w.fields, ...w.routing].map((e) => e.key).join(", ")}</span>
+              </p>
+              <p className="mt-1">
+              Change code{" "}
               <span
                 className="font-mono text-foreground"
                 title={w.fingerprint}
-                aria-label={`Fingerprint, first ${w.fingerprintShort.length} characters: ${w.fingerprintShort}`}
+                aria-label={`Change code, first ${w.fingerprintShort.length} characters: ${w.fingerprintShort}`}
               >
                 {w.fingerprintShort}
               </span>
               {w.fingerprintShort.length < w.fingerprint.length ? <span> (shortened)</span> : null}
-            </p>
+              </p>
+            </details>
           </li>
         ))}
       </ol>

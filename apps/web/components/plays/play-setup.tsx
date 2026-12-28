@@ -15,10 +15,10 @@ type Readiness = { observe_ready?: boolean; recommend_ready?: boolean; act_with_
 type Goal = { id: string; objective: string; status?: string }
 
 const modes: Array<{ value: Mode; title: string; description: string; readiness: keyof Readiness }> = [
-  { value: "OBSERVE", title: "Observe", description: "Find opportunities and risks without recommending or taking action.", readiness: "observe_ready" },
-  { value: "RECOMMEND", title: "Recommend", description: "Analyze what is happening and recommend the next best action.", readiness: "recommend_ready" },
-  { value: "ACT WITH APPROVAL", title: "Act with approval", description: "Prepare consequential actions, then require a person to approve them.", readiness: "act_with_approval_ready" },
-  { value: "ACT WITHIN POLICY", title: "Act within policy", description: "Execute automatically only inside configured policies and guardrails.", readiness: "act_within_policy_ready" },
+  { value: "OBSERVE", title: "Observe", description: "Reads your data and reports what it finds.", readiness: "observe_ready" },
+  { value: "RECOMMEND", title: "Recommend", description: "Suggests what to do next.", readiness: "recommend_ready" },
+  { value: "ACT WITH APPROVAL", title: "Act with approval", description: "Prepares changes. A person approves each one.", readiness: "act_with_approval_ready" },
+  { value: "ACT WITHIN POLICY", title: "Act within policy", description: "Makes changes on its own, within your policies.", readiness: "act_within_policy_ready" },
 ]
 
 export function PlaySetup({ playKey, playVersion, readiness, installation, scope, workspaceKey, onSaved, onSavingChange }: {
@@ -56,7 +56,7 @@ export function PlaySetup({ playKey, playVersion, readiness, installation, scope
       await onSaved(saved)
       if (scope.isCurrent?.()) toast.success("Play setup saved")
     } catch (error) {
-      if (scope.isCurrent?.()) toast.error(error instanceof Error ? error.message : "Could not save Play setup")
+      if (scope.isCurrent?.()) toast.error(error instanceof Error ? error.message : "Could not save setup")
     } finally {
       saveLock.current = false
       if (scope.isCurrent?.()) {
@@ -70,10 +70,10 @@ export function PlaySetup({ playKey, playVersion, readiness, installation, scope
     <section className="rounded-[12px] border border-divide bg-[color:var(--g-surface-1)] p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold">Operating mode</h2>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">Authority increases only when the required data, workflows, approvals, and policy controls are ready.</p>
+          <h2 className="text-[15px] font-semibold">Setup</h2>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">Choose what this play may do.</p>
         </div>
-        {installation ? <Badge variant="outline" className="shrink-0"><CheckCircle2 className="mr-1 size-3 text-[color:var(--g-emerald)]" />Configured</Badge> : null}
+        {installation ? <Badge variant="outline" className="shrink-0"><CheckCircle2 className="mr-1 size-3 text-[color:var(--g-emerald)]" />Saved</Badge> : null}
       </div>
 
       <div className="mt-4 grid gap-2">
@@ -86,7 +86,7 @@ export function PlaySetup({ playKey, playVersion, readiness, installation, scope
               type="button"
               disabled={!enabled}
               aria-pressed={selected}
-              aria-label={`${item.title}${enabled ? "" : " — complete readiness requirements first"}`}
+              aria-label={`${item.title}${enabled ? "" : ", needs setup first"}`}
               onClick={() => setSelectedMode(item.value)}
               className={`rounded-[10px] border px-3 py-2.5 text-left transition-colors ${selected ? "border-[color:var(--g-brand-border)] bg-[color:var(--g-brand-surface)]" : "border-divide"} ${enabled ? "hover:bg-[color:var(--g-surface-2)]" : "cursor-not-allowed opacity-45"}`}
             >
@@ -98,7 +98,7 @@ export function PlaySetup({ playKey, playVersion, readiness, installation, scope
                 {item.value.includes("ACT") ? <ShieldCheck className="size-4 text-muted-foreground" /> : null}
               </div>
               <p className="mt-1 pl-5 text-xs leading-5 text-muted-foreground">{item.description}</p>
-              {!enabled ? <p className="mt-1 pl-5 text-xs font-medium text-warning">Complete readiness requirements first</p> : null}
+              {!enabled ? <p className="mt-1 pl-5 text-xs font-medium text-warning">Needs setup first</p> : null}
             </button>
           )
         })}
@@ -106,7 +106,7 @@ export function PlaySetup({ playKey, playVersion, readiness, installation, scope
 
       <div className="mt-4 border-t border-divide pt-4">
         <label htmlFor="play-goal" className="text-sm font-medium">Goal</label>
-        <p className="mt-1 text-xs text-muted-foreground">Optional. Link this Play to the business objective it is intended to improve.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Optional. The goal this play helps with.</p>
         <select id="play-goal" value={goalId} onChange={(event) => setGoalId(event.target.value)} disabled={Boolean(goalsError)} className="mt-3 h-11 w-full rounded-md border border-input bg-background px-3 text-sm">
           <option value="">No linked goal</option>
           {(goalsError ? [] : goalsData?.goals ?? []).filter((goal) => goal.status !== "cancelled").map((goal) => <option key={goal.id} value={goal.id}>{goal.objective}</option>)}
@@ -114,7 +114,7 @@ export function PlaySetup({ playKey, playVersion, readiness, installation, scope
       </div>
 
       <div className="mt-4 flex items-center justify-between gap-3 border-t border-divide pt-4">
-        <p className="text-xs text-muted-foreground">{dirty ? "Unsaved setup changes" : "Setup saved"}</p>
+        <p className="text-xs text-muted-foreground">{dirty ? installation ? "You have unsaved changes" : "Not saved yet" : "Setup saved"}</p>
         <Button onClick={save} disabled={saving || !dirty || !availableModes.has(selectedMode)}>{saving ? "Saving…" : "Save setup"}</Button>
       </div>
     </section>

@@ -36,7 +36,7 @@ import type {
 import { TabSkeleton } from "./enterprise-skeletons"
 
 const HEX_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
-const DEFAULT_COLOR = "#0091FF"
+const DEFAULT_COLOR = "#0B8A5C"
 
 function DnsRow({ record }: { record: EnterpriseDnsRecord }) {
   const [copied, setCopied] = useState<"host" | "value" | null>(null)
@@ -259,7 +259,7 @@ export function BrandingTab({ isAdmin }: { isAdmin: boolean }) {
   const handleSave = async () => {
     if (!isAdmin) return
     if (!colorValid) {
-      toast.error("Enter a valid hex color (e.g. #0091FF)")
+      toast.error("Enter a valid hex color (e.g. #0B8A5C)")
       return
     }
     setSaving(true)
@@ -375,7 +375,7 @@ export function BrandingTab({ isAdmin }: { isAdmin: boolean }) {
                 />
               </div>
               {!colorValid && (
-                <p className="text-xs text-destructive">Enter a valid hex color, e.g. #0091FF</p>
+                <p className="text-xs text-destructive">Enter a valid hex color, e.g. #0B8A5C</p>
               )}
             </div>
 

@@ -66,7 +66,7 @@ describe("built-in-model-catalog", () => {
     expect(health.planned).toBe(1)
     expect(health.readyPct).toBe(50)
     expect(statusLabel("trained")).toMatch(/Trained/i)
-    expect(statusShortLabel("heuristic")).toBe("Rules fallback")
+    expect(statusShortLabel("heuristic")).toBe("Built-in rules")
     expect(statusShortLabel("planned")).toBe("Roadmap")
   })
 })

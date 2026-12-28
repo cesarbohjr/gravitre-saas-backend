@@ -27,6 +27,7 @@ import {
   ArrowRight
 } from "lucide-react"
 import Link from "next/link"
+import { groupNotifications, notificationText, notificationTime } from "@/lib/notification-rows"
 import { toast } from "@/components/agents/overlays/toast"
 
 // Notification types
@@ -71,8 +72,8 @@ function mapApiNotification(row: ApiNotification): Notification {
   return {
     id: row.id,
     type: mapApiType(row.type),
-    title: row.title,
-    message: row.body,
+    title: notificationText(row.title) || "Update",
+    message: notificationText(row.body),
     timestamp: new Date(row.created_at),
     read: row.is_read,
     link: row.url || undefined,
@@ -305,27 +306,15 @@ const typeConfig = {
   },
 }
 
-function formatRelativeTime(date: Date): string {
-  const now = new Date()
-  const diffMs = now.getTime() - date.getTime()
-  const diffMins = Math.floor(diffMs / 60000)
-  const diffHours = Math.floor(diffMs / 3600000)
-  const diffDays = Math.floor(diffMs / 86400000)
-
-  if (diffMins < 1) return "Just now"
-  if (diffMins < 60) return `${diffMins}m ago`
-  if (diffHours < 24) return `${diffHours}h ago`
-  if (diffDays < 7) return `${diffDays}d ago`
-  return date.toLocaleDateString()
-}
-
 // Individual notification item
 function NotificationItem({ 
   notification, 
+  times,
   onRead, 
   onClear 
 }: { 
   notification: Notification
+  times: number
   onRead: () => void
   onClear: () => void
 }) {
@@ -362,16 +351,16 @@ function NotificationItem({
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-2">
               <p className={cn(
-                "text-sm font-medium",
+                "min-w-0 text-sm font-medium [overflow-wrap:anywhere]",
                 notification.read ? "text-muted-foreground" : "text-foreground"
               )}>
                 {notification.title}
               </p>
-              <span className="text-[10px] text-muted-foreground whitespace-nowrap">
-                {formatRelativeTime(notification.timestamp)}
+              <span className="shrink-0 text-xs text-muted-foreground whitespace-nowrap">
+                {times > 1 ? `${times} times, ` : ""}{notificationTime(notification.timestamp)}
               </span>
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+            <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
               {notification.message}
             </p>
 
@@ -406,9 +395,10 @@ function NotificationItem({
               e.stopPropagation()
               onClear()
             }}
-            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-secondary transition-opacity"
+            aria-label={`Clear: ${notification.title}`}
+            className="grid h-6 w-6 shrink-0 place-items-center rounded hover:bg-secondary"
           >
-            <X className="w-3 h-3 text-muted-foreground" />
+            <X className="w-3.5 h-3.5 text-muted-foreground" />
           </button>
         </div>
       </Link>
@@ -423,6 +413,7 @@ export function NotificationCenter() {
 
   const notifications = context?.notifications ?? []
   const unreadCount = context?.unreadCount ?? 0
+  const groups = groupNotifications(notifications, (n) => ({ title: n.title, body: n.message, url: n.link, read: n.read }))
   const markAsRead = context?.markAsRead ?? (() => {})
   const markAllAsRead = context?.markAllAsRead ?? (() => {})
   const clearNotification = context?.clearNotification ?? (() => {})
@@ -505,12 +496,13 @@ export function NotificationCenter() {
                 ) : (
                   <div className="group">
                     <AnimatePresence>
-                      {notifications.map((notification) => (
+                      {groups.map(({ row, ids, unread }) => (
                         <NotificationItem
-                          key={notification.id}
-                          notification={notification}
-                          onRead={() => markAsRead(notification.id)}
-                          onClear={() => clearNotification(notification.id)}
+                          key={row.id}
+                          notification={{ ...row, read: !unread }}
+                          times={ids.length}
+                          onRead={() => ids.forEach((id) => markAsRead(id))}
+                          onClear={() => ids.forEach((id) => clearNotification(id))}
                         />
                       ))}
                     </AnimatePresence>

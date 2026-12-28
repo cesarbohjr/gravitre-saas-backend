@@ -162,7 +162,7 @@ for (const state of ["signed-in", "signed-out", "offline"] as const) {
     const errors: string[] = []
     await open(page, "popup.html", state, foreign, errors)
     await expect(page.locator("#body")).not.toBeEmpty()
-    if (state === "signed-in") await expect(page.getByRole("button", { name: "1 waiting for you" })).toBeVisible()
+    if (state === "signed-in") await expect(page.getByRole("button", { name: "1 waiting for a decision" })).toBeVisible()
     if (state === "offline") await expect(page.getByText(/You're offline\. Showing what was saved/)).toBeVisible()
     await check(page, `popup ${state}`)
     await keyboard(page, `popup ${state}`)

@@ -50,11 +50,23 @@ describe("mobile approvals: decide from the detail, never from the list", () => 
     expect(button("Approve")).toBeUndefined()
     await openFirst()
     expect(document.activeElement?.textContent).toBe("Send renewal email")
-    expect(host.textContent).toContain("Connector write from chat")
+    expect(host.textContent).toContain("asked")
     expect(host.textContent).toContain("Send email")
     expect(host.textContent).toContain("buyer@example.com")
     expect(host.textContent).toContain("Why it's waiting")
     expect(button("Approve")).toBeDefined()
+  })
+
+  it("the exact record and value can be checked before approving", async () => {
+    const id = "7b063d0d-6bb6-4591-b379-76ebe93a2b51"
+    pending = [normalizeApproval({ id: "ap-3", title: "Update a deal", status: "pending", gate_type: "chat_connector_write", environment: "production", context: { action: "update_deal", args: { deal_id: id, stage: "closed_won" } } })]
+    await render(fakeApi())
+    await openFirst()
+    expect(host.querySelector(".d-rows")!.textContent).not.toContain(id)
+    const exact = host.querySelector("details.exact")!
+    expect(exact.querySelector("summary")!.textContent).toBe("Exact values")
+    expect(exact.textContent).toContain(id)
+    expect(exact.textContent).toContain("closed_won")
   })
 
   it("links in the detail open gravitre.app, not a page inside the phone app", async () => {

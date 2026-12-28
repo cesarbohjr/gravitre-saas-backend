@@ -13,6 +13,7 @@
  *
  * Nothing is invented: a number with no evidence is null and renders as a dash.
  */
+import { withoutCodes } from "@/lib/intelligence/plain-memory"
 import type { FailureAlertWithEvidence, Forecast } from "@/components/intelligence/forecasts/forecast-model"
 import { buildForecasts } from "@/components/intelligence/forecasts/forecast-model"
 import { impactTotals, type Certainty } from "@/components/intelligence/impact/impact-model"
@@ -453,7 +454,7 @@ export function buildFeed({
       why: f.drivers,
       sources: f.evidence,
       tech: [
-        ["Confidence", f.confidence == null ? "Not given by the source" : `${Math.round(f.confidence * 100)}% · an estimate, not a fact`],
+        ["Confidence", f.confidence == null ? "Not given by the source" : `${Math.round(f.confidence * 100)}%, an estimate`],
         ["Source", f.origin === "workflow_alert" ? "Workflow failure check" : "Forecast"],
         ["When", f.whenLabel || "No timing given"],
         ...(f.confidenceNote ? ([["Note", f.confidenceNote]] as Array<[string, string]>) : []),
@@ -477,7 +478,7 @@ export function buildFeed({
       why: card.reason ? [card.reason] : [],
       sources: [humanize(card.kind)].filter(Boolean),
       tech: [
-        ["Detection", "Rule based, from your connected apps and their usage"],
+        ["Detection", "From your connected apps"],
         ["Confidence", typeof card.confidence === "number" ? `${Math.round(card.confidence * 100)}%` : "Not given"],
         ["Actions taken", "None until someone acts on it"],
       ],
@@ -491,7 +492,7 @@ export function buildFeed({
       id: `learning:${str(learning.id) || statement.slice(0, 24)}`,
       kind: "insight",
       title: "Gravitre learned a new pattern",
-      detail: statement,
+      detail: withoutCodes(statement),
       suggestion: null,
       meta: ["Organization memory"],
       at: parseTime(learning.learnedAt),
@@ -505,20 +506,20 @@ export function buildFeed({
   for (const event of ctx?.snapshot?.outcomes ?? []) {
     const copy = EVENT_COPY[str(event.event)]
     if (!copy) continue
-    const entity = [humanize(str(event.entityType)), str(event.entityId)].filter(Boolean).join(" ")
+    const entity = humanize(str(event.entityType))
     items.push({
       id: `event:${str(event.id) || `${str(event.event)}:${str(event.createdAt)}`}`,
       kind: copy.kind,
       title: copy.title,
-      detail: entity ? `Recorded for ${entity}.` : "Recorded in the outcome ledger.",
+      detail: entity ? `Recorded for ${/^[aeiou]/i.test(entity) ? "an" : "a"} ${entity.toLowerCase()}.` : "Recorded from your connected apps.",
       suggestion: null,
       meta: [humanize(str(event.department))].filter(Boolean),
       at: parseTime(event.createdAt),
       actionLabel: copy.kind === "action" ? "View" : "Details",
       href: copy.kind === "action" ? routes.activity : routes.reports,
-      sources: ["Outcome ledger"],
+      sources: ["Recorded results"],
       tech: [
-        ["Event", str(event.event)],
+        ["Result", copy.title],
         ...(entity ? ([["Recorded for", entity]] as Array<[string, string]>) : []),
         ...(event.createdAt ? ([["At", new Date(str(event.createdAt)).toLocaleString("en-US")]] as Array<[string, string]>) : []),
       ],

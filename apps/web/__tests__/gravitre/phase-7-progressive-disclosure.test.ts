@@ -29,7 +29,7 @@ describe("UX Reset Phase 7 — progressive disclosure in the workspace", () => {
       resolve(webRoot, "components/gravitre/assistant/chat-execution-panel.tsx"),
       "utf8",
     )
-    expect(src).toMatch(/`\$\{artifacts\.length\} artifacts`/)
+    expect(src).toMatch(/`\$\{artifacts\.length\} files`/)
     expect(src).toMatch(/\{steps\.length\} steps/)
     expect(src).not.toMatch(/uppercase tracking-wide text-muted-foreground">Artifacts/)
   })

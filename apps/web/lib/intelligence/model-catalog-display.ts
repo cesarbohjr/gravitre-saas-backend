@@ -82,7 +82,7 @@ export function formatModelCatalogRow(model: MlModelSummary): ModelCatalogDispla
   return {
     id: model.id,
     name: model.name,
-    purpose: (model.description || "").trim() || meta?.tagline || "Registered model",
+    purpose: (model.description || "").trim() || meta?.tagline || "Your model",
     businessStatus: status.phrase,
     businessStatusDetail: status.detail,
     whereUsed: whereUsedLabel(model),

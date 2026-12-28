@@ -2,6 +2,8 @@
 
 // Workflow Builder - Main canvas for creating and editing workflows
 // Includes: Agent, Task, Connector, Tool, Source, Approval, Decision, and Council node types
+import { runStatusLabel } from "@/components/workflows/workflow-fleet-model"
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
 import {
   useState,
   useCallback,
@@ -231,7 +233,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/agents/overlays/toast"
 import { useNodeReliability } from "@/lib/workflows/node-reliability"
@@ -473,7 +474,7 @@ function CanvasNode({
       : null
   const Icon = agentRole?.Icon ?? config.icon
   const actionName = node.selectedAction
-    ? connectorActions[node.vendor || ""]?.actions.find((a) => a.id === node.selectedAction)?.name || node.selectedAction
+    ? connectorActions[node.vendor || ""]?.actions.find((a) => a.id === node.selectedAction)?.name || plainLabel(node.selectedAction, "Selected action")
     : null
   const typeDetail = agentRole?.label ?? actionName
   const [isDragging, setIsDragging] = useState(false)
@@ -648,10 +649,9 @@ function CanvasNode({
         <div className="flex items-start gap-2.5 mb-2">
           <NodeMark vendor={node.vendor} icon={Icon} tint={accent} />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium leading-5 text-foreground truncate">{node.name}</p>
-            <p className="truncate text-[11px] leading-4 text-muted-foreground" data-node-type-label>
-              {config.label}
-              {typeDetail ? <span> · {typeDetail}</span> : null}
+            <p className="line-clamp-2 break-words text-sm font-medium leading-5 text-foreground">{node.name}</p>
+            <p className="line-clamp-2 break-words text-[11px] leading-4 text-muted-foreground" data-node-type-label>
+              {actionName && !agentRole ? <span>{actionName}</span> : <>{config.label}{typeDetail ? <span> · {typeDetail}</span> : null}</>}
             </p>
             {(() => {
               const actionMeta = node.vendor
@@ -668,7 +668,7 @@ function CanvasNode({
               return (
                 <span
                   className="mt-1 inline-flex items-center rounded border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[9px] font-medium text-warning"
-                  title="Governed write — same catalog write authority as chat; requires Decision Queue approval"
+                  title="Someone must approve this step before it changes your app"
                 >
                   needs approval
                 </span>
@@ -704,10 +704,6 @@ function CanvasNode({
               if (!action) return null
               return (
                 <>
-                  <span className="font-mono font-medium text-[color:var(--g-text-secondary)]">
-                    {action.method}
-                  </span>
-                  <span className="text-muted-foreground/50">|</span>
                   <span>{action.type}</span>
                 </>
               )
@@ -1951,7 +1947,7 @@ function ConfigPanel({
             <div className="min-w-0">
               <HeaderTitle className="text-left">{node.name}</HeaderTitle>
               <HeaderDescription className="text-left">
-                Inspect · {config.label}. Configuration lives here, not behind Ask.
+                {config.label}
               </HeaderDescription>
             </div>
           </div>
@@ -1990,13 +1986,13 @@ function ConfigPanel({
             {boundVendor && (
               <>
                 <span className="text-muted-foreground/50">|</span>
-                <span className="text-sm text-muted-foreground capitalize">{boundVendor}</span>
+                <span className="text-sm text-muted-foreground">{plainLabel(boundVendor)}</span>
                 <div className="ml-auto flex items-center gap-1.5 text-xs font-medium capitalize text-[color:var(--g-text-secondary)]">
                   <div className={cn(
                     "h-1.5 w-1.5 rounded-full",
                     connectorStatus === "connected" ? "bg-[color:var(--g-brand)]" : "bg-[color:var(--g-approval)]"
                   )} />
-                  {connectorStatus}
+                  {plainLabel(connectorStatus)}
                 </div>
               </>
             )}
@@ -2010,10 +2006,7 @@ function ConfigPanel({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <Zap className="h-3.5 w-3.5 text-[color:var(--info)]" />
-                  <span className="text-xs font-medium text-foreground">Runs as</span>
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-info/10 text-[color:var(--info)]">
-                    invoke_tool
-                  </span>
+                  <span className="text-xs font-medium text-foreground">Action</span>
                 </div>
                 {connectorBind.action && (
                   selectedCatalogAction?.implemented || isActionImplemented(boundVendor, boundActionId) ? (
@@ -2028,23 +2021,23 @@ function ConfigPanel({
                 )}
               </div>
               {connectorBind.action ? (
-                <code className="block text-xs font-mono text-muted-foreground break-all">
-                  {connectorBind.action}
-                </code>
+                <p className="break-words text-xs text-muted-foreground">
+                  {selectedCatalogAction?.name ?? plainLabel(boundActionId ?? connectorBind.action, "Selected action")}
+                </p>
               ) : (
                 <p className="text-[11px] text-muted-foreground">
-                  Select a connected vendor and action below. This step calls that API when the workflow runs.
+                  Choose an app and an action below.
                 </p>
               )}
               {boundVendor && connectorStatus !== "connected" && (
                 <div className="flex items-start gap-1.5 mt-1 p-2 rounded bg-warning/10 border border-warning/20">
                   <AlertTriangle className="h-3.5 w-3.5 text-warning shrink-0 mt-0.5" />
                   <p className="text-[11px] text-warning">
-                    {boundVendor} is not active in this org.{" "}
+                    {plainLabel(boundVendor)} isn&apos;t connected.{" "}
                     <Link href={`/connectors?type=${encodeURIComponent(boundVendor)}`} className="underline underline-offset-2">
                       Connect it
                     </Link>{" "}
-                    so this write can run.
+                    so this step can run.
                   </p>
                 </div>
               )}
@@ -2077,11 +2070,11 @@ function ConfigPanel({
               <Input
                 value={node.dataLabel || ""}
                 onChange={(e) => onUpdate({ dataLabel: e.target.value })}
-                className="h-9 text-sm bg-secondary border-border font-mono"
-                placeholder="e.g., customer_data, validated_records"
+                className="h-9 text-sm bg-secondary border-border"
+                placeholder="For example, Approved leads"
               />
               <p className="text-[10px] text-muted-foreground mt-1">
-                Optional. Appears on the arrow leaving this node. Does not control routing.
+                Optional. Shown on the arrow. It doesn&apos;t change the path.
               </p>
             </div>
           </div>
@@ -2090,14 +2083,14 @@ function ConfigPanel({
           {node.type === "connector" && (
             <div className="space-y-4 pt-4 border-t border-border">
               <div>
-                <h4 className="text-sm font-medium text-foreground">Connector &amp; action</h4>
+                <h4 className="text-sm font-medium text-foreground">App and action</h4>
                 <p className="text-[10px] text-muted-foreground mt-0.5">
-                  Uses your org&apos;s connected accounts. Active connectors are preferred; others still appear so you can see what is missing.
+                  Apps that aren&apos;t connected are marked.
                 </p>
               </div>
 
               <div>
-                <FieldLabel required>Connected system</FieldLabel>
+                <FieldLabel required>App</FieldLabel>
                 <select
                   value={boundVendor || ""}
                   onChange={(e) => {
@@ -2136,18 +2129,18 @@ function ConfigPanel({
                           : opt.status
                     return (
                       <option key={opt.vendor} value={opt.vendor}>
-                        {opt.name} ({statusLabel})
+                        {opt.name} ({plainLabel(statusLabel).toLowerCase()})
                       </option>
                     )
                   })}
                 </select>
                 {orgConnectors.length === 0 && (
                   <p className="text-[10px] text-muted-foreground mt-1">
-                    No connectors loaded yet.{" "}
+                    No apps connected yet.{" "}
                     <Link href="/connectors" className="text-info underline-offset-2 hover:underline">
                       Open connectors
                     </Link>{" "}
-                    to connect Apollo, HubSpot, etc.
+                    to add one.
                   </p>
                 )}
               </div>
@@ -2178,7 +2171,7 @@ function ConfigPanel({
                   }}
                   className="w-full h-9 rounded-md border border-border bg-secondary px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
                 >
-                  <option value="">{boundVendor ? "Select an action…" : "Pick a connector first"}</option>
+                  <option value="">{boundVendor ? "Select an action…" : "Choose an app first"}</option>
                   {availableCatalogActions.map((action) => {
                     const value = action.tool.startsWith(`${boundVendor}.`)
                       ? action.tool.slice(boundVendor!.length + 1)
@@ -2186,8 +2179,8 @@ function ConfigPanel({
                     return (
                       <option key={action.tool || action.id} value={value}>
                         {action.name}
-                        {action.kind ? ` · ${action.kind}` : ""}
-                        {action.implemented === false ? " (not implemented)" : ""}
+                        {action.kind ? ` · ${plainLabel(action.kind).toLowerCase()}` : ""}
+                        {action.implemented === false ? " (not available yet)" : ""}
                       </option>
                     )
                   })}
@@ -2199,10 +2192,7 @@ function ConfigPanel({
                 )}
                 {connectorBind.action === "apollo.lists.create" && (
                   <p className="text-[11px] text-foreground mt-2 p-2 rounded-md bg-secondary/50 border border-border">
-                    Creates a new contact/account list in Apollo (write). Typical params: list{" "}
-                    <span className="font-mono">name</span>, optional{" "}
-                    <span className="font-mono">modality</span> (contacts). Does not add people by itself —
-                    a later step or agent usually calls <span className="font-mono">apollo.lists.add</span>.
+                    Creates an empty list in Apollo. Add another step to put people on it.
                   </p>
                 )}
               </div>
@@ -2212,7 +2202,7 @@ function ConfigPanel({
                 <div className="space-y-4 p-4 rounded-lg bg-muted/30 border border-border">
                   <div className="flex items-center gap-2 mb-2">
                     <Workflow className="h-4 w-4 text-[color:var(--info)]" />
-                    <span className="text-sm font-medium">Action parameters</span>
+                    <span className="text-sm font-medium">Action details</span>
                   </div>
                   {selectedAction.fields.map((field) => (
                     <DynamicFormField
@@ -2229,7 +2219,7 @@ function ConfigPanel({
                 <div className="flex items-center gap-4 p-3 rounded-lg bg-muted/20 border border-border text-xs text-muted-foreground">
                   <div className="flex items-center gap-1.5">
                     <Activity className="h-3.5 w-3.5" />
-                    <span className="capitalize">{selectedCatalogAction.kind}</span>
+                    <span>{plainLabel(selectedCatalogAction.kind)}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Link2 className="h-3.5 w-3.5" />
@@ -2254,11 +2244,11 @@ function ConfigPanel({
                 <FieldLabel required>Existing agent</FieldLabel>
                 {orgAgents.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    No org agents loaded.{" "}
+                    No agents yet.{" "}
                     <Link href="/agents" className="text-info underline-offset-2 hover:underline">
                       Open AI Team
                     </Link>{" "}
-                    to create or train agents, then return here.
+                    to add one.
                   </p>
                 ) : (
                   <select
@@ -2303,7 +2293,7 @@ function ConfigPanel({
                   </select>
                 )}
                 <p className="text-[10px] text-muted-foreground mt-1">
-                  Bind this step to an agent from AI Team (department, role, capabilities, training).
+                  The agent that does this step.
                 </p>
               </div>
               <div>
@@ -2361,13 +2351,13 @@ function ConfigPanel({
                   }
                 />
                 <p className="text-[10px] text-muted-foreground mt-1">
-                  What this step should do. Saved with the workflow — required for the task to run usefully.
+                  What this step should do.
                 </p>
               </div>
               <div>
                 <FieldLabel>Model override</FieldLabel>
                 <p className="text-[10px] text-muted-foreground mb-1.5">
-                  Optionally override the agent&apos;s default model for this step
+                  Uses the agent&apos;s model unless you choose another.
                 </p>
                 <ModelSelector
                   value={String(node.config.model || "auto")}
@@ -2381,27 +2371,13 @@ function ConfigPanel({
           )}
 
 {node.type === "approval" && (
-  <div className="space-y-4 pt-4 border-t border-border">
-  <h4 className="text-sm font-medium text-foreground">Approval settings</h4>
-  <div>
-  <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
-  Approvers
-  </label>
-  <Input
-  placeholder="admin@company.com"
-  className="h-9 text-sm bg-secondary border-border"
-  />
+  <div className="space-y-2 pt-4 border-t border-border">
+    <h4 className="text-sm font-medium text-foreground">Approval</h4>
+    <p className="text-sm text-muted-foreground">
+      The run waits here until someone approves. Your approval policies decide who that can be.
+    </p>
   </div>
-  <div className="flex items-center justify-between p-3 rounded-lg bg-secondary/50">
-  <label className="text-sm text-foreground">Auto-approve in staging</label>
-  <Switch />
-  </div>
-  <div className="flex items-center gap-2 p-3 rounded-lg bg-warning/10 border border-warning/20">
-  <AlertTriangle className="h-4 w-4 text-warning" />
-  <span className="text-sm text-warning">Requires admin approval</span>
-  </div>
-  </div>
-  )}
+)}
 
   {(node.type === "if" || node.type === "switch") && (
     <BranchRoutingPanel node={node} allNodes={allNodes} onUpdate={onUpdate} />
@@ -2416,8 +2392,8 @@ function ConfigPanel({
         <GitBranch className="h-4 w-4 text-[color:var(--g-signal)]" />
       </div>
       <div>
-        <h4 className="text-sm font-medium text-foreground">Decision configuration</h4>
-        <p className="text-[10px] text-muted-foreground">Configure branching to the next steps</p>
+        <h4 className="text-sm font-medium text-foreground">Decision settings</h4>
+        <p className="text-[10px] text-muted-foreground">Choose where the workflow goes next</p>
       </div>
     </div>
 
@@ -2439,13 +2415,13 @@ function ConfigPanel({
       </button>
       {showDecisionHelp && (
         <ol className="px-3 pb-3 space-y-1.5 text-[11px] text-muted-foreground list-decimal list-inside">
-          <li>Pick a strategy: rules (if/else), AI (LLM picks a branch), or both.</li>
-          <li>Name each branch after a real outcome (e.g. High risk / Low risk).</li>
+          <li>Choose rules, AI, or both.</li>
+          <li>Name each branch after a result, such as High risk.</li>
           <li>
-            Draw an arrow from each branch chip on the canvas to the next node.
+            Draw an arrow from each branch to the next step.
             {pathConditionsVisible
               ? " Fill “When to take this branch” for rules."
-              : " Leave path conditions empty — the model chooses by branch name."}
+              : " Leave the conditions empty. AI chooses by branch name."}
           </li>
         </ol>
       )}
@@ -2497,7 +2473,7 @@ function ConfigPanel({
     <div>
       <FieldLabel>Input data sources</FieldLabel>
       <p className="text-[10px] text-muted-foreground mb-1.5">
-        Optional notes for the operator — not connected to live CRM yet. Prefer “Previous node outputs”.
+        Notes only. These don&apos;t bring in live data yet.
       </p>
       <div className="space-y-1.5">
         {["Previous node outputs", "CRM data", "Engagement metrics", "Enriched data"].map((source) => (
@@ -2551,7 +2527,7 @@ function ConfigPanel({
           className="h-24 text-sm bg-secondary border-border resize-none"
         />
         <p className="text-[10px] text-muted-foreground mt-1">
-          Tell the model how to pick among the branch names you define below.
+          How AI should choose between the branches below.
         </p>
       </div>
     )}
@@ -2577,9 +2553,9 @@ function ConfigPanel({
         </button>
       </div>
       <p className="text-[10px] text-muted-foreground mb-2">
-        Connect each branch to a different next node on the canvas.
+        Connect each branch to a different step.
         {!pathConditionsVisible &&
-          " The model chooses a branch by name using your AI Instructions."}
+          " AI chooses a branch by name."}
       </p>
       {pathConditionsVisible && (
         <div className="grid grid-cols-[1fr_1fr_auto] gap-2 px-2 mb-1">
@@ -2647,7 +2623,7 @@ function ConfigPanel({
       <div className="p-3 rounded-lg bg-success/5 border border-success/20">
         <div className="flex items-center gap-2 mb-2">
           <GitBranch className="h-4 w-4 text-success" />
-          <span className="text-xs font-medium text-success">AI Reasoning</span>
+          <span className="text-xs font-medium text-success">Why this path</span>
           <span className="ml-auto text-[10px] text-success bg-success/20 px-1.5 py-0.5 rounded">
             {node.decisionConfig.reasoning.confidence}% confidence
           </span>
@@ -2683,8 +2659,8 @@ function ConfigPanel({
         <Users className="h-4 w-4 text-warning" />
       </div>
       <div>
-        <h4 className="text-sm font-medium text-foreground">Council configuration</h4>
-        <p className="text-[10px] text-muted-foreground">Configure multi-agent collaboration</p>
+        <h4 className="text-sm font-medium text-foreground">Council settings</h4>
+        <p className="text-[10px] text-muted-foreground">Several agents decide together</p>
       </div>
     </div>
 
@@ -2715,7 +2691,7 @@ function ConfigPanel({
       </div>
       {orgAgents.length > 0 ? (
         <p className="mb-2 text-[11px] text-muted-foreground">
-          Auto-filled from your installed packs. Leave as-is for pack consumers; tweak only if needed.
+          Filled in from your installed packs.
         </p>
       ) : (
         <p className="mb-2 text-[11px] text-muted-foreground">
@@ -2911,7 +2887,7 @@ function ConfigPanel({
           {node.councilConfig.finalDecision.recommendation}
         </div>
         <p className="text-xs text-muted-foreground mb-2">
-          Method: {node.councilConfig.finalDecision.method?.replace("-", " ")}
+          Method: {plainLabel(node.councilConfig.finalDecision.method?.replaceAll("-", "_"))}
         </p>
         {node.councilConfig.finalDecision.keyReasons && (
           <div className="space-y-1">
@@ -2939,16 +2915,6 @@ function ConfigPanel({
   </div>
   )}
   
-  {/* Environment */}
-          <div className="pt-4 border-t border-border">
-            <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
-              Environment
-            </label>
-            <div className="flex items-center gap-2">
-              <EnvironmentBadge environment="staging" />
-              <span className="text-xs text-muted-foreground">Inherited from workflow</span>
-            </div>
-          </div>
         </div>
 
         {/* Footer actions */}
@@ -4196,8 +4162,8 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   }, [isLoadingGraph, loadError, canPersist, id, nodes, settingsName, settingsDescription, workflowMeta.name, workflowMeta.description, connectorBlockingIssues])
   const handlePreview = useCallback(async () => {
     if (!canPersist) {
-      toast.info("Demo mode", {
-        description: "Create a saved workflow to run a backend dry-run preview.",
+      toast.info("Save this workflow first", {
+        description: "Then you can do a test run.",
       })
       return
     }
@@ -4241,7 +4207,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   const handleRun = useCallback(async () => {
     if (persistenceLock.current || isLoadingGraph || loadError) return
     if (!canPersist) {
-      toast.message("Save a workflow before running", { description: "Execution requires a persisted workflow ID. No work has been executed." })
+      toast.message("Save this workflow before running it", { description: "Nothing has run." })
       return
     }
     const finishExecution = (snapshot: RunMonitorSnapshot, runId: string) => {
@@ -4251,7 +4217,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       if (status === "awaiting_approval") {
         setExecutionStatus("waiting")
         toast.message("Awaiting approval", {
-          description: `Run paused at an approval gate · ${runId}`,
+          description: "The run is waiting for someone to approve a step.",
           action: {
             label: "View run",
             onClick: () => router.push(`/runs/${runId}`),
@@ -4262,7 +4228,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       if (status === "pending_approval") {
         setExecutionStatus("waiting")
         toast.message("Pending approval", {
-          description: `This run is waiting in the Decision Queue · ${runId}`,
+          description: "The run starts once someone approves it.",
           action: {
             label: "Open approvals",
             onClick: () => router.push(`/approvals?id=${runId}`),
@@ -4273,7 +4239,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       if (status === "paused") {
         setExecutionStatus("paused")
         toast.message("Workflow paused", {
-          description: `Run ID: ${runId}`,
+          description: "Open the run to see where it stopped.",
           action: {
             label: "View run",
             onClick: () => router.push(`/runs/${runId}`),
@@ -4283,9 +4249,9 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       }
       if (status === "cancelled" || status === "canceled") {
         setExecutionStatus("cancelled")
-        setExecutionError(snapshot.errorMessage ?? "Run cancelled by operator")
+        setExecutionError(snapshot.errorMessage ?? "The run was cancelled.")
         toast.error("Workflow cancelled", {
-          description: snapshot.errorMessage ?? `Run ID: ${runId}`,
+          description: snapshot.errorMessage ?? "Steps that already finished are not undone.",
         })
         return
       }
@@ -4311,15 +4277,15 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       }
       if (!["completed", "success", "succeeded"].includes(status)) {
         setExecutionStatus("waiting")
-        toast.message("Execution status needs review", {
-          description: `Reported status: ${snapshot.status || "Not reported"}`,
+        toast.message("Check this run", {
+          description: snapshot.status ? `Last status: ${runStatusLabel(snapshot.status)}` : "Its status wasn't reported.",
           action: { label: "View run", onClick: () => router.push(`/runs/${runId}`) },
         })
         return
       }
       setExecutionStatus("completed")
-      toast.success("Workflow executed successfully", {
-        description: `Run ID: ${runId}`,
+      toast.success("Run finished", {
+        description: "Open the run to see its results.",
         action: {
           label: "View run",
           onClick: () => router.push(`/runs/${runId}`),
@@ -4410,7 +4376,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       setIsExecuting(false)
       setIsRunning(false)
       setExecutionStatus("error")
-      const message = err instanceof Error ? err.message : "Execution failed"
+      const message = err instanceof Error ? err.message : "The run failed. Open run history to check it."
       setExecutionError(message)
       const payload =
         err instanceof ApiRequestError && err.payload && typeof err.payload === "object"
@@ -4423,7 +4389,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
         (typeof payload?.detail?.active_run_id === "string" && payload.detail.active_run_id) ||
         (typeof payload?.details?.active_run_id === "string" && payload.details.active_run_id) ||
         null
-      toast.error(saved ? "Execution failed" : "Save failed", {
+      toast.error(saved ? "Run failed" : "Save failed", {
         description: message,
         action: blockedId
           ? {
@@ -4701,12 +4667,9 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         <Link href={`/workflows/${workflow.id}/builder`} className="flex items-center gap-2">
                           <Workflow className="h-3.5 w-3.5 text-muted-foreground" />
                           <span className="truncate">{workflow.name}</span>
-                          <EnvironmentBadge
-                            environment={
-                              workflow.environment === "production" ? "production" : "staging"
-                            }
-                            className="ml-auto"
-                          />
+                          {workflow.environment === "production" || workflow.environment === "staging" ? (
+                            <EnvironmentBadge environment={workflow.environment} className="ml-auto" />
+                          ) : null}
                         </Link>
                       </DropdownMenuItem>
                     ))
@@ -4731,13 +4694,11 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             </nav>
             <span aria-hidden className="mx-1 hidden h-4 w-px shrink-0 bg-[color:var(--g-border-default)] sm:block" />
             <div className="hidden min-w-0 items-center gap-3 sm:flex">
-              <StatusBadge variant="muted" className="shrink-0 capitalize">{workflowMeta.status}</StatusBadge>
-              <EnvironmentBadge
-                environment={
-                  workflowMeta.environment === "production" ? "production" : "staging"
-                }
-                className="shrink-0"
-              />
+              <StatusBadge variant="muted" className="shrink-0">{runStatusLabel(workflowMeta.status)}</StatusBadge>
+              {/* Only when it is known: a guess could make a live workflow look like a test one. */}
+              {workflowMeta.environment === "production" || workflowMeta.environment === "staging" ? (
+                <EnvironmentBadge environment={workflowMeta.environment} className="shrink-0" />
+              ) : null}
               <span className="hidden shrink-0 font-mono text-xs font-medium text-muted-foreground md:inline">
                 {workflowMeta.version || "v1"}
               </span>
@@ -4930,10 +4891,10 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             className="hidden min-w-0 items-center gap-2 text-[13px] xl:flex"
             title={(workflowMeta.description || "").trim() || undefined}
           >
-            <span className="shrink-0 text-muted-foreground">Intent</span>
+            <span className="shrink-0 text-muted-foreground">Goal</span>
             <span className="min-w-0 max-w-[420px] truncate text-foreground">
               {(workflowMeta.description || "").trim() ||
-                "Name the outcome this workflow should produce, then orchestrate it on the canvas."}
+                "Add a description in settings."}
             </span>
           </p>
         </div>
@@ -5668,6 +5629,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                       .join(" / ")
                   : undefined
                 const dataLabel = decisionPathLabel || conn.from.dataLabel
+                const edgeText = dataLabel && looksLikeCode(dataLabel) ? plainLabel(dataLabel) : (dataLabel ?? "")
                 
                 // Handler to disconnect this connection
                 const handleDisconnect = () => {
@@ -5830,9 +5792,9 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   {dataLabel && (
   <g className={cn("data-label transition-opacity duration-200", isEdgeSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100")}>
   <rect
-  x={labelX - 50}
+  x={labelX - Math.max(50, edgeText.length * 3.2 + 10)}
   y={labelY + 18}
-  width={100}
+  width={Math.max(100, edgeText.length * 6.4 + 20)}
   height={20}
   rx="4"
   fill="var(--g-frame)"
@@ -5849,7 +5811,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   fontFamily="ui-monospace, monospace"
   fontWeight="500"
   >
-  {dataLabel.length > 12 ? dataLabel.slice(0, 12) + "..." : dataLabel}
+  {edgeText}
   </text>
   </g>
   )}
@@ -5969,9 +5931,9 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
           </div>
             {traceOverlay ? (
               <div className="pointer-events-none absolute right-4 top-4 z-20 max-w-sm border border-[color:var(--g-border-active)] bg-[color:var(--g-surface-active)] px-3 py-2 text-xs text-foreground">
-                <p className="text-xs font-medium text-muted-foreground">Trace</p>
+                <p className="text-xs font-medium text-muted-foreground">Path</p>
                 <p className="mt-1">
-                  The path this workflow takes. Step durations appear after a real run.
+                  Step times appear after a run.
                 </p>
               </div>
             ) : null}
@@ -6165,7 +6127,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             )}
 
             {/* Canvas toolbar */}
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-[6px] border border-[color:var(--g-border-default)] bg-card p-1">
+            <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-[6px] max-md:hidden border border-[color:var(--g-border-default)] bg-card p-1">
               <Button 
                 variant="ghost" 
                 size="sm" 
@@ -6187,7 +6149,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                 className="h-8 px-3 gap-1.5 text-xs"
                 aria-pressed={traceOverlay}
                 onClick={() => setTraceOverlay((on) => !on)}
-                title="Trace overlay"
+                title="Show the path on the canvas"
               >
                 <Activity className="h-3.5 w-3.5" />
                 Trace
@@ -6200,7 +6162,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                 onClick={openLibraryPanel}
                 size="sm"
                 variant="outline"
-                className="absolute top-4 left-4 h-8 w-8 p-0 bg-card lg:hidden"
+                className="absolute top-4 left-4 h-8 w-8 p-0 bg-card max-md:hidden lg:hidden"
                 title="Add step"
                 aria-label="Add step"
               >
@@ -6265,8 +6227,8 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             <Sheet open={inspectorOpen && inspectorMode === "trace"} onOpenChange={(open) => { if (!open) closeInspector() }}>
               <SheetContent side="bottom" className="flex h-[75vh] flex-col gap-0 overflow-y-auto p-0">
                 <SheetHeader className="border-b border-border px-4 py-3">
-                  <SheetTitle className="text-[15px]">Run trace</SheetTitle>
-                  <SheetDescription className="text-xs">Execution progress and evidence for this workflow.</SheetDescription>
+                  <SheetTitle className="text-[15px]">Run steps</SheetTitle>
+                  <SheetDescription className="text-xs">Progress of the latest run.</SheetDescription>
                 </SheetHeader>
                 <BuilderRunTrace
                   status={executionStatus}
@@ -6305,7 +6267,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             onAcceptDecision={() => {
               setDebateDialogOpen(false)
               toast.message("Recommendation reviewed", {
-                description: "Review does not execute an action. Run the persisted workflow to request execution.",
+                description: "Nothing has changed. Run the workflow to act on it.",
               })
             }}
             onOverrideDecision={() => {
@@ -6315,7 +6277,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             }}
             onRequestMoreEvidence={() => {
               if (lastRunId) router.push(`/runs/${lastRunId}`)
-              else toast.message("No run evidence yet", { description: "Run the persisted workflow to collect execution evidence." })
+              else toast.message("No runs yet", { description: "Run the workflow to see what happens." })
             }}
           />
         </div>
@@ -6325,12 +6287,12 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {dialogType === "connect" ? "Connect these nodes?" : "Disconnect these nodes?"}
+              {dialogType === "connect" ? "Connect these steps?" : "Disconnect these steps?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {dialogType === "connect"
-                ? "This will create a connection between the selected nodes. Data will flow from the first node to the second."
-                : "This will remove the connection between these nodes."}
+                ? "The first step passes its results to the second."
+                : "The second step will no longer follow the first."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -6377,7 +6339,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             <div className="space-y-2 rounded-lg border border-border p-3">
               <Label>Schedule</Label>
               <p className="text-xs text-muted-foreground">
-                Create one-time or recurring runs for this workflow. Manage all occurrences on the Schedules page.
+                Run it once or on repeat.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -6397,32 +6359,9 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
               </div>
             </div>
 
-            {/* Toggles */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label>Enable notifications</Label>
-                  <p className="text-xs text-muted-foreground">Get notified when workflow fails</p>
-                </div>
-                <Switch defaultChecked />
-              </div>
-              
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label>Auto-retry on Failure</Label>
-                  <p className="text-xs text-muted-foreground">Automatically retry failed steps</p>
-                </div>
-                <Switch defaultChecked />
-              </div>
-
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label>Require approval</Label>
-                  <p className="text-xs text-muted-foreground">Require manual approval before execution</p>
-                </div>
-                <Switch />
-              </div>
-            </div>
+            <p className="text-sm text-muted-foreground">
+              To pause for a person, add an approval step. Your approval policies decide who can approve.
+            </p>
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setSettingsOpen(false)}>
@@ -6450,7 +6389,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                   toast.error("Failed to save settings")
                 }
               } else {
-                toast.success("Settings updated locally")
+                toast.success("Settings changed. Save the workflow to keep them.")
               }
             }}>
               Save settings
@@ -6538,14 +6477,14 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                           node.state === "success" && "border-success text-success",
                           node.state === "error" && "border-destructive text-destructive"
                         )}>
-                          {node.state}
+                          {plainLabel(node.state)}
                         </Badge>
                       )}
                     </div>
-                    <p className="text-xs text-muted-foreground truncate">{node.description || config.label}</p>
+                    <p className="break-words text-xs text-muted-foreground">{node.description || config.label}</p>
                     {node.connections.length > 0 && (
                       <p className="text-[10px] text-muted-foreground/70 mt-0.5">
-                        Connected to {node.connections.length} node{node.connections.length > 1 ? "s" : ""}
+                        Leads to {node.connections.length} {node.connections.length === 1 ? "step" : "steps"}
                       </p>
                     )}
                   </div>
@@ -6601,7 +6540,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
 
       {/* Mobile Floating Action Bar */}
       {isMobile && (
-        <div className="fixed bottom-4 left-4 right-4 z-50 md:hidden">
+        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+16px)] left-4 right-4 z-40 md:hidden" data-gravitre-mobile-action-dock>
           <div className="flex items-center justify-between gap-2 p-2 bg-card border border-border rounded-lg shadow-md">
             <Button
               variant="outline"
@@ -6610,7 +6549,17 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
               onClick={() => setShowMobileNodeList(true)}
             >
               <LayoutGrid className="h-4 w-4" />
-              <span className="font-medium">{nodes.length} {nodes.length === 1 ? "node" : "nodes"}</span>
+              <span className="font-medium">{nodes.length} {nodes.length === 1 ? "step" : "steps"}</span>
+            </Button>
+            <Button
+              variant={traceOverlay ? "secondary" : "outline"}
+              size="icon"
+              className="h-11 w-11 shrink-0"
+              aria-pressed={traceOverlay}
+              aria-label="Trace"
+              onClick={() => setTraceOverlay((on) => !on)}
+            >
+              <Activity className="h-4 w-4" />
             </Button>
             <Button
               size="sm"
@@ -6618,7 +6567,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
               onClick={openLibraryPanel}
             >
               <Plus className="h-4 w-4" />
-              Add
+              Add step
             </Button>
             {selectedNodeId && (
               <Button

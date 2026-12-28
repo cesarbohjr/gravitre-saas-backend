@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button"
 import { Icon, type IconName } from "@/lib/icons"
+import { plainMemory, plainMemorySource } from "@/lib/intelligence/plain-memory"
 import type { AgentMemory } from "@/types/api"
 type MemoryCategory = AgentMemory["category"]
 
@@ -33,39 +34,41 @@ export function MemoryCard({
   onDelete: (id: string) => void
 }) {
   const category = categoryConfig[memory.category]
+  const source = plainMemorySource(memory.source)
   return (
     <article className="border-b border-[color:var(--g-border-default)] py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Icon name={(category?.icon || "database") as IconName} size="xs" />
-          {category?.label || "Not reported"}
+          {category?.label || "Memory"}
         </span>
-        <span className="text-xs text-muted-foreground">
-          Reported confidence:{" "}
-          {memory.confidence == null ? "Not reported" : `${memory.confidence}%`}
-        </span>
+        {memory.confidence == null ? null : (
+          <span className="text-xs text-muted-foreground">Confidence: {memory.confidence}%</span>
+        )}
       </div>
       <p className="my-3 whitespace-pre-wrap break-words text-sm leading-relaxed">
-        {memory.content}
+        {plainMemory(memory.content)}
       </p>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <dl className="flex min-w-0 flex-wrap gap-x-5 gap-y-2 text-xs text-muted-foreground">
-          <div className="min-w-0">
-            <dt>Source</dt>
-            <dd className="break-words">{memory.source}</dd>
-          </div>
-          <div>
-            <dt>Usage</dt>
-            <dd>
-              {memory.usageCount == null
-                ? "Not reported"
-                : `${memory.usageCount} times`}
-            </dd>
-          </div>
-          <div>
-            <dt>Created</dt>
-            <dd>{memory.createdAt}</dd>
-          </div>
+          {source ? (
+            <div className="min-w-0">
+              <dt>From</dt>
+              <dd className="break-words">{source}</dd>
+            </div>
+          ) : null}
+          {memory.usageCount == null ? null : (
+            <div>
+              <dt>Used</dt>
+              <dd>{memory.usageCount === 0 ? "Not yet" : memory.usageCount === 1 ? "Once" : `${memory.usageCount} times`}</dd>
+            </div>
+          )}
+          {memory.createdAt === "Not available" ? null : (
+            <div>
+              <dt>Added</dt>
+              <dd>{memory.createdAt}</dd>
+            </div>
+          )}
         </dl>
         <div className="flex flex-wrap gap-2">
           {memory.editable ? (

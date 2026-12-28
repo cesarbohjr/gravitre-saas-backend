@@ -32,10 +32,8 @@ const STATUS_META: Record<
   revoked: { label: "Revoked", tone: "text-destructive border-destructive/30 bg-destructive/10", beacon: "error" },
 }
 
-function shortOrg(id: string) {
-  if (!id) return "Unknown org"
-  return `Org ${id.slice(0, 8)}`
-}
+/** Partner names are not sent by the API, only an id, so nothing pretends to be a name. */
+const PARTNER_LABEL = "A partner workspace"
 
 function formatDate(value: string | null) {
   if (!value) return null
@@ -114,7 +112,7 @@ export function PartnerCard({
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <p className="truncate font-medium">{shortOrg(partnership.partnerOrgId)}</p>
+              <p className="truncate font-medium">{PARTNER_LABEL}</p>
               <StatusBeacon status={meta.beacon} />
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">

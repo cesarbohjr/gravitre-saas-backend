@@ -23,7 +23,7 @@ describe("learning capability exposure", () => {
     state.isAdmin = false
     const html = renderToStaticMarkup(<LearningCapabilitiesPanel enabled technicalInventory />)
     expect(html).toContain("Intent capability")
-    expect(html).toContain("Verified outcomes: Not verified")
+    expect(html).toContain("Verified results: not checked yet")
     expect(html).not.toContain("Request training")
     expect(html).not.toContain("World scaffold")
   })
@@ -32,7 +32,7 @@ describe("learning capability exposure", () => {
     const html = renderToStaticMarkup(<LearningCapabilitiesPanel enabled technicalInventory />)
     expect(html.match(/Request training/g)?.length).toBe(1)
     expect(html).toContain("World scaffold")
-    expect(html).toContain("Administrator technical inventory")
+    expect(html).toContain("Not available to customers")
     expect(html).toContain("missing training columns")
   })
   it("the ordinary learning view hides advanced scaffolds even for administrators", () => {

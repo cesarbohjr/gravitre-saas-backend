@@ -786,7 +786,7 @@ export function AiWorkspace({
             title: payload.executionResult.task_label || payload.executionResult.title || "Task completed",
             message:
               polishAssistantText(payload.executionResult.body || "") ||
-              "Your request was executed in Gravitre.",
+              "Your request finished.",
             link: resultUrl && resultUrl !== "/ai" ? resultUrl : "/runs",
           })
         }
@@ -996,7 +996,7 @@ export function AiWorkspace({
         const summary =
           (job.result?.analysis_summary as string | undefined) ||
           (job.result?.summary as string | undefined) ||
-          "Analysis finished — review the results below."
+          "Finished. The results are below."
         notifyInlineTaskComplete(
           (job.result?.action_title as string | undefined) || "Task complete",
           summary,
@@ -1379,8 +1379,8 @@ export function AiWorkspace({
       const orgId = await ensureSelectedOrg(false)
       if (!orgId) {
         if (!options?.silent) {
-          toast.error("Organization context required", {
-            description: "Select a workspace before loading conversations.",
+          toast.error("Choose a workspace first", {
+            description: "Your conversations belong to a workspace.",
           })
         }
         return
@@ -1493,11 +1493,11 @@ export function AiWorkspace({
         } else if (!cached?.length && !cachedTurns?.length) {
           if (error instanceof ApiError && (error.status === 502 || error.status === 503)) {
             toast.error("Chat is reconnecting", {
-              description: "The backend is unavailable. Try again in a moment or start a new conversation.",
+              description: "Gravitre didn’t answer. Try again in a moment.",
             })
           } else if (error instanceof ApiError && error.status === 403) {
             toast.error("Could not load conversation", {
-              description: "Organization context is missing or invalid for this thread.",
+              description: "It may belong to another workspace.",
             })
           } else {
             toast.error("Could not load conversation")
@@ -1710,7 +1710,7 @@ export function AiWorkspace({
             setSessionBusy(false)
             notifyInlineTaskComplete(
               "Task complete",
-              plan.findings?.[0]?.content || "Analysis finished — review the results below.",
+              plan.findings?.[0]?.content || "Finished. The results are below.",
             )
             return
           } catch (fallbackErr) {
@@ -1766,7 +1766,7 @@ export function AiWorkspace({
         "Search complete",
         response.results?.length
           ? `Found ${response.results.length} result${response.results.length === 1 ? "" : "s"} for your query.`
-          : "Search finished — review the results below.",
+          : "Finished. The results are below.",
       )
     } catch {
       setInlineTurns((prev) =>
@@ -1879,8 +1879,8 @@ export function AiWorkspace({
 
       const orgId = getQuickOrgId() || (await ensureSelectedOrg(false))
       if (!orgId) {
-        toast.error("Organization context required", {
-          description: "Select a workspace before opening conversations.",
+        toast.error("Choose a workspace first", {
+          description: "Your conversations belong to a workspace.",
         })
         return
       }
@@ -2626,7 +2626,7 @@ export function AiWorkspace({
           }}
           voiceEntitled={voiceEntitled}
           placeholder={
-            modality === "voice" ? "Voice mode active — speak to Gravitre…" : "Ask, delegate, or search…"
+            modality === "voice" ? "Voice is on. Speak to Gravitre" : "Ask Gravitre"
           }
           inputRef={inputRef}
           onKeyDown={onKeyDown}
@@ -2724,7 +2724,7 @@ export function AiWorkspace({
           }}
           voiceEntitled={voiceEntitled}
           placeholder={
-            modality === "voice" ? "Voice mode active — speak to Gravitre…" : "Ask, delegate, or search…"
+            modality === "voice" ? "Voice is on. Speak to Gravitre" : "Ask Gravitre"
           }
           inputRef={inputRef}
           onKeyDown={onKeyDown}
@@ -2773,7 +2773,7 @@ export function AiWorkspace({
         }}
         voiceEntitled={voiceEntitled}
         placeholder={
-          modality === "voice" ? "Voice mode active — speak to Gravitre…" : "Ask, delegate, or search…"
+          modality === "voice" ? "Voice is on. Speak to Gravitre" : "Ask Gravitre"
         }
         inputRef={inputRef}
         onKeyDown={onKeyDown}
@@ -3076,7 +3076,7 @@ export function AiWorkspace({
               <div className="rounded-xl border border-dashed border-warning/30 bg-warning/5 px-4 py-8 text-center text-sm text-muted-foreground">
                 <p className="font-medium text-foreground">Messages could not be restored</p>
                 <p className="mt-1 text-xs">
-                  This thread has history metadata but no retrievable messages. Send a new message to continue, or start fresh.
+                  Its messages couldn’t be loaded. Send a new message to continue, or start fresh.
                 </p>
                 <Button variant="outline" size="sm" className="mt-4" onClick={handleNewConversation}>
                   Start fresh
@@ -3132,7 +3132,7 @@ export function AiWorkspace({
             {routing ? (
               <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Reading your intent…
+                Reading your request
               </div>
             ) : null}
 
@@ -3171,7 +3171,7 @@ export function AiWorkspace({
                       className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--np-radius-md)] border border-[color:var(--g-brand-border)] bg-[color:var(--g-surface-1)] px-2.5 py-1 text-xs shadow-[var(--np-shadow)]"
                       title={
                         file.web_link
-                          ? `${file.name} — stays in your connected account (read-only for this chat)`
+                          ? `${file.name}. Gravitre only reads it.`
                           : file.name
                       }
                     >
@@ -3205,8 +3205,8 @@ export function AiWorkspace({
                 onKeyDown={onKeyDown}
                 placeholder={
                   modality === "voice"
-                    ? "Voice mode active — speak to Gravitre…"
-                    : "Ask, delegate, or search…"
+                    ? "Voice is on. Speak to Gravitre"
+                    : "Ask Gravitre"
                 }
                 textareaClassName={CHAT_COMPOSER_CLASS}
                 disabled={routing || isChatBusy}
@@ -3254,7 +3254,7 @@ export function AiWorkspace({
                       size="icon"
                       className="mb-0.5 hidden h-8 w-8 shrink-0 rounded-full text-[color:var(--chat-surface-muted)] hover:bg-muted/60 hover:text-foreground sm:inline-flex"
                       disabled={routing || isChatBusy}
-                      title="Browse connected cloud files (read-only — not uploaded to Gravitre)"
+                      title="Browse your connected files. Gravitre only reads them."
                       aria-label="Browse files"
                       onClick={() => setConnectedFilePickerOpen(true)}
                     >

@@ -57,8 +57,10 @@ const PERSISTENCE_COPY = {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h2 className="stitle">{title}</h2>
       <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sech">
+          <h2>{title}</h2>
+        </div>
         {children}
       </div>
     </section>
@@ -300,7 +302,7 @@ export function Settings({ release }: { release: DesktopRelease | null }) {
                   </span>
                 </span>
                 {newer ? (
-                  <button className="btn btn-p btn-sm" onClick={() => web("/download")}>
+                  <button className="btn btn-k btn-sm" onClick={() => web("/download")}>
                     Download
                   </button>
                 ) : (

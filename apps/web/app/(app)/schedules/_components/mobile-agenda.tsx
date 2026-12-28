@@ -262,7 +262,7 @@ export function MobileAgenda({
                       borderLeftWidth: 3,
                     }}
                   >
-                    <p className="truncate text-sm font-semibold text-foreground">
+                    <p className="break-words text-sm font-semibold text-foreground">
                       {occurrence.item.title}
                     </p>
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -280,12 +280,12 @@ export function MobileAgenda({
                       {occurrence.projected && (
                         <span className="inline-flex items-center gap-1">
                           <Repeat className="h-3 w-3" />
-                          Projected
+                          Planned
                         </span>
                       )}
                     </div>
-                    {occurrence.item.subtitle && (
-                      <p className="mt-1 truncate text-xs text-muted-foreground">
+                    {occurrence.item.subtitle && occurrence.item.subtitle !== statusLabel(occurrence.item.status) && (
+                      <p className="mt-1 break-words text-xs text-muted-foreground">
                         {occurrence.item.subtitle}
                       </p>
                     )}

@@ -80,10 +80,21 @@ describe("reports v2 evidence trail", () => {
     expect(objective?.sourceRecordId).toBe("rec-objective")
   })
 
+  it("shows no stored keys, ids or notes about the page itself", () => {
+    const base = path(["objective"])
+    const [objective] = toTrailSteps({
+      ...base,
+      scopeLabel: "objective:tickets_resolved",
+      steps: base.steps.map((step) => ({ ...step, label: "Objective:tickets_resolved", evidence: ["Canonical IMPROVES projection — counted outcomes only", "Real proof line"] })),
+    } as Parameters<typeof toTrailSteps>[0])
+    expect(objective?.label).toBe("Tickets resolved")
+    expect(objective?.proof).toEqual(["Real proof line"])
+  })
+
   it("picks the path with the most evidence and headlines its furthest step", () => {
     const best = pickTrailPath([path(["objective"]), path(["objective", "signal", "prediction"], { id: "p2" })])
     expect(best?.id).toBe("p2")
-    expect(trailHeadline(toTrailSteps(best), best)).toBe("prediction label")
+    expect(trailHeadline(toTrailSteps(best), best)).toBe("Prediction label")
   })
 
   it("returns no steps when there is no path", () => {

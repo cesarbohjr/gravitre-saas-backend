@@ -39,7 +39,7 @@ export function SourceQueryPanel({ sourceId, suggestions = [] }: SourceQueryPane
       <div className="mb-4 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-foreground">Ask your data</h2>
-          <p className="text-xs text-muted-foreground mt-1">Natural language queries run as read-only SQL</p>
+          <p className="text-xs text-muted-foreground mt-1">Ask in plain words. Questions only read your data; they never change it.</p>
         </div>
         <Sparkles className="h-4 w-4 text-primary" />
       </div>

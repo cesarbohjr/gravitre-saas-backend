@@ -162,13 +162,13 @@ export function OriginalDataDisclosure({ parsed }: { parsed: ParsedDeliverable }
     }
   }
   return (
-    <Disclosure summary={parsed.format === "structured" ? "View original data" : "View original text"} name="original">
+    <Disclosure summary={parsed.format === "structured" ? "Original" : "Original"} name="original">
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <p className="text-[12px] text-muted-foreground">
             {parsed.format === "structured" && parsed.rawWasObject
-              ? "The data returned by the agent, as JSON."
-              : "Exactly as returned. Copy and Export use this text."}
+              ? "What the agent returned."
+              : "What the agent returned, word for word."}
           </p>
           <Button type="button" size="sm" variant="ghost" className="h-8 gap-1.5 text-[12px]" onClick={() => void copy()}>
             <Icon name={copied ? "check" : "copy"} size="xs" />
@@ -189,13 +189,11 @@ export function DeliverableReport({ parsed }: { parsed: ParsedDeliverable }) {
       {parsed.format === "structured" ? (
         <>
           {parsed.prefixLabel ? (
-            <p className="text-[12px] text-muted-foreground">
-              Structured output · <span className="text-foreground">{parsed.prefixLabel}</span>
-            </p>
+            <p className="text-[12px] text-muted-foreground">{parsed.prefixLabel}</p>
           ) : null}
           {parsed.sections.length === 0 ? (
             <p className="text-[13px] text-muted-foreground">
-              The agent returned structured fields without a summary. They are listed below.
+              The agent gave no summary. Its details are below.
             </p>
           ) : (
             parsed.sections.map((section) => <SectionBlock key={section.sourceKey} section={section} />)
@@ -210,12 +208,12 @@ export function DeliverableReport({ parsed }: { parsed: ParsedDeliverable }) {
               <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-[minmax(120px,max-content)_minmax(0,1fr)]">
                 {parsed.fields.map((field) => (
                   <div key={field.key} className="contents">
-                    <dt className="text-[12px] font-medium text-muted-foreground sm:pt-0.5" title={field.key}>
+                    <dt className="text-[12px] font-medium text-muted-foreground sm:pt-0.5">
                       {field.label}
                     </dt>
                     <dd className="min-w-0 text-[13px] text-foreground">
                       {field.value === null ? (
-                        <span className="text-muted-foreground">Empty (null)</span>
+                        <span className="text-muted-foreground">Empty</span>
                       ) : field.multiline ? (
                         <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed">
                           {field.value}

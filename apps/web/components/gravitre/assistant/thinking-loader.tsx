@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 export function GravitreThinkingLoader({
   className,
   size = 28,
-  title = "Gravitre AI is thinking",
+  title = "Gravitre is thinking",
 }: {
   className?: string
   size?: number

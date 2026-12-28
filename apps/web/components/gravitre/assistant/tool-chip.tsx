@@ -148,7 +148,7 @@ export function isInternalToolGateResult(result: unknown): boolean {
 
 function friendlyToolErrorLabel(toolName: string, result: unknown): string {
   const code = (errorCodeLabel(result) || "").toLowerCase()
-  if (code === "write_approval_required") return "Awaiting your approval"
+  if (code === "write_approval_required") return "Waiting for approval"
   if (code === "validation_error") return "Needs a few more details"
   if (code === "capability_ambiguous") return "Need you to pick a system"
   switch (toolName) {
@@ -169,17 +169,17 @@ function getToolLabel(name: string, result: unknown, outcome: ToolOutcome) {
   if (outcome === "warning") {
     switch (name) {
       case "searchWeb": return "Web search returned no results"
-      case "searchKnowledgeBase": return "No knowledge matches"
-      case "getConnectorStatus": return "No connectors connected"
+      case "searchKnowledgeBase": return "Nothing found in your knowledge"
+      case "getConnectorStatus": return "No apps connected"
       default: return "No results"
     }
   }
   switch (name) {
-    case "searchKnowledgeBase": return "Searched knowledge base"
+    case "searchKnowledgeBase": return "Searched your knowledge"
     case "getAgentStatus": return "Checked agent status"
-    case "getConnectorStatus": return "Checked connector status"
+    case "getConnectorStatus": return "Checked your apps"
     case "getWorkflowRuns": return "Listed workflow runs"
-    case "getAnalytics": return "Loaded org analytics"
+    case "getAnalytics": return "Checked your numbers"
     case "searchWeb": return "Searched the web"
     case "generateDocument": return "Generated document"
     case "runAgentTask": return "Ran agent task"
@@ -245,7 +245,7 @@ function renderToolDetails(toolName: string, result: unknown) {
     if (connectors.length === 0) {
       return (
         <div className="space-y-2 text-[color:var(--status-pending)]">
-          <p>No integrations connected yet.</p>
+          <p>No apps connected yet.</p>
           <Link href="/connectors" className="text-primary hover:underline text-[11px]">
             Connect CRM, docs, and analytics →
           </Link>

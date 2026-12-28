@@ -387,7 +387,7 @@ def test_async_accepted_write_is_not_labelled_verified():
 
     view = VIEW_PATH.read_text(encoding="utf-8")
     assert "accepted_unproven" in view
-    assert view.count("Accepted — not yet confirmed") >= 1
+    assert view.count("Accepted, not yet confirmed") >= 1
 
 
 def test_verified_write_still_reaches_the_verified_lifecycle_state():
@@ -449,3 +449,72 @@ def test_provider_id_without_read_back_is_accepted_not_verified():
     assert section["confidence"] == "accepted_unproven"
     assert section["method"] == "provider_accepted_not_read_back"
     assert section["verified"] is False
+
+
+def test_listed_outcomes_carry_names_and_never_ids():
+    from types import SimpleNamespace
+
+    from app.routers.business_outcomes import _name_outcomes
+
+    tables = {
+        "workflows": [{"id": "w1", "name": "Close stalled tickets"}],
+        "workflow_defs": [],
+        "users": [{"auth_user_id": "u1", "email": "maya@example.com", "full_name": "Maya Torres"}],
+    }
+    asked: list[tuple] = []
+
+    class Query:
+        def __init__(self, table):
+            self.table = table
+
+        def __getattr__(self, method):
+            def step(*args, **_kwargs):
+                asked.append((self.table, method, args))
+                return self
+            return step
+
+        def execute(self):
+            return SimpleNamespace(data=[r for r in tables[self.table]])
+
+    items = [{"id": "r1"}, {"id": "r2"}]
+    runs = {"r1": {"workflow_id": "w1", "triggered_by": "u1"}, "r2": {"workflow_id": "w-missing", "triggered_by": None}}
+    _name_outcomes(SimpleNamespace(table=Query), "org-1", items, runs)
+    assert items[0] == {"id": "r1", "workflowName": "Close stalled tickets", "requestedByName": "Maya Torres"}
+    assert items[1] == {"id": "r2", "workflowName": None, "requestedByName": None}
+    assert ("workflows", "eq", ("org_id", "org-1")) in asked
+
+
+@pytest.mark.parametrize(
+    ("status", "verified", "confirmed", "expected"),
+    [
+        ("completed", True, 1, True),
+        ("verification_inconclusive", False, 0, False),
+        ("partial_success", False, 0, False),
+        # A stored verdict that disagrees with its own counts or status proves nothing.
+        ("completed", True, 0, False),
+        ("verification_inconclusive", True, 1, False),
+    ],
+)
+def test_run_level_step_counts_decide_verified_not_the_summary(status, verified, confirmed, expected):
+    outcome = project_business_outcome(
+        org_id="org-1",
+        run=_sample_run(
+            status=status,
+            parameters={
+                "verification": {
+                    "method": "workflow_step_rollup",
+                    "verified": verified,
+                    "verified_step_count": confirmed,
+                    "consequential_step_count": 1,
+                }
+            },
+        ),
+        execution_result={"success": status == "completed", "title": "Run", "body": "A summary", "result_url": "/runs/r"},
+    )
+    ver = outcome.to_dict()["sections"]["verification"]
+    assert ver["verified"] is expected
+    assert ("verified" in outcome.to_dict()["lifecycleStatesReached"]) is expected
+    if not expected:
+        # It names what is unknown and warns against a second change.
+        assert ver["finding"] == ver["detail"]
+        assert any("run this again" in line for line in ver.get("nextActions") or ver.get("next_actions"))

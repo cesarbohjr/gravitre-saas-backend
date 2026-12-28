@@ -1,0 +1,2 @@
+/* The eyebrow every hero card shares: same look as .gv-eyebrow, for pages outside the .gv-ws scope. */
+.page-hero-eyebrow { margin: 0; font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 11px; line-height: 1.4; letter-spacing: 0.08em; text-transform: uppercase; color: var(--g-text-muted); }

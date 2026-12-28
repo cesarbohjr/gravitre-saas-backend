@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -125,7 +126,7 @@ export function AgentKnowledgeCard({
                 Recommended
               </Badge>
             ) : null}
-            {status ? (
+            {status && status !== "unknown" ? (
               <Badge
                 variant="outline"
                 className={cn(
@@ -133,7 +134,7 @@ export function AgentKnowledgeCard({
                   statusBadge(status),
                 )}
               >
-                {status}
+                {plainLabel(status)}
               </Badge>
             ) : null}
           </div>
@@ -238,17 +239,16 @@ export function AssignmentKnowledgeCard({
   return (
     <AgentKnowledgeCard
       title={assignment.label}
-      description={assignment.sourceId}
       sourceType={assignment.sourceType}
       status={
         assignment.freshnessStatus ??
-        (assignment.fromConfig ? "legacy" : "unknown")
+        (assignment.fromConfig ? "legacy" : "")
       }
       meta={
         assignment.lastSyncedAt
-          ? `Last synced ${new Date(assignment.lastSyncedAt).toLocaleString()}`
+          ? `Updated ${new Date(assignment.lastSyncedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
           : assignment.fromConfig
-            ? "Legacy config — re-assign for managed sync"
+            ? "Assign it again to keep it up to date"
             : undefined
       }
       ingestion={ingestion}

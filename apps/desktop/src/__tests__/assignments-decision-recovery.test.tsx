@@ -120,7 +120,7 @@ describe("desktop assignment decisions without a confirmed answer", () => {
     await vi.waitFor(() => expect(toastTexts()).toContain(APPROVAL_UNCONFIRMED))
     state.jobs = [job("running", false)]
     await act(async () => latest!.refresh("assignments"))
-    expect(toastTexts()).toContain("Update the renewal quote is no longer waiting for a decision: Core shows it as running.")
+    expect(toastTexts()).toContain("Update the renewal quote is no longer waiting for a decision. It is now running.")
     expect(listUnconfirmed(jobScopeKey("org_a", "production"))).toEqual([])
   })
 

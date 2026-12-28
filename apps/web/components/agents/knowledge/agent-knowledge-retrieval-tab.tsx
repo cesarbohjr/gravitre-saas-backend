@@ -28,7 +28,7 @@ function RetrievalWorkspace({ agentId }: { agentId: string }) {
       const response = await agentKnowledgeApi.testRetrieval(agentId, q)
       setResult({ ...response, query: q })
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Retrieval request failed")
+      setError(err instanceof Error ? err.message : "The test didn't finish")
     } finally {
       busy.current = false
       setTesting(false)
@@ -45,12 +45,10 @@ function RetrievalWorkspace({ agentId }: { agentId: string }) {
     <div className="max-w-4xl space-y-6" data-composition="understand">
       <div>
         <h2 className="font-sans text-xl font-medium">
-          Check the grounding
+          Test what it finds
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          Ask a question and inspect the evidence returned for this agent. A
-          retrieval result is evidence to review, rather than a measure of
-          overall agent performance.
+          Ask a question to see which knowledge this agent would use to answer.
         </p>
       </div>
       <form
@@ -61,7 +59,7 @@ function RetrievalWorkspace({ agentId }: { agentId: string }) {
         }}
       >
         <label htmlFor="retrieval-test" className="text-sm font-medium">
-          Question to test
+          Question
         </label>
         <div className="flex flex-col gap-3 sm:flex-row">
           <Input
@@ -81,49 +79,50 @@ function RetrievalWorkspace({ agentId }: { agentId: string }) {
             ) : (
               <Search className="size-4" />
             )}
-            {testing ? "Testing…" : "Test retrieval"}
+            {testing ? "Testing…" : "Test"}
           </Button>
         </div>
       </form>
       {error && (
         <p role="alert" className="text-sm text-destructive">
-          {error}. Previous returned evidence remains below.
+          {error}{result ? ". Your last results are below." : ""}
         </p>
       )}
       {result ? (
-        <section aria-label="Retrieval evidence" className="space-y-4">
+        <section aria-label="Test results" className="space-y-4">
           <h3 className="break-words text-sm font-medium">
             Results for “{result.query}”
           </h3>
           <dl className="flex flex-wrap gap-x-8 gap-y-3 text-sm">
             <div>
               <dt className="text-xs text-muted-foreground">
-                Matches reported
+                Matches
               </dt>
-              <dd>{count ?? "Not reported"}</dd>
+              <dd>{count ?? "Not available"}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">
-                Assigned knowledge only
+                Only assigned knowledge
               </dt>
               <dd>
                 {result.usedAssignedOnly === true
                   ? "Yes"
                   : result.usedAssignedOnly === false
                     ? "No"
-                    : "Not reported"}
+                    : "Not available"}
               </dd>
             </div>
           </dl>
           {result.missingAssignments?.length ? (
             <p className="break-words text-sm text-muted-foreground">
-              Missing assignments: {result.missingAssignments.join(", ")}
+              {result.missingAssignments.length === 1
+                ? "One assigned source couldn’t be searched."
+                : `${result.missingAssignments.length} assigned sources couldn’t be searched.`}
             </p>
           ) : null}
           {count === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No matches were returned for this question. Check assigned sources
-              or try a more specific question.
+              No matches. Add a source, or try a more specific question.
             </p>
           ) : null}
           <ol className="divide-y border-y border-[color:var(--g-border-default)]">
@@ -132,17 +131,13 @@ function RetrievalWorkspace({ agentId }: { agentId: string }) {
                 <h4 className="break-words text-sm font-medium">
                   {String(source.title ?? source.source ?? `Source ${i + 1}`)}
                 </h4>
-                <p className="text-xs text-muted-foreground">
-                  Relevance:{" "}
-                  {typeof source.score === "number" &&
-                  Number.isFinite(source.score)
-                    ? source.score.toFixed(3)
-                    : "Not reported"}
-                </p>
+                {typeof source.score === "number" && Number.isFinite(source.score) ? (
+                  <p className="text-xs text-muted-foreground">Relevance: {source.score.toFixed(2)}</p>
+                ) : null}
                 {source.content ? (
                   <details>
                     <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm underline">
-                      Read returned excerpt
+                      Read the excerpt
                     </summary>
                     <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
                       {String(source.content)}
@@ -150,7 +145,7 @@ function RetrievalWorkspace({ agentId }: { agentId: string }) {
                   </details>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Excerpt not reported.
+                    No excerpt available.
                   </p>
                 )}
               </li>
@@ -158,10 +153,7 @@ function RetrievalWorkspace({ agentId }: { agentId: string }) {
           </ol>
         </section>
       ) : (
-        <p className="text-sm text-muted-foreground">
-          No retrieval test yet. Enter a question to inspect its returned
-          evidence.
-        </p>
+        <p className="text-sm text-muted-foreground">Results appear here.</p>
       )}
     </div>
   )

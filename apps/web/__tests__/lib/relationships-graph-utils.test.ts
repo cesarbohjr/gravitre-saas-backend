@@ -82,6 +82,13 @@ describe("relationships-graph utils", () => {
     expect(labelFor("agent", "agent_1")).toBe("Churn Monitoring Agent")
   })
 
+  it("never shows a raw id as a name", () => {
+    expect(labelFor("glossary_term", "term_northwind")).toBe("Northwind")
+    expect(labelFor("department", "dept_ops")).toBe("Ops")
+    expect(labelFor("agent", "9c1d2e3f-0000-4000-8000-123456789abc")).toBe("Unnamed agent")
+    expect(labelFor("company", "Acme Freight")).toBe("Acme Freight")
+  })
+
   it("filters smoke test relationships by default", () => {
     const rows = [
       {

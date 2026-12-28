@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import Link from "next/link"
 import { Database, RefreshCw, Workflow, Loader2 } from "lucide-react"
 import { ConnectorIcon } from "@/components/gravitre/connector-icon"
@@ -21,12 +22,12 @@ function SourceHealthGauge({ health }: { health: number }) {
 }
 
 function SourceStatus({ source }: { source: Source }) {
-  return <span className="inline-flex items-center gap-2 text-xs capitalize">
+  return <span className="inline-flex items-center gap-2 text-xs">
     <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full",
       source.status === "connected" ? "bg-[color:var(--g-brand)]" :
       source.status === "syncing" ? "bg-[color:var(--g-electric)]" :
       source.status === "error" ? "bg-destructive" : "bg-muted-foreground/50")} />
-    {source.status === "unknown" ? "Status not reported" : source.status}
+    {source.status === "unknown" ? "Status not reported" : plainLabel(source.status)}
   </span>
 }
 
@@ -36,11 +37,11 @@ export function SourceInventoryRow({ source, selected, onSelect }: { source: Sou
     <ConnectorIcon vendor={sourceTypeVendorKey(source.type)} name={source.name} size="sm" showStatusIndicator={false} />
     <span className="flex min-w-0 flex-1 flex-col gap-1">
       <span className="flex min-w-0 items-center justify-between gap-3">
-        <span className="truncate text-sm font-semibold text-foreground">{source.name}</span>
+        <span className="min-w-0 break-words text-sm font-semibold text-foreground">{source.name}</span>
         <SourceStatus source={source} />
       </span>
-      <span className="truncate text-xs tabular-nums text-muted-foreground">
-        {source.type} · {source.environment} · {formatReportedCount(source.tables)} tables · {source.records} records · {source.status === "syncing" ? "syncing now" : `synced ${source.lastSync}`}
+      <span className="break-words text-xs tabular-nums text-muted-foreground">
+        {plainLabel(source.type)} · {plainLabel(source.environment)} · {source.tables == null ? "tables not reported" : `${formatReportedCount(source.tables)} tables`} · {source.records} records · {source.status === "syncing" ? "syncing now" : `synced ${source.lastSync}`}
       </span>
     </span>
   </button>
@@ -64,8 +65,8 @@ export function SourceInspector({ source, onSync, onDelete, isMutating }: {
       {[['Tables', formatReportedCount(source.tables)], ['Records', source.records], ['Workflows', formatReportedCount(source.workflowsUsing)], ['Operators', formatReportedCount(source.operatorsUsing)], ['Health', source.health == null ? 'Not reported' : `${source.health}%`], ['Last sync', source.lastSync]].map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 break-words font-medium tabular-nums text-foreground">{value}</dd></div>)}
     </dl>
     <details className="rounded-md border border-divide">
-      <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Schema preview · {source.topTables?.length ?? 0} reported names</summary>
-      {source.topTables?.length ? <ul className="space-y-1 border-t border-divide p-3">{source.topTables.map((table) => <li key={table} className="break-all font-mono text-xs text-muted-foreground">{table}</li>)}</ul> : <p className="p-3 text-xs text-muted-foreground">No table names reported. Open source details to inspect schema.</p>}
+      <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Tables · {source.topTables?.length ?? 0} shown</summary>
+      {source.topTables?.length ? <ul className="space-y-1 border-t border-divide p-3">{source.topTables.map((table) => <li key={table} className="break-all font-mono text-xs text-muted-foreground">{table}</li>)}</ul> : <p className="p-3 text-xs text-muted-foreground">No table names available.</p>}
     </details>
     <Button className="min-h-11 w-full gap-2" onClick={() => void onSync(source.id)} disabled={isMutating}>{isMutating ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}Sync source</Button>
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

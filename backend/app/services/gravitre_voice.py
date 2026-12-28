@@ -856,7 +856,7 @@ def format_operator_message(
 
     if key == "approval_needed_requester":
         label = str(ctx.get("label") or "This write").strip()
-        return f"{label} is waiting in the Decision Queue."
+        return f"{label} is waiting for approval. Nothing changes until then."
 
     if key == "approval_needed_requester_title":
         return "Request sent for approval"

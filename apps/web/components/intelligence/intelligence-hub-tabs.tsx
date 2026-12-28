@@ -15,6 +15,7 @@
  *     Models    → every model, yours and built-in; Model Studio is its "New model" flow.
  * Old routes (/training, /intelligence/memory, /intelligence/models) redirect.
  */
+import { useEffect, useRef } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
@@ -115,8 +116,19 @@ export function IntelligenceHubTabs({
   const pathname = usePathname()
   const current = active ?? resolveIntelligenceHubTab(pathname ?? "")
 
+  const row = useRef<HTMLElement>(null)
+  useEffect(() => {
+    // Scroll only the row, so the current tab is in view on phones.
+    const nav = row.current
+    const link = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !link) return
+    const box = link.getBoundingClientRect()
+    nav.scrollLeft += box.left + box.width / 2 - (nav.getBoundingClientRect().left + nav.clientWidth / 2)
+  }, [current])
+
   return (
     <nav
+      ref={row}
       aria-label="Intelligence hub"
       className={cn(
         "-mb-px flex items-end gap-x-7 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",

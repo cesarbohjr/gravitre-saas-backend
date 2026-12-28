@@ -17,6 +17,8 @@ import { GoalProgressSummary, MilestoneTrack } from "@/components/goals/goal-pro
 import { GoalLinkedProgress } from "@/components/goals/goal-linked-progress"
 import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
 import { fetcher } from "@/lib/fetcher"
+import { plainLabel } from "@/lib/display-names"
+import { departmentLabel } from "@/lib/goal-insights"
 import { describeGoalLoadError, goalAccessRefused } from "@/lib/goals/goal-load-error"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 
@@ -57,18 +59,18 @@ export default function GoalDetailPage() {
         <GravitrePageHeader
           eyebrow="Goals"
           title={data?.goal?.objective ?? (isLoading ? "Loading…" : problem ? problem.title : "Goal")}
-          description={data?.goal?.department ? `Department: ${data.goal.department}` : undefined}
+          description={departmentLabel(data?.goal?.department) ?? undefined}
           icon={<Target className="h-5 w-5" />}
           actions={<div className="flex flex-wrap items-center gap-2"><AskGravitreSummonButton label="Review this goal" prompt="Review progress and reported milestones for this goal, and suggest the next useful action." /><Button variant="ghost" size="sm" asChild className="min-h-11 gap-2"><Link href="/goals"><ArrowLeft className="h-4 w-4" />Back to goals</Link></Button></div>}
         >
           {data?.goal ? <div className="flex flex-wrap gap-2 pt-1">
-            {data.goal.status ? <Badge variant="outline" className="capitalize">{data.goal.status.replaceAll("_", " ")}</Badge> : null}
-            {data.goal.category ? <Badge variant="outline" className="capitalize">{data.goal.category}</Badge> : null}
+            {data.goal.status ? <Badge variant="outline" >{plainLabel(data.goal.status)}</Badge> : null}
+            {data.goal.category ? <Badge variant="outline" >{plainLabel(data.goal.category)}</Badge> : null}
           </div> : null}
         </GravitrePageHeader>
         <div className="space-y-6 px-[var(--np-page-pad-sm)] sm:px-[var(--np-page-pad)]">
           {error && !data ? <Illustration name="moment-error" width={160} /> : null}
-          {error && data ? <WorkSectionErrorCard title="Could not refresh goal" message="Showing the last retrieved goal. Retry for the current state." onRetry={() => void mutate()} /> : null}
+          {error && data ? <WorkSectionErrorCard title="Could not refresh goal" message="This is the last version Gravitre read. Try again for the latest." onRetry={() => void mutate()} /> : null}
           {problem && !data ? (
             <div data-testid="goal-load-error" data-error-status={problem.status ?? undefined}>
               <WorkSectionErrorCard title={problem.title} message={problem.message} onRetry={problem.retry ? () => void mutate() : undefined} />
@@ -78,10 +80,10 @@ export default function GoalDetailPage() {
             <GoalProgressSummary progress={progress} milestones={milestones ?? null} />
             <section aria-labelledby="goal-milestones-heading">
               <h2 id="goal-milestones-heading" className="font-sans text-xl font-medium">Plan milestones</h2>
-              {milestones == null ? <p className="mt-4 text-sm text-muted-foreground">Milestones not reported.</p> : milestones.length === 0 ? <div className="mt-4"><Illustration name="moment-focus-time" width={140} className="mb-3" /><p className="text-sm text-muted-foreground">No milestones have been added to this goal.</p></div> : <MilestoneTrack milestones={milestones} />}
+              {milestones == null ? <p className="mt-4 text-sm text-muted-foreground">No milestones yet.</p> : milestones.length === 0 ? <div className="mt-4"><Illustration name="moment-focus-time" width={140} className="mb-3" /><p className="text-sm text-muted-foreground">No milestones yet.</p></div> : <MilestoneTrack milestones={milestones} />}
             </section>
             <GoalLinkedProgress goalId={data.goal.id} />
-          </> : !error && !isLoading ? <p className="text-sm text-muted-foreground">Goal details not reported.</p> : null}
+          </> : !error && !isLoading ? <p className="text-sm text-muted-foreground">This goal has no details yet.</p> : null}
         </div>
       </div>
     </AppShell>

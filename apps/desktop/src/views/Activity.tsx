@@ -5,16 +5,16 @@ import { AgentAvatar, Empty, ErrorLine, Icon, Logo } from "../ui"
 import {
   activityActor,
   activityApproval as approvalLine,
+  activityNote as noteOf,
   activityResults as resultLines,
   activityStatus,
   activitySystems as systemsOf,
   activityTitle as titleOf,
   clock,
   dayLabel,
+  systemName,
 } from "../lib/model"
 import { identityOf } from "../lib/identity"
-
-const pretty = (s: string) => s.replace(/[_-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
 
 export function Activity() {
   const { activity, nav, refresh, web, agents } = useStore()
@@ -31,7 +31,12 @@ export function Activity() {
   const systems = useMemo(() => [...new Set(events.flatMap(systemsOf))].sort(), [events])
   const shown = events.filter((e) => (!agent || activityActor(e) === agent) && (!system || systemsOf(e).includes(system)))
   const dr = events.find((e) => e.id === open) || null
-  let lastGroup = ""
+  const days = shown.reduce<{ day: string; rows: typeof shown }[]>((all, e) => {
+    const day = dayLabel(e.created_at)
+    if (all[all.length - 1]?.day === day) all[all.length - 1].rows.push(e)
+    else all.push({ day, rows: [e] })
+    return all
+  }, [])
 
   return (
     <div className="body fade" style={{ minHeight: 0 }}>
@@ -49,7 +54,7 @@ export function Activity() {
             <option value="">All systems</option>
             {systems.map((s) => (
               <option key={s} value={s}>
-                {pretty(s)}
+                {systemName(s)}
               </option>
             ))}
           </select>
@@ -67,7 +72,7 @@ export function Activity() {
                   Nothing matches these filters.
                 </div>
               ) : (
-                <Empty art={ART.reports} title="Nothing has run yet" body="Runs, changes and decisions show up here as they happen." />
+                <Empty art={ART.reports} title="Nothing has run yet" body="Runs, changes and decisions show here." />
               )
             ) : (
               <div className="sub" style={{ padding: 12 }}>
@@ -75,30 +80,30 @@ export function Activity() {
               </div>
             )
           ) : null}
-          {shown.map((e) => {
-            const group = dayLabel(e.created_at)
-            const header = group !== lastGroup
-            lastGroup = group
-            const st = activityStatus(e)
-            return (
-              <div key={e.id}>
-                {header ? (
-                  <div style={{ padding: "14px 8px 6px", fontSize: 12, fontWeight: 600, color: "var(--t2)" }}>{group}</div>
-                ) : null}
-                <button className={`lr ${open === e.id ? "on" : ""}`} aria-current={open === e.id ? "true" : undefined} onClick={() => setOpen(e.id)} style={{ alignItems: "center", minHeight: 42, padding: "0 10px" }}>
-                  <span className="mono sub" style={{ width: 64, flex: "none", whiteSpace: "nowrap" }}>
-                    {clock(e.created_at)}
-                  </span>
-                  <AgentAvatar id={identityOf(agents, activityActor(e))} size={20} />
-                  <span className="ell" style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
-                    {titleOf(e)}
-                  </span>
-                  <Logo system={e.integration} />
-                  <span className={`pill ${st.cls}`}>{st.label}</span>
-                </button>
+          {days.map(({ day, rows }) => (
+            <section key={day} className="card" style={{ marginTop: 14, overflow: "hidden" }}>
+              <div className="sech">
+                <h2>{day}</h2>
               </div>
-            )
-          })}
+              {rows.map((e) => {
+                const st = activityStatus(e)
+                return (
+                  <button key={e.id} className={`rw rwb ${open === e.id ? "on" : ""}`} aria-current={open === e.id ? "true" : undefined} onClick={() => setOpen(e.id)}>
+                    <span className="mono sub" style={{ width: 64, flex: "none", whiteSpace: "nowrap" }}>
+                      {clock(e.created_at)}
+                    </span>
+                    <AgentAvatar id={identityOf(agents, activityActor(e))} size={20} />
+                    <span className="wrap" style={{ flex: 1, fontSize: 13 }}>
+                      {titleOf(e)}
+                      {noteOf(e) ? <span className="sub" style={{ display: "block" }}>{noteOf(e)}</span> : null}
+                    </span>
+                    <Logo system={e.integration} />
+                    <span className={`pill ${st.cls}`}>{st.label}</span>
+                  </button>
+                )
+              })}
+            </section>
+          ))}
         </div>
       </section>
       {dr ? (
@@ -115,40 +120,35 @@ export function Activity() {
           </div>
           <div className="scroll" style={{ flex: 1, padding: "16px", display: "flex", flexDirection: "column", gap: 16 }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <span style={{ fontSize: 16, fontWeight: 600 }}>{titleOf(dr)}</span>
+              <span className="wrap" style={{ fontSize: 16, fontWeight: 600 }}>{titleOf(dr)}</span>
+              {noteOf(dr) ? <span style={{ fontSize: 13, color: "var(--t2)" }}>{noteOf(dr)}</span> : null}
               <span className="sub">
                 {dayLabel(dr.created_at)} {clock(dr.created_at)}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column" }}>
-              <div className="kv" style={{ gridTemplateColumns: "80px 1fr", borderTop: 0, padding: 0 }}>
+              <div className="kv" style={{ gridTemplateColumns: "80px 1fr", borderTop: 0, padding: "6px 0" }}>
                 <span>Who</span>
                 <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <AgentAvatar id={identityOf(agents, activityActor(dr))} size={18} />
                   {activityActor(dr)}
                 </span>
               </div>
-              {dr.entity_type ? (
-                <div className="kv" style={{ gridTemplateColumns: "80px 1fr", padding: 0 }}>
-                  <span>What</span>
-                  <span>{pretty(dr.entity_type)}</span>
-                </div>
-              ) : null}
               {systemsOf(dr).length ? (
-                <div className="kv" style={{ gridTemplateColumns: "80px 1fr", padding: 0 }}>
+                <div className="kv" style={{ gridTemplateColumns: "80px 1fr", padding: "6px 0" }}>
                   <span>Systems</span>
                   <span style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                     {systemsOf(dr).map((s) => (
                       <span key={s} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                         <Logo system={s} />
-                        {pretty(s)}
+                        {systemName(s)}
                       </span>
                     ))}
                   </span>
                 </div>
               ) : null}
               {approvalLine(dr) ? (
-                <div className="kv" style={{ gridTemplateColumns: "80px 1fr", padding: 0 }}>
+                <div className="kv" style={{ gridTemplateColumns: "80px 1fr", padding: "6px 0" }}>
                   <span>Approval</span>
                   <span>{approvalLine(dr)}</span>
                 </div>
@@ -160,20 +160,23 @@ export function Activity() {
                 <div className="card" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6, boxShadow: "none" }}>
                   {resultLines(dr).map((l, i) => (
                     <span key={i} style={{ display: "flex", gap: 8, fontSize: 13 }}>
-                      <Icon name={activityStatus(dr).cls === "st-fail" ? "alert" : "check"} size={13} style={{ color: activityStatus(dr).cls === "st-fail" ? "var(--dg)" : "var(--ok)", marginTop: 3, flex: "none" }} />
-                      {l}
+                      {/* A tick only beside work that finished: a waiting, partial or unproven result has none. */}
+                      {activityStatus(dr).cls === "st-fail" || activityStatus(dr).cls === "st-done" ? (
+                        <Icon name={activityStatus(dr).cls === "st-fail" ? "alert" : "check"} size={13} style={{ color: activityStatus(dr).cls === "st-fail" ? "var(--dg)" : "var(--ok)", marginTop: 3, flex: "none" }} />
+                      ) : null}
+                      <span className="wrap">{l}</span>
                     </span>
                   ))}
                 </div>
               </div>
             ) : null}
           </div>
-          <div style={{ display: "flex", gap: 8, padding: "12px 16px", borderTop: "1px solid var(--bs)" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "12px 16px", borderTop: "1px solid var(--bs)" }}>
             <button className="btn btn-sm" style={{ flex: 1 }} onClick={() => web("/trust-safety?tab=audit")}>
-              View audit entry ↗
+              Audit log ↗
             </button>
             <button className="btn btn-sm" style={{ flex: 1 }} onClick={() => web(dr.url || "/activity")}>
-              Open results on web ↗
+              Open on web ↗
             </button>
           </div>
         </aside>

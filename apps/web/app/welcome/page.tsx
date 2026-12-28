@@ -8,19 +8,14 @@ import { toast } from "sonner"
 import {
   ArrowLeft,
   ArrowRight,
-  Bot,
-  CheckCircle2,
   ExternalLink,
-  Plug,
-  Compass,
-  Store,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { StartShell } from "@/components/connect/start-shell"
 import { useAuth } from "@/lib/auth-context"
 import { authApi, onboardingApi } from "@/lib/api"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { OpenGravitreAIButton } from "@/components/gravitre/open-gravitre-ai-button"
-import { SURFACE_COPY } from "@/lib/surface-copy"
 import {
   clearWelcomeDraft,
   departmentFromWelcomeRole,
@@ -32,16 +27,17 @@ import {
   type WelcomeRoleId,
 } from "@/lib/welcome-flow"
 import { cn } from "@/lib/utils"
-import { cardVariants, useMotionPrefs } from "@/lib/animations"
+import { useMotionPrefs } from "@/lib/animations"
 
 const STEPS = [
   { id: "role", title: "Your role" },
-  { id: "connect", title: "Connect tools" },
-  { id: "pack", title: "Install a pack" },
-  { id: "chat", title: "First conversation" },
+  { id: "connect", title: "Connect an app" },
+  { id: "pack", title: "Add a pack" },
+  { id: "chat", title: "First question" },
   { id: "done", title: "All set" },
 ] as const
 
+const ART = ["moment-welcome", "spot-connectors", "agents-playbook", "home-hero", "moment-milestone"]
 const DEFAULT_SKIP_ROLE: WelcomeRoleId = "ops"
 
 export default function WelcomePage() {
@@ -116,7 +112,7 @@ export default function WelcomePage() {
       await onboardingApi.welcomeComplete(roleToSave, true)
       clearWelcomeDraft()
       markWelcomeCompletedLocal()
-      toast.success("Setup skipped — you can finish anytime from Getting Started.")
+      toast.success("Setup skipped.")
       router.replace(APP_ROUTES.home)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not skip setup")
@@ -133,10 +129,10 @@ export default function WelcomePage() {
       await onboardingApi.welcomeComplete(roleToSave, skippedOptional)
       clearWelcomeDraft()
       markWelcomeCompletedLocal()
-      toast.success("Welcome aboard — your workspace is ready.")
+      toast.success("Your workspace is ready.")
       router.replace(APP_ROUTES.home)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not save welcome progress")
+      toast.error(err instanceof Error ? err.message : "Your setup wasn’t saved. Try again.")
     } finally {
       setSubmitting(false)
     }
@@ -159,14 +155,17 @@ export default function WelcomePage() {
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[color:var(--g-canvas)] px-4 py-10" data-composition="create">
+    <StartShell
+      wide
+      art={ART[stepIndex]}
+      above={
       <motion.div
         initial={reduced ? false : { opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="relative z-10 mb-8 flex w-full max-w-2xl items-center gap-2"
+        className="flex w-full items-center gap-2"
       >
         {STEPS.map((step, index) => (
-          <div key={step.id} className="flex flex-1 flex-col gap-1">
+          <div key={step.id} className="flex flex-1 flex-col gap-1" aria-current={index === stepIndex ? "step" : undefined}>
             <motion.div
               className={cn(
                 "h-1 rounded-full",
@@ -180,25 +179,18 @@ export default function WelcomePage() {
               }
               transition={{ duration: 0.4 }}
             />
-            <span className="hidden text-[10px] text-muted-foreground sm:block">{step.title}</span>
+            <span className="hidden text-xs text-muted-foreground sm:block">{step.title}</span>
           </div>
         ))}
       </motion.div>
-
-      <motion.div
-        layout
-        variants={cardVariants}
-        initial="initial"
-        animate="animate"
-        className="relative z-10 w-full max-w-2xl rounded-[10px] border border-divide bg-[color:var(--g-surface-1)] p-6 shadow-[var(--elevation-2)] sm:p-8"
-      >
+      }
+    >
         <AnimatePresence mode="wait">
           {stepIndex === 0 && (
             <StepShell
               key="role"
-              icon={Compass}
               title="What brings you to Gravitre?"
-              description="We'll tailor your home dashboard, marketplace recommendations, and first suggested prompt."
+              description="This sets your first suggestions. You can change it later."
             >
               <div className="grid gap-2 sm:grid-cols-2">
                 {WELCOME_ROLES.map((entry) => (
@@ -231,7 +223,7 @@ export default function WelcomePage() {
                     value={jobTitle}
                     onChange={(event) => setJobTitle(event.target.value)}
                     placeholder="e.g. Operations Manager"
-                    className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-brand/50"
+                    className="h-11 w-full rounded-[10px] border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-brand/50"
                   />
                 </label>
                 <label className="space-y-1.5 text-left">
@@ -243,7 +235,7 @@ export default function WelcomePage() {
                     value={department}
                     onChange={(event) => setDepartment(event.target.value)}
                     placeholder="e.g. Operations"
-                    className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-brand/50"
+                    className="h-11 w-full rounded-[10px] border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-brand/50"
                   />
                 </label>
               </div>
@@ -253,9 +245,8 @@ export default function WelcomePage() {
           {stepIndex === 1 && (
             <StepShell
               key="connect"
-              icon={Plug}
-              title="Connect your stack"
-              description="Gravitre reads and acts in the tools you already use. Pick one to connect — you stay in setup and can add more later."
+              title="Connect an app"
+              description="Pick one you already use. You can add more later."
             >
               <div className="grid gap-2 sm:grid-cols-2">
                 {WELCOME_CONNECTORS.map((connector) => (
@@ -267,7 +258,7 @@ export default function WelcomePage() {
                       setSkippedConnect(false)
                     }}
                     className={cn(
-                      "rounded-lg border px-3 py-2.5 text-left text-sm font-medium transition-colors",
+                      "min-h-11 rounded-[10px] border px-3 py-2.5 text-left text-sm font-medium transition-colors",
                       selectedConnector === connector.type
                         ? "border-brand/40 bg-brand/10 text-foreground"
                         : "border-border bg-background/60 text-foreground hover:bg-muted/40",
@@ -282,8 +273,8 @@ export default function WelcomePage() {
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="gap-2"
+                    size="default"
+                    className="min-h-11 gap-2"
                     onClick={() => {
                       window.open(selectedConnectorMeta.href, "_blank", "noopener,noreferrer")
                     }}
@@ -292,13 +283,13 @@ export default function WelcomePage() {
                     <ExternalLink className="h-3.5 w-3.5" />
                   </Button>
                   <p className="text-xs text-muted-foreground">
-                    Opens in a new tab — this setup screen stays right here.
+                    Opens in a new tab. Come back here when it’s done.
                   </p>
                 </div>
               ) : null}
               <Button
                 variant="ghost"
-                size="sm"
+                size="default"
                 className="mt-3 text-muted-foreground"
                 onClick={() => {
                   setSkippedConnect(true)
@@ -314,16 +305,15 @@ export default function WelcomePage() {
           {stepIndex === 2 && (
             <StepShell
               key="pack"
-              icon={Store}
-              title="Install a department pack"
-              description="Pre-built agents, workflows, and knowledge — configured for your team in minutes."
+              title="Add a ready-made pack"
+              description="Agents and workflows made for one team."
             >
               {selectedRole?.packSlug ? (
                 <Link
                   href={`/marketplace/assets/${encodeURIComponent(selectedRole.packSlug)}?returnTo=${encodeURIComponent(APP_ROUTES.welcome)}`}
                   className="inline-flex items-center gap-2 rounded-[8px] border border-[color:var(--g-emerald)]/30 bg-[color:var(--g-emerald-pale)] px-4 py-3 text-sm font-medium text-[color:var(--g-emerald-deep)]"
                 >
-                  Preview recommended pack
+                  See the pack for your team
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               ) : null}
@@ -331,7 +321,7 @@ export default function WelcomePage() {
                 href={`${APP_ROUTES.marketplace}?returnTo=${encodeURIComponent(APP_ROUTES.welcome)}`}
                 className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"
               >
-                Browse all marketplace templates
+                See everything in the Marketplace
               </Link>
             </StepShell>
           )}
@@ -339,19 +329,18 @@ export default function WelcomePage() {
           {stepIndex === 3 && (
             <StepShell
               key="chat"
-              icon={Bot}
-              title="Start your first AI conversation"
-              description="Gravitre routes your request to the right engine — execute tracked work, chat, or search records."
+              title="Ask your first question"
+              description="Ask for an answer or for work. Changes to your apps wait for approval unless your policy allows them."
             >
               <div className="rounded-[10px] border border-dashed border-[color:var(--g-emerald)]/35 bg-[color:var(--g-emerald-pale)] p-4 text-sm text-muted-foreground">
-                Suggested prompt:{" "}
+                Try:{" "}
                 <span className="font-medium text-foreground">
                   {selectedRole?.suggestedPrompt ?? "What should Gravitre help me with first?"}
                 </span>
               </div>
               <Button asChild className="mt-4">
                 <OpenGravitreAIButton prompt={selectedRole?.suggestedPrompt ?? ""}>
-                  Open Gravitre AI
+                  Ask Gravitre
                 </OpenGravitreAIButton>
               </Button>
             </StepShell>
@@ -360,23 +349,22 @@ export default function WelcomePage() {
           {stepIndex === 4 && (
             <StepShell
               key="done"
-              icon={CheckCircle2}
-              title="You're ready to go"
-              description="Over the next 7 days Gravitre will learn from your connectors, conversations, and workflow runs to improve recommendations."
+              title="You’re ready"
+              description="Next, you could:"
             >
               <ul className="space-y-2 text-sm text-muted-foreground">
-                <li>• Connect more tools to unlock department agents and ML models</li>
-                <li>• Visit {SURFACE_COPY.insights.title} to see confidence and outcomes</li>
-                <li>• Resume setup anytime from Getting Started in the sidebar</li>
+                <li>• Connect another app</li>
+                <li>• Set a goal</li>
+                <li>• Give an agent some work</li>
               </ul>
             </StepShell>
           )}
         </AnimatePresence>
 
-        <div className="mt-8 flex items-center justify-between gap-3 border-t border-border pt-6">
+        <div className="mt-2 flex items-center justify-between gap-3 border-t border-border pt-5">
           <Button
             variant="ghost"
-            size="sm"
+            size="default"
             disabled={stepIndex === 0 || submitting}
             onClick={() => setStepIndex((value) => Math.max(0, value - 1))}
           >
@@ -387,7 +375,7 @@ export default function WelcomePage() {
           <div className="flex gap-2">
             <Button
               variant="ghost"
-              size="sm"
+              size="default"
               disabled={submitting}
               onClick={() => void skipEntireWelcome()}
             >
@@ -395,7 +383,7 @@ export default function WelcomePage() {
             </Button>
             {stepIndex < STEPS.length - 1 ? (
               <Button
-                size="sm"
+                size="default"
                 disabled={(stepIndex === 0 && !role) || submitting}
                 onClick={() => setStepIndex((value) => Math.min(STEPS.length - 1, value + 1))}
               >
@@ -404,7 +392,7 @@ export default function WelcomePage() {
               </Button>
             ) : (
               <Button
-                size="sm"
+                size="default"
                 disabled={submitting}
                 onClick={() => void finishWelcome(skippedConnect)}
               >
@@ -413,18 +401,15 @@ export default function WelcomePage() {
             )}
           </div>
         </div>
-      </motion.div>
-    </div>
+    </StartShell>
   )
 }
 
 function StepShell({
-  icon: Icon,
   title,
   description,
   children,
 }: {
-  icon: React.ComponentType<{ className?: string }>
   title: string
   description: string
   children: React.ReactNode
@@ -436,14 +421,9 @@ function StepShell({
       exit={{ opacity: 0, y: -8 }}
       className="space-y-4"
     >
-      <div className="flex items-start gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-[10px] bg-[color:color-mix(in_oklab,var(--g-emerald)_14%,var(--g-surface-1))] ring-1 ring-[color:var(--g-emerald)]/25">
-          <Icon className="h-6 w-6 text-brand-text" />
-        </div>
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">{title}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-        </div>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
       </div>
       {children}
     </motion.div>

@@ -182,7 +182,7 @@ export function TrainingDatasetsTable({
                               ? "bg-[color:var(--g-approval-surface)] text-[color:var(--g-approval)]"
                               : "bg-[color:var(--g-surface-2)] text-[color:var(--g-text-secondary)]",
                         )}
-                        title={age == null ? "Not reported" : age > 30 ? `Last updated ${age} days ago` : undefined}
+                        title={age == null ? "Not available" : age > 30 ? `Last updated ${age} days ago` : undefined}
                       >
                         {formatShortDate(row.freshAt)}
                       </span>

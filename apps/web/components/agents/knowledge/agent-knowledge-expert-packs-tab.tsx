@@ -41,8 +41,8 @@ export function AgentKnowledgeExpertPacksTab({
   const other = packs.filter((p) => !p.recommended)
 
   const reason = dept
-    ? `Catalog recommendation for ${dept}.`
-    : "Recommended by the expert-pack catalog."
+    ? `Recommended for ${dept}.`
+    : "Recommended for this agent."
 
   if (isLoading && !data) {
     return (
@@ -53,9 +53,7 @@ export function AgentKnowledgeExpertPacksTab({
   return (
     <div className="space-y-6">
       <p className="text-sm text-[color:var(--g-text-muted)]">
-        Platform-curated Gravitre intelligence. Assigning a pack links this
-        agent to shared expert content — it is never copied into your private
-        company storage.
+        Ready-made knowledge from Gravitre. It is never mixed with your own files.
       </p>
       {error ? (
         <WorkSectionErrorCard
@@ -68,7 +66,7 @@ export function AgentKnowledgeExpertPacksTab({
         <div className="py-6 text-center">
           <Illustration name="moment-focus-time" width={140} className="mx-auto mb-3" />
           <p className="text-sm text-muted-foreground">
-            No expert packs are available in this catalog.
+            No expert packs are available yet.
           </p>
         </div>
       ) : null}

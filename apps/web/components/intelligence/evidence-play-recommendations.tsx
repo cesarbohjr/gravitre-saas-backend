@@ -123,7 +123,7 @@ export function EvidenceRecommendationSheet({
       return
     }
     if (!installationId) {
-      setNotice("Configure an approval-governed, ready Play before requesting execution.")
+      setNotice("Set this play up to ask for approval first.")
       return
     }
     setPending(true)
@@ -133,7 +133,7 @@ export function EvidenceRecommendationSheet({
       if (!scope.isCurrent?.()) return
       void refreshLifecycle()
       setNotice(
-        `Play request submitted to the governed runtime. Review its approvals and tracked outcomes under Plays → ${result.playKey}. No business outcome has been verified yet.`,
+        `${playName(result.playKey, plays)} was requested. Follow its approvals and results in Plays. No business result has been verified yet.`,
       )
       onChanged()
     } catch (caught) {
@@ -175,13 +175,7 @@ export function EvidenceRecommendationSheet({
             <div className="space-y-1.5">
               <p className={cn(TYPE.meta, "font-semibold")}>Evidence</p>
               <p className={TYPE.bodyMuted}>
-                {recommendation.sources.length} persisted source{" "}
-                {recommendation.sources.length === 1 ? "record" : "records"} across your connected apps. No verified
-                financial impact.
-              </p>
-              <p className={TYPE.bodyMuted}>
-                Cross-provider identity findings are advisory. Starting a Play requires an existing installation and
-                its workflow approvals. Execution is not proof of business impact.
+                Based on {recommendation.sources.length} {recommendation.sources.length === 1 ? "record" : "records"} from your connected apps. The financial effect hasn’t been verified.
               </p>
             </div>
 
@@ -195,13 +189,13 @@ export function EvidenceRecommendationSheet({
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="brand" disabled={pending || held || !installationId} onClick={() => void submit()}>
-                  {pending ? "Submitting…" : "Request approval-governed Play"}
+                  {pending ? "Submitting…" : "Request this play"}
                 </Button>
                 <Link
                   href={APP_ROUTES.plays}
                   className="inline-flex items-center gap-1 text-[13px] font-medium text-[color:var(--g-brand-active)] underline underline-offset-2 dark:text-[color:var(--g-brand)]"
                 >
-                  Configure or review Play approvals
+                  Set up in Plays
                   <ArrowRight className="h-3 w-3" aria-hidden />
                 </Link>
               </div>

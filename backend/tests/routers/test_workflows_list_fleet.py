@@ -128,3 +128,20 @@ def test_truncated_history_without_stored_totals_withholds_the_success_rate():
     assert rows["wf-2"]["successRate"] == 97.5
     assert rows["wf-2"]["runCount"] == 50000
     assert rows["wf-2"]["runStatsComplete"] is True
+
+
+def test_a_stored_total_that_was_never_kept_does_not_hide_real_runs():
+    _auth()
+    db = FakeSupabaseDB()
+    db.tables["workflow_runs"] = [
+        {"org_id": "org-1", "environment": "production", "workflow_id": "wf-1", "status": status, "created_at": f"2026-10-1{day}T08:00:00+00:00"}
+        for day, status in enumerate(["completed", "failed"])
+    ]
+    stale = {**_workflow("wf-1", "SEO digest"), "run_count": 0, "success_rate": 0}
+    with patch("app.routers.workflows.get_supabase_client", return_value=db), patch(
+        "app.routers.workflows.list_workflows", return_value=[stale]
+    ), patch("app.billing.seat_context.resolve_seat_context", return_value={"is_lite": False}):
+        response = client.get("/api/workflows")
+
+    row = response.json()["workflows"][0]
+    assert (row["runCount"], row["successRate"], row["runStatsComplete"]) == (2, 50.0, True)

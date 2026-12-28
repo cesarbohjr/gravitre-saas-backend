@@ -393,7 +393,7 @@ export function MesonCopilotPanel({
       setEditProposal(proposal)
     } catch (err) {
       setEditProposal(null)
-      setEditError(err instanceof Error ? err.message : "Edit proposal failed")
+      setEditError(err instanceof Error ? err.message : "Couldn't suggest changes")
     } finally {
       setEditLoading(false)
     }
@@ -483,7 +483,7 @@ export function MesonCopilotPanel({
               onChange={(e) => setEditInstruction(e.target.value)}
               placeholder='e.g. "add a HubSpot check before sending"'
               className="mb-2 min-h-[64px] w-full resize-none rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-              aria-label="Natural language canvas edit"
+              aria-label="Describe a change"
             />
             <div className="flex items-center gap-1">
               <Button
@@ -493,7 +493,7 @@ export function MesonCopilotPanel({
                 onClick={() => void handleProposeEdit()}
               >
                 {editLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wrench className="h-3 w-3" />}
-                Propose diff
+                Suggest changes
               </Button>
               <Button
                 variant="outline"
@@ -532,7 +532,7 @@ export function MesonCopilotPanel({
                   </pre>
                 ) : (
                   <p className="text-[10px] text-muted-foreground">
-                    {editProposal.diff?.note || "No structural changes proposed."}
+                    {editProposal.diff?.note || "No changes suggested."}
                   </p>
                 )}
                 {editProposal.confidence != null ? (
@@ -603,7 +603,7 @@ export function MesonCopilotPanel({
             <p className="text-xs text-muted-foreground">
     {nodes.length === 0
       ? "Add a step to get suggestions."
-      : "No step suggestions available for this canvas."}
+      : "No step suggestions yet."}
   </p>
           ) : (
             <motion.div className="space-y-2" variants={container} initial="initial" animate="animate">
@@ -794,7 +794,7 @@ export function MesonCopilotPanel({
             {loadingInsights ? (
               <Skeleton className="h-14 w-full" />
             ) : tips.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No tips for this canvas yet.</p>
+              <p className="text-xs text-muted-foreground">No tips yet.</p>
             ) : (
               <motion.div className="space-y-2" variants={container} initial="initial" animate="animate">
                 {tips.map((tip) => {

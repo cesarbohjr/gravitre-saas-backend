@@ -1,0 +1,11 @@
+/* Activity: the panel grows with what's open, so its last buttons are never hidden. The list scrolls beside it. */
+.gv-ws .act-page .ov-item .t, .gv-ws .act-page .ov-item .s, .gv-ws .act-page .ov-trace li span:not(.dot) { display: block; overflow: visible; -webkit-line-clamp: none; }
+.gv-ws .act-page .ov-item .ov-status { white-space: normal; text-align: right; flex: 0 1 auto; }
+.gv-ws .act-page .ov-item .meta { display: block; }
+.gv-ws .act-page .ov-btn { white-space: normal; }
+.gv-ws .act-page .ov-foot .act-support { flex-basis: 100%; color: var(--ov-muted); }
+@media (min-width: 1024px) {
+  .gv-ws .act-page .ov-split.tall { height: auto; min-height: 640px; }
+  .gv-ws .act-page .ov-split.tall .ov-list { height: auto; align-self: stretch; contain: size; }
+  .gv-ws .act-page .ov-split.tall .ov-detail { overflow: visible; }
+}

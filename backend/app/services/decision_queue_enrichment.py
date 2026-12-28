@@ -22,6 +22,7 @@ the queue itself never fails because enrichment could not load.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from app.workflows.constants import (
@@ -84,7 +85,12 @@ def member_labels(client: Any, user_ids: set[str]) -> dict[str, str]:
             name = str(user.get("full_name") or "").strip()
             email = str(user.get("email") or "").strip()
             if uid and (name or email):
-                labels[uid] = name or email.split("@")[0].replace(".", " ").replace("_", " ").title()
+                local = email.split("@")[0].split("+")[0]
+                # A generated address is not a name anyone would recognise.
+                generated = re.search(r"(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8}", local, re.IGNORECASE)
+                labels[uid] = name or (
+                    "A teammate" if generated else local.replace(".", " ").replace("_", " ").title()
+                )
     return labels
 
 

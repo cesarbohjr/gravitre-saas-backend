@@ -5,7 +5,6 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import { cn } from "@/lib/utils"
 import { clusterVisualSpec, entityVisualSpec } from "@/lib/relationships-graph/entity-visual"
 import type { GraphNodeData } from "@/lib/relationships-graph/types"
-import { truncateEntityId } from "@/lib/relationships-graph/utils"
 
 function RelationshipGraphNodeComponent({ data, selected }: NodeProps<Node<GraphNodeData>>) {
   const visual = data.isCluster
@@ -37,16 +36,12 @@ function RelationshipGraphNodeComponent({ data, selected }: NodeProps<Node<Graph
             <p className="truncate text-xs font-medium text-[color:var(--g-text-muted)]">
               {data.isCluster ? "Group" : data.entityTypeLabel}
             </p>
-            <p className="truncate text-sm font-medium text-[color:var(--g-text-primary)]">{data.label}</p>
+            <p className="line-clamp-2 text-sm font-medium text-[color:var(--g-text-primary)]" title={data.label}>{data.label}</p>
             {data.isSeeded ? (
               <p className="mt-0.5 text-[10px] text-[color:var(--g-brand)]">Confirmed knowledge</p>
             ) : data.isCluster ? (
-              <p className="mt-0.5 text-[10px] text-[color:var(--g-text-muted)]">Click to expand</p>
-            ) : data.secondaryId ? (
-              <p className="mt-0.5 truncate font-mono text-[9px] text-[color:var(--g-text-muted)]">
-                {truncateEntityId(data.secondaryId, 14)}
-              </p>
-            ) : null}
+              <p className="mt-0.5 text-[10px] text-[color:var(--g-text-muted)]">Select to expand</p>
+                        ) : null}
           </div>
         </div>
       </div>

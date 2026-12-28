@@ -43,6 +43,7 @@ import {
   HubInspector,
   HubSideSummary,
   KnowledgeCard,
+  KnowledgeSection,
   SystemsTable,
   accessLabel,
   exportRowsCsv,
@@ -112,7 +113,6 @@ import { publicApiUrl } from "@/lib/public-urls"
 import {
   CONNECTOR_CATEGORIES,
   OAUTH_VENDOR_KEYS,
-  PKCE_OAUTH_VENDOR_KEYS,
   connectorVendorKey,
   formatVendorLabel,
   isPartnerGatedConnector,
@@ -237,10 +237,10 @@ function connectorIsExecutable(connector: Connector): boolean {
 function ConnectorReadinessBadges({ availability }: { availability?: ConnectorAvailability }) {
   if (!availability) return null
   const badges = [
-    { label: "Configured", ok: availability.configured },
-    { label: "Authenticated", ok: availability.authenticated },
-    { label: "Healthy", ok: availability.healthy },
-    { label: "Executable", ok: availability.executable },
+    { label: "Set up", ok: availability.configured },
+    { label: "Signed in", ok: availability.authenticated },
+    { label: "Working", ok: availability.healthy },
+    { label: "Can act", ok: availability.executable },
   ]
   return (
     <div className="mb-3 flex flex-wrap gap-1.5">
@@ -277,18 +277,18 @@ function connectorNeedsOAuthReconnect(connector: Connector): boolean {
 function connectorStatusLabel(connector: Connector): string {
   if (connector.status === "syncing") return statusConfig.syncing.label
   if (connector.blockingReason === "token_expired" || connector.authStatus === "auth_expired") {
-    return "Reconnect required"
+    return "Reconnect needed"
   }
-  if (connector.blockingReason === "missing_scope") return "Missing OAuth scopes"
-  if (connector.blockingReason === "unsupported_action") return "Action unsupported"
+  if (connector.blockingReason === "missing_scope") return "Permission missing"
+  if (connector.blockingReason === "unsupported_action") return "Action not supported"
   if (connector.blockingReason === "pending_auth" || connector.authStatus === "pending_auth") {
-    return "Authentication required"
+    return "Sign-in needed"
   }
   if (connector.authStatus === "misconfigured" || connector.blockingReason === "misconfigured") {
-    return "Setup required"
+    return "Setup needed"
   }
-  if (connector.availability?.executable) return "Connected and executable"
-  if (connector.availability?.healthy && !connector.availability.executable) return "Connected, not executable"
+  if (connector.availability?.executable) return "Connected"
+  if (connector.availability?.healthy && !connector.availability.executable) return "Connected, but agents can’t act yet"
   return statusConfig[connector.status]?.label ?? statusConfig.disconnected.label
 }
 
@@ -388,7 +388,7 @@ function toastFriendlyDetail(raw: string | null, fallback: string): string {
     lower.includes("undefinedcolumn") ||
     lower.includes("pgrst")
   ) {
-    return "A backend data schema issue blocked this connection. Try again or contact support if it persists."
+    return "Something on our side blocked this connection. Try again, or contact support if it keeps happening."
   }
   if (text.length > 160) return `${text.slice(0, 157)}…`
   return text
@@ -397,7 +397,7 @@ function toastFriendlyDetail(raw: string | null, fallback: string): string {
 function oauthErrorMessage(err: unknown, providerLabel: string): string {
   return toastFriendlyDetail(
     apiDetailMessage(err),
-    `${providerLabel} OAuth is not configured on the API host`,
+    `${providerLabel} sign-in isn’t set up yet. Contact support.`,
   )
 }
 
@@ -650,7 +650,7 @@ function ConnectorOptionsMenu({
         {connectorNeedsOAuthReconnect(connector) && onReconnect && (
           <DropdownMenuItem onClick={() => void onReconnect(connector)}>
             <ExternalLink className="h-3.5 w-3.5 mr-2" />
-            {connector.authStatus === "auth_expired" ? "Reconnect OAuth" : "Complete OAuth"}
+            {connector.authStatus === "auth_expired" ? "Reconnect" : "Finish sign-in"}
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
@@ -766,7 +766,7 @@ function ConnectorTopologyCard({
             <div className="flex items-center gap-1.5">
               <StatusIcon className={cn("h-3 w-3", config.color, isSyncing && "animate-spin")} />
               <span className={cn("text-[10px] font-medium", config.color)}>
-                {isSyncing ? "Syncing..." : connectorStatusLabel(connector)}
+                {isSyncing ? "Syncing" : connectorStatusLabel(connector)}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -776,7 +776,7 @@ function ConnectorTopologyCard({
                     className="text-[10px] text-[color:var(--g-emerald-deep)] hover:text-primary transition-colors"
                     onClick={() => void onReconnect(connector)}
                   >
-                    {connector.authStatus === "auth_expired" ? "Reconnect OAuth" : "Complete OAuth"}
+                    {connector.authStatus === "auth_expired" ? "Reconnect" : "Finish sign-in"}
                   </button>
                 )}
               <Link 
@@ -968,8 +968,8 @@ function AddConnectorModal({
     const auth =
       connector.authType === "oauth"
         ? isManagedConnectorVendor(connector.vendorKey || connector.type)
-          ? "Secure sign in"
-          : "OAuth"
+          ? "Secure sign-in"
+          : "Sign-in"
         : connector.authType === "webhook"
           ? "Webhook"
           : "API key"
@@ -1343,8 +1343,7 @@ function AddConnectorModal({
     }
     setSelectedType(connector.type)
     setSelectedAuthType(connector.authType as "oauth" | "apiKey" | "webhook")
-    const vendorSlug = (connector.vendorKey || connector.type).toLowerCase().replace(/\s+/g, "-")
-    setName(`${vendorSlug}-${environment}`)
+    setName(environment === "staging" ? `${connector.type} (staging)` : connector.type)
 
     // Route to appropriate auth flow
     if (isManagedConnectorVendor(connector.vendorKey || connector.type) || connector.authType === "oauth") {
@@ -1386,7 +1385,7 @@ function AddConnectorModal({
                 <span data-on={step === "select" ? "" : undefined}>1 Choose a system</span>
                 <i aria-hidden />
                 <span data-on={step !== "select" ? "" : undefined}>
-                  2 {step === "oauth" ? "Sign in" : step === "webhook" ? "Point the webhook" : "Add credentials"}
+                  2 {step === "oauth" ? "Sign in" : step === "webhook" ? "Add the webhook" : "Add credentials"}
                 </span>
                 <i aria-hidden />
                 <span>3 Ready for agents</span>
@@ -1410,7 +1409,7 @@ function AddConnectorModal({
                 <Search size={16} aria-hidden />
                 <input
                   aria-label="Search systems"
-                  placeholder={`Search ${catalogConnectors.length}+ systems`}
+                  placeholder={`Search ${catalogConnectors.length} systems`}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   style={{ flex: 1, minWidth: 0, border: 0, outline: "none", background: "transparent", font: "inherit", fontSize: 15, color: "inherit" }}
@@ -1474,7 +1473,7 @@ function AddConnectorModal({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-foreground">{selectedType}</span>
-                    <span className="text-xs px-1.5 py-0.5 rounded bg-primary/10 text-[color:var(--g-emerald-deep)] font-medium">{isManagedConnectorVendor(selectedConnectorMeta()?.vendorKey || "") ? "Secure authorization" : "OAuth"}</span>
+                    <span className="text-xs px-1.5 py-0.5 rounded bg-primary/10 text-[color:var(--g-emerald-deep)] font-medium">{isManagedConnectorVendor(selectedConnectorMeta()?.vendorKey || "") ? "Secure sign-in" : "Sign-in"}</span>
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {getSelectedConnector()?.description}
@@ -1503,19 +1502,13 @@ function AddConnectorModal({
                       <p className="text-xs text-muted-foreground mt-1">
                         {isManagedConnectorVendor(selectedConnectorMeta()?.vendorKey || "")
                           ? `Sign in with ${selectedType} and approve access for Gravitre.`
-                          : <>You&apos;ll be redirected to {selectedType} to authorize Gravitre</>}
+                          : <>You&apos;ll be redirected to {selectedType} to approve access.</>}
                       </p>
-                      {selectedConnectorMeta()?.vendorKey &&
-                        PKCE_OAUTH_VENDOR_KEYS.has(selectedConnectorMeta()!.vendorKey!) && (
-                          <p className="text-[11px] text-muted-foreground mt-2">
-                            Uses secure PKCE authorization (required by {selectedType}).
-                          </p>
-                        )}
                     </div>
                     {MANAGED_OAUTH_FALLBACK_VENDOR_KEYS.has(selectedConnectorMeta()?.vendorKey || "") && (
                       <Button variant="link" size="sm" disabled={!canStartOAuth() || !managedProviderAvailable(managedCatalog, selectedConnectorMeta()?.vendorKey || "")}
                         onClick={() => void handleOAuthConnect(true)}>
-                        {managedProviderAvailable(managedCatalog, selectedConnectorMeta()?.vendorKey || "") ? "Connect securely with provider" : "Provider sign-in needs platform setup"}
+                        {managedProviderAvailable(managedCatalog, selectedConnectorMeta()?.vendorKey || "") ? "Connect securely with provider" : "Provider sign-in isn’t available yet"}
                       </Button>
                     )}
                     <div className="space-y-3 text-left max-w-sm mx-auto">
@@ -1536,7 +1529,7 @@ function AddConnectorModal({
                       )}
                       {selectedConnectorMeta()?.requiresInstanceUrl && (
                         <div>
-                          <label className="text-xs text-muted-foreground">Instance URL</label>
+                          <label className="text-xs text-muted-foreground">Your {selectedType} web address</label>
                           <Input
                             value={oauthInstanceUrl}
                             onChange={(e) => setOauthInstanceUrl(e.target.value)}
@@ -1548,9 +1541,7 @@ function AddConnectorModal({
                       {selectedType === "Apollo" && (
                         <div className="rounded-lg border border-border bg-secondary/40 p-3 space-y-2">
                           <p className="text-xs text-muted-foreground">
-                            Sign in with Apollo to authorize Gravitre. Your Apollo admin must approve OAuth
-                            integrations for your workspace. Scopes are configured in your Apollo OAuth app
-                            registration.
+                            Your Apollo admin must allow connected apps first.
                           </p>
                           <a
                             href="https://docs.apollo.io/docs/use-oauth-20-authorization-flow-to-access-apollo-user-information-partners"
@@ -1558,7 +1549,7 @@ function AddConnectorModal({
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-xs text-[color:var(--g-emerald-deep)] hover:text-primary"
                           >
-                            Apollo OAuth partner guide
+                            Apollo setup guide
                             <ExternalLink className="h-3 w-3" />
                           </a>
                         </div>
@@ -1583,7 +1574,7 @@ function AddConnectorModal({
                               className="mt-1 bg-secondary"
                             />
                             <p className="text-[11px] text-muted-foreground mt-1">
-                              Optional now — required for repo-scoped agent actions
+                              Optional. Agents need it to work in a repository.
                             </p>
                           </div>
                         </>
@@ -1605,10 +1596,10 @@ function AddConnectorModal({
                         </ul>
                         {selectedCapability.actions.length > 5 ? (
                           <span className="cno-hint">
-                            and {selectedCapability.actions.length - 5} more. Writes stay off until you turn on actions.
+                            And {selectedCapability.actions.length - 5} more. Nothing changes in {selectedType} until you turn on actions.
                           </span>
                         ) : (
-                          <span className="cno-hint">Writes stay off until you turn on actions.</span>
+                          <span className="cno-hint">Nothing changes in {selectedType} until you turn on actions.</span>
                         )}
                       </div>
                     ) : null}
@@ -1634,7 +1625,7 @@ function AddConnectorModal({
                       <h3 className="text-base font-semibold tracking-tight text-foreground">
                         Connecting to {selectedType}
                       </h3>
-                      <p className="text-sm text-muted-foreground">Waiting for authorization…</p>
+                      <p className="text-sm text-muted-foreground">Waiting for you to approve access…</p>
                     </div>
                   </div>
                 )}
@@ -1649,7 +1640,7 @@ function AddConnectorModal({
                     </motion.div>
                     <div className="space-y-1">
                       <h3 className="text-base font-semibold tracking-tight text-foreground">
-                        Connected successfully
+                        Connected
                       </h3>
                       <p className="text-sm text-muted-foreground">
                         {selectedType} has been authorized for this organization.
@@ -1868,7 +1859,7 @@ function AddConnectorModal({
                     className="bg-secondary"
                   />
                   <p className="text-xs text-muted-foreground">
-                    A unique identifier for this connector
+                    What your team will see
                   </p>
                 </div>
 
@@ -1948,7 +1939,7 @@ function AddConnectorModal({
                         placeholder="company"
                         className="bg-secondary"
                       />
-                      <p className="text-xs text-muted-foreground">Auto-detected from *.odoo.com URLs when omitted</p>
+                      <p className="text-xs text-muted-foreground">Leave blank if your address ends in odoo.com.</p>
                     </div>
                   </>
                 )}
@@ -1957,9 +1948,7 @@ function AddConnectorModal({
                   <>
                     <div className="rounded-lg border border-border bg-secondary/40 p-3 space-y-2">
                       <p className="text-xs text-muted-foreground">
-                        Clay uses API keys for Enterprise lookups and table webhooks for pushing leads into enrichment
-                        workflows. Copy your API key from Clay Settings → API and your table webhook from the table’s
-                        webhook source column.
+                        Copy your API key from Clay Settings → API, and the webhook URL from your table’s webhook column.
                       </p>
                       <a
                         href="https://university.clay.com/docs/using-clay-as-an-api"
@@ -1980,7 +1969,7 @@ function AddConnectorModal({
                         className="bg-secondary"
                       />
                       <p className="text-xs text-muted-foreground">
-                        Used to push leads and enrichment requests into your Clay table
+                        Where Gravitre sends leads to enrich.
                       </p>
                     </div>
                     <div className="space-y-2">
@@ -1999,9 +1988,7 @@ function AddConnectorModal({
                   <>
                     <div className="rounded-lg border border-border bg-secondary/40 p-3 space-y-2">
                       <p className="text-xs text-muted-foreground">
-                        Twilio powers PSTN voice (outbound/inbound calls) and SMS. Use an API Key (SK…) + secret from
-                        Twilio Console → Account → API keys. Account SID (AC…) is auto-resolved when left blank.
-                        Optional Auth Token enables webhook signature verification on inbound PSTN calls.
+                        For calls and text messages. Create an API key in Twilio Console → Account → API keys.
                       </p>
                       <a
                         href="https://www.twilio.com/docs/iam/api-keys"
@@ -2018,17 +2005,17 @@ function AddConnectorModal({
                       <Input
                         value={twilioAccountSid}
                         onChange={(e) => setTwilioAccountSid(e.target.value)}
-                        placeholder="ACxxxxxxxx (auto-resolved from API key if blank)"
+                        placeholder="ACxxxxxxxx (found from your API key if blank)"
                         className="bg-secondary font-mono text-sm"
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Optional auth token</label>
+                      <label className="text-sm font-medium text-foreground">Auth token (optional)</label>
                       <Input
                         type="password"
                         value={twilioAuthToken}
                         onChange={(e) => setTwilioAuthToken(e.target.value)}
-                        placeholder="Primary Auth Token — optional; for inbound webhook verification"
+                        placeholder="Verifies that incoming calls come from Twilio"
                         className="bg-secondary font-mono text-sm"
                       />
                     </div>
@@ -2091,7 +2078,7 @@ function AddConnectorModal({
                         selectedType === "AWS S3"
                           ? "Enter your secret access key"
                           : selectedType === "Twilio"
-                            ? "Paste API Key secret from Twilio Console"
+                            ? "Paste the API key secret from Twilio Console"
                             : "Enter API secret"
                       }
                       className="bg-secondary"
@@ -2137,7 +2124,7 @@ function AddConnectorModal({
                     onClick={switchToOAuthAuth}
                     className="text-xs text-[color:var(--g-emerald-deep)] hover:text-primary underline-offset-2 hover:underline"
                   >
-                    Connect with OAuth instead
+                    Sign in instead
                   </button>
                 </div>
               )}
@@ -2152,7 +2139,7 @@ function AddConnectorModal({
               Back
             </button>
           ) : (
-            <span className="cno-foot-note">Nothing writes to your apps until you turn on actions.</span>
+            <span className="cno-foot-note">Nothing changes in your apps until you turn on actions.</span>
           )}
           <button type="button" className="cno-btn ghost" onClick={handleClose}>Cancel</button>
           {step === "configure" && (
@@ -2210,7 +2197,7 @@ function GaPropertyPickerModal({
       })
       .catch((err) => {
         console.error("[connectors] GA properties:", err)
-        toast.error("Could not load GA4 properties")
+        toast.error("Google Analytics properties didn’t load")
       })
       .finally(() => setLoading(false))
   }, [open, connectorId])
@@ -2224,7 +2211,7 @@ function GaPropertyPickerModal({
         propertyId: selectedId,
         propertyName: prop?.display_name,
       })
-      toast.success("GA4 property linked")
+      toast.success("Google Analytics property saved")
       onLinked()
       onClose()
     } catch (err) {
@@ -2239,9 +2226,9 @@ function GaPropertyPickerModal({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Link GA4 property</DialogTitle>
+          <DialogTitle>Choose a Google Analytics property</DialogTitle>
           <DialogDescription>
-            Choose which Google Analytics 4 property this connector should use for reports.
+            Choose the property to read reports from.
           </DialogDescription>
         </DialogHeader>
         {loading ? (
@@ -2251,7 +2238,7 @@ function GaPropertyPickerModal({
           </div>
         ) : properties.length === 0 ? (
           <p className="py-4 text-sm text-muted-foreground">
-            No GA4 properties found for this Google account.
+            This Google account has no Google Analytics properties.
           </p>
         ) : (
           <select
@@ -2273,7 +2260,7 @@ function GaPropertyPickerModal({
             Cancel
           </Button>
           <Button onClick={handleLink} disabled={!selectedId || saving || loading}>
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Link property"}
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Use this property"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -2339,10 +2326,9 @@ function GscSitePickerModal({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Link Search Console site</DialogTitle>
+          <DialogTitle>Choose a Search Console site</DialogTitle>
           <DialogDescription>
-            Choose which Google Search Console property this connector should use for search analytics.
-            This is separate from Google Analytics — connecting GA4 does not grant Search Console access.
+            Choose the site to read search results from.
           </DialogDescription>
         </DialogHeader>
         {loading ? (
@@ -2374,7 +2360,7 @@ function GscSitePickerModal({
             Cancel
           </Button>
           <Button onClick={handleLink} disabled={!selectedUrl || saving || loading}>
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Link site"}
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Use this site"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -2411,9 +2397,9 @@ function GoogleAdsCustomerPickerModal({
       })
       .catch((err) => {
         console.error("[connectors] Google Ads customers:", err)
-        toast.error("Could not load Google Ads customers", {
+        toast.error("Google Ads accounts didn’t load", {
           description:
-            "Confirm GOOGLE_ADS_DEVELOPER_TOKEN is set on the API and your Google account can access Ads.",
+            "Check that your Google account can open Google Ads. If it can, contact support.",
         })
       })
       .finally(() => setLoading(false))
@@ -2424,12 +2410,12 @@ function GoogleAdsCustomerPickerModal({
     setSaving(true)
     try {
       await connectorsApi.linkGoogleAdsCustomer(connectorId, { customerId: selectedId })
-      toast.success("Google Ads customer linked")
+      toast.success("Google Ads account saved")
       onLinked()
       onClose()
     } catch (err) {
       console.error("[connectors] Google Ads customer link:", err)
-      toast.error("Failed to link Google Ads customer")
+      toast.error("The account wasn’t saved")
     } finally {
       setSaving(false)
     }
@@ -2439,22 +2425,20 @@ function GoogleAdsCustomerPickerModal({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Link Google Ads customer</DialogTitle>
+          <DialogTitle>Choose a Google Ads account</DialogTitle>
           <DialogDescription>
-            Choose which Google Ads account this connector should use. Google Ads also requires a
-            developer token on the API (Manager account → Tools → API Center → Developer token).
-            That is separate from Google OAuth and is usually the slowest setup step.
+            Choose the Google Ads account this connector uses.
           </DialogDescription>
         </DialogHeader>
         {loading ? (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading customers…
+            Loading accounts…
           </div>
         ) : customers.length === 0 ? (
           <p className="py-4 text-sm text-muted-foreground">
-            No Google Ads customers found for this Google account. Confirm the account has Ads access
-            and that the API developer token is approved.
+            No Google Ads accounts found. Check that this Google account can open Google Ads. If it can,
+            contact support.
           </p>
         ) : (
           <select
@@ -2462,7 +2446,7 @@ function GoogleAdsCustomerPickerModal({
             value={selectedId}
             onChange={(e) => setSelectedId(e.target.value)}
           >
-            <option value="">Select a customer…</option>
+            <option value="">Select an account…</option>
             {customers.map((c) => (
               <option key={c.customer_id} value={c.customer_id}>
                 {c.customer_id}
@@ -2475,7 +2459,7 @@ function GoogleAdsCustomerPickerModal({
             Cancel
           </Button>
           <Button onClick={handleLink} disabled={!selectedId || saving || loading}>
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Link customer"}
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Use this account"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -2543,8 +2527,8 @@ function ConnectorsPageContent() {
       setCheckedAt(Date.now())
     } catch (err) {
       console.error("[connectors] live status refresh failed:", err)
-      toast.error("Live status check failed", {
-        description: formatUnknownError(err, "Could not refresh OAuth token validity."),
+      toast.error("The check didn’t finish", {
+        description: formatUnknownError(err, "Try again in a moment."),
       })
     } finally {
       setIsLiveRefreshing(false)
@@ -2633,7 +2617,7 @@ function ConnectorsPageContent() {
         if (cancelled) return
         if (provider === "google_analytics" && selectProperty === "1" && connectorId) {
           startTransition(() => setGaPropertyPicker({ connectorId }))
-          toast.info("Select a GA4 property", {
+          toast.info("Choose a Google Analytics property", {
             description: "Your Google account has multiple analytics properties.",
           })
         } else if (provider === "google_search_console" && selectSite === "1" && connectorId) {
@@ -2643,20 +2627,20 @@ function ConnectorsPageContent() {
           })
         } else if (provider === "google_ads" && selectCustomer === "1" && connectorId) {
           startTransition(() => setAdsCustomerPicker({ connectorId }))
-          toast.info("Select a Google Ads customer", {
+          toast.info("Choose a Google Ads account", {
             description:
-              "Your Google account can access multiple Ads accounts, or a developer token is still required.",
+              "Your Google account can open more than one.",
           })
         } else {
-          toast.success("Connection successful", {
+          toast.success("Connection works", {
             description: provider
               ? `${formatVendorLabel(provider)} is now connected`
-              : "OAuth authentication completed",
+              : "You’re signed in.",
           })
         }
       } else if (oauth === "error") {
         const message = searchParams.get("message")
-        toast.error("OAuth connection failed", { description: message || "Try again or contact support" })
+        toast.error("It didn’t connect", { description: message || "Try again, or contact support." })
       }
       finish()
     })()
@@ -2671,7 +2655,7 @@ function ConnectorsPageContent() {
     await mutate(
       {
         connectors: previousConnectors.map((c) =>
-          c.id === connectorId ? { ...c, status: "syncing", lastSync: "Syncing..." } : c
+          c.id === connectorId ? { ...c, status: "syncing", lastSync: "Syncing" } : c
         ),
       },
       false
@@ -2679,12 +2663,12 @@ function ConnectorsPageContent() {
 
     try {
       await connectorsApi.sync(connectorId)
-      toast.success("Sync initiated")
+      toast.success("Sync started")
       await mutate()
     } catch (err) {
       console.error("[v0] Failed to sync connector:", err)
       await mutate({ connectors: previousConnectors }, false)
-      toast.error("Failed to initiate sync")
+      toast.error("The sync didn’t start")
     }
   }
 
@@ -2695,7 +2679,7 @@ function ConnectorsPageContent() {
     try {
       const result = await connectorsApi.testConnection(connectorId)
       if (result.success) {
-        toast.success("Connection successful")
+        toast.success("Connection works")
         await mutate()
       } else {
         toast.error(result.message || "Connection test failed")
@@ -2736,7 +2720,7 @@ function ConnectorsPageContent() {
       toast.success(`${connector.name} removed`, {
         vendor: connector.vendorKey || connector.type,
         topic: "Removed",
-        description: "Agents and workflows no longer use it. A removal receipt is listed below when data removal runs.",
+        description: "Agents and workflows no longer use it. A receipt appears below when its data is removed.",
       })
       void globalMutate(DATA_REMOVAL_KEY)
       await mutate()
@@ -2823,15 +2807,14 @@ function ConnectorsPageContent() {
   const availabilityCount = (pick: (a: ConnectorAvailability) => boolean): number | null =>
     withAvailability.length === 0 ? null : withAvailability.filter((c) => pick(c.availability!)).length
   const fabric: FabricPhase[] = [
-    { id: "systems", label: "Systems added", hint: "In this workspace", count: connectors.length, tone: "neutral" },
-    { id: "authorized", label: "Authorized", hint: "Credentials valid", count: availabilityCount((a) => a.authenticated && a.tokenValid), tone: "done" },
-    { id: "scoped", label: "Permissions granted", hint: "Required scopes", count: availabilityCount((a) => a.scopesValid), tone: "done" },
-    { id: "healthy", label: "Healthy", hint: "Last check passed", count: availabilityCount((a) => a.healthy), tone: "done" },
-    { id: "executable", label: "Can take actions", hint: "Agents and workflows can act", count: connectedCount, tone: "live" },
+    { id: "systems", label: "Added", count: connectors.length, tone: "neutral" },
+    { id: "authorized", label: "Signed in", count: availabilityCount((a) => a.authenticated && a.tokenValid), tone: "done" },
+    { id: "scoped", label: "Permissions granted", count: availabilityCount((a) => a.scopesValid), tone: "done" },
+    { id: "healthy", label: "Passed last check", count: availabilityCount((a) => a.healthy), tone: "done" },
+    { id: "executable", label: "Can take actions", count: connectedCount, tone: "live" },
     {
       id: "blocked",
       label: "Blocked",
-      hint: "Needs a person",
       count: withAvailability.length === 0 ? null : withAvailability.filter((c) => c.availability!.blockingReason).length,
       tone: "risk",
     },
@@ -2903,8 +2886,8 @@ function ConnectorsPageContent() {
             ) : error && connectors.length === 0 ? (
               <div className="cn-card cn-pad" style={{ alignItems: "center", textAlign: "center", padding: "56px 18px" }}>
                 <Illustration name="moment-error" width={170} />
-                <h2 className="cn-h2">Unable to load connectors</h2>
-                <p className="cn-sub">{formatUnknownError(error, "Check backend connectivity and try again.")}</p>
+                <h2 className="cn-h2">Connectors didn’t load</h2>
+                <p className="cn-sub">{formatUnknownError(error, "Something went wrong on our side. Try again.")}</p>
                 <button type="button" className="gv-btn outline" onClick={() => void mutate()}>
                   Try again
                 </button>
@@ -3054,13 +3037,11 @@ function ConnectorsPageContent() {
                         />
                       ) : (
                         <HubSideSummary
-                          readyCount={connectedCount}
-                          total={connectors.length}
                           attention={attentionAll}
                           onPick={(id) => inspect(connectors.find((c) => c.id === id) ?? null)}
                         />
                       )}
-                      <KnowledgeCard isAdmin={isAdmin} />
+                      {isAdmin ? null : <KnowledgeCard />}
                     </aside>
                   </div>
                 )}
@@ -3069,13 +3050,9 @@ function ConnectorsPageContent() {
 
             {!firstRun ? <DataRemovalReceipts /> : null}
             {isAdmin && !firstRun ? (
-              // Full sync status and history; the side card above summarises it.
-              <section id="knowledge-sync" aria-labelledby="knowledge-sync-heading" className="gv-set flex scroll-mt-20 flex-col gap-3">
-                <h2 id="knowledge-sync-heading" className="cn-h2">
-                  Knowledge sync
-                </h2>
+              <KnowledgeSection>
                 <EnterpriseKnowledgeSync isAdmin={isAdmin} />
-              </section>
+              </KnowledgeSection>
             ) : null}
             {connectors.length > 0 ? (
               <div data-testid="connectors-discovery">

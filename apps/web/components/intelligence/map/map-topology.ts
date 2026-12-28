@@ -144,8 +144,8 @@ export function buildMapTopology({
         edges,
         caption:
           types.length > 0
-            ? "Knowledge lens — entity types and departments with live activity"
-            : "Knowledge lens — no entity types in graph yet; showing live departments only",
+            ? "What Gravitre knows about, by department"
+            : "Nothing learned yet. Showing departments",
       }
     }
 
@@ -166,7 +166,7 @@ export function buildMapTopology({
             id: `model:${key}`,
             kind: "model",
             label: modelBusinessLabel(key),
-            sublabel: row?.artifact_loaded ? "artifact loaded" : "not loaded",
+            sublabel: row?.artifact_loaded ? "Ready" : "Not trained yet",
             state: row?.artifact_loaded ? "trace" : "idle",
             emphasis: row?.artifact_loaded ? 1 : 0.4,
           })
@@ -178,8 +178,8 @@ export function buildMapTopology({
         edges: coreEdges(modelNodes, "trace", 0.7),
         caption:
           modelNodes.length > 0
-            ? "Learns lens — models tracked for training and improvement"
-            : "Learns lens — no model training signals yet",
+            ? "Models tracked for training and improvement"
+            : "No model training signals yet",
       }
     }
 
@@ -195,7 +195,7 @@ export function buildMapTopology({
           id: `signal:${readString(signal.id, String(i))}`,
           kind: "signal" as const,
           label: truncateMapLabel(readString(signal.title, "Signal")),
-          sublabel: "Unscoped prediction",
+          sublabel: "Prediction",
           state: "pending-approval" as const,
           signal,
           emphasis: 1,
@@ -210,7 +210,7 @@ export function buildMapTopology({
       return {
         nodes,
         edges,
-        caption: "Predicts lens — warnings and confidence by department",
+        caption: "Warnings and confidence by department",
       }
     }
 
@@ -255,8 +255,8 @@ export function buildMapTopology({
         edges,
         caption:
           agentNodes.length > 0
-            ? "Acts lens — agents executing and connected to departments"
-            : "Acts lens — no agents in org; showing department activity only",
+            ? "Agents executing and connected to departments"
+            : "No agents yet. Showing departments",
       }
     }
 
@@ -272,7 +272,7 @@ export function buildMapTopology({
           nodes.some((n) => (n.department?.recentResolved ?? 0) > 0) ? "resolved" : coreState,
           0.6,
         ),
-        caption: "Improves lens — outcomes resolving through departments",
+        caption: "Outcomes resolving through departments",
       }
     }
 

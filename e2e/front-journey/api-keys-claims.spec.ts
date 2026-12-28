@@ -10,7 +10,7 @@ import { calls, installOverrides, persona, type Overrides } from "./fixtures"
 const PAGE = "/e2e/shots/settings?section=api-keys"
 const LIST = "GET /api/settings/api-keys"
 const CREATE = "POST /api/settings/api-keys"
-const NOT_YET = /does not accept these keys for sign in yet/
+const NOT_YET = /API doesn.t accept these keys yet/
 const WORKING_CLAIMS = [
   /Keys let your own systems call Gravitre/,
   /Create a key above to connect/,
@@ -46,7 +46,7 @@ test.describe("API keys: the page doesn't present keys as working (fixtures)", (
     const errors = await open(page, persona.enterpriseAdmin)
     await expect(page.getByText("No API keys yet")).toBeVisible()
     await expect(page.getByText(NOT_YET)).toBeVisible()
-    await expect(page.getByText(/starts working when key sign in ships/)).toBeVisible()
+    await expect(page.getByText(/start working when it does/)).toBeVisible()
     await expectNoWorkingClaim(page)
     expect(errors).toEqual([])
   })
@@ -61,7 +61,7 @@ test.describe("API keys: the page doesn't present keys as working (fixtures)", (
     await page.getByLabel("Key name").fill("Warehouse sync")
     await page.getByRole("button", { name: "Create key" }).click()
     const reveal = page.getByRole("status").filter({ hasText: "Copy your key now." })
-    await expect(reveal).toContainText(/won.t sign in to the Gravitre API until key sign in ships/)
+    await expect(reveal).toContainText(/The Gravitre API doesn.t accept it yet/)
     expect(await calls(page, CREATE)).toBe(1)
     await expectNoWorkingClaim(page)
     expect(errors).toEqual([])

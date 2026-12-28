@@ -157,8 +157,8 @@ export function InstallSuccessPanel({
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {requiresReview
-                ? "Gravitre installed this capability in quarantine. Review and approve it before the skill or declared tools can be used."
-                : `We added it to your Gravitre instance. ${links.length ? "Open the created resources below." : "The server confirmed installation."}`}
+                ? "An admin must approve it before anyone can use it."
+                : `${links.length ? "Open what was added below." : "It is ready to use."}`}
             </p>
           </div>
         </div>
@@ -187,7 +187,7 @@ export function InstallSuccessPanel({
                         <span className="block text-sm font-medium text-foreground">
                           {link.label}
                         </span>
-                        <span className="block truncate text-[11px] text-muted-foreground">
+                        <span className="block break-words text-[11px] text-muted-foreground">
                           {link.path}
                         </span>
                       </span>
@@ -324,14 +324,14 @@ function InstallStepperSession({
       const result = await marketplaceApi.installAsset(asset.slug)
       if (!result.installed)
         throw new Error(
-          "The server did not confirm installation. Review the requirements and try again.",
+          "Couldn't confirm the install. Check the requirements and try again.",
         )
       setInstallResult(result)
       setStep("done")
       try {
         onComplete()
       } catch {
-        toast.info("Installed; refresh workspace resources to view the update.")
+        toast.info("Installed. Refresh to see it.")
       }
       const requiresReview = Boolean(result.entities?.requiresReview)
       const openLink = result.deepLinks?.find((link) => link.label === "Primary") ?? result.deepLinks?.[0]
@@ -402,8 +402,8 @@ function InstallStepperSession({
           </SheetTitle>
           <SheetDescription>
             {asset?.assetType === "capability_package"
-              ? "Gravitre will install the reviewed capability snapshot in quarantine for your organization to approve. MCP activation stays separate."
-              : "Review requirements, confirm installation and open the resources returned by the server."}
+              ? "An admin must approve this before anyone can use it. Its tool servers stay off until they are approved too."
+              : "Check the apps it needs, then install."}
           </SheetDescription>
         </SheetHeader>
 
@@ -474,8 +474,7 @@ function InstallStepperSession({
             >
               <Illustration name="moment-error" width={120} />
               <p className="text-sm">
-                Could not check install requirements. Installation is
-                unavailable until the check succeeds.
+                Couldn&apos;t check the requirements. Check again before installing.
               </p>
               <Button
                 variant="outline"
@@ -525,10 +524,10 @@ function InstallStepperSession({
             <>
               <div className="rounded-[10px] border border-divide bg-[color:var(--g-surface-1)] p-4 text-sm text-muted-foreground">
                 {asset?.assetType === "capability_package"
-                  ? "Confirm to add this reviewed capability snapshot in quarantine. An org admin must approve it before the skill can be used; imported scripts remain inert and MCP dependencies are not activated automatically."
+                  ? "A workspace admin must approve this before it can be used. Its scripts don't run and its tool servers stay off."
                   : asset?.assetType === "ai_agent"
-                    ? "Start using this agent now. Connect recommended apps whenever you need live data or actions."
-                    : "Required apps are connected. Confirm to add this pack to your org — agents and workflows will appear immediately."}
+                    ? "You can use this agent now and connect apps later."
+                    : "Required apps are connected. Agents and workflows appear right after you install."}
               </div>
               <ConnectorChecklist items={checklist} profile={check?.connectorProfile ?? asset?.connectorProfile} />
               <PackContentsPreview

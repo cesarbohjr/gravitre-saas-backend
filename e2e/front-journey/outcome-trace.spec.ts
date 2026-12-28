@@ -3,7 +3,7 @@ import { goalProgress, installOverrides, noHorizontalOverflow, persona, type Ove
 
 /**
  * The Goal's outcome trace on ISOLATED LOCAL FIXTURES (mocked, not Core's joined proof):
- * per run, what was proposed, decided, confirmed by the provider and measured for the goal.
+ * per run, what was decided, confirmed by the provider and measured for the goal.
  * A confirmed ticket update must not read as an SLA result; unknown proof is never zero or failure.
  * Runs on the desktop and phone projects, with keyboard and accessible-name checks.
  */
@@ -23,34 +23,35 @@ async function open(page: Page, overrides: Overrides) {
   return errors
 }
 
-const entry = (page: Page, title: string | RegExp) => page.locator("#ledger li.gl-entry", { has: page.getByRole("link", { name: title }) })
+const entry = (page: Page, title: string | RegExp) => page.locator("#ledger li.gl-entry", { has: page.locator(".gl-badge").getByText(title, { exact: true }) })
 const trace = (page: Page, title: string | RegExp) => entry(page, title).getByRole("list", { name: "What happened with this run" })
 
 test.describe("Goal outcome trace (mocked fixtures)", () => {
-  test("each run shows proposed, decision, provider confirmation and goal measurement, honestly", async ({ page }, info) => {
+  test("each run shows its decision, change and goal measurement, honestly", async ({ page }, info) => {
     const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: goalProgress({ attributed: {}, status: "partial" }) } })
 
     // Verified ticket update: confirmed with its receipt, but not an SLA result before measurement.
-    const ticket = trace(page, "1 verified success")
+    const ticket = trace(page, "Verified")
     await expect(ticket.getByRole("listitem")).toHaveText([
-      /Proposed\s+A Play proposed this run for the goal/,
       /Decision\s+Approved/,
-      /Provider confirmation\s+Confirmed by the source system · receipt rcpt_1 · /,
-      /Goal measurement\s+Counts only when Core measures the goal/,
+      /Change\s+Confirmed in the connected app$/,
+      /This goal\s+Counts only when the goal's number is next measured/,
     ])
-    await expect(page.locator(".gl-stats dd").nth(1)).toHaveText("Unknown")
+    // Receipt codes are copied for support, never printed.
+    await expect(page.locator("main")).not.toContainText("rcpt_")
+    await expect(page.locator(".gl-stats dd").nth(1)).toHaveText("Not yet verified")
 
     // Waiting on the person: the action is theirs, nothing confirmed or counted.
-    await expect(trace(page, "A decision is waiting on you").getByRole("listitem").nth(1)).toHaveText(/Decision\s+Waiting on you/)
-    await expect(trace(page, "A decision is waiting on you").getByRole("listitem").nth(3)).toHaveText(/Not counted until the source system confirms a change/)
+    await expect(trace(page, "Waiting on you").getByRole("listitem").nth(0)).toHaveText(/Decision\s+Waiting on you/)
+    await expect(trace(page, "Waiting on you").getByRole("listitem").nth(2)).toHaveText(/Counts only once the change is confirmed/)
     // Declined stops at the decision.
-    await expect(trace(page, "A decision was declined").getByRole("listitem").nth(1)).toHaveText(/Decision\s+Declined\. Nothing more runs/)
+    await expect(trace(page, "Declined").getByRole("listitem").nth(0)).toHaveText(/Decision\s+Declined\. Nothing more runs/)
     // Waiting for the provider after the write.
-    await expect(trace(page, "Done, waiting for the source system to confirm").getByRole("listitem").nth(2)).toHaveText(/Waiting for the source system/)
+    await expect(trace(page, "Checking the result").getByRole("listitem").nth(1)).toHaveText(/Checking the connected app/)
     // Unknown proof stays unknown: not zero, not failure.
-    const unknown = trace(page, "Run finished. Result not verified yet.").getByRole("listitem").nth(2)
-    await expect(unknown).toHaveText(/Proof unavailable\. Unknown, not a failure/)
-    await expect(unknown).not.toHaveText(/\b0\b|failed/i)
+    const unknown = trace(page, "Run finished. Not verified yet").getByRole("listitem").nth(1)
+    await expect(unknown).toHaveText(/Not confirmed yet\. That doesn't mean it failed/)
+    await expect(unknown).not.toHaveText(/\b0\b|run failed|succeed/i)
 
     // Nowhere on the page does a run claim to have met the SLA or moved the number.
     await expect(page.locator("#ledger")).not.toContainText(/SLA met|counted toward the goal|moved the goal/i)
@@ -59,7 +60,7 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
 
     const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
     expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
-    await entry(page, "1 verified success").scrollIntoViewIfNeeded()
+    await entry(page, "Verified").scrollIntoViewIfNeeded()
     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-goal-outcome-trace.png` })
     expect(errors).toEqual([])
   })
@@ -80,13 +81,13 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
       },
     }
     const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: replayed } })
-    await expect(entry(page, "1 verified success")).toHaveCount(1)
-    await expect(page.getByRole("link", { name: /verified successes/ })).toHaveCount(0)
+    await expect(entry(page, "Verified")).toHaveCount(1)
+    await expect(page.locator(".gl-badge").getByText(/results verified/)).toHaveCount(0)
     const repeat = trace(page, "Same result as a newer run").getByRole("listitem")
-    await expect(repeat.nth(2)).toHaveText(/Same receipt as a newer run listed here: one result, not two · receipt rcpt_1/)
-    await expect(repeat.nth(3)).toHaveText(/Not counted again/)
+    await expect(repeat.nth(1)).toHaveText(/Same result as a newer run here\. It's one change, not two/)
+    await expect(repeat.nth(2)).toHaveText(/Not counted again/)
     await expect(page.getByRole("button", { name: /^Verified/ })).toContainText("1")
-    await expect(page.getByRole("note").filter({ hasText: "A receipt appears on more than one run" })).toBeVisible()
+    await expect(page.getByRole("note").filter({ hasText: "Two runs share one result" })).toBeVisible()
     expect(errors).toEqual([])
   })
 
@@ -102,11 +103,10 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
       },
     }
     const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: multi } })
-    await expect(entry(page, "1 verified success")).toHaveCount(1)
-    await expect(page.getByRole("link", { name: /3 verified successes/ })).toHaveCount(0)
-    await expect(entry(page, "1 verified success")).toContainText("Its receipt carries 3 outcomes; that is one write, not 3.")
-    await expect(trace(page, "1 verified success").getByRole("listitem").nth(2)).toHaveText(/one write, 3 outcomes on its receipt · receipt rcpt_1/)
-    await entry(page, "1 verified success").scrollIntoViewIfNeeded()
+    await expect(entry(page, "Verified")).toHaveCount(1)
+    await expect(page.locator(".gl-badge").getByText(/3 results verified/)).toHaveCount(0)
+    await expect(trace(page, "Verified").getByRole("listitem").nth(1)).toHaveText(/Change\s+Confirmed in the connected app/)
+    await entry(page, "Verified").scrollIntoViewIfNeeded()
     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-goal-one-receipt-one-write.png` })
     expect(errors).toEqual([])
   })
@@ -124,11 +124,11 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
     await expect(first).toBeFocused()
     const order: string[] = []
     for (let i = 0; i < 4; i++) {
-      order.push((await page.evaluate(() => document.activeElement?.textContent ?? "")).trim())
+      order.push((await page.evaluate(() => document.getElementById(document.activeElement?.getAttribute("aria-describedby") ?? "")?.textContent ?? "")).trim())
       await page.keyboard.press("Tab")
     }
-    expect(order[0]).toBe("A decision is waiting on you")
-    expect(order).toContain("A decision was declined")
+    expect(order[0]).toBe("Waiting on you")
+    expect(order).toContain("Declined")
     // Performance observation (not a budget): navigation timing of this local production build.
     const nav = await page.evaluate(() => {
       const n = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined

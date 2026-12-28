@@ -97,11 +97,14 @@ export function Icon({ name, size = 24, className }: { name: IconName; size?: nu
   )
 }
 
-/** The Gravitre mark: three stacked bars. */
+const MARK_BAR = "M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"
+
+/** The Gravitre mark: two bars, the same shape as the web app's and the app icon's. */
 export function Mark({ size = 20 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 30 22" width={size} height={Math.round((size * 22) / 30)} aria-hidden="true" focusable="false">
-      <path d="M7 0h23l-4 6H3z M5 8h22l-4 6H1z M3 16h20l-4 6H0z" fill="currentColor" />
+    <svg className="gv-mark" viewBox="0 0 640 367" width={size} height={Math.round((size * 367) / 640)} fill="currentColor" aria-hidden="true" focusable="false">
+      <path d={MARK_BAR} />
+      <path d={MARK_BAR} transform="translate(0 207)" />
     </svg>
   )
 }

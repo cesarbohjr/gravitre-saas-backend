@@ -1,5 +1,7 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
+import { plainLabel } from "@/lib/display-names"
 import { useMemo, useState, useEffect, useRef } from "react"
 import useSWR from "swr"
 import { useSearchParams } from "next/navigation"
@@ -67,17 +69,17 @@ function statusClasses(status: string): string {
 }
 
 function formatDate(value?: string): string {
-  if (!value) return "Not reported"
+  if (!value) return "Not available"
   const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return "Not reported"
+  if (Number.isNaN(parsed.getTime())) return "Not available"
   return parsed.toLocaleString()
 }
 
 function formatTrainingError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error ?? "")
   if (/org|membership|403|forbidden/i.test(message))
-    return "Your workspace could not authorize this action. Check your membership and try again."
-  return "Training is unavailable right now. Your edits are retained; try again."
+    return "You can’t do this in this workspace. Ask an admin for access."
+  return "Training is unavailable right now. Your edits are kept. Try again."
 }
 
 
@@ -211,7 +213,7 @@ export function TrainingWorkbench({
             setOrgError(
               orgId
                 ? null
-                : "Workspace membership is required to load training.",
+                : "You need to be a member of this workspace to see training.",
             )
           }
         })
@@ -390,7 +392,7 @@ export function TrainingWorkbench({
     try {
       setIsCreatingDataset(true)
       if (!(await ensureSelectedOrg(true)))
-        throw new Error("Workspace membership required")
+        throw new Error("You need to be a member of this workspace")
       await trainingApi.createDataset({
         name: datasetName.trim(),
         type: datasetType,
@@ -404,7 +406,7 @@ export function TrainingWorkbench({
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Create dataset failed:", error)
-      toast.error(formatTrainingError(error) || "Failed to create dataset")
+      toast.error(formatTrainingError(error) || "Could not create dataset")
     } finally {
       endMutation()
       setIsCreatingDataset(false)
@@ -422,7 +424,7 @@ export function TrainingWorkbench({
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Delete dataset failed:", error)
-      toast.error("Failed to delete dataset")
+      toast.error("Could not delete dataset")
     } finally {
       endMutation()
       setMutatingDatasetId((current) =>
@@ -436,7 +438,7 @@ export function TrainingWorkbench({
     try {
       setIsCreatingStarter(true)
       if (!(await ensureSelectedOrg(true)))
-        throw new Error("Workspace membership required")
+        throw new Error("You need to be a member of this workspace")
       const created = starterDatasetId
         ? { id: starterDatasetId }
         : await trainingApi.createDataset({ ...STARTER_DATASET })
@@ -452,7 +454,7 @@ export function TrainingWorkbench({
       setMutationError(formatTrainingError(error))
       void mutateDatasets()
       console.error("[training] Starter dataset failed:", error)
-      toast.error("Failed to create starter dataset", {
+      toast.error("Could not create starter dataset", {
         description: formatTrainingError(error),
       })
     } finally {
@@ -470,7 +472,7 @@ export function TrainingWorkbench({
     try {
       setMutatingDatasetId(datasetId)
       if (!(await ensureSelectedOrg(true)))
-        throw new Error("Workspace membership required")
+        throw new Error("You need to be a member of this workspace")
       const result = await trainingApi.uploadRecords(datasetId, [
         { input: recordInput.trim(), expected_output: recordOutput.trim() },
       ])
@@ -484,7 +486,7 @@ export function TrainingWorkbench({
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Add record failed:", error)
-      toast.error("Failed to add record", {
+      toast.error("Could not add record", {
         description: formatTrainingError(error),
       })
     } finally {
@@ -499,7 +501,7 @@ export function TrainingWorkbench({
     const { records: pairs, invalidLines } = parseTrainingExamples(bulkText)
     if (invalidLines.length) {
       setMutationError(
-        `Fix lines ${invalidLines.join(", ")} before importing. Every nonempty line needs an input and expected output.`,
+        `Fix lines ${invalidLines.join(", ")} before importing. Each line needs an input and an expected output.`,
       )
       return
     }
@@ -511,7 +513,7 @@ export function TrainingWorkbench({
     try {
       setMutatingDatasetId(datasetId)
       if (!(await ensureSelectedOrg(true)))
-        throw new Error("Workspace membership required")
+        throw new Error("You need to be a member of this workspace")
       const result = await trainingApi.uploadRecords(datasetId, pairs)
       toast.success(
         `Added ${result.added} example${result.added === 1 ? "" : "s"}`,
@@ -522,7 +524,7 @@ export function TrainingWorkbench({
       await Promise.allSettled([mutateDatasets()])
     } catch (error) {
       setMutationError(formatTrainingError(error))
-      toast.error("Failed to add examples", {
+      toast.error("Could not add examples", {
         description: formatTrainingError(error),
       })
     } finally {
@@ -542,7 +544,7 @@ export function TrainingWorkbench({
     try {
       setImportingDatasetId(datasetId)
       if (!(await ensureSelectedOrg(true)))
-        throw new Error("Workspace membership required")
+        throw new Error("You need to be a member of this workspace")
       const result = await trainingApi.importDocuments(datasetId, [
         {
           title: documentTitle.trim() || "Document",
@@ -559,7 +561,7 @@ export function TrainingWorkbench({
       await Promise.allSettled([mutateDatasets()])
     } catch (error) {
       setMutationError(formatTrainingError(error))
-      toast.error("Failed to import document", {
+      toast.error("Could not import document", {
         description: formatTrainingError(error),
       })
     } finally {
@@ -589,7 +591,7 @@ export function TrainingWorkbench({
       }
       readingFiles = false
       if (!(await ensureSelectedOrg(true)))
-        throw new Error("Workspace membership required")
+        throw new Error("You need to be a member of this workspace")
       const result = await trainingApi.importDocuments(datasetId, documents)
       toast.success(`Imported ${result.added} documents`)
       delete materialDrafts.current[datasetId]
@@ -601,7 +603,7 @@ export function TrainingWorkbench({
           ? error.message
           : formatTrainingError(error),
       )
-      toast.error("Failed to import files")
+      toast.error("Could not import files")
     } finally {
       endMutation()
       setImportingDatasetId(null)
@@ -613,7 +615,7 @@ export function TrainingWorkbench({
     try {
       setImportingDatasetId(datasetId)
       if (!(await ensureSelectedOrg(true)))
-        throw new Error("Workspace membership required")
+        throw new Error("You need to be a member of this workspace")
       const result = await trainingApi.importFeedback(datasetId, 50)
       if (result.added === 0) {
         toast.message("No new feedback to import", {
@@ -628,7 +630,7 @@ export function TrainingWorkbench({
       await Promise.allSettled([mutateDatasets()])
     } catch (error) {
       setMutationError(formatTrainingError(error))
-      toast.error("Failed to import feedback", {
+      toast.error("Could not import feedback", {
         description: formatTrainingError(error),
       })
     } finally {
@@ -643,15 +645,15 @@ export function TrainingWorkbench({
     try {
       setMutatingDatasetId(datasetId)
       if (!(await ensureSelectedOrg(true)))
-        throw new Error("Workspace membership required")
+        throw new Error("You need to be a member of this workspace")
       await trainingApi.createJob(datasetId, trainModelBase.trim())
-      toast.success("Training job requested")
+      toast.success("Training requested")
       setTrainDatasetId(null)
       await Promise.allSettled([mutateJobs()])
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Create job failed:", error)
-      toast.error("Failed to start training job", {
+      toast.error("Could not start training job", {
         description: formatTrainingError(error),
       })
     } finally {
@@ -673,7 +675,7 @@ export function TrainingWorkbench({
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Cancel job failed:", error)
-      toast.error("Failed to cancel job")
+      toast.error("Could not cancel job")
     } finally {
       endMutation()
       setMutatingJobId((current) => (current === jobId ? null : current))
@@ -697,7 +699,7 @@ export function TrainingWorkbench({
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Create instruction failed:", error)
-      toast.error("Failed to create instruction")
+      toast.error("Could not create instruction")
     } finally {
       endMutation()
       setIsCreatingInstruction(false)
@@ -719,7 +721,7 @@ export function TrainingWorkbench({
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Toggle instruction failed:", error)
-      toast.error("Failed to update instruction")
+      toast.error("Could not update instruction")
     } finally {
       endMutation()
       setMutatingInstructionId((current) =>
@@ -739,14 +741,14 @@ export function TrainingWorkbench({
       )
       toast.success(
         effectiveAssignModelId
-          ? "Fine-tuned model assigned"
-          : "Fine-tuned model cleared",
+          ? "Trained model assigned"
+          : "Now using the standard model",
       )
       await Promise.allSettled([mutateWorkflowAgents()])
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Assign fine-tuned model failed:", error)
-      toast.error("Failed to assign fine-tuned model")
+      toast.error("Could not assign the model")
     } finally {
       endMutation()
       setIsAssigningModel(false)
@@ -764,7 +766,7 @@ export function TrainingWorkbench({
     } catch (error) {
       setMutationError(formatTrainingError(error))
       console.error("[v0] Delete instruction failed:", error)
-      toast.error("Failed to delete instruction")
+      toast.error("Could not delete instruction")
     } finally {
       endMutation()
       setMutatingInstructionId((current) =>
@@ -792,7 +794,7 @@ export function TrainingWorkbench({
         {!embedded && !section ? <LearningSurfacesCallout current="agent-training" /> : null}
         {section === "instructions" && !embedded ? (
           <p className={TYPE.bodyMuted}>
-            Looking for datasets or fine-tunes? They now live in{" "}
+            Looking for datasets or custom models? They’re in{" "}
             <Link href={APP_ROUTES.intelligenceData} className="font-medium text-[color:var(--g-brand-active)] hover:underline">
               Intelligence › Data
             </Link>{" "}
@@ -846,7 +848,7 @@ export function TrainingWorkbench({
                   setOrgError(
                     orgId
                       ? null
-                      : "Organization membership required to load training data.",
+                      : "You need to be a member of this workspace to see training.",
                   )
                 })
                 .catch(() =>
@@ -871,7 +873,7 @@ export function TrainingWorkbench({
             <div className="flex gap-2">
               <Button asChild variant="outline" size="sm" className="min-h-11">
                 <Link href={`/agents/${agentFilterId}/knowledge`}>
-                  RAG sources
+                  Knowledge sources
                 </Link>
               </Button>
               <Button asChild variant="ghost" size="sm" className="min-h-11">
@@ -938,7 +940,7 @@ export function TrainingWorkbench({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-medium text-muted-foreground">
-              Job monitor
+              Progress
             </p>
             <Button
               variant="ghost"
@@ -953,21 +955,20 @@ export function TrainingWorkbench({
           <div className="grid grid-cols-2 gap-[var(--np-kpi-gap)] sm:grid-cols-4">
             <GravitreMetric
               label="Queued"
-              value={jobsData ? stats.queuedJobs : "Not reported"}
+              value={jobsData ? stats.queuedJobs : "Not available"}
             />
             <GravitreMetric
               label="Running"
-              value={jobsData ? stats.runningJobs : "Not reported"}
+              value={jobsData ? stats.runningJobs : "Not available"}
             />
             <GravitreMetric
               label="Failed"
-              value={jobsData ? stats.failedJobs : "Not reported"}
+              value={jobsData ? stats.failedJobs : "Not available"}
               warning={stats.failedJobs > 0}
             />
             <GravitreMetric
               label="Ready"
-              value={jobsData ? stats.readyJobs : "Not reported"}
-              hint="Completed jobs"
+              value={jobsData ? stats.readyJobs : "Not available"}
             />
           </div>
         </section>
@@ -1006,7 +1007,7 @@ export function TrainingWorkbench({
                         : "Jobs",
                   },
                   { id: "instructions", label: "Instructions" },
-                  { id: "models", label: "Fine-tunes" },
+                  { id: "models", label: "Trained models" },
                 ] as const
               ).map((item) => (
                 <button
@@ -1044,8 +1045,7 @@ export function TrainingWorkbench({
                       {section === "datasets" ? "Create and edit datasets" : "Training datasets"}
                     </h2>
                     <p className="text-sm text-muted-foreground">
-                      Pick a type, add teaching material, then run a job when
-                      you have enough records.
+                      Choose a type, add examples, then train a model.
                     </p>
                   </div>
 
@@ -1147,11 +1147,7 @@ export function TrainingWorkbench({
                                     {typeMeta.label}
                                   </span>
                                   <span className="text-xs text-muted-foreground">
-                                    {dataset.record_count ?? "Not reported"}{" "}
-                                    record
-                                    {dataset.record_count === 1
-                                      ? ""
-                                      : "s"} · {formatDate(dataset.created_at)}
+                                    {typeof dataset.record_count === "number" ? `${dataset.record_count} ${dataset.record_count === 1 ? "record" : "records"}` : "Record count not available"} · {formatDate(dataset.created_at)}
                                   </span>
                                 </div>
                                 <p className="text-[11px] leading-relaxed text-muted-foreground">
@@ -1164,7 +1160,7 @@ export function TrainingWorkbench({
                                   statusClasses(dataset.status),
                                 )}
                               >
-                                {dataset.status || "Not reported"}
+                                {dataset.status ? plainLabel(dataset.status) : "Status not available"}
                               </span>
                             </div>
                             {dataset.description ? (
@@ -1319,8 +1315,7 @@ export function TrainingWorkbench({
                             {isOpen && dataset.type === "feedback" && (
                               <div className="mt-3 space-y-3 rounded-lg border border-border/60 bg-background/50 p-3">
                                 <p className="text-[11px] text-muted-foreground">
-                                  Pull helpful / not-helpful ratings from chat,
-                                  or add a corrected example by hand.
+                                  Import ratings from chat, or add a corrected example.
                                 </p>
                                 <Button
                                   size="sm"
@@ -1378,11 +1373,7 @@ export function TrainingWorkbench({
                             {isTraining && (
                               <div className="mt-3 space-y-2 rounded-lg border border-border/60 bg-background/50 p-3">
                                 <p className="text-xs text-muted-foreground">
-                                  Fine-tune a supported base model on this
-                                  dataset (
-                                  {dataset.record_count ?? "Not reported"}{" "}
-                                  records). Progress appears under Training
-                                  Jobs.
+                                  Choose the model to train on this dataset.
                                 </p>
                                 <div className="flex flex-wrap items-center gap-2">
                                   <select
@@ -1489,8 +1480,7 @@ export function TrainingWorkbench({
                       datasets.length === 0 && (
                         <div className="rounded-xl border border-dashed border-border/70 px-4 py-6 text-center">
                           <p className="text-sm text-muted-foreground">
-                            No datasets yet. Create one above, or load starter
-                            examples to see the full flow.
+                            No datasets yet. Create one above.
                           </p>
                         </div>
                       )}
@@ -1514,8 +1504,7 @@ export function TrainingWorkbench({
                 <div className="space-y-1">
                   <h2 className={TYPE.sectionTitle}>Training jobs</h2>
                   <p className="text-sm text-muted-foreground">
-                    Fine-tune runs started from a dataset. When a job completes,
-                    assign the model under Fine-tunes.
+                    When training finishes, assign the model to an agent.
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -1523,16 +1512,16 @@ export function TrainingWorkbench({
                     {jobs.map((job) => {
                       const datasetLabel =
                         datasetNameById.get(job.dataset_id) ??
-                        `Dataset ${job.dataset_id.slice(0, 8)}`
+                        "A deleted dataset"
                       const statusHint =
                         job.status === "queued"
                           ? "Waiting to start"
                           : job.status === "training"
-                            ? "Fine-tuning in progress"
+                            ? "Training"
                             : job.status === "completed"
                               ? "Ready to assign to an agent"
                               : job.status === "failed"
-                                ? "Job failed. Check records and try again"
+                                ? "Training failed. Check the examples and try again"
                                 : job.status === "cancelled"
                                   ? "Cancelled"
                                   : job.status
@@ -1552,13 +1541,13 @@ export function TrainingWorkbench({
                                 {datasetLabel}
                               </p>
                               <p className="text-xs text-muted-foreground">
-                                Base {job.model_base || "Not reported"} ·{" "}
+                                {job.model_base ? `Based on ${TRAINABLE_BASE_MODELS.find((m) => m.id === job.model_base)?.label ?? job.model_base} · ` : null}
                                 {formatDate(job.created_at)}
                               </p>
                               <p className="mt-1 text-[11px] text-muted-foreground">
                                 {statusHint} ·{" "}
                                 {reportedTrainingProgress(job.progress) == null
-                                  ? "Progress not reported"
+                                  ? "Progress not available"
                                   : `${job.progress}%`}
                               </p>
                             </div>
@@ -1568,7 +1557,7 @@ export function TrainingWorkbench({
                                 statusClasses(job.status),
                               )}
                             >
-                              {job.status || "Not reported"}
+                              {job.status ? plainLabel(job.status) : "Status not available"}
                             </span>
                           </div>
                           {reportedTrainingProgress(job.progress) != null ? (
@@ -1593,21 +1582,21 @@ export function TrainingWorkbench({
                           {job.status === "completed" ? (
                             <dl className="mt-3 grid grid-cols-2 gap-4 text-sm">
                               <div>
-                                <dt className={TYPE.meta}>Reported accuracy</dt>
+                                <dt className={TYPE.meta}>Accuracy</dt>
                                 <dd>
                                   {typeof job.metrics?.accuracy === "number" &&
                                   Number.isFinite(job.metrics.accuracy)
                                     ? job.metrics.accuracy
-                                    : "Not reported"}
+                                    : "Not available"}
                                 </dd>
                               </div>
                               <div>
-                                <dt className={TYPE.meta}>Reported loss</dt>
+                                <dt className={TYPE.meta}>Loss</dt>
                                 <dd>
                                   {typeof job.metrics?.loss === "number" &&
                                   Number.isFinite(job.metrics.loss)
                                     ? job.metrics.loss
-                                    : "Not reported"}
+                                    : "Not available"}
                                 </dd>
                               </div>
                             </dl>
@@ -1657,8 +1646,7 @@ export function TrainingWorkbench({
                     jobs.length === 0 && (
                       <div className="rounded-xl border border-dashed border-border/70 px-4 py-6 text-center">
                         <p className="text-sm text-muted-foreground">
-                          No jobs yet. Add records to a dataset, then click
-                          Train.
+                          No training yet. Add examples to a dataset, then choose Train.
                         </p>
                       </div>
                     )}
@@ -1787,7 +1775,7 @@ export function TrainingWorkbench({
                               ? instruction.is_active
                                 ? "active"
                                 : "inactive"
-                              : "Not reported"}
+                              : "Not available"}
                           </span>
                         </div>
                         <p className="mt-2 text-sm text-muted-foreground whitespace-pre-wrap">
@@ -1857,15 +1845,13 @@ export function TrainingWorkbench({
                 transition={{ duration: reduced ? 0 : 0.2 }}
                 className="space-y-4 border-b border-divide pb-6"
               >
-                <h2 className={TYPE.sectionTitle}>Assign Fine-Tuned Models</h2>
+                <h2 className={TYPE.sectionTitle}>Give a trained model to an agent</h2>
                 <p className="text-sm text-muted-foreground">
-                  After a job completes, attach the model to a workflow agent.
-                  Chat falls back to the agent base model if the fine-tuned
-                  provider call fails.
+                  If the trained model fails, the agent uses its standard model.
                 </p>
                 {modelsLoading ? (
                   <p role="status" className={TYPE.bodyMuted}>
-                    Loading fine-tuned models…
+                    Loading trained models…
                   </p>
                 ) : null}
                 <div className="grid grid-cols-1 gap-2 rounded-xl border border-border/50 bg-background/40 p-3 md:grid-cols-2">
@@ -1875,7 +1861,7 @@ export function TrainingWorkbench({
                       setAssignAgentId(event.target.value)
                       setAssignModelId(null)
                     }}
-                    aria-label="Workflow agent"
+                    aria-label="Agent"
                     className="rounded-lg border border-border bg-background/80 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--g-brand)]/40"
                   >
                     <option value="">
@@ -1885,29 +1871,25 @@ export function TrainingWorkbench({
                     </option>
                     {assignableAgents.map((agent) => (
                       <option key={agent.id} value={agent.id}>
-                        {agent.name} {agent.model ? `(${agent.model})` : ""}
+                        {agentDisplayName(agent.name)}
                       </option>
                     ))}
                   </select>
                   <select
                     value={effectiveAssignModelId}
                     onChange={(event) => setAssignModelId(event.target.value)}
-                    aria-label="Fine-tuned model assignment"
+                    aria-label="Trained model"
                     className="rounded-lg border border-border bg-background/80 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--g-brand)]/40"
                   >
                     <option value="">
                       {assignModelId === null &&
                       assignedModelForAgent === undefined
-                        ? "Choose a model or use base model only"
-                        : "Base model only (clear assignment)"}
+                        ? "Choose a model"
+                        : "Standard model only"}
                     </option>
                     {fineTunedModels.map((model) => (
                       <option key={model.id} value={model.id}>
-                        {model.name} · v
-                        {model.deployedVersion ??
-                          model.currentVersion ??
-                          "Not reported"}{" "}
-                        · {model.status}
+                        {model.name}{(model.deployedVersion ?? model.currentVersion) != null ? ` · Version ${model.deployedVersion ?? model.currentVersion}` : ""}{model.status ? ` · ${plainLabel(model.status)}` : ""}
                       </option>
                     ))}
                   </select>
@@ -1916,7 +1898,7 @@ export function TrainingWorkbench({
                     disabled={isAssigningModel || !effectiveAssignAgentId}
                     onClick={() => setAssignModelId("")}
                   >
-                    Use base model only
+                    Use the standard model
                   </Button>
                   <Button
                     className="md:col-span-2"
@@ -1935,7 +1917,7 @@ export function TrainingWorkbench({
                       )
                     }
                   >
-                    {isAssigningModel ? "Saving..." : "Save Assignment"}
+                    {isAssigningModel ? "Saving..." : "Save"}
                   </Button>
                 </div>
                 {orgReady &&
@@ -1944,8 +1926,7 @@ export function TrainingWorkbench({
                   fineTunedModelsData &&
                   fineTunedModels.length === 0 && (
                     <p className="text-sm text-muted-foreground">
-                      No deployable fine-tuned models yet. Complete a
-                      fine-tuning job first.
+                      No trained models yet. Train one from a dataset first.
                     </p>
                   )}
                 {assignableAgents.some((a) => a.trainedModelId) && (
@@ -1966,10 +1947,7 @@ export function TrainingWorkbench({
                             </span>
                             <span className="text-muted-foreground">
                               {" "}
-                              → {model?.name ?? agent.trainedModelId}
-                              {model?.fineTunedOpenAiId
-                                ? ` (${model.fineTunedOpenAiId})`
-                                : ""}
+                              → {model?.name ?? "A trained model"}
                             </span>
                           </div>
                         )
@@ -1999,10 +1977,10 @@ export function TrainingWorkbench({
               </DialogTitle>
               <DialogDescription>
                 {deleteTarget?.kind === "dataset"
-                  ? "This removes the dataset and its teaching material. Existing training history may still reference it."
+                  ? "This removes the dataset and its teaching material. Past training stays in your history."
                   : deleteTarget?.kind === "job"
-                    ? "This requests cancellation of the training job. Your dataset and teaching material are retained."
-                    : "This removes the instruction from agent guidance."}
+                    ? "This asks the training to stop. Your dataset is kept."
+                    : "Agents stop following it."}
               </DialogDescription>
             </DialogHeader>
             {mutationError ? (

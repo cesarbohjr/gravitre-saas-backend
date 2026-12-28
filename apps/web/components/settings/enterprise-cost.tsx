@@ -51,7 +51,7 @@ export function EnterpriseCost() {
           <div className="gs-empty">
             <DollarSign size={22} aria-hidden />
             <b>None yet</b>
-            <p>No measured model or run spend has been recorded this month. Spend shows here as agents and workflows run.</p>
+            <p>No spend this month yet. It appears here as agents and workflows run.</p>
           </div>
         </section>
       ) : (

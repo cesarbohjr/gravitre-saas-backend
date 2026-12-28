@@ -18,7 +18,9 @@ describe("canonical artifact presentation contract", () => {
     expect(canvas).toContain("canonicalArtifactRows")
     expect(canvas).toContain("CanonicalArtifactTable")
     expect(canvas).toContain("executionResult?.structured?.kind")
-    expect(panel).toContain('data-testid="canonical-screenshot-digest"')
+    // Plan, observation and screenshot codes are copied for support, never printed.
+    expect(panel).toContain("<SupportReference")
+    expect(panel).not.toMatch(/Plan \{planId|Observation \{|digest \{digest/)
     expect(panel).toContain('data-testid="canonical-execution-path"')
     expect(canvas).toContain("screenshotDigest")
     expect(canvas).not.toMatch(/useState\(\[\]\)\s*\/\/\s*artifacts/)

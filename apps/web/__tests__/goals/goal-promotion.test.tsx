@@ -183,7 +183,7 @@ describe("make a goal measurable", () => {
       { expectedUpdatedAt: "2026-12-01T10:00:00+00:00", metricKey: "meetings_booked", target: 30, period: "month", confirmed: true },
       SCOPE,
     )
-    expect(text()).toContain("This goal is now measured by Gravitre")
+    expect(text()).toContain("This goal is now measurable")
     expect(document.querySelector('a[href="/goals/g1"]')).not.toBeNull()
     expect(onChanged).toHaveBeenCalledTimes(1)
   })
@@ -223,7 +223,7 @@ describe("make a goal measurable", () => {
     await open()
     await click("Make it measurable")
     expect(mocks.resolve).toHaveBeenLastCalledWith("g1", {}, SCOPE)
-    expect(text()).toContain("This goal is now measured by Gravitre")
+    expect(text()).toContain("This goal is now measurable")
     expect(onChanged).toHaveBeenCalledTimes(1)
   })
 

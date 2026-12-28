@@ -62,7 +62,7 @@ async function expectHeld(page: Page, decisionCall: string) {
   await expect(notice(page)).toBeVisible()
   await expect(notice(page)).toContainText("may or may not have gone through")
   await expect(notice(page)).toBeFocused()
-  for (const b of await panel(page).getByRole("button", { name: /^(Approve|Approve and continue|Reject|Submit batch decisions)$/ }).all()) {
+  for (const b of await panel(page).getByRole("button", { name: /^(Approve|Approve and continue|Reject|Save decisions)$/ }).all()) {
     await expect(b, "a decision offered again after an unconfirmed one").toBeDisabled()
   }
   // Nothing says it failed or succeeded.
@@ -112,11 +112,11 @@ test.describe("Run page: an unconfirmed approval decision", () => {
       [`/api/workflows/runs/${RUN}/approval-batch`]: { body: { batch } },
       [call]: TIMEOUT,
     })
-    await expect(page.getByText("Batch review (2 items)")).toBeVisible()
+    await expect(page.getByText("2 items to decide")).toBeVisible()
     for (const label of ["Reassign ticket #88213", "Reassign ticket #88214"]) {
       await panel(page).getByText(label).locator("xpath=ancestor::*[.//button][1]").getByRole("button", { name: "Approve" }).click()
     }
-    await panel(page).getByRole("button", { name: "Submit batch decisions" }).click()
+    await panel(page).getByRole("button", { name: "Save decisions" }).click()
     await expectHeld(page, call)
     expect(errors).toEqual([])
   })
@@ -139,6 +139,6 @@ test.describe("Run page: an unconfirmed approval decision", () => {
     await installOverrides(page, { ...persona.smbMember, [`GET /api/runs/${RUN}`]: { status: 200, body: runAt("pending_approval") } })
     await page.goto("/e2e/shots/run-detail")
     await expect(page.getByText("Only workspace admins can approve or reject this run.")).toBeVisible()
-    await expect(page.getByRole("button", { name: /^(Approve|Approve and continue|Reject|Submit batch decisions)$/ })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /^(Approve|Approve and continue|Reject|Save decisions)$/ })).toHaveCount(0)
   })
 })

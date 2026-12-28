@@ -42,5 +42,5 @@ export function decidePhoneOpenLink(
   return { kind: "refuse", reason: "That link is for a workspace you aren't in on this phone, so nothing was opened." }
 }
 
-export const LINK_APPROVAL_GONE = "That approval isn't waiting for you any more, so nothing was opened."
+export const LINK_APPROVAL_GONE = "That approval isn't waiting any more, so nothing was opened."
 export const LINK_ASSIGNMENT_GONE = "That assignment isn't in this workspace's list, so nothing was opened."

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { HomeDashboard } from "@/components/home/home-dashboard"
 import { useAuth } from "@/lib/auth-context"
+import { personName } from "@/lib/display-names"
 import { ensureSelectedOrg, getQuickOrgId } from "@/lib/org-context"
 
 export default function HomePage() {
@@ -15,10 +16,8 @@ export default function HomePage() {
   }, [user])
 
   const meta = (user?.user_metadata ?? {}) as Record<string, unknown>
-  const userName =
-    (typeof meta.full_name === "string" && meta.full_name) ||
-    (typeof meta.name === "string" && meta.name) ||
-    (user?.email ? user.email.split("@")[0] : null)
+  const own = [meta.full_name, meta.name].find((value): value is string => typeof value === "string" && value.trim() !== "")
+  const userName = personName(own, user?.email, "")
 
   return (
     <AppShell title="Dashboard">

@@ -87,7 +87,7 @@ describe("Plays → Top recommendations", () => {
     const next = [...host.querySelectorAll("a")].find((a) => a.textContent?.startsWith("Set up in Observe"))
     expect(next?.getAttribute("href")).toBe("/plays/sla-rescue")
     expect(next?.textContent).toContain("for SLA Rescue")
-    expect(text).toContain("Advice only")
+    expect(text).toContain("Nothing runs until you set it up and approve.")
   })
 
   it("is honest when there is nothing to recommend, and when a source could not be read", async () => {

@@ -47,7 +47,7 @@ const SOURCE_LABELS: Record<string, string> = {
 
 export function memorySourceLabel(sourceTable: unknown): string {
   const raw = String(sourceTable ?? "").trim()
-  if (!raw) return "Unknown source"
+  if (!raw) return "Source not recorded"
   return SOURCE_LABELS[raw] ?? raw.replace(/^v4:/, "").replace(/[_:]+/g, " ").replace(/^\w/, (c) => c.toUpperCase())
 }
 
@@ -196,7 +196,7 @@ export const EXAMPLE_MEMORY: MemoryItem = {
 
 /** Scope shown in the inspector: who an approval writes this memory for. */
 export function memoryScopeLabel(item: MemoryItem): string {
-  if (item.kind === "example") return "Whole org"
+  if (item.kind === "example") return "Everyone"
   if (item.departments.length === 1) return `${item.departments[0]} team`
   if (item.departments.length > 1) return plural(item.departments.length, "team")
   if (item.departmentCount != null && item.departmentCount > 0) return plural(item.departmentCount, "team")

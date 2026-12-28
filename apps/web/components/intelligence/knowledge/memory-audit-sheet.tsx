@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 import { ORG_MEMORY_SWR_KEYS } from "./use-org-memory"
 
 const ACTION_LABELS: Record<string, string> = {
-  promote: "Shared org-wide",
+  promote: "Shared with everyone",
   reject: "Rejected",
   rollback: "Rolled back",
   expire: "Expired",

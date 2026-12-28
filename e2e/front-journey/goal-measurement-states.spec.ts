@@ -31,28 +31,28 @@ const CASES = [
   {
     name: "partial: 4 of 5 verified, one measurement undecided",
     counts: { actionsAwaitingVerification: 1, measurementsAwaitingVerification: 1, measurementsClosedWithoutCredit: 0 },
-    pending: ["Measurements still being confirmed", "1"],
+    pending: ["Results still being confirmed", "1"],
     closed: "0",
-    next: "1 measurement is still being confirmed",
+    next: "1 result is still being confirmed",
   },
   {
     name: "terminal no-credit: window closed, nothing pending",
     counts: { actionsAwaitingVerification: 0, measurementsAwaitingVerification: 0, measurementsClosedWithoutCredit: 2 },
-    pending: ["Measurements still being confirmed", "0"],
+    pending: ["Results still being confirmed", "0"],
     closed: "2",
     next: null,
   },
   {
     name: "fully credited",
     counts: { actionsAwaitingVerification: 0, measurementsAwaitingVerification: 0, measurementsClosedWithoutCredit: 0 },
-    pending: ["Measurements still being confirmed", "0"],
+    pending: ["Results still being confirmed", "0"],
     closed: "0",
     next: null,
   },
   {
     name: "older response without per-measurement fields",
     counts: { actionsAwaitingVerification: 1 },
-    pending: ["Done, awaiting confirmation", "1"],
+    pending: ["Actions still being confirmed", "1"],
     closed: null,
     next: "1 action is still being confirmed",
   },
@@ -62,8 +62,8 @@ for (const c of CASES) {
   test(`Goal measurement state, ${c.name}`, async ({ page }) => {
     const errors = await open(page, c.counts)
     await expect(stat(page, c.pending[0]).locator("dd")).toHaveText(c.pending[1])
-    if (c.closed === null) await expect(stat(page, "Closed without credit")).toHaveCount(0)
-    else await expect(stat(page, "Closed without credit").locator("dd")).toHaveText(c.closed)
+    if (c.closed === null) await expect(stat(page, "Closed, not counted")).toHaveCount(0)
+    else await expect(stat(page, "Closed, not counted").locator("dd")).toHaveText(c.closed)
     if (c.next) await expect(page.locator(".gl-next").first()).toContainText(c.next)
     else await expect(page.locator(".gl-next").first()).not.toContainText("still being confirmed")
     // Never summed: no stat shows pending + closed as one number.
@@ -98,16 +98,16 @@ async function openMixed(page: Page, credit: number) {
 
 async function expectSeparate(page: Page, credit: number) {
   await expect(page.getByRole("heading", { level: 1, name: /Resolve 95% of priority tickets/ })).toBeVisible()
-  const confirmed = stat(page, "Confirmed from this goal’s Plays").locator("dd")
+  const confirmed = stat(page, "From this goal’s runs").locator("dd")
   await expect(confirmed).toHaveText(new RegExp(`^${credit}(?!\\d)`))
-  await expect(confirmed).not.toHaveText(/Unknown|Incomplete/)
-  await expect(stat(page, "Measurements still being confirmed").locator("dd")).toHaveText("1")
-  await expect(stat(page, "Closed without credit").locator("dd")).toHaveText("2")
+  await expect(confirmed).not.toHaveText(/Not yet verified|Incomplete/)
+  await expect(stat(page, "Results still being confirmed").locator("dd")).toHaveText("1")
+  await expect(stat(page, "Closed, not counted").locator("dd")).toHaveText("2")
   // Never summed (no stat reads 1 + 2 = 3), and the other key's 37 appears nowhere.
   await expect(page.locator(".gl-stats")).not.toContainText(/awaiting.*closed|closed.*awaiting/i)
   await expect(page.locator(".gl-stats dd").filter({ hasText: /^3$/ })).toHaveCount(0)
   await expect(page.locator("main")).not.toContainText(String(OTHER_KEY_CREDIT))
-  await expect(page.getByText("Confirmed from this goal:")).toHaveCount(0)
+  await expect(page.getByText("From this goal’s runs:")).toHaveCount(0)
 }
 
 for (const credit of [2, 0]) {

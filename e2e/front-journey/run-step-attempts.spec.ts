@@ -28,8 +28,8 @@ async function open(page: Page, run: unknown, observability: unknown) {
 }
 
 async function replayStatuses(page: Page) {
-  await page.getByText("Trace and logs").click()
-  const replay = page.locator("h3", { hasText: "Replay (public path)" }).locator("xpath=..").locator("li")
+  await page.locator("summary", { hasText: "Step details" }).click()
+  const replay = page.locator("h3", { hasText: "Order of events" }).locator("xpath=..").locator("li")
   await expect(replay.first()).toBeVisible()
   return replay
 }
@@ -45,7 +45,7 @@ test.describe("Run detail: interrupted step attempts (synthetic, branch-only con
     await expect(page.locator("body")).not.toContainText("Interrupted attempt")
     await expect(page.locator("[data-attempt]")).toHaveCount(0)
     const replay = await replayStatuses(page)
-    await expect(replay.nth(1)).toContainText("running")
+    await expect(replay.nth(1)).toContainText("Running")
     await expect(page.locator("body")).not.toContainText(/interrupted attempt/i)
     expect(errors).toEqual([])
   })
@@ -68,10 +68,10 @@ test.describe("Run detail: interrupted step attempts (synthetic, branch-only con
     // The later attempt shows its own status; the link is not a claim about it.
     await expect(steps.locator("#run-step-stp_assign_a2 .ov-pill")).toHaveText("Done")
     const replay = await replayStatuses(page)
-    await expect(replay.nth(1).locator('[data-attempt="interrupted"]')).toContainText("interrupted attempt")
+    await expect(replay.nth(1).locator('[data-attempt="interrupted"]')).toContainText("Interrupted attempt")
     // The stored "running" status is not shown as this attempt's status.
-    await expect(replay.nth(1).locator("span", { hasText: /^running$/ })).toHaveCount(0)
-    await expect(replay.nth(2)).toContainText("completed")
+    await expect(replay.nth(1).locator("span", { hasText: /^running$/i })).toHaveCount(0)
+    await expect(replay.nth(2)).toContainText("Completed")
     expect(errors).toEqual([])
   })
 

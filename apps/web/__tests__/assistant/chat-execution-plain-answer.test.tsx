@@ -66,7 +66,8 @@ describe("chat execution panel keeps the answer in plain language", () => {
     expect(main).not.toContain("57 contacts")
     expect(html).not.toContain("inline summary only")
     // The detail is still there for anyone who opens it.
-    expect(html).toContain("hubspot.contacts.search")
+    expect(html).toContain("Search contacts")
+    expect(html).not.toContain("hubspot.contacts.search")
   })
 
   it("shows a recommendation as a plain next step", () => {

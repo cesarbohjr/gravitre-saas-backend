@@ -1,5 +1,8 @@
 "use client"
 
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
+import { humanizeToolName } from "@/lib/assignment-signals"
+import { SupportReference } from "@/components/gravitre/support-reference"
 import Link from "next/link"
 import {
   ArrowRight,
@@ -251,18 +254,18 @@ export function repeatsAnswer(candidate: string | null | undefined, answer: stri
 }
 
 function pendingLabel(pendingTask: ChatPendingTask): string {
-  if (pendingTask.type === "create_assignment") return "Create Gravitre assignment"
+  if (pendingTask.type === "create_assignment") return "Create an assignment"
   const params = pendingTask.params
   if (pendingTask.type === "connector_orchestration") {
     if (pendingTask.status === "awaiting_step_confirm" && pendingTask.current_step?.label) {
       return pendingTask.current_step.label
     }
     if (params?.goal) return params.goal.slice(0, 120)
-    return "Multi-step orchestration"
+    return "Run these steps"
   }
   if (!params || typeof params !== "object") return "this action"
-  if (typeof params.label === "string" && params.label.trim()) return params.label
-  if (typeof params.invoke_action === "string") return params.invoke_action
+  if (typeof params.label === "string" && params.label.trim()) return looksLikeCode(params.label) ? humanizeToolName(params.label) : params.label
+  if (typeof params.invoke_action === "string") return humanizeToolName(params.invoke_action)
   return "this action"
 }
 
@@ -273,9 +276,9 @@ function pendingDescription(pendingTask: ChatPendingTask): string {
     if (pendingTask.status === "awaiting_step_confirm") {
       const index = (params?.current_step_index ?? 0) + 1
       const action = pendingTask.current_step?.label || pendingLabel(pendingTask)
-      return `Step ${index} of ${total}: approve **${action}** before Gravitre runs it in your connected apps.`
+      return `Step ${index} of ${total}. ${action} runs only after it’s approved.`
     }
-    return `${total} steps across your connected apps. Reads run on their own; writes wait for you unless policy allows them.`
+    return `${total} step${total === 1 ? "" : "s"} in your connected apps. Reading runs on its own. Changes wait for approval unless your policy allows them.`
   }
   if (pendingTask.type === "connector_action") {
     const params = pendingTask.params
@@ -283,15 +286,15 @@ function pendingDescription(pendingTask: ChatPendingTask): string {
     const where = params?.integration ? ` in ${params.integration.charAt(0).toUpperCase()}${params.integration.slice(1)}` : ""
     return kind === "read"
       ? `Reads data${where}. Nothing is changed.`
-      : `Makes one change${where}. It runs only after you approve.`
+      : `Makes one change${where}. It runs only after it’s approved.`
   }
   if (pendingTask.type === "create_agent") {
-    return "Gravitre will create your agent and notify you when it is ready."
+    return "Creates the agent and tells you when it’s ready."
   }
   if (pendingTask.type === "create_assignment") {
-    return "Creates an assignment inside Gravitre and queues it for an agent. Connected-app writes still need their own approval."
+    return "Gives this work to an agent. Changes to your apps still need their own approval."
   }
-  return "Gravitre will create a draft workflow you can open in the builder."
+  return "Creates a draft workflow you can open and edit."
 }
 
 function confirmButtonLabel(pendingTask: ChatPendingTask, confirming: boolean): string {
@@ -305,7 +308,7 @@ function confirmButtonLabel(pendingTask: ChatPendingTask, confirming: boolean): 
     return pendingTask.status === "awaiting_step_confirm" ? "Approve step" : "Approve plan"
   }
   if (pendingTask.type === "connector_action") return "Approve and run"
-  return "Confirm and create"
+  return "Create"
 }
 
 type StepTone = "read" | "write" | "skipped"
@@ -479,29 +482,22 @@ type CanonicalProvenanceProps = {
 export function CanonicalProvenance({
   planId,
   observationIds,
-  exportable,
   screenshotDigest,
   executionPath,
 }: CanonicalProvenanceProps) {
-  const digest = (screenshotDigest || "").trim()
+  // Codes, so they stay behind "Support reference". The path is read by the audit specs only.
   return (
     <>
-      <p className="mt-2 text-[11px] text-muted-foreground">
-        {planId ? `Plan ${planId}` : "Bound to the current plan"}
-        {observationIds?.length ? ` · Observation ${observationIds[0]}` : ""}
-        {exportable ? " · Exportable from conversation state" : ""}
-        {executionPath ? (
-          <>
-            {" · "}
-            <span data-testid="canonical-execution-path">{executionPath}</span>
-          </>
-        ) : null}
-      </p>
-      {digest ? (
-        <p className="mt-1 text-[11px] text-muted-foreground" data-testid="canonical-screenshot-digest">
-          Browser screenshot digest {digest.slice(0, 16)}…
-        </p>
-      ) : null}
+      <div className="mt-2">
+        <SupportReference
+          ids={{
+            Plan: planId,
+            Observation: observationIds?.[0],
+            Screenshot: (screenshotDigest || "").trim().slice(0, 16),
+          }}
+        />
+      </div>
+      {executionPath ? <span hidden data-testid="canonical-execution-path">{executionPath}</span> : null}
     </>
   )
 }
@@ -536,7 +532,7 @@ export function CanonicalArtifactTable({
             <tr key={`${row.field || row.system || row.object || row.action || index}`} className="border-b border-border/40">
               {columns.map((column) => (
                 <td key={column} className="py-1 pr-3 text-foreground">
-                  {row[column] || ""}
+                  {(column === "source" || column === "action") && looksLikeCode(row[column]) ? humanizeToolName(row[column]) : row[column] || ""}
                 </td>
               ))}
             </tr>
@@ -555,7 +551,7 @@ function ArtifactCards({ artifacts }: { artifacts: ChatArtifact[] }) {
   return (
     <div className="mt-3 flex flex-col gap-1">
       <p className="text-xs font-medium text-muted-foreground">
-        {artifacts.length === 1 ? "1 artifact" : `${artifacts.length} artifacts`}
+        {artifacts.length === 1 ? "1 file" : `${artifacts.length} files`}
       </p>
       <div className="divide-y divide-border/60 rounded-[var(--np-radius-md)] border border-border/60 px-3">
         {hosted.slice(0, 8).map((artifact) => (
@@ -565,7 +561,7 @@ function ArtifactCards({ artifacts }: { artifacts: ChatArtifact[] }) {
         ))}
         {other.slice(0, 6).map((artifact) => {
           const href = artifactHref(artifact)
-          const title = artifact.title || artifact.kind || "Artifact"
+          const title = artifact.title || plainLabel(artifact.kind, "File")
           const preview = artifact.preview?.trim()
           const external = href ? isExternalUrl(href) : false
           const key = artifact.artifact_id || artifact.artifactId || title
@@ -577,7 +573,7 @@ function ArtifactCards({ artifacts }: { artifacts: ChatArtifact[] }) {
                 <span className="truncate">
                   {title}
                   {artifact.kind ? (
-                    <span className="ml-2 font-mono text-[11px] text-muted-foreground">{artifact.kind}</span>
+                    <span className="ml-2 text-[11px] text-muted-foreground">{plainLabel(artifact.kind)}</span>
                   ) : null}
                 </span>
                 {preview ? <span className="line-clamp-1 text-muted-foreground">{preview}</span> : null}
@@ -597,13 +593,13 @@ function ArtifactCards({ artifacts }: { artifacts: ChatArtifact[] }) {
               href={href}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Open artifact"
+              aria-label={`Open ${title}`}
               className={cn(rowClass, "hover:underline")}
             >
               {inner}
             </a>
           ) : (
-            <Link key={key} href={href} aria-label="Open artifact" className={cn(rowClass, "hover:underline")}>
+            <Link key={key} href={href} aria-label={`Open ${title}`} className={cn(rowClass, "hover:underline")}>
               {inner}
             </Link>
           )
@@ -642,7 +638,7 @@ export function ChatExecutionPanel({
     return (
       <div role="status" className={cn("mt-3 text-sm text-muted-foreground", className)}>
         <p>{useLifecycleLabel ? lifecycleStatusLabel({ lifecycle_envelope: executionResult?.lifecycle_envelope }) : AI_RUNTIME_STATE_COPY[runtimeOutcome].label}</p>
-        {executionResult?.result_url ? <Link href={executionResult.result_url} className="underline">Review execution evidence</Link> : null}
+        {executionResult?.result_url ? <Link href={executionResult.result_url} className="underline">See the run</Link> : null}
       </div>
     )
   }
@@ -656,7 +652,7 @@ export function ChatExecutionPanel({
     return (
       <div role="status" className={cn("mt-3 text-sm text-muted-foreground", className)}>
         <p>{label}</p>
-        {executionResult?.result_url ? <Link href={executionResult.result_url} className="underline">Review execution evidence</Link> : null}
+        {executionResult?.result_url ? <Link href={executionResult.result_url} className="underline">See the run</Link> : null}
       </div>
     )
   }
@@ -681,7 +677,7 @@ export function ChatExecutionPanel({
       "/connectors"
     const ctaLabel =
       bridge?.ctaLabel ||
-      (validationError ? "Adjust parameters" : null) ||
+      (validationError ? "Change the details" : null) ||
       "Open connectors"
     return (
       <div
@@ -702,7 +698,7 @@ export function ChatExecutionPanel({
           />
           <div className="min-w-0 flex-1">
             <p className="font-medium text-foreground">
-              {executionResult.task_label || executionResult.title || "Action did not complete"}
+              {executionResult.task_label || executionResult.title || "This didn’t finish"}
             </p>
             {executionResult.body ? (
               <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
@@ -819,7 +815,7 @@ export function ChatExecutionPanel({
           <p className="flex items-center gap-2 text-[15px] font-medium leading-snug text-foreground">
             <CheckCircle2 className={cn("h-4 w-4 shrink-0", HIGHLIGHT.brand)} aria-hidden />
             {isPreview
-              ? "Live vendor preview"
+              ? "Preview from the app"
               : executionResult.task_label || executionResult.title || "Task completed"}
           </p>
         ) : null}
@@ -979,12 +975,12 @@ export function ChatExecutionPanel({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="flex items-center gap-2 text-sm text-foreground">
                       <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[color:var(--warning)]" />
-                      Waiting on an approver
+                      Waiting for an approver
                     </p>
                     {pendingTask.params?.approval_id ? (
                       <Button asChild size="sm" variant="outline" className="h-8">
                         <Link href={`/approvals?id=${encodeURIComponent(String(pendingTask.params.approval_id))}`}>
-                          Open in Approvals
+                          See the request
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                         </Link>
                       </Button>
@@ -1003,14 +999,14 @@ export function ChatExecutionPanel({
         <PlanApprovalChrome
           title={
             queuedForApprover
-              ? "Pending approval"
+              ? "Waiting for an approver"
               : isOrchestration
                 ? pendingTask.status === "awaiting_step_confirm"
-                  ? "Step approval required"
-                  : "Orchestration plan"
+                  ? "Approve this step"
+                  : "Approve this plan"
                 : isConnector
-                  ? "Approval required"
-                  : "Ready to execute"
+                  ? "Approve this change"
+                  : "Ready to start"
           }
         >
           {(isConnector || pendingTask.status === "awaiting_step_confirm") && (
@@ -1019,7 +1015,7 @@ export function ChatExecutionPanel({
           {isConnector && pendingTask.params?.kind ? (
             <div className="mt-1">
               <StepBadge
-                label={pendingTask.params.kind === "read" ? "read auto" : "needs approval"}
+                label={pendingTask.params.kind === "read" ? "Runs automatically" : "Needs approval"}
                 tone={pendingTask.params.kind === "read" ? "read" : "write"}
               />
             </div>

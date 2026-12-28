@@ -147,7 +147,7 @@ test("run and Goal pages show the final state", async ({ browser }) => {
     const page = await context.newPage()
     await signIn(page, input[role])
     await page.goto(`/runs/${input.run}`)
-    await expect(page.getByRole("region", { name: "Core outcome projection" })).toBeVisible({ timeout: 180_000 })
+    await expect(page.getByRole("region", { name: "What the run reported" })).toBeVisible({ timeout: 180_000 })
     const approveButtons = await approve(page).count()
     const run = await page.locator("main").innerText()
     await page.goto(`/goals/${input.goal}`)
@@ -347,7 +347,7 @@ test("read a workflow run on the run and Chat pages", async ({ browser }) => {
 async function openSteps(page: Page) {
   await expect(page.locator("main")).toContainText(/2 steps/, { timeout: 180_000 })
   // Retrying lives with the recorded steps, which start folded.
-  await page.locator("summary", { hasText: "Trace and logs" }).click()
+  await page.locator("summary", { hasText: "Step details" }).click()
   await page.getByRole("button", { name: "Expand all" }).click()
   await page.waitForTimeout(1_000)
 }
@@ -467,7 +467,7 @@ test("the customer connects, sets a goal, chooses and starts", async ({ page }) 
   await hosted.getByRole("button", { name: "Connect" }).click()
   await expect(page.locator("#connect-ui")).toHaveCount(0)
   await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15_000 })
-  await page.getByRole("button", { name: "freshservice-production options" }).click()
+  await page.getByRole("button", { name: "Freshservice options", exact: true }).click()
   await page.getByRole("menuitem", { name: "Configure" }).click()
   await page.getByLabel("Freshservice workspace ID").fill("7")
   await page.getByLabel(/^Freshservice client ID/).fill("9")

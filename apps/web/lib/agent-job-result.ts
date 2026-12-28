@@ -202,5 +202,6 @@ export function relativeTime(iso: string | null | undefined): string {
   if (mins < 60) return `${mins}m ago`
   const hours = Math.floor(mins / 60)
   if (hours < 24) return `${hours}h ago`
-  return parsed.toLocaleDateString()
+  const year = parsed.getFullYear() === new Date().getFullYear() ? undefined : "numeric"
+  return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year })
 }

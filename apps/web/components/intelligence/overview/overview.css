@@ -251,12 +251,13 @@ to{background-position:-100% 0}
 .dr-card{padding:22px 24px;display:flex;flex-direction:column;gap:18px;margin-top:-8px}
 .dr-top{display:flex;align-items:center;gap:28px;flex-wrap:wrap}
 .dr-badge{font-size:12px;font-weight:600;color:#0A6B47;background:#DDF3E8;border-radius:999px;padding:3px 10px}
-.dr-meter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;flex:1 1 380px;min-width:280px}
-.dr-step{display:flex;flex-direction:column;gap:6px}
+.dr-meter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;flex:1 1 380px;min-width:min(280px,100%)}
+.dr-step{display:flex;flex-direction:column;gap:6px;min-width:0}
 .dr-seg{height:8px;border-radius:999px;background:#EFEFEA}
 .dr-seg.on{background:linear-gradient(90deg,#19C37D,#0B8A5C)}
 .dr-seg.part{background:linear-gradient(90deg,#CDEBDC 0,#CDEBDC 35%,#EFEFEA 35%)}
 .dr-l{font-size:13px;color:#8A8B85}
+@media (max-width:380px){.dr-l{font-size:11px}}
 .dr-l.on{color:#141513;font-weight:600}
 .dr-body{display:flex;flex-direction:column;gap:14px;border-top:1px solid #EFEFEA;padding-top:18px;animation:ioRise .35s cubic-bezier(.22,1,.36,1) both}
 .dr-areas{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}

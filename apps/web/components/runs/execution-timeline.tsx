@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { ExecutionModeBadge } from "@/components/intelligence/execution-mode-badge"
 import { readExecutionModeFields } from "@/lib/execution-mode"
+import { plainLabel } from "@/lib/display-names"
 import { cn } from "@/lib/utils"
 import { INTERRUPTED_ATTEMPT_LABEL, interruptedAttemptNote } from "@/lib/runs/step-attempt"
 import { ConnectorIcon } from "@/components/gravitre/connector-icon"
@@ -32,6 +33,7 @@ import {
   summarizeStepActivity,
   summarizeStepError,
   summarizeStepPayload,
+  stepKindLabel,
 } from "@/lib/runs/step-summary"
 
 type StepStatus =
@@ -90,23 +92,6 @@ const dotRingColors: Record<StepStatus, string> = {
   skipped: "border-border bg-card",
   awaiting_approval: "border-warning/50 bg-warning/10",
   interrupted: "border-dashed border-border bg-card",
-}
-
-const SECRET_KEY_PATTERN = /(token|secret|password|api[_-]?key|authorization|bearer|credential|access[_-]?key|client[_-]?secret|refresh)/i
-
-function redactSecrets(value: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
-  if (!value || typeof value !== "object") return null
-  const out: Record<string, unknown> = {}
-  for (const [key, val] of Object.entries(value)) {
-    if (SECRET_KEY_PATTERN.test(key)) {
-      out[key] = "••••••• (redacted)"
-    } else if (val && typeof val === "object" && !Array.isArray(val)) {
-      out[key] = redactSecrets(val as Record<string, unknown>)
-    } else {
-      out[key] = val
-    }
-  }
-  return out
 }
 
 function firstString(...values: unknown[]): string | undefined {
@@ -168,6 +153,19 @@ function parseInvokeTool(step: ExecutionStepView): InvokeToolMeta {
   }
 }
 
+const SECRET_KEY_PATTERN = /(token|secret|password|api[_-]?key|authorization|bearer|credential|access[_-]?key|client[_-]?secret|refresh)/i
+
+/** Never summarise a sign-in value, even by its first characters. */
+function withoutSecrets(value: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  if (!value || typeof value !== "object") return null
+  const out: Record<string, unknown> = {}
+  for (const [key, val] of Object.entries(value)) {
+    if (SECRET_KEY_PATTERN.test(key)) continue
+    out[key] = val && typeof val === "object" && !Array.isArray(val) ? withoutSecrets(val as Record<string, unknown>) : val
+  }
+  return out
+}
+
 function PayloadSummary({
   label,
   value,
@@ -175,69 +173,32 @@ function PayloadSummary({
   label: string
   value: Record<string, unknown> | null | undefined
 }) {
-  const [showRaw, setShowRaw] = useState(false)
-  const summary = useMemo(() => summarizeStepPayload(value), [value])
-  if (!value || Object.keys(value).length === 0) return null
-
+  const summary = useMemo(() => summarizeStepPayload(withoutSecrets(value)), [value])
+  if (!summary) return null
   return (
     <div className="rounded-md bg-muted/50 p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 text-muted-foreground">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <TerminalSquare className="h-3 w-3" />
-          <span className="text-xs font-medium">{label}</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowRaw((open) => !open)}
-          aria-expanded={showRaw}
-          className="-my-3 -mr-2 inline-flex min-h-11 items-center px-2 text-xs font-medium text-muted-foreground hover:text-foreground md:my-0 md:mr-0 md:min-h-0 md:px-0"
-        >
-          {showRaw ? "Hide raw data" : "Raw data"}
-        </button>
+      <p className="mb-1 text-xs font-medium text-muted-foreground">{label}</p>
+      <div className="space-y-1 text-sm text-foreground [overflow-wrap:anywhere]">
+        <p>{summary.summary}</p>
+        {summary.bullets.map((bullet) => (
+          <p key={bullet} className="text-xs text-muted-foreground">
+            {bullet}
+          </p>
+        ))}
       </div>
-      {summary ? (
-        <div className="space-y-1 text-sm text-foreground">
-          <p>{summary.summary}</p>
-          {summary.bullets.map((bullet) => (
-            <p key={bullet} className="text-xs text-muted-foreground">
-              {bullet}
-            </p>
-          ))}
-        </div>
-      ) : (
-        <p className="text-sm text-muted-foreground">No meaningful input was recorded for this step.</p>
-      )}
-      {showRaw ? (
-        <pre className="mt-2 max-h-48 overflow-auto font-mono text-[11px] text-muted-foreground whitespace-pre-wrap">
-          {JSON.stringify(value, null, 2)}
-        </pre>
-      ) : null}
     </div>
   )
 }
 
-function BranchVisualization({ output }: { output?: Record<string, unknown> | null }) {
-  const branch = String(output?.branch ?? output?.selectedBranch ?? "")
+function BranchTaken({ output }: { output?: Record<string, unknown> | null }) {
+  const branch = plainLabel(String(output?.branch ?? output?.selectedBranch ?? ""))
   if (!branch) return null
-  const options = ["true", "false", "high", "medium", "low", "primary", "alternate"]
-  const labels = options.filter((opt) => opt !== branch.toLowerCase()).slice(0, 2)
+  const said = { true: "Yes", false: "No" }[branch.toLowerCase()] ?? branch
   return (
-    <div className="mt-3 flex items-center gap-2">
-      <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
-      <div className="flex items-center gap-2">
-        <span className="rounded-md border border-success/30 bg-success/10 px-2 py-1 text-[10px] font-medium text-success">
-          {branch}
-        </span>
-        {labels.map((label) => (
-          <span
-            key={label}
-            className="rounded-md border border-border px-2 py-1 text-[10px] text-muted-foreground/50 line-through"
-          >
-            {label}
-          </span>
-        ))}
-      </div>
-    </div>
+    <p className="flex items-center gap-2 text-sm text-foreground">
+      <GitBranch className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+      It chose: {said}
+    </p>
   )
 }
 
@@ -249,12 +210,12 @@ function InvokeToolDetail({ meta }: { meta: InvokeToolMeta }) {
     <div className="rounded-md border border-border bg-muted/30 p-3">
       <div className="mb-2 flex items-center gap-1.5 text-muted-foreground">
         <PlugZap className="h-3 w-3" />
-        <span className="text-xs font-medium">Connector result</span>
+        <span className="text-xs font-medium">In the connected app</span>
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px]">
         {actionLabel ? (
           <div className="col-span-2">
-            <dt className="text-muted-foreground">What ran</dt>
+            <dt className="text-muted-foreground">Action</dt>
             <dd className="mt-0.5 text-foreground">{actionLabel}</dd>
           </div>
         ) : null}
@@ -262,24 +223,24 @@ function InvokeToolDetail({ meta }: { meta: InvokeToolMeta }) {
           <dt className="text-muted-foreground">Result</dt>
           <dd className="mt-0.5">
             {succeeded ? (
-              <EvidenceChip label="Success" tone="evidence" />
+              <EvidenceChip label="It replied: success" tone="evidence" />
             ) : failed ? (
               <EvidenceChip label="Failed" tone="error" />
             ) : (
-              <span className="text-muted-foreground">—</span>
+              <span className="text-muted-foreground">Not reported</span>
             )}
           </dd>
         </div>
         {meta.errorCode ? (
           <div>
             <dt className="text-muted-foreground">Issue</dt>
-            <dd className="mt-0.5 text-destructive">{meta.errorCode.replace(/_/g, " ")}</dd>
+            <dd className="mt-0.5 text-destructive">{plainLabel(meta.errorCode)}</dd>
           </div>
         ) : null}
         {typeof meta.retryCount === "number" ? (
           <div>
             <dt className="text-muted-foreground">Retries</dt>
-            <dd className="mt-0.5 font-mono text-foreground">{meta.retryCount}</dd>
+            <dd className="mt-0.5 text-foreground">{meta.retryCount}</dd>
           </div>
         ) : null}
         {meta.connectorId ? (
@@ -329,11 +290,8 @@ function ExecutionStepRow({
   const isAwaiting = step.status === "awaiting_approval"
   const isCompleted = step.status === "completed"
   const isFailed = step.status === "failed"
-  const modelInfo = step.outputSnapshot?.modelInfo ?? step.outputSnapshot?.model_info
-  const tokens = step.outputSnapshot?.tokens ?? step.outputSnapshot?.tokenCount
   const invokeMeta = useMemo(() => parseInvokeTool(step), [step])
   const activity = useMemo(() => summarizeStepActivity(step.logs), [step.logs])
-  const [showRawActivity, setShowRawActivity] = useState(false)
   const errorSummary = useMemo(() => summarizeStepError(step.errorMessage), [step.errorMessage])
   const connectorActionLabel = humanizeConnectorAction(invokeMeta.action)
   const executionModeSource = useMemo(
@@ -439,13 +397,13 @@ function ExecutionStepRow({
                   ) : null}
                 </div>
                 {step.status === "interrupted" ? (
-                  <p className="text-[11px] text-muted-foreground">{interruptedAttemptNote(!!step.supersededBy)}</p>
+                  <p className="text-xs text-muted-foreground">{interruptedAttemptNote(!!step.supersededBy)}</p>
                 ) : null}
                 {connectorActionLabel ? (
-                  <p className="text-[11px] text-muted-foreground">{connectorActionLabel}</p>
+                  <p className="text-xs text-muted-foreground">{connectorActionLabel}</p>
                 ) : step.stepType ? (
                   <p className="text-xs text-muted-foreground font-medium">
-                    {step.stepType === "invoke_tool" ? "Connector step" : titleCaseStepType(step.stepType)}
+                    {stepKindLabel(step.stepType)}
                   </p>
                 ) : null}
               </div>
@@ -485,12 +443,12 @@ function ExecutionStepRow({
             <div className="ml-10 mt-3 space-y-3">
               {invokeMeta.isInvokeTool ? <InvokeToolDetail meta={invokeMeta} /> : null}
               <PayloadSummary
-                label="Input"
-                value={invokeMeta.isInvokeTool ? redactSecrets(step.inputSnapshot) : step.inputSnapshot}
+                label="What it was given"
+                value={step.inputSnapshot}
               />
               <PayloadSummary
-                label="Output"
-                value={invokeMeta.isInvokeTool ? redactSecrets(step.outputSnapshot) : step.outputSnapshot}
+                label="What came back"
+                value={step.outputSnapshot}
               />
               {(() => {
                 const out = step.outputSnapshot ?? {}
@@ -513,21 +471,14 @@ function ExecutionStepRow({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs text-info hover:underline"
                   >
-                    Open in source system
+                    Open the record
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 )
               })()}
               {(step.stepType === "condition" || step.stepType === "decision") && (
-                <BranchVisualization output={step.outputSnapshot} />
+                <BranchTaken output={step.outputSnapshot} />
               )}
-              {modelInfo || tokens ? (
-                <p className="text-[11px] text-muted-foreground">
-                  {modelInfo ? "An AI model handled this step." : null}
-                  {modelInfo && tokens ? " · " : null}
-                  {tokens ? `${String(tokens)} tokens used` : null}
-                </p>
-              ) : null}
               {errorSummary ? (
                 <motion.div
                   initial={isFailed && !reduced ? { x: 0 } : false}
@@ -568,17 +519,8 @@ function ExecutionStepRow({
                   <div className="mb-2 flex items-center justify-between gap-2 text-muted-foreground">
                     <div className="flex items-center gap-1.5">
                       <TerminalSquare className="h-3 w-3" />
-                      <span className="text-xs font-medium">Activity</span>
+                      <span className="text-xs font-medium">Log</span>
                     </div>
-                    {activity.some((row) => row.isStructured) ? (
-                      <button
-                        type="button"
-                        className="text-xs font-medium text-muted-foreground/80 hover:text-foreground"
-                        onClick={() => setShowRawActivity((v) => !v)}
-                      >
-                        {showRawActivity ? "Hide raw" : "Raw data"}
-                      </button>
-                    ) : null}
                   </div>
                   <div className="space-y-3 text-xs">
                     {activity.map((row, i) => (
@@ -604,11 +546,6 @@ function ExecutionStepRow({
                             ))}
                           </dl>
                         ) : null}
-                        {showRawActivity && row.isStructured ? (
-                          <pre className="mt-2 max-h-48 overflow-auto rounded border border-border/60 bg-background/70 p-2 text-[10px] leading-relaxed text-muted-foreground">
-                            {row.raw}
-                          </pre>
-                        ) : null}
                       </div>
                     ))}
                   </div>
@@ -620,14 +557,6 @@ function ExecutionStepRow({
       </AnimatePresence>
     </motion.div>
   )
-}
-
-function titleCaseStepType(value: string): string {
-  return value
-    .replace(/_/g, " ")
-    .split(" ")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ")
 }
 
 export function ExecutionTimeline({
@@ -702,7 +631,7 @@ export function ExecutionTimeline({
   }, [steps])
 
   if (steps.length === 0) {
-    return <div className="p-4 text-sm text-muted-foreground">Waiting for step output…</div>
+    return <div className="p-4 text-sm text-muted-foreground">No steps yet.</div>
   }
 
   let renderedIndex = 0
@@ -734,7 +663,7 @@ export function ExecutionTimeline({
           <div key={group.map((s) => s.id).join("-")}>
             {isParallel ? (
               <div className="border-b border-border bg-info/5 px-4 py-2 text-xs font-medium text-info">
-                Running in parallel
+                Running at the same time
               </div>
             ) : null}
             <div className={cn(isParallel && "grid grid-cols-1 md:grid-cols-2")}>

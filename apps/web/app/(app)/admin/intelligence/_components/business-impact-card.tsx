@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { intelligenceApi } from "@/lib/api"
 import { Gauge, WarningCircle } from "@phosphor-icons/react"
 import { cn } from "@/lib/utils"
+import { plainLabel } from "@/lib/display-names"
 import { SURFACE_COPY } from "@/lib/surface-copy"
 
 function severityVariant(severity: string): "destructive" | "secondary" | "outline" {
@@ -82,7 +83,7 @@ export function BusinessImpactCard() {
                 </span>
                 {data?.scoreLabel ? (
                   <Badge variant={score != null && score < 60 ? "destructive" : "secondary"} className="mb-2">
-                    {data.scoreLabel.replace("_", " ")}
+                    {plainLabel(data.scoreLabel)}
                   </Badge>
                 ) : null}
               </div>
@@ -95,7 +96,7 @@ export function BusinessImpactCard() {
                 </div>
               ) : null}
 
-              <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">{data?.scopeNote}</p>
+              <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">{data?.scopeNote ? "Based on suggestions waiting for review and recorded results. It shows a pattern, not a cause, so check the evidence before you act." : null}</p>
             </>
           )}
         </div>
@@ -129,7 +130,7 @@ export function BusinessImpactCard() {
             <div className="rounded-[8px] border border-dashed border-divide bg-[color:var(--g-surface-2)] px-4 py-8 text-center">
               <p className="text-sm font-medium text-foreground">All clear for now</p>
               <p className="mt-1 text-xs text-muted-foreground text-pretty">
-                No revenue-risk items pending review. Run optimization detection or wait for more outcome samples.
+                Nothing is waiting for review.
               </p>
             </div>
           ) : (
@@ -144,8 +145,8 @@ export function BusinessImpactCard() {
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-sm">{item.title}</span>
-                    <Badge variant={severityVariant(item.severity)}>{item.severity}</Badge>
-                    <Badge variant="outline">{item.source.replace("_", " ")}</Badge>
+                    <Badge variant={severityVariant(item.severity)}>{plainLabel(item.severity)}</Badge>
+                    <Badge variant="outline">{plainLabel(item.source)}</Badge>
                   </div>
                   <p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>
                   {item.explanation ? (

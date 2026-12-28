@@ -72,7 +72,7 @@ const WORKSPACE_CHANGED = "Nothing was sent, because your workspace or environme
  */
 function ScopedFederation() {
   const { identity, loading } = useApprovalWorkspace()
-  if (!identity) return <p className="p-5 text-sm text-muted-foreground">{loading ? "Loading your workspace…" : "Select a workspace and sign in to view federation."}</p>
+  if (!identity) return <p className="p-5 text-sm text-muted-foreground">{loading ? "Loading your workspace…" : "Choose a workspace to see your partners."}</p>
   return <FederationContent key={identity.key} identity={identity} />
 }
 
@@ -234,13 +234,12 @@ function FederationContent({ identity }: { identity: ApprovalWorkspaceIdentity }
   return (
     <SettingsShell activeSection="federation" isAdmin={showAdmin} onSectionChange={onSectionChange} actions={headerAction}>
       <SetNote tone="white">
-        Federation is for working with another company as equals. Each side keeps its own plan and billing. If you
-        resell Gravitre to clients and bill them yourself, use <Link href="/settings/clients">Clients</Link> instead.
+        Reselling Gravitre and billing clients yourself? Use <Link href="/settings/clients">Clients</Link> instead.
       </SetNote>
       <div className="gs-stats">
-        <SetStat icon={Handshake} tone="green" label="Active partners" value={statsLoading ? "…" : stats.active} hint="Consented" />
-        <SetStat icon={Inbox} label="Pending invites" value={statsLoading ? "…" : stats.pending} hint="Awaiting consent" />
-        <SetStat icon={Send} label="Open handoffs" value={statsLoading ? "…" : stats.openHandoffs} hint="In flight" />
+        <SetStat icon={Handshake} tone="green" label="Active partners" value={statsLoading ? "…" : stats.active} />
+        <SetStat icon={Inbox} label="Pending invites" value={statsLoading ? "…" : stats.pending} />
+        <SetStat icon={Send} label="Open handoffs" value={statsLoading ? "…" : stats.openHandoffs} />
         <SetStat icon={Users} label="Partnerships" value={statsLoading ? "…" : stats.total} hint="All time" />
       </div>
 
@@ -266,7 +265,7 @@ function FederationContent({ identity }: { identity: ApprovalWorkspaceIdentity }
                 <PartnersTitle />
               </div>
               <SetError
-                message={formatUnknownError(partnershipsError, "Federation data failed to load.")}
+                message={formatUnknownError(partnershipsError, "Could not load your partners.")}
                 onRetry={() => void refreshAll()}
               />
             </>
@@ -277,8 +276,7 @@ function FederationContent({ identity }: { identity: ApprovalWorkspaceIdentity }
               <div>
                 <h4>No partner organizations yet</h4>
                 <p>
-                  Invite a partner to exchange agent handoffs, connector grants and delegated tasks. Nothing moves until
-                  both sides agree.
+                  Nothing is shared until both sides agree.
                 </p>
               </div>
               {isAdmin ? (

@@ -1,25 +1,43 @@
 import { useState } from "react"
-import { policyLine } from "@web/components/approvals/decision-queue/model"
+import { ART } from "../art"
 import { useStore } from "../store"
 import { AgentAvatar, ErrorLine, Icon, Logo, MOD, Section } from "../ui"
-import { age, clock, dayLabel, greeting, percentDone, progressLine } from "../lib/model"
-import { identityOf } from "../lib/identity"
+import { askedFor, rowMeta, waitingLine } from "../lib/decision"
+import { clock, dayLabel, greeting, percentDone, progressLine } from "../lib/model"
+import { identityOf, type AgentIdentity } from "../lib/identity"
 import { AgentChip, ModeSwitch } from "../components/Composer"
 
 export const STARTERS = [
   "What changed since yesterday?",
-  "What needs my approval?",
+  "What needs approval?",
   "What's blocked right now?",
   "Summarize this week's results",
 ]
 
-function Stat({ label, value }: { label: string; value: string }) {
+type Need = { who: AgentIdentity; title: string; meta: string; system: string; action: string; run: () => void }
+
+/** One thing to look at: what it is, who asked, and the button that opens it. Nothing here is cut off. */
+function NeedRow({ who, title, meta, system, action, run }: Need) {
   return (
-    <div className="card" style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 2 }}>
-      <span className="sub">{label}</span>
-      <span className="mono" style={{ fontSize: 24, fontWeight: 600 }}>
-        {value}
-      </span>
+    <div className="rw">
+      <AgentAvatar id={who} />
+      <div className="wrap" style={{ flex: 1, display: "flex", flexDirection: "column" }}>
+        <span style={{ fontSize: 14, fontWeight: 500 }}>{title}</span>
+        <span className="sub">{meta}</span>
+      </div>
+      <Logo system={system} />
+      <button className="btn btn-sm" aria-label={`${action.replace(" ↗", "")}: ${title}`} onClick={run}>
+        {action}
+      </button>
+    </div>
+  )
+}
+
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "ok" | "wait" }) {
+  return (
+    <div className={`tile ${tone ?? ""}`}>
+      <b>{value}</b>
+      <span>{label}</span>
     </div>
   )
 }
@@ -31,30 +49,29 @@ export function Home() {
   const jobs = assignments.data
   const running = jobs.filter((a) => a.status === "running")
   const inProgress = jobs.filter((a) => a.status === "running" || a.status === "waiting").slice(0, 4)
-  const blocked = jobs.filter((a) => a.status === "failed").slice(0, 2)
+  const blocked = jobs.filter((a) => a.status === "failed" || a.status === "unconfirmed").slice(0, 2)
   const results = jobs.filter((a) => a.status === "done").slice(0, 3)
-  const loaded = approvals.at != null && assignments.at != null
 
-  const waiting = [
-    ...approvals.data.slice(0, 4).map((a) => ({
-      key: a.id,
-      who: identityOf(agents, a.requestedBy),
-      title: a.title,
-      meta: [a.requestedBy, policyLine(a), age(a.requestedAt)].filter(Boolean).join(" · "),
-      system: a.context.integration || "",
-      action: "Review",
-      run: () => go({ view: "appr", select: a.id }),
-    })),
-    ...blocked.map((a) => ({
-      key: a.id,
-      who: identityOf(agents, a.agent, a.agentId),
-      title: `${a.title} is blocked`,
-      meta: [a.agent, a.outcome].filter(Boolean).join(" · "),
-      system: a.steps.find((s) => s.state === "failed")?.system || "",
-      action: "Fix on web ↗",
-      run: () => web(`/assignments/${encodeURIComponent(a.id)}`),
-    })),
-  ]
+  // Longest wait first, as in Approvals.
+  const oldest = [...approvals.data].sort((a, b) => new Date(a.requestedAt || 0).getTime() - new Date(b.requestedAt || 0).getTime())
+  const waiting = oldest.slice(0, 4).map((a) => ({
+    key: a.id,
+    who: identityOf(agents, a.requestedBy),
+    title: askedFor(a),
+    meta: rowMeta(a),
+    system: a.context.integration || a.steps.find((s) => s.access === "write")?.app || "",
+    action: "Review",
+    run: () => go({ view: "appr", select: a.id }),
+  }))
+  const attention = blocked.map((a) => ({
+    key: a.id,
+    who: identityOf(agents, a.agent, a.agentId),
+    title: a.title,
+    meta: [a.agent, a.outcome].filter(Boolean).join(" · "),
+    system: a.steps.find((s) => s.state === "failed")?.system || "",
+    action: "Open on web ↗",
+    run: () => web(`/assignments/${encodeURIComponent(a.id)}`),
+  }))
   const nWaiting = approvals.data.length
 
   const ask = (text: string) => {
@@ -64,33 +81,41 @@ export function Home() {
     go({ view: "ask", ask: t, select: null })
   }
 
-  const today = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })
   const num = (v: number | null) => (v == null ? "–" : String(v))
 
   return (
     <div className="scroll fade" style={{ flex: 1 }}>
-      <div className="hdr">
-        <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
-          <h1>{greeting(me?.name)}</h1>
-          <span className="sub">{today}</span>
-        </div>
-        <button className="cmd" aria-label="Search or jump to" onClick={() => setOverlay("cmd")}>
-          <Icon name="search" />
-          <span className="cmdl" style={{ flex: 1, textAlign: "left" }}>Search or jump to</span>
-          <span className="kbd">{MOD} K</span>
-        </button>
-      </div>
-      <div style={{ padding: "12px 24px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
-        <div className="hstats" style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
-          <Stat label="Hours saved this week" value={num(totals.data.hoursSaved)} />
-          <Stat label="Tasks completed this week" value={num(totals.data.completed)} />
-          <Stat label="Assignments running now" value={assignments.at ? String(running.length) : "–"} />
-        </div>
+      <div style={{ padding: "20px 24px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
+        <section className="card hero" aria-labelledby="home-h">
+          <span className="hero-art">
+            <img src={ART.hero} alt="" draggable={false} />
+          </span>
+          <div className="hero-main">
+            <span className="eyebrow">Home</span>
+            <h1 id="home-h">{greeting(me?.name)}</h1>
+            <span className="hero-line">{approvals.at ? waitingLine(nWaiting) : approvals.error ? "Approvals couldn't be loaded." : "Loading…"}</span>
+            <div className="hstats">
+              <Stat label="Hours saved this week" value={num(totals.data.hoursSaved)} tone={totals.data.hoursSaved ? "ok" : undefined} />
+              <Stat label="Tasks completed this week" value={num(totals.data.completed)} tone={totals.data.completed ? "ok" : undefined} />
+              <Stat label="Running now" value={assignments.at ? String(running.length) : "–"} />
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 14 }}>
+              <button className="btn btn-k btn-lg" onClick={() => go("appr")}>
+                {nWaiting ? "Review approvals" : "All approvals"}
+              </button>
+              <button className="cmd" aria-label="Search or jump to" onClick={() => setOverlay("cmd")}>
+                <Icon name="search" />
+                <span className="cmdl" style={{ flex: 1, textAlign: "left" }}>Search or jump to</span>
+                <span className="kbd">{MOD} K</span>
+              </button>
+            </div>
+          </div>
+        </section>
         {approvals.error && !approvals.at ? <ErrorLine message={approvals.error} /> : null}
         <div className="hcols" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.55fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
             <Section
-              title="Waiting for you"
+              title="Waiting for a decision"
               count={nWaiting}
               action={
                 <button className="mlink" onClick={() => go("appr")}>
@@ -99,25 +124,12 @@ export function Home() {
               }
             >
               {waiting.length === 0 ? (
-                <div className="rw sub">{loaded ? "Nothing needs you. New requests show here the moment an agent pauses." : "Loading…"}</div>
+                <div className="rw sub">{approvals.at ? "Nothing is waiting. New requests show here." : approvals.error ? "Approvals couldn't be loaded." : "Loading…"}</div>
               ) : (
-                waiting.map((w) => (
-                  <div key={w.key} className="rw">
-                    <AgentAvatar id={w.who} />
-                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-                      <span className="ell" style={{ fontSize: 14, fontWeight: 500 }}>
-                        {w.title}
-                      </span>
-                      <span className="sub ell">{w.meta}</span>
-                    </div>
-                    <Logo system={w.system} />
-                    <button className="btn btn-sm" onClick={w.run}>
-                      {w.action}
-                    </button>
-                  </div>
-                ))
+                waiting.map(({ key, ...w }) => <NeedRow key={key} {...w} />)
               )}
             </Section>
+            {attention.length ? <Section title="Needs attention">{attention.map(({ key, ...w }) => <NeedRow key={key} {...w} />)}</Section> : null}
             <Section
               title="In progress"
               action={
@@ -134,10 +146,10 @@ export function Home() {
                     <AgentAvatar id={identityOf(agents, a.agent, a.agentId)} />
                     <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <span className="ell" style={{ fontSize: 14, fontWeight: 500, flex: 1 }}>
+                        <span className="wrap" style={{ fontSize: 14, fontWeight: 500, flex: 1 }}>
                           {a.title}
                         </span>
-                        <span className="sub">{progressLine(a)}</span>
+                        <span className="sub" style={{ maxWidth: "45%", textAlign: "right" }}>{progressLine(a)}</span>
                       </div>
                       {percentDone(a) != null ? (
                         <div className="bar">
@@ -206,17 +218,17 @@ export function Home() {
                   <div key={r.id} className="rw" style={{ alignItems: "flex-start" }}>
                     <Icon name="checkc" style={{ color: "var(--ok)", marginTop: 2 }} />
                     <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-                      <span className="ell" style={{ fontSize: 13, fontWeight: 500 }}>
+                      <span className="wrap" style={{ fontSize: 13, fontWeight: 500 }}>
                         {r.outcome && r.outcome !== "Finished." ? r.outcome : r.title}
                       </span>
-                      <span className="sub ell">
+                      <span className="sub wrap">
                         {[r.agent, r.outcome && r.outcome !== "Finished." ? r.title : null, dayLabel(r.finishedAt || r.createdAt) === "Today" ? clock(r.finishedAt || r.createdAt) : dayLabel(r.finishedAt || r.createdAt)]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
                     </div>
                     <button className="link" onClick={() => web(`/assignments/${encodeURIComponent(r.id)}`)}>
-                      Open
+                      Open ↗
                     </button>
                   </div>
                 ))

@@ -266,7 +266,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
                   <div className="ai-body">
                     <span className="sr-only">Gravitre: </span>
                     {m.thinking ? <p className="dots" role="status"><i /><i /><i /><span className="sr-only">Thinking…</span></p> : null}
-                    {m.text ? <p className="bub">{m.text}</p> : null}
+                    {m.text ? <p className="bub">{plainAnswer(m.text)}</p> : null}
                     {m.pending ? <PendingCard task={m.pending} openApprovals={openApprovals} /> : null}
                     {m.error ? <p role="alert" className="note error">{m.error}</p> : null}
                   </div>
@@ -290,6 +290,17 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
   )
 }
 
+/** An answer without its formatting marks. The words, list items and web addresses all stay. */
+export function plainAnswer(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^(\s*)[-*]\s+/gm, "$1• ")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, "$1 ($2)")
+}
+
 /** Core's pending task: its title, status and steps, and the way to Approvals. Nothing here decides it. */
 function PendingCard({ task, openApprovals }: { task: PendingTask; openApprovals: () => void }) {
   const shown = task.steps.slice(0, 2)
@@ -306,7 +317,7 @@ function PendingCard({ task, openApprovals }: { task: PendingTask; openApprovals
           {more > 0 ? <li className="muted">+{more} more {more === 1 ? "step" : "steps"}</li> : null}
         </ul>
       ) : null}
-      <button className="btn primary wide pend-go" onClick={openApprovals}>Review in Approvals</button>
+      <button className="btn primary ink wide pend-go" onClick={openApprovals}>Review in Approvals</button>
     </div>
   )
 }

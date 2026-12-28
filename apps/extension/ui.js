@@ -408,6 +408,9 @@ function gvWhen(iso) {
 function gvStatus(status) {
   const s = String(status || "").toLowerCase()
   if (["success", "succeeded", "completed", "done", "approved", "ok", "sent", "created", "updated"].includes(s)) return ["st-done", s === "approved" ? "Approved" : "Done"]
+  // A run that only partly worked, or that nobody could check, is never shown as done.
+  if (s === "partial_success") return ["st-wait", "Partly done"]
+  if (s === "verification_inconclusive") return ["st-wait", "Not confirmed"]
   if (["failed", "error", "rejected", "cancelled", "blocked"].includes(s)) return ["st-fail", s === "rejected" ? "Rejected" : "Failed"]
   if (["pending", "waiting", "pending_approval", "awaiting_approval", "needs_approval"].includes(s)) return ["st-wait", s === "needs_approval" ? "Needs approval" : "Waiting"]
   if (["running", "in_progress", "started"].includes(s)) return ["st-run", "Running"]
@@ -446,12 +449,8 @@ function gvValue(v) {
   if (typeof v === "number") return String(v)
   if (typeof v === "boolean") return v ? "Yes" : "No"
   if (Array.isArray(v)) return v.map(gvValue).filter(Boolean).join(", ") || null
-  try {
-    const j = JSON.stringify(v)
-    return j.length > 100 ? `${j.slice(0, 97)}...` : j
-  } catch {
-    return null
-  }
+  // A group of values is listed in words, never as code.
+  return Object.entries(v).map(([k, x]) => [k, gvValue(x)]).filter(([, x]) => x).map(([k, x]) => `${GV_FIELD_LABELS[k] || gvHumanize(k)}: ${x}`).join(", ") || null
 }
 
 /* ------------------------------------------------------------------ */
@@ -465,12 +464,13 @@ function gvPick(o, ...keys) {
 
 function gvRequester(raw) {
   const v = String(raw || "").trim()
-  if (!v) return "System"
-  if (/^[0-9a-f-]{36}$/i.test(v)) return "Team member"
+  if (!v) return "Gravitre"
+  // An id or another code is not a name: say who it is in words instead.
+  if (/^[0-9a-f-]{16,}$/i.test(v) || /^[a-z0-9]+(_[a-z0-9]+)+$/i.test(v)) return "A teammate"
   return v.includes("@") ? v.split("@")[0] : v
 }
 
-/** "Contact changes need approval", "Writes need one approval by default"... (web: policyLine). */
+/** "Contact changes need approval", "Changes need one approval by default"... (web: policyLine). */
 function gvPolicyLine(raw, ctx) {
   const p = raw.policy && typeof raw.policy === "object" ? raw.policy : null
   const reason = gvPick(ctx, "approval_reason", "approvalReason")
@@ -478,9 +478,9 @@ function gvPolicyLine(raw, ctx) {
   const req = Number(gvPick(p, "required_approvals", "requiredApprovals")) || 1
   const n = req > 1 ? `${req} approvals` : "one approval"
   const gate = String(gvPick(raw, "gate_type", "gateType") || ctx.gate_type || "")
-  if (p.source === "hitl") return p.missing ? "A policy that no longer exists" : p.name || `Human-in-the-loop: ${n}`
-  if (p.source === "hitl_default") return `Writes need ${n} by default`
-  if (p.source === "extension_confirm") return "Extension writes need a confirmation"
+  if (p.source === "hitl") return p.missing ? "A policy that no longer exists" : p.name || `Needs ${n}`
+  if (p.source === "hitl_default") return `Changes need ${n} by default`
+  if (p.source === "extension_confirm") return "Changes from the browser need a confirmation"
   if (gate === "chat_orchestration_plan") return `Chat plans need ${n}`
   if (p.scope === "workflow") return `This workflow needs ${n}`
   if (p.scope === "org") return `Workflow runs need ${n}`
@@ -501,10 +501,29 @@ const GV_FIELD_LABELS = {
   StageName: "Stage",
 }
 
+/**
+ * The change a waiting run would make, in one sentence, or null when the plan doesn't fix it
+ * (web: changeLine). Freshservice's own status numbers are said in words.
+ */
+const GV_TICKET_STATUS = { 2: "Open", 3: "Pending", 4: "Resolved", 5: "Closed" }
+function gvChangeLine(raw) {
+  const steps = Array.isArray(raw.steps) ? raw.steps.filter((s) => s && typeof s === "object") : []
+  const writes = steps.filter((s) => s.access === "write")
+  if (!writes.length || steps.some((s) => s.may_change === true)) return null
+  const s = writes[0]
+  const args = s.arguments && typeof s.arguments === "object" ? s.arguments : {}
+  const status = GV_TICKET_STATUS[Number(args.status)]
+  if (s.action !== "freshservice.tickets.update_status" || !Number.isInteger(args.ticket_id) || !status) return null
+  if (Array.isArray(s.inputs_from_steps) && s.inputs_from_steps.length) return null
+  const more = writes.length - 1
+  return `Set Freshservice ticket ${args.ticket_id} to ${status}${more ? `, and ${more} more ${more === 1 ? "change" : "changes"}` : ""}`
+}
+
 /** The fields an approval card shows. Only "after approval" values: the API doesn't send what a field holds now. */
 function gvApproval(raw) {
   const ctx = raw.context && typeof raw.context === "object" ? raw.context : {}
   const rows = []
+  const change = gvChangeLine(raw)
   const hidden = new Set(["page_url", "extension_page_url", "org_id", "user_id", "conversation_id"])
   const args = ctx.args && typeof ctx.args === "object" ? ctx.args : {}
   const flat = args.properties && typeof args.properties === "object" ? { ...args, ...args.properties } : args
@@ -514,12 +533,17 @@ function gvApproval(raw) {
     if (shown) rows.push([GV_FIELD_LABELS[k] || gvHumanize(k), shown])
     if (rows.length >= 8) break
   }
+  // The title is the change, so the Play it belongs to gets its own row.
+  const play = gvPick(ctx, "workflow_name", "workflowName")
+  if (change && play) rows.unshift(["Play", String(play)])
   const p = raw.policy && typeof raw.policy === "object" ? raw.policy : null
   const roles = p && Array.isArray(p.approver_roles || p.approverRoles) ? (p.approver_roles || p.approverRoles).map(String) : []
   const steps = Array.isArray(raw.steps) ? raw.steps.filter((s) => s && typeof s === "object").map((s) => ({ text: String(s.text || s.action || "Step"), app: s.app || null, write: s.access === "write" })) : []
   return {
     id: String(raw.id || raw.run_id || ""),
-    title: String(raw.title || raw.summary || "Approval request"),
+    title: change || String(raw.title || raw.summary || "Approval request"),
+    // False: this person can't approve it. Left out by older servers, where the role alone decides.
+    canApprove: gvPick(raw, "viewer_can_approve", "viewerCanApprove") !== false,
     description: String(raw.description || ""),
     requester: gvRequester(gvPick(raw, "requestedByName", "requested_by_name", "requestedBy", "requested_by")),
     requestedAt: gvPick(raw, "requestedAt", "requested_at", "created_at"),
@@ -583,15 +607,20 @@ function gvJob(job) {
   if (job.status === "running") status = "running"
   else if (job.status === "paused") status = "paused"
   else if (job.status === "failed" || job.status === "cancelled") status = "failed"
-  else if (job.status === "completed") status = r.requires_approval || r.needs_human_input ? "needs_approval" : "done"
+  else if (job.status === "completed") {
+    const outcome = r.outcome && typeof r.outcome === "object" ? r.outcome.status : null
+    status = r.requires_approval || r.needs_human_input ? "needs_approval" : ["failed", "partial_success", "verification_inconclusive"].includes(outcome) ? outcome : "done"
+  }
   const calls = Array.isArray(r.tool_calls) ? r.tool_calls : []
   const done = calls.filter((c) => c && c.result && c.result.success === true).length
   const pct = typeof r.progress_percent === "number" ? Math.round(r.progress_percent <= 1 ? r.progress_percent * 100 : r.progress_percent) : null
   const summary = gvReadable(r.summary) || gvReadable(r.answer)
   let line = ""
   if (status === "done") line = summary && summary !== title ? summary : "Finished."
+  else if (status === "partial_success") line = "Some changes didn't finish. Open it to see which."
+  else if (status === "verification_inconclusive") line = "Finished, but Gravitre couldn't confirm the result."
   else if (status === "failed") line = String(job.error || r.error || "The run stopped before it finished.")
-  else if (status === "needs_approval") line = String(r.human_input_prompt || "Waiting on your approval")
+  else if (status === "needs_approval") line = String(r.human_input_prompt || "Waiting for a decision")
   else if (pct != null) line = `${pct}% done`
   else if (calls.length) line = `${done} of ${calls.length} steps done`
   return {

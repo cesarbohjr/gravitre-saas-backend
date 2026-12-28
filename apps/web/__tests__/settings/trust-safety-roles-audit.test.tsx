@@ -174,10 +174,13 @@ describe("Audit event details panel", () => {
     const onClose = vi.fn()
     render(<AuditEventPanel log={failed} onClose={onClose} />)
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Token expired; reconnect HubSpot")
-    expect(container.textContent).toContain("evt-1")
+    // The stored action, ids and data stay off screen; "Copy event" has all of them for support.
+    expect(container.textContent).not.toMatch(/evt-1|c-1|connector\.sync|failure_reason/)
+    const writeText = vi.fn(async (_text: string) => undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
     expect(document.activeElement).toBe(byLabel("Hide event details"))
-    await click(button("Show raw details"))
-    expect(container.querySelector("pre")?.textContent).toContain("failure_reason")
+    await click(button("Copy event"))
+    for (const part of ["evt-1", "failure_reason", "connector.sync"]) expect(writeText.mock.calls[0][0]).toContain(part)
     await click(byLabel("Hide event details"))
     expect(onClose).toHaveBeenCalledTimes(1)
     act(() => {
@@ -192,5 +195,6 @@ describe("Audit event details panel", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(auditErrorText({ ...failed, error_message: "Boom" })).toBe("Boom")
     expect(auditErrorText({ ...failed, details: {} })).toBe("Failed")
+    expect(auditErrorText({ ...failed, error_message: "connector_timeout" })).toBe("Connector timeout")
   })
 })

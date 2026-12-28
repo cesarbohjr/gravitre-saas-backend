@@ -36,8 +36,8 @@ describe("desktop activity mapping (shared with the phone)", () => {
     expect(activityTitle(e)).toBe("Invoice sent")
     expect(activitySystems(e)).toEqual(["stripe", "hubspot"])
     expect(activityResults(e)).toEqual(["One", "Two"])
-    expect(activityResults(event({ metadata: { results: ["a", { b: 1 }] } }))).toEqual(["a", '{"b":1}'])
-    expect(activityApproval(e)).toBe("Pending Review")
+    expect(activityResults(event({ metadata: { results: ["a", { b: 1 }] } }))).toEqual(["a", "B: 1"])
+    expect(activityApproval(e)).toBe("Pending review")
     expect(activityApproval(event({ metadata: { requires_approval: false } }))).toBe("Not needed")
     expect(activityApproval(event({}))).toBeNull()
     expect(activityStatus(e)).toEqual({ cls: "st-fail", label: "Rejected" })
@@ -97,14 +97,14 @@ describe("desktop Activity view", () => {
     expect(detail.textContent).toContain("Refunded $40")
     expect(detail.textContent).toContain("Support")
 
-    await act(async () => { byText("button", "Open results on web")!.click(); await new Promise((r) => setTimeout(r, 0)) })
+    await act(async () => { byText("button", "Open on web")!.click(); await new Promise((r) => setTimeout(r, 0)) })
     expect(opened).toHaveBeenCalledWith("https://gravitre.app/runs/7?ws=org_a&env=production", "_blank", "noopener,noreferrer")
 
     // An unsafe link from Core is never opened.
     await act(async () => { system.value = ""; system.dispatchEvent(new Event("change", { bubbles: true })) })
     await act(async () => byText("button", "Lead synced")!.click())
     opened.mockClear()
-    await act(async () => { byText("button", "Open results on web")!.click(); await new Promise((r) => setTimeout(r, 0)) })
+    await act(async () => { byText("button", "Open on web")!.click(); await new Promise((r) => setTimeout(r, 0)) })
     expect(opened).not.toHaveBeenCalled()
   })
 

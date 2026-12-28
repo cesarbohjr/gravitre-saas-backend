@@ -1,10 +1,12 @@
 import type { ActivityEvent } from "@companion/api"
-import { activityActor, activityApproval, activityResults, activityStatus, activityTitle, clock, dayLabel } from "@companion/model"
+import { activityActor, activityApproval, activityNote, activityResults, activityStatus, activityTitle, clock, dayLabel } from "@companion/model"
 import { safeLink, type LinkScope } from "@companion/links"
 
 export type ActivityRow = {
   id: string
   title: string
+  /** What happened, when the title is the workflow's name. */
+  note: string | null
   actor: string
   status: string
   day: string
@@ -22,6 +24,7 @@ export function activityRows(events: ActivityEvent[], appBase: string, scope: Li
     .map((e) => ({
       id: e.id,
       title: activityTitle(e),
+      note: activityNote(e),
       actor: activityActor(e),
       status: activityStatus(e).label,
       day: dayLabel(e.created_at),

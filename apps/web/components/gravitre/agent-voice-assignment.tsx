@@ -290,7 +290,7 @@ export function AgentVoiceAssignment({
       })
       if (!res.ok) throw new Error("Could not save custom voice")
       const data = (await res.json()) as { voice_id?: string }
-      if (!data.voice_id) throw new Error("Save returned no voice ID")
+      if (!data.voice_id) throw new Error("Gravitre couldn't confirm the voice was saved")
       onChange({
         ...value,
         voice_source: "custom_voice_v3",
@@ -393,7 +393,7 @@ export function AgentVoiceAssignment({
                 ) : null}
                 {!libraryError && !voices.length ? (
                   <p className="text-sm text-muted-foreground">
-                    No library voices returned.
+                    No voices available.
                   </p>
                 ) : null}
                 <div className="grid max-h-80 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
@@ -663,7 +663,7 @@ export function AgentVoiceAssignment({
                 aria-hidden
               />
             ) : null}
-            <span className="text-xs text-muted-foreground">{assigned ? "Selected" : "Default (not assigned)"}</span>
+            <span className="text-xs text-muted-foreground">{assigned ? "Selected" : "Using"}</span>
             <span className="text-[13px] font-medium text-foreground">
               {selectedName}
             </span>
@@ -673,7 +673,7 @@ export function AgentVoiceAssignment({
             ) : (
               <>
                 <span className="text-xs text-muted-foreground">
-                  Preview before confirming
+                  Listen before you save
                 </span>
                 <button
                   type="button"
@@ -688,7 +688,7 @@ export function AgentVoiceAssignment({
           </>
         ) : (
           <span className="text-xs text-muted-foreground">
-            {assigned ? "Existing voice assigned — identity unavailable until the library loads." : "No voice selected yet — pick one above and listen before confirming."}
+            {assigned ? "This agent has a voice. Its name shows once the library loads." : "No voice chosen yet. Pick one above and listen to it."}
           </span>
         )}
       </div>

@@ -48,16 +48,16 @@ it("shows the returned report inline without opening a review or decision contro
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(container.textContent).toContain("Returned report")
   // Trust signals: an actual reported zero is shown as 0%, not "Not reported".
-  expect(container.textContent).toContain("Confidence, agent reported0%")
+  expect(container.textContent).toContain("Agent’s own confidence0%")
   expect(container.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("0")
-  expect([...container.querySelectorAll("button")].some(b => b.textContent?.includes("Review and decide"))).toBe(false)
+  expect([...container.querySelectorAll("button")].some(b => b.textContent?.includes("Review"))).toBe(false)
 })
 const approvalJob: AgentJob = { ...job, result: { ...job.result as object, requires_approval: true } }
 it("does not mark approval locally while the persisted decision is pending", async () => {
   let finish!: (updated: AgentJob) => void
   state.approve.mockImplementation(() => new Promise<AgentJob>(resolve => { finish = resolve }))
   state.data = approvalJob; act(() => root.render(<AssignmentDetailPage params={params} />))
-  click(container, "Review and decide")
+  click(container, "Review")
   const dialog = document.querySelector('[role="dialog"]')!
   click(dialog, "Approve")
   expect(container.textContent).not.toContain("Approved")
@@ -71,11 +71,11 @@ it("does not mark approval locally while the persisted decision is pending", asy
 it("keeps approval unset when the decision API fails", async () => {
   // A refusal Core answered carries its status (a bare error would be "no answer").
   state.approve.mockRejectedValue(Object.assign(new Error("Permission denied"), { name: "ApiRequestError", status: 403 })); state.data = approvalJob
-  act(() => root.render(<AssignmentDetailPage params={params} />)); click(container, "Review and decide")
+  act(() => root.render(<AssignmentDetailPage params={params} />)); click(container, "Review")
   const dialog = document.querySelector('[role="dialog"]')!
   await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Approve")!.click())
   expect(container.textContent).not.toContain("Approved")
-  expect(container.textContent).toContain("Needs your decision")
+  expect(container.textContent).toContain("Needs a decision")
   expect(state.mutate).not.toHaveBeenCalled()
   expect(dialog.textContent).toContain("Approve")
   expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("Permission denied")
@@ -97,7 +97,7 @@ it("stops execution motion at rest and exposes textual failed/pending states", (
   expect(container.querySelector('[class*="animate-spin"]')).toBeNull()
   expect(container.textContent).toContain("Failed")
   expect(container.textContent).toContain("Pending")
-  expect(container.textContent).toContain("Reported progress")
+  expect(container.textContent).toContain("says the agent")
 })
 it("distinguishes missing confidence, actual zero and invalid measurements", () => {
   expect(reportedAssignmentConfidence(undefined)).toBeNull()
@@ -109,8 +109,8 @@ it("distinguishes missing confidence, actual zero and invalid measurements", () 
 it("does not invent goal progress or milestones when omitted", () => {
   state.data = { goal: { id: "goal", objective: "Retain customers" } }
   act(() => root.render(<GoalDetailPage />))
-  expect(container.textContent).toContain("Not reported")
-  expect(container.textContent).toContain("Milestones not reported")
+  expect(container.textContent).toContain("Not tracked")
+  expect(container.textContent).toContain("Progress isn’t tracked for this goal yet.")
   expect(container.querySelector('[role="progressbar"]')).toBeNull()
 })
 it("preserves zero progress and goal evidence during a failed refresh", () => {
@@ -148,8 +148,8 @@ it("does not report a successful push when the destination returns ok:false", as
 it("does not invent execution phases or a percentage when the handoff omits its trace and progress", () => {
   state.data = job
   act(() => root.render(<AssignmentDetailPage params={params} />))
-  expect(container.textContent).toContain("Progress not reported")
-  expect(container.textContent).toContain("Step-level trace not reported")
+  expect(container.textContent).toContain("No steps yet")
+  expect(container.textContent).not.toMatch(/\d+% done/)
   expect(container.textContent).not.toContain("Gathering Context")
   expect(container.querySelector('[role="progressbar"]')).toBeNull()
 })
@@ -174,7 +174,8 @@ it("derives the outcome banner and action results from the job's reported tool c
   expect(container.querySelector('a[href="/connectors"]')?.textContent).toBe("Use another data source")
   expect(container.querySelector('a[href="/agents/agent-7/chat"]')?.textContent).toBe("Ask the agent")
   expect(container.textContent).toContain("1 succeeded")
-  expect(container.textContent).toContain("apollo.organizations.search · failed")
+  expect(container.textContent).not.toContain("apollo.organizations.search")
+  expect(container.textContent).toContain("Failed")
   click(container, "Review")
   expect(container.textContent).toContain("requires an Apollo plan")
 })

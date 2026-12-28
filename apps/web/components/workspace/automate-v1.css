@@ -147,6 +147,11 @@
 .gv-ws .au-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 460px; border: 0; padding: 0; background: transparent; text-align: left; color: var(--ov-ink); }
 .gv-ws .au-name b { font-size: 14px; font-weight: 600; color: var(--ov-title); }
 .gv-ws .au-name span { font-size: 13px; color: var(--ov-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Phone: the description wraps, and the next column shows so the table reads as scrollable. */
+@media (max-width: 760px) {
+  .gv-ws .au-name { width: 56vw; }
+  .gv-ws .au-name span { white-space: normal; overflow: visible; }
+}
 .gv-ws .au-succ { display: inline-flex; align-items: center; gap: 10px; font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 12px; color: var(--ov-muted); }
 .gv-ws .au-succ .track { width: 64px; height: 6px; border-radius: 3px; background: var(--ov-seg); overflow: hidden; }
 .gv-ws .au-succ .track span { display: block; height: 100%; background: var(--ov-green); }
@@ -172,7 +177,7 @@
 .gv-ws .au-path { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .gv-ws .au-path li { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ov-ink-2); min-width: 0; }
 .gv-ws .au-path li span.n { flex: none; width: 22px; height: 22px; border-radius: 6px; background: var(--ov-green-bg); color: var(--ov-green-ink); display: grid; place-items: center; font-size: 12px; font-weight: 600; }
-.gv-ws .au-path li span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv-ws .au-path li span.t { min-width: 0; overflow-wrap: anywhere; }
 
 /* Month calendar */
 .gv-ws .au-cal-head { display: flex; align-items: center; gap: 6px; }
@@ -196,21 +201,27 @@
 .gv-ws .au-day .num { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 999px; font-size: 13px; font-weight: 600; align-self: flex-start; }
 .gv-ws .au-day.today .num { background: var(--ov-dark); color: var(--ov-on-dark); }
 .gv-ws .au-day .flag { position: absolute; top: 12px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--ov-red); }
-.gv-ws .au-ev { display: block; border-radius: 6px; border-left: 3px solid var(--au-tone); background: var(--au-tone-bg); color: var(--au-tone-ink); padding: 3px 6px; font-size: 12px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv-ws .au-ev { display: block; border-radius: 6px; border-left: 3px solid var(--au-tone); background: var(--au-tone-bg); color: var(--au-tone-ink); padding: 3px 6px; font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
 .gv-ws .au-more { font-size: 12px; color: var(--ov-muted); padding-left: 4px; }
 .gv-ws .st-failed { --au-tone: var(--ov-red); --au-tone-bg: var(--ov-red-bg); --au-tone-ink: var(--ov-red-ink); }
 .gv-ws .st-completed { --au-tone: var(--ov-green); --au-tone-bg: var(--ov-green-bg); --au-tone-ink: var(--ov-green-ink); }
 .gv-ws .st-running { --au-tone: var(--au-blue); --au-tone-bg: var(--au-blue-bg); --au-tone-ink: var(--au-blue-ink); }
 .gv-ws .st-scheduled { --au-tone: var(--au-slate); --au-tone-bg: var(--au-slate-bg); --au-tone-ink: var(--ov-ink-2); }
 .gv-ws .au-toggle.st-failed i, .gv-ws .au-toggle.st-completed i, .gv-ws .au-toggle.st-running i, .gv-ws .au-toggle.st-scheduled i { background: var(--au-tone); }
-@media (max-width: 760px) {
-  .gv-ws .au-month { gap: 4px; padding: 10px; }
-  .gv-ws .au-day { min-height: 64px; padding: 6px; }
-  .gv-ws .au-day .au-ev, .gv-ws .au-day .au-more { display: none; }
-  .gv-ws .au-day .dots { display: flex; }
-}
 .gv-ws .au-day .dots { display: none; gap: 3px; flex-wrap: wrap; }
 .gv-ws .au-day .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--au-tone); }
+/* Phone: dots stand in for run names, which would be cut to one letter. The agenda below names them. */
+@media (max-width: 760px) {
+  .gv-ws .au-month { gap: 4px; padding: 10px; }
+  .gv-ws .au-day, .gv-ws .ov-page.dash button.au-day { min-height: 64px; padding: 6px; }
+  .gv-ws .ov-page.dash .au-day .dash-cal-item, .gv-ws .au-day .au-ev, .gv-ws .au-day .au-more { display: none; }
+  .gv-ws .au-day .dots { display: flex; }
+  .gv-ws .au-day .flag { display: none; }
+  .gv-ws .au-cal-head { flex-wrap: wrap; gap: 4px; }
+  .gv-ws .au-cal-head .ov-dots { display: none; }
+  .gv-ws .au-cal-head h2 { margin-right: 0; }
+}
+@media (max-width: 380px) { .gv-ws .au-cal-head h2 { flex: 1 1 100%; } }
 .gv-ws .au-board-wrap { padding: 16px; }
 
 /* Day agenda */
@@ -222,7 +233,7 @@
 .gv-ws .au-agenda .txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .gv-ws .au-agenda .txt b { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .gv-ws .au-agenda .txt span { font-size: 12px; color: var(--au-tone-ink); }
-.gv-ws .au-agenda .txt em { font-style: normal; font-size: 12px; color: var(--ov-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv-ws .au-agenda .txt em { font-style: normal; font-size: 12px; color: var(--ov-muted); overflow-wrap: anywhere; }
 .gv-ws .au-linkbtn { align-self: flex-start; border: 0; background: transparent; padding: 4px 6px; font-size: 14px; font-weight: 600; color: var(--gv-brand-strong, var(--ov-green-ink)); }
 .gv-ws .au-linkbtn:hover { text-decoration: underline; }
 
@@ -232,7 +243,7 @@
 .gv-ws .au-hot header b { display: block; margin-top: 4px; font-size: 17px; font-weight: 500; color: var(--ov-head); }
 .gv-ws .au-hot ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .gv-ws .au-hot li { display: grid; grid-template-columns: minmax(0, 1fr) 120px 28px; gap: 12px; align-items: center; font-size: 14px; color: var(--ov-ink-2); }
-.gv-ws .au-hot li span.n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv-ws .au-hot li span.n { overflow-wrap: anywhere; }
 .gv-ws .au-hot li .track { height: 8px; border-radius: 4px; background: var(--ov-red-bg); overflow: hidden; }
 .gv-ws .au-hot li .track span { display: block; height: 100%; background: var(--ov-red); border-radius: 4px; }
 .gv-ws .au-hot li small { font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 12px; text-align: right; color: var(--ov-ink-2); }

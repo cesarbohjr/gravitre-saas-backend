@@ -88,7 +88,43 @@ def list_recent_activity(
     rows = getattr(response, "data", None)
     if getattr(response, "error", None) or not isinstance(rows, list):
         raise ActivityFeedUnavailable
-    return [_normalize_activity_row(row) for row in rows if isinstance(row, dict)]
+    events = [_normalize_activity_row(row) for row in rows if isinstance(row, dict)]
+    return _name_workflow_runs(client, org_id, events)
+
+
+def workflow_names(client: Any, org_id: str, workflow_ids: set[str]) -> dict[str, str]:
+    """Names of this workspace's workflows, from the current table and then the older one."""
+    names: dict[str, str] = {}
+    for table in ("workflows", "workflow_defs"):
+        wanted = sorted(workflow_ids - names.keys())
+        if wanted:
+            rows = client.table(table).select("id, name").eq("org_id", org_id).in_("id", wanted).execute()
+            names.update({str(r["id"]): str(r["name"]).strip() for r in rows.data or [] if str(r.get("name") or "").strip()})
+    return names
+
+
+def _name_workflow_runs(client: Any, org_id: str, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Say which workflow each run entry is about. A missing name never hides the feed."""
+    runs = [e for e in events if e["entity_type"] == "workflow_run" and e["entity_id"]]
+    for event in runs:
+        # A partly finished run is stored under run_completed; never show it as a clean success.
+        if event["event_type"] == "run_completed" and "partial success" in str(event["title"]).lower():
+            event["status"] = "partial_success"
+    run_ids = sorted({str(e["entity_id"]) for e in runs})
+    if not run_ids:
+        return events
+    try:
+        found = client.table("workflow_runs").select("id, workflow_id").eq("org_id", org_id).in_("id", run_ids).execute()
+        workflow_by_run = {str(r["id"]): str(r["workflow_id"]) for r in found.data or [] if r.get("workflow_id")}
+        names = workflow_names(client, org_id, set(workflow_by_run.values()))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("activity workflow name lookup failed error=%s", type(exc).__name__)
+        return events
+    for event in runs:
+        name = names.get(workflow_by_run.get(str(event["entity_id"]), ""))
+        if name:
+            event["metadata"] = {**event["metadata"], "workflow_name": name}
+    return events
 
 
 def _normalize_activity_row(row: dict[str, Any]) -> dict[str, Any]:

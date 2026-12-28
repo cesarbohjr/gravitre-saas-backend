@@ -99,7 +99,7 @@ export const SURFACE_COPY = {
   hubLinks: {
     operationalHealth: {
       title: "Operational health",
-      summary: "Run throughput, reliability, and Meson operational metrics.",
+      summary: "How many runs finished, and how fast.",
       route: "/metrics",
     },
     reports: {
@@ -202,8 +202,8 @@ export const SURFACE_COPY = {
     },
     metrics: {
       title: "Metrics",
-      headline: "Platform metrics",
-      description: "Run volume, latency, and throughput — detected anomalies highlighted.",
+      headline: "Run performance",
+      description: "How many runs finished, and how fast.",
     },
     failureAlerts: {
       title: "Failure alerts",
@@ -211,7 +211,7 @@ export const SURFACE_COPY = {
     },
     ai: {
       title: "Chat",
-      description: "Ask, delegate, or search. Gravitre picks the right way to get it done.",
+      description: "Ask a question or hand over work.",
     },
     connectors: {
       title: "Connectors",

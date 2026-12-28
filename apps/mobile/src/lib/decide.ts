@@ -1,5 +1,6 @@
 import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { DesktopSessionChangedError, type Api } from "@companion/api"
+import { askedFor } from "@companion/decision"
 import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, APPROVAL_UNCONFIRMED, type Receipt } from "@companion/receipt"
 import { isUnconfirmed, markUnconfirmed } from "@companion/recovery"
 import type { ConfirmApprove } from "./approval-lock"
@@ -28,7 +29,7 @@ export async function decide(args: {
   confirmApprove: ConfirmApprove
 }): Promise<DecideResult> {
   const { api, scope, approval, decision } = args
-  const title = approval.title || "This request"
+  const title = askedFor(approval) || "This request"
   if (isUnconfirmed(scope, approval.id)) return { tone: "error", text: HELD, held: true }
   if (!args.online) return { tone: "error", text: OFFLINE_DECISIONS, held: false }
   if (decision === "approve") {

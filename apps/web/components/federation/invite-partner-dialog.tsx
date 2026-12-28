@@ -127,11 +127,11 @@ export function InvitePartnerDialog({
               />
             </div>
             <p className="text-xs text-muted-foreground">
-              Ask your partner for their organization UUID. They&apos;ll receive an invitation that
+              Ask your partner for their workspace ID. They&apos;ll receive an invitation that
               they must accept before the partnership becomes active.
             </p>
             {trimmed.length > 0 && !validUuid ? (
-              <p className="text-xs text-destructive">Enter a valid organization UUID.</p>
+              <p className="text-xs text-destructive">That workspace ID doesn’t look right. Check it with your partner.</p>
             ) : null}
           </div>
         )}

@@ -11,19 +11,19 @@ describe("Plays production acceptance", () => {
     const page = read("app/(app)/plays/page.tsx")
     expect(routes).toMatch(/plays: "\/plays"/)
     expect(nav).toMatch(/APP_ROUTES\.plays/)
-    expect(page).toMatch(/grant more authority when the results earn it/)
+    expect(page).toMatch(/You choose the level for each play/)
   })
 
   it("keeps action authority in canonical workflows", () => {
     const run = read("components/plays/play-run-control.tsx")
-    expect(run).toMatch(/existing approval queue/)
-    expect(run).toMatch(/effective runtime action authorization/)
+    expect(run).toMatch(/wait in Approvals until a person approves them/)
+    expect(run).toMatch(/Act within policy isn't available for this play yet/)
   })
 
   it("keeps outcome truth visible to users", () => {
     const results = read("components/plays/play-results.tsx")
     const dashboard = read("components/home/v3/play-outcomes.tsx")
-    expect(results).toMatch(/completed action is not counted as business impact/)
+    expect(results).toMatch(/A finished run counts as a result once the connected app confirms it/)
     expect(dashboard).toMatch(/Verified Play impact/)
   })
 })

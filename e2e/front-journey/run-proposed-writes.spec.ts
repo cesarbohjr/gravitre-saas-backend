@@ -103,7 +103,7 @@ test.describe("In-run approval shows the exact writes it seals", () => {
       [`/api/workflows/runs/${RUN}/approval-batch`]: { body: { batch } },
       [decide]: { body: { success: true, status: "failed" } },
     })
-    await expect(page.getByText("Batch review (2 items)")).toBeVisible()
+    await expect(page.getByText("2 items to decide")).toBeVisible()
     const reason = panel(page).getByRole("alert")
     await expect(reason).toContainText("approving is paused")
     const reasonId = await reason.getAttribute("id")
@@ -115,7 +115,7 @@ test.describe("In-run approval shows the exact writes it seals", () => {
       await expect(approveItem).toHaveAttribute("aria-describedby", reasonId!)
       await item(label).getByRole("button", { name: "Reject" }).click()
     }
-    await panel(page).getByRole("button", { name: "Submit batch decisions" }).click()
+    await panel(page).getByRole("button", { name: "Save decisions" }).click()
     await expect.poll(() => calls(page, decide)).toBe(1)
   })
 

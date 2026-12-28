@@ -37,7 +37,7 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals() })
 
-it("keeps destination links separate from actions and discloses loaded count scope", () => {
+it("keeps destination links separate from actions and says when only the latest are loaded", () => {
   render()
   const row = container.querySelector('[data-notification-id="needs-review"]')!
   expect(row.querySelector('a')?.getAttribute("href")).toBe("/approvals/renewal")
@@ -45,7 +45,10 @@ it("keeps destination links separate from actions and discloses loaded count sco
   expect(row.textContent).toContain("Unread")
   expect(container.querySelector('[aria-label="Inbox summary"]')?.textContent).toContain("Unread7")
   expect(container.textContent).toContain("Recent2")
-  expect(container.textContent).toContain("Showing up to 200")
+  expect(container.textContent).not.toContain("Showing the latest 200")
+  mocks.response.data = { unread_count: 7, notifications: Array.from({ length: 200 }, (_, i) => ({ ...read, id: `r${i}`, title: `Update ${i}` })) }
+  render()
+  expect(container.textContent).toContain("Showing the latest 200")
 })
 it("does not show empty inbox or zero counts while loading", () => {
   mocks.response = { data: undefined, error: undefined, isLoading: true }; render()
@@ -68,7 +71,7 @@ it("preserves cached rows during an error and blocks stale mutations", () => {
 })
 it("keeps partial archive failures visible and preserves unread outside loaded results", async () => {
   mocks.archive.mockImplementation((id: string) => id === unread.id ? Promise.reject(new Error("Archive failed")) : Promise.resolve())
-  render(); await act(async () => button("Archive loaded").click())
+  render(); await act(async () => button("Archive all 2").click())
   expect(mocks.response.data?.notifications.map(n => n.id)).toEqual([unread.id])
   expect(mocks.response.data?.unread_count).toBe(7)
   expect(container.textContent).toContain("Review renewal")
@@ -76,10 +79,10 @@ it("keeps partial archive failures visible and preserves unread outside loaded r
   expect(mocks.success).not.toHaveBeenCalled()
 })
 it("subtracts only successfully archived unread rows from the inbox count", async () => {
-  render(); await act(async () => button("Archive loaded").click())
+  render(); await act(async () => button("Archive all 2").click())
   expect(mocks.response.data?.unread_count).toBe(6)
   expect(mocks.response.data?.notifications).toEqual([])
-  expect(mocks.success).toHaveBeenCalledWith("Loaded notifications archived")
+  expect(mocks.success).toHaveBeenCalledWith("Notifications archived")
 })
 it("never decrements unread count when opening an already read notification", async () => {
   render()
@@ -95,7 +98,7 @@ it("serializes rapid read clicks and removes read rows from the unread filter", 
   mocks.markRead.mockImplementation(() => new Promise<void>(resolve => { finish = resolve }))
   act(() => { action("Mark as read: Review renewal").click(); action("Mark as read: Review renewal").click() })
   expect(mocks.markRead).toHaveBeenCalledOnce()
-  expect(button("Archive loaded").disabled).toBe(true)
+  expect(button("Archive all 2").disabled).toBe(true)
   await act(async () => finish())
   expect(mocks.response.data?.unread_count).toBe(6)
   expect(container.textContent).toContain("No matching notifications")
@@ -113,4 +116,22 @@ it("does not invent missing unread metrics or timestamps, and tolerates unknown 
   expect(container.textContent).toContain("Time not reported")
   expect(container.querySelector('[aria-label="Inbox summary"]')?.textContent).toContain("UnreadNot reported")
   expect(button("Mark all read").disabled).toBe(true)
+})
+
+it("shows a repeated message once, says how many, and clears every copy", async () => {
+  mocks.response.data = { unread_count: 2, notifications: [unread, { ...unread, id: "again" }, read] }; render()
+  expect(container.querySelectorAll("article")).toHaveLength(2)
+  expect(container.querySelector('[data-notification-id="needs-review"]')?.textContent).toContain("2 times")
+  await act(async () => action("Mark as read: Review renewal").click())
+  expect(mocks.markRead.mock.calls.flat()).toEqual(["needs-review", "again"])
+  expect(mocks.response.data?.unread_count).toBe(0)
+  await act(async () => action("Delete notification: Review renewal").click())
+  expect(mocks.response.data?.notifications.map(n => n.id)).toEqual(["already-read"])
+})
+it("never shows an id a stored message carries", () => {
+  const id = "f1ebbc9d-73c7-4c09-869e-8df919288005"
+  mocks.response.data = { unread_count: 1, notifications: [{ ...unread, body: `Workflow ${id} needs approval.` }, { ...read, body: `${id} is waiting in the queue.` }] }; render()
+  expect(container.textContent).toContain("Workflow needs approval.")
+  expect(container.textContent).toContain("It is waiting in the queue.")
+  expect(container.innerHTML).not.toContain(id)
 })

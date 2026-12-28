@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -78,19 +79,19 @@ function CertificationSummary({
           <StatusBadge
             variant={CERT_VARIANT[submission.certificationStatus] ?? "muted"}
           >
-            cert {submission.certificationStatus}
+            {plainLabel(submission.certificationStatus)}
           </StatusBadge>
         )}
         {scan && (
           <span className="text-muted-foreground">
-            {scan.filesScanned} file(s) scanned ·{" "}
+            {scan.filesScanned} {scan.filesScanned === 1 ? "file" : "files"} checked ·{" "}
             {scan.criticalCount ?? "Not reported"} critical ·{" "}
             {scan.warningCount ?? "Not reported"} warning
           </span>
         )}
         {(submission.packageSourceFiles?.length ?? 0) > 0 && (
           <span className="text-muted-foreground">
-            Sources: {submission.packageSourceFiles?.join(", ")}
+            Files: {submission.packageSourceFiles?.join(", ")}
           </span>
         )}
       </div>
@@ -103,7 +104,7 @@ function CertificationSummary({
                   finding.severity === "critical" ? "text-destructive" : ""
                 }
               >
-                [{finding.severity}] {finding.message}
+                {plainLabel(finding.severity)}: {finding.message}
                 {finding.file
                   ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})`
                   : ""}
@@ -123,7 +124,7 @@ function CertificationSummary({
             )
             .map((item, idx) => (
               <li key={`${item.actionKey}-${idx}`}>
-                {item.actionKey}: {item.issue}
+                {plainLabel(item.actionKey, "Action")}: {item.issue}
               </li>
             ))}
         </ul>
@@ -209,7 +210,7 @@ export default function MarketplaceAdminPage() {
       setReviewError(
         err instanceof Error
           ? err.message
-          : "Review failed. Your notes are retained.",
+          : "Review failed. Your notes are kept.",
       )
     } finally {
       lock.current = false
@@ -261,9 +262,9 @@ export default function MarketplaceAdminPage() {
         data-composition="operate"
       >
         <GravitrePageHeader
-          eyebrow="Partner marketplace · Admin"
+          eyebrow="Marketplace"
           title="Connector review queue"
-          description="Approve submissions to publish connectors to the org catalog. All reviewer actions are audit-logged."
+          description="Approve a connector to publish it."
           icon={<NucleoApproval className="h-5 w-5" />}
           actions={
             <div className="flex flex-wrap gap-2">
@@ -299,7 +300,7 @@ export default function MarketplaceAdminPage() {
             <GravitreMetric
               label="Published"
               value={registry ? published.length : "—"}
-              hint="Registry entries"
+              hint="Connectors"
             />
             <GravitreMetric
               label="Review history"
@@ -332,7 +333,7 @@ export default function MarketplaceAdminPage() {
                 illustration="moment-all-clear"
                 className="border-0 shadow-none"
                 title="No submissions awaiting review"
-                hint="Partner packages appear here when submitted for certification."
+                hint="Submitted connectors appear here."
               />
             ) : (
               <ul className="divide-y divide-[color:var(--g-border)]">
@@ -347,11 +348,11 @@ export default function MarketplaceAdminPage() {
                         <StatusBadge
                           variant={STATUS_VARIANT[sub.status] ?? "muted"}
                         >
-                          {sub.status.replace("_", " ")}
+                          {plainLabel(sub.status)}
                         </StatusBadge>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {sub.vendor} · v{sub.version} · {sub.packageId}
+                        {plainLabel(sub.vendor)} · v{sub.version}
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         Submitted{" "}
@@ -405,13 +406,13 @@ export default function MarketplaceAdminPage() {
           <GravitreSurface padded={false} className="overflow-hidden">
             <div className="border-b border-divide px-4 py-3">
               <h2 className="text-sm font-medium">
-                Published registry (
+                Published (
                 {registry ? published.length : "Not reported"})
               </h2>
             </div>
             {registryError ? (
               <WorkSectionErrorCard
-                title="Could not refresh connector registry"
+                title="Couldn't refresh published connectors"
                 onRetry={() => void mutateRegistry()}
               />
             ) : null}
@@ -419,8 +420,8 @@ export default function MarketplaceAdminPage() {
               <GravitreEmpty
                 illustration="moment-focus-time"
                 className="border-0 shadow-none"
-                title="No published partner connectors yet"
-                hint="Approved submissions appear in the org catalog registry."
+                title="No published connectors yet"
+                hint="Approved connectors appear here."
               />
             ) : (
               <ul className="divide-y divide-[color:var(--g-border)]">
@@ -490,10 +491,10 @@ export default function MarketplaceAdminPage() {
             <DialogDescription>
               {reviewTarget?.name} ({reviewTarget?.vendor})
               {reviewTarget?.certificationStatus === "passed"
-                ? " — eligible for Gravitre Certified badge"
+                ? " . It qualifies for the Gravitre Certified badge."
                 : reviewTarget?.certificationStatus === "failed"
-                  ? " — certification failed; badge will not be applied"
-                  : " — certification pending (no source or incomplete scan)"}
+                  ? " . It failed certification, so it won't get the badge."
+                  : " . Certification isn't finished."}
             </DialogDescription>
           </DialogHeader>
           {reviewTarget && <CertificationSummary submission={reviewTarget} />}

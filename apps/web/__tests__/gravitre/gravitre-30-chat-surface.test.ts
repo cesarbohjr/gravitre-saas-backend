@@ -29,9 +29,9 @@ describe("Gravitre 3.0 chat surface", () => {
 
   it("opens command-palette chat actions via summonWorkspace, not /ai navigation", () => {
     const palette = source("components/gravitre/command-palette.tsx")
-    expect(palette).toContain("Start chat")
+    expect(palette).toContain("Ask Gravitre")
     expect(palette).toContain("summonWorkspace()")
-    expect(palette).not.toMatch(/Start chat[\s\S]{0,200}router\.push\(APP_ROUTES\.gravitreAi\)/)
+    expect(palette).not.toMatch(/Ask Gravitre[\s\S]{0,200}router\.push\(APP_ROUTES\.gravitreAi\)/)
   })
 
   it("uses checkbox bulk selection plus per-item menus without a duplicate selection mode", () => {

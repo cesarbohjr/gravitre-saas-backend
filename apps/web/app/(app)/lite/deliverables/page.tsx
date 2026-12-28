@@ -2,7 +2,6 @@
 
 import { useState } from "react"
 import useSWR from "swr"
-import { FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Icon } from "@/lib/icons"
@@ -11,7 +10,13 @@ import { liteApi } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { toast } from "@/components/agents/overlays/toast"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
+import { plainLabel } from "@/lib/display-names"
 import { LitePageShell } from "@/components/gravitre/lite-page-shell"
+
+/** Files are named by the system ("sla_rescue_output_21ec275f.json"); people see the words. The download keeps its name. */
+function fileTitle(name: string): string {
+  return plainLabel(name.replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[_-][0-9a-f]{8,}(?:-[0-9a-f-]+)?$/i, ""), "Result file")
+}
 
 export default function LiteDeliverablesPage() {
   const { user, loading } = useAuth()
@@ -48,7 +53,7 @@ export default function LiteDeliverablesPage() {
 
   if (!loading && !isLoading && !user) {
     return (
-      <LitePageShell title="Deliverables" description="Sign in to continue." icon={FileText}>
+      <LitePageShell title="Deliverables" description="Sign in to continue." art="moment-inbox-zero">
         <p className="text-sm text-muted-foreground">Sign in required.</p>
       </LitePageShell>
     )
@@ -59,26 +64,26 @@ export default function LiteDeliverablesPage() {
   return (
     <LitePageShell
       title="Deliverables"
-      description="Outputs ready to download from your team."
-      icon={FileText}
+      description="Finished work you can download."
+      art="moment-inbox-zero"
       loading={loading || isLoading}
       loadingLabel="Loading deliverables"
     >
       {error ? <WorkSectionErrorCard title="Could not load deliverables" message={error instanceof Error ? error.message : "Try again to retrieve the latest data."} onRetry={() => void mutate()} /> : null}
-      <div className="divide-y divide-divide border-y border-divide">
+      <div className="divide-y divide-divide overflow-hidden rounded-[16px] empty:hidden border border-divide bg-[color:var(--g-surface-1)] px-4 sm:px-5">
         {deliverables.map((item) => (
           <div key={item.id} className="py-4">
             <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0 flex-1">
-                <p className="break-words font-medium">{item.name}</p>
-                <p className="break-words text-xs text-muted-foreground">{item.task_name || item.task_id}</p>
+                <p className="break-words font-medium">{fileTitle(item.name)}</p>
+                {item.task_name ? <p className="break-words text-xs text-muted-foreground">{plainLabel(item.task_name)}</p> : null}
                 <div className="mt-1 flex items-center gap-2">
                   <Badge variant="outline" className="text-xs">
-                    {item.type}
+                    {plainLabel(item.type)}
                   </Badge>
-                  <span className="text-xs text-muted-foreground">
-                    {item.size_bytes == null ? "Size not reported" : `${Math.round(item.size_bytes / 1024)} KB`}
-                  </span>
+                  {item.size_bytes == null ? null : (
+                    <span className="text-xs text-muted-foreground">{`${Math.max(1, Math.round(item.size_bytes / 1024))} KB`}</span>
+                  )}
                 </div>
               </div>
               <Button
@@ -98,7 +103,7 @@ export default function LiteDeliverablesPage() {
         ))}
         {!error && !deliverables.length ? (
           <div className="p-8 text-center text-sm text-muted-foreground">
-            No deliverables yet.
+            Finished work appears here.
           </div>
         ) : null}
       </div>

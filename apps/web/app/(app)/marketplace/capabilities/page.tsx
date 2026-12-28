@@ -1,9 +1,12 @@
 "use client"
 
+import { SupportReference } from "@/components/gravitre/support-reference"
+import { plainLabel } from "@/lib/display-names"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import { useRouter } from "next/navigation"
 import useSWR from "swr"
+import { plainListingText } from "@/lib/marketplace-text"
 import {
   ShieldCheck,
   Package,
@@ -40,8 +43,7 @@ import { toast } from "@/components/agents/overlays/toast"
 import { Illustration } from "@/components/gravitre/illustration"
 
 function riskLabel(value?: string) {
-  if (!value) return "Unknown"
-  return value.charAt(0).toUpperCase() + value.slice(1)
+  return plainLabel(value, "Not rated")
 }
 
 function packageHasMcp(inspection?: Record<string, unknown>) {
@@ -345,8 +347,8 @@ export default function CapabilityMarketplacePage() {
     try {
       const result =
         await portableCapabilitiesApi.stageCommunityCatalog(sourceKey)
-      toast.success("Official capability catalog staged", {
-        description: `${result.sync.ingested} package${result.sync.ingested === 1 ? "" : "s"} added to the admin review queue. Nothing was installed automatically.`,
+      toast.success("Sent for review", {
+        description: `${result.sync.ingested} package${result.sync.ingested === 1 ? "" : "s"} waiting for an admin. Nothing was installed.`,
       })
       await Promise.allSettled([
         communityCatalog.mutate(),
@@ -357,7 +359,7 @@ export default function CapabilityMarketplacePage() {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Could not stage official capability catalog",
+          : "Couldn't send these for review",
       )
     } finally {
       operationLocks.current.community = false
@@ -394,16 +396,16 @@ export default function CapabilityMarketplacePage() {
       )
       if (!result.binding?.id)
         throw new Error(
-          "No binding was returned. Refresh bindings before trying again.",
+          "Couldn't confirm the link. Refresh before trying again.",
         )
-      toast.success("Native capability binding created")
+      toast.success("Link created")
       setBindingTargetId("")
       await Promise.allSettled([nativeBindings.mutate()])
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Could not create native binding",
+          : "Couldn't create the link",
       )
     } finally {
       operationLocks.current.binding = false
@@ -426,7 +428,7 @@ export default function CapabilityMarketplacePage() {
       )
       if (result.deleted !== true)
         throw new Error("The server did not confirm binding removal.")
-      toast.success("Native capability binding removed")
+      toast.success("Link removed")
       await Promise.allSettled([nativeBindings.mutate()])
     } finally {
       operationLocks.current.binding = false
@@ -484,8 +486,8 @@ export default function CapabilityMarketplacePage() {
         throw new Error(
           "No package was returned. Refresh packages before installing again.",
         )
-      toast.success("Portable package stored", {
-        description: `Returned status: ${result.package.status ?? "Not reported"}. Direct execution stays disabled.`,
+      toast.success("Package added", {
+        description: `Status: ${plainLabel(result.package.status, "Not reported")}. ${result.package.status === "quarantined" ? "It can't be used until it is approved." : "Its scripts don't run."}`,
       })
       setZipFile(null)
       setZipSigningPublicKey("")
@@ -603,13 +605,13 @@ export default function CapabilityMarketplacePage() {
       setPublishValidation((current) => ({ ...current, [packageId]: report }))
       toast.success(
         report.readyForMarketplace
-          ? "Capability passes Marketplace preflight"
+          ? "Ready to publish"
           : "Capability needs changes before publishing",
         {
           description: report.readyForMarketplace
             ? report.warningCount
               ? `${report.warningCount} warning${report.warningCount === 1 ? "" : "s"} to review`
-              : "All required static checks passed"
+              : "All checks passed"
             : `${report.errorCount} blocking check${report.errorCount === 1 ? "" : "s"} failed`,
         },
       )
@@ -762,7 +764,7 @@ export default function CapabilityMarketplacePage() {
     try {
       const result = await mcpAdminApi.patchServer(serverId, enabled)
       if (result.server?.enabled !== enabled)
-        throw new Error("The server did not confirm this MCP server state.")
+        throw new Error("The server did not confirm this change.")
       toast.success(enabled ? "MCP server approved" : "MCP server disabled")
       // Disabling a server also disables its tools in the backend. Refresh both
       // views so stale enabled tools are not presented as executable.
@@ -855,7 +857,7 @@ export default function CapabilityMarketplacePage() {
           "No installed package was returned. Refresh the package list before trying again.",
         )
       toast.success("Capability package created", {
-        description: `Returned status: ${result.package.status ?? "Not reported"}`,
+        description: `Status: ${plainLabel(result.package.status, "Not reported")}`,
       })
       await Promise.allSettled([candidates.mutate(), packages.mutate()])
     } finally {
@@ -878,8 +880,8 @@ export default function CapabilityMarketplacePage() {
       )
       toast.success("Capability version restored", {
         description: result.requiresReview
-          ? "The restored package is quarantined and requires review before use."
-          : `Returned status: ${result.package?.status ?? result.status ?? "Not reported"}`,
+          ? "An admin must review it before use."
+          : `Status: ${plainLabel(result.package?.status ?? result.status, "Not reported")}`,
       })
       await Promise.allSettled([packages.mutate(), packageVersions.mutate()])
     } finally {
@@ -916,7 +918,7 @@ export default function CapabilityMarketplacePage() {
       )
       toast.success("Marketplace draft created", {
         description:
-          "Review the listing, then submit it through Gravitre's existing publisher review flow.",
+          "Review the listing, then submit it.",
       })
       router.push(
         `/marketplace/assets/${encodeURIComponent(result.asset.slug)}`,
@@ -957,9 +959,9 @@ export default function CapabilityMarketplacePage() {
         data-composition="manage"
       >
         <GravitrePageHeader
-          eyebrow="Gravitre Marketplace"
+          eyebrow="Marketplace"
           title="Capabilities"
-          description="Install and govern portable skills, plugins, and MCP capability packages while Gravitre retains execution, approval, and verification control."
+          description="Skills, plugins and tool servers your agents can use."
           icon={<Package className="h-5 w-5" />}
           actions={
             <Button onClick={() => setMcpConnectOpen(true)}>
@@ -983,7 +985,7 @@ export default function CapabilityMarketplacePage() {
               <WorkSectionErrorCard
                 key={name}
                 title={`Could not refresh ${name.toLowerCase()}`}
-                message="Loaded evidence remains available."
+                message="You're seeing the last loaded list."
                 onRetry={() => void result.mutate()}
               />
             ))}
@@ -994,7 +996,7 @@ export default function CapabilityMarketplacePage() {
               icon={<Package className="h-4 w-4" />}
             />
             <GravitreMetric
-              label="Reasoning selections · 30d"
+              label="Times used in 30 days"
               value={usage.data?.reasoningSelections ?? "Not reported"}
               icon={<CheckCircle2 className="h-4 w-4" />}
             />
@@ -1049,20 +1051,19 @@ export default function CapabilityMarketplacePage() {
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                           <div className="min-w-0">
                             <p
-                              className="truncate text-sm font-medium text-foreground"
+                              className="break-words text-sm font-medium text-foreground"
                               title={server.server_name}
                             >
                               {server.server_name}
                             </p>
-                            <p className="mt-1 truncate text-xs text-muted-foreground">
+                            <p className="mt-1 break-words text-xs text-muted-foreground">
                               {server.server_url}
                             </p>
                             <p className="mt-1 text-[11px] text-muted-foreground">
-                              {server.transport} ·{" "}
-                              {server.activation_state ?? "pending review"} ·{" "}
+                              {plainLabel(server.activation_state, "Waiting for review")} ·{" "}
                               {server.enabled
-                                ? "server enabled"
-                                : "server disabled"}
+                                ? "on"
+                                : "off"}
                             </p>
                             {server.auth_type !== "none" ? (
                               <div className="mt-2 grid max-w-xl gap-2 sm:grid-cols-[1fr_auto_auto]">
@@ -1157,7 +1158,7 @@ export default function CapabilityMarketplacePage() {
                                     ? "Disable this MCP server?"
                                     : "Approve this MCP server?",
                                   description:
-                                    "This changes server availability. Tool enablement and write approval policies remain separate controls.",
+                                    "You choose its tools and approvals separately.",
                                   actionLabel: server.enabled
                                     ? "Disable server"
                                     : "Approve server",
@@ -1186,19 +1187,19 @@ export default function CapabilityMarketplacePage() {
                                 >
                                   <div className="min-w-0">
                                     <p
-                                      className="truncate text-xs font-medium text-foreground"
+                                      className="break-words text-xs font-medium text-foreground"
                                       title={tool.tool_name}
                                     >
                                       {tool.tool_name}
                                     </p>
                                     <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                      {tool.capability_tier} ·{" "}
+                                      {plainLabel(tool.capability_tier)} ·{" "}
                                       {tool.requires_approval === true
                                         ? "approval required"
                                         : tool.requires_approval === false
                                           ? "no write approval required"
                                           : "approval policy not reported"}{" "}
-                                      · {tool.risk_level ?? "unrated"} risk
+                                      · {plainLabel(tool.risk_level, "Not rated").toLowerCase()} risk
                                     </p>
                                   </div>
                                   <Button
@@ -1213,7 +1214,7 @@ export default function CapabilityMarketplacePage() {
                                         title: tool.enabled
                                           ? "Disable this tool?"
                                           : "Enable this tool?",
-                                        description: `${tool.tool_name} will be ${tool.enabled ? "disabled" : "enabled"}. Server availability and backend approval policy also govern execution.`,
+                                        description: `${tool.tool_name} will be ${tool.enabled ? "disabled" : "enabled"}. The server must be on, and approval rules still apply.`,
                                         actionLabel: tool.enabled
                                           ? "Disable tool"
                                           : "Enable tool",
@@ -1248,7 +1249,7 @@ export default function CapabilityMarketplacePage() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-medium text-foreground">
-                      Official skills & plugins
+                      Official skills and plugins
                     </h2>
                     <span className="rounded border border-divide px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                       Admin only
@@ -1282,8 +1283,7 @@ export default function CapabilityMarketplacePage() {
               {communityCatalog.error ? (
                 <div className="rounded border border-destructive/30 bg-destructive/5 p-3 text-center text-xs text-destructive">
                   <Illustration name="moment-error" width={130} className="mx-auto mb-3" />
-                  Official catalog discovery is temporarily unavailable.
-                  Installed and staged capabilities remain unaffected.
+                  The official catalog isn&apos;t available right now. What you installed still works.
                 </div>
               ) : (
                 <>
@@ -1299,7 +1299,7 @@ export default function CapabilityMarketplacePage() {
                         >
                           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-medium text-foreground">
+                              <p className="break-words text-sm font-medium text-foreground">
                                 {source.name}
                               </p>
                               <p className="mt-1 text-xs text-muted-foreground">
@@ -1318,8 +1318,8 @@ export default function CapabilityMarketplacePage() {
                               }
                             >
                               {communityBusy === source.key
-                                ? "Staging…"
-                                : "Stage for review"}
+                                ? "Sending…"
+                                : "Send for review"}
                             </Button>
                           </div>
                         </div>
@@ -1329,7 +1329,7 @@ export default function CapabilityMarketplacePage() {
 
                   {communityCatalog.isLoading ? (
                     <p className="text-xs text-muted-foreground">
-                      Loading official capability catalogs…
+                      Loading official skills and plugins…
                     </p>
                   ) : communityItems.length === 0 ? (
                     <GravitreEmpty
@@ -1339,7 +1339,7 @@ export default function CapabilityMarketplacePage() {
                           ? "No official skills or plugins match your search"
                           : "No official skills or plugins discovered"
                       }
-                      hint="Catalog availability is independent from installed capabilities. Retry discovery or add a private Git catalog below."
+                      hint="Try again, or add your own catalog below."
                     />
                   ) : (
                     <div className="max-h-[420px] overflow-y-auto rounded border border-divide">
@@ -1351,17 +1351,17 @@ export default function CapabilityMarketplacePage() {
                           >
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
-                                <p className="truncate text-sm font-medium text-foreground">
+                                <p className="break-words text-sm font-medium text-foreground">
                                   {item.name}
                                 </p>
                                 <span className="rounded border border-divide px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                  {item.kind}
+                                  {plainLabel(item.kind)}
                                 </span>
                                 <span className="rounded border border-divide px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                   {item.publisher}
                                 </span>
                               </div>
-                              <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                              <p className="mt-0.5 break-words text-[11px] text-muted-foreground">
                                 {item.packagePath}
                               </p>
                             </div>
@@ -1376,8 +1376,7 @@ export default function CapabilityMarketplacePage() {
 
                   {(communityCatalog.data?.errors ?? []).length ? (
                     <p className="text-[11px] text-warning">
-                      Some official sources could not be refreshed. Gravitre did
-                      not substitute unverified community sources.
+                      Some official sources couldn&apos;t be refreshed.
                     </p>
                   ) : null}
                 </>
@@ -1388,32 +1387,30 @@ export default function CapabilityMarketplacePage() {
           <GravitreSurface>
             <details>
               <summary className="cursor-pointer text-sm font-medium text-foreground">
-                Build portable capabilities for Gravitre
+                Build your own
               </summary>
               <p className="mt-2 text-xs text-muted-foreground">
-                Use the same open package model Gravitre consumes: Agent Skills,
-                MCP declarations, and Gravitre plugin manifests.
+                Package a skill, a plugin or a tool server.
               </p>
               {developerKit.data ? (
                 <div className="mt-3 grid gap-3 lg:grid-cols-3">
                   <div className="rounded border border-divide p-3">
                     <p className="text-xs font-medium text-foreground">
-                      Manifest
+                      Package format
                     </p>
-                    <p className="mt-1 font-mono text-[11px] text-muted-foreground">
-                      {developerKit.data.manifestSchema} · v
-                      {developerKit.data.schemaVersion}
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Version {developerKit.data.schemaVersion}
                     </p>
                   </div>
                   <div className="rounded border border-divide p-3">
                     <p className="text-xs font-medium text-foreground">
-                      Native activation
+                      Turning it on
                     </p>
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       {Object.entries(
                         developerKit.data.supportedPortableActivation,
                       )
-                        .map(([key, value]) => `${key}: ${value}`)
+                        .map(([key, value]) => `${plainLabel(key)}: ${plainLabel(String(value)).toLowerCase()}`)
                         .join(" · ")}
                     </p>
                   </div>
@@ -1424,7 +1421,7 @@ export default function CapabilityMarketplacePage() {
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       {Object.entries(developerKit.data.distribution)
                         .filter(([, enabled]) => enabled)
-                        .map(([key]) => key)
+                        .map(([key]) => plainLabel(key))
                         .join(" · ")}
                     </p>
                   </div>
@@ -1438,11 +1435,10 @@ export default function CapabilityMarketplacePage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-sm font-medium text-foreground">
-                    Capability usage · last 30 days
+                    Used in the last 30 days
                   </h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Privacy-minimized adoption telemetry. Prompt and skill
-                    contents are not stored.
+                    Prompts and skill contents are not stored.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
@@ -1466,9 +1462,7 @@ export default function CapabilityMarketplacePage() {
                   Import a skill or plugin ZIP
                 </h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Gravitre inspects the package before installation. Scripts
-                  remain inert and cannot bypass approvals or verified
-                  execution.
+                  Gravitre checks the package first. Its scripts don&apos;t run.
                 </p>
                 <div className="mt-3 max-w-xl">
                   <Label htmlFor="portable-capability-zip">Package ZIP</Label>
@@ -1488,9 +1482,7 @@ export default function CapabilityMarketplacePage() {
                     Signed package verification (optional)
                   </summary>
                   <p className="mt-2 text-xs text-muted-foreground">
-                    Provide both values to verify the ZIP at install time. A
-                    valid signature proves package integrity; publisher trust is
-                    evaluated separately.
+                    Add both to check that the package wasn&apos;t changed.
                   </p>
                   <div className="mt-3 space-y-3">
                     <div>
@@ -1575,8 +1567,8 @@ export default function CapabilityMarketplacePage() {
                 </div>
                 <p className="mt-2">
                   {zipInspection.installationAllowed
-                    ? "Policy check passed. Installation still remains subject to Gravitre runtime permissions and verification."
-                    : "Installation is blocked by the current license or security policy."}
+                    ? "Passed your policy checks."
+                    : "Your license or security policy blocks this package."}
                 </p>
               </div>
             ) : null}
@@ -1588,11 +1580,10 @@ export default function CapabilityMarketplacePage() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <h2 className="text-sm font-medium text-foreground">
-                      Installed portable capabilities
+                      Installed
                     </h2>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Agent Skills, Claude/OpenAI-style plugins, MCP packages,
-                      connectors, agents, plays, templates, and event triggers.
+                      Skills, plugins and tool servers in your workspace.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -1635,8 +1626,8 @@ export default function CapabilityMarketplacePage() {
                 <div className="p-4">
                   <GravitreEmpty
                     illustration="moment-welcome"
-                    title="No portable capabilities installed"
-                    hint="Inspect a package first, then install only what passes your organization policy."
+                    title="Nothing installed yet"
+                    hint="Installed skills and plugins appear here."
                   />
                 </div>
               ) : filteredPackageRows.length === 0 ? (
@@ -1657,7 +1648,7 @@ export default function CapabilityMarketplacePage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <p
-                            className="min-w-0 truncate text-sm font-medium text-foreground"
+                            className="min-w-0 break-words text-sm font-medium text-foreground"
                             title={item.name}
                           >
                             {item.name}
@@ -1695,12 +1686,12 @@ export default function CapabilityMarketplacePage() {
                           ) : null}
                         </div>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          {item.description || "No description provided."}
+                          {plainListingText(item.description) || "No description provided."}
                         </p>
                         <p className="mt-1 text-xs text-muted-foreground">
                           License: {item.license ?? "Review required"} · Risk:{" "}
                           {riskLabel(item.risk_level)} · Status:{" "}
-                          {item.status ?? "installed"}
+                          {plainLabel(item.status, "Installed")}
                         </p>
                         {item.security_scan
                           ? (() => {
@@ -1720,7 +1711,7 @@ export default function CapabilityMarketplacePage() {
                         {item.id && publishValidation[item.id] ? (
                           <div className="mt-2 rounded border border-divide p-2 text-[11px] text-muted-foreground">
                             <p className="font-medium text-foreground">
-                              Marketplace preflight:{" "}
+                              Publishing check:{" "}
                               {publishValidation[item.id].readyForMarketplace
                                 ? "ready"
                                 : "changes required"}
@@ -1728,7 +1719,7 @@ export default function CapabilityMarketplacePage() {
                             <p className="mt-0.5">
                               {publishValidation[item.id].errorCount} errors ·{" "}
                               {publishValidation[item.id].warningCount} warnings
-                              · no package code executed
+                              
                             </p>
                             {publishValidation[item.id].checks.some(
                               (check) => !check.passed,
@@ -1746,12 +1737,12 @@ export default function CapabilityMarketplacePage() {
                       </div>
                       <div className="flex min-w-0 flex-col gap-2 lg:max-w-[min(100%,20rem)] lg:shrink-0 lg:items-end">
                         {item.publisher_name ? (
-                          <p className="max-w-full truncate text-[11px] text-muted-foreground">
+                          <p className="max-w-full break-words text-[11px] text-muted-foreground">
                             {item.publisher_name}
                           </p>
                         ) : null}
                         {item.content_digest ? (
-                          <p className="max-w-full truncate font-mono text-[11px] text-muted-foreground">
+                          <p className="max-w-full break-words font-mono text-[11px] text-muted-foreground">
                             {item.content_digest}
                           </p>
                         ) : null}
@@ -1769,7 +1760,7 @@ export default function CapabilityMarketplacePage() {
                                 onClick={() =>
                                   setDecision({
                                     title: "Approve this capability?",
-                                    description: `${item.name} will become available for native use. Existing license and risk checks still apply.`,
+                                    description: `${item.name} can be used in your workspace. License and risk checks still apply.`,
                                     actionLabel: "Approve capability",
                                     onConfirm: () =>
                                       reviewPackage(item.id!, "installed"),
@@ -1786,7 +1777,7 @@ export default function CapabilityMarketplacePage() {
                                 onClick={() =>
                                   setDecision({
                                     title: "Quarantine this capability?",
-                                    description: `${item.name} will be marked quarantined. Review linked agents and workflows before changing availability.`,
+                                    description: `${item.name} can't be used until an admin approves it again. Check the agents and workflows that use it.`,
                                     actionLabel: "Quarantine capability",
                                     destructive: true,
                                     onConfirm: () =>
@@ -1831,8 +1822,8 @@ export default function CapabilityMarketplacePage() {
                                 title={
                                   publishValidation[item.id]
                                     ?.readyForMarketplace
-                                    ? "Create a canonical Marketplace draft"
-                                    : "Run Validate and resolve all blocking preflight checks first"
+                                    ? "Create a Marketplace draft"
+                                    : "Run Validate and fix any problems first"
                                 }
                                 onClick={() =>
                                   void createMarketplaceDraft(item)
@@ -1864,7 +1855,7 @@ export default function CapabilityMarketplacePage() {
                               onClick={() =>
                                 setDecision({
                                   title: "Disable this capability?",
-                                  description: `${item.name} will be marked disabled. Review linked agents and workflows before changing availability.`,
+                                  description: `${item.name} will be turned off. Check the agents and workflows that use it.`,
                                   actionLabel: "Disable capability",
                                   destructive: true,
                                   onConfirm: () =>
@@ -1890,8 +1881,7 @@ export default function CapabilityMarketplacePage() {
                   Private Git marketplace
                 </h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Add an organization-owned GitHub capability catalog. New
-                  packages remain approval-gated.
+                  Add your own GitHub catalog. New packages need approval.
                 </p>
               </div>
               <form className="space-y-3" onSubmit={addMarketplace}>
@@ -1954,8 +1944,7 @@ export default function CapabilityMarketplacePage() {
                       Auto-sync catalog
                     </span>
                     <span className="block text-[11px] text-muted-foreground">
-                      Periodically discover changes. New packages are still
-                      staged for review before installation.
+                      Look for new packages. Each one still needs review.
                     </span>
                   </span>
                 </label>
@@ -1981,7 +1970,7 @@ export default function CapabilityMarketplacePage() {
                         <p className="text-sm font-medium text-foreground">
                           {source.name}
                         </p>
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        <p className="mt-0.5 break-words text-xs text-muted-foreground">
                           {source.repository_url}
                         </p>
                         <p className="mt-1 text-[11px] text-muted-foreground">
@@ -2018,10 +2007,7 @@ export default function CapabilityMarketplacePage() {
                   Trusted publisher keys
                 </h3>
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  Trust a publisher&apos;s public signing key for this
-                  organization. Optionally link the key to an existing
-                  Marketplace publisher slug so Gravitre can distinguish org
-                  trust from platform verification.
+                  Packages signed with this key are marked as trusted.
                 </p>
                 {isAdmin ? (
                   <form
@@ -2050,8 +2036,8 @@ export default function CapabilityMarketplacePage() {
                       onChange={(event) =>
                         setTrustedPublisherMarketplaceSlug(event.target.value)
                       }
-                      placeholder="Marketplace publisher slug (optional)"
-                      aria-label="Marketplace publisher slug"
+                      placeholder="Publisher web address name (optional)"
+                      aria-label="Publisher web address name (optional)"
                     />
                     <Button
                       type="submit"
@@ -2077,9 +2063,7 @@ export default function CapabilityMarketplacePage() {
                         <p className="text-xs font-medium text-foreground">
                           {publisher.publisher_name}
                         </p>
-                        <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-                          {publisher.key_fingerprint}
-                        </p>
+                        <SupportReference ids={{ "Key fingerprint": publisher.key_fingerprint }} />
                       </li>
                     ))}
                   </ul>
@@ -2091,20 +2075,18 @@ export default function CapabilityMarketplacePage() {
           <GravitreSurface>
             <div className="flex flex-col gap-1">
               <h2 className="text-sm font-medium text-foreground">
-                Native component bindings
+                Link to your workspace
               </h2>
               <p className="text-xs text-muted-foreground">
-                Bind declared package agents, plays, templates, and triggers to
-                existing Gravitre entities. Bindings never create or execute
-                targets.
+                Link items in a package to agents, plays and workflows you already have. Linking doesn&apos;t run anything.
               </p>
             </div>
             {bindablePackages.length === 0 ? (
               <div className="mt-4">
                 <GravitreEmpty
                   illustration="moment-focus-time"
-                  title="No native-bindable declarations"
-                  hint="Installed packages with agent, play, template, or trigger declarations will appear here."
+                  title="Nothing to link"
+                  hint="Packages that include agents or plays appear here."
                 />
               </div>
             ) : (
@@ -2154,13 +2136,13 @@ export default function CapabilityMarketplacePage() {
                       )
                     }}
                   >
-                    <option value="">Select declaration</option>
+                    <option value="">Select an item</option>
                     {bindingComponents.map((row) => (
                       <option
                         key={`${row.kind}:${row.name}`}
                         value={`${row.kind}:${row.name}`}
                       >
-                        {row.kind} · {row.name}
+                        {plainLabel(row.kind)} · {row.name}
                       </option>
                     ))}
                   </select>
@@ -2188,7 +2170,7 @@ export default function CapabilityMarketplacePage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="native-binding-target-id">
-                    Existing target ID / key
+                    Item to link
                   </Label>
                   <div className="flex gap-2">
                     <Input
@@ -2197,7 +2179,7 @@ export default function CapabilityMarketplacePage() {
                       onChange={(event) =>
                         setBindingTargetId(event.target.value)
                       }
-                      placeholder="Existing Gravitre ID or Play key"
+                      placeholder="Paste its ID from the address bar"
                       disabled={!bindingTargetType}
                     />
                     {isAdmin ? (
@@ -2221,7 +2203,7 @@ export default function CapabilityMarketplacePage() {
             {bindingPackageId && (nativeBindings.data?.items ?? []).length ? (
               <div className="mt-4 border-t border-divide pt-3">
                 <p className="mb-2 text-xs font-medium text-muted-foreground">
-                  Current bindings
+                  Current links
                 </p>
                 <ul className="space-y-2">
                   {(nativeBindings.data?.items ?? []).map((binding) => (
@@ -2231,13 +2213,12 @@ export default function CapabilityMarketplacePage() {
                     >
                       <div className="text-xs">
                         <p className="font-medium text-foreground">
-                          {binding.component_kind} · {binding.component_name}
+                          {plainLabel(binding.component_kind)} · {binding.component_name}
                         </p>
                         <p className="mt-0.5 text-muted-foreground">
-                          {binding.target_type.replace(/_/g, " ")} ·{" "}
-                          {binding.target_id} ·{" "}
-                          {binding.enabled ? "active" : "disabled"}
+                          {plainLabel(binding.target_type)} · {binding.enabled ? "On" : "Off"}
                         </p>
+                        <SupportReference ids={{ "Linked to": binding.target_id }} />
                       </div>
                       {isAdmin ? (
                         <Button
@@ -2247,9 +2228,9 @@ export default function CapabilityMarketplacePage() {
                           disabled={bindingBusy}
                           onClick={() =>
                             setDecision({
-                              title: "Remove this native binding?",
-                              description: `Remove binding ${binding.id} from this package. The target entity is retained.`,
-                              actionLabel: "Remove binding",
+                              title: "Remove this link?",
+                              description: "The item itself is kept.",
+                              actionLabel: "Remove link",
                               destructive: true,
                               onConfirm: () => deleteNativeBinding(binding.id),
                             })
@@ -2270,11 +2251,10 @@ export default function CapabilityMarketplacePage() {
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-divide px-4 py-3">
                 <div>
                   <h2 className="text-sm font-medium text-foreground">
-                    Capability version history
+                    Version history
                   </h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Immutable package snapshots. Rollback restores the selected
-                    package content and inert resources.
+                    Restore an earlier version of this package.
                   </p>
                 </div>
                 <Button
@@ -2294,8 +2274,8 @@ export default function CapabilityMarketplacePage() {
                 <div className="p-4">
                   <GravitreEmpty
                     illustration="moment-focus-time"
-                    title="No version snapshots yet"
-                    hint="A snapshot is recorded when this capability is installed or updated."
+                    title="No earlier versions"
+                    hint="A version is saved each time you install or update it."
                   />
                 </div>
               ) : (
@@ -2309,10 +2289,7 @@ export default function CapabilityMarketplacePage() {
                         <p className="text-sm font-medium text-foreground">
                           {version.package_version || "Unversioned package"}
                         </p>
-                        <p className="mt-0.5 max-w-2xl truncate font-mono text-[11px] text-muted-foreground">
-                          {version.content_digest ||
-                            "No content digest recorded"}
-                        </p>
+                        
                         {version.recorded_at ? (
                           <p className="mt-1 text-[11px] text-muted-foreground">
                             Recorded{" "}
@@ -2328,7 +2305,7 @@ export default function CapabilityMarketplacePage() {
                           onClick={() =>
                             setDecision({
                               title: "Restore this package version?",
-                              description: `Restore version ${version.id}. The returned review policy determines whether it can be used immediately.`,
+                              description: "It may need review before it can be used.",
                               actionLabel: "Restore version",
                               onConfirm: () =>
                                 rollbackVersion(historyPackageId, version.id),
@@ -2352,11 +2329,10 @@ export default function CapabilityMarketplacePage() {
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-divide px-4 py-3">
               <div>
                 <h2 className="text-sm font-medium text-foreground">
-                  Marketplace review queue
+                  Waiting for review
                 </h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Repository sync only discovers packages. Review is required
-                  before installation.
+                  Approve a package before you install it.
                 </p>
               </div>
               <span className="text-xs text-muted-foreground">
@@ -2367,8 +2343,8 @@ export default function CapabilityMarketplacePage() {
               <div className="p-4">
                 <GravitreEmpty
                   illustration="moment-all-clear"
-                  title="No capability candidates"
-                  hint="Sync a Git marketplace to discover skills and plugins for review."
+                  title="Nothing to review"
+                  hint="New packages from your catalogs appear here."
                 />
               </div>
             ) : (
@@ -2387,11 +2363,11 @@ export default function CapabilityMarketplacePage() {
                           {candidate.package_format.replace(/_/g, " ")}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {candidate.status.replace(/_/g, " ")}
+                          {plainLabel(candidate.status)}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {candidate.description || candidate.package_path}
+                        {plainListingText(candidate.description) || "No description provided."}
                       </p>
                       <p className="mt-1 text-[11px] text-muted-foreground">
                         License: {candidate.license ?? "Review required"} ·
@@ -2449,10 +2425,10 @@ export default function CapabilityMarketplacePage() {
                             disabled={packageBusy === candidate.id}
                             onClick={() =>
                               setDecision({
-                                title: "Install this capability candidate?",
+                                title: "Install this package?",
                                 description:
-                                  "Create a package from this reviewed candidate. Package status, binding and MCP enablement are separate steps.",
-                                actionLabel: "Install candidate",
+                                  "You turn on its tools separately.",
+                                actionLabel: "Install package",
                                 onConfirm: () => installCandidate(candidate.id),
                               })
                             }
@@ -2477,7 +2453,7 @@ export default function CapabilityMarketplacePage() {
             <DialogHeader>
               <DialogTitle>Connect an MCP server</DialogTitle>
               <DialogDescription>
-                Gravitre connects over Streamable HTTP. The server must be reachable on the public internet.
+                The server must be reachable on the internet.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-1.5">

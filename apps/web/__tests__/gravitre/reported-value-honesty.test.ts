@@ -11,7 +11,7 @@ describe("reported values stay reported", () => {
     expect(src).toMatch(/function parseReportedNumber/)
     expect(src).toMatch(/function normalizeOverview\(payload: unknown\): MetricsOverview \| null/)
     expect(src).toMatch(/if \(!payload \|\| typeof payload !== "object"\) return null/)
-    expect(src).toMatch(/Not reported/)
+    expect(src).toMatch(/Not available/)
     expect(src).toMatch(/WorkSectionErrorCard/)
     expect(src).not.toMatch(/const empty: MetricsOverview = \{[\s\S]*totalRuns: 0/)
   })

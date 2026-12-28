@@ -127,7 +127,7 @@ function buildElements(
 }
 
 function RelationshipGraphCanvasInner({ workspace }: { workspace: RelationshipsWorkspaceState }) {
-  const { filtered, nodes, labelFor, selection, setSelection, expandedClusters, pinnedIds, neighborhoodOn } = workspace
+  const { relationships, filtered, nodes, labelFor, selection, setSelection, expandedClusters, pinnedIds, neighborhoodOn } = workspace
 
   const elements = useMemo(() => {
     const built = buildElements(filtered, nodes, labelFor)
@@ -206,9 +206,9 @@ function RelationshipGraphCanvasInner({ workspace }: { workspace: RelationshipsW
 
   if (filtered.length === 0 && nodes.length === 0) {
     return (
-      <div className="flex h-full min-h-[420px] items-center justify-center p-8 text-center">
+      <div className="flex h-full min-h-[200px] items-center justify-center p-8 text-center">
         <p className="max-w-md text-sm leading-relaxed text-[color:var(--g-text-muted)]">
-          No graph data yet. Add organization knowledge or wait for learned relationships to appear.
+          {relationships.length > 0 ? "Nothing matches these filters." : "Nothing here yet. Links appear as Gravitre learns from your work. You can also add a customer, person or product."}
         </p>
       </div>
     )
@@ -224,7 +224,7 @@ function RelationshipGraphCanvasInner({ workspace }: { workspace: RelationshipsW
         onSelectionChange={onSelectionChange}
         nodeTypes={relationshipNodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
+        fitViewOptions={{ padding: 0.1, minZoom: 0.55, maxZoom: 1.2 }}
         minZoom={0.2}
         maxZoom={1.5}
         // Let a plain scroll move the page; Ctrl + scroll or a pinch still zooms.
@@ -234,12 +234,13 @@ function RelationshipGraphCanvasInner({ workspace }: { workspace: RelationshipsW
       >
         <Background gap={22} size={1} color="var(--divide)" />
         <Controls showInteractive={false} className="!shadow-[var(--np-shadow)]" />
-        <MiniMap
+                {/* A small graph fits on screen, and the overview would only cover it. */}
+        {flowNodes.length > 12 ? <MiniMap
           pannable
           zoomable
           className="!rounded-[var(--np-radius-md)] !border-divide !bg-[color:var(--g-surface-1)]/95 !shadow-[var(--np-shadow)]"
           maskColor="color-mix(in srgb, var(--foreground) 6%, transparent)"
-        />
+        /> : null}
       </ReactFlow>
       <RelationshipLegend />
     </div>

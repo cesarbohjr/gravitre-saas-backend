@@ -94,7 +94,7 @@ export function MemoryPipeline({
       id="memory-pipeline-heading"
       title="How a memory is earned"
       titleSize="lg"
-      lead="Patterns that repeat across runs become candidates. You decide what the whole organization remembers."
+      lead="You decide what the whole organization remembers."
       bodyClassName="mt-5 space-y-5"
       aside={
         agentsLoaded ? (
@@ -134,7 +134,7 @@ export function MemoryPipeline({
         <StageArrow />
         <Stage index="03" label="Needs review" value={pipeline.needsReview} hint="Candidates waiting for a person" tone="review" />
         <StageArrow />
-        <Stage index="04" label="Org memory" value={pipeline.orgMemory} hint="Used by every agent and answer" tone="done" />
+        <Stage index="04" label="Shared memory" value={pipeline.orgMemory} hint="Used by every agent and answer" tone="done" />
       </div>
 
       <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 bg-[color:var(--g-surface-2)] px-4 py-3 text-[13px] text-[color:var(--g-text-secondary)]", KNOWLEDGE_STAT)}>

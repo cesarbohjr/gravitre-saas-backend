@@ -8,6 +8,7 @@
  * /api/msp/program; wholesale amounts are read from the configured Stripe
  * Prices, never invented.
  */
+import { SupportReference } from "@/components/gravitre/support-reference"
 import { confirmDialog } from "@/components/agents/overlays/confirm"
 import { useId, useMemo, useRef, useState, type MouseEvent } from "react"
 import Link from "next/link"
@@ -32,7 +33,6 @@ import { classifyWriteFailure } from "@/lib/write-outcome"
 import { invalidateOrgCache, setSelectedOrgInStorage } from "@/lib/org-context"
 import {
   MSP_DOCS_HREF,
-  MSP_EARNING_COPY,
   MSP_PLAN_OPTIONS,
   accessLevelLabel,
   billingStateCopy,
@@ -98,15 +98,15 @@ export function MspHowItWorks() {
   const steps = [
     {
       title: "1. Add a client",
-      body: "Create a new workspace for them, or link one they already have. Linking waits for their owner to approve.",
+      body: "Create a workspace for them, or link theirs. Their owner has to approve a link.",
     },
     {
       title: "2. Start wholesale billing",
-      body: "With your first client, start one subscription. Each active client adds its plan's wholesale price, prorated.",
+      body: "One subscription covers every active client. Each adds its plan's wholesale price, prorated.",
     },
     {
       title: "3. Bill your client",
-      body: "Set your own price per client here, then invoice them from your own system. Download a statement each month.",
+      body: "Set your own price here, then invoice them yourself. Download a statement each month.",
     },
   ]
   return (
@@ -154,9 +154,6 @@ function NotPartner({ overview, onEnrolled }: { overview: MspOverview; onEnrolle
           <HandCoins size={18} aria-hidden />
           <h3>Resell Gravitre to your clients</h3>
         </div>
-        <p className="gs-sub" style={{ margin: 0 }}>
-          For managed service providers and agencies. {MSP_EARNING_COPY}
-        </p>
         <MspHowItWorks />
         {overview.can_enroll ? (
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -177,6 +174,12 @@ function NotPartner({ overview, onEnrolled }: { overview: MspOverview; onEnrolle
       </section>
     </div>
   )
+}
+
+/** "2026-12-01" → "Dec 1", read as a calendar day so the time zone can't shift it. */
+function shortDay(value: string): string {
+  const day = new Date(`${value.slice(0, 10)}T00:00:00Z`)
+  return Number.isNaN(day.getTime()) ? value : day.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
 }
 
 function syncToast(billing: BillingSync | undefined) {
@@ -313,11 +316,7 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
 
   return (
     <div style={{ display: "grid", gap: 16 }} data-review-surface="msp-clients">
-      <p className="gs-sub" style={{ margin: 0 }}>
-        {MSP_EARNING_COPY}
-      </p>
-
-      {held ? (
+            {held ? (
         <div role="alert" data-testid="msp-create-held">
           <SetNote tone="amber">
             <b>We couldn&apos;t confirm whether {held.name} was created.</b> It may already exist as a workspace you own,
@@ -358,7 +357,7 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
             {wholesaleInterval === "year" ? (
               <p className="gs-sub">Annual wholesale per client: {MSP_PLAN_OPTIONS.map(({ code, name }) => {
                 const quote = overview.wholesale.annual_prices?.[code]
-                return `${name}: ${quote ? formatCents(quote.annual_cents, quote.currency) : "Not configured"}`
+                return `${name}: ${quote ? formatCents(quote.annual_cents, quote.currency) : "Not available yet"}`
               }).join(" · ")}. Billed upfront.</p>
             ) : null}
             <button type="button" className="gs-btn dark sm" disabled={busy} onClick={() => void startBilling()}>
@@ -426,7 +425,7 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
         ) : clients.length === 0 ? (
           <div className="gs-empty" style={{ display: "grid", gap: 14 }}>
             <b>No clients yet</b>
-            <p>Here is how it works, start to finish.</p>
+            
             <MspHowItWorks />
             <div>
               <button type="button" className="gs-btn dark sm" onClick={openAdd}>
@@ -480,7 +479,7 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
         )}
         {clients.some((row) => row.attachment_verified === false) ? (
           <div className="gs-foot" role="status">
-            Some client attachments need review. Totals exclude these clients. Review the workspace before detaching or linking it again.
+            Some client links need review and aren’t in the totals. Check the workspace before you detach or link it again.
           </div>
         ) : null}
         {data?.truncated ? (
@@ -489,7 +488,7 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
       </section>
 
       <p className="orgs-docs gs-sub">
-        Amounts are per month. Usage is for {data ? `${data.period.start} to ${data.period.end}` : "this month"}.{" "}
+        Usage is for {data ? `${shortDay(data.period.start)} to ${shortDay(data.period.end)}` : "this month"}.{" "}
         <Link href={MSP_DOCS_HREF} className="gs-link">
           How the partner program works
         </Link>
@@ -529,9 +528,10 @@ function ClientRow({
   return (
     <div className="gs-row" role="row" data-client-id={row.id}>
       <div className="gs-td" role="cell">
-        <div className="t">{row.name ?? `Workspace ${row.client_org_id.slice(0, 8)}`}</div>
+        <div className="t">{row.name ?? "Unnamed workspace"}</div>
+        {row.name ? null : <SupportReference ids={{ Workspace: row.client_org_id }} />}
         <div className="s">
-          {attachmentHeld ? "Workspace link was not confirmed" : pending ? "Their owner needs to approve" : `${accessLevelLabel(row.access_level)}${row.origin === "created" ? " · created by you" : ""}`}
+          {attachmentHeld ? "We couldn’t confirm this link" : pending ? "Their owner needs to approve" : `${accessLevelLabel(row.access_level)}${row.origin === "created" ? " · created by you" : ""}`}
         </div>
         <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
           {row.can_open && !attachmentHeld ? (
@@ -554,7 +554,7 @@ function ClientRow({
       </div>
       <div className="gs-td" role="cell">
         <SetPill tone={attachmentHeld ? "amber" : row.status === "active" ? "green" : row.status === "detached" ? "neutral" : "amber"}>
-          {attachmentHeld ? "Attachment needs review" : clientStatusLabel(row.status)}
+          {attachmentHeld ? "Link needs review" : clientStatusLabel(row.status)}
         </SetPill>
       </div>
       <div className="gs-td" role="cell">

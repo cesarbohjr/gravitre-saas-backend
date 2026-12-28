@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -280,13 +281,13 @@ export function GoalWorkflowWizard({
     })
     if (!response.ok)
       throw new Error(
-        "Could not save this goal. Your edits are retained; try again.",
+        "Could not save this goal. Your edits are kept. Try again.",
       )
     const result = (await response.json()) as { goal?: { id?: string } }
     const saved = result.goal?.id || id
     if (!saved)
       throw new Error(
-        "The server did not return a saved goal. Check the goal list before trying again.",
+        "Couldn't confirm that the goal was saved. Check Goals before trying again.",
       )
     persistedId.current = saved
     setGoalId(saved)
@@ -326,7 +327,7 @@ export function GoalWorkflowWizard({
       })
       if (!response.ok)
         throw new Error(
-          "Your goal is saved as a draft. Plan generation failed; your context is retained for retry.",
+          "Your goal is saved as a draft, but the plan couldn't be made. Try again.",
         )
       const payload = (await response.json()) as Record<string, unknown>
       const savedPlanId =
@@ -338,7 +339,7 @@ export function GoalWorkflowWizard({
             : null
       if (!savedPlanId) {
         throw new Error(
-          "The planner responded but did not persist a proposal. Your goal remains saved; try generating again.",
+          "Your goal is saved, but the plan wasn't. Try again.",
         )
       }
       setPlanId(savedPlanId)
@@ -361,7 +362,7 @@ export function GoalWorkflowWizard({
         goalSummary: objective.trim(),
         steps: steps.map((s, i) => ({
           id: String(s.id ?? i),
-          name: String(s.title ?? s.name ?? "Unnamed proposed step"),
+          name: String(s.title ?? s.name ?? "Unnamed step"),
           description: String(s.why ?? s.description ?? s.title ?? s.name ?? ""),
           type: "task",
           status: typeof s.status === "string" ? s.status : null,
@@ -369,14 +370,14 @@ export function GoalWorkflowWizard({
         })),
         requiredConnectors: connectors.map((cid) => ({
           id: cid,
-          name: cid.replace(/_/g, " "),
+          name: plainLabel(cid, "App"),
           connected: connectionState(cid),
         })),
         // The planner does not assign agents yet; an empty list is not a count.
         requiredAgents: agents > 0 ? agents : null,
         approvalGates: gates.map((g, i) => ({
           stepId: String(g.stepId ?? i),
-          reason: String(g.reason ?? g.phase ?? "Approval policy"),
+          reason: String(g.reason ?? g.phase ?? "Approval"),
           required: typeof g.required === "boolean" ? g.required : null,
         })),
         estimatedRuntime:
@@ -413,7 +414,7 @@ export function GoalWorkflowWizard({
       })
       if (!response.ok)
         throw new Error(
-          "Could not approve the plan. The goal and proposal stay saved as a draft; try again.",
+          "Could not approve the plan. They are still saved as a draft. Try again.",
         )
       onGoalSaved?.()
       setStep(4)
@@ -453,7 +454,7 @@ export function GoalWorkflowWizard({
       const result = await workflowsApi.fromGoal({ ...body, requestId: attempt.requestId }, writeScope())
       if (!result.id) {
         throw new Error(
-          "The goal and proposal are saved, but the server did not return a workflow. Try opening the builder again.",
+          "Your goal and plan are saved, but the workflow couldn't be opened. Try again.",
         )
       }
       draftAttempt.current = null
@@ -499,12 +500,11 @@ export function GoalWorkflowWizard({
               <div style={{ display: "flex", alignItems: "flex-start", gap: 16 }}>
                 <div style={{ flex: "1 1 auto", minWidth: 0 }}>
                   <p className="gv-eyebrow" style={{ margin: 0 }}>
-                    Goals / {initialGoal ? "Continue setup" : "New business objective"}
+                     {initialGoal ? "Continue setup" : "New goal"}
                   </p>
                   <DialogTitle className="gv-ng-title">Start with the outcome</DialogTitle>
                   <DialogDescription className="gv-ng-desc">
-                    Say what success looks like. Gravitre proposes a plan you
-                    approve before any work runs.
+                    Gravitre suggests a plan. Nothing runs until you approve it.
                   </DialogDescription>
                 </div>
                 <button
@@ -576,7 +576,7 @@ export function GoalWorkflowWizard({
                     <div>
                       <span className="gv-label">
                         How will you measure it?{" "}
-                        <span className="gv-hint">A number Gravitre can track from your data</span>
+                        <span className="gv-hint">A number from your data</span>
                       </span>
                       <div className="gv-ng-measure">
                         <label>
@@ -685,19 +685,19 @@ export function GoalWorkflowWizard({
                       <span className="gv-label">
                         Where should Gravitre look and act?{" "}
                         <span className="gv-hint">
-                          Planning context only. This does not connect an app or grant tool permissions.
+                          This only guides the plan. It doesn&apos;t connect an app or give access.
                         </span>
                       </span>
                       {connectorLoading ? (
                         <p role="status" className="gv-hint">
-                          Loading workspace connections...
+                          Loading your apps...
                         </p>
                       ) : null}
                       {connectorError ? (
                         <div role="alert" className="gv-hint" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
-                          Connection status is unavailable. You can still describe the requested systems.
+                          Couldn&apos;t check your connections. You can still choose apps.
                           <button type="button" className="gv-btn outline sm" onClick={() => void mutate()}>
-                            Retry connections
+                            Check again
                           </button>
                         </div>
                       ) : null}
@@ -766,7 +766,7 @@ export function GoalWorkflowWizard({
                         ) : (
                           <p className="gv-hint" style={{ margin: 0 }}>
                             {agentData
-                              ? `No ${deptLabel} agents yet. The plan can still use workflows and Plays.`
+                              ? `No ${deptLabel} agents yet. The plan can still use workflows and plays.`
                               : "Looking for agents in this department..."}
                           </p>
                         )}
@@ -778,7 +778,7 @@ export function GoalWorkflowWizard({
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                         <span className="gv-opt on static">
                           <Lock className="size-4" aria-hidden />
-                          Writing to the CRM · policy
+                          Writing to the CRM · always on
                         </span>
                         {PAUSE_OPTIONS.map((p) => {
                           const on = pauseBefore.includes(p.id)
@@ -824,8 +824,7 @@ export function GoalWorkflowWizard({
                         <Sparkles className="size-3.5" />
                       </span>
                       <span>
-                        Gravitre drafted this plan from your outcome and context. The goal
-                        and proposal are saved. Nothing runs until you approve.
+                        Your plan is saved. Nothing runs until you approve it.
                       </span>
                     </div>
                     {plan.steps.length ? (
@@ -839,7 +838,7 @@ export function GoalWorkflowWizard({
                               <div style={{ flex: "1 1 auto", minWidth: 0 }}>
                                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                                   <span style={{ fontWeight: 600 }}>{s.name}</span>
-                                  {gate ? <span className="gv-pill amber">Approval gate</span> : null}
+                                  {gate ? <span className="gv-pill amber">Approval</span> : null}
                                 </div>
                                 {s.description && s.description !== s.name ? (
                                   <div className="gv-hint" style={{ marginTop: 3 }}>
@@ -862,7 +861,7 @@ export function GoalWorkflowWizard({
                       </ol>
                     ) : (
                       <p className="gv-hint" style={{ margin: 0 }}>
-                        Proposed steps not reported.
+                        This plan has no steps. Select Regenerate to try again.
                       </p>
                     )}
                     <div className="gv-ng-stats">
@@ -877,17 +876,17 @@ export function GoalWorkflowWizard({
                         <div className="v">{plan.requiredConnectors.length}</div>
                       </div>
                       <div className={cn("gv-ng-stat", requiredGates > 0 && "amber")}>
-                        <div className="gv-eyebrow">Approval gates</div>
+                        <div className="gv-eyebrow">Approvals</div>
                         <div className="v">{requiredGates}</div>
                       </div>
                     </div>
                     <div className="gv-ng-detail">
                       <dl className="gv-dl">
-                        <dt>Estimated runtime</dt>
+                        <dt>Estimated time</dt>
                         <dd>{plan.estimatedRuntime ?? "Not reported"}</dd>
-                        <dt>Reported risk</dt>
-                        <dd>{plan.riskLevel ?? "Not reported"}</dd>
-                        <dt>Required systems</dt>
+                        <dt>Risk</dt>
+                        <dd>{plainLabel(plan.riskLevel, "Not reported")}</dd>
+                        <dt>Apps it needs</dt>
                         <dd>
                           {plan.requiredConnectors.length
                             ? plan.requiredConnectors.map((c) => (
@@ -900,22 +899,22 @@ export function GoalWorkflowWizard({
                                       : "Not connected"}
                                 </p>
                               ))
-                            : "No required systems returned."}
+                            : "No apps listed."}
                         </dd>
-                        <dt>Approval policy</dt>
+                        <dt>Who must approve</dt>
                         <dd>
                           {plan.approvalGates.length
                             ? plan.approvalGates.map((g) => (
                                 <p key={g.stepId}>
-                                  {capitalize(g.reason.replace(/[-_]/g, " "))} ·{" "}
+                                  {plainLabel(g.reason.replace(/-/g, "_"), "Approval")} ·{" "}
                                   {g.required === null
-                                    ? "Requirement not reported"
+                                    ? "Not reported"
                                     : g.required
                                       ? "Required"
-                                      : "Not required by this proposal"}
+                                      : "Not needed for this plan"}
                                 </p>
                               ))
-                            : "Approval requirements not reported."}
+                            : "Not reported."}
                         </dd>
                       </dl>
                       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -953,9 +952,7 @@ export function GoalWorkflowWizard({
                     <img src="/illustrations/moment-high-five.svg" alt="" data-illustration="moment-high-five" />
                     <h2>Plan approved. Nothing has run yet.</h2>
                     <p>
-                      The goal is active and its plan is saved. Build its workflow to act
-                      on it. Steps that write to your systems still pause in the Decision
-                      queue, and progress counts only results your systems confirm.
+                      Open the workflow builder to put it to work. Steps that change your apps still wait for approval.
                     </p>
                     <div style={{ display: "flex", gap: 10, marginTop: 22, flexWrap: "wrap", justifyContent: "center" }}>
                       <button
@@ -982,7 +979,7 @@ export function GoalWorkflowWizard({
                 <p role="status" className="gv-ng-busy">
                   <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
                   {busy === "plan"
-                    ? "Waiting for the planner's response..."
+                    ? "Making your plan..."
                     : busy === "build"
                       ? "Creating the workflow..."
                       : busy === "approve"
@@ -1119,8 +1116,7 @@ export function GoalWorkflowWizard({
               </ul>
             </div>
             <p className="gv-ng-tip">
-              Goals with one number and one date get sharper plans and cleaner
-              progress tracking. Keep the sentence short; put context in step 2.
+              One number and one date make a better plan.
             </p>
           </aside>
         </div>

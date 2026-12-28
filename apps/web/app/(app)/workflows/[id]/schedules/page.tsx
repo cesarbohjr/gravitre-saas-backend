@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useState, use } from "react"
+import { useCallback, useMemo, useState, use } from "react"
 import Link from "next/link"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { Button } from "@/components/ui/button"
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { Illustration } from "@/components/gravitre/illustration"
 import { ArrowLeft, Plus, RefreshCw, CalendarClock } from "lucide-react"
-import { describeCron, type ScheduleKind } from "@/lib/schedules"
+import { describeCron, plainItem, type ScheduleKind } from "@/lib/schedules"
 import { useSchedules } from "@/lib/use-schedules"
 import { ScheduleEditorDialog } from "@/components/schedules/schedule-editor-dialog"
 import { SchedulesView } from "@/app/(app)/schedules/_components/schedules-view"
@@ -23,12 +23,14 @@ export default function WorkflowSchedulesPage({ params }: { params: Promise<{ id
   const [kinds, setKinds] = useState<ScheduleKind[] | undefined>(undefined)
   const [createOpen, setCreateOpen] = useState(false)
 
-  const { items, isLoading, error, refresh } = useSchedules({
+  const { items: rawItems, isLoading, error, refresh } = useSchedules({
     workflowId: id,
     from: range.from,
     to: range.to,
     kinds,
   })
+
+  const items = useMemo(() => rawItems.map(plainItem), [rawItems])
 
   const handleRangeChange = useCallback((from: Date, to: Date) => {
     setRange({ from: from.toISOString(), to: to.toISOString() })
@@ -41,26 +43,28 @@ export default function WorkflowSchedulesPage({ params }: { params: Promise<{ id
   return (
     <AppShell title="Schedules">
       <div className={PAGE_FRAME} data-composition="operate">
-        <Link
-          href={`/workflows/${id}`}
-          className="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to workflow
-        </Link>
+        <div className="shrink-0 px-4 pt-3">
+          <Link
+            href={`/workflows/${id}`}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 self-start text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to workflow
+          </Link>
+        </div>
 
         <GravitrePageHeader
           className="min-w-0"
           title="Workflow schedules"
           description={
             items.find((item) => item.cron)?.cron
-              ? `Recurring and one-time execution windows · ${describeCron(items.find((item) => item.cron)!.cron!)}`
-              : "Recurring and one-time execution windows for this workflow."
+              ? describeCron(items.find((item) => item.cron)!.cron!)
+              : "When this workflow runs."
           }
           icon={<CalendarClock className="h-5 w-5" />}
           status={
             <LiveStatus tone={isLoading ? "idle" : items.length > 0 ? "live" : "idle"}>
-              {isLoading ? "Syncing schedules" : items.length > 0 ? `${items.length} in this window` : "No schedules in window"}
+              {isLoading ? "Loading schedules" : items.length > 0 ? `${items.length} in this period` : "No schedules in this period"}
             </LiveStatus>
           }
           actions={
@@ -92,7 +96,7 @@ export default function WorkflowSchedulesPage({ params }: { params: Promise<{ id
           <Illustration name="moment-error" width={160} className="mb-3" />
           <WorkSectionErrorCard
             title="Couldn't load schedules"
-            message="We couldn't reach the schedules service. Please try again."
+            message="Check your connection and try again."
             onRetry={refresh}
           />
           </>

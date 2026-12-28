@@ -60,7 +60,7 @@ export function AssetOutcomeEditor({
       setError(
         err instanceof Error
           ? err.message
-          : "Outcome could not be saved. Your edits are retained.",
+          : "Outcome could not be saved. Your edits are kept.",
       )
     } finally {
       lock.current = false
@@ -71,22 +71,21 @@ export function AssetOutcomeEditor({
   return (
     <details className="border-t border-[color:var(--g-border-subtle)] py-2 [&_[data-slot=button]]:min-h-11 [&_input]:min-h-11">
       <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
-        Outcome metadata
+        Expected result
       </summary>
       <div className="space-y-3 py-2">
         <p className="text-[11px] text-muted-foreground">
-          Publisher-provided estimates — not measured time-on-task. Clearing a
-          field removes the stored value.
+          These are estimates. Clear a field to remove it.
         </p>
         <div className="space-y-2">
           <label className="text-xs font-medium" htmlFor={`${fieldId}-outcome`}>
-            Business outcome
+            Result
           </label>
           <Textarea
             id={`${fieldId}-outcome`}
             value={outcome}
             onChange={(event) => setOutcome(event.target.value)}
-            placeholder="What measurable result does this asset deliver?"
+            placeholder="What measurable result does this deliver?"
             rows={2}
             disabled={disabled || busy}
           />

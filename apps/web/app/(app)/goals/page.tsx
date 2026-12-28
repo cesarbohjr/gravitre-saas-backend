@@ -1,10 +1,12 @@
 "use client"
 
+import { personName } from "@/lib/display-names"
 import { useCallback, useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
 import { LayoutList, Plus, RefreshCw, Search, SquareKanban } from "lucide-react"
+import { PageHero } from "@/components/gravitre/page-hero"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { WsPage } from "@/components/workspace/ws-page"
 import { WsArt } from "@/components/workspace/ws-art"
@@ -54,10 +56,10 @@ type Tab = GoalStatus | "unreported"
 type Sort = "recent" | "due" | "priority"
 
 const HOW_IT_RUNS = [
-  { t: "Define the outcome", d: "One sentence, one number, one date." },
-  { t: "Gravitre drafts a plan", d: "Agents, workflows and data it will use." },
-  { t: "You approve the gates", d: "Writes to CRM or email always pause first." },
-  { t: "Confirmed results count", d: "Only results your systems confirm move the number." },
+  { t: "Say the result you want", d: "One sentence, one number, one date." },
+  { t: "Gravitre drafts a plan", d: "You choose what to start." },
+  { t: "Changes wait for approval", d: "Nothing in your apps changes before that." },
+  { t: "Confirmed results count", d: "A finished run counts only once your app shows the change." },
 ]
 
 function dueTime(goal: GoalRecord): number {
@@ -242,67 +244,67 @@ export default function GoalsPage() {
   return (
     <AppShell>
       <WsPage>
-        <header className="go-head">
-          <div>
-            <h1>Goals</h1>
-            <p>What you want to move, counted only from results Gravitre re-read in the source system.</p>
-            <p>Choose Set a measured goal to see what Gravitre can do for it and start. New goal only saves a draft.</p>
-          </div>
-          <div className="go-head-actions">
-            <button type="button" className="gv-btn primary" onClick={() => setMeasuredOpen(true)}>
-              <Plus className="size-[18px]" aria-hidden />
-              Set a measured goal
-            </button>
-            <button type="button" className="gv-btn outline" onClick={() => openNew()}>
-              New goal
-            </button>
-            <a className="gv-btn outline go-hide-sm" href="#templates">
-              Browse goal templates
-            </a>
-            <button
-              type="button"
-              className="gv-iconbtn go-hide-sm"
-              aria-label="Refresh goals"
-              disabled={isValidating}
-              onClick={refreshGoals}
-            >
-              <RefreshCw className={cn("size-[18px]", isValidating && "animate-spin motion-reduce:animate-none")} />
-            </button>
-          </div>
-        </header>
-
-        {data && allGoals.length > 0 ? (
-          <dl className="gv-card go-stats" aria-label="Goals at a glance">
-            <div>
-              <dt>Measured goals</dt>
-              <dd>
-                {stats.measured}
-                <small>Gravitre counts verified results for these</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Moved by verified results</dt>
-              <dd>
-                {stats.movedByVerified ?? "–"}
-                <small>{stats.unknown > 0 ? `${stats.unknown} incomplete or unknown, not counted` : "Goals whose own Plays verified a change"}</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Awaiting confirmation</dt>
-              <dd>
-                {stats.awaiting ?? "–"}
-                <small>Actions done, not yet counted</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Need a number</dt>
-              <dd>
-                {stats.needANumber}
-                <small>Can&rsquo;t be counted until measured</small>
-              </dd>
-            </div>
-          </dl>
-        ) : null}
+        <PageHero
+          className="go-hero"
+          art="moment-milestone"
+          eyebrow="Goals"
+          title="Goals"
+          description="Say the result you want. Gravitre plans the work and tracks confirmed progress."
+          actions={
+            <>
+              <button type="button" className="gv-btn dark" onClick={() => setMeasuredOpen(true)}>
+                <Plus className="size-[18px]" aria-hidden />
+                Set a measured goal
+              </button>
+              <button type="button" className="gv-btn outline" onClick={() => openNew()}>
+                Draft a goal
+              </button>
+              <a className="gv-btn outline go-hide-sm" href="#templates">
+                Templates
+              </a>
+              <button
+                type="button"
+                className="gv-iconbtn go-hide-sm"
+                aria-label="Refresh goals"
+                disabled={isValidating}
+                onClick={refreshGoals}
+              >
+                <RefreshCw className={cn("size-[18px]", isValidating && "animate-spin motion-reduce:animate-none")} />
+              </button>
+            </>
+          }
+        >
+          {data && allGoals.length > 0 ? (
+            <dl className="go-stats" aria-label="Goals at a glance">
+              <div>
+                <dt>Measured goals</dt>
+                <dd>
+                  {stats.measured}
+                </dd>
+              </div>
+              <div>
+                <dt>Goals with verified progress</dt>
+                <dd>
+                  {stats.movedByVerified ?? "–"}
+                  {stats.unknown > 0 ? <small>{stats.unknown} not verified yet</small> : null}
+                </dd>
+              </div>
+              <div>
+                <dt>Actions being confirmed</dt>
+                <dd>
+                  {stats.awaiting ?? "–"}
+                </dd>
+              </div>
+              <div>
+                <dt>Need a number</dt>
+                <dd>
+                  {stats.needANumber}
+                  <small>Add one to track progress</small>
+                </dd>
+              </div>
+            </dl>
+          ) : null}
+        </PageHero>
 
         <nav aria-label="Goal status" className="gv-card gv-gtabs">
           {tabs.map((t) => (
@@ -332,7 +334,7 @@ export default function GoalsPage() {
               aria-label="Search goals"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search objectives, categories or departments"
+              placeholder="Search goals"
             />
           </label>
           <label className="gv-field" style={{ flex: "0 1 220px" }}>
@@ -388,7 +390,7 @@ export default function GoalsPage() {
           <div className="gv-card gv-goals-alert" role="alert">
             <span style={{ flex: "1 1 auto" }}>
               Could not load goals.{" "}
-              {data ? "Your last loaded goals remain available." : "Try again to refresh the list."}
+              {data ? "These are the last ones loaded." : "Try again."}
             </span>
             <button type="button" className="gv-btn outline sm" onClick={refreshGoals}>
               Try again
@@ -411,9 +413,7 @@ export default function GoalsPage() {
                 <div style={{ flex: "1 1 260px" }}>
                   <h2 className="gv-h2">No goals yet</h2>
                   <p style={{ margin: "8px 0 0", color: "var(--gv-muted)", fontSize: 14, lineHeight: 1.5 }}>
-                    A goal states the outcome you want. Gravitre drafts a plan tied to
-                    your connectors and approval gates, agents carry out the work, and
-                    results are measured against the goal.
+                    Say the result you want. Gravitre drafts a plan and tracks progress toward it.
                   </p>
                   <button type="button" className="gv-btn primary" style={{ marginTop: 16 }} onClick={() => openNew()}>
                     <Plus className="size-[18px]" aria-hidden />
@@ -448,7 +448,6 @@ export default function GoalsPage() {
                     {tabInfo.heading}
                     <span className="n">{visible.length}</span>
                   </h2>
-                  <span className="gv-hint">{tabInfo.hint}</span>
                 </div>
                 {visible.length === 0 ? (
                   <div className="gv-empty">
@@ -496,7 +495,7 @@ export default function GoalsPage() {
                       <span className="gv-sdot" data-status="active" aria-hidden />
                       <div>
                         <strong style={{ fontWeight: 600 }}>Active</strong>
-                        <div>Approve a plan to start your first goal</div>
+                        <div>Goals you start appear here</div>
                       </div>
                     </div>
                   ) : null}
@@ -505,7 +504,7 @@ export default function GoalsPage() {
                       <span className="gv-sdot" data-status="completed" aria-hidden />
                       <div>
                         <strong style={{ fontWeight: 600 }}>Completed</strong>
-                        <div>Finished goals and their results land here</div>
+                        <div>Finished goals appear here</div>
                       </div>
                     </div>
                   ) : null}
@@ -539,7 +538,7 @@ export default function GoalsPage() {
             </section>
           </div>
 
-          <aside className="gv-goals-aside" aria-label="Waiting for a decision and how goals are counted">
+          <aside className="gv-goals-aside" aria-label="Decisions and how goals work">
             {waiting && waiting.length > 0 ? (
               <section className="gv-card go-rail-card go-wait" aria-labelledby="goals-waiting">
                 <p className="k">Waiting for a decision</p>
@@ -548,7 +547,7 @@ export default function GoalsPage() {
                   {waiting.slice(0, 3).map((a) => (
                     <li key={a.id}>
                       <Link href={`/approvals?id=${encodeURIComponent(a.id)}`}>{a.title || "A decision is waiting"}</Link>
-                      {a.requestedBy ? <span>From {a.requestedBy}</span> : null}
+                      {a.requestedBy ? <span>From {personName(a.requestedBy)}</span> : null}
                     </li>
                   ))}
                 </ul>
@@ -557,25 +556,8 @@ export default function GoalsPage() {
                 </Link>
               </section>
             ) : null}
-            <section className="gv-card go-rail-card" aria-labelledby="goals-counted">
-              <h2 id="goals-counted">How progress is counted</h2>
-              <ul className="go-key">
-                <li>
-                  <strong>Verified</strong>
-                  Re-read in the source system. Only this moves a goal.
-                </li>
-                <li>
-                  <strong>Awaiting confirmation</strong>
-                  An action was taken. It counts once the source system shows the change.
-                </li>
-                <li>
-                  <strong>Run finished</strong>
-                  The steps ran. That isn&rsquo;t a result by itself.
-                </li>
-              </ul>
-            </section>
             <section className="gv-card go-rail-card" aria-labelledby="goals-how">
-              <h2 id="goals-how">How a goal runs</h2>
+              <h2 id="goals-how">How a goal works</h2>
               <ol className="gv-howto">
                 {HOW_IT_RUNS.map((s, i) => (
                   <li key={s.t}>

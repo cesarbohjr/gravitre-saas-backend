@@ -5,7 +5,6 @@ import { FolderOpen, ExternalLink } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
   formatReferenceFolderBreadcrumb,
-  formatReferenceFolderPathOnly,
   tagLabel,
   type AgentReferenceFolder,
 } from "@/lib/agent-reference-folders"
@@ -24,7 +23,7 @@ type AgentReferenceFoldersPanelProps = {
 export function AgentReferenceFoldersPanel({
   folders,
   title = "Reference folders",
-  description = "Cloud folders this agent reads for department-specific knowledge. No files are uploaded — Gravitre pulls from your connected drives.",
+  description = "Cloud folders this agent can read from your connected drives. Your files stay where they are.",
   compact = false,
   className,
   editHref,
@@ -53,7 +52,7 @@ export function AgentReferenceFoldersPanel({
                 <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="min-w-0 flex-1">
                   <p className="text-[13px] font-medium text-foreground">{folder.label || folder.folderName}</p>
-                  <p className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">
+                  <p className="mt-0.5 break-all text-[11px] text-muted-foreground">
                     {formatReferenceFolderBreadcrumb(folder)}
                   </p>
                   {folder.tags.length ? (
@@ -116,14 +115,9 @@ export function AgentReferenceFoldersPanel({
                 <p className="text-sm font-medium text-foreground">
                   {folder.label || folder.folderName}
                 </p>
-                <p className="mt-1 font-mono text-[11px] text-muted-foreground break-all">
+                <p className="mt-1 text-[11px] text-muted-foreground break-all">
                   {formatReferenceFolderBreadcrumb(folder)}
                 </p>
-                {!compact ? (
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    Path: {formatReferenceFolderPathOnly(folder)}
-                  </p>
-                ) : null}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {folder.tags.map((tag) => (
                     <span

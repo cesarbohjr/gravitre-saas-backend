@@ -136,7 +136,7 @@ describe("member strategy review", () => {
     expect(text()).toContain("Progress alone does not show that the plan improved")
     await click("Re-check plan")
     expect(text()).toContain("Collect invoices")
-    expect(text()).toContain("collect · billing · request")
+    expect(text()).toContain("Collect · Billing · Request")
     expect(text()).toContain("Approval required")
     await click("Keep current strategy")
     expect(mocks.replan).toHaveBeenCalledTimes(1)
@@ -199,23 +199,32 @@ describe("whether the plan can be started now", () => {
 })
 
 describe("verified attribution", () => {
+  it("names runs by their Play or the change asked for, and shows no id, key or internal word", async () => {
+    const id = "d9e30a1f-4a54-4f52-8e3c-0a2dd81cf51a"
+    mocks.progress.mockResolvedValue(progress({ linkedRecords: { status: "available", truncated: false,
+      runs: [run({ runId: id, playKey: "collect_overdue", verifiedOutcomes: [{ outcomeId: "sla_met_pct", receiptId: "rcpt_9f3a", verifiedAt: "2026-12-08T10:00:00Z", result: "success" }] })] } } as never))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(host.querySelector(".gl-entry h3")?.textContent).not.toMatch(/_/)
+    expect(text()).not.toMatch(/d9e30a1f|rcpt_|sla_met_pct|collect_overdue|\bCore\b|Nexus|ledger|Unknown/i)
+  })
+
   it("shows a measured zero as zero", async () => {
     mocks.progress.mockResolvedValue(progress())
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(stat("Confirmed")).toBe("0")
+    expect(stat("From this goal")).toBe("0")
   })
 
   it("shows an unavailable total as unknown, never zero", async () => {
     mocks.progress.mockResolvedValue(progress({ attributionStatus: "unavailable", attributedToObjective: { invoices_collected: 0 } }))
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(stat("Confirmed")).toBe("Unknown")
+    expect(stat("From this goal")).toBe("Not yet verified")
   })
 
   it("shows a positive incomplete total as incomplete, never as a bound", async () => {
     mocks.progress.mockResolvedValue(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 3 } }))
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(stat("Confirmed")).toBe("3 · Incomplete")
-    expect(text()).toContain("The confirmed total is incomplete")
+    expect(stat("From this goal")).toBe("3 · Incomplete")
+    expect(text()).toContain("The total from this goal's runs is incomplete")
     expect(text()).toContain("may raise or lower it")
     expect(text()).not.toMatch(/at least|minimum/i)
   })
@@ -223,14 +232,14 @@ describe("verified attribution", () => {
   it("shows a negative incomplete total as incomplete", async () => {
     mocks.progress.mockResolvedValue(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: -2 } }))
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(stat("Confirmed")).toBe("-2 · Incomplete")
+    expect(stat("From this goal")).toBe("-2 · Incomplete")
     expect(text()).not.toMatch(/at least/i)
   })
 
   it("follows Core's signed total across zero between reads", async () => {
     mocks.progress.mockResolvedValueOnce(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 2 } }))
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(stat("Confirmed")).toBe("2 · Incomplete")
+    expect(stat("From this goal")).toBe("2 · Incomplete")
     // A later read after a negative adjustment: the page shows Core's new total, never keeps 2 as a floor.
     mocks.progress.mockResolvedValueOnce(progress({ attributionStatus: "available", attributedToObjective: { invoices_collected: -1 } }))
     mocks.replan.mockResolvedValue({ objectiveId: "goal-1", changed: false })
@@ -243,7 +252,7 @@ describe("verified attribution", () => {
       await new Promise((r) => setTimeout(r, 0))
     })
     expect(mocks.progress).toHaveBeenCalledTimes(2)
-    expect(stat("Confirmed")).toBe("-1")
+    expect(stat("From this goal")).toBe("-1")
   })
 
   it("marks a total incomplete when Core truncated the linked records", async () => {
@@ -251,14 +260,14 @@ describe("verified attribution", () => {
       progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 7 }, linkedRecords: { status: "available", runs: [], truncated: true } }),
     )
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(stat("Confirmed")).toBe("7 · Incomplete")
+    expect(stat("From this goal")).toBe("7 · Incomplete")
     expect(text()).toContain("Showing the newest 50 runs")
   })
 
   it("shows a missing metric as unknown", async () => {
     mocks.progress.mockResolvedValue(progress({ attributedToObjective: {} }))
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(stat("Confirmed")).toBe("Unknown")
+    expect(stat("From this goal")).toBe("Not yet verified")
   })
 })
 
@@ -337,19 +346,19 @@ describe("ledger from linked records", () => {
     expect(entries.map((e) => e.getAttribute("data-kind"))).toEqual(["approval", "verified", "run_finished", "failed"])
     expect(entries[0].querySelector("h3 a")?.getAttribute("href")).toBe("/runs/r-approve")
     expect(entries[1].querySelector("h3 a")?.getAttribute("href")).toBe("/runs/r-ok")
-    expect(entries[2].textContent).toContain("A finished run isn't a result")
+    expect(entries[2].textContent).toContain("Run finished. No confirmed change")
     expect(text()).toContain("Showing the newest 50 runs")
     // The single next step points at the pending decision.
     expect(host.querySelector(".gl-next a")?.getAttribute("href")).toBe("/runs/r-approve")
   })
 
-  it.each([[true, "A decision is waiting on you", "/approvals?id=r1"], [false, "Waiting for an approver", "/runs/r1"], [null, "A decision is waiting", "/runs/r1"]] as const)(
+  it.each([[true, "Waiting on you", "/approvals?id=r1"], [false, "Waiting for an approver", "/runs/r1"], [null, "Waiting for a decision", "/runs/r1"]] as const)(
     "names whose decision it is from Core's answer (%s)", async (viewerCanApprove, title, href) => {
       mocks.progress.mockResolvedValue(progress({ linkedRecords: { status: "available", truncated: false,
         runs: [run({ runId: "r1", status: "pending_approval", approvalStatus: "pending_approval", approvals: [{ approvalId: "ap-1", status: "pending" }], viewerCanApprove })] } }))
       await render(<ObjectiveGoalPage goalId="goal-1" />)
       const entry = host.querySelector(".gl-entry h3 a")
-      expect([entry?.textContent, entry?.getAttribute("href")]).toEqual([title, href])
+      expect([host.querySelector(".gl-badge")?.textContent, entry?.getAttribute("href")]).toEqual([title, href])
       expect(/waiting on you|needs you|until you approve/i.test(text())).toBe(viewerCanApprove === true)
     },
   )
@@ -372,16 +381,16 @@ describe("ledger from linked records", () => {
     await render(<ObjectiveGoalPage goalId="goal-1" />)
     const entries = Array.from(host.querySelectorAll(".gl-entry"))
     expect(entries.map((e) => e.getAttribute("data-kind"))).toEqual(["verified_failure", "evidence_unavailable", "run_finished"])
-    expect(entries[0].textContent).toContain("Verified as unsuccessful")
-    expect(entries[0].textContent).toContain("carries no measurement")
+    expect(entries[0].textContent).toContain("Didn’t succeed")
+    expect(entries[0].textContent).toContain("The connected app shows it didn't succeed")
     // Finished but unverified: not a success, not a failure, and not counted.
-    expect(entries[1].textContent).toContain("Run finished. Result not verified yet.")
-    expect(entries[1].textContent).toContain("doesn't count toward the goal")
+    expect(entries[1].textContent).toContain("Run finished. Not verified yet")
+    expect(entries[1].textContent).toContain("Not confirmed yet. That doesn't mean it failed")
     expect(entries[1].textContent).not.toMatch(/verified success|verified as unsuccessful|confirmed by the source system/i)
-    expect(entries[2].textContent).toContain("no verified outcome")
+    expect(entries[2].textContent).toContain("No confirmed change")
     expect(text()).not.toMatch(/no change/i)
     // No measurement from Core: unknown, not zero.
-    expect(stat("Confirmed")).toBe("Unknown")
+    expect(stat("From this goal")).toBe("Not yet verified")
   })
 
   it("says the runs can't be read instead of showing an empty ledger", async () => {
@@ -411,9 +420,8 @@ describe("one receipt is one write (LOCAL FIXTURE, Core's linkedRecords shape)",
       progress({ linkedRecords: { status: "available", truncated: false, runs: [run({ runId: "r-one", verifiedOutcomes: [ok("sla_met_pct", "rc1"), ok("tickets_triaged", "rc1"), ok("first_response_min", "rc1")] })] } }),
     )
     await render(<ObjectiveGoalPage id="obj-1" />)
-    expect(text()).toContain("1 verified success")
-    expect(text()).toContain("Its receipt carries 3 outcomes; that is one write, not 3.")
-    expect(text()).not.toContain("3 verified successes")
+    expect(text()).toContain("Confirmed in the connected app")
+    expect(text()).not.toMatch(/[23] (results verified|changes confirmed)/)
   })
 
   it("control: two receipts are two writes", async () => {
@@ -421,7 +429,7 @@ describe("one receipt is one write (LOCAL FIXTURE, Core's linkedRecords shape)",
       progress({ linkedRecords: { status: "available", truncated: false, runs: [run({ runId: "r-two", verifiedOutcomes: [ok("o1", "rc1"), ok("o2", "rc2")] })] } }),
     )
     await render(<ObjectiveGoalPage id="obj-1" />)
-    expect(text()).toContain("2 verified successes")
+    expect(text()).toContain("2 results verified")
     expect(text()).not.toContain("not 2")
   })
 })
@@ -465,8 +473,8 @@ describe("Goal measurement eligibility", () => {
         movesPrimary: true, measurementEligibility: "supporting" }],
     }))
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(text()).toContain("Supporting action only")
-    expect(text()).not.toContain("Counts only after independent verification")
+    expect(text()).toContain("Supports this goal. Its results aren’t counted here.")
+    expect(text()).not.toContain("Counts only after its result is verified")
   })
 
   it("keeps advice visible without promising progress or offering a start", async () => {
@@ -477,7 +485,7 @@ describe("Goal measurement eligibility", () => {
     await render(<ObjectiveGoalPage goalId="goal-1" />)
     expect(text()).toContain("Deal Risk Review")
     expect(text()).toContain("Advice only")
-    expect(text()).not.toContain("Moves the main number")
+    expect(text()).not.toContain("Works on this goal directly")
     const start = Array.from(host.querySelectorAll<HTMLButtonElement>("#plan-actions button")).find(b => b.textContent === "Start ready steps")
     expect(start?.disabled).toBe(true)
     expect(mocks.execute).not.toHaveBeenCalled()

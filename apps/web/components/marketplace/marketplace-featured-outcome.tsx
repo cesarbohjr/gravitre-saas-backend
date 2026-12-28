@@ -3,6 +3,7 @@
 import { ArrowRight, BookOpen, Bot, Package, Workflow } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { MarketplaceAssetSummary } from "@/types/api"
+import { plainListingText } from "@/lib/marketplace-text"
 
 /** Figma 8:23 + 8:32 composition, populated exclusively by the visible catalog. */
 export function MarketplaceFeaturedOutcome({
@@ -16,10 +17,10 @@ export function MarketplaceFeaturedOutcome({
   return (
     <section aria-labelledby="marketplace-featured-title" className="grid overflow-hidden rounded-xl md:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" data-testid="marketplace-featured-outcome">
       <div className="flex min-w-0 flex-col items-start bg-[color:var(--g-emerald-deep)] p-5 text-[color:var(--g-bone)] sm:p-6">
-        <p className="text-xs font-semibold text-[color:var(--g-emerald-mint)]">Explore / {asset.department || "Outcome pack"}</p>
+        <p className="text-xs font-semibold text-[color:var(--g-emerald-mint)]"> {asset.department || "Outcome pack"}</p>
         <h2 id="marketplace-featured-title" className="mt-3 font-sans text-[21px] sm:text-[27px] font-medium leading-tight text-balance">{asset.title}</h2>
         {asset.businessOutcome || asset.description ? (
-          <p className="mt-3 max-w-xl text-sm leading-relaxed text-[color:var(--g-emerald-mint)]">{asset.businessOutcome || asset.description}</p>
+          <p className="mt-3 max-w-xl text-sm leading-relaxed text-[color:var(--g-emerald-mint)]">{plainListingText(asset.businessOutcome || asset.description)}</p>
         ) : null}
         <Button onClick={() => onPreview(asset)} className="mt-5 min-h-11 bg-[color:var(--g-bone)] text-[color:var(--g-emerald-deep)] hover:bg-[color:var(--g-emerald-mint)] focus-visible:ring-[color:var(--g-bone)]">
           Explore pack <ArrowRight className="ml-2 size-4" aria-hidden />

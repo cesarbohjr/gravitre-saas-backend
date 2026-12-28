@@ -187,7 +187,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
       ? "Loading plan…"
       : overviewError
         ? "Plan unavailable"
-        : "Plan unknown"
+        : "Plan not confirmed"
   const planSubline = planKnown
     ? (renewalLabel ?? currentPlan!.tagline)
     : overviewError
@@ -227,7 +227,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
       const msg =
         error instanceof ApiRequestError
           ? error.message
-          : "Could not start Voice Minutes top-up. Confirm a payment method on your plan first."
+          : "Could not add voice minutes. Add a payment method to your plan first."
       toast.error(msg)
       setIsProcessing(false)
     }
@@ -476,7 +476,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
           <div className="gs-row-sec" style={{ alignItems: "flex-start" }}>
             <div className="gs-what">
               <b>Voice Minutes top-up</b>
-              <span>Your plan allotment is used first. Prepaid packs are spent next, before any overage is billed.</span>
+              <span>Your plan’s minutes are used first, then packs, then overage.</span>
               <dl className="bl-voice-figs" style={{ marginTop: 12 }}>
                 <div>
                   <dt>Prepaid balance</dt>
@@ -577,7 +577,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
           <DialogHeader>
             <DialogTitle>Add voice minutes</DialogTitle>
             <DialogDescription>
-              Pick a pack. You&apos;ll confirm the payment on Stripe, and minutes credit as soon as it succeeds.
+              You confirm payment on Stripe. Minutes are added when it succeeds.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 py-2" role="radiogroup" aria-label="Voice minute packs">
@@ -621,8 +621,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
               <p className="flex items-start gap-2 rounded-xl border border-info/30 bg-info/[0.06] px-3 py-2 text-xs text-foreground">
                 <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-info" aria-hidden />
                 <span>
-                  Creating a secure Stripe checkout, then redirecting you. If this tab is still here in a few seconds,
-                  close the dialog and try again. No charge is made until you confirm on Stripe.
+                  Opening Stripe. You aren’t charged until you confirm there. If nothing opens, close this and try again.
                 </span>
               </p>
             ) : (
@@ -651,7 +650,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
           <DialogHeader>
             <DialogTitle>Upgrade your plan</DialogTitle>
             <DialogDescription>
-              Choose a plan that best fits your needs. You can upgrade or downgrade at any time.
+              You can upgrade or downgrade at any time.
             </DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-1 gap-4 py-4 md:grid-cols-3" role="radiogroup" aria-label="Plans">
@@ -764,8 +763,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
           <DialogHeader>
             <DialogTitle>Update payment method</DialogTitle>
             <DialogDescription>
-              Open the secure billing portal to view or change your payment method. Card details are never entered
-              into Gravitre.
+              View or change your card in the billing portal. Gravitre never sees your card details.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -785,8 +783,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
           <DialogHeader>
             <DialogTitle>Update billing address</DialogTitle>
             <DialogDescription>
-              Your billing address is managed securely in the billing portal. Gravitre does not save address changes
-              locally.
+              Change your billing address in the billing portal.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

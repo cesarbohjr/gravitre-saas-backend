@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import type { Approval } from "@web/components/approvals/decision-queue/model"
+import { exactRequest, type Approval } from "@web/components/approvals/decision-queue/model"
 import { approvalDetail, REJECT_REASON_MAX } from "../lib/approval-detail"
 import { HELD, type Decision } from "../lib/decide"
 import { currentPlatform } from "../lib/platform"
 import { Icon } from "../ui/icons"
 import { RejectSheet } from "../ui/RejectSheet"
-import { appBadge, waitingFor } from "./Approvals"
+import { appBadge } from "./Approvals"
 
 type Props = {
   approval: Approval
@@ -16,6 +16,7 @@ type Props = {
   onBack: () => void
   onDecide: (decision: Decision, comment: string) => void
   openWeb: (path: string) => void
+  viewerId?: string | null
 }
 
 /**
@@ -23,11 +24,11 @@ type Props = {
  * decision bar at the bottom, and the reject reason in a sheet (iOS glass sheet, Material bottom
  * sheet). Everything shown comes from Core's approval; nothing is invented to fill the layout.
  */
-export function ApprovalDetail({ approval, environment, held, online, busy, onBack, onDecide, openWeb }: Props) {
-  const d = approvalDetail(approval, environment)
+export function ApprovalDetail({ approval, environment, held, online, busy, onBack, onDecide, openWeb, viewerId = null }: Props) {
+  const d = approvalDetail(approval, environment, Date.now(), viewerId)
   const android = currentPlatform() === "android"
   const badge = appBadge(approval)
-  const wait = waitingFor(approval)
+  const exact = exactRequest(approval)
   const [rejecting, setRejecting] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const rejectButton = useRef<HTMLButtonElement>(null)
@@ -55,13 +56,13 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
           </button>
         </div>
 
-        <p className="pill wait risk-medium"><i aria-hidden="true" />{wait ? `${d.waiting} · ${wait}` : d.waiting}</p>
+        <p className={`pill wait ${d.due?.late ? "risk-high" : "risk-medium"}`}><i aria-hidden="true" />{d.due?.text ?? "Waiting for a decision"}</p>
         <h2 id="approval-heading" className="d-title" ref={heading} tabIndex={-1}>{d.heading}</h2>
         <p className="d-by">
           {approval.requestedBy ? <span className="av sm" aria-hidden="true">{approval.requestedBy.trim().charAt(0).toUpperCase()}</span> : null}
-          <span>{approval.requestedBy ? `${approval.requestedBy} · ${d.kind}` : d.kind}</span>
+          <span>{d.asked}</span>
         </p>
-        {d.sla ? <p className={`note ${d.sla.breached ? "error" : ""}`}>{d.sla.text}</p> : null}
+        <p className="d-by">{d.who}{/ approvals$/.test(d.waiting) ? `. ${d.waiting.replace(/^.* · /, "")}` : ""}</p>
         {d.environmentMismatch ? <p role="status" className="note error">{d.environmentMismatch}</p> : null}
 
         <div className="d-card">
@@ -79,6 +80,12 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
               </div>
             ))}
           </dl>
+          {exact ? (
+            <details className="exact">
+              <summary>Exact values</summary>
+              <pre tabIndex={0} aria-label="Exact values">{exact}</pre>
+            </details>
+          ) : null}
         </div>
 
         {d.policy || d.risk ? (
@@ -88,7 +95,7 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
               {d.policy ? (
                 <div className="d-row">
                   <dt>Policy</dt>
-                  <dd><strong>{d.policy.title}</strong> {d.policy.body}</dd>
+                  <dd><strong>{d.policy.title.replace(/^Policy: (.)/, (_, c: string) => c.toUpperCase())}</strong> {d.policy.body}</dd>
                 </div>
               ) : null}
               {d.risk ? <div className="d-row"><dt>Risk</dt><dd>{d.risk}</dd></div> : null}
@@ -105,7 +112,7 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
           ) : (
             <div className="row">
               <button ref={rejectButton} className="btn ghost-danger" disabled={!canDecide} onClick={() => setRejecting(true)}>Reject</button>
-              <button className="btn primary wide" disabled={!canDecide} onClick={() => onDecide("approve", "")}>Approve</button>
+              {d.canApprove ? <button className="btn primary wide" disabled={!canDecide} onClick={() => onDecide("approve", "")}>Approve</button> : null}
             </div>
           )}
         </div>
@@ -115,7 +122,7 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
       {rejecting && !held ? (
         <RejectSheet
           fieldId="reject-reason"
-          summary={{ badge, title: d.heading, sub: approval.requestedBy ? `${approval.requestedBy} · ${d.kind}` : d.kind }}
+          summary={{ badge, title: d.heading, sub: d.asked }}
           nothingRuns={nothingRuns}
           reader="The requester"
           max={REJECT_REASON_MAX}

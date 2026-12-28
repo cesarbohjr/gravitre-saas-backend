@@ -96,8 +96,8 @@ function SyncBackPolicyControl({
       })
       toast.success(
         checked
-          ? `CRM sync deferred until ${milestoneLabel}`
-          : "CRM sync set to immediate (verified)",
+          ? `CRM updates now wait until ${milestoneLabel}`
+          : "Approved changes now go to your CRM right away",
       )
       onUpdated?.()
     } catch (err) {
@@ -110,18 +110,18 @@ function SyncBackPolicyControl({
   return (
     <div className="mt-3 flex items-start justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-3 py-2.5">
       <div className="min-w-0">
-        <p className="text-xs font-medium text-foreground">Sync-back timing (admin)</p>
+        <p className="text-xs font-medium text-foreground">When to update your CRM</p>
         <p className="text-[11px] text-muted-foreground">
           {deferred
-            ? `Writes to the system of record wait until ${milestoneLabel}. F6 verification unchanged.`
-            : "Verified writes sync immediately on approval (default)."}
+            ? `Changes to your CRM wait until ${milestoneLabel}.`
+            : "Approved changes are sent to your CRM right away."}
         </p>
       </div>
       <Switch
         checked={deferred}
         disabled={saving}
         onCheckedChange={handleToggle}
-        aria-label="Defer CRM sync until pipeline milestone"
+        aria-label="Wait for a pipeline stage"
       />
     </div>
   )
@@ -139,8 +139,8 @@ export function DepartmentPipelinePanel({
   const stages = pipeline.stageStatuses ?? []
   const syncLabel =
     pipeline.syncBackPolicy?.syncTiming === "defer_to_milestone"
-      ? `Sync deferred until ${(pipeline.syncBackPolicy.deferMilestoneStageId ?? "milestone").replace(/_/g, " ")}`
-      : "Sync to system of record: immediate (verified)"
+      ? `CRM updates wait until ${(pipeline.syncBackPolicy.deferMilestoneStageId ?? "milestone").replace(/_/g, " ")}`
+      : "Approved CRM updates are sent right away"
 
   return (
     <div
@@ -159,7 +159,7 @@ export function DepartmentPipelinePanel({
         </div>
         {pipeline.connectAndGoReady ? (
           <span className="rounded-full bg-success/10 px-2.5 py-1 text-xs font-medium text-success">
-            Connect-and-go ready
+            Ready to use
           </span>
         ) : null}
       </div>
@@ -198,7 +198,7 @@ export function DepartmentPipelinePanel({
                 ) : null}
                 {stage.requiresNewCapability ? (
                   <p className="text-xs text-[color:var(--status-pending)]">
-                    Partial — see honest gaps below
+                    Partly ready
                   </p>
                 ) : null}
               </div>
@@ -209,7 +209,7 @@ export function DepartmentPipelinePanel({
 
       {pipeline.honestGaps?.length ? (
         <div className={cn("mt-4 border p-3 text-xs text-muted-foreground", RADIUS.card, STATUS.pending)}>
-          <p className="font-medium text-foreground">Honest gaps</p>
+          <p className="font-medium text-foreground">Not covered yet</p>
           <ul className="mt-1 list-disc pl-4">
             {pipeline.honestGaps.map((gap) => (
               <li key={gap}>{gap}</li>

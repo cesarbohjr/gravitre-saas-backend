@@ -114,7 +114,7 @@
   /* Phone: dialogs and confirms open as bottom sheets */
   .ag-dialog {
     top: auto; left: 0; right: 0; bottom: 0;
-    translate: none; transform: none;
+    translate: none; /* no "transform" here: the CSS minifier would then drop this line */
     width: 100%; max-width: none;
     max-height: 92dvh; overflow-y: auto;
     border-radius: 20px 20px 0 0;

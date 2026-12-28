@@ -101,7 +101,7 @@ export function rowNext(goal: GoalRecord, read: ProgressRead | undefined, opts: 
     if (status === "draft" && opts.canPromote && canPromote(goal)) return { kind: "promote", label: "Make it measurable" }
     if (status === "draft") {
       const checklist = goalSetupChecklist(goal)
-      return { kind: "continue", label: `Finish setup · ${checklist.filter((c) => c.done).length} of ${checklist.length}` }
+      return { kind: "continue", label: `Finish setup (${checklist.filter((c) => c.done).length} of ${checklist.length} done)` }
     }
     return { kind: "link", label: "Open goal", href: detail }
   }
@@ -113,9 +113,9 @@ export function rowNext(goal: GoalRecord, read: ProgressRead | undefined, opts: 
     case "start":
       return { kind: "link", label: action.title === "Start the plan" ? "Start the plan" : "See the plan", href: `${detail}#plan` }
     case "wait":
-      return { kind: "link", label: "Waiting on confirmation", href: `${detail}#ledger` }
+      return { kind: "link", label: "See what’s being confirmed", href: `${detail}#ledger` }
     case "reached":
-      return { kind: "link", label: "Target reached · see results", href: `${detail}#ledger` }
+      return { kind: "link", label: "Target reached, see results", href: `${detail}#ledger` }
     default:
       return { kind: "link", label: "Open goal", href: detail }
   }

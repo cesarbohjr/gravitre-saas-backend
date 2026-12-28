@@ -6,6 +6,7 @@ WorkObject aggregates those outcomes over time.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -703,6 +704,41 @@ def record_execution_work_object(
     }
 
 
+_ID_IN_TEXT = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
+
+
+def _with_names(client: Any, org_id: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add the owner's name, and replace a title that is only an id with its workflow's name.
+
+    Stored rows stay as written. Name lookups never fail the list.
+    """
+    from app.services.decision_queue_enrichment import member_labels
+
+    people = member_labels(client, {item["owner"] for item in items if item["owner"]})
+    workflow_ids = {
+        _as_str(item["outcome"].get("latest_workflow_id"))
+        for item in items
+        if _ID_IN_TEXT.search(f"{item['title']} {item['objective']}")
+    } - {""}
+    workflows: dict[str, str] = {}
+    for table in ("workflow_defs", "workflows") if workflow_ids else ():
+        try:
+            rows = client.table(table).select("id, name").eq("org_id", org_id).in_("id", sorted(workflow_ids)).execute()
+            workflows.update({_as_str(row.get("id")): _as_str(row.get("name")) for row in rows.data or [] if row.get("name")})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("work_object workflow name lookup failed error=%s", type(exc).__name__)
+    for item in items:
+        item["ownerName"] = people.get(item["owner"] or "")
+        name = workflows.get(_as_str(item["outcome"].get("latest_workflow_id"))) or "Workflow run"
+        if _ID_IN_TEXT.search(item["title"]):
+            item["title"] = name
+        if item["objective"] and _ID_IN_TEXT.search(item["objective"]):
+            # Only the id goes. "Objective <id>" on its own has nothing left to say.
+            words = _ID_IN_TEXT.sub("", item["objective"]).split()
+            item["objective"] = " ".join(words) if len(words) > 1 else None
+    return items
+
+
 def list_work_objects(
     client: Any,
     *,
@@ -730,11 +766,11 @@ def list_work_objects(
         query = query.eq("priority", _normalize_priority(priority))
     rows = query.execute().data or []
     # AI proposals are not work yet: they appear only when asked for by status.
-    return [
+    return _with_names(client, org_id, [
         _serialize_work_object(row)
         for row in rows
         if isinstance(row, dict) and (status or row.get("status") != "proposed")
-    ]
+    ])
 
 
 def get_work_object(client: Any, *, org_id: str, work_object_id: str) -> dict[str, Any] | None:
@@ -750,7 +786,7 @@ def get_work_object(client: Any, *, org_id: str, work_object_id: str) -> dict[st
     )
     if not rows:
         return None
-    return _serialize_work_object(rows[0])
+    return _with_names(client, org_id, [_serialize_work_object(rows[0])])[0]
 
 
 def list_work_object_events(

@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 /**
  * Enterprise > Knowledge sync (design p18): tiles, 14 day ingest chart and the
  * sources table from GET /api/enterprise/insights/knowledge-sync. Sync now and
@@ -116,8 +117,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
 
       {data?.ingestionDisabled ? (
         <SetNote tone="amber" icon={OctagonAlert}>
-          Ingestion is turned off for this deployment (DISABLE_INGESTION), so no source can sync right now. Scheduled syncs
-          are skipped and nothing is written until it is turned back on.
+          Ingestion is turned off, so no source can sync right now. Contact support to turn it back on.
         </SetNote>
       ) : data?.heldReason ? (
         <SetNote tone="amber" icon={TriangleAlert}>
@@ -286,7 +286,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                     <FileText size={16} aria-hidden style={{ color: "var(--gs-faint)" }} />
                     <div className="gs-what">
                       <b>
-                        {name} · {job.status}
+                        {name} · {plainLabel(job.status, "Not reported")}
                       </b>
                       <span>
                         {job.trigger_type} · {formatMoment(job.created_at) ?? ""}

@@ -25,6 +25,7 @@ import { ensureSelectedOrg, getQuickOrgId } from "@/lib/org-context"
 import { workflowsApi } from "@/lib/api"
 import { relativeTime } from "@/lib/agent-job-result"
 import { cn } from "@/lib/utils"
+import { plainLabel } from "@/lib/display-names"
 import type { WorkflowStatus } from "@/types/api"
 import {
   STATE_LABEL,
@@ -32,7 +33,9 @@ import {
   isFailing,
   lastRunDay,
   normalizeWorkflows,
+  runStatusLabel,
   runTone,
+  runsLabel,
   sortWorkflows,
   successTone,
   summarizeFleet,
@@ -70,25 +73,10 @@ const BOARD_COLUMNS: Array<{ id: Exclude<WorkflowSegment, "all">; label: string 
   { id: "draft", label: "Draft" },
 ]
 
-const EXPLAINERS = [
-  {
-    eyebrow: "01 · Trigger",
-    title: "A connector event starts it",
-    body: "A new HubSpot lead, a schedule or a webhook kicks off the run.",
-    art: <SourcesArt broken={0} />,
-  },
-  {
-    eyebrow: "02 · Steps and gates",
-    title: "Agents work, writes wait for you",
-    body: "Steps that only read run on their own. Steps that change a record can wait for your approval first.",
-    art: <ApprovalsArt waiting={1} />,
-  },
-  {
-    eyebrow: "03 · Verified outcome",
-    title: "Every run leaves evidence",
-    body: "Results land in Activity with their steps and evidence, so success rates come from real runs.",
-    art: <ActivityArt failed={false} />,
-  },
+const HOW_IT_RUNS = [
+  { eyebrow: "Start", title: "Something starts it", body: "A new lead, a schedule or a click.", art: <SourcesArt broken={0} /> },
+  { eyebrow: "Steps", title: "Agents do the work", body: "Steps that change your apps can wait for approval.", art: <ApprovalsArt waiting={1} /> },
+  { eyebrow: "Result", title: "You see what happened", body: "Every run and its steps appear in Activity.", art: <ActivityArt failed={false} /> },
 ]
 
 function updatedLabel(at: number | null, now: number): string {
@@ -96,8 +84,9 @@ function updatedLabel(at: number | null, now: number): string {
   const secs = Math.max(0, Math.floor((now - at) / 1000))
   if (secs < 45) return "Updated just now"
   const mins = Math.floor(secs / 60)
-  if (mins < 60) return `Updated ${Math.max(1, mins)}m ago`
-  return `Updated ${Math.floor(mins / 60)}h ago`
+  if (mins < 60) return `Updated ${Math.max(1, mins)} ${mins === 1 ? "minute" : "minutes"} ago`
+  const hours = Math.floor(mins / 60)
+  return `Updated ${hours} ${hours === 1 ? "hour" : "hours"} ago`
 }
 
 function statusTone(workflow: FleetWorkflow): "green" | "amber" | "red" | undefined {
@@ -242,7 +231,7 @@ function WorkflowFleet() {
         </div>
         <div className="ov-hero-copy">
           <div className="ov-hero-eb">
-            <span className="ov-eyebrow">Automate / Workflows</span>
+            <span className="ov-eyebrow">Automate</span>
             {error && data ? (
               <span className="ov-fresh stale" role="status">
                 <i aria-hidden />
@@ -260,8 +249,7 @@ function WorkflowFleet() {
           </div>
           <h1 id="workflows-hero">Workflows</h1>
           <p className="ov-lead">
-            Automations across your connectors, with status, runs and failure signals in one place. Steps that write to
-            your apps can wait for your OK.
+            Repeatable work your agents and apps do for you.
           </p>
           <div className="ov-stats">
             <Stat value={loading ? null : summary.running} label="Running now" tone="green" onClick={() => { pickSegment("all"); setRunningOnly(true) }} />
@@ -286,21 +274,21 @@ function WorkflowFleet() {
                   <Target className="mt-0.5 h-4 w-4 shrink-0" />
                   <span className="flex flex-col">
                     <span className="text-sm font-medium">Create from a goal</span>
-                    <span className="text-xs text-muted-foreground">Describe an outcome, review the plan</span>
+                    <span className="text-xs text-muted-foreground">Say what you want, then review the plan</span>
                   </span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setMesonOpen(true)} className="flex items-start gap-3 py-2">
                   <Blocks className="mt-0.5 h-4 w-4 shrink-0" />
                   <span className="flex flex-col">
                     <span className="text-sm font-medium">Build with Meson</span>
-                    <span className="text-xs text-muted-foreground">Let Meson draft the steps for you</span>
+                    <span className="text-xs text-muted-foreground">Describe it and Meson drafts the steps</span>
                   </span>
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => router.push("/marketplace")} className="flex items-start gap-3 py-2">
+                <DropdownMenuItem onSelect={() => router.push("/marketplace/assets?type=workflow")} className="flex items-start gap-3 py-2">
                   <Store className="mt-0.5 h-4 w-4 shrink-0" />
                   <span className="flex flex-col">
                     <span className="text-sm font-medium">Browse templates</span>
-                    <span className="text-xs text-muted-foreground">Install a ready made workflow</span>
+                    <span className="text-xs text-muted-foreground">Install a ready-made workflow</span>
                   </span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -395,7 +383,7 @@ function WorkflowFleet() {
                 {/* eslint-disable-next-line @next/next/no-img-element -- static library scene */}
                 <img src="/illustrations/moment-error.svg" alt="" width={160} />
                 <b>Failed to load workflows</b>
-                <p>We couldn&apos;t reach your workflows. Check your organization context and try again.</p>
+                <p>Check your connection and try again.</p>
                 <button type="button" className="ov-btn sm" onClick={() => void mutate()}>
                   Try again
                 </button>
@@ -412,8 +400,7 @@ function WorkflowFleet() {
                 <img src="/illustrations/moment-welcome.svg" alt="" width={160} />
                 <b>No workflows yet</b>
                 <p>
-                  A workflow turns an objective into repeatable steps across your connected systems. Start from a goal, let
-                  Meson draft it, or build it step by step.
+                  Your workflows appear here. Start from a goal, or build one step by step.
                 </p>
                 <div className="ov-actions">
                   <button type="button" className="ov-btn sm dark" onClick={() => setGoalOpen(true)}>
@@ -468,18 +455,18 @@ function WorkflowFleet() {
                           {workflow.departments.length ? (
                             <span className="au-tag">{workflow.departments[0]}</span>
                           ) : (
-                            <span className="ov-cell m">None</span>
+                            <span className="ov-cell m">Not set</span>
                           )}
                         </td>
                         <td>
-                          <span className="au-mono" title={workflow.lastRun ? relativeTime(workflow.lastRun) : undefined}>
+                          <span title={workflow.lastRun ? relativeTime(workflow.lastRun) : undefined}>
                             {lastRunDay(workflow.lastRun)}
                           </span>
                         </td>
                         <td>
-                          <SuccessBar rate={workflow.successRate} complete={workflow.runStatsComplete} runCount={workflow.runCount} />
+                          {workflow.runCount > 0 ? <SuccessBar rate={workflow.successRate} /> : null}
                         </td>
-                        <td className="num au-mono" title={workflow.runStatsComplete ? undefined : "At least this many; the full history was too long to count"}>
+                        <td className="num" title={workflow.runStatsComplete ? undefined : "At least this many"}>
                           {workflow.runCount.toLocaleString()}
                           {workflow.runStatsComplete ? "" : "+"}
                         </td>
@@ -554,7 +541,7 @@ function WorkflowFleet() {
       </section>
 
       <section className="au-features" aria-label="How workflows run">
-        {EXPLAINERS.map((card) => (
+        {HOW_IT_RUNS.map((card) => (
           <article key={card.title} className="au-feature">
             <div className="au-feature-art tall">{card.art}</div>
             <div className="au-feature-body">
@@ -615,11 +602,9 @@ function StatusPill({ workflow }: { workflow: FleetWorkflow }) {
   )
 }
 
-function SuccessBar({ rate, complete = true, runCount = 0 }: { rate: number | null; complete?: boolean; runCount?: number }) {
-  if (rate === null) {
-    // Null with runs means the history was too long to read in full, so no rate is published.
-    return <span className="ov-cell m">{!complete || runCount > 0 ? "Not computed" : "No runs"}</span>
-  }
+function SuccessBar({ rate }: { rate: number | null }) {
+  // Runs without a rate: the full history wasn't counted, so none is published.
+  if (rate === null) return <span className="ov-cell m">Not available</span>
   return (
     <span className={cn("au-succ", successTone(rate))}>
       <span className="track" aria-hidden>
@@ -631,12 +616,11 @@ function SuccessBar({ rate, complete = true, runCount = 0 }: { rate: number | nu
 }
 
 function RunBars({ workflow }: { workflow: FleetWorkflow }) {
-  if (workflow.recentRuns.length === 0) return <p className="au-runs-empty">No runs yet.</p>
   return (
     <div className="au-runs" role="img" aria-label={`Last ${workflow.recentRuns.length} runs, oldest first`}>
       {workflow.recentRuns.map((run, index) => {
         const tone = runTone(run.status)
-        return <i key={`${run.createdAt ?? index}-${index}`} className={tone === "ok" ? undefined : tone} title={run.status} />
+        return <i key={`${run.createdAt ?? index}-${index}`} className={tone === "ok" ? undefined : tone} title={runStatusLabel(run.status)} />
       })}
     </div>
   )
@@ -658,14 +642,14 @@ function WorkflowCard({
     <button type="button" className={cn("au-card", tone)} aria-pressed={selected} onClick={onSelect}>
       <span className="row">
         <StatusPill workflow={workflow} />
-        <small>{workflow.runCount} runs</small>
+        <small>{runsLabel(workflow)}</small>
       </span>
       <b>{workflow.name}</b>
       {compact || !workflow.description ? null : <p>{workflow.description}</p>}
-      {compact ? null : <RunBars workflow={workflow} />}
+      {compact || workflow.recentRuns.length === 0 ? null : <RunBars workflow={workflow} />}
       <span className="row foot">
         {workflow.departments.length ? <span className="au-tag">{workflow.departments[0]}</span> : <span />}
-        <SuccessBar rate={workflow.successRate} complete={workflow.runStatsComplete} runCount={workflow.runCount} />
+        {workflow.runCount > 0 ? <SuccessBar rate={workflow.successRate} /> : null}
       </span>
     </button>
   )
@@ -691,7 +675,7 @@ function WorkflowSide({
             {name}
           </span>
         ))}
-        <span className="au-tag">{workflow.environment === "production" ? "Production" : workflow.environment}</span>
+        <span className="au-tag">{plainLabel(workflow.environment)}</span>
       </div>
       <h3>
         <Link href={`/workflows/${workflow.id}`}>{workflow.name}</Link>
@@ -699,10 +683,12 @@ function WorkflowSide({
       {workflow.description ? <p className="desc">{workflow.description}</p> : null}
 
       <div className="au-facts">
-        <div className="au-fact">
-          <b>{workflow.successRate === null ? (workflow.runCount > 0 ? "n/a" : "None") : `${workflow.successRate}%`}</b>
-          <span>Success</span>
-        </div>
+        {workflow.successRate === null ? null : (
+          <div className="au-fact">
+            <b>{workflow.successRate}%</b>
+            <span>Success</span>
+          </div>
+        )}
         <div className="au-fact">
           <b>
             {workflow.runCount.toLocaleString()}
@@ -716,12 +702,16 @@ function WorkflowSide({
         </div>
       </div>
 
-      <span className="au-eyebrow">Last {Math.max(workflow.recentRuns.length, 1) === 1 ? "run" : `${workflow.recentRuns.length} runs`}</span>
-      <RunBars workflow={workflow} />
+      {workflow.recentRuns.length ? (
+        <>
+          <span className="au-eyebrow">Last {workflow.recentRuns.length === 1 ? "run" : `${workflow.recentRuns.length} runs`}</span>
+          <RunBars workflow={workflow} />
+        </>
+      ) : null}
 
       {workflow.steps.length ? (
         <>
-          <span className="au-eyebrow">Path</span>
+          <span className="au-eyebrow">Steps</span>
           <ol className="au-path">
             {workflow.steps.slice(0, 6).map((step, index) => (
               <li key={`${step}-${index}`}>
@@ -729,7 +719,7 @@ function WorkflowSide({
                 <span className="t">{step}</span>
               </li>
             ))}
-            {workflow.steps.length > 6 ? <li className="ov-kicker">and {workflow.steps.length - 6} more steps</li> : null}
+            {workflow.steps.length > 6 ? <li className="ov-kicker">and {workflow.steps.length - 6} more {workflow.steps.length === 7 ? "step" : "steps"}</li> : null}
           </ol>
         </>
       ) : null}

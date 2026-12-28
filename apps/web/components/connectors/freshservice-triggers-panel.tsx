@@ -8,6 +8,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/connectors/overlays/toast"
 import { useState } from "react"
 import { TYPE } from "@/lib/design-system"
+import { plainLabel } from "@/lib/display-names"
+import { useWorkflows } from "@/components/connectors/redesign/connector-usage"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 
 type TriggerRow = {
@@ -30,6 +32,12 @@ type TriggersResponse = {
   triggers: TriggerRow[]
   setup: SetupPayload
 }
+
+const EVENTS = [
+  ["ticket.created", "A ticket is created"],
+  ["ticket.updated", "A ticket is updated"],
+  ["ticket.status_changed", "A ticket’s status changes"],
+] as const
 
 const SAVE_AGAIN = "Select Save triggers again: it replaces the whole list, so nothing is duplicated."
 
@@ -59,6 +67,7 @@ export function FreshserviceTriggersPanel({ connectorId }: { connectorId: string
     identity && scope ? ([url, identity.key] as const) : null,
     ([key]: readonly [string, string]) => fetcher<TriggersResponse>(key, { workspaceScope: scope }),
   )
+  const { workflows } = useWorkflows(true)
   const [draft, setDraft] = useState<TriggerRow[] | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -68,19 +77,19 @@ export function FreshserviceTriggersPanel({ connectorId }: { connectorId: string
     return (
       <div className="flex items-center gap-2 py-4 text-muted-foreground">
         <Spinner className="h-4 w-4" />
-        <span className={TYPE.body}>Loading event triggers…</span>
+        <span className={TYPE.body}>Loading triggers…</span>
       </div>
     )
   }
   if (error) {
-    return <p className={TYPE.body}>Event triggers could not be loaded.</p>
+    return <p className={TYPE.body}>Triggers didn’t load. Reload the page to try again.</p>
   }
   if (!data?.setup) return null
 
   const addRow = () => {
     setDraft([
       ...rows,
-      { event: "ticket.updated", workflow_id: "", active: true, label: "New binding" },
+      { event: "ticket.updated", workflow_id: "", active: true, label: null },
     ])
   }
 
@@ -107,44 +116,64 @@ export function FreshserviceTriggersPanel({ connectorId }: { connectorId: string
   return (
     <section className="space-y-4 rounded-lg border border-border/60 p-4">
       <div>
-        <h3 className={TYPE.sectionTitle}>Freshservice event triggers</h3>
+        <h3 className={TYPE.sectionTitle}>Start workflows from Freshservice</h3>
         <p className={`${TYPE.body} text-muted-foreground mt-1`}>
-          Inbound URL and secret for Freshservice webhooks. Test delivery status is shown after Freshservice posts an event.
+          Add this webhook in Freshservice, then choose which workflow each ticket event starts.
         </p>
       </div>
       <div className="space-y-2 text-sm">
         <div>
-          <span className="text-muted-foreground">Inbound URL</span>
+          <span className="text-muted-foreground">Webhook URL</span>
           <Input readOnly value={data.setup.inbound_url} className="font-mono text-xs mt-1" />
         </div>
         <div>
-          <span className="text-muted-foreground">Secret header</span>
+          <span className="text-muted-foreground">Header name for the secret</span>
           <Input readOnly value={data.setup.secret_header} className="font-mono text-xs mt-1" />
         </div>
       </div>
       <div className="space-y-3">
         {rows.map((row, idx) => (
           <div key={row.id ?? idx} className="grid gap-2 sm:grid-cols-3">
-            <Input
-              placeholder="ticket.updated"
+            <select
+              className="cn-select full"
+              aria-label={`When, trigger ${idx + 1}`}
               value={row.event}
               onChange={(e) => {
                 const next = [...rows]
                 next[idx] = { ...row, event: e.target.value }
                 setDraft(next)
               }}
-            />
-            <Input
-              placeholder="Workflow ID"
+            >
+              {EVENTS.some(([value]) => value === row.event) ? null : <option value={row.event}>{plainLabel(row.event, "Other event")}</option>}
+              {EVENTS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select
+              className="cn-select full"
+              aria-label={`Workflow to run, trigger ${idx + 1}`}
               value={row.workflow_id}
               onChange={(e) => {
                 const next = [...rows]
                 next[idx] = { ...row, workflow_id: e.target.value }
                 setDraft(next)
               }}
-            />
+            >
+              <option value="">Choose a workflow</option>
+              {row.workflow_id && !workflows.some((w) => w.id === row.workflow_id) ? (
+                <option value={row.workflow_id}>A workflow that isn’t in your list</option>
+              ) : null}
+              {workflows.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
             <Input
-              placeholder="Status filter (optional)"
+              placeholder="Any status"
+              aria-label={`Only when the ticket status is, trigger ${idx + 1}`}
               value={row.status ?? ""}
               onChange={(e) => {
                 const next = [...rows]

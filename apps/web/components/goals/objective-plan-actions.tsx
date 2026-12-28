@@ -14,6 +14,9 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
+import { formatVendorLabel } from "@/lib/connectors"
+import { plainLabel } from "@/lib/display-names"
+import { TICKET_STATUS_ACTION } from "@/lib/planned-change"
 import { TYPE } from "@/lib/design-system"
 import { objectivesApi, type ObjectiveExecution, type ObjectivePlayChoice, type ObjectiveStrategyProposal } from "@/lib/api"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
@@ -27,6 +30,24 @@ function newAttemptKey(): string {
 }
 
 const TONE = { ok: "text-foreground", wait: "text-foreground", stop: "text-danger-text" } as const
+
+const STEP_READINESS: Record<string, string> = { ready: "ready", degraded: "can run with limits", blocked: "needs a connection" }
+
+/** Core's plan changes, in words. A key it hasn't named here reads as a changed step, never as the key. */
+function changeLine(change: ObjectiveStrategyProposal["changes"][number], steps: ObjectiveStrategyProposal["steps"]): string {
+  const name = change.playKey ? steps.find((s) => s.playKey === change.playKey)?.name || plainLabel(change.playKey) : ""
+  if (!name) return change.change === "scenario_exposure" ? "The expected results changed" : "The order of the steps changes"
+  switch (change.change) {
+    case "added": return `${name} is added`
+    case "removed": return `${name} is removed`
+    case "no_longer_set_aside": return `${name} is used again`
+    case "providers": return `${name} uses a different app`
+    case "approvals": return `${name} has different approval rules`
+    default: return `${name} changes`
+  }
+}
+
+const actionLabel = (action: string | undefined) => !action ? null : action === TICKET_STATUS_ACTION ? "Change a ticket’s status" : plainLabel(action)
 
 type Choice = ObjectivePlayChoice & { name: string }
 
@@ -102,7 +123,7 @@ export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, pr
         }
         return
       }
-      setMessage(result.changed && typeof result.revision === "number" ? `Plan updated to revision ${result.revision}.` : "Plan checked. Nothing changed.")
+      setMessage(result.changed && typeof result.revision === "number" ? `The plan was updated. It’s now revision ${result.revision}.` : "Plan checked. Nothing changed.")
       onChanged()
     } catch (err) {
       if (confirm) onChanged()
@@ -150,12 +171,12 @@ export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, pr
   }
 
   return (
-    <section aria-labelledby="objective-actions" className="space-y-3 rounded-md border border-[color:var(--g-border)] p-4">
+    <section aria-labelledby="objective-actions" className="gv-card space-y-3 p-5">
       <h3 id="objective-actions" className="text-base font-semibold">
-        Act on this plan
+        Run this plan
       </h3>
       <p className={TYPE.bodyMuted}>
-        {choices.length ? "Start ready steps runs every eligible step. You can also choose a single Play below." : "Starting creates a Play run for each ready step."} Writes to your systems still pause for approval, and nothing counts as progress until your systems confirm it.
+        This starts every ready step{choices.length ? ", or you can start just one below" : ""}. Any change to your systems waits for approval.
       </p>
       {change && !alreadyStarted ? <p className="text-sm" data-testid="plan-change"><strong>What starting will ask for:</strong> {change}. It needs approval first.</p> : null}
       {needsTicket ? <p id="plan-needs-ticket" className="text-sm" role="note">No ticket is chosen yet, so {needsTicket} won&rsquo;t start. Choose and confirm the ticket above first.</p> : null}
@@ -167,7 +188,7 @@ export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, pr
       ) : null}
       {alreadyStarted ? (
         <p id="plan-already-started" className="text-sm">
-          This plan has already been started, and a plan starts only once. {change ? "To ask for another change, choose and confirm a ticket above. That makes a new plan." : "To run something else, re-check the plan first."}
+          This plan has already been started, and a plan starts only once. {change ? "To ask for another change, confirm a ticket above." : "To run something else, re-check the plan first."}
         </p>
       ) : null}
       {strategyReviewRequired ? (
@@ -176,18 +197,18 @@ export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, pr
       {pending ? (
         <section aria-label="Proposed strategy" className="space-y-2">
           <h4 className="font-semibold">Review the proposed strategy</h4>
-          <p>Confirming saves this plan. It starts no runs and approves no writes.</p>
-          <p>Changes include {pending.changes.map(c => [c.playKey, c.change.replaceAll("_", " ")].filter(Boolean).join(" ")).join(", ")}.</p>
-          {!pending.steps.length ? <p>No runnable steps would remain.</p> : null}
+          <p>Confirming saves this plan. It starts nothing and approves no changes.</p>
+          <ul className="list-disc pl-5">{pending.changes.map((c, i) => <li key={i}>{changeLine(c, pending.steps)}</li>)}</ul>
+          {!pending.steps.length ? <p>No step would be left to run.</p> : null}
           <ol className="list-decimal pl-5">
             {pending.steps.map(step => (
               <li key={step.playKey}>
-                {step.name || step.playKey} ({step.status})
+                {step.name || plainLabel(step.playKey)}: {STEP_READINESS[step.status] ?? "not ready"}
                 {Array.from(new Set([...Object.keys(step.capabilityVendors), ...Object.keys(step.capabilityActions)])).map(key => (
-                  <div key={key}>{[key, step.capabilityVendors[key], step.capabilityActions[key]].filter(Boolean).join(" · ")}</div>
+                  <div key={key}>{[plainLabel(key), step.capabilityVendors[key] ? formatVendorLabel(step.capabilityVendors[key]) : null, actionLabel(step.capabilityActions[key])].filter(Boolean).join(" · ")}</div>
                 ))}
                 {step.approvals.map((gate, i) => (
-                  <div key={i}>{gate.capability} · {gate.approval === "always" ? "Approval required" : "Policy applies"}</div>
+                  <div key={i}>{plainLabel(gate.capability)} · {gate.approval === "always" ? "Approval required" : "Approval depends on your policy"}</div>
                 ))}
               </li>
             ))}
@@ -226,9 +247,9 @@ export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, pr
               <AlertDialogTitle>{choice ? `Start only ${choice.name}?` : "Start the ready steps?"}</AlertDialogTitle>
               <AlertDialogDescription>
                 {unknownOutcome
-                  ? "The last attempt may already have started some steps. Trying again repeats that same attempt, so Core won't start a step twice."
-                  : choice ? "This revision will run only this Play. Other steps will stay unstarted. Run and write approvals still apply."
-                  : "Gravitre will start the ready steps and skip advice. Any step that writes to your systems pauses for approval first."}
+                  ? "The last attempt may already have started some steps. Trying again repeats that same attempt, so no step starts twice."
+                  : choice ? "Only this Play will start. Any change to your systems still waits for approval."
+                  : "Gravitre will start every ready step. Any change to your systems waits for approval first."}
                 {change && !unknownOutcome ? ` ${change}: this waits for approval before anything changes.` : ""}
                 {priorRun && !unknownOutcome ? ` This goal already has a ${priorRun.open ? "run that hasn't finished" : "finished run"}, and starting may add another.` : ""}
               </AlertDialogDescription>
@@ -243,7 +264,7 @@ export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, pr
           {busy === "replan" ? "Checking…" : "Re-check plan"}
         </Button>
       </div>
-      {!hasReadyStep ? <p className={TYPE.meta}>No step is ready to run. Review the recommendations and re-check the plan.</p> : null}
+      {!hasReadyStep ? <p className={TYPE.meta}>No step is ready to run. Connect more apps, then re-check the plan.</p> : null}
 
       <div aria-live="polite" className="space-y-2">
         {error ? (
@@ -283,7 +304,7 @@ export function ObjectivePlanActions({ choices = [], objectiveId, revisionId, pr
             })}
           </ul>
           <p className={TYPE.meta}>
-            See the runs in <Link href="/runs" className="underline underline-offset-2">Runs</Link> and pending writes in <Link href="/approvals" className="underline underline-offset-2">Approvals</Link>. This plan won't be started again from here.
+            See your <Link href="/runs" className="underline underline-offset-2">runs</Link> or what&rsquo;s waiting in <Link href="/approvals" className="underline underline-offset-2">Approvals</Link>.
           </p>
         </div>
       ) : null}

@@ -1,0 +1,4 @@
+/* Notifications: the same hero as the other pages. The page scrolls, not the list, so the last row is never cut off. */
+.gv-ws .ntf-page .ov-stat { flex-direction: column-reverse; justify-content: flex-end; }
+.gv-ws .ntf-page .ov-stat .v.words { font-size: 16px; }
+.gv-ws .ntf-page .ov-hero-art { min-height: 220px; }

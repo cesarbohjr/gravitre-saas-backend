@@ -16,7 +16,7 @@ describe("3.0 Plus final composition", () => {
 
   it("the AI Native view leads with decisions, live agents, changes and next steps", () => {
     const src = read("components/home/v3/ai-native-view.tsx")
-    const order = ["Needs your decision", "Agents, live", "What changed", "Start next"].map((t) => src.indexOf(`>${t}</h3>`))
+    const order = ["Waiting for a decision", "Agents", "What changed", "Start next"].map((t) => src.indexOf(`>${t}</h3>`))
     order.forEach((i) => expect(i).toBeGreaterThan(-1))
     expect(order).toEqual([...order].sort((x, y) => x - y))
   })
@@ -55,10 +55,9 @@ describe("3.0 Plus final composition", () => {
     expect(src).toMatch(/data-agent-main-field=""/)
     expect(src).toMatch(/data-agent-rail=""/)
     expect(src).toMatch(/<AgentAutonomyPanel agentId=\{agent\.id\} \/>/)
-    expect(src).toMatch(/<AgentStrengthProfile/)
-    expect(src).toMatch(/layout="rail"/)
+    expect(src).toMatch(/<AgentIntelligenceVisibilitySection/)
     expect(src).toMatch(/variant="ruled"/)
-    expect(src).not.toMatch(/Radar/)
+    expect(src).not.toMatch(/Radar|StrengthProfile/)
   })
 
   it("connectors inspector column shows the operating summary when nothing is selected", () => {

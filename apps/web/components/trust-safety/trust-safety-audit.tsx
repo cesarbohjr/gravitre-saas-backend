@@ -115,10 +115,10 @@ export function TrustSafetyAudit() {
     errors == null
       ? "Loading the audit trail."
       : errors === 0
-        ? "Nothing failed in this range. Every recorded action finished cleanly."
+        ? "Nothing failed in this range."
         : topError
-          ? `Most recent failures say “${topError}”. Fix the cause once and the error rate drops.`
-          : "Filter to errors to see what failed and who it affected."
+          ? `Most recent failures say “${topError}”.`
+          : "Show errors to see what failed."
 
   async function download(format: "csv" | "json") {
     // Buttons stay focusable while exporting (aria-disabled), so guard against a second export here.
@@ -166,7 +166,7 @@ export function TrustSafetyAudit() {
           </>
         }
         tiles={[
-          { value: allTotal == null ? "–" : allTotal.toLocaleString(), label: "Matching events" },
+          { value: allTotal == null ? "–" : allTotal.toLocaleString(), label: "Events" },
           { value: actors ?? "–", label: "Active users" },
           { value: errors == null ? "–" : errors.toLocaleString(), label: "Errors", tone: errors ? "bad" : undefined },
           { value: rate, label: "Error rate", tone: errors ? "bad" : undefined },
@@ -195,11 +195,11 @@ export function TrustSafetyAudit() {
             <button type="button" className="ts-btn line sm" aria-disabled={exporting || undefined} onClick={() => void download("json")}><Icon name="json" size={15} />JSON</button>
           </div>
         </div>
-        <div className="ts-tblwrap">
+        <div className="ts-tblwrap ts-stack">
           <div className="ts-tblin">
             <div className="ts-tr" style={{ ["--cols" as string]: COLS, padding: "0 8px" }}>
               <div className="ts-th">Event</div>
-              <div className="ts-th">Actor</div>
+              <div className="ts-th">Who</div>
               <div className="ts-th">Outcome</div>
               <div className="ts-th">Time</div>
             </div>
@@ -228,18 +228,18 @@ export function TrustSafetyAudit() {
                     <span className={tone.ico} style={{ width: 32, height: 32, borderRadius: 9 }}><Icon name="events" size={15} /></span>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 600, fontSize: 14 }}>{eventTitle(log)}</div>
-                      <div className="ts-mono" style={{ fontSize: 12, color: "#55564F", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {[log.entity_type, entity].filter(Boolean).join(" · ")}
+                      <div style={{ fontSize: 12, color: "#55564F", marginTop: 2, overflowWrap: "anywhere" }}>
+                        {entity}
                       </div>
                     </div>
                   </div>
                   <div className="ts-td" style={{ fontSize: 13, color: "#55564F", overflowWrap: "anywhere" }}>{eventActor(log)}</div>
                   <div className="ts-td">
                     <Pill bg={tone.bg} fg={tone.fg} dot={tone.dot} style={{ whiteSpace: "normal" }}>
-                      {err ? errorText(log) : cfg ? "Config change" : "Success"}
+                      {err ? errorText(log) : cfg ? "Settings change" : "Succeeded"}
                     </Pill>
                   </div>
-                  <div className="ts-td ts-mono" style={{ fontSize: 12, color: "#55564F" }}>{timeOf(log.created_at)}</div>
+                  <div className="ts-td ts-mono ts-when" style={{ fontSize: 12, color: "#55564F" }}>{timeOf(log.created_at)}</div>
                 </div>
               )
             })}
@@ -247,7 +247,7 @@ export function TrustSafetyAudit() {
               <div style={{ padding: "28px 20px", fontSize: 14, color: "#55564F", borderTop: "1px solid #EFEFEA" }}>No events match these filters.</div>
             ) : null}
             {list.error && !list.data ? (
-              <div style={{ padding: "28px 20px", fontSize: 14, color: "#A3333D", borderTop: "1px solid #EFEFEA" }}>The audit trail could not be loaded. It retries on its own.</div>
+              <div style={{ padding: "28px 20px", fontSize: 14, color: "#A3333D", borderTop: "1px solid #EFEFEA" }}>The audit trail didn’t load. It tries again by itself.</div>
             ) : null}
           </div>
         </div>

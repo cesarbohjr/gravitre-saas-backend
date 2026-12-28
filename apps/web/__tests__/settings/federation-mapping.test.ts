@@ -39,9 +39,9 @@ describe("Federation mapping", () => {
     expect(stats).toEqual({ active: 1, pending: 1, openHandoffs: 2, total: 3 })
   })
 
-  it("labels partners by real name, else a short org id", () => {
+  it("labels partners by real name, never by org id", () => {
     expect(partnerLabel(partnership({ partnerOrgName: "Acme" }))).toBe("Acme")
-    expect(partnerLabel(partnership({ partnerOrgName: null }))).toBe("Org org-part")
+    expect(partnerLabel(partnership({ partnerOrgName: null }))).toBe("Partner organization")
   })
 
   it("only asks for our consent on invitations a partner sent", () => {

@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { OutcomePackComposition } from "@/components/marketplace/outcome-pack-composition"
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -66,6 +67,7 @@ import type {
   MarketplaceConnectorChecklistItem,
   MarketplaceInstallBlocker,
 } from "@/types/api"
+import { plainListingText } from "@/lib/marketplace-text"
 import "./template-detail.css"
 
 /** "google_analytics" -> "Google Analytics" for the connect link. */
@@ -123,7 +125,7 @@ function HowItWorks({ steps }: { steps: TemplateStep[] }) {
             </span>
             <div className="td-step-title">{step.title}</div>
             {step.detail ? <div className="td-step-detail">{step.detail}</div> : null}
-            {step.tool ? <span className="td-step-tool" title={step.tool}>{step.tool}</span> : null}
+            {step.tool ? <span className="td-step-tool">{plainLabel(step.tool)}</span> : null}
           </li>
         ))}
       </ol>
@@ -145,7 +147,7 @@ function WhatYouGet({ output }: { output: TemplateOutput }) {
         <div className="td-sample" aria-label="Sample layout, not real data">
           <div className="td-sample-meta">[Date] · [Workspace]</div>
           <div className="td-sample-title">{output.title}</div>
-          {output.description ? <p className="td-sample-desc">{output.description}</p> : null}
+          {output.description ? <p className="td-sample-desc">{plainListingText(output.description)}</p> : null}
           {metrics.length > 0 ? (
             <div className="td-metrics">
               {metrics.map((metric) => (
@@ -222,7 +224,7 @@ function WhereItFits({
       <h2 id="td-fits">Where it fits</h2>
       <p className="td-sub">
         {matched
-          ? "The highlighted stages are the ones this template works in."
+          ? "Highlighted stages are the ones it works in."
           : pipeline.tagline || "Your department pipeline"}
       </p>
       <div className="td-stages">
@@ -238,8 +240,8 @@ function WhereItFits({
         <div className="td-sync">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[color:var(--gv-brand)]" aria-hidden />
           {deferred
-            ? `Sync to system of record: deferred until ${milestone}`
-            : "Sync to system of record: immediate, verified"}
+            ? `CRM updates wait until ${milestone}`
+            : "Approved CRM updates are sent right away"}
         </div>
       ) : null}
     </section>
@@ -264,7 +266,7 @@ function PairsWellWith({ asset }: { asset: MarketplaceAssetDetail }) {
           Pairs well with
         </h2>
         <Link href={exploreHref(department)} className="gv-link">
-          Browse Explore →
+          Browse all →
         </Link>
       </div>
       <div className="td-pairs">
@@ -354,7 +356,7 @@ function readinessFor(asset: MarketplaceAssetDetail, needsPurchase: boolean) {
     }
   }
   if (!Array.isArray(asset.connectorChecklist)) {
-    return { tone: "neutral", title: "Setup requirements not reported", detail: "Check again before installing" }
+    return { tone: "neutral", title: "Couldn't check setup", detail: "Check again before installing" }
   }
   if (asset.canInstall) return { tone: "", title: "Ready to install", detail: appsLine }
   const missing = Math.max(0, total - connected)
@@ -392,8 +394,8 @@ function MarketplaceAssetDetailContent() {
     const purchase = searchParams.get("purchase")
     if (!purchase) return
     if (purchase === "success") {
-      toast.info("Checkout returned", {
-        description: "Checking workspace access before installation.",
+      toast.info("Back from checkout", {
+        description: "Checking that you can install it.",
       })
       void mutateEntitlement()
       setInstallOpen(true)
@@ -426,7 +428,7 @@ function MarketplaceAssetDetailContent() {
       const result = await marketplaceApi.cloneAsset(asset.slug)
       toast.success("Draft copy created", { description: result.asset.title })
     } catch (err) {
-      toast.error("Clone failed", {
+      toast.error("Couldn't make a copy", {
         description: err instanceof Error ? err.message : "Try again",
       })
     } finally {
@@ -444,9 +446,9 @@ function MarketplaceAssetDetailContent() {
       const result = await marketplaceApi.uninstallAsset(asset.slug)
       if (!result.uninstalled)
         throw new Error(
-          "The server did not confirm uninstall. Refresh the asset before retrying.",
+          "Couldn't confirm the uninstall. Refresh before trying again.",
         )
-      toast.success("Asset uninstalled")
+      toast.success("Uninstalled")
       await Promise.allSettled([mutate()])
     } catch (err) {
       throw err
@@ -460,10 +462,10 @@ function MarketplaceAssetDetailContent() {
 
   if (error && !asset) {
     return (
-      <AppShell title="Asset not found">
+      <AppShell title="Listing not found">
         <div className="mx-auto max-w-2xl rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-center">
           <WorkSectionErrorCard
-            title="Could not load this marketplace asset"
+            title="Couldn't load this listing"
             onRetry={() => void mutate()}
           />
           <Button className="mt-4" variant="outline" asChild>
@@ -496,8 +498,8 @@ function MarketplaceAssetDetailContent() {
     <AppShell title={asset?.title ?? "Marketplace asset"}>
       {error ? (
         <WorkSectionErrorCard
-          title="Could not refresh asset details"
-          message="Loaded details remain available."
+          title="Couldn't refresh this listing"
+          message="You're seeing the last loaded details."
           onRetry={() => void mutate()}
         />
       ) : null}
@@ -544,10 +546,10 @@ function MarketplaceAssetDetailContent() {
                   </div>
                   <h1>{asset.title}</h1>
                   {asset.description || asset.businessOutcome ? (
-                    <p className="td-hero-lede">{asset.description || asset.businessOutcome}</p>
+                    <p className="td-hero-lede">{plainListingText(asset.description || asset.businessOutcome)}</p>
                   ) : null}
                   {asset.description && asset.businessOutcome ? (
-                    <p className="td-hero-outcome">{asset.businessOutcome}</p>
+                    <p className="td-hero-outcome">{plainListingText(asset.businessOutcome)}</p>
                   ) : null}
                   <div className="td-hero-pills">
                     <span className="gv-pill">{formatAssetPrice(asset)}</span>
@@ -652,13 +654,13 @@ function MarketplaceAssetDetailContent() {
                           <NonAdminPurchaseNotice />
                         </div>
                       ) : (
-                        <p className="td-note">An org admin or owner installs templates for this workspace.</p>
+                        <p className="td-note">Only a workspace admin or owner can install this.</p>
                       )
                     ) : null}
 
                     {hasWorkflow && !asset.installed ? (
                       <p className="td-note">
-                        Installs without a schedule. Nothing runs until you start a run or add a schedule.
+                        Nothing runs until you start it or add a schedule.
                       </p>
                     ) : null}
 
@@ -689,11 +691,11 @@ function MarketplaceAssetDetailContent() {
                       <dd>{category ?? "All departments"}</dd>
                       <dt>Price</dt>
                       <dd>{formatAssetPrice(asset)}</dd>
-                      <dt>Approval gates</dt>
-                      <dd>{hasWorkflow ? (gates > 0 ? gates : "None in definition") : "Not reported"}</dd>
+                      <dt>Approval steps</dt>
+                      <dd>{hasWorkflow ? (gates > 0 ? gates : "None") : "Not reported"}</dd>
                       {asset.packItems?.length ? (
                         <>
-                          <dt>Included components</dt>
+                          <dt>Includes</dt>
                           <dd>{asset.packItems.length}</dd>
                         </>
                       ) : null}
@@ -741,10 +743,10 @@ function MarketplaceAssetDetailContent() {
                         className="mr-1.5 h-4 w-4 shrink-0"
                         aria-hidden
                       />
-                      <span className="truncate">{installLabel}</span>
+                      <span className="min-w-0 break-words">{installLabel}</span>
                     </>
                   ) : (
-                    <span className="truncate">{installLabel}</span>
+                    <span className="min-w-0 break-words">{installLabel}</span>
                   )}
                 </Button>
               ) : null}
@@ -763,7 +765,7 @@ function MarketplaceAssetDetailContent() {
                       variant="outline"
                       size="icon"
                       className="min-h-11 min-w-11 shrink-0 rounded-[10px]"
-                      aria-label="More asset actions"
+                      aria-label="More actions"
                       disabled={busy}
                     >
                       {busy ? (
@@ -811,7 +813,7 @@ function MarketplaceAssetDetailContent() {
       {uninstallOpen && asset ? (
         <MarketplaceDecisionDialog
           title={`Uninstall ${asset.title}?`}
-          description="This removes the marketplace install record from your organization. Review created resources separately before deleting agents, workflows or knowledge."
+          description="This also turns off the agents, workflows, plays and knowledge it added."
           actionLabel="Confirm uninstall"
           destructive
           onCancel={() => setUninstallOpen(false)}

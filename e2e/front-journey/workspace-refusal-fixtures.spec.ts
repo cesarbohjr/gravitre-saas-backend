@@ -13,7 +13,7 @@ import { calls, installOverrides, persona, type Overrides } from "./fixtures"
  * tested (directive 7681400014). Fixture evidence only: not signed-in, not hosted, not device.
  */
 const RUN = "run_support_4821"
-const DECISIONS = /^(Approve|Approve and continue|Reject|Submit batch decisions)$/
+const DECISIONS = /^(Approve|Approve and continue|Reject|Save decisions)$/
 const NOT_FOUND = { status: 404, body: { detail: "Run not found" } }
 const REMOVED = "You no longer have access to this workspace. Nothing was done."
 const NOT_MEMBER = { status: 403, body: { detail: "Not a member of the requested organization" } }

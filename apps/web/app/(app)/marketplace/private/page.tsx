@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -150,9 +151,9 @@ export default function MarketplacePrivatePage() {
         data-composition="operate"
       >
         <GravitrePageHeader
-          eyebrow="Enterprise · org-scoped"
-          title="Private connector runtime"
-          description="Upload a signed bundle, inspect its reported status and activate it for your organization when ready."
+          eyebrow="Marketplace"
+          title="Private connectors"
+          description="Upload a signed connector and turn it on for your workspace."
           icon={<Lock className="h-5 w-5" />}
           actions={
             <Button variant="outline" size="sm" asChild>
@@ -261,8 +262,7 @@ export default function MarketplacePrivatePage() {
                       <StatusBadge
                         variant={STATUS_VARIANT[bundle.status] ?? "muted"}
                       >
-                        {bundle.status}
-                      </StatusBadge>
+                        {plainLabel(bundle.status)} </StatusBadge>
                       {bundle.runtime && (
                         <span className="text-xs text-muted-foreground">
                           runtime: {bundle.runtime}
@@ -271,7 +271,7 @@ export default function MarketplacePrivatePage() {
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">
                       {bundle.vendor} · v{bundle.version} · cert{" "}
-                      {bundle.certificationStatus ?? "—"}
+                      {plainLabel(bundle.certificationStatus, "Not reported")}
                     </p>
                   </div>
                   {isAdmin && (

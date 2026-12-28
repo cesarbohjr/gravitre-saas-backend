@@ -3,7 +3,7 @@ import { authenticatedMetadata } from "@/lib/authenticated-metadata"
 
 export const metadata: Metadata = authenticatedMetadata(
   "Federation | Gravitre",
-  "Cross-org federation settings.",
+  "Work with partner companies.",
   { canonical: "/settings/federation" },
 )
 

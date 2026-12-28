@@ -20,3 +20,12 @@
 .gv-set .notifications-card .top span { display: block; font-size: 13px; color: var(--gs-muted); }
 .gv-set .notifications-quiet { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--gs-ink-3); flex-wrap: wrap; }
 .gv-set .notifications-card .gs-btn { align-self: flex-start; }
+
+/* Phones: the switches sit under each event, so none is off screen. */
+@media (max-width: 720px) {
+  .gv-set .notifications-matrix { min-width: 0; }
+  .gv-set .notifications-matrix .gs-tr { --cols: repeat(3, minmax(0, 1fr)); padding: 0 16px; }
+  .gv-set .notifications-matrix .gs-tr.head .gs-th:first-child, .gv-set .notifications-event { grid-column: 1 / -1; }
+  .gv-set .notifications-row { padding-top: 12px !important; padding-bottom: 12px !important; row-gap: 10px; }
+  .gv-set .notifications-group { padding-left: 16px; padding-right: 16px; }
+}

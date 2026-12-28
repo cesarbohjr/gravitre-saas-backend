@@ -224,7 +224,7 @@ export function attentionFor(
   return null
 }
 
-export const PATH_STEPS = ["Registered", "Offline test", "Shadow run", "Live"] as const
+export const PATH_STEPS = ["Created", "Offline test", "Shadow run", "Live"] as const
 export type PathStep = (typeof PATH_STEPS)[number]
 
 export type PathToProduction = {
@@ -234,7 +234,7 @@ export type PathToProduction = {
 }
 
 /**
- * Registered → Offline test → Shadow run → Live. "Offline test" is done when a
+ * Created → Offline test → Shadow run → Live. "Offline test" is done when a
  * version carries evaluation metrics; shadow runs have no backend yet, so that
  * step is never marked done.
  */
@@ -245,7 +245,7 @@ export function pathToProduction(
   const tested = headlineMetric(detail) != null || model.status === "ready"
   const live = isInProduction(model)
   const done: Record<PathStep, boolean> = {
-    Registered: true,
+    Created: true,
     "Offline test": tested || live,
     "Shadow run": false,
     Live: live,

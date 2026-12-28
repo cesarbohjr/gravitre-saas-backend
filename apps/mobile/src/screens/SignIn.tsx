@@ -105,7 +105,7 @@ export function SignIn(props: { appBase: string; notice: string | null; openWeb:
         ))}
       </ul>
       <div className="signin-bar">
-        <button className="btn primary" onClick={() => void start()}>Continue with your browser</button>
+        <button className="btn primary ink" onClick={() => void start()}>Continue with your browser</button>
         <p className="signin-foot">Opens gravitre.app in your browser. Your password never touches this app.</p>
       </div>
     </main>

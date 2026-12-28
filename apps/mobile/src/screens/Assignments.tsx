@@ -136,7 +136,7 @@ export function Assignments({ api, jobScope, stillCurrent, confirmApprove, initi
       {settled.map((line) => <p key={line} className="note">{line}</p>)}
       {loadError ? <p role="alert" className="note error">{loadError}</p> : null}
       {rows === null && !loadError ? <p className="muted">Loading assignments…</p> : null}
-      {rows?.length === 0 ? <p className="muted">No assignments yet. Hand an objective to an agent on gravitre.app.</p> : null}
+      {rows?.length === 0 ? <p className="muted">No assignments yet. Give an agent some work on gravitre.app.</p> : null}
       {rows?.length ? (
         <div className="seg" role="group" aria-label="Show">
           <button aria-pressed={view === "active"} onClick={() => setView("active")}>Active {active.length}</button>
@@ -165,10 +165,10 @@ export function Assignments({ api, jobScope, stillCurrent, confirmApprove, initi
 }
 
 const GROUPS: { key: string; title: string; statuses: Status[] }[] = [
-  { key: "you", title: "Needs you", statuses: ["waiting"] },
+  { key: "you", title: "Needs approval", statuses: ["waiting"] },
   { key: "run", title: "Running", statuses: ["running"] },
   { key: "later", title: "Queued or paused", statuses: ["queued", "paused"] },
-  { key: "att", title: "Needs attention", statuses: ["failed"] },
+  { key: "att", title: "Needs attention", statuses: ["failed", "unconfirmed"] },
   { key: "done", title: "Done", statuses: ["done"] },
 ]
 
@@ -190,7 +190,7 @@ export function progressOf(a: Assignment): { value: number; label: string } | nu
 /** The row's second line: what is waiting, what went wrong, or the objective. */
 export function assignmentLine(a: Assignment): string | null {
   if (a.status === "waiting" && a.approvalPrompt) return a.approvalPrompt
-  if ((a.status === "failed" || a.status === "done") && a.outcome) return a.outcome
+  if ((a.status === "failed" || a.status === "unconfirmed" || a.status === "done") && a.outcome) return a.outcome
   return hasObjective(a) ? a.objective : null
 }
 
@@ -261,7 +261,7 @@ function AssignmentDetail({ assignment: a, held, online, busy, canApprove, rejec
           <span>{[a.agent, age(a.createdAt)].filter(Boolean).join(" · ")}</span>
         </p>
         {hasObjective(a) ? <p className="d-text">{a.objective}</p> : null}
-        {/* Core's approval prompt shows in the plan's "Your approval" step, so it isn't repeated here. */}
+        {/* Core's approval prompt shows in the plan's "Approval" step, so it isn't repeated here. */}
         {a.outcome && !deciding ? <p className="note">{a.outcome}</p> : null}
 
         {a.steps.length ? (

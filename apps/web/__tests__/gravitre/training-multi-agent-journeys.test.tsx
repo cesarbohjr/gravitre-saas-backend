@@ -255,16 +255,16 @@ it("does not display failed initial training data as empty or zero", async () =>
   state.entries["training/datasets"] = { error: new Error("offline") }
   state.entries["training/jobs"] = { error: new Error("offline") }
   await render(<TrainingPage />)
-  expect(container.textContent).toContain("Not reported")
+  expect(container.textContent).toContain("Not available")
   expect(container.textContent).not.toContain("No datasets yet")
 })
 it("requires explicit model selection and allows clearing an existing assignment", async () => {
   await render(<TrainingPage />)
-  await click("Fine-tunes")
-  await set("Workflow agent", "agent")
-  expect(button("Save Assignment").disabled).toBe(true)
-  await click("Use base model only")
-  await click("Save Assignment")
+  await click("Trained models")
+  await set("Agent", "agent")
+  expect(button("Save").disabled).toBe(true)
+  await click("Use the standard model")
+  await click("Save")
   expect(state.assign).toHaveBeenCalledWith("agent", null)
 })
 it("keeps All agents as instruction scope instead of choosing the first agent", async () => {
@@ -316,7 +316,7 @@ it("retains deletion confirmation and dataset on failure", async () => {
     .at(-1)!
   await act(async () => confirm.click())
   expect(container.textContent).toContain("Delete Examples?")
-  expect(container.textContent).toContain("Your edits are retained")
+  expect(container.textContent).toContain("Your edits are kept")
 })
 it("does not create a progress gauge when job progress is omitted", async () => {
   state.entries["training/jobs"] = {
@@ -333,7 +333,7 @@ it("does not create a progress gauge when job progress is omitted", async () => 
   }
   await render(<TrainingPage />)
   await click("Jobs (1)")
-  expect(container.textContent).toContain("Progress not reported")
+  expect(container.textContent).toContain("Progress not available")
   expect(container.querySelector('[role="progressbar"]')).toBeNull()
 })
 it("requires every multi-agent subtask to be complete", async () => {
@@ -341,8 +341,8 @@ it("requires every multi-agent subtask to be complete", async () => {
     <StartSwarmDialog open onOpenChange={vi.fn()} onStarted={vi.fn()} />,
   )
   await set("Objective", "Research options")
-  await set("Task for subtask 1", "Compare")
-  await click("Add subtask")
+  await set("Task for part 1", "Compare")
+  await click("Add a part")
   expect(button("Start multi-agent run").disabled).toBe(true)
   await click("Start multi-agent run")
   expect(state.start).not.toHaveBeenCalled()
@@ -355,7 +355,7 @@ it("blocks dismissal and duplicate starts while pending, retaining failed drafts
     <StartSwarmDialog open onOpenChange={close} onStarted={vi.fn()} />,
   )
   await set("Objective", "Research options")
-  await set("Task for subtask 1", "Compare")
+  await set("Task for part 1", "Compare")
   await click("Start multi-agent run")
   await click("Dismiss")
   expect(close).not.toHaveBeenCalled()
@@ -365,7 +365,7 @@ it("blocks dismissal and duplicate starts while pending, retaining failed drafts
     "Research options",
   )
   expect(container.textContent).toContain(
-    "Your objective and subtasks are retained",
+    "Your text is kept",
   )
 })
 it("retains cached recommendation after refresh failure, including a zero estimate", async () => {
@@ -378,9 +378,9 @@ it("retains cached recommendation after refresh failure, including a zero estima
     />,
   )
   expect(container.textContent).toContain("Evidence to retain")
-  expect(container.textContent).toContain("Could not refresh run evidence")
+  expect(container.textContent).toContain("Could not refresh this run")
   expect(container.textContent).toContain("0%")
-  expect(container.textContent).toContain("Council estimate")
+  expect(container.textContent).toContain("Council’s own confidence")
 })
 it("confirms cancellation and caches the API result without a fallible refresh", async () => {
   state.cancel.mockResolvedValue({ ...run, status: "cancelled" })
@@ -429,8 +429,8 @@ it("does not imply zero subtasks when evidence was omitted", async () => {
       onMutateList={vi.fn()}
     />,
   )
-  expect(container.textContent).toContain("Subtask evidence not reported")
-  expect(button("Aggregate")).toBeUndefined()
+  expect(container.textContent).toContain("Each agent’s part isn’t available")
+  expect(button("Get recommendation")).toBeUndefined()
 })
 
 it("retains each dataset preparation draft after closing and reopening", async () => {
@@ -464,7 +464,7 @@ it("does not announce a failed aggregate response as a recommendation", async ()
       onMutateList={vi.fn()}
     />,
   )
-  await click("Aggregate")
+  await click("Get recommendation")
   expect(container.textContent).toContain(
     "The council could not produce a recommendation",
   )
@@ -491,7 +491,7 @@ it("freezes training creation during persistence and retains a failed name", asy
     container.querySelector<HTMLInputElement>('[aria-label="Dataset name"]')!
       .value,
   ).toBe("Important teaching set")
-  expect(container.textContent).toContain("Your edits are retained")
+  expect(container.textContent).toContain("Your edits are kept")
 })
 it("catches asynchronous file-read failure before any document import", async () => {
   state.entries["training/datasets"] = {

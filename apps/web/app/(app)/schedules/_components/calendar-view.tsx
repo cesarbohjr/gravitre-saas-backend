@@ -156,7 +156,7 @@ export function CalendarView({
                       }}
                       onFocus={() => onSelect(occurrence)}
                       onClick={() => onOpen(occurrence)}
-                      title={`${occurrence.item.title} · click to reschedule or edit`}
+                      title={`${occurrence.item.title}`}
                       initial={reduceMotion ? false : { opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{

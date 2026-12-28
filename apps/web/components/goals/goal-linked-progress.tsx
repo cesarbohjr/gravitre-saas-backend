@@ -2,11 +2,12 @@
 
 import Link from "next/link"
 import useSWR from "swr"
+import { plainLabel } from "@/lib/display-names"
 import { accountIntelligenceApi, isFeatureOff } from "@/lib/api"
 
 function summary(byStatus: Record<string, number>): string {
   return Object.entries(byStatus)
-    .map(([status, n]) => `${n} ${status.replaceAll("_", " ")}`)
+    .map(([status, n]) => `${n} ${plainLabel(status).toLowerCase()}`)
     .join(", ")
 }
 
@@ -29,7 +30,7 @@ export function GoalLinkedProgress({ goalId }: { goalId: string }) {
         <>
           <p className="text-sm text-foreground">
             {data.completionPercentage == null
-              ? "Nothing countable is linked yet."
+              ? "Nothing linked can be counted yet."
               : `${data.completionPercentage}% of linked work is done.`}
           </p>
           {data.linkedWork.total ? (

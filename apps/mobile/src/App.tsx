@@ -229,7 +229,7 @@ export function App(props: {
           <span aria-hidden="true">{me ? initials(me.name) : <Icon name="person" size={22} />}</span>
           <span className="sr-only">Account</span>
         </button>
-        <h1 className="lt">{shown ? "Account" : TABS.find((t) => t.id === tab)?.label}</h1>
+        <h1 className="lt">{shown === "today" ? "Today" : shown ? "Account" : TABS.find((t) => t.id === tab)?.label}</h1>
         <WorkspacePicker
           choices={workspaceChoices(me)}
           current={pinned.orgId}
@@ -271,7 +271,7 @@ export function App(props: {
           onBack={() => setPage(null)}
         />
       ) : tab === "approvals" ? (
-        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} onCount={(count) => setWaiting({ scope, count })} openFirst={linked?.tab === "approvals" ? linked.select : null} onOpened={() => setOpenTarget(null)} />
+        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} viewerId={me?.userId ?? null} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} onCount={(count) => setWaiting({ scope, count })} openFirst={linked?.tab === "approvals" ? linked.select : null} onOpened={() => setOpenTarget(null)} />
       ) : tab === "assignments" ? (
         <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} openFirst={linked?.tab === "assignments" ? linked.select : null} onOpened={() => setOpenTarget(null)} />
       ) : tab === "ask" ? (

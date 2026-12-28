@@ -121,11 +121,16 @@ export default function AdminIntelligencePage() {
         className={`${PAGE_FRAME} [&_[data-slot=button]]:min-h-11`}
         data-composition="understand"
       >
-        <GravitrePageHeader
+        <GravitrePageHeader art="spot-governance"
+          eyebrow="Platform"
           title={copy.title}
-          description={copy.description}
+          description="How fast and reliable Gravitre is for your organization."
           icon={<NucleoIntelligence className="h-5 w-5" />}
           actions={
+            <>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/commercial">Commercial accounts and founder offers</Link>
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -139,34 +144,25 @@ export default function AdminIntelligencePage() {
               />
               Refresh
             </Button>
+            </>
           }
         />
-
-        <div className="flex justify-end">
-          <Button asChild variant="outline" size="sm">
-            <Link href="/admin/commercial">Commercial accounts and founder offers</Link>
-          </Button>
-        </div>
 
         {error ? (
           <ErrorState
             title="Could not refresh platform intelligence"
-            description="Loaded evidence remains available."
+            description="You’re seeing the last loaded data."
             onRetry={() => mutate()}
           />
         ) : null}
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
           <div>
             <p className="text-sm font-medium text-foreground">
-              What do you need to inspect?
+              What do you want to check?
             </p>
             <p className="mt-1 max-w-2xl text-xs text-muted-foreground">
-              Start with platform health, then move into learning, outcomes, or
-              engineering diagnostics only when you need the detail.
+              Start with platform health.
             </p>
-          </div>
-          <div className="text-xs text-muted-foreground">
-            Admin telemetry · read before tuning
           </div>
         </div>
 

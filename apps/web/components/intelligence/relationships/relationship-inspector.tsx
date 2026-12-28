@@ -1,5 +1,6 @@
 "use client"
 
+import { withoutCodes } from "@/lib/intelligence/plain-memory"
 import { useState } from "react"
 import useSWR from "swr"
 import Link from "next/link"
@@ -24,7 +25,6 @@ import {
   entityKey,
   readNumber,
   relationshipEdgeId,
-  truncateEntityId,
 } from "@/lib/relationships-graph/utils"
 import type { RelationshipRow } from "@/lib/relationships-graph/types"
 import { formatDateTimeHuman } from "@/lib/intelligence/helpers"
@@ -43,15 +43,15 @@ function findRelationship(workspace: RelationshipsWorkspaceState, edgeId: string
 function relationshipLearnedCopy(relationshipType: string): string {
   const t = String(relationshipType ?? "").toLowerCase()
   if (t === "tracked-by") {
-    return "Gravitre observed an agent act on this entity in account-monitoring or outcome records. Each observation increases evidence count."
+    return "An agent worked on this. Each time adds evidence."
   }
   if (t === "referenced-by-agent") {
-    return "An agent memory mentioned this glossary term or entity while working."
+    return "An agent mentioned this while working."
   }
   if (t === "co-occurs-with") {
-    return "Queries or topics that appeared together in your organization's search patterns."
+    return "Your team often searches for these together."
   }
-  return "Inferred from indexed sources, glossary terms, and agent activity. Confidence is a heuristic estimate, not an ML score."
+  return "Gravitre worked this out from your files, terms and agent work. Confidence is an estimate."
 }
 
 function findNodeContext(workspace: RelationshipsWorkspaceState, nodeId: string) {
@@ -163,7 +163,7 @@ function SeededNodeEditor({
 
   return (
     <div className="space-y-2 rounded-md border border-divide p-3">
-      <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Node name" />
+      <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" />
       <Select value={nodeType} onValueChange={setNodeType}>
         <SelectTrigger>
           <SelectValue />
@@ -204,13 +204,13 @@ function MultiHopPaths({
     () => intelligenceApi.knowledgeGraphTraverse({ entityType, entityId, maxHops: 2 }),
   )
   const paths = data?.paths ?? []
-  if (isLoading) return <p className="text-xs text-[color:var(--g-text-muted)]">Loading extended paths…</p>
+  if (isLoading) return <p className="text-xs text-[color:var(--g-text-muted)]">Loading more connections…</p>
   if (paths.length === 0) return null
 
   return (
     <div>
       <p className="mb-2 text-xs font-medium text-[color:var(--g-text-muted)]">
-        Extended connections (multi-hop)
+        More connections
       </p>
       <ul className="space-y-2">
         {paths.slice(0, 6).map((path, i) => (
@@ -219,17 +219,17 @@ function MultiHopPaths({
             className="rounded-md border border-divide bg-[color:var(--g-surface-2)]/50 px-2.5 py-2 text-xs"
           >
             <span className="font-medium">
-              {entityTypeLabel(path.entityType)} · hop {path.hopDepth}
+              {entityTypeLabel(path.entityType)}
             </span>
-            <p className="mt-0.5 text-[color:var(--g-text-muted)]">{path.pathSummary}</p>
+            <p className="mt-0.5 text-[color:var(--g-text-muted)]">{withoutCodes(path.pathSummary)}</p>
             <p className="mt-0.5 tabular-nums text-[color:var(--g-text-muted)]">
-              {relationshipTypeLabel(path.relationshipType)} · conf {path.confidence.toFixed(2)} est.
+              {relationshipTypeLabel(path.relationshipType)} · {Math.round(path.confidence * 100)}% confidence (estimate)
             </p>
           </li>
         ))}
       </ul>
       {data?.scope_note ? (
-        <p className="mt-2 text-[10px] leading-relaxed text-[color:var(--g-text-muted)]">{data.scope_note}</p>
+        <p className="mt-2 text-[10px] leading-relaxed text-[color:var(--g-text-muted)]">{withoutCodes(data.scope_note)}</p>
       ) : null}
     </div>
   )
@@ -248,7 +248,7 @@ export function RelationshipInspector({
     return (
       <div className="flex h-full flex-col items-center justify-center p-6 text-center">
         <p className="text-sm text-[color:var(--g-text-muted)]">
-          Select a node or relationship on the graph to inspect details.
+          Select something on the graph to see its details.
         </p>
       </div>
     )
@@ -258,7 +258,7 @@ export function RelationshipInspector({
     const rel = findRelationship(workspace, selection.edgeId)
     if (!rel) {
       return (
-        <div className="p-4 text-sm text-[color:var(--g-text-muted)]">Relationship not found in current view.</div>
+        <div className="p-4 text-sm text-[color:var(--g-text-muted)]">This link isn’t in the current view.</div>
       )
     }
     const confidence = readNumber(rel.confidence)
@@ -287,7 +287,7 @@ export function RelationshipInspector({
             <p className="mt-0.5 text-sm font-semibold text-[color:var(--g-text-primary)]">{link}</p>
           </div>
           {onClose ? (
-            <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close inspector">
+            <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close details">
               <X className="h-4 w-4" aria-hidden />
             </Button>
           ) : null}
@@ -317,15 +317,15 @@ export function RelationshipInspector({
             <Badge variant="outline" className="tabular-nums">
               {readNumber(rel.evidence_count)} sources
             </Badge>
-            <Badge variant="outline" className={`tabular-nums ${confidenceTone(confidence)}`} title="Heuristic estimate">
-              {confidenceLabel(confidence)} · {confidence.toFixed(2)} est.
+            <Badge variant="outline" className={`tabular-nums ${confidenceTone(confidence)}`} title="Estimate">
+              {confidenceLabel(confidence)} · {Math.round(confidence * 100)}% (estimate)
             </Badge>
             {archived ? <Badge variant="secondary">Archived</Badge> : null}
           </div>
           {altPaths.length > 0 ? (
             <div>
               <p className="mb-2 text-xs font-medium text-[color:var(--g-text-muted)]">
-                Indirect paths (loaded graph)
+                Also linked through
               </p>
               <ul className="space-y-2">
                 {altPaths.slice(0, 3).map((path, i) => (
@@ -360,7 +360,7 @@ export function RelationshipInspector({
           <Button type="button" variant="outline" size="sm" className="gap-2" asChild>
             <Link href={askHref}>
               <NucleoChat className="h-4 w-4" aria-hidden />
-              Ask Gravitre AI
+              Ask Gravitre
             </Link>
           </Button>
           {id ? (
@@ -405,17 +405,12 @@ export function RelationshipInspector({
       <div className="flex items-start justify-between gap-2 border-b border-divide px-4 py-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-[color:var(--g-text-muted)]">
-            {ctx.isSeeded ? "Confirmed organization knowledge" : ctx.isCluster ? "Grouped entities" : entityTypeLabel(ctx.entityType)}
+            {ctx.isSeeded ? "Added by your team" : ctx.isCluster ? "Group" : entityTypeLabel(ctx.entityType)}
           </p>
-          <p className="mt-0.5 truncate text-sm font-semibold text-[color:var(--g-text-primary)]">{ctx.label}</p>
-          {!ctx.isSeeded && !ctx.isCluster && ctx.entityId ? (
-            <p className="mt-0.5 font-mono text-[10px] text-[color:var(--g-text-muted)]">
-              {truncateEntityId(ctx.entityId, 18)}
-            </p>
-          ) : null}
+          <p className="mt-0.5 break-words text-sm font-semibold text-[color:var(--g-text-primary)]">{ctx.label}</p>
         </div>
         {onClose ? (
-          <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close inspector">
+          <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close details">
             <X className="h-4 w-4" aria-hidden />
           </Button>
         ) : null}
@@ -424,8 +419,7 @@ export function RelationshipInspector({
         {ctx.isCluster && ctx.clusterId ? (
           <>
             <p className="text-sm leading-relaxed text-[color:var(--g-text-secondary)]">
-              {ctx.clusterCount} similar {entityTypeLabel(ctx.entityType).toLowerCase()} entities share the same learned
-              relationship pattern. Expand to inspect individuals.
+              {ctx.clusterCount} similar {entityTypeLabel(ctx.entityType).toLowerCase()} items linked the same way. Expand to see each one.
             </p>
             <Button type="button" size="sm" variant="outline" onClick={() => workspace.expandCluster(ctx.clusterId!)}>
               Expand group
@@ -435,13 +429,13 @@ export function RelationshipInspector({
         {ctx.isSeeded ? (
           <>
             <p className="text-sm leading-relaxed text-[color:var(--g-text-secondary)]">
-              An entity your organization explicitly added. Gravitre uses it as a trusted anchor when resolving names.
+              Your team added this.
             </p>
             <SeededNodeEditor workspace={workspace} nodeId={selection.nodeId} />
           </>
         ) : !ctx.isCluster ? (
           <p className="text-sm leading-relaxed text-[color:var(--g-text-secondary)]">
-            Appears in learned relationships from agent activity, indexed sources, and glossary terms.
+            Learned from your files, terms and agent work.
           </p>
         ) : null}
         {related.length > 0 ? (
@@ -479,7 +473,7 @@ export function RelationshipInspector({
         <Button type="button" variant="outline" size="sm" className="gap-2" asChild>
           <Link href={askHref}>
               <NucleoChat className="h-4 w-4" aria-hidden />
-            Ask Gravitre AI
+            Ask Gravitre
           </Link>
         </Button>
         {ctx.isSeeded && ctx.knowledgeNodeId ? (

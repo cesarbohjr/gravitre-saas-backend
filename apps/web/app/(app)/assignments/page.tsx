@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { List, Plus } from "lucide-react"
+import { PageHero } from "@/components/gravitre/page-hero"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { WsPage } from "@/components/workspace/ws-page"
 import { WsArt } from "@/components/workspace/ws-art"
@@ -108,58 +109,62 @@ export default function AssignmentsPage() {
   return (
     <AppShell title={SURFACE_COPY.pages.assignments.title}>
       <WsPage>
-        <div className="asg-head">
-          <div className="asg-head-main">
-            <div className="gv-eyebrow">One off work for your agents</div>
-            <h1 className="asg-title">{SURFACE_COPY.pages.assignments.title}</h1>
-            <div className="asg-counts" aria-live="polite">
-              {loading ? (
-                <span>Loading assignments</span>
-              ) : (
-                <>
-                  <span className="asg-count">
-                    <span className="asg-dot running" aria-hidden />
-                    <strong>{executing}</strong> executing
-                  </span>
-                  <span className="asg-count">
-                    <span className="asg-dot waiting" aria-hidden />
-                    <strong>{waiting}</strong> waiting on you
-                  </span>
-                  <span className="asg-count">
-                    <span className="asg-dot delivered" aria-hidden />
-                    <strong>{needsLook}</strong> delivered, needs a look
-                  </span>
-                </>
-              )}
-            </div>
+        <PageHero
+          className="asg-hero"
+          art="roster-general"
+          eyebrow="Assignments"
+          title={SURFACE_COPY.pages.assignments.title}
+          description="Work you gave your agents, and where each piece stands."
+          actions={
+            <>
+              <div role="group" aria-label="View" className="asg-viewtoggle">
+                <button
+                  type="button"
+                  className={`asg-viewbtn${view === "board" ? " on" : ""}`}
+                  aria-label="Board view"
+                  aria-pressed={view === "board"}
+                  onClick={() => chooseView("board")}
+                >
+                  <BoardIcon />
+                </button>
+                <button
+                  type="button"
+                  className={`asg-viewbtn${view === "list" ? " on" : ""}`}
+                  aria-label="List view"
+                  aria-pressed={view === "list"}
+                  onClick={() => chooseView("list")}
+                >
+                  <List size={18} aria-hidden />
+                </button>
+              </div>
+              <Link href="/assignments/new" className="gv-btn dark">
+                <Plus size={18} aria-hidden />
+                New assignment
+              </Link>
+            </>
+          }
+        >
+          <div className="asg-counts" aria-live="polite">
+            {loading ? (
+              <span>Loading assignments</span>
+            ) : (
+              <>
+                <span className="asg-count">
+                  <span className="asg-dot running" aria-hidden />
+                  <strong>{executing}</strong> working
+                </span>
+                <span className="asg-count">
+                  <span className="asg-dot waiting" aria-hidden />
+                  <strong>{waiting}</strong> waiting for a decision
+                </span>
+                <span className="asg-count">
+                  <span className="asg-dot delivered" aria-hidden />
+                  <strong>{needsLook}</strong> to check
+                </span>
+              </>
+            )}
           </div>
-          <div className="asg-head-actions">
-            <div role="group" aria-label="View" className="asg-viewtoggle">
-              <button
-                type="button"
-                className={`asg-viewbtn${view === "board" ? " on" : ""}`}
-                aria-label="Board view"
-                aria-pressed={view === "board"}
-                onClick={() => chooseView("board")}
-              >
-                <BoardIcon />
-              </button>
-              <button
-                type="button"
-                className={`asg-viewbtn${view === "list" ? " on" : ""}`}
-                aria-label="List view"
-                aria-pressed={view === "list"}
-                onClick={() => chooseView("list")}
-              >
-                <List size={18} aria-hidden />
-              </button>
-            </div>
-            <Link href="/assignments/new" className="gv-btn primary">
-              <Plus size={18} aria-hidden />
-              New assignment
-            </Link>
-          </div>
-        </div>
+        </PageHero>
 
         <AssignComposer inputRef={composerRef} onCreated={handleCreated} />
 
@@ -196,11 +201,10 @@ export default function AssignmentsPage() {
             tone="grey"
           />
           <div className="asg-feature-body">
-            <div className="gv-eyebrow">Doing this again?</div>
+            <div className="gv-eyebrow">Workflows</div>
             <h2 id="asg-feature-title">Turn an assignment into a workflow</h2>
             <p>
-              Assignments run once. When the same job comes back every week, save it as a workflow with a schedule and the
-              same approval gates.
+              Assignments run once. A workflow repeats on a schedule and still waits for approvals.
             </p>
             <div className="asg-feature-actions">
               <Link href="/marketplace/assets?type=workflow" className="gv-btn outline">

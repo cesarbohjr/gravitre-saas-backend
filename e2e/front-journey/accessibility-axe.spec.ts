@@ -70,7 +70,7 @@ const CASES: Case[] = [
   { page: "run-detail", who: "smbMember" },
   { page: "run-detail", who: "smbOwner", label: "proposed writes shown", extra: gate([GATE_WRITE]), waitText: "normally invisible" },
   { page: "run-detail", who: "smbOwner", label: "proposed writes unreadable", extra: gate([{ ...GATE_WRITE, fingerprint: undefined }]), waitText: "approving is paused" },
-  { page: "run-detail", who: "smbOwner", label: "batch with Approve held", extra: gate([{ ...GATE_WRITE, node_id: undefined }], GATE_BATCH), waitText: "Batch review (2 items)" },
+  { page: "run-detail", who: "smbOwner", label: "batch with Approve held", extra: gate([{ ...GATE_WRITE, node_id: undefined }], GATE_BATCH), waitText: "2 items to decide" },
   { page: "approvals", who: "enterpriseAdmin" },
   { page: "assignments", who: "mspOperatorInClient" },
   { page: "assignment-detail", who: "mspOperatorInClient" },

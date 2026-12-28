@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import useSWR from "swr"
@@ -89,10 +90,10 @@ export function LiveActivityRail({
   const systemsUnavailable = Boolean(orgContextError)
   const systemsDisplay = systemsUnavailable ? "—" : systemsHealthy ? String(connectorCount) : "0"
   const systemsCaption = orgContextLoading
-    ? "Checking status…"
+    ? "Checking"
     : systemsUnavailable
-      ? "Status unavailable"
-      : "Systems healthy"
+      ? "Couldn’t check"
+      : "Connected apps"
 
   return (
     <aside
@@ -156,7 +157,7 @@ export function LiveActivityRail({
           </div>
           <div className="rounded-xl border border-info/20 bg-info/8 p-3">
             <p className="text-2xl font-semibold tabular-nums text-info">{active.length}</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">Active runs</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">Running now</p>
           </div>
         </div>
 
@@ -165,7 +166,7 @@ export function LiveActivityRail({
           <p className="mb-2 text-xs font-semibold text-muted-foreground">In progress</p>
           {runsError ? (
             <p className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive">
-              Run activity unavailable — refresh to retry.
+              Couldn’t load runs. Refresh to try again.
             </p>
           ) : inProgress.length > 0 ? (
             <ul className="space-y-2">
@@ -181,7 +182,7 @@ export function LiveActivityRail({
                     </div>
                     <div className="mt-1.5 flex items-center gap-1.5">
                       <Loader2 className="h-3 w-3 animate-spin text-info" aria-hidden />
-                      <span className="text-xs capitalize text-info">{run.status}</span>
+                      <span className="text-xs text-info">{plainLabel(run.status, "Running")}</span>
                     </div>
                   </Link>
                 </li>

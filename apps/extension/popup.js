@@ -27,7 +27,7 @@ function openWeb(path) {
 
 function header(orgName, opts = {}) {
   gvSet(headEl, 
-    gvMarkTile(22),
+    gvMark(24, 14, "#19c37d"),
     opts.orgs
       ? gvWorkspaceButton(orgName, opts.orgs, opts.orgId, (id) => void gvSend({ type: "SWITCH_ORG", orgId: id }).then(load))
       : orgName
@@ -71,7 +71,7 @@ function renderSignedOut() {
       gvMarkTile(44),
       h("span", { style: { fontSize: "18px", fontWeight: "600", letterSpacing: "-.01em" } }, "Gravitre in your browser"),
       h("span", { class: "sub", style: { fontSize: "13px", color: "var(--t2)" } }, "Ask about any page, run Plays and approve requests without switching tabs."),
-      h("button", { class: "btn btn-p btn-lg btn-block", onclick: () => void gvSend({ type: "OPEN_CONNECT" }).then(() => window.close()) }, "Connect Gravitre"),
+      h("button", { class: "btn btn-k btn-lg btn-block", onclick: () => void gvSend({ type: "OPEN_CONNECT" }).then(() => window.close()) }, "Connect Gravitre"),
       h("span", { class: "sub xs" }, "Opens gravitre.app to sign in. Works with your company's single sign-on."),
     ),
   )
@@ -87,7 +87,7 @@ function renderExpired(snapshot) {
       iconBox("lock"),
       h("h1", null, "Your session expired"),
       h("span", { class: "sub", style: { color: "var(--t2)" } }, "Sign in again to pick up where you left off. Your conversations are saved."),
-      h("button", { class: "btn btn-p btn-block", onclick: () => void gvSend({ type: "OPEN_CONNECT" }).then(() => window.close()) }, "Sign in again"),
+      h("button", { class: "btn btn-k btn-block", onclick: () => void gvSend({ type: "OPEN_CONNECT" }).then(() => window.close()) }, "Sign in again"),
     ),
     h("div", { class: "skel" }),
     h("div", { class: "skel" }),
@@ -99,7 +99,7 @@ function renderNoAccess(res) {
   const others = (res.organizations || []).filter((o) => o.id !== res.cfg?.orgId)
   header(res.snapshot?.profile?.orgName || "", { orgs: res.organizations?.length > 1 ? res.organizations : null, orgId: res.cfg?.orgId })
   footEl.classList.add("hidden")
-  const switchBtn = h("button", { class: "btn btn-p btn-sm" }, "Switch workspace")
+  const switchBtn = h("button", { class: "btn btn-k btn-sm" }, "Switch workspace")
   switchBtn.addEventListener("click", () => {
     if (!others.length) {
       void gvSend({ type: "OPEN_CONNECT" }).then(() => window.close())
@@ -269,7 +269,7 @@ async function renderSignedIn(res) {
       "button",
       { class: "rowbtn", onclick: () => openPanel({ view: "approvals" }) },
       iconBox("appr", waiting ? "amber" : "quiet"),
-      h("span", { class: "grow" }, waiting ? `${waiting} waiting for you` : "Nothing waiting for you"),
+      h("span", { class: "grow" }, waiting ? `${waiting} waiting for a decision` : "Nothing is waiting"),
       gvIcon("chevr", 14),
     ),
   )

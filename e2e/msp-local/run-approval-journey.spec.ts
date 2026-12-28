@@ -230,7 +230,7 @@ test("signed-in run: keyboard approval, receipt, outcome, workspace switch, wron
   })
 
   await test.step("the outcome is shown as reported, not as verified", async () => {
-    const reported = page.getByRole("region", { name: "Core outcome projection" })
+    const reported = page.getByRole("region", { name: "What the run reported" })
     await expect(reported).toBeVisible({ timeout: 120_000 })
     await expect(reported.getByText("Not independently checked")).toBeVisible()
     // This stack has no provider, so nothing was independently measured, and the page must not say so.
@@ -252,7 +252,7 @@ test("signed-in run: keyboard approval, receipt, outcome, workspace switch, wron
     await expect(approveButton(page)).toHaveCount(0)
     // A reload reads the same state from Core: finished, with nothing left to decide.
     await page.reload()
-    await expect(page.getByRole("region", { name: "Core outcome projection" })).toBeVisible({ timeout: 120_000 })
+    await expect(page.getByRole("region", { name: "What the run reported" })).toBeVisible({ timeout: 120_000 })
     await expect(approveButton(page)).toHaveCount(0)
   })
 
@@ -263,7 +263,7 @@ test("signed-in run: keyboard approval, receipt, outcome, workspace switch, wron
     expect(selected, "the link did not switch workspace on its own").toBe(mspOrg)
     // The same link for the workspace in use raises nothing and drops its tags.
     await page.goto(`/runs/${runId}?ws=${mspOrg}&env=production`)
-    await expect(page.getByRole("region", { name: "Core outcome projection" })).toBeVisible({ timeout: 120_000 })
+    await expect(page.getByRole("region", { name: "What the run reported" })).toBeVisible({ timeout: 120_000 })
     await expect(page.getByTestId("workspace-link-notice")).toHaveCount(0)
     await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`))
     evidence.desktop_link = { other_workspace_notice: true, switched_on_its_own: false, matching_link_notice: false }

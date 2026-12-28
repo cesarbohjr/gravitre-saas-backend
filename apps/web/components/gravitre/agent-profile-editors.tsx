@@ -303,16 +303,12 @@ function CapabilityForm({
         (name) => !guardrailIdsFromNames([name]).length,
       ).length ? (
         <p className="break-words text-xs text-muted-foreground">
-          Other guardrails retained:{" "}
+          Also in force:{" "}
           {(agent.guardrails ?? [])
             .filter((name) => !guardrailIdsFromNames([name]).length)
             .join(", ")}
         </p>
       ) : null}
-      <p className="text-xs text-muted-foreground">
-        The apps you pick decide which connector tools this agent can call.
-        Existing non-catalog guardrail labels are preserved.
-      </p>
       <div className="flex flex-wrap items-center justify-end gap-3">
         <span
           aria-live="polite"

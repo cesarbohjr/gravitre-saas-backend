@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { PlayListItem } from "@/lib/api"
 import {
+  blockerText,
   filterPlays,
   installationBody,
   ladder,
@@ -13,7 +14,10 @@ import {
 import {
   filterWorkflows,
   isFailing,
+  lastRunDay,
   normalizeWorkflows,
+  runStatusLabel,
+  runsLabel,
   sortWorkflows,
   summarizeFleet,
 } from "@/components/workflows/workflow-fleet-model"
@@ -167,6 +171,26 @@ describe("Workflow fleet model", () => {
     expect(workflows[3].status).toBe("paused")
     // No runs means no success rate, not 0%.
     expect(workflows[3].successRate).toBeNull()
+  })
+
+  it("marks a count as partial when the server says the history was cut short", () => {
+    const [row] = normalizeWorkflows({
+      workflows: [{ id: "x", name: "Digest", status: "active", runCount: 2, successRate: null, runStatsComplete: false, recentRuns: [{ status: "completed" }, { status: "failed" }] }],
+    })
+    expect(runsLabel(row)).toBe("2+ runs")
+    expect(row.successRate).toBeNull()
+  })
+
+  it("shows dates and statuses in plain words", () => {
+    expect(lastRunDay(new Date(2026, 11, 28, 12).toISOString())).toBe("Dec 28")
+    expect(runStatusLabel("pending_approval")).not.toContain("_")
+  })
+
+  it("puts play blockers in plain words", () => {
+    for (const blocker of ["read action group crm.contacts.search|hubspot.contacts.list: not connected", "signal deal_stalled: no events", "some_internal.code"]) {
+      expect(blockerText(blocker)).not.toMatch(/_|\w\.\w/)
+    }
+    expect(blockerText("write action group hubspot.contacts.update: not connected")).toBe("Needs permission to update contacts in HubSpot.")
   })
 
   it("counts failing from the latest run and running from live runs", () => {

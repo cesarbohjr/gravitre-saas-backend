@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -129,7 +130,7 @@ export default function MarketplaceSubmitPage() {
       setFailure(
         err instanceof Error
           ? err.message
-          : "The request failed. Your inputs are retained for retry.",
+          : "The request failed. Your entries are kept.",
       )
     } finally {
       lock.current = false
@@ -146,9 +147,9 @@ export default function MarketplaceSubmitPage() {
         className="bg-[color:var(--g-canvas)] pb-24 [&_[data-slot=button]]:min-h-11 [&_input]:min-h-11"
       >
         <GravitrePageHeader
-          eyebrow="Partner marketplace"
+          eyebrow="Marketplace"
           title="Submit connector package"
-          description="Upload your manifest.json and complete the security checklist. Admins review submissions before connectors appear in the catalog."
+          description="Add your package and complete the checklist. An admin reviews it before it is published."
           icon={<Package className="h-5 w-5" />}
           actions={
             <div className="flex gap-2">
@@ -221,11 +222,7 @@ export default function MarketplaceSubmitPage() {
                 spellCheck={false}
               />
               <p className="text-xs text-muted-foreground">
-                Follow{" "}
-                <code className="bg-secondary px-1 rounded">
-                  docs/integration/connector-sdk-spec.md
-                </code>{" "}
-                in the repository for the full manifest schema.
+                Describe your connector, how people sign in and what it can do.
               </p>
             </section>
           </fieldset>
@@ -237,8 +234,8 @@ export default function MarketplaceSubmitPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
               {allChecked
-                ? "Checklist complete — ready to submit"
-                : "Complete all checklist items to submit"}
+                ? "Ready to submit"
+                : "Complete the checklist to submit"}
             </p>
             <Button
               onClick={() => void handleSubmit()}
@@ -267,7 +264,7 @@ export default function MarketplaceSubmitPage() {
             <div className="py-4 text-center">
               <Illustration name="moment-welcome" width={160} className="mx-auto mb-3" />
               <p className="text-sm text-muted-foreground">
-                No submissions returned.
+                No submissions yet.
               </p>
             </div>
           ) : null}
@@ -294,7 +291,7 @@ export default function MarketplaceSubmitPage() {
                       </span>
                       {sub.certificationStatus && (
                         <span className="text-xs text-muted-foreground">
-                          Certification: {sub.certificationStatus}
+                          Certification: {plainLabel(sub.certificationStatus)}
                         </span>
                       )}
                     </div>

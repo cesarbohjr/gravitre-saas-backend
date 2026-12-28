@@ -33,11 +33,11 @@ export function AiWorkSurfacesCallout({
       )}
     >
       <p className="text-xs font-semibold text-muted-foreground">
-        Gravitre AI — one front door
+        Ask Gravitre
       </p>
       {!compact ? (
         <p className="mt-1 text-xs text-muted-foreground text-pretty">
-          Execute, chat, and find from a single intelligent workspace — with dedicated surfaces when you need them.
+          Ask, give work and search in one place.
         </p>
       ) : null}
       <div className={cn("grid gap-3", compact ? "mt-2 md:grid-cols-3" : "mt-3 md:grid-cols-3")}>

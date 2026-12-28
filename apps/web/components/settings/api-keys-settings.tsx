@@ -29,9 +29,8 @@ import {
   type ApiKeyScope,
   type WorkspaceApiKey,
 } from "@/lib/settings-api/api-keys"
-import { SetArt, SetError, SetHeader, SetNote, SetSkeleton, formatDay } from "./settings-kit"
+import { SetError, SetHeader, SetNote, SetSkeleton, formatDay } from "./settings-kit"
 import "./apikeys-settings.css"
-import { ApiKeysArt } from "@/components/dashboard/art/dashboard-art"
 
 type Pending = { kind: "revoke" | "rotate"; key: WorkspaceApiKey } | null
 
@@ -55,9 +54,10 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
 
   const header = (
     <SetHeader
+      art="settings-api-keys"
       crumb="Settings / Workspace"
       title="API keys"
-      description="Keys are for your own systems to call Gravitre, each limited to its scope. You can create them now; the Gravitre API doesn\u2019t accept them yet."
+      description="For your own systems to call Gravitre. Keys don’t work yet."
     />
   )
 
@@ -66,8 +66,7 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
   const notAcceptedYet = (
     <SetNote tone="amber" icon={TriangleAlert}>
       <span data-api-keys-status="not-accepted">
-        The Gravitre API does not accept these keys for sign in yet. Keys you create keep their scope and expiry, and
-        start working when key sign in ships.
+        The Gravitre API doesn’t accept these keys yet. They’ll start working when it does, with the same scope and expiry.
       </span>
     </SetNote>
   )
@@ -94,7 +93,7 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
       if (created.apiKey.key) setRevealed({ id: created.apiKey.id, name: created.apiKey.name, secret: created.apiKey.key })
       setCopied(false)
       setDraft("")
-      toast.success("API key created. Copy it now.", { description: "It won\u2019t sign in to the Gravitre API until key sign in ships." })
+      toast.success("API key created. Copy it now.", { description: "The Gravitre API doesn\u2019t accept it yet." })
       await mutate()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create the API key")
@@ -189,8 +188,8 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
           <SetNote tone="green" icon={KeyRound} className="apikeys-reveal">
             <div className="row" role="status">
               <div>
-                <strong>Copy your key now.</strong> For your safety you will not see it again. It won&rsquo;t sign in to the
-                Gravitre API until key sign in ships.
+                <strong>Copy your key now.</strong> For your safety you will not see it again. The Gravitre API
+                doesn&rsquo;t accept it yet.
                 <div className="gs-mono apikeys-secret" aria-label={`New key for ${revealed.name}`}>
                   {revealed.secret}
                 </div>
@@ -215,12 +214,10 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
           <SetError message="Could not load API keys." onRetry={() => void mutate()} />
         ) : keys.length === 0 ? (
           <div className="apikeys-empty">
-            <SetArt ratio="320 / 200"><ApiKeysArt /></SetArt>
             <div>
               <h4>No API keys yet</h4>
               <p>
-                You can create a key now for a warehouse, a script or your own app. It starts working when key sign in
-                ships. Start with read only and widen the scope later.
+                Start with read only and widen the scope later.
               </p>
               <Link href={API_REFERENCE_HREF} className="gs-link">
                 API reference
@@ -294,8 +291,7 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
       </section>
 
       <SetNote icon={Info}>
-        Once key sign in ships, keys act as this workspace, and anything a key writes must go through the same
-        approvals and show in the <Link href="/audit">Audit trail</Link>. Creating, rotating and revoking keys shows
+        Once keys work, they act as this workspace. Anything a key changes needs the same approvals and shows in the <Link href="/audit">Audit trail</Link>. Creating, rotating and revoking keys shows
         there today.
       </SetNote>
 

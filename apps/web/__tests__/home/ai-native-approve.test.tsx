@@ -41,7 +41,7 @@ const coreError = (status: number, message: string) => Object.assign(new Error(m
 function data(over: Partial<AiNativeData> = {}): AiNativeData {
   return {
     agents: [], agentsLoaded: true, agentsFailed: false, decisionsLoaded: true,
-    approvals: [{ id: "p1", title: "Create HubSpot contact" }],
+    approvals: [{ id: "p1", title: "Create HubSpot contact", viewerCanApprove: true }],
     assignments: [],
     runsThisWeek: 3, activeConnectors: 2, approvalPolicies: 1, hasCustomReports: false,
     ...over,
@@ -69,6 +69,25 @@ const approveButton = () => [...container.querySelectorAll<HTMLButtonElement>("[
 const notice = () => [...container.querySelectorAll('[role="status"]')].find((n) => n.textContent?.includes("didn't get an answer"))
 
 describe("Home quick Approve", () => {
+  it.each([[false, false], [null, false], [undefined, false], [true, true]] as const)(
+    "is offered only when Core says this person may approve (%s, plan changed %s)", (viewerCanApprove, planChanged) => {
+      render(data({ approvals: [{ id: "p1", title: "Create HubSpot contact", viewerCanApprove, planChanged }] }))
+      expect(approveButton()).toBeUndefined()
+      const link = [...container.querySelectorAll("[data-dashboard-decisions] a")].find((a) => a.textContent === "Review")
+      expect(link?.getAttribute("href")).toBe("/approvals?id=p1")
+      expect(container.textContent).not.toMatch(/needs? you/)
+    },
+  )
+
+  it("shows a person, never their account id, a model id or the stored reason", () => {
+    render(data({
+      approvals: [{ id: "p1", title: "SLA Rescue", description: "Workflow execution approval", action: "Execute workflow", requestedByName: "m2-requester-a4d2a45f-1c2d-4e5f-8a9b-0c1d2e3f4a5b" }],
+      agents: [{ id: "a1", name: "Triage agent", role: "Support", department: "Support", status: "idle", model: "gpt-4.1", lastAction: "No recent activity" }] as unknown as AiNativeData["agents"],
+    }))
+    expect(container.textContent).toContain("Asked by A teammate")
+    expect(container.textContent).not.toMatch(/m2-requester|gpt-4\.1|execution approval|Execute workflow|No recent activity/)
+  })
+
   it("is sent pinned to the workspace and reports Core's answer, not a fixed success", async () => {
     mocks.approve.mockResolvedValue({ approval_status: "revoked", status: "cancelled" })
     render()
@@ -127,7 +146,7 @@ describe("Home quick Approve", () => {
     render(data({
       approvals: [],
       assignments: [{
-        id: "job-1", title: "Send renewal reminders", brief: "", status: "needs_approval", progress: 50, steps: [],
+        id: "job-1", viewerCanApprove: true, title: "Send renewal reminders", brief: "", status: "needs_approval", progress: 50, steps: [],
         agent: { name: "Deal desk agent", role: "", gradient: "", icon: Megaphone },
       } as unknown as NonNullable<AiNativeData["assignments"]>[number]],
     }))

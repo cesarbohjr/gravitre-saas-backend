@@ -12,11 +12,11 @@ import { ProviderLogo } from "@/components/gravitre/provider-logo"
 // Logos come from the bundled provider registry (or its local glyph): no third-party favicon
 // service learns which providers this workspace looks at.
 const SOURCES = [
-  { key:"smartlead", name:"Smartlead",  description:"Campaigns, mailboxes and reply tracking", kind:"Cold email", phase:"Read-only integration", href:"https://www.smartlead.ai/" },
-  { key:"instantly", name:"Instantly",  description:"Cold outreach sequences and inbox workflows", kind:"Cold email", phase:"Nango setup pending", href:"https://instantly.ai/" },
-  { key:"quickmail", name:"QuickMail",  description:"Multichannel email sequencing for teams", kind:"Cold email", phase:"Nango setup pending", href:"https://quickmail.io/" },
-  { key:"hunter", name:"Hunter",  description:"Find and verify emails; email sequences", kind:"Prospecting", phase:"Nango setup pending", href:"https://hunter.io/" },
-  { key:"snov", name:"Snov.io",  description:"Lead discovery and email campaigns", kind:"Prospecting", phase:"Nango setup pending", href:"https://snov.io/" },
+  { key:"smartlead", name:"Smartlead",  description:"Campaigns, mailboxes and reply tracking", kind:"Cold email", phase:"Read only", href:"https://www.smartlead.ai/" },
+  { key:"instantly", name:"Instantly",  description:"Cold outreach sequences and inbox workflows", kind:"Cold email", phase:"Not available yet", href:"https://instantly.ai/" },
+  { key:"quickmail", name:"QuickMail",  description:"Multichannel email sequencing for teams", kind:"Cold email", phase:"Not available yet", href:"https://quickmail.io/" },
+  { key:"hunter", name:"Hunter",  description:"Find and verify emails; email sequences", kind:"Prospecting", phase:"Not available yet", href:"https://hunter.io/" },
+  { key:"snov", name:"Snov.io",  description:"Lead discovery and email campaigns", kind:"Prospecting", phase:"Not available yet", href:"https://snov.io/" },
 ] as const
 
 export function OutboundProviderCards() {
@@ -38,14 +38,14 @@ export function OutboundProviderCards() {
         <div>
           <div className="flex items-center gap-2">
             <Mail className="size-4 text-muted-foreground" aria-hidden />
-            <h2 id="outbound-provider-heading" className="text-[15px] font-semibold">Outbound & prospecting</h2>
+            <h2 id="outbound-provider-heading" className="text-[15px] font-semibold">Outreach apps</h2>
           </div>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            Connect your outreach provider through Gravitre-managed Nango connections. Campaign sending requires separate approval.
+            Connect the app your team uses for outreach.
           </p>
         </div>
         <span className="inline-flex items-center gap-1 rounded-full border border-divide px-2.5 py-1 text-[11px] text-muted-foreground">
-          <ShieldCheck className="size-3.5" aria-hidden /> Sending gated
+          <ShieldCheck className="size-3.5" aria-hidden /> Sending needs approval
         </span>
       </div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
@@ -64,15 +64,12 @@ export function OutboundProviderCards() {
             <p className="min-h-9 text-xs leading-5 text-muted-foreground">{provider.description}</p>
             <div className="mt-auto flex items-center justify-between gap-2 border-t border-divide pt-3">
               <span className="text-[11px] text-muted-foreground">{managedProviderAvailable(managed, provider.key) ? "Ready to connect" : provider.phase}</span>
-              <a href={provider.href} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={"Visit " + provider.name + " provider website"}>Provider details</a>
+              <a href={provider.href} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={provider.name + " website (opens in a new tab)"}>Website</a>
             </div>
-          <Button size="sm" variant="outline" disabled={!managedProviderAvailable(managed, provider.key) || connecting !== null} onClick={() => void connect(provider.key, provider.name)}>{connecting === provider.key ? "Connecting…" : managedProviderAvailable(managed, provider.key) ? "Connect with Gravitre" : "Admin setup required"}</Button>
+          <Button size="sm" variant="outline" disabled={!managedProviderAvailable(managed, provider.key) || connecting !== null} onClick={() => void connect(provider.key, provider.name)}>{connecting === provider.key ? "Connecting…" : managedProviderAvailable(managed, provider.key) ? "Connect" : "Admin setup required"}</Button>
           </article>
         ))}
       </div>
-      <p className="text-[11px] text-muted-foreground">
-        Provider cards show integration development status, not a verified active connection. Nango configuration and account permissions determine actual availability.
-      </p>
     </section>
   )
 }

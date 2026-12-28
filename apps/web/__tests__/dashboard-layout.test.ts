@@ -89,10 +89,10 @@ describe("Outcome plays dashboard integration", () => {
 
   it("renders Play readiness inside the existing Dashboard Measure surface", () => {
     const dashboard = readFileSync(resolve(__dirname, "../components/home/v3/play-outcomes.tsx"), "utf8")
-    expect(dashboard).toMatch(/Outcome plays/)
+    expect(dashboard).toMatch(/Your plays/)
     expect(dashboard).toMatch(/Act with approval/)
     expect(dashboard).toMatch(/Act within policy/)
-    expect(dashboard).toMatch(/No canonical workflow bound yet/)
+    expect(dashboard).toMatch(/No workflow yet/)
     expect(dashboard).not.toMatch(/verified revenue recovered/i)
   })
 })

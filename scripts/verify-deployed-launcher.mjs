@@ -3,14 +3,14 @@
  * client chunks rather than trusting that the build succeeded.
  *
  * Looks for the required accessible name ("Open AI Chat") and the tooltip text,
- * plus the bubble path from ChatBubbleOutline24. Minifiers rename identifiers but
+ * plus the path of the two-bar Gravitre mark the button shows. Minifiers rename identifiers but
  * do not rewrite string or path-data literals, so these survive the build.
  */
 const ORIGIN = process.argv[2] || "https://gravitre.app"
 
 const needles = [
   ["accessible name", "Open AI Chat"],
-  ["bubble path data", "M2 4H22V18H6.25L4 22H2V4Z"],
+  ["Gravitre mark path data", "M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"],
 ]
 
 const pages = process.argv.slice(3)

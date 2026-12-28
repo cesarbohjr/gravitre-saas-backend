@@ -231,7 +231,7 @@ describe("Goals page", () => {
     expect(host.textContent).toContain("Get 100 MSP leads into HubSpot")
     expect(host.textContent).toContain("Owned by Ada · Runs once")
     expect(host.textContent).toContain("2 of 4")
-    expect(host.textContent).toContain("Gravitre found related work")
+    expect(host.textContent).toContain("Related work")
     expect(host.querySelector('a[href="/assignments/job-1"]')).not.toBeNull()
     expect(host.textContent).not.toContain("Link it to this goal")
     expect(host.querySelector('a[href="/marketplace/assets"]')?.textContent).toContain("See all in Explore")
@@ -241,7 +241,7 @@ describe("Goals page", () => {
     state.entries["assignments-list"] = { data: [assignment({ title: "Close the books", brief: "Month end" })] }
     render(<GoalsPage />)
     expect(host.textContent).toContain("Get 100 MSP leads into HubSpot")
-    expect(host.textContent).not.toContain("Gravitre found related work")
+    expect(host.textContent).not.toContain("Related work")
   })
   it("opens the New goal flow prefilled from a template", async () => {
     state.entries["goals-list"] = { data: [] }
@@ -297,9 +297,9 @@ describe("Goals page", () => {
   })
 
   it.each([
-    ["partial", { measurementsAwaitingVerification: 1, measurementsClosedWithoutCredit: 0, actionsAwaitingVerification: 1 }, "1 measurement still being confirmed", ["closed without credit"]],
-    ["terminal no-credit", { measurementsAwaitingVerification: 0, measurementsClosedWithoutCredit: 2, actionsAwaitingVerification: 0 }, "2 measurements closed without credit", ["still being confirmed"]],
-    ["fully credited", { measurementsAwaitingVerification: 0, measurementsClosedWithoutCredit: 0, actionsAwaitingVerification: 0 }, "Verified in the source system", ["still being confirmed", "closed without credit"]],
+    ["partial", { measurementsAwaitingVerification: 1, measurementsClosedWithoutCredit: 0, actionsAwaitingVerification: 1 }, "1 result still being confirmed", ["not counted"]],
+    ["terminal no-credit", { measurementsAwaitingVerification: 0, measurementsClosedWithoutCredit: 2, actionsAwaitingVerification: 0 }, "2 results closed, not counted", ["still being confirmed"]],
+    ["fully credited", { measurementsAwaitingVerification: 0, measurementsClosedWithoutCredit: 0, actionsAwaitingVerification: 0 }, "Verified", ["still being confirmed", "not counted"]],
   ])("row shows Core's %s measurement state on its own (907b6b3c1)", (_name, counts, shown, absent) => {
     state.entries["goals-list"] = { data: [measuredGoal("g3")] }
     state.entries["goals-progress:g3"] = { data: { g3: { state: "loaded", progress: progressOf(counts) } } }
@@ -321,8 +321,8 @@ describe("Goals page", () => {
     state.entries["/api/approvals"] = { data: { approvals: [{ id: "a1", title: "Send 6 follow-ups", requestedBy: "Follow up on warm replies", status: "pending" }] } }
     render(<GoalsPage />)
     const stats = [...host.querySelectorAll(".go-stats > div")].map((d) => d.querySelector("dt")?.textContent + "=" + d.querySelector("dd")?.firstChild?.textContent)
-    expect(stats).toEqual(["Measured goals=3", "Moved by verified results=1", "Awaiting confirmation=5", "Need a number=1"])
-    expect(host.querySelector(".go-stats")?.textContent).toContain("1 incomplete or unknown, not counted")
+    expect(stats).toEqual(["Measured goals=3", "Goals with verified progress=1", "Actions being confirmed=5", "Need a number=1"])
+    expect(host.querySelector(".go-stats")?.textContent).toContain("1 not verified yet")
     const unmeasured = [...host.querySelectorAll(".go-row")].find((r) => r.querySelector(`a[href="/goals/${active.id}"]`))!
     expect(unmeasured.textContent).toContain("Needs a number")
     // Core can't make an active legacy goal measurable: no promise of it.
@@ -378,7 +378,7 @@ describe("New goal flow", () => {
       successMetrics: { metric: "MSP leads", target: 100, owner: { name: "Ada Lovelace" } },
     })
     expect(host.textContent).toContain("Find MSP companies")
-    expect(host.textContent).toContain("Approval gate")
+    expect(host.textContent).toContain("Approval")
     await click("Approve plan")
     expect(state.fetch.mock.calls[2][0]).toBe("/api/goals/goal-new")
     expect(JSON.parse(state.fetch.mock.calls[2][1].body)).toEqual({ status: "active" })

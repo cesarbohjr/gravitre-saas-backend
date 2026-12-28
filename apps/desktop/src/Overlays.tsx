@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useStore, type View } from "./store"
 import { AgentAvatar, Icon, MarkTile, MOD, SHIFT, WorkspaceTile, type IconName } from "./ui"
+import { approveOffered } from "@web/components/approvals/decision-queue/model"
+import { askedFor } from "./lib/decision"
 import { timeAgo } from "./lib/model"
 import type { Conversation } from "./lib/api"
 import { RichText } from "./components/RichText"
@@ -46,7 +48,7 @@ export function WorkspaceMenu() {
               }}
             >
               <WorkspaceTile name={o.name} size={22} />
-              <span className="ell" style={{ flex: 1 }}>
+              <span className="wrap" style={{ flex: 1 }}>
                 {o.name}
               </span>
               <span className="sub">{o.role ? o.role.charAt(0).toUpperCase() + o.role.slice(1) : ""}</span>
@@ -71,7 +73,7 @@ export function UserMenu() {
       <div className="pop menu fade" role="menu" aria-label="Account" style={{ left: 10, bottom: 54 }}>
         <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column" }}>
           <span style={{ fontSize: 14, fontWeight: 600 }}>{me?.name || "Signed in"}</span>
-          <span className="sub">{[me?.email, me?.role ? me.role.charAt(0).toUpperCase() + me.role.slice(1) : null].filter(Boolean).join(" · ")}</span>
+          <span className="sub wrap">{[me?.email, me?.role ? me.role.charAt(0).toUpperCase() + me.role.slice(1) : null].filter(Boolean).join(" · ")}</span>
         </div>
         <button className="mi" role="menuitem" onClick={() => go("settings")}>
           <Icon name="settings" />
@@ -124,7 +126,7 @@ export function LinkPromptCard() {
             This link is for {linkPrompt.name}. You&rsquo;re in {here}. Switching shows {linkPrompt.name}&rsquo;s approvals and work instead.
           </span>
           <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-            <button className="btn btn-p btn-sm" onClick={() => answerLinkPrompt(true)}>
+            <button className="btn btn-k btn-sm" onClick={() => answerLinkPrompt(true)}>
               Switch to {linkPrompt.name}
             </button>
             <button className="btn btn-sm" autoFocus onClick={() => answerLinkPrompt(false)}>
@@ -150,7 +152,7 @@ export function Notices() {
           <MarkTile size={30} />
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-              <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }} className="ell">
+              <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }} className="wrap">
                 {n.title}
               </span>
               <span className="sub">{n.time}</span>
@@ -166,7 +168,7 @@ export function Notices() {
               >
                 Open
               </button>
-              {n.approval && canApprove ? (
+              {n.approval && canApprove && approveOffered(n.approval) ? (
                 <button
                   className="btn btn-p btn-sm"
                   onClick={() => {
@@ -223,10 +225,10 @@ export function CommandBar() {
       { t: "Settings", k: `${MOD} ,`, icon: "settings" as IconName, run: () => go("settings") },
       { head: "Actions" },
       { t: "New conversation", k: `${MOD} N`, icon: "plus" as IconName, run: () => go({ view: "ask", select: null }) },
-      { t: "Quick Ask", k: `${MOD}${SHIFT}Space`, icon: "ask" as IconName, run: () => setOverlay("quick") },
+      { t: "Quick Ask", k: `${MOD} ${SHIFT} Space`, icon: "ask" as IconName, run: () => setOverlay("quick") },
       { t: dark ? "Switch to light theme" : "Switch to dark theme", icon: "circle" as IconName, run: () => (setPrefs({ theme: dark ? "light" : "dark" }), setOverlay(null)) },
-      ...(approvals.data.length ? [{ head: "Waiting on you" }] : []),
-      ...approvals.data.slice(0, 5).map((a) => ({ t: a.title, k: "Approval", icon: "appr" as IconName, run: () => go({ view: "appr", select: a.id }) })),
+      ...(approvals.data.length ? [{ head: "Waiting for a decision" }] : []),
+      ...approvals.data.slice(0, 5).map((a) => ({ t: askedFor(a), k: "Approval", icon: "appr" as IconName, run: () => go({ view: "appr", select: a.id }) })),
       ...(assignments.data.length ? [{ head: "Assignments" }] : []),
       ...assignments.data.slice(0, 5).map((a) => ({ t: a.title, k: a.agent, icon: "assign" as IconName, run: () => go({ view: "assign", select: a.id }) })),
       ...(convs.length ? [{ head: "Conversations" }] : []),
@@ -286,7 +288,7 @@ export function CommandBar() {
             ) : (
               <button key={`c${i}`} className={`mi ${runnable[active] === c ? "on" : ""}`} onClick={c.run} onMouseEnter={() => setActive(runnable.indexOf(c))}>
                 <Icon name={c.icon || "dot"} style={{ color: "var(--t3)" }} />
-                <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.t}</span>
+                <span className="wrap" style={{ flex: 1 }}>{c.t}</span>
                 <span className="sub">{c.k}</span>
               </button>
             ),
@@ -387,8 +389,7 @@ export function QuickAsk() {
             <div style={{ margin: "auto", textAlign: "center", display: "flex", flexDirection: "column", gap: 4, maxWidth: 280 }}>
               <span style={{ fontSize: 15, fontWeight: 600 }}>Ask without switching windows</span>
               <span className="sub">
-                Attach your clipboard with the clip button. Press {MOD}
-                {SHIFT}Space from any app.
+                Press {MOD} {SHIFT} Space from any app.
               </span>
             </div>
           ) : null}

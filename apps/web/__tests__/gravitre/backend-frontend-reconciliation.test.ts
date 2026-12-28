@@ -9,8 +9,7 @@ const source = (path: string) => readFileSync(resolve(webRoot, path), "utf8")
 describe("backend/frontend reconciliation regression guards", () => {
   it("does not mislabel a soft-deleted source as disconnected or permanently purged", () => {
     const page = source("app/(app)/sources/[id]/page.tsx")
-    expect(page).toContain("excludes its documents from retrieval")
-    expect(page).toContain("does not confirm permanent deletion")
+    expect(page).toContain("Agents can no longer read {name}. Some stored copies may remain.")
     expect(page).not.toContain("This will disconnect {name} from Gravitre")
     expect(page).toContain('key.startsWith("intelligence/")')
   })

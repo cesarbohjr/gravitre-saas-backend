@@ -3,7 +3,6 @@
 import { useState } from "react"
 import useSWR from "swr"
 import Link from "next/link"
-import { ListTodo } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { relativeTime } from "@/lib/agent-job-result"
 import { Icon, type IconName } from "@/lib/icons"
@@ -16,15 +15,15 @@ import { LitePageShell } from "@/components/gravitre/lite-page-shell"
 import { HubTabs } from "@/components/gravitre/hub-tabs"
 
 const statusConfig = {
-  pending: { label: "Pending", icon: "clock", className: "" },
-  processing: { label: "Processing", icon: "spinner", className: "animate-spin motion-reduce:animate-none" },
+  pending: { label: "Queued", icon: "clock", className: "" },
+  processing: { label: "Working", icon: "spinner", className: "animate-spin motion-reduce:animate-none" },
   completed: { label: "Completed", icon: "check", className: "" },
   failed: { label: "Failed", icon: "error", className: "" },
 }
 
 const STATUS_TEXT: Record<string, string> = {
   pending: "text-warning",
-  processing: "text-info",
+  processing: "text-success",
   completed: "text-success",
   failed: "text-destructive",
 }
@@ -33,8 +32,8 @@ type TaskFilter = "all" | "pending" | "processing" | "completed" | "failed"
 
 const FILTER_TABS: { id: TaskFilter; label: string }[] = [
   { id: "all", label: "All" },
-  { id: "pending", label: "Pending" },
-  { id: "processing", label: "Processing" },
+  { id: "pending", label: "Queued" },
+  { id: "processing", label: "Working" },
   { id: "completed", label: "Completed" },
   { id: "failed", label: "Failed" },
 ]
@@ -65,7 +64,7 @@ export default function LiteTasksPage() {
 
   if (!loading && !isLoading && !user) {
     return (
-      <LitePageShell title="My tasks" description="Sign in to continue." icon={ListTodo}>
+      <LitePageShell title="My tasks" description="Sign in to continue." art="moment-focus-time">
         <p className="text-sm text-muted-foreground">Sign in required.</p>
       </LitePageShell>
     )
@@ -76,8 +75,8 @@ export default function LiteTasksPage() {
   return (
     <LitePageShell
       title="My tasks"
-      description="Track your AI team's progress."
-      icon={ListTodo}
+      description="Work you gave your agents."
+      art="moment-focus-time"
       loading={loading || isLoading}
       loadingLabel="Loading tasks"
       actions={
@@ -99,9 +98,9 @@ export default function LiteTasksPage() {
       }
     >
       {error ? <WorkSectionErrorCard title="Could not load tasks" message={error instanceof Error ? error.message : "Try again to retrieve the latest data."} onRetry={() => void mutate()} /> : null}
-      <ul className="flex flex-col divide-y divide-divide border-y border-divide">
+      <ul className="flex flex-col divide-y divide-divide overflow-hidden rounded-[16px] empty:hidden border border-divide bg-[color:var(--g-surface-1)] px-4 sm:px-5">
         {tasks.map((task) => {
-          const status = statusConfig[task.status as keyof typeof statusConfig] ?? { label: "Not reported", icon: "clock", className: "" }
+          const status = statusConfig[task.status as keyof typeof statusConfig] ?? { label: "Status not available", icon: "clock", className: "" }
           const isActive = task.status === "processing" || task.status === "pending"
           const showProgress = task.status === "processing" && task.progress != null && task.progress > 0
           const progress = Math.min(100, Math.max(0, task.progress ?? 0))
@@ -120,14 +119,13 @@ export default function LiteTasksPage() {
                     aria-hidden="true"
                     className={cn("shrink-0", STATUS_TEXT[task.status], status.className)}
                   />
-                  <h3 className="truncate font-medium text-foreground">{task.workflow_name}</h3>
+                  <h3 className="min-w-0 break-words font-medium text-foreground">{task.workflow_name}</h3>
                   <span className={cn("shrink-0 text-xs font-medium", STATUS_TEXT[task.status])}>
                     {status.label}
                   </span>
                 </div>
-                <p className="truncate pl-6 text-sm text-muted-foreground">
-                  {task.input_summary || "No input summary"}
-                  <span aria-hidden="true">{" · "}</span>
+                <p className="break-words pl-6 text-sm text-muted-foreground">
+                  {task.input_summary ? <>{task.input_summary}<span aria-hidden="true">{" · "}</span></> : null}
                   <time dateTime={task.completed_at ?? task.created_at} title={new Date(task.completed_at ?? task.created_at).toLocaleString()}>
                     {timeLabel}
                   </time>
@@ -146,15 +144,12 @@ export default function LiteTasksPage() {
                       aria-valuemax={100}
                     >
                       <div
-                        className="h-full rounded-full bg-info transition-[width] duration-200 motion-reduce:transition-none"
+                        className="h-full rounded-full bg-[color:var(--g-emerald)] transition-[width] duration-200 motion-reduce:transition-none"
                         style={{ width: `${progress}%` }}
                       />
                     </div>
                     <span className="text-xs tabular-nums text-muted-foreground">{progress}%</span>
                   </div>
-                ) : null}
-                {isActive && task.progress == null ? (
-                  <p className="pl-6 text-xs text-muted-foreground">Progress not reported</p>
                 ) : null}
               </div>
 
@@ -185,7 +180,7 @@ export default function LiteTasksPage() {
           )
         })}
         {!error && !tasks.length ? (
-          <li className="p-8 text-center text-sm text-muted-foreground">No tasks yet.</li>
+          <li className="p-8 text-center text-sm text-muted-foreground">Tasks you assign appear here.</li>
         ) : null}
       </ul>
     </LitePageShell>

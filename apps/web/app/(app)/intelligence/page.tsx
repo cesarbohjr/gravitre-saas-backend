@@ -412,7 +412,7 @@ function IntelligenceCenterInner() {
         rows,
         empty: "No confirmed results yet.",
         method:
-          "Counted from the outcome ledger: a result your connected apps recorded after the work, such as a reply, a booked meeting or a metric back to normal.",
+          "Counted from results your connected apps recorded after the work, such as a reply or a booked meeting.",
         link: { label: "Open Reports", href: APP_ROUTES.intelligenceReports },
       }
     }
@@ -580,7 +580,7 @@ function IntelligenceCenterInner() {
           title="Unable to load intelligence"
           description={
             isOrgDenied
-              ? "Your saved workspace no longer matches membership. We cleared it — try again, or pick an organization in Settings."
+              ? "You no longer have access to that workspace. Try again, or choose another in Settings."
               : error instanceof ApiError
                 ? error.message
                 : "Try again in a moment."
@@ -606,7 +606,8 @@ function IntelligenceCenterInner() {
     <AppShell title={copy.title}>
       <div className={`${INTELLIGENCE_PAGE_FRAME} io-root`} data-composition="understand">
         <IntelligenceSectionRedirect />
-        <GravitrePageHeader
+        <GravitrePageHeader art="market-prospecting"
+          eyebrow="Understand / Overview"
           titleScale="display"
           title={copy.title}
           description={`What Gravitre knows about your business, what it is learning, and what it did with it ${periodInfo.phrase}.`}

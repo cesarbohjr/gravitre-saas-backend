@@ -5,6 +5,7 @@
  * registers) plus the saved references list. Lives on Intelligence › Data and
  * inside Model Studio's Train step; both mount this one component.
  */
+import { plainLabel } from "@/lib/display-names"
 import { useMemo, useRef, useState } from "react"
 import useSWR from "swr"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
@@ -37,8 +38,8 @@ export type ExternalDatasetTargetType =
 export const EXTERNAL_DATASET_PURPOSES: Array<{ value: ExternalDatasetPurpose; label: string }> = [
   { value: "reference", label: "Reference" },
   { value: "benchmark", label: "Benchmark" },
-  { value: "runtime_retrieval", label: "Runtime retrieval" },
-  { value: "rag", label: "RAG" },
+  { value: "runtime_retrieval", label: "Looking things up" },
+  { value: "rag", label: "Answering questions" },
   { value: "evaluation", label: "Evaluation" },
   { value: "testing", label: "Testing" },
   { value: "fine_tuning", label: "Fine-tuning" },
@@ -231,7 +232,7 @@ export function ExternalDatasetsSection({
         metadata: { source },
       })
       if (!saved.id) throw new Error("The server did not confirm a saved reference. Your selection is retained.")
-      setExternalReferenceSaved(`Reference saved for ${externalTargetType} ${externalTargetId.trim()}. This save does not import or index provider files.`)
+      setExternalReferenceSaved(`Reference saved for this ${externalTargetType}. No data was imported.`)
       // Refresh failure must not turn an acknowledged save into a failed mutation.
       void Promise.allSettled([mutateExternalReferences()])
     } catch (error) {
@@ -344,7 +345,7 @@ export function ExternalDatasetsSection({
                     <p className="truncate text-sm font-medium text-foreground">{dataset.dataset_id}</p>
                     <p className={cn(TYPE.meta, "mt-0.5 line-clamp-1")}>
                       {restricted
-                        ? "Restricted dataset — authorization required"
+                        ? "You need permission to use this dataset"
                         : dataset.description || "Public dataset"}
                     </p>
                   </div>
@@ -381,7 +382,7 @@ export function ExternalDatasetsSection({
                     {selectedExternalDataset.description || "Dataset preview"}
                   </p>
                   <p className={cn(TYPE.meta, "mt-1")}>
-                    {selectedExternalDataset.fileCount == null ? "File count not reported" : `${selectedExternalDataset.fileCount} files`} · provider: {externalProviderLabel}
+                    {selectedExternalDataset.fileCount == null ? "File count not available" : `${selectedExternalDataset.fileCount} files`} · {externalProviderLabel}
                   </p>
                 </div>
                 <span className="font-mono text-[10px] text-muted-foreground">PREVIEW</span>
@@ -482,16 +483,16 @@ export function ExternalDatasetsSection({
       ) : null}
 
       <section aria-label="Saved dataset references" className="border-t border-divide px-3 py-3">
-        <p className={TYPE.eyebrow}>Saved references</p>
-        {referencesError ? <WorkSectionErrorCard title="Could not refresh saved references" message="An acknowledged save is retained. Retry to inspect the workspace list." onRetry={() => void mutateExternalReferences()} /> : null}
-        {referencesLoading && !externalReferencesData ? <p className={TYPE.meta}>Loading saved references…</p> : Array.isArray(externalReferencesData?.references) && !referencesError && externalReferences.length === 0 ? <p className={TYPE.meta}>No saved references returned.</p> : null}
-        {!referencesLoading && !referencesError && !Array.isArray(externalReferencesData?.references) ? <p className={TYPE.meta}>Saved references not reported.</p> : null}
+        <p className={TYPE.eyebrow}>Saved datasets</p>
+        {referencesError ? <WorkSectionErrorCard title="Could not refresh saved references" message="Anything you saved is kept. Try again." onRetry={() => void mutateExternalReferences()} /> : null}
+        {referencesLoading && !externalReferencesData ? <p className={TYPE.meta}>Loading saved references…</p> : Array.isArray(externalReferencesData?.references) && !referencesError && externalReferences.length === 0 ? <p className={TYPE.meta}>No saved datasets yet.</p> : null}
+        {!referencesLoading && !referencesError && !Array.isArray(externalReferencesData?.references) ? <p className={TYPE.meta}>Saved datasets aren’t available right now.</p> : null}
         <ul className="mt-2 divide-y divide-divide">
           {externalReferences.map(reference => (
             <li key={reference.id} className="min-w-0 py-2">
               <p className="break-all text-sm font-medium">{reference.external_dataset_id}</p>
-              <p className={cn(TYPE.meta, "break-words")}>{reference.purpose} · {reference.target_type} · {reference.target_id}</p>
-              <p className={TYPE.meta}>{reference.provider} · {reference.access_mode === "reference" ? "Reference metadata; no import or indexing confirmed" : `${reference.access_mode} access requested; materialization not reported here`}</p>
+              <p className={cn(TYPE.meta, "break-words")}>{EXTERNAL_DATASET_PURPOSES.find((purpose) => purpose.value === reference.purpose)?.label ?? plainLabel(reference.purpose)} · {plainLabel(reference.target_type)}</p>
+              <p className={TYPE.meta}>{plainLabel(reference.provider)} · {reference.access_mode === "reference" ? "Saved as a link. No data was imported" : "Access requested. We can’t confirm the data arrived"}</p>
             </li>
           ))}
         </ul>

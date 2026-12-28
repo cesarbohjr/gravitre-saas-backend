@@ -21,6 +21,6 @@ describe("Play execution UX", () => {
 
   it("keeps act-within-policy locked until runtime authorization is proven", () => {
     const control = read("components/plays/play-run-control.tsx")
-    expect(control).toMatch(/effective runtime action authorization/)
+    expect(control).toMatch(/Act within policy isn't available for this play yet/)
   })
 })

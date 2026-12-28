@@ -11,7 +11,6 @@ import { UserAccountAvatar } from "@/components/gravitre/user-account-avatar"
 import { MspClientRelationship } from "@/components/settings/msp-client-relationship"
 import { SettingsShell } from "@/components/settings/settings-shell"
 import {
-  SetArt,
   SetError,
   SetPill,
   SetSkeleton,
@@ -59,7 +58,6 @@ import {
 } from "@/lib/settings-api/orgs"
 import type { User } from "@/types/api"
 import "@/components/settings/orgs.css"
-import { OrganizationsArt } from "@/components/dashboard/art/dashboard-art"
 
 type Member = User & { role: string; user_id?: string }
 type View = "list" | "grid"
@@ -304,8 +302,7 @@ function OrganizationsContent({
           <div className="gs-empty">
             <b>No organizations yet</b>
             <p>
-              Organizations keep your teams, clients and projects separate, each with its own agents, workflows and
-              billing. Create your first one to get started.
+              Create one to keep a team or client’s work separate.
             </p>
             <button type="button" className="gs-btn dark sm" onClick={() => setShowCreateDialog(true)}>
               <Plus size={15} aria-hidden />
@@ -335,7 +332,6 @@ function OrganizationsContent({
                           <span>{org.name}</span>
                           {org.id === currentOrgId ? <SetPill tone="green">Current</SetPill> : null}
                         </span>
-                        <span className="orgs-slug gs-mono">{org.slug}</span>
                       </span>
                       <span className="gs-chip">{roleName(org.role)}</span>
                     </button>
@@ -371,12 +367,10 @@ function OrganizationsContent({
 
             {inspectOrg ? (
               <aside className="gs-split-side" aria-label="Organization details" data-review-surface="settings-orgs-inspect">
-                <SetArt ratio="320 / 170"><OrganizationsArt /></SetArt>
                 <div className="orgs-panel-head">
                   <OrgAvatar org={inspectOrg} />
                   <div style={{ minWidth: 0 }}>
                     <h3>{inspectOrg.name}</h3>
-                    <div className="orgs-slug gs-mono">{inspectOrg.slug}</div>
                   </div>
                 </div>
                 <div className="orgs-tiles">
@@ -471,7 +465,7 @@ function OrganizationsContent({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Create organization</DialogTitle>
-            <DialogDescription>Create a new organization to collaborate with your team</DialogDescription>
+            <DialogDescription>It gets its own agents, workflows and billing.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
@@ -479,9 +473,9 @@ function OrganizationsContent({
               <Input id="org-name" placeholder="Acme Inc" value={newOrgName} onChange={(e) => handleNameChange(e.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="org-slug">URL slug</Label>
+              <Label htmlFor="org-slug">Web address name</Label>
               <Input id="org-slug" placeholder="acme-inc" value={newOrgSlug} onChange={(e) => setNewOrgSlug(e.target.value)} />
-              <p className="text-xs text-muted-foreground">Used in URLs and the API org context.</p>
+              <p className="text-xs text-muted-foreground">Lowercase letters, numbers and dashes.</p>
             </div>
           </div>
           <DialogFooter>

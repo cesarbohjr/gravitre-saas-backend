@@ -1,0 +1,6 @@
+/* The white card with a pale header band (ops-v4.css), for pages that aren't built on .ov-page. */
+.gv-ws.bp-scope { min-height: 0; background: transparent; }
+.gv-ws .bp-body { padding: 16px 20px 20px; }
+/* A workspace link is green; a link styled as a button keeps the button's own text colour. */
+.gv-ws .bp-body a[data-slot="button"] { color: var(--foreground); }
+.gv-ws .bp-body a[data-slot="button"].bg-foreground { color: var(--background); }

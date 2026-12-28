@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { Agent, Api } from "@companion/api"
 import { age, initials, STATUS, toAssignment, type Assignment, type Status } from "@companion/model"
 import { errorText } from "@companion/receipt"
+import { plainLabel } from "@web/lib/display-names"
+import { providerMark } from "@companion/brands"
 import { onResume } from "../lib/lifecycle"
 import { Icon } from "../ui/icons"
 import { TONE } from "./Assignments"
@@ -17,7 +19,7 @@ type Props = {
   onBack: () => void
 }
 
-/** Core's agent statuses, said plainly. An unknown one is shown as Core wrote it, never guessed. */
+/** Core's agent statuses, said plainly. One Core didn't send is left out; an unknown one is put into words, never guessed. */
 const AGENT_STATUS: Record<string, { label: string; tone: string }> = {
   active: { label: "Active", tone: "risk-low" },
   running: { label: "Working", tone: "tone-run" },
@@ -28,12 +30,12 @@ const AGENT_STATUS: Record<string, { label: string; tone: string }> = {
   error: { label: "Needs attention", tone: "risk-high" },
 }
 
-export function agentStatus(status: string | null): { label: string; tone: string } {
-  if (!status) return { label: "Status unknown", tone: "" }
+export function agentStatus(status: string | null): { label: string; tone: string } | null {
+  if (!status) return null
   const known = AGENT_STATUS[status.toLowerCase()]
   if (known) return known
-  const words = status.replace(/[_-]+/g, " ").trim()
-  return { label: words.charAt(0).toUpperCase() + words.slice(1), tone: "" }
+  const label = plainLabel(status)
+  return label ? { label, tone: "" } : null
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -123,7 +125,7 @@ export function Agents({ api, workspace = null, stillCurrent, openWeb, onReview,
                     <span className="ap-main">
                       <span className="ap-top"><span className="ap-title">{a.name}</span></span>
                       {about ? <span className="ap-sub">{about}</span> : null}
-                      <span className="ap-meta"><span className={`pill ${st.tone}`}>{st.label}</span>{work ? <span className="ap-agent">{work}</span> : null}</span>
+                      <span className="ap-meta">{st ? <span className={`pill ${st.tone}`}>{st.label}</span> : null}{work ? <span className="ap-agent">{work}</span> : null}</span>
                     </span>
                     <Icon name="chev" size={18} className="ag-chev" />
                   </button>
@@ -153,18 +155,9 @@ export function agentCounts(jobs: Assignment[], now = Date.now()): { waiting: nu
   }
 }
 
-const CONNECTOR_NAMES: Record<string, string> = {
-  hubspot: "HubSpot", gmail: "Gmail", google_drive: "Google Drive", gdrive: "Google Drive", salesforce: "Salesforce",
-  slack: "Slack", notion: "Notion", apollo: "Apollo", linear: "Linear", zapier: "Zapier", outlook: "Outlook",
-  google_calendar: "Google Calendar", github: "GitHub", jira: "Jira", stripe: "Stripe", intercom: "Intercom",
-}
-
 /** A connector type as people know it; an unknown one is tidied, never renamed. */
 export function connectorName(type: string): string {
-  const known = CONNECTOR_NAMES[type.toLowerCase()]
-  if (known) return known
-  const words = type.replace(/[_-]+/g, " ").trim()
-  return words.charAt(0).toUpperCase() + words.slice(1)
+  return providerMark(type)?.name ?? plainLabel(type, "Connected app")
 }
 
 /** A steady colour per agent, so the same agent looks the same everywhere on the phone. */
@@ -221,7 +214,7 @@ function AgentDetail(props: {
           <div>
             <h2 id="agent-heading" className="d-title" ref={heading} tabIndex={-1}>{agent.name}</h2>
             {about ? <p className="ap-sub">{about}</p> : null}
-            <p className="ag-st"><span className={`pill ${st.tone}`}>{st.label}</span></p>
+            {st ? <p className="ag-st"><span className={`pill ${st.tone}`}>{st.label}</span></p> : null}
           </div>
         </div>
         {jobs === null ? <p className="note">This agent's assignments couldn't be loaded.</p> : null}
@@ -245,7 +238,7 @@ function AgentDetail(props: {
                     <span className="ap-title">{j.title}</span>
                     <span className="ap-meta"><span className={`pill ${TONE[j.status]}`}>{STATUS[j.status].label}</span><span className="ap-time">{age(j.createdAt)}</span></span>
                   </span>
-                  {onReview ? <button className="btn primary ag-review" onClick={onReview}>Review</button> : null}
+                  {onReview ? <button className="btn primary ink ag-review" onClick={onReview}>Review</button> : null}
                 </li>
               ))}
             </ul>

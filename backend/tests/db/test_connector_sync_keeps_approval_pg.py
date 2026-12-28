@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
@@ -252,7 +253,9 @@ def test_scheduled_hubspot_sync_keeps_a_confirmed_and_approved_write(monkeypatch
             binding_service.verify_governed_write_before_dispatch(ctx, dict(args), marker)
 
         still_approved()
-        note = {"id": "n1", "properties": {"hs_note_body": "hello", "hs_lastmodifieddate": "2026-12-27T09:00:00Z"}}
+        # A first sync reads recent changes only, so the note has to be recent whenever this runs.
+        changed_at = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        note = {"id": "n1", "properties": {"hs_note_body": "hello", "hs_lastmodifieddate": changed_at}}
         monkeypatch.setattr(source_copy_policy, "durable_copy_hold_reason", lambda *_a, **_k: None)
         monkeypatch.setattr("app.services.storage_meter.ensure_storage_quota", lambda *_a, **_k: None)
         monkeypatch.setattr("app.services.storage_meter.storage_quota_block_reason", lambda *_a, **_k: None)

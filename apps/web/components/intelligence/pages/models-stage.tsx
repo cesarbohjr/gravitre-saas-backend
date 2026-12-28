@@ -171,11 +171,11 @@ export function ModelsStage({
     setDeployingId(model.id)
     try {
       const result = await mlModelsApi.deploy(model.id, model.currentVersion || undefined)
-      if (!result.ok) throw new Error("The deployment was not accepted")
+      if (!result.ok) throw new Error("This version didn’t go live")
       toast.success(`${model.name} is live`, { description: `Version ${model.currentVersion} is now in production.` })
       await data.refresh()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Deploy failed")
+      toast.error(err instanceof Error ? err.message : "Could not go live")
     } finally {
       setDeployingId(null)
     }
@@ -193,7 +193,7 @@ export function ModelsStage({
       >
         <StatCell label="Models" value={stat(counts.all)} />
         <StatCell label="In production" value={stat(counts.production)} dot="bg-[color:var(--g-brand)]" />
-        <StatCell label="Registered only" value={stat(counts.registered)} dot="bg-[color:var(--g-text-disabled)]" />
+        <StatCell label="Not live" value={stat(counts.registered)} dot="bg-[color:var(--g-text-disabled)]" />
         <StatCell
           label="Need attention"
           value={loadingFirst || (data.detailsLoading && counts.attention === 0) ? "—" : String(counts.attention)}
@@ -224,7 +224,7 @@ export function ModelsStage({
             In production · {counts.production}
           </FilterChip>
           <FilterChip active={filter === "registered"} onClick={() => setFilter("registered")}>
-            Registered · {counts.registered}
+            Not live · {counts.registered}
           </FilterChip>
         </div>
         <span className="hidden flex-1 sm:block" aria-hidden />
@@ -249,7 +249,7 @@ export function ModelsStage({
             <div className="lg:col-span-2">
               <EmptyState
                 title="No models yet"
-                description="Create a model in Model Studio. This page lists registered models only and never shows sample cards."
+                description="Create your first one in Model Studio."
                 action={onRegister ? { label: "Create in Model Studio", onClick: onRegister } : undefined}
               />
             </div>

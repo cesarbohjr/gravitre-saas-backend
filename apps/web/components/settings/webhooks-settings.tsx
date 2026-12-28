@@ -94,10 +94,10 @@ export function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
   return (
     <div className="space-y-6" aria-label="Webhooks">
       {webhooks.length === 0 ? (
-        <div className="rounded-[var(--np-radius-lg)] border border-dashed border-divide bg-[color:var(--g-surface-2)] p-8 text-center">
+        <div className="rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] p-8 text-center">
           <Webhook className="mx-auto mb-3 h-8 w-8 text-muted-foreground/60" />
-          <p className="text-sm font-medium">No webhooks configured yet</p>
-          <p className="mt-1 text-xs text-muted-foreground">Add an outbound endpoint to receive workflow and approval events.</p>
+          <p className="text-sm font-medium">No webhooks yet</p>
+          <p className="mt-1 text-xs text-muted-foreground">Add a URL to receive workflow and approval events.</p>
         </div>
       ) : webhooks.map((webhook) => (
         <div key={webhook.id} className="rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] p-4">
@@ -125,7 +125,7 @@ export function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
         <DialogContent className="max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Add webhook</DialogTitle>
-            <DialogDescription>Configure a new outbound webhook endpoint.</DialogDescription>
+            <DialogDescription>Gravitre sends events to this URL.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">

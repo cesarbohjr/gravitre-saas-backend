@@ -102,7 +102,7 @@ export function LearningTrendsTab({ enabled }: { enabled: boolean }) {
 
       <SectionCard
         title="Cross-cutting guidance"
-        description="Soft preferences across models, agents, and tools. Advisory only. Nothing auto-executes."
+        description="Which models, agents and tools work best. These are suggestions only."
         icon={<Compass className="h-5 w-5" weight="duotone" aria-hidden />}
         delay={0.05}
       >

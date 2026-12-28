@@ -167,7 +167,7 @@ it("does not claim success for an omitted dry-run status", async () => {
     />,
   )
   expect(host.textContent).toContain("Not reported")
-  expect(host.textContent).not.toContain("Validation passed")
+  expect(host.textContent).not.toContain("Test run passed")
 })
 it("shows a successful dry run only when explicitly reported", async () => {
   await render(
@@ -183,7 +183,7 @@ it("shows a successful dry run only when explicitly reported", async () => {
       }
     />,
   )
-  expect(host.textContent).toContain("Validation passed")
+  expect(host.textContent).toContain("Test run passed")
 })
 it("keeps an execution request open if no durable run ID is returned", async () => {
   await workflow()
@@ -191,7 +191,7 @@ it("keeps an execution request open if no durable run ID is returned", async () 
   await click("Run now")
   expect(state.execute).not.toHaveBeenCalled()
   await click("Run in production")
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("no run ID")
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't confirm that the run started")
   expect(state.push).not.toHaveBeenCalled()
 })
 it("opens the returned run even if refresh fails after execution", async () => {
@@ -215,7 +215,7 @@ it("blocks production when active execution checks fail", async () => {
     (host.querySelector('[role="dialog"]') ?? host).querySelectorAll("button"),
   ).find((el) => el.textContent?.trim() === "Run now")
   expect(run?.disabled).toBe(true)
-  expect(host.textContent).toContain("Active execution check unavailable")
+  expect(host.textContent).toContain("Couldn't check for a run in progress")
 })
 it("keeps the MCP approval dialog open when the API returns disabled", async () => {
   state.entries["portable-capability-mcp-servers"] = {

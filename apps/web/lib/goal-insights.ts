@@ -3,6 +3,7 @@
  * derived from a goal's stored fields (goals table) or a real assignment; when a
  * value is not stored it comes back null so the UI can say "Not reported".
  */
+import { plainLabel } from "@/lib/display-names"
 import type { DemoAssignment } from "@/lib/demo-assignments"
 import type { GoalRecord, GoalStatus } from "@/lib/goals-list"
 
@@ -53,7 +54,7 @@ export function departmentLabel(value?: string | null): string | null {
   const id = departmentId(value)
   if (id) return GOAL_DEPARTMENTS.find((d) => d.id === id)!.label
   const text = (value ?? "").trim()
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : null
+  return plainLabel(text) || null
 }
 
 export function capitalize(value: string): string {

@@ -80,10 +80,10 @@ export function FailureAlertsPanel() {
       const result = await workflowsApi.scanAllFailurePredictions()
       await mutate()
       toast.success(
-        `Scanned ${result.scannedCount} workflow${result.scannedCount === 1 ? "" : "s"} — ${result.alertCount} alert${result.alertCount === 1 ? "" : "s"}`,
+        `Scanned ${result.scannedCount} workflow${result.scannedCount === 1 ? "" : "s"}. ${result.alertCount} alert${result.alertCount === 1 ? "" : "s"}`,
       )
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Scan failed")
+      toast.error(err instanceof Error ? err.message : "Couldn't check workflows")
     } finally {
       setScanning(false)
     }
@@ -96,7 +96,7 @@ export function FailureAlertsPanel() {
       await mutate()
       toast.success("Alert dismissed")
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Dismiss failed")
+      toast.error(err instanceof Error ? err.message : "Couldn't dismiss this")
     } finally {
       setDismissingId(null)
     }
@@ -168,10 +168,10 @@ export function FailureAlertsPanel() {
               still available on hover/focus for anyone who needs it. */}
           <span
             className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex"
-            title="Predictions are advisory. Dismiss alerts after remediation or when risk is accepted."
+            title="These are predictions, not failures. Dismiss one when it is fixed or accepted."
           >
             <AlertTriangle className="h-3.5 w-3.5 text-warning" aria-hidden />
-            Predictions are advisory
+            Predictions, not failures
           </span>
           <Button
             variant="outline"
@@ -181,7 +181,7 @@ export function FailureAlertsPanel() {
             onClick={() => void scanAll()}
           >
             <ShieldAlert className={cn("mr-1.5 h-4 w-4", scanning && "animate-pulse")} aria-hidden />
-            Scan all
+            Check all
           </Button>
           <Button
             variant="outline"
@@ -198,7 +198,7 @@ export function FailureAlertsPanel() {
 
       {/* Everything below scrolls as one region so the toolbar stays put. */}
       <div className="min-h-0 flex-1 space-y-3 lg:overflow-y-auto">
-        {/* Ops summary is context, not the task — collapsed by default so alerts
+        {/* Runs today is context, not the task — collapsed by default so alerts
             are the first thing on screen. */}
         <Collapsible open={opsOpen} onOpenChange={setOpsOpen}>
           <CollapsibleTrigger className="group flex w-full items-center gap-1.5 rounded-[var(--np-radius-md)] border border-divide bg-[color:var(--g-surface-2)] px-3 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -206,7 +206,7 @@ export function FailureAlertsPanel() {
               className={cn("h-3.5 w-3.5 transition-transform duration-200", !opsOpen && "-rotate-90")}
               aria-hidden
             />
-            Ops summary
+            Runs today
           </CollapsibleTrigger>
           <CollapsibleContent className="overflow-hidden pt-3 data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
             <OutcomeOpsPanel />
@@ -217,8 +217,8 @@ export function FailureAlertsPanel() {
           <div className="space-y-3">
           <Illustration name="moment-error" width={160} />
           <WorkSectionErrorCard
-            title="Failed to load failure predictions"
-            message={error instanceof Error ? error.message : "Unknown error"}
+            title="Couldn't load likely failures"
+            message={error instanceof Error ? error.message : "Try again in a moment."}
             onRetry={() => void mutate()}
           />
           </div>
@@ -236,16 +236,16 @@ export function FailureAlertsPanel() {
               />
               <div className="space-y-1">
                 <p className="text-sm font-medium text-foreground">
-                  {statusFilter === "open" ? "No open failure alerts" : "No alerts for this filter"}
+                  {statusFilter === "open" ? "No likely failures" : "No alerts for this filter"}
                 </p>
                 <p className="max-w-md text-sm text-muted-foreground text-pretty">
-                  Scan all workflows to generate pre-failure predictions from connector health and recent
+                  Check all workflows to generate pre-failure predictions from connector health and recent
                   runs.
                 </p>
               </div>
               <Button size="sm" disabled={scanning} onClick={() => void scanAll()}>
                 <ShieldAlert className="mr-1.5 h-4 w-4" aria-hidden />
-                Scan workflows
+                Check workflows
               </Button>
           </GravitreSurface>
         ) : (

@@ -12,7 +12,7 @@ export type AssignmentResult = Receipt & { held: boolean }
 export const ASSIGNMENT_HELD =
   "Gravitre couldn't confirm your earlier decision on this assignment. Check it before deciding again."
 export const ASSIGNMENT_UNCONFIRMED =
-  "Gravitre couldn't confirm this decision. Core's assignment list will show what happened; check it before deciding again."
+  "Gravitre couldn't confirm this decision. Check the list before deciding again."
 export const WORKSPACE_CHANGED = "Your workspace changed. Nothing was sent. Review the assignment again."
 export const ROLE_CANT_APPROVE = "Your role can't approve changes. An admin can."
 

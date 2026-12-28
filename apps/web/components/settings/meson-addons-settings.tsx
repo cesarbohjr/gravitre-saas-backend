@@ -4,7 +4,8 @@ import { useState } from "react"
 import Link from "next/link"
 import { WsArt } from "@/components/workspace/ws-art"
 import useSWR from "swr"
-import { Check, Info, Lock, Users } from "lucide-react"
+import { Check, Info, Lock } from "lucide-react"
+import { SetHeader } from "@/components/settings/settings-kit"
 import { toast } from "@/components/agents/overlays/toast"
 import { apiFetch, fetcher as apiFetcher } from "@/lib/fetcher"
 import { settingsApi } from "@/lib/api"
@@ -35,7 +36,7 @@ function formatMonthly(value: unknown): string | null {
 }
 
 function StatePill({ on }: { on: boolean | null }) {
-  if (on === null) return <span className="gv-pill neutral">Not reported</span>
+  if (on === null) return <span className="gv-pill neutral">Not available</span>
   return on ? (
     <span className="gv-pill brand">
       <span className="gv-ping" style={{ width: 7, height: 7, background: "var(--gv-accent)" }} aria-hidden />
@@ -108,30 +109,16 @@ export function MesonAddonsSettings({ isAdmin }: { isAdmin: boolean }) {
   return (
     <div className="gv-ws ma-root" data-testid="meson-addons-settings">
       <div className="ma-inner">
-        <nav aria-label="Breadcrumb" className="ma-crumbs">
-          <Link href="/settings">Settings</Link>
-          <span aria-hidden>/</span>
-          <span>Organization</span>
-        </nav>
-
-        <section className="gv-card gv-rise ma-header">
-          <div className="ma-header-copy">
-            <h1>Meson Addons</h1>
-            <p>Premium AI capabilities for your workspace. Turn them on or off for everyone at once.</p>
-            <div className="ma-scope">
-              <Users className="h-[18px] w-[18px]" aria-hidden />
-              <span>
-                <strong>{scope.label}.</strong> {scope.detail}
-              </span>
-            </div>
-          </div>
-          <WsArt
-            className="ma-header-art"
-            src="/illustrations/ws-settings-empty-desk.svg"
-            alt="An empty desk with a monitor, lamp, books and a plant"
-            status={scope.label}
-          />
-        </section>
+        <SetHeader
+          art="ws-settings-empty-desk"
+          crumb="Settings / People and plan"
+          title="Meson add-ons"
+          description={
+            <>
+              <strong>{scope.label}.</strong> {scope.detail}
+            </>
+          }
+        />
 
         {error && !data ? (
           <div className="gv-card ma-alert" role="alert" style={{ marginTop: 28 }}>
@@ -158,7 +145,7 @@ export function MesonAddonsSettings({ isAdmin }: { isAdmin: boolean }) {
                   <StatePill on={voiceOn} />
                 </div>
                 <p className="ma-addon-desc">
-                  Lets staff talk to your org AI in Gravitre chat, by voice or text. On by default.
+                  Your team can talk to Ask Gravitre by voice or text. On by default.
                 </p>
               </div>
               {voiceOn !== null ? (
@@ -178,8 +165,7 @@ export function MesonAddonsSettings({ isAdmin }: { isAdmin: boolean }) {
             <div className="ma-foot">
               <Info className="h-4 w-4" aria-hidden />
               <span>
-                Not outbound phone calls. Calls to customers run through the Twilio and Vapi
-                connectors. <Link href="/connectors">Open Connectors →</Link>
+                Calls to customers use the Twilio and Vapi connectors instead. <Link href="/connectors">Open Connectors →</Link>
               </span>
             </div>
             {!isAdmin ? (
@@ -238,7 +224,7 @@ export function MesonAddonsSettings({ isAdmin }: { isAdmin: boolean }) {
                       >
                         <span className="k" />
                       </button>
-                      <span className="ma-price">{price ?? "Price not reported"}</span>
+                      <span className="ma-price">{price ?? "Price not available"}</span>
                     </div>
                   </div>
                   {justChanged === addon.code ? (

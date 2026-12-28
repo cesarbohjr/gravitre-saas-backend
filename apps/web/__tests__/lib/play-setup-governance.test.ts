@@ -29,7 +29,7 @@ describe("Play setup and governance UX", () => {
     const setup = read("components/plays/play-setup.tsx")
     expect(setup).toMatch(/availableModes/)
     expect(setup).toMatch(/disabled=\{!enabled\}/)
-    expect(setup).toMatch(/Complete readiness requirements first/)
+    expect(setup).toMatch(/Needs setup first/)
   })
 
   it("links a Play to an existing Goal without duplicating Goal storage", () => {
@@ -44,6 +44,6 @@ describe("Play setup and governance UX", () => {
     const control = read("components/plays/play-run-control.tsx")
     expect(setup).not.toMatch(/Run play/)
     expect(control).toMatch(/Run play/)
-    expect(control).toMatch(/existing approval queue/)
+    expect(control).toMatch(/wait in Approvals until a person approves them/)
   })
 })

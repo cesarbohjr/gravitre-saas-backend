@@ -36,14 +36,14 @@ const JOBS = [
 ]
 
 describe("agent status", () => {
-  it("names Core's statuses plainly and keeps an unknown one as Core wrote it", () => {
-    expect(agentStatus("active").label).toBe("Active")
-    expect(agentStatus("error").label).toBe("Needs attention")
-    expect(agentStatus("paused").label).toBe("Paused")
-    expect(agentStatus("draft").label).toBe("Draft")
-    expect(agentStatus("disabled").label).toBe("Off")
-    expect(agentStatus("warming_up").label).toBe("Warming up")
-    expect(agentStatus(null).label).toBe("Status unknown")
+  it("names Core's statuses plainly and puts an unknown one into words, and shows none when Core sent none", () => {
+    expect(agentStatus("active")?.label).toBe("Active")
+    expect(agentStatus("error")?.label).toBe("Needs attention")
+    expect(agentStatus("paused")?.label).toBe("Paused")
+    expect(agentStatus("draft")?.label).toBe("Draft")
+    expect(agentStatus("disabled")?.label).toBe("Off")
+    expect(agentStatus("warming_up")?.label).toBe("Warming up")
+    expect(agentStatus(null)).toBeNull()
   })
 })
 
@@ -131,7 +131,7 @@ describe("agent page", () => {
   it("names connectors as people know them and tidies unknown ones", () => {
     expect(connectorName("hubspot")).toBe("HubSpot")
     expect(connectorName("google_drive")).toBe("Google Drive")
-    expect(connectorName("acme_crm")).toBe("Acme crm")
+    expect(connectorName("acme_crm")).toBe("Acme CRM")
   })
 
   it("shows the workspace and count, Review opens Assignments, and connectors show only when Core allows", async () => {
@@ -292,6 +292,6 @@ describe("account sheet links", () => {
     await act(async () => root.render(<AccountSheet me={null} workspace="Acme" role="admin" counts={{ waiting: 3, agents: null }} onSignOut={() => {}} onClose={() => {}} onOpen={() => {}} />))
     const values = [...document.querySelectorAll(".acct-links .srow-v")].map((v) => v.textContent)
     expect(values).toEqual(["3 waiting"])
-    expect(document.body.textContent).toContain("asks gravitre.app to end its session")
+    expect(document.body.textContent).toContain("Signs out this iPhone.")
   })
 })

@@ -6,10 +6,18 @@ import { Badge } from "@/components/ui/badge"
 import { intelligenceApi } from "@/lib/api"
 import { WarningCircle, Plugs } from "@phosphor-icons/react"
 import { cn } from "@/lib/utils"
+import { appDisplayName } from "@/lib/agents-roster"
+import { plainLabel } from "@/lib/display-names"
 import { SectionCard } from "./shared"
 
+/** "freshservice.tickets.update_status" → "Tickets update status". The app has its own column. */
+function actionLabel(vendor: string, action: string): string {
+  const own = action.startsWith(`${vendor}.`) ? action.slice(vendor.length + 1) : action
+  return plainLabel(own.replace(/\./g, "_"))
+}
+
 function pct(rate: number | undefined): string {
-  if (rate == null || !Number.isFinite(rate)) return "Not reported"
+  if (rate == null || !Number.isFinite(rate)) return "Not available"
   return `${Math.round(rate * 100)}%`
 }
 
@@ -51,9 +59,9 @@ export function ConnectorOpsCard() {
                 </p>
                 <ul className="space-y-0.5 text-xs text-muted-foreground">
                   {spikes.slice(0, 5).map((s) => (
-                    <li key={`${s.vendor}:${s.action}`} className="truncate">
-                      <span className="font-medium text-foreground">{s.vendor}</span> ·{" "}
-                      {String(s.action).replace(/_/g, " ")}: {pct(s.failedRate)} failed ({s.failed}/{s.n})
+                    <li key={`${s.vendor}:${s.action}`} className="break-words">
+                      <span className="font-medium text-foreground">{appDisplayName(s.vendor)}</span> ·{" "}
+                      {actionLabel(s.vendor, String(s.action))}: {pct(s.failedRate)} failed ({s.failed}/{s.n})
                     </li>
                   ))}
                 </ul>
@@ -71,7 +79,7 @@ export function ConnectorOpsCard() {
               <table className="min-w-full text-sm">
                 <thead>
                   <tr className="border-b border-border/60 text-left text-muted-foreground">
-                    <th className="px-3 py-2 font-medium">Vendor</th>
+                    <th className="px-3 py-2 font-medium">App</th>
                     <th className="px-3 py-2 font-medium">Action</th>
                     <th className="px-3 py-2 font-medium">Requested</th>
                     <th className="px-3 py-2 font-medium">Succeeded</th>
@@ -89,9 +97,9 @@ export function ConnectorOpsCard() {
                         row.spike && "bg-destructive/5",
                       )}
                     >
-                      <td className="px-3 py-2 font-medium">{row.vendor}</td>
-                      <td className="max-w-[220px] truncate px-3 py-2 text-muted-foreground" title={row.action}>
-                        {String(row.action).replace(/_/g, " ")}
+                      <td className="px-3 py-2 font-medium">{appDisplayName(row.vendor)}</td>
+                      <td className="px-3 py-2 text-muted-foreground">
+                        {actionLabel(row.vendor, String(row.action))}
                       </td>
                       <td className="px-3 py-2 tabular-nums">{row.requested}</td>
                       <td className="px-3 py-2 tabular-nums">{row.completed}</td>
@@ -99,7 +107,7 @@ export function ConnectorOpsCard() {
                       <td className="px-3 py-2 tabular-nums">{pct(row.successRate)}</td>
                       <td className="px-3 py-2 text-muted-foreground">
                         {row.topErrorCodes?.[0]
-                          ? `${row.topErrorCodes[0].code} (${row.topErrorCodes[0].count})`
+                          ? `${plainLabel(row.topErrorCodes[0].code)} (${row.topErrorCodes[0].count})`
                           : "—"}
                       </td>
                     </tr>

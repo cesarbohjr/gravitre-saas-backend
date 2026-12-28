@@ -3,7 +3,7 @@ import { authenticatedMetadata } from "@/lib/authenticated-metadata"
 
 export const metadata: Metadata = authenticatedMetadata(
   "Installed assets | Gravitre",
-  "Assets deployed in your org.",
+  "What your team has installed.",
   { canonical: "/marketplace/installed" },
 )
 

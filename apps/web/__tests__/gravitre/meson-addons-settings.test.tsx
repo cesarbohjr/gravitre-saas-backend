@@ -36,7 +36,7 @@ const voiceSwitch = () => host.querySelector<HTMLButtonElement>('[role="switch"]
 it("shows the real voice state and the empty addons state with billing link", () => {
   state.entry = { data: { addons: [], monthly_total_usd: 0, voice: { enabled: false } } }
   render()
-  expect(host.querySelector("h1")?.textContent).toBe("Meson Addons")
+  expect(host.querySelector("h1")?.textContent).toBe("Meson add-ons")
   expect(host.textContent).toContain("Whole organization.")
   expect(host.querySelector('img[src="/illustrations/ws-settings-empty-desk.svg"]')).not.toBeNull()
   expect(voiceSwitch().getAttribute("aria-checked")).toBe("false")

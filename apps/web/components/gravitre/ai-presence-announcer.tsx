@@ -28,10 +28,10 @@ import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provi
 import { GRAVITRE_AI_FLOAT_ENABLED } from "@/lib/ai-workspace-flags"
 
 const MODE_ANNOUNCEMENT: Record<string, string> = {
-  helper: "Gravitre AI minimized to helper",
-  float: "Gravitre AI window opened",
-  expanded: "Gravitre AI workspace expanded",
-  fullscreen: "Gravitre AI workspace, fullscreen",
+  helper: "Gravitre minimized to helper",
+  float: "Gravitre window opened",
+  expanded: "Gravitre workspace expanded",
+  fullscreen: "Gravitre workspace, fullscreen",
 }
 
 export function GravitreAIPresenceAnnouncer() {
@@ -40,8 +40,8 @@ export function GravitreAIPresenceAnnouncer() {
   if (!GRAVITRE_AI_FLOAT_ENABLED) return null
 
   const message = floatWorkspaceOpen
-    ? MODE_ANNOUNCEMENT[presentationMode] ?? "Gravitre AI"
-    : "Gravitre AI minimized to helper"
+    ? MODE_ANNOUNCEMENT[presentationMode] ?? "Gravitre"
+    : "Gravitre minimized to helper"
 
   return (
     <div role="status" aria-live="polite" className="sr-only" data-gravitre-ai-announcer="">

@@ -121,7 +121,7 @@ export function TrustSafetySiem({ siem }: { siem: SiemData }) {
     try {
       const result = await enterpriseApi.testSiem()
       if (result.ok) {
-        setTested("Test event sent. Check your SIEM for an enterprise.siem.test event.")
+        setTested("Test event sent. Check that it arrived in your SIEM.")
       } else {
         setTested(result.message || `The test event was not delivered${result.status ? ` (${result.status})` : ""}.`)
       }
@@ -152,7 +152,7 @@ export function TrustSafetySiem({ siem }: { siem: SiemData }) {
           <span className="ts-ico"><Icon name="forward" /></span>
           <div style={{ flex: "1 1 260px", minWidth: 0 }}>
             <div style={{ fontWeight: 600 }}>Forward events</div>
-            <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>When on, security and audit events are delivered to the endpoint below</div>
+            <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>When on, security and audit events go to the address below</div>
           </div>
           <Switch on={enabled} label="Forward events" onToggle={() => setEnabled((v) => !v)} />
         </div>
@@ -251,7 +251,7 @@ function SiemHead({ pill }: { pill: { bg: string; fg: string; dot: string; live?
     <div className="ts-sechead" style={{ marginTop: 8, justifyContent: "space-between" }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         <span className="ts-eyebrow">SIEM export</span>
-        <span style={{ fontSize: 13, color: "#55564F" }}>Stream audit and security events to your SIEM by signed webhook</span>
+        <span style={{ fontSize: 13, color: "#55564F" }}>Send audit and security events to your security tools</span>
       </div>
       <Pill bg={pill.bg} fg={pill.fg} dot={pill.dot} live={pill.live}>{pill.label}</Pill>
     </div>

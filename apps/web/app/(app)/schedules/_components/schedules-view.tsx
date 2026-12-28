@@ -61,7 +61,7 @@ type CalendarScope = "month" | "week" | "day"
 
 const VIEWS: { id: ViewMode; label: string; icon: typeof CalendarDays }[] = [
   { id: "calendar", label: "Calendar", icon: CalendarDays },
-  { id: "gantt", label: "Gantt", icon: GanttChartSquare },
+  { id: "gantt", label: "Timeline", icon: GanttChartSquare },
   { id: "list", label: "List", icon: ListIcon },
 ]
 
@@ -277,7 +277,7 @@ export function SchedulesView({
               >
                 <ChevronRight className="h-4 w-4" />
               </Button>
-              <h2 className="ml-2 min-w-0 truncate text-xl font-semibold tracking-[-0.02em] text-foreground sm:text-[24px]">
+              <h2 className="ml-2 min-w-0 break-words text-xl font-semibold tracking-[-0.02em] text-foreground sm:text-[24px]">
                 {periodLabel}
               </h2>
               <Button
@@ -499,8 +499,8 @@ export function SchedulesView({
       )}
 
       <p className="px-1 text-xs text-muted-foreground">
-        Tip: tap an item to reschedule or edit
-        <span className="hidden md:inline">, or drag it to another day for a quick move</span>.
+        Select an item to change it
+        <span className="hidden md:inline">, or drag it to another day</span>.
       </p>
 
       <ScheduleItemDialog
@@ -514,7 +514,7 @@ export function SchedulesView({
       <AlertDialog open={Boolean(pendingMove)} onOpenChange={(open) => !open && setPendingMove(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Reschedule item?</AlertDialogTitle>
+            <AlertDialogTitle>Reschedule this?</AlertDialogTitle>
             <AlertDialogDescription>
               {pendingMove
                 ? scheduleMoveDescription(pendingMove.occurrence.item, pendingMove.targetDate)

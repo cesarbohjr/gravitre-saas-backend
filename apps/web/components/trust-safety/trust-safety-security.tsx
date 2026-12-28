@@ -200,7 +200,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
     <>
       <Hero
         art={isAdmin || adminLoading ? "security" : "access"}
-        eyebrow="Security · posture"
+        eyebrow="Security"
         big={controls ? score : "–"}
         unit="of 4 controls on"
         bars={[0, 1, 2, 3].map((i) => i < score)}
@@ -215,7 +215,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
       />
       <div className="ts-sechead">
         <span className="ts-eyebrow">Sign in and access</span>
-        <span style={{ fontSize: 13, color: "#55564F" }}>How people prove who they are and where they can sign in from</span>
+        <span style={{ fontSize: 13, color: "#55564F" }}>Who can sign in, and from where</span>
       </div>
       <section className="ts-card" style={{ overflow: "hidden" }}>
         <div className="ts-sec">
@@ -250,7 +250,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             })}
           </div>
           <div className="ts-sub ts-mono" style={{ fontSize: 12, color: "#55564F", overflowWrap: "anywhere" }}>
-            SP metadata: {metadataUrl ?? "https://gravitre.app/api/auth/sso/metadata"}
+            Metadata address for your identity provider: {metadataUrl ?? "https://gravitre.app/api/auth/sso/metadata"}
           </div>
         </div>
         <div className="ts-sec">
@@ -321,7 +321,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
         </div>
       </section>
       {controls && ((tfa && !controls.enforced.requireTwoFactor) || (ip && !controls.enforced.ipAllowlist) || (timeout !== "never" && !controls.enforced.sessionTimeout)) ? (
-        <Note>Saved for this workspace. Sign in does not enforce these controls yet, so nobody is blocked today.</Note>
+        <Note>Saved. Sign in does not enforce these controls yet, so nobody is blocked today.</Note>
       ) : null}
       {isAdmin ? (
         <>

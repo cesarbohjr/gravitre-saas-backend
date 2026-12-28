@@ -146,7 +146,7 @@ function RecommendationCard({
           type="button"
           onClick={onDismiss}
           aria-label={`Dismiss ${suggestion.title}`}
-          className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
+          className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
         >
           <NucleoClose size={14} />
         </button>
@@ -169,7 +169,7 @@ function RecommendationCard({
       <h3 className="text-sm font-medium leading-snug text-foreground text-pretty">
         {suggestion.title}
       </h3>
-      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
         {suggestion.message}
       </p>
 

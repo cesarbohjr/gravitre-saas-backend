@@ -219,7 +219,8 @@ test("Today, Agents and Settings, opened from the account sheet, are accessible 
 
   await page.getByRole("button", { name: "Account" }).click()
   await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: "Today" }).click()
-  await expect(page.getByRole("heading", { name: "Today" })).toBeFocused()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today")
+  await expect(page.getByRole("heading", { level: 2, name: /^Good / })).toBeFocused()
   await expect(page.getByText("14 tasks done · about 6 hours saved this week")).toBeVisible()
   await expect(page.locator(".td-tile", { hasText: "Approvals waiting" })).toContainText("1")
   await expect(page.locator(".td-tile", { hasText: "Running now" })).toContainText("1")
@@ -231,7 +232,7 @@ test("Today, Agents and Settings, opened from the account sheet, are accessible 
   await page.getByRole("button", { name: "Account" }).click()
   await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: "Settings" }).click()
   await expect(page.getByRole("heading", { name: "Settings" })).toBeFocused()
-  await expect(page.getByText("Driving mode will be hands-free and never approves anything.")).toBeVisible()
+  await expect(page.getByText("Driving mode will never approve anything.")).toBeVisible()
   await check(page, "Settings")
   // A tab always leaves the page.
   await page.locator("nav.tabs").getByRole("button", { name: "Assignments", exact: true }).click()

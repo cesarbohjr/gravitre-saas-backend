@@ -83,7 +83,7 @@ export function WeekView({
             >
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto">
                 {dayOccurrences.length === 0 ? (
-                  <p className="px-1 py-2 text-[11px] text-muted-foreground/70">No items</p>
+                  <p className="px-1 py-2 text-[11px] text-muted-foreground/70">Nothing scheduled</p>
                 ) : (
                   dayOccurrences.map((occurrence, chipIdx) => {
                     const color = kindColorVar(occurrence.item.kind)

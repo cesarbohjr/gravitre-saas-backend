@@ -10,6 +10,7 @@ import { listingMeta } from "@/lib/listing-meta"
 import { resolveMarketArt } from "@/lib/marketplace-category-art"
 import { installedChipLabel, type ListingReadiness } from "@/lib/listing-readiness"
 import { cn } from "@/lib/utils"
+import { plainListingText } from "@/lib/marketplace-text"
 
 export type ListingActionHandlers = {
   onOpenDetail: (asset: MarketplaceAssetSummary) => void
@@ -173,7 +174,7 @@ export function ListingCard({
         </span>
       </div>
       <div className="mp-card-body">
-        <p className="mp-desc">{asset.description || "No description yet."}</p>
+        <p className="mp-desc">{plainListingText(asset.description) || "No description yet."}</p>
         <div className="mp-chips">
           <KindChip assetType={asset.assetType} />
           <DepartmentChip department={asset.department} />
@@ -214,7 +215,7 @@ export function ListingRow({
             {asset.title}
           </button>
         </h3>
-        <p>{asset.description || "No description yet."}</p>
+        <p>{plainListingText(asset.description) || "No description yet."}</p>
       </div>
       <div className="mp-chips">
         <KindChip assetType={asset.assetType} />

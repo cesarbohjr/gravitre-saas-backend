@@ -209,6 +209,7 @@ function SettingsContent() {
       activeSection={activeSection}
       onSectionChange={handleSectionChange}
       isAdmin={showAdmin}
+      description={activeSection === "webhooks" ? "Send workflow and approval events to your own systems." : undefined}
       hideHeader={OWN_HEADER_SECTIONS.has(activeSection) && canAccessSettingsSection(activeSection, isAdmin)}
     >
       {renderContent()}

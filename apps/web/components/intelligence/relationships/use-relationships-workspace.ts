@@ -215,8 +215,8 @@ export function useRelationshipsWorkspace({
       const nodeId = String(res?.node?.id ?? "")
       toast.success(
         addNodeMode === "first"
-          ? "Entity added. Gravitre will use it as confirmed organization knowledge."
-          : "Knowledge node created",
+          ? "Added. Gravitre will use it as a confirmed fact."
+          : "Added",
       )
       await mutateNodes()
       if (nodeId) {
@@ -224,7 +224,7 @@ export function useRelationshipsWorkspace({
       }
       return { ok: true, nodeId: nodeId || undefined }
     } catch {
-      toast.error("Could not create knowledge node")
+      toast.error("Could not add this")
       return { ok: false }
     }
   }
@@ -240,7 +240,7 @@ export function useRelationshipsWorkspace({
     if (!forget) return false
     try {
       await intelligenceApi.deleteKnowledgeNode(id)
-      toast.success("Knowledge node removed")
+      toast.success("Removed")
       if (selection?.kind === "node") {
         const nodeId = selection.nodeId
         if (nodeId === `seed::${id}` || nodeId.endsWith(`::${id}`)) {
@@ -251,7 +251,7 @@ export function useRelationshipsWorkspace({
       await mutateNodes()
       return true
     } catch {
-      toast.error("Could not delete knowledge node")
+      toast.error("Could not remove this")
       return false
     }
   }
@@ -264,11 +264,11 @@ export function useRelationshipsWorkspace({
     }
     try {
       await intelligenceApi.updateKnowledgeNode(id, { nodeType, name })
-      toast.success("Knowledge node updated")
+      toast.success("Saved")
       await mutateNodes()
       return true
     } catch {
-      toast.error("Could not update knowledge node")
+      toast.error("Could not save this")
       return false
     }
   }

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
+import { rowMeta } from "@companion/decision"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { scopeKey } from "@companion/recovery"
 import { normalizeApproval, type Approval } from "@web/components/approvals/decision-queue/model"
-import { Approvals, appBadge, rowLine, waitingFor } from "../screens/Approvals"
+import { Approvals, appBadge, waitingFor } from "../screens/Approvals"
 import { applyPlatform, detectPlatform } from "../lib/platform"
 import { allowApprove } from "./helpers/lock"
 
@@ -50,7 +51,7 @@ describe("approvals list, native design", () => {
     await act(async () => root.render(<Approvals api={api()} scope={scope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline onCount={onCount} />))
     await flush()
     expect(titles()).toEqual(["Move Acme to Growth", "Post the pricing update", "Update Jordan Lee"])
-    expect(host.textContent).toContain("Ava · Connector write from chat")
+    expect(host.textContent).toContain("Ava")
     expect(host.textContent).not.toContain("Waiting 2 h")
     expect(host.textContent).toContain("High risk")
     expect(host.querySelector(".pill.risk-high")).not.toBeNull()
@@ -89,13 +90,13 @@ describe("approvals list, native design", () => {
     expect(titles()).toEqual(["Update Jordan Lee"])
   })
 
-  it("the second line says who asked and why; the wait isn't repeated, a deadline is", () => {
+  it("the second line says who asked and whether someone else decides; the wait isn't repeated, a deadline is", () => {
     const plain = make("x", "t", "low", 5)
-    expect(rowLine(plain)).toBe("Ava · Connector write from chat")
-    const why = normalizeApproval({ id: "w", title: "t", status: "pending", requested_by_name: "Ava", requested_at: new Date().toISOString(), context: { approval_reason: "Contact changes need approval" } })
-    expect(rowLine(why)).toBe("Ava · Contact changes need approval")
+    expect(rowMeta(plain)).toBe("Ava")
+    const why = normalizeApproval({ id: "w", title: "t", status: "pending", requested_by_name: "Ava", requested_at: new Date().toISOString(), viewer_can_approve: false })
+    expect(rowMeta(why)).toBe("Ava · someone else has to approve")
     const late = normalizeApproval({ id: "l", title: "t", status: "pending", requested_by_name: "Otto", requested_at: new Date(Date.now() - 3 * 3600_000).toISOString(), sla_deadline: new Date(Date.now() - 3600_000).toISOString() })
-    expect(rowLine(late)).toMatch(/^Otto · .* · SLA breached$/)
+    expect(rowMeta(late)).toBe("Otto · overdue")
   })
 
   it("names the connector only when Gravitre knows it, and the wait only when it has a time", () => {

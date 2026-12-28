@@ -32,6 +32,14 @@ import { SetError, SetPill, SetSkeleton, formatMoment } from "./settings-kit"
 const LOOKBACK_DAYS = 30
 const RING_C = 440
 
+/** The backend's short summaries, in plain words. The numbers are untouched. */
+function plainSummary(text: string): string {
+  return text
+    .replace(/^p95 approval latency ([\d.]+) minutes$/, "95% of approvals take $1 minutes or less")
+    .replace("No agent jobs in window", "No agent work in this period")
+    .replace(/connectors active$/, "apps working")
+}
+
 function HealthRing({ health }: { health: IntegrationHealthScore }) {
   const band = healthBand(health.grade)
   const score = Math.max(0, Math.min(100, Math.round(health.score)))
@@ -231,7 +239,9 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
   }
 
   const data = health.data
-  const band = data ? healthBand(data.grade) : null
+  // No score yet is not a bad score, so it gets neither a number nor a grade.
+  const scored = Number.isFinite(data?.score)
+  const band = data && scored ? healthBand(data.grade) : null
   const dims = Object.entries(data?.dimensions ?? {})
   const weights = data?.weights ?? {}
   const recs = suggestions.data?.suggestions ?? []
@@ -242,7 +252,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
   return (
     <>
       <div className="ent-intro">
-        <p>Customer success view of integration health, recommendations and workflow risk.</p>
+        <p>What needs fixing across your integrations and workflows.</p>
         <div className="ent-actions">
           <button ref={refreshRef} type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
             <RefreshCw size={15} className={busy === "refresh" ? "animate-spin" : undefined} aria-hidden />
@@ -264,17 +274,18 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
           <SetSkeleton rows={3} label="Loading integration health" />
         ) : (
           <div className="ent-hero">
-            <HealthRing health={data} />
+            {scored ? <HealthRing health={data} /> : null}
             <div className="ent-hero-text">
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <h3>Integration health</h3>
-                {band ? <SetPill tone={band.tone}>{band.label}</SetPill> : null}
+                {band ? <SetPill tone={band.tone}>{band.label}</SetPill> : <SetPill tone="neutral">Not scored yet</SetPill>}
               </div>
               <p>
-                A composite of connector health, workflow success, agent use and approval speed over the last{" "}
-                {data.lookbackDays} days.
+                Connector health, workflow success, agent use and approval speed over the last {data.lookbackDays ?? LOOKBACK_DAYS} days.
               </p>
-              <div className="ent-updated">Updated {formatMoment(data.computedAt) ?? "just now"}</div>
+              {formatMoment(data.computedAt) ? (
+                <div className="ent-updated">Updated {formatMoment(data.computedAt)}</div>
+              ) : null}
             </div>
           </div>
         )}
@@ -284,11 +295,11 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
         <section className="gs-card ent-card">
           <div className="ent-title">
             <Gauge size={17} aria-hidden />
-            <h3>Health dimensions</h3>
+            <h3>What’s behind the score</h3>
           </div>
-          <p className="ent-card-sub">Four weighted signals behind the score</p>
+          
           {!data ? (
-            health.error ? <p className="gs-sub">No dimensions until health loads.</p> : <SetSkeleton rows={4} />
+            health.error ? <p className="gs-sub">Shows once health loads.</p> : <SetSkeleton rows={4} />
           ) : dims.length === 0 ? (
             <p className="gs-sub">None yet</p>
           ) : (
@@ -310,7 +321,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
                       style={{ width: `${Math.max(0, Math.min(100, dim.score))}%`, animationDelay: `${index * 90}ms` }}
                     />
                   </div>
-                  {dim.summary ? <div className="ent-dim-sum">{dim.summary}</div> : null}
+                  {dim.summary ? <div className="ent-dim-sum">{plainSummary(dim.summary)}</div> : null}
                 </div>
               )
             })
@@ -340,7 +351,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
               <b>None yet</b>
               <p>
                 {canMaintain
-                  ? "Scan audit data after agents and people use connectors to get tailored next steps."
+                  ? "Scan after your team has used some connectors to get next steps."
                   : "A workspace admin can scan audit data for tailored next steps."}
               </p>
             </div>
@@ -433,11 +444,11 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
             <AlertTriangle size={17} aria-hidden />
             <h3>Active risks</h3>
           </div>
-          <p className="ent-card-sub">Dimensions scoring below 70</p>
+          <p className="ent-card-sub">Areas scoring below 70</p>
           {!data ? (
             health.error ? <p className="gs-sub">No risks until health loads.</p> : <SetSkeleton rows={2} />
           ) : risks.length === 0 ? (
-            <p className="gs-sub">None right now.</p>
+            <p className="gs-sub">{scored ? "None right now." : "Shows after the first score."}</p>
           ) : (
             risks.map((risk) => (
               <div key={risk.dimension} className="ent-rec">
@@ -446,7 +457,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
                 </span>
                 <div className="ent-rec-text">
                   <b>{DIMENSION_LABELS[risk.dimension] ?? risk.dimension}</b>
-                  {risk.summary ? `: ${risk.summary}` : ""} ({risk.score}/100)
+                  {risk.summary ? `: ${plainSummary(risk.summary)}` : ""} ({risk.score}/100)
                 </div>
               </div>
             ))

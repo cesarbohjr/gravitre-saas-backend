@@ -69,11 +69,11 @@ export function MemoryEntityEmbeddingsSettings({ isAdmin }: { isAdmin: boolean }
   }
 
   return (
-    <section className="gs-card clip" aria-label="Chat entity matching (Memory)">
+    <section className="gs-card clip" aria-label="Matching people and channels">
       <div className="gs-row-sec">
         <SetIco icon={Brain} />
         <div className="gs-what">
-          <b>Chat entity matching (Memory)</b>
+          <b>Matching people and channels</b>
           <span>
             Better matching when you mention people or channels loosely, like &ldquo;Sarah&rdquo; or &ldquo;#sales&rdquo;.
             Off by default.
@@ -94,12 +94,10 @@ export function MemoryEntityEmbeddingsSettings({ isAdmin }: { isAdmin: boolean }
       <div className="aimodels-memory-body">
         <SetNote icon={Info}>
           <div>
-            When this is on, Gravitre sends <strong>opaque tokens</strong> (HMAC digests) and redacted fragments to an
-            embedding provider (OpenAI) to match known names. Raw emails, assignee names and channel names are never sent.
+            When this is on, Gravitre sends one-way codes and redacted text to OpenAI to match known names. Raw emails, assignee names and channel names are never sent.
           </div>
           <div style={{ marginTop: 6 }}>
-            Exact alias matches stay on your local cache. Vectors are stored apart from the knowledge base and expire after
-            30 days.
+            Exact matches stay in Gravitre. Matching data is kept apart from your knowledge and expires after 30 days.
           </div>
         </SetNote>
 

@@ -438,10 +438,10 @@ export function IntelligenceGraphStage({
         >
           <p className={TYPE.eyebrow}>Relationship paths</p>
           <p className={cn(TYPE.meta, "text-pretty")}>
-            On phones Gravitre shows focused paths and Ask Gravitre — not a shrunk 40-node canvas.
+            The full map is on larger screens.
           </p>
           {mobilePaths.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No relationship paths in this lens yet.</p>
+            <p className="text-sm text-muted-foreground">No links here yet.</p>
           ) : (
             <ul className="space-y-2">
               {mobilePaths.map((path) => (
@@ -502,7 +502,7 @@ export function IntelligenceGraphStage({
           !showCanvas && "hidden",
         )}
         role="application"
-        aria-label={`Interactive Gravitre intelligence map — ${lens} lens. Drag to pan, Ctrl or Command and scroll to zoom, plus and minus keys to zoom, 0 to fit.`}
+        aria-label={`Gravitre map. Drag to pan, Ctrl or Command and scroll to zoom, plus and minus keys to zoom, 0 to fit.`}
       >
         <div data-pan-surface="true" className="absolute inset-0 z-0">
           <div className="absolute inset-0 bg-[color:var(--g-carbon)]" />

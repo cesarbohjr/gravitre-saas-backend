@@ -42,7 +42,7 @@ function knowledgeCitations(result: unknown): Citation[] {
       snippet?: string
       excerpt?: string
     }
-    const title = String(record.title || "Knowledge source").trim() || "Knowledge source"
+    const title = String(record.title || "Source").trim() || "Source"
     const sourceId = String(record.sourceId || "").trim()
     const url = String(record.url || "").trim()
     const href = sourceId ? `/sources/${sourceId}` : url || ""
@@ -96,7 +96,7 @@ export function AssistantSourceLinks({
         }
         break
       case "getAnalytics":
-        add("Org analytics", "/analytics")
+        add("Analytics", "/analytics")
         break
       case "getWorkflowRuns":
         add("Workflow runs", "/workflows")

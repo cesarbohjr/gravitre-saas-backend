@@ -78,14 +78,14 @@ it("retains acknowledged save when the workspace list refresh rejects", async ()
   state.save.mockResolvedValue({ id: "reference-a" })
   state.refresh.mockRejectedValue(new Error("refresh offline"))
   await inspect(); await chooseTarget(); await click("Save dataset reference")
-  expect(host.querySelector('[role="status"]')?.textContent).toContain("Reference saved for model model-a")
-  expect(host.querySelector('[role="status"]')?.textContent).toContain("does not import or index provider files")
+  expect(host.querySelector('[role="status"]')?.textContent).toContain("Reference saved for this model")
+  expect(host.querySelector('[role="status"]')?.textContent).toContain("No data was imported")
   expect(host.querySelector('[role="alert"]')).toBeNull()
 })
 it("shows saved purpose, target and access provenance without inventing materialization", async () => {
   state.entries["external-dataset-references-studio"] = { data: { references: [{ id: "reference-a", provider: "provider-a", external_dataset_id: "provider/customers", purpose: "evaluation", target_type: "model", target_id: "model-a", access_mode: "reference" }] } }
   await inspect()
   const ledger = host.querySelector('[aria-label="Saved dataset references"]')!
-  expect(ledger.textContent).toContain("evaluation · model · model-a")
-  expect(ledger.textContent).toContain("Reference metadata; no import or indexing confirmed")
+  expect(ledger.textContent).toContain("Evaluation · Model")
+  expect(ledger.textContent).toContain("Saved as a link. No data was imported")
 })

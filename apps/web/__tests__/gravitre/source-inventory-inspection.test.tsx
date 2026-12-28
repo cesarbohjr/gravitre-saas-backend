@@ -69,7 +69,7 @@ it("keeps the desktop inspector beside the inventory instead of under the table"
   act(() => root.render(<SourcesPage />))
   act(() => [...container.querySelectorAll('[data-testid="sources-table-view"] button')].at(0)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
   expect(document.querySelector('[role="dialog"]')).toBeNull()
-  const operations = container.querySelector('[aria-label="Source operations"]')!
+  const operations = container.querySelector('[aria-label="Source details"]')!
   expect(operations.textContent).toContain("service_requests")
   expect(operations.querySelector('a[href="/sources/source-real"]')).not.toBeNull()
 })

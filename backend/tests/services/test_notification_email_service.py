@@ -20,8 +20,8 @@ def _brand(**overrides: object) -> EmailBrandContext:
     base = EmailBrandContext(
         brand_name="Gravitre",
         logo_url="https://gravitre.app/logo-white.svg",
-        primary_color="#0091FF",
-        accent_color="#7C3AED",
+        primary_color="#0B8A5C",
+        accent_color="#19C37D",
         hide_powered_by=False,
         app_base_url="https://gravitre.app",
     )
@@ -97,6 +97,11 @@ def test_load_org_email_branding_uses_org_white_label():
     assert brand.primary_color == "#FF5500"
     assert brand.hide_powered_by is True
 
+    # The old blue default was saved without anyone choosing it: such a workspace gets Gravitre's own colours.
+    org = client.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data[0]
+    org["settings"]["enterprise"]["branding"]["primaryColor"] = "#0091FF"
+    assert load_org_email_branding(client, "org-1", settings).primary_color == "#0B8A5C"
+
 
 def test_build_swarm_completion_email_contains_branding_and_topology():
     brand = _brand()
@@ -110,14 +115,14 @@ def test_build_swarm_completion_email_contains_branding_and_topology():
         next_steps=["Schedule onboarding", "Notify legal"],
         dissenting_opinions=["Needs more pricing data"],
     )
-    assert "Gravitre · Swarm complete" in subject
+    assert "Gravitre · Recommendation ready" in subject
     assert "Approve Acme Corp" in html_body
     assert "Suggested next steps" in html_body
     assert "https://gravitre.app/agents/swarm?runId=swarm-1" in html_body
     assert brand.logo_url in html_body
-    assert "Council reached a decision" in html_body
+    assert "Your agents reached a recommendation" in html_body
     assert "92% confidence" in html_body
-    assert "Sent by Gravitre on Gravitre" in html_body
+    assert "Sent by Gravitre" in html_body
 
 
 def test_build_swarm_completion_email_hides_powered_by_footer():
@@ -185,4 +190,4 @@ def test_send_swarm_completion_email_uses_platform_smtp(mock_send):
     mock_send.assert_called_once()
     assert mock_send.call_args.kwargs["to_addr"] == "user@example.com"
     assert mock_send.call_args.kwargs["content_type"] == "text/html"
-    assert "logo-white.svg" in mock_send.call_args.kwargs["body"]
+    assert "icon-192x192.png" in mock_send.call_args.kwargs["body"]

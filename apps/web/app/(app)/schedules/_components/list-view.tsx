@@ -27,7 +27,7 @@ export function ListView({
     >
       {/* Header */}
       <div className="hidden shrink-0 border-b border-border bg-muted/40 px-4 py-2.5 text-xs font-semibold text-muted-foreground md:grid md:grid-cols-[1.6fr_0.8fr_1fr_1fr_0.7fr] md:gap-4">
-        <span>Item</span>
+        <span>Name</span>
         <span>Type</span>
         <span>Next run</span>
         <span>Last run</span>
@@ -37,7 +37,7 @@ export function ListView({
         {items.length === 0 ? (
           <li className="flex h-full min-h-[12rem] flex-col items-center justify-center px-6 py-12 text-center text-sm text-muted-foreground">
             <Illustration name="moment-focus-time" width={160} className="mb-3" />
-            No scheduled items match the current filters.
+            Nothing matches these filters.
           </li>
         ) : null}
         {items.map((item, index) => {
@@ -52,7 +52,7 @@ export function ListView({
               <button
                 type="button"
                 onClick={() => onOpen(item)}
-                title="Click to reschedule or edit"
+                title="Open details"
                 className={cn(
                   "group grid w-full grid-cols-1 gap-2 px-4 py-3 text-left transition-colors hover:bg-muted/50 md:grid-cols-[1.6fr_0.8fr_1fr_1fr_0.7fr] md:items-center md:gap-4",
                   selected && "bg-muted",
@@ -64,9 +64,9 @@ export function ListView({
                     style={{ backgroundColor: KIND_STYLES[item.kind].color }}
                   />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
+                    <p className="break-words text-sm font-medium text-foreground">{item.title}</p>
                     {item.subtitle && (
-                      <p className="truncate text-xs text-muted-foreground">{item.subtitle}</p>
+                      <p className="break-words text-xs text-muted-foreground">{item.subtitle}</p>
                     )}
                   </div>
                 </div>
@@ -78,13 +78,13 @@ export function ListView({
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                   <CalendarClock className="h-3.5 w-3.5 shrink-0 md:hidden" />
                   <span className="md:hidden">Next:</span>
-                  {formatDateTime(item.nextRunAt)}
+                  {item.nextRunAt ? formatDateTime(item.nextRunAt) : "None"}
                 </div>
 
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                   <History className="h-3.5 w-3.5 shrink-0 md:hidden" />
                   <span className="md:hidden">Last:</span>
-                  {formatDateTime(item.lastRunAt)}
+                  {formatDateTime(item.lastRunAt ?? item.completedAt ?? item.startedAt) === "—" ? "Never" : formatDateTime(item.lastRunAt ?? item.completedAt ?? item.startedAt)}
                 </div>
 
                 <div className="flex items-center gap-2">

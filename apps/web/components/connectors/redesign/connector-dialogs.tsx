@@ -84,7 +84,7 @@ export function ConfigureConnectorDialog({
   const expired = connector.authStatus === "auth_expired" || connector.blockingReason === "token_expired"
   const missingScope = connector.blockingReason === "missing_scope"
   const knownInterval = SYNC_INTERVALS.some((opt) => opt.value === current)
-  const method = isOAuth ? (connector.authProvider === "managed" ? "Secure sign in" : "OAuth") : connector.authType === "webhook" ? "Webhook" : "API key"
+  const method = isOAuth ? (connector.authProvider === "managed" ? "Secure sign-in" : "Sign-in") : connector.authType === "webhook" ? "Webhook" : "API key"
 
   const save = async () => {
     if (!changed || saving) return
@@ -124,17 +124,16 @@ export function ConfigureConnectorDialog({
     >
       {isOAuth ? (
         <div className="cno-field">
-          Authorization
+          Sign-in
           <div className="cno-stored">
             <Lock size={15} color={expired ? "#A3333D" : "#0B8A5C"} aria-hidden />
-            <span>{expired ? "Expired · sign in again to resume" : "Signed in · tokens are stored encrypted"}</span>
+            <span>{expired ? "Expired. Sign in again to resume." : "Signed in"}</span>
             {onReconnect ? (
               <button type="button" className="cno-btn ghost xs" onClick={onReconnect}>
                 Reconnect
               </button>
             ) : null}
           </div>
-          <span className="cno-hint">Tokens are never shown. Reconnect signs in again and replaces them.</span>
         </div>
       ) : (
         <label className="cno-field">
@@ -150,29 +149,28 @@ export function ConfigureConnectorDialog({
                 onChange={(event) => setApiKey(event.target.value)}
                 placeholder="Paste the new key"
               />
-              <span className="cno-hint">Write only. Encrypted on save and never shown again.</span>
+              <span className="cno-hint">Encrypted when saved, and never shown again.</span>
             </>
           ) : (
             <>
               <div className="cno-stored">
                 <Lock size={15} color={connector.maskedApiKey ? "#0B8A5C" : "#8A8B85"} aria-hidden />
-                <span>{connector.maskedApiKey ? `Stored · ${connector.maskedApiKey}` : "Not set"}</span>
+                <span>{connector.maskedApiKey ? `Saved, ${connector.maskedApiKey}` : "Not set"}</span>
                 <button type="button" className="cno-btn ghost xs" onClick={() => setReplacing(true)}>
                   {connector.maskedApiKey ? "Replace" : "Add"}
                 </button>
               </div>
-              <span className="cno-hint">Stored secrets are never shown. Replace writes a new one.</span>
             </>
           )}
         </label>
       )}
       {missingScope ? (
         <div className="cno-field">
-          Missing scope
+          Missing permission
           <div className="cno-note">
             <span style={{ flex: 1 }}>
               A permission an action needs was not granted{missingScopeNote ? `, ${missingScopeNote}` : ""}.
-              {isOAuth ? " Reconnect and approve it." : " Update the key's permissions in the vendor."}
+              {isOAuth ? " Reconnect and approve it." : " Update the key's permissions in " + connector.type + "."}
             </span>
           </div>
         </div>
@@ -203,7 +201,7 @@ export function ConfigureConnectorDialog({
             </option>
           ))}
         </select>
-        <span className="cno-hint">How often Gravitre pulls new content from {connector.type} into Knowledge.</span>
+        <span className="cno-hint">How often Gravitre reads new content from {connector.type}.</span>
       </label>
     </ConnectorsDialog>
   )
@@ -242,7 +240,7 @@ export function RemoveConnectorDialog({
   const users = usageSentence(agents, workflows)
   const bullets: Array<{ text: string; mute?: boolean }> = []
   if (users) bullets.push({ text: `${users} lose ${connector.type}. Their runs that need it fail until it is connected again.` })
-  if (plays) bullets.push({ text: `${plays} ${plays === 1 ? "play reads" : "plays read"} ${connector.type} and will wait on a connector.` })
+  if (plays) bullets.push({ text: `${plays} ${plays === 1 ? "play reads" : "plays read"} ${connector.type} and will wait for an app.` })
   const policyLines = disconnectImpactLines(removal?.policy, connector.type, connector.vendorKey || connector.type)
   const records = connector.recordsSynced ?? 0
   for (const line of policyLines) {

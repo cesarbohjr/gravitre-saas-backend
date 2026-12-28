@@ -269,7 +269,7 @@ export function PerformanceTab({ enabled }: { enabled: boolean }) {
               emptyLabel={
                 dashboard.pipelineWaterfall?.hasUnifiedTurnData
                   ? "No unified-turn samples in this period."
-                  : "Instrumentation required — unified-turn stages appear after live chat turns."
+                  : "Response times appear after people chat with Gravitre."
               }
               tone="electric"
             />

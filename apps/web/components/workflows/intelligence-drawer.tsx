@@ -1,5 +1,6 @@
 "use client"
 
+import { runStatusLabel } from "@/components/workflows/workflow-fleet-model"
 import { useState, useCallback } from "react"
 import { useReducedMotion } from "framer-motion"
 import {
@@ -75,9 +76,9 @@ interface DryRunStep {
 }
 
 const TABS: { id: DrawerTab; label: string; icon: typeof Beaker }[] = [
-  { id: "simulate", label: "Timing evidence", icon: Clock },
-  { id: "risk", label: "Risk scan", icon: ShieldAlert },
-  { id: "dryrun", label: "Dry run", icon: Play },
+  { id: "simulate", label: "Timing", icon: Clock },
+  { id: "risk", label: "Risks", icon: ShieldAlert },
+  { id: "dryrun", label: "Test run", icon: Play },
 ]
 
 const SEVERITY_STYLES: Record<
@@ -134,11 +135,11 @@ function mapDigitalTwinSteps(
     const predictedMs = simulationDuration(step)
     const note =
       rawSource === "fixture"
-        ? "Connector fixture replay"
+        ? "Sample data"
         : rawSource === "live_read"
-          ? "Knowledge read in simulation"
+          ? "Read from your knowledge"
           : rawSource === "llm"
-            ? "AI simulation"
+            ? "AI estimate"
             : "Source not reported"
     return {
       id: stepId,
@@ -230,7 +231,7 @@ export function WorkflowIntelligenceDrawer({
         ragReads: reportedCount(res.ragReads),
       })
     } catch (err) {
-      setSimError(err instanceof Error ? err.message : "Digital twin simulation failed")
+      setSimError(err instanceof Error ? err.message : "Couldn't estimate timing. Try again.")
     } finally {
       setSimRunning(false)
     }
@@ -242,18 +243,18 @@ export function WorkflowIntelligenceDrawer({
     try {
       if (isPersisted) {
         const scanned = await workflowsApi.scanFailurePredictions(workflowId)
-        if (!Array.isArray(scanned.alerts)) throw new Error("Risk scan returned no alert inventory.")
+        if (!Array.isArray(scanned.alerts)) throw new Error("Couldn't check for risks. Try again.")
         setAlerts(scanned.alerts)
       } else {
         const res = await workflowsApi.listFailurePredictions({
           workflowId,
           status: "active",
         })
-        if (!Array.isArray(res.alerts)) throw new Error("Risk scan returned no alert inventory.")
+        if (!Array.isArray(res.alerts)) throw new Error("Couldn't check for risks. Try again.")
         setAlerts(res.alerts)
       }
     } catch (err) {
-      setRiskError(err instanceof Error ? err.message : "Failed to scan for risks")
+      setRiskError(err instanceof Error ? err.message : "Couldn't check for risks. Try again.")
       setAlerts([])
     } finally {
       setRiskLoading(false)
@@ -273,7 +274,7 @@ export function WorkflowIntelligenceDrawer({
       setDryRunErrors(mapped.errors)
       setDryRunStatus(mapped.status)
     } catch (err) {
-      setDryRunError(err instanceof Error ? err.message : "Dry run failed")
+      setDryRunError(err instanceof Error ? err.message : "Test run failed")
     } finally {
       setDryRunLoading(false)
     }
@@ -297,9 +298,9 @@ export function WorkflowIntelligenceDrawer({
         className="w-full gap-0 p-0 sm:max-w-md [&_[data-slot=button]]:min-h-11"
         aria-describedby="workflow-intelligence-description"
       >
-        <SheetTitle className="sr-only">Workflow intelligence</SheetTitle>
+        <SheetTitle className="sr-only">Check this workflow</SheetTitle>
         <SheetDescription id="workflow-intelligence-description" className="sr-only">
-          Review simulation evidence, risk scan and dry-run results before execution.
+          Check timing and risks, or do a test run.
         </SheetDescription>
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -309,9 +310,9 @@ export function WorkflowIntelligenceDrawer({
             </div>
             <div>
               <h2 className="text-sm font-semibold leading-tight text-foreground">
-                Workflow intelligence
+                Check this workflow
               </h2>
-              <p className="text-xs text-muted-foreground">Predict before you ship</p>
+              <p className="text-xs text-muted-foreground">Nothing changes in your apps</p>
             </div>
           </div>
         </div>
@@ -347,8 +348,7 @@ export function WorkflowIntelligenceDrawer({
             <div className="mb-4 flex items-start gap-2 rounded-lg border border-[color:var(--status-pending)]/30 bg-[color:var(--status-pending)]/10 p-3 text-xs text-[color:var(--status-pending)]">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
-                This is an unsaved draft. Save the workflow to run a live risk scan and dry run
-                against the backend.
+                Save the workflow to check risks or do a test run.
               </span>
             </div>
           )}
@@ -360,9 +360,8 @@ export function WorkflowIntelligenceDrawer({
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 font-medium text-primary">
                     <Beaker className="h-3 w-3" />
-                    Simulated
+                    Estimate
                   </span>
-                  <span>Digital twin · no side effects</span>
                 </div>
               </div>
 
@@ -380,7 +379,7 @@ export function WorkflowIntelligenceDrawer({
               {!simRunning && simError && (
                 <EmptyState
                   icon={ServerCrash}
-                  title="Simulation failed"
+                  title="Couldn't estimate timing"
                   body={simError}
                   actionLabel={isPersisted ? "Retry" : undefined}
                   onAction={isPersisted ? runSimulation : undefined}
@@ -391,14 +390,14 @@ export function WorkflowIntelligenceDrawer({
               {!simRunning && !simError && !simSteps && (
                 <EmptyState
                   icon={Beaker}
-                  title="Predict the run timeline"
+                  title="How long will it take?"
                   illustration="spot-schedules"
                   body="Estimate how long each step will take, using sample data from your connectors and past runs. Nothing is executed."
-                  actionLabel={isPersisted && nodes.length ? "Run timing simulation" : undefined}
+                  actionLabel={isPersisted && nodes.length ? "Estimate timing" : undefined}
                   onAction={isPersisted && nodes.length ? runSimulation : undefined}
                   disabledHint={
                     !isPersisted
-                      ? "Save the workflow to simulate"
+                      ? "Save the workflow first"
                       : nodes.length
                         ? undefined
                         : "Add steps to the canvas first"
@@ -411,7 +410,7 @@ export function WorkflowIntelligenceDrawer({
                   <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3 py-2">
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <Clock className="h-3.5 w-3.5" />
-                      Simulation elapsed
+                      Estimated time
                     </div>
                     <span className="font-mono text-sm font-semibold text-foreground">
                       {formatMs(totalPredictedMs)}
@@ -491,7 +490,7 @@ export function WorkflowIntelligenceDrawer({
                     onClick={runSimulation}
                   >
                     <Beaker className="h-3.5 w-3.5" />
-                    Re-run simulation
+                    Estimate again
                   </Button>
                 </>
               )}
@@ -503,7 +502,7 @@ export function WorkflowIntelligenceDrawer({
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Zap className="h-3.5 w-3.5" />
-                Predictive failure alerts from historical runs
+                Based on past runs
               </div>
 
               {riskLoading && (
@@ -531,25 +530,25 @@ export function WorkflowIntelligenceDrawer({
               {!riskLoading && !riskError && alerts === null && (
                 <EmptyState
                   icon={ShieldAlert}
-                  title="Scan for failure risks"
+                  title="Is anything likely to fail?"
                   illustration="spot-governance"
                   body="Check this workflow against predicted failure patterns before running it in production."
-                  actionLabel={isPersisted ? "Run risk scan" : undefined}
+                  actionLabel={isPersisted ? "Check for risks" : undefined}
                   onAction={isPersisted ? runRiskScan : undefined}
-                  disabledHint={isPersisted ? undefined : "Save the workflow to scan"}
+                  disabledHint={isPersisted ? undefined : "Save the workflow first"}
                 />
               )}
 
               {!riskLoading && !riskError && alerts !== null && alerts.length === 0 && (
                 <div className="flex flex-col items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-4 py-8 text-center">
                   <Illustration name="moment-all-clear" width={140} />
-                  <p className="text-sm font-medium text-foreground">No risks detected</p>
+                  <p className="text-sm font-medium text-foreground">No risks found</p>
                   <p className="text-xs text-muted-foreground">
                     This workflow shows no predicted failure patterns.
                   </p>
                   <Button variant="ghost" size="sm" className="mt-1 gap-2" onClick={runRiskScan}>
                     <Zap className="h-3.5 w-3.5" />
-                    Re-scan
+                    Check again
                   </Button>
                 </div>
               )}
@@ -618,9 +617,9 @@ export function WorkflowIntelligenceDrawer({
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1 rounded-full border border-chart-2/40 bg-chart-2/10 px-2 py-0.5 font-medium text-chart-2">
                   <Play className="h-3 w-3" />
-                  Validated
+                  Test
                 </span>
-                Executes against the engine with no external writes
+                Nothing changes in your apps
               </div>
 
               {dryRunLoading && (
@@ -637,7 +636,7 @@ export function WorkflowIntelligenceDrawer({
               {!dryRunLoading && dryRunError && (
                 <EmptyState
                   icon={ServerCrash}
-                  title="Dry run failed"
+                  title="Test run failed"
                   body={dryRunError}
                   actionLabel="Retry"
                   onAction={runDryRun}
@@ -648,12 +647,12 @@ export function WorkflowIntelligenceDrawer({
               {!dryRunLoading && !dryRunError && !dryRunSteps && (
                 <EmptyState
                   icon={Play}
-                  title="Validate without side effects"
+                  title="Try it without changing anything"
                   illustration="spot-workflows"
-                  body="Run the workflow through the engine to validate configuration and surface errors before a live run."
-                  actionLabel={isPersisted ? "Start dry run" : undefined}
+                  body="Finds setup problems before a real run."
+                  actionLabel={isPersisted ? "Start test run" : undefined}
                   onAction={isPersisted ? runDryRun : undefined}
-                  disabledHint={isPersisted ? undefined : "Save the workflow to dry run"}
+                  disabledHint={isPersisted ? undefined : "Save the workflow first"}
                 />
               )}
 
@@ -674,10 +673,10 @@ export function WorkflowIntelligenceDrawer({
                     )}
                     <span className="font-medium">
                       {dryRunSuccessful
-                        ? `Validation passed${dryRunStatus ? ` · ${dryRunStatus}` : ""}`
+                        ? "Test run passed"
                         : dryRunErrors.length > 0
                           ? `${dryRunErrors.length} issue${dryRunErrors.length > 1 ? "s" : ""} found`
-                          : `Validation status · ${dryRunStatus ?? "Not reported"}`}
+                          : `Test run: ${dryRunStatus ? runStatusLabel(dryRunStatus) : "Not reported"}`}
                     </span>
                   </div>
 
@@ -720,7 +719,7 @@ export function WorkflowIntelligenceDrawer({
                             {step.name}
                           </span>
                           <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
-                            {step.status}
+                            {runStatusLabel(step.status)}
                           </Badge>
                         </motion.div>
                       )
@@ -729,7 +728,7 @@ export function WorkflowIntelligenceDrawer({
 
                   <Button variant="outline" size="sm" className="w-full gap-2" onClick={runDryRun}>
                     <Play className="h-3.5 w-3.5" />
-                    Re-run dry run
+                    Test again
                   </Button>
                 </>
               )}

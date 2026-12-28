@@ -39,7 +39,7 @@ export function LearningInsightInspector({ insight }: { insight: LearningInsight
       ) : null}
       {insight.affectedEntities.length > 0 ? (
         <p className="text-sm text-muted-foreground">
-          <span className={TYPE.eyebrow}>Entities: </span>
+          <span className={TYPE.eyebrow}>About: </span>
           {insight.affectedEntities.join(", ")}
         </p>
       ) : null}
@@ -59,7 +59,7 @@ export function LearningInsightInspector({ insight }: { insight: LearningInsight
         className="inline-flex items-center gap-1.5 text-sm font-medium text-[color:var(--g-brand-active)] hover:underline dark:text-[color:var(--g-brand)]"
       >
         <MapTrifold className="h-3.5 w-3.5" aria-hidden />
-        View on intelligence map
+        See it on the graph
       </Link>
     </div>
   )
@@ -97,7 +97,7 @@ export function LearningInsightsList({ insights }: { insights: LearningInsightDi
                   <span className={cn(TYPE.meta, "mt-0.5 block")}>
                     {insight.learnedAtLabel
                       ? `Learned ${insight.learnedAtLabel}`
-                      : insight.provenance || "Select to inspect"}
+                      : insight.provenance || "Select to see more"}
                   </span>
                 </span>
               </button>
@@ -110,7 +110,7 @@ export function LearningInsightsList({ insights }: { insights: LearningInsightDi
           <LearningInsightInspector insight={selected} />
         </div>
       ) : (
-        <p className="sr-only">Select an insight — inspector stays closed until then.</p>
+        <p className="sr-only">Select an insight to see its details.</p>
       )}
     </div>
   )

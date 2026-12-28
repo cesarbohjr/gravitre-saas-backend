@@ -154,7 +154,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
       "utf8",
     )
     expect(models).toMatch(/<MemoryEntityEmbeddingsSettings/)
-    expect(models).toMatch(/Workspace level overrides are not available yet/)
+    expect(models).toMatch(/You can’t change this for your workspace yet/)
     expect(models).not.toMatch(/AI Operator/)
     expect(models).not.toMatch(/ModelSelector/)
     expect(models).not.toMatch(/shadow-\[var\(--np-shadow\)\]/)
@@ -188,8 +188,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     const src = readFileSync(resolve(webRoot, "app/(app)/workflows/[id]/builder/page.tsx"), "utf8")
     expect(src).toMatch(/data-review-surface="workflow-intent"/)
     expect(src).toMatch(/traceOverlay/)
-    expect(src).toMatch(/Inspect ·/)
-    expect(src).toMatch(/not behind Ask/)
+    expect(src).toMatch(/<HeaderDescription[^>]*>\s*\{config\.label\}/)
     expect(src).toMatch(/isActive && !isDimmedPath/)
   })
 
@@ -203,7 +202,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     // Execution and outcome verification stay in separate panels.
     expect(run).toMatch(/What happened <span className="n">· execution/)
     expect(run).toMatch(/Outcome check <span className="n">· verification/)
-    expect(run).toMatch(/Drill-down into this run/)
+    expect(run).toMatch(/<h2>Step details</)
     const activity = readFileSync(resolve(webRoot, "app/(app)/activity/page.tsx"), "utf8")
     expect(activity).not.toMatch(/selectedOutcomeExplicit \?\? outcomes\[0\]/)
     // v4 design: desktop opens on the top exception; phones keep the inspector closed until a tap.
@@ -217,13 +216,14 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     expect(src).toMatch(/data-review-surface="approvals-inspect"/)
     expect(src).toMatch(/data-review-cta="approve"/)
     expect(src).not.toMatch(/requestsToday|dataFlowRate|usedByWorkflows|triggeredByAgents/)
-    // Workspace redesign v1: stat tabs (Pending decisions / Past SLA / Approved / Rejected)
+    // Workspace redesign v1: stat tabs (Pending decisions / Overdue / Approved / Rejected)
     // replace the PhaseBand, and the detail pane leads with Approve / Reject plus a
     // reason-required reject dialog. The heuristic suggestion card is gone because
     // /api/approvals never sends one.
     expect(src).toMatch(/"Pending decisions"/)
     expect(src).not.toMatch(/Waiting on you/i)
-    expect(src).toMatch(/Past SLA/)
+    expect(src).toMatch(/tabButton\("breached", "Overdue"\)/)
+    expect(src).not.toMatch(/\bSLA\b/)
     expect(src).toMatch(/Reject with a reason/)
     expect(src).toMatch(/approvalsApi\.reject\(a\.id, \{ comment: reason \}(, scope)?\)/)
     expect(src).not.toMatch(/AI-approved/)
@@ -253,7 +253,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     )
     expect(list).toMatch(/data-review-surface="learning-queue"/)
     expect(list).toMatch(/data-review-surface="learning-inspect"/)
-    expect(list).toMatch(/inspector stays closed until then/)
+    expect(list).toMatch(/Select an insight to see its details/)
     expect(list).toMatch(/data-review-cta="view-on-map"/)
     expect(list).not.toMatch(/from \"@\/components\/ui\/card\"/)
 
@@ -262,7 +262,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     expect(memory).not.toMatch(/from \"@\/components\/ui\/tabs\"/)
     expect(memory).toMatch(/data-review-surface="memory-queue"/)
     expect(memory).toMatch(/data-review-surface="memory-inspect"/)
-    expect(memory).toMatch(/inspector stays closed until then/)
+    expect(memory).toMatch(/Pick a memory to see where it came from/)
     expect(memory).toMatch(/selectedCandidate \?/)
   })
 
@@ -292,7 +292,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
       "utf8",
     )
     expect(brain).toMatch(/data-review-surface="models-queue"/)
-    expect(brain).toMatch(/inspector stays closed until then/)
+    expect(brain).toMatch(/Select a model to see its details/)
     expect(brain).not.toMatch(/rounded-2xl/)
     expect(brain).not.toMatch(/LayoutGrid/)
     expect(brain).not.toMatch(/min-h-\[188px\]/)
@@ -302,7 +302,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
       "utf8",
     )
     expect(studio).toMatch(/data-review-surface="studio-queue"/)
-    expect(studio).toMatch(/inspector stays closed until then/)
+    expect(studio).toMatch(/Choose what the model should do/)
     expect(studio).not.toMatch(/sm:grid-cols-2 lg:grid-cols-3/)
 
     const training = readFileSync(resolve(webRoot, "app/(app)/training/page.tsx"), "utf8")
@@ -323,7 +323,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     const installed = readFileSync(resolve(webRoot, "app/(app)/marketplace/installed/page.tsx"), "utf8")
     expect(installed).toMatch(/data-review-surface="marketplace-ops"/)
     expect(installed).toMatch(/data-review-surface="marketplace-ops-inspect"/)
-    expect(installed).toMatch(/inspector stays closed until then/)
+    expect(installed).toMatch(/Select one to see what it added/)
     expect(installed).toMatch(/data-review-cta="manage-install"/)
     expect(installed).not.toMatch(/sm:grid-cols-2/)
 

@@ -5,7 +5,9 @@ import { useRef, useState } from "react"
 import { useParams } from "next/navigation"
 import useSWR from "swr"
 import { AppShell } from "@/components/gravitre/app-shell"
-import { GravitrePageHeader } from "@/components/gravitre/nodus-product"
+import { HeroPill, PageHero } from "@/components/gravitre/page-hero"
+import { BandPanel } from "@/components/workspace/band-panel"
+import { PlayDetailArt } from "@/components/dashboard/art/dashboard-art"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { Illustration } from "@/components/gravitre/illustration"
 import { Button } from "@/components/ui/button"
@@ -14,13 +16,14 @@ import { fetcher } from "@/lib/fetcher"
 import { useActiveWorkspaceScope, useApprovalWorkspace, type ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
 import { playDetailEndpoint, readScopedPlayInstallation, type PlayInstallationResponse } from "@/lib/play-run-handoff"
 import { cn } from "@/lib/utils"
-import { ArrowLeft, ArrowRight, CircleAlert, PlayCircle, Workflow } from "lucide-react"
+import { ArrowRight, CircleAlert, Workflow } from "lucide-react"
 import { PlaySetup } from "@/components/plays/play-setup"
 import { ProspectingReadiness } from "@/components/plays/prospecting-readiness"
 import { ProspectingReviewQueue } from "@/components/plays/prospecting-review-queue"
 import { PlayRunControl } from "@/components/plays/play-run-control"
 import { PlayResults, type PlayOutcomesResponse } from "@/components/plays/play-results"
 import { AuthorityLadder, earnedRungs } from "@/components/plays/authority-ladder"
+import { blockerText } from "@/components/plays/plays-board-model"
 
 type Readiness = {
   observe_ready?: boolean
@@ -43,11 +46,11 @@ function mode(readiness: Readiness): string {
   if (readiness.act_with_approval_ready) return "Act with approval"
   if (readiness.recommend_ready) return "Recommend"
   if (readiness.observe_ready) return "Observe"
-  return "Setup required"
+  return "Needs setup"
 }
 
 /**
- * The operating path, with each stage tied to the authority rung that unlocks it.
+ * The path a play follows, with each stage tied to the level that unlocks it.
  * Measure is lit only once a result exists, so the strip never claims more than
  * the readiness and outcome data show.
  */
@@ -62,8 +65,8 @@ const OPERATING_PATH: Array<{ stage: string; rung: number | "results" }> = [
 
 function OperatingPath({ earned, hasResults }: { earned: number; hasResults: boolean }) {
   return (
-    <ol className="grid grid-cols-3 gap-2 sm:grid-cols-6" aria-label="Operating path">
-      {OPERATING_PATH.map(({ stage, rung }, index) => {
+    <ol className="grid grid-cols-3 gap-2 sm:grid-cols-6" aria-label="How this play works">
+      {OPERATING_PATH.map(({ stage, rung }) => {
         const on = rung === "results" ? hasResults : earned >= rung
         return (
           <li key={stage} className="flex min-w-0 flex-col gap-1.5">
@@ -75,12 +78,11 @@ function OperatingPath({ earned, hasResults }: { earned: number; hasResults: boo
               )}
             />
             <span className="flex items-baseline gap-1.5">
-              <span className="font-mono text-[10px] text-muted-foreground">{String(index + 1).padStart(2, "0")}</span>
-              <span className={cn("truncate text-[13px] font-medium", on ? "text-foreground" : "text-muted-foreground")}>
+              <span className={cn("text-[13px] font-medium", on ? "text-foreground" : "text-muted-foreground")}>
                 {stage}
               </span>
             </span>
-            <span className="sr-only">{on ? "enabled" : "not enabled yet"}</span>
+            <span className="sr-only">{on ? "on" : "not on yet"}</span>
           </li>
         )
       })}
@@ -88,26 +90,14 @@ function OperatingPath({ earned, hasResults }: { earned: number; hasResults: boo
   )
 }
 
-function Stat({ label, value, tone = "neutral" }: { label: string; value: string; tone?: "brand" | "neutral" }) {
-  return (
-    <div className="min-w-0">
-      <p
-        className={cn(
-          "truncate text-xl font-semibold tabular-nums tracking-[-0.01em]",
-          tone === "brand" ? "text-[color:var(--g-brand-active)] dark:text-[color:var(--g-brand)]" : "text-foreground",
-        )}
-      >
-        {value}
-      </p>
-      <p className="mt-0.5 text-xs text-muted-foreground">{label}</p>
-    </div>
+function verifiedOutcomes(outcomes: PlayOutcomesResponse["outcomes"]) {
+  return outcomes.filter(
+    (row) => row.metadata?.verification_state === "VERIFIED SUCCESS" && typeof row.metadata?.delta_value === "number",
   )
 }
 
 function formatImpact(outcomes: PlayOutcomesResponse["outcomes"]): string {
-  const verified = outcomes.filter(
-    (row) => row.metadata?.verification_state === "VERIFIED SUCCESS" && typeof row.metadata?.delta_value === "number",
-  )
+  const verified = verifiedOutcomes(outcomes)
   if (verified.length === 0) return "None yet"
   const currencies = new Set(verified.map((row) => row.metadata?.currency ?? ""))
   // Mixed or unit-less deltas can't be summed into one honest number.
@@ -127,7 +117,7 @@ export default function PlayDetailPage() {
   const key = params.key
   const { identity, loading } = useApprovalWorkspace()
   if (!identity) {
-    return <AppShell title="Play"><p className="p-5 text-sm text-muted-foreground">{loading ? "Loading your workspace…" : "Select a workspace and sign in to view this Play."}</p></AppShell>
+    return <AppShell title="Play"><p className="p-5 text-sm text-muted-foreground">{loading ? "Loading your workspace…" : "Select a workspace and sign in to view this play."}</p></AppShell>
   }
   return <ScopedPlayDetail key={JSON.stringify([key, identity.key])} playKey={key} identity={identity} />
 }
@@ -154,89 +144,76 @@ function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identit
   const playMissing = Boolean(data) && (data?.play?.key !== key || !data?.readiness)
   const currentInstallation = installation.error ? null : installation.data?.installation ?? null
   const outcomes = outcomesError ? [] : outcomesData?.outcomes ?? []
+  const verifiedCount = verifiedOutcomes(outcomes).length
+  const ready = data && !error && !playMissing && !isLoading ? data : null
 
   return (
     <AppShell title={data?.play?.name ?? "Play"}>
-      <div className="mx-auto max-w-6xl space-y-5 pb-8" data-composition="operate">
-        <GravitrePageHeader
-          eyebrow="Plays"
-          title={isLoading ? "Loading…" : data?.play?.name ?? "Play"}
-          description={data?.play?.objective}
-          icon={<PlayCircle className="h-5 w-5" />}
-          actions={<Button variant="ghost" size="sm" className="min-h-11" asChild><Link href="/plays"><ArrowLeft className="size-4" />Back to plays</Link></Button>}
-        />
-
+      <div className="mx-auto max-w-6xl pb-8 pt-5" data-composition="operate">
         <div className="space-y-5 px-[var(--np-page-pad-sm)] sm:px-[var(--np-page-pad)]">
+          <PageHero
+            art={<PlayDetailArt />}
+            eyebrow="Play"
+            back={{ href: "/plays", label: "Back to plays" }}
+            title={isLoading ? "Loading…" : data?.play?.name ?? "Play"}
+            pills={ready ? (
+              <HeroPill tone={ready.readiness.observe_ready ? "green" : "amber"}>
+                {ready.readiness.observe_ready ? `Ready for: ${mode(ready.readiness)}` : mode(ready.readiness)}
+              </HeroPill>
+            ) : null}
+            description={data?.play?.objective}
+            stats={ready ? [
+              { label: "Verified results", value: outcomesError ? undefined : outcomesData ? formatImpact(outcomes) : null, tone: verifiedCount > 0 ? "green" : undefined },
+              { label: "Results tracked", value: outcomesError ? undefined : outcomesData ? outcomes.length.toLocaleString() : null },
+              { label: "Linked workflows", value: ready.workflowBindingCount.toLocaleString() },
+            ] : []}
+            note={outcomesError ? "Results couldn't be loaded." : null}
+          />
+
           {error ? (
             <div className="space-y-4">
               <Illustration name="moment-error" width={160} />
-              <WorkSectionErrorCard title="Could not load play" message={error instanceof Error ? error.message : "Unknown error"} onRetry={() => void mutate()} />
+              <WorkSectionErrorCard title="Could not load play" message={error instanceof Error ? error.message : "Try again in a moment."} onRetry={() => void mutate()} />
             </div>
           ) : playMissing ? (
             <section className="border-y border-divide py-6">
               <Illustration name="moment-focus-time" width={150} className="mb-4" />
               <h2 className="text-base font-semibold text-foreground">This play isn&apos;t available</h2>
               <p className="mt-1 text-pretty text-sm leading-relaxed text-muted-foreground">
-                No play matches <span className="font-mono text-foreground">{key}</span> in this workspace. It may have been renamed or removed from the catalog.
+                It may have been renamed or removed.
               </p>
               <Button size="sm" variant="outline" className="mt-4 min-h-11" asChild><Link href="/plays">Browse plays</Link></Button>
             </section>
           ) : isLoading || !data ? <Skeleton className="h-72 rounded-[10px]" /> : (
             <>
-              {/* Status band: where this Play stands, in one glance. */}
-              <section
-                aria-label="Play status"
-                className="overflow-hidden rounded-[12px] border border-[color:var(--g-brand-border)] bg-[color:var(--g-brand-surface)]"
+              <BandPanel
+                title="How it works"
+                note={data.readiness.observe_ready ? undefined : "Finish setup to use this play"}
               >
-                <div className="flex flex-col gap-5 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
-                  <div className="min-w-0 space-y-1">
-                    <p className="text-xs font-medium text-muted-foreground">Operating at</p>
-                    <p className="flex items-center gap-2 text-lg font-semibold text-foreground">
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "size-2.5 rounded-full",
-                          data.readiness.observe_ready ? "bg-[color:var(--g-emerald)]" : "bg-warning",
-                        )}
-                      />
-                      {mode(data.readiness)}
-                    </p>
-                    <p className="text-[13px] text-muted-foreground">
-                      {data.readiness.observe_ready ? "Ready with your workspace" : "Finish setup to use this play"}
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-3 gap-4 sm:gap-8 lg:min-w-[420px]">
-                    <Stat label="Verified impact" value={outcomesError ? "Unavailable" : outcomesData ? formatImpact(outcomes) : "—"} tone="brand" />
-                    <Stat label="Results tracked" value={outcomesData && !outcomesError ? outcomes.length.toLocaleString() : "—"} />
-                    <Stat label="Linked workflows" value={data.workflowBindingCount.toLocaleString()} />
-                  </div>
-                </div>
-                <div className="border-t border-[color:var(--g-brand-border)] bg-[color:var(--g-surface-1)]/60 px-4 py-3.5 sm:px-5">
-                  <OperatingPath earned={earnedRungs(data.readiness)} hasResults={outcomes.length > 0} />
-                </div>
+                <OperatingPath earned={earnedRungs(data.readiness)} hasResults={outcomes.length > 0} />
                 {(data.readiness.blockers?.length ?? 0) > 0 || !data.readiness.observe_ready ? (
-                  <div className="border-t border-warning/30 bg-warning/10 px-4 py-3 sm:px-5">
+                  <div className="mt-4 rounded-[12px] border border-warning/30 bg-warning/10 px-4 py-3">
                     {(data.readiness.blockers?.length ?? 0) > 0 ? (
                       <ul className="space-y-1">
                         {data.readiness.blockers!.map((blocker) => (
                           <li key={blocker} className="flex items-start gap-2 text-[13px] text-foreground">
                             <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                            {blocker}
+                            {blockerText(blocker)}
                           </li>
                         ))}
                       </ul>
                     ) : null}
                     {!data.readiness.observe_ready ? (
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button size="sm" className="min-h-11" asChild><Link href="/connectors">Connect data <ArrowRight className="size-4" /></Link></Button>
+                        <Button size="sm" className="min-h-11" asChild><Link href="/connectors">Connect apps <ArrowRight className="size-4" /></Link></Button>
                         <Button size="sm" variant="outline" className="min-h-11" asChild><Link href="/workflows">Review workflows</Link></Button>
                       </div>
                     ) : null}
                   </div>
                 ) : null}
-              </section>
+              </BandPanel>
 
-              <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
                 <div className="min-w-0 space-y-5">
                   {data.play.key === "qualified-prospecting" ? <><ProspectingReadiness workflowCount={data.workflowBindingCount} /><ProspectingReviewQueue scope={scope} workspaceKey={identity.key} /></> : null}
                   {scope && installation.data && !installation.error
@@ -250,7 +227,7 @@ function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identit
                     <AuthorityLadder readiness={data.readiness} />
                   </div>
                   {installation.error
-                    ? <WorkSectionErrorCard title="Could not load Play setup" message="Setup and Run are unavailable until the current workspace installation loads." onRetry={() => void installation.mutate()} />
+                    ? <WorkSectionErrorCard title="Could not load setup" message="You can't change or run this play until its setup loads." onRetry={() => void installation.mutate()} />
                     : scope && installation.data
                       ? <PlaySetup playKey={data.play.key} playVersion={data.play.version} readiness={data.readiness}
                           installation={currentInstallation} scope={scope} workspaceKey={identity.key}
@@ -263,9 +240,7 @@ function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identit
                       <Workflow className="size-4 text-[color:var(--g-emerald)]" aria-hidden />
                       {data.workflowBindingCount} linked workflow{data.workflowBindingCount === 1 ? "" : "s"}
                     </div>
-                    <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
-                      This Play coordinates existing Gravitre capabilities. Workflows remain the execution authority, and verified business results require source-of-record evidence.
-                    </p>
+                    <p className="mt-1.5 text-xs leading-5 text-muted-foreground">This play does its work through these workflows.</p>
                     <Button className="-ml-2 mt-2 min-h-11" variant="ghost" size="sm" asChild><Link href="/workflows">View workflows <ArrowRight className="size-4" /></Link></Button>
                   </div>
                 </aside>

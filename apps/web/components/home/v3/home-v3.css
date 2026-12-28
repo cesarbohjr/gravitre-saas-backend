@@ -110,7 +110,7 @@
 .gv-home .gv-hero-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.94); box-shadow: 0 1px 2px rgba(20,21,19,.08); font-size: 12px; color: #141513; white-space: nowrap; }
 .gv-home .gv-hero-chip i { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .gv-home .gv-hero-chip b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.gv-home .gv-start { padding: 20px; text-decoration: none; color: var(--gv-text); display: block; transition: border-color .2s, box-shadow .2s; }
+.gv-home .gv-start { padding: 20px; text-decoration: none; color: var(--gv-text); display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; transition: border-color .2s, box-shadow .2s; }
 .gv-home .gv-start:hover { color: var(--gv-text); border-color: var(--gv-brand); box-shadow: 0 1px 2px rgba(20,22,21,.04), 0 14px 34px -18px rgba(20,22,21,.22); }
 
 /* Reports */
@@ -163,3 +163,9 @@
 @media (prefers-reduced-motion: reduce) {
   .gv-home *, .gv-home *::before, .gv-home *::after { animation: none !important; transition: none !important; }
 }
+
+/* Hero card: words and illustration in one white card, as on the run and approvals pages. */
+.gv-home .gv-hero-card { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 32px; align-items: center; margin: 24px 0; padding: 24px; border-radius: 24px; }
+@media (max-width: 767px) { .gv-home .gv-hero-card { margin: 16px 0; padding: 16px; gap: 20px; border-radius: 20px; } }
+/* Pale band across the top of a 24px card. */
+.gv-home .gv-band { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -24px -24px 18px; padding: 14px 24px; background: var(--gv-hover); border-bottom: 1px solid var(--gv-border); border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }

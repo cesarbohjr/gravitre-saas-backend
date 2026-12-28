@@ -468,9 +468,9 @@ def metrics_insights(
                 "id": "failed-runs",
                 "type": "anomaly",
                 "severity": "warning",
-                "title": f"{len(failed)} failed run(s) in range",
-                "description": "Review failed workflow runs and connector auth health.",
-                "actionUrl": "/tasks",
+                "title": f"{len(failed)} failed {'run' if len(failed) == 1 else 'runs'}",
+                "description": "See what stopped, and check the apps those runs use.",
+                "actionUrl": "/activity",
             }
         )
     disconnected = [c for c in connectors if (c.get("status") or "") != "active"]
@@ -480,8 +480,8 @@ def metrics_insights(
                 "id": "connectors-offline",
                 "type": "optimization",
                 "severity": "info",
-                "title": f"{len(disconnected)} connector(s) not active",
-                "description": "Complete OAuth or reconnect integrations to restore automations.",
+                "title": f"{len(disconnected)} {'app needs' if len(disconnected) == 1 else 'apps need'} attention",
+                "description": "Sign in again so your workflows can use them.",
                 "actionUrl": "/connectors",
             }
         )
@@ -491,9 +491,9 @@ def metrics_insights(
                 "id": "no-runs",
                 "type": "trend",
                 "severity": "info",
-                "title": "No workflow runs in selected period",
-                "description": "Execute or schedule a workflow to populate execution metrics.",
-                "actionUrl": "/automations",
+                "title": "No runs in this period",
+                "description": "Run or schedule a workflow to see numbers here.",
+                "actionUrl": "/workflows",
             }
         )
     return {"insights": insights, "generatedAt": datetime.now(timezone.utc).isoformat()}

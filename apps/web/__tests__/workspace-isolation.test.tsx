@@ -111,7 +111,7 @@ describe("workspace-bound writes", () => {
     await act(async () => root.render(
       <EvidenceRecommendationSheet recommendation={recommendation} plays={plays} onOpenChange={() => {}} onChanged={() => {}} />,
     ))
-    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Request approval-governed Play")
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Request this play")
     await act(async () => button?.click())
     const text = document.body.textContent ?? ""
     await act(async () => root.unmount())
@@ -135,7 +135,7 @@ describe("workspace-bound writes", () => {
     await act(async () => root.render(
       <EvidenceRecommendationSheet recommendation={recommendation} plays={plays} onOpenChange={() => {}} onChanged={() => {}} />,
     ))
-    const request = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Request approval-governed Play")
+    const request = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Request this play")
     await act(async () => request()?.click())
     const text = document.body.textContent ?? ""
     expect(text).toContain("We couldn't confirm whether the play started. Don't send it again")

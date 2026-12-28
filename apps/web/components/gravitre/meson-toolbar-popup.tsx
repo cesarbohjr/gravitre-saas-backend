@@ -107,11 +107,9 @@ function useMesonGibeVoice(enabled: boolean) {
 
 function MesonGibeVoice({
   insight,
-  source,
   isLoading,
 }: {
   insight: { id: string; title: string; summary: string } | undefined
-  source: "gibe" | "meson"
   isLoading: boolean
 }) {
   if (isLoading && !insight) {
@@ -129,7 +127,7 @@ function MesonGibeVoice({
     <div className="rounded-[8px] border border-divide bg-[color:var(--g-surface-2)] p-2.5">
       <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-[color:var(--g-emerald-deep)]">
         <Route className="h-3 w-3" />
-        {source === "gibe" ? "GIBE · Meson's take" : "Meson"}
+        Suggested by Gravitre
       </div>
       <p className="text-xs font-medium leading-snug text-foreground">{insight.title}</p>
       <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
@@ -139,7 +137,7 @@ function MesonGibeVoice({
         href={APP_ROUTES.intelligence}
         className="mt-1 inline-block text-[10px] font-medium text-[color:var(--g-emerald-deep)] underline-offset-4 hover:underline"
       >
-        Advisory only — open Intelligence (GIBE)
+        Suggestion only. Open Intelligence
       </Link>
     </div>
   )
@@ -350,7 +348,7 @@ export function MesonToolbarPopup() {
             </div>
           </div>
           <div className="max-h-[min(70vh,480px)] overflow-y-auto p-3">
-            <MesonGibeVoice insight={gibeVoice.insight} source={gibeVoice.source} isLoading={gibeVoice.isLoading} />
+            <MesonGibeVoice insight={gibeVoice.insight} isLoading={gibeVoice.isLoading} />
             <div className="mt-3">
               <MesonPagePanel
                 key={`${mesonPage.page}:${mesonPage.entityId ?? ""}`}

@@ -4,6 +4,7 @@ import type { ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
 import { TYPE } from "@/lib/design-system"
+import { Illustration, type IllustrationName } from "@/components/gravitre/illustration"
 import { resolvePageFamily, type PageFamily } from "@/lib/page-family"
 
 export type PageHeaderFamily = Exclude<PageFamily, "immersive">
@@ -28,6 +29,7 @@ export function GravitrePageHeader({
   status,
   family,
   titleScale = "default",
+  art,
 }: {
   title: string
   description?: string
@@ -41,10 +43,40 @@ export function GravitrePageHeader({
   family?: PageHeaderFamily
   /** "display": the larger title and lead the Intelligence v2 designs use. */
   titleScale?: "default" | "display"
+  /** Library scene for the page's hero card. With it, the header is the hero on every route. */
+  art?: IllustrationName
 }) {
   const pathname = usePathname() ?? ""
   const routeFamily = resolvePageFamily(pathname)
   const resolved: PageHeaderFamily = family ?? (routeFamily === "immersive" ? "standard" : routeFamily)
+
+  if (art) {
+    return (
+      <div
+        data-page-header-family={resolved}
+        data-page-hero=""
+        className={cn("min-w-0 px-[var(--np-page-pad-sm)] pb-2 pt-4 sm:px-[var(--np-page-pad)] sm:pt-6", className)}
+      >
+        <div className="flex min-w-0 flex-col gap-4 rounded-[20px] border border-[color:var(--g-border-subtle)] bg-[color:var(--g-surface-1)] p-4 sm:flex-row sm:items-center sm:gap-6 sm:p-5">
+          <div className="h-[128px] w-full shrink-0 overflow-hidden rounded-[14px] border border-[color:var(--g-border-subtle)] sm:h-[150px] sm:w-[220px] lg:h-[166px] lg:w-[280px]">
+            <Illustration name={art} width={280} priority className="!h-full !w-full rounded-none object-cover" />
+          </div>
+          <div className="min-w-0 flex-1">
+            {eyebrow ? <p data-page-eyebrow className="font-mono text-[11px] uppercase tracking-[0.12em] text-[color:var(--g-text-muted)]">{eyebrow}</p> : null}
+            <h1 className="mt-1.5 break-words text-[26px] font-semibold leading-[1.1] tracking-[-0.02em] text-[color:var(--g-text-primary)] sm:text-[32px]">
+              {title}
+            </h1>
+            {description ? (
+              <p className="mt-2 max-w-[640px] text-[15px] leading-[1.5] text-[color:var(--g-text-secondary)]">{description}</p>
+            ) : null}
+            {status ? <div className="mt-2 text-[13px] text-[color:var(--g-text-muted)]">{status}</div> : null}
+            {children ? <div className="mt-2">{children}</div> : null}
+            {actions ? <div className="mt-3.5 flex min-w-0 flex-wrap items-center gap-2">{actions}</div> : null}
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   if (resolved === "expert") {
     return (

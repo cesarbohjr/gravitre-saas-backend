@@ -8,7 +8,7 @@ describe("production surface stability",()=>{
     const c=read("components/gravitre/ai-runtime-details.tsx")
     expect(c).toMatch(/executionResult\?\.success === false/)
     expect(c).toMatch(/requested action did not complete/)
-    expect(c).toMatch(/reply connection ended before completion was confirmed/)
+    expect(c).toMatch(/It may still have finished\. Reopen the conversation to check before you try again/)
     expect(c).toMatch(/label: "Reason"/)
   })
   it("keeps the Ask Gravitre dock movable",()=>{

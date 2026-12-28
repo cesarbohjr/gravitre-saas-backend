@@ -152,21 +152,23 @@ function LearnedRecentlyPanel({
 
   return (
     <div className="space-y-4">
-      <LearningFilterRow
-        filters={filters}
-        onChange={onFiltersChange}
-        confidenceOptions={confidenceOptions}
-        sourceOptions={sourceOptions}
-        disabled={isLoading}
-      />
+            {insights.length > 0 && !hasNoBusinessLearning ? (
+        <LearningFilterRow
+          filters={filters}
+          onChange={onFiltersChange}
+          confidenceOptions={confidenceOptions}
+          sourceOptions={sourceOptions}
+          disabled={isLoading}
+        />
+      ) : null}
 
       {isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading business learning insights…</p>
+        <p className="text-sm text-muted-foreground">Loading insights…</p>
       ) : insights.length === 0 || hasNoBusinessLearning ? (
         <EmptyState
           variant="ai"
-          title="No validated business learning yet"
-          description="Insights appear here when Gravitre records durable business understanding from real work — not deployment health or training readiness."
+          title="Nothing learned yet"
+          description="Confirmed insights from your team’s work appear here."
           action={{
             label: "Go to memory",
             onClick: onGoToMemory,
@@ -176,7 +178,7 @@ function LearnedRecentlyPanel({
       ) : filtered.length === 0 ? (
         <EmptyState
           title="No insights match these filters"
-          description="Try widening evidence quality, confidence, source, or time range."
+          description="Try wider filters."
         />
       ) : (
         <LearningInsightsList insights={filtered} />
@@ -320,7 +322,7 @@ export function LearningStage({
             <KnowledgeCard
               id="knowledge-learnings-heading"
               title="Recent learnings"
-              lead="Insights Gravitre confirmed from real work, newest first. Filter by evidence, confidence, or source."
+              lead="Insights Gravitre confirmed from real work."
               aside={
                 metricsReady && recentCount > 0 ? (
                   <span className="inline-flex items-center rounded-full bg-[color:var(--g-surface-2)] px-3 py-1.5 text-[13px] tabular-nums text-[color:var(--g-text-secondary)]">

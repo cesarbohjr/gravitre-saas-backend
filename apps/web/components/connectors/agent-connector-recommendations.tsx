@@ -47,6 +47,6 @@ export function AgentConnectorRecommendations({ profile }: { profile: AgentConne
 /** Fresh tenant-scoped capabilities; reconnect/revocation needs no reinstall. */
 export function InstalledAgentConnectorRecommendations({ agentId }: { agentId: string }) {
   const { data, error } = useSWR(`agent/${agentId}/capabilities`, () => agentKnowledgeApi.getCapabilities(agentId), { refreshInterval: 30_000 })
-  if (error) return <p role="status">Connector readiness could not be loaded. Live actions still require current access.</p>
+  if (error) return <p role="status">This agent’s connectors didn’t load. It still needs working access before it can act.</p>
   return data?.connectorProfile ? <AgentConnectorRecommendations profile={data.connectorProfile} /> : null
 }

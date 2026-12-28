@@ -64,7 +64,7 @@ const TEMPLATES: Array<{ name: string; kind: CustomInstructionKind; scope: "all"
     name: "Read only finance data",
     kind: "guardrail",
     scope: "finance",
-    text: "Read ledgers and reports freely. Never create, edit or delete an entry.",
+    text: "Read accounts and reports freely. Never create, edit or delete an entry.",
   },
   {
     name: "Cite your sources",
@@ -140,7 +140,7 @@ export function InstructionsPage() {
         .then((id) => {
           if (cancelled) return
           setOrgReady(Boolean(id))
-          if (!id) setOrgError("Workspace membership is required to load instructions.")
+          if (!id) setOrgError("You need to be a member of this workspace to see its instructions.")
         })
         .catch(() => {
           if (!cancelled) setOrgError("Could not load your workspace. Try again.")
@@ -256,7 +256,7 @@ export function InstructionsPage() {
         // Core may have created it. Don't invite a second create: read the list back and hold Save.
         setCreateHeld(true)
         setFormError(
-          "We couldn\u2019t confirm whether this instruction was created. Check Active instructions below before saving it again.",
+          "We couldn\u2019t confirm whether this instruction was created. Check Your instructions below before saving it again.",
         )
         void mutate().catch(() => undefined)
       } else if (failure.kind === "not_sent") {
@@ -347,8 +347,7 @@ export function InstructionsPage() {
             </div>
             <h1 id="in-hero">Instructions</h1>
             <p>
-              Standing rules your agents follow on every run, including council runs. Point one at a single agent, a
-              department or the whole team.
+              Rules your agents follow every time they work.
             </p>
             <div className="in-kinds">
               <div className="in-kind guidance">
@@ -427,7 +426,7 @@ export function InstructionsPage() {
             <path d="M12 11v5M12 8h.01" />
           </svg>
           <span>
-            Looking for datasets or fine-tunes? They now live in{" "}
+            Looking for datasets or custom models? They’re in{" "}
             <Link href={APP_ROUTES.intelligenceData}>Intelligence › Data</Link> and{" "}
             <Link href={`${APP_ROUTES.models}#training`}>Models</Link>.
           </span>
@@ -445,7 +444,6 @@ export function InstructionsPage() {
           <section ref={formRef} aria-labelledby="new-heading" className="as-panel in-form" style={{ scrollMarginTop: 80 }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <h2 id="new-heading">New instruction</h2>
-              <p className="as-copy">Added to each chosen agent&apos;s system prompt while it is switched on. No fine-tune needed.</p>
             </div>
             {template ? (
               <div className="in-from-tpl">
@@ -592,8 +590,8 @@ export function InstructionsPage() {
           </section>
 
           <aside aria-labelledby="stack-heading" className="as-dark in-stack">
-            <span className="eb">How agents read them</span>
-            <h2 id="stack-heading">Rules stack from broad to specific</h2>
+            <span className="eb">Rule order</span>
+            <h2 id="stack-heading">Which rule wins</h2>
             <ol>
               <li className="l1">
                 <b>1. Guardrails</b>
@@ -614,14 +612,12 @@ export function InstructionsPage() {
                 <span>Most specific. Wins over 2 and 3.</span>
               </li>
             </ol>
-            <p>When two rules disagree, the more specific one is used, unless a guardrail says otherwise.</p>
           </aside>
         </div>
 
         <section aria-labelledby="tpl-heading" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div className="in-tpl-head">
             <h2 id="tpl-heading">Start from a template</h2>
-            <p>Common rules teams add first. Using one fills in the type and who it applies to.</p>
           </div>
           <div className="in-tpls">
             {TEMPLATES.map((t) => (
@@ -684,10 +680,9 @@ export function InstructionsPage() {
                 <img src="/illustrations/agents-playbook.svg" alt="" />
               </div>
               <div style={{ flex: "1 1 300px" }}>
-                <h3>Your playbook is empty</h3>
+                <h3>No instructions yet</h3>
                 <p>
-                  Agents are running on their default behaviour. Add one guardrail for anything that touches customers or
-                  money, then layer guidance on top.
+                  Start with a guardrail for anything that touches customers or money.
                 </p>
               </div>
             </div>

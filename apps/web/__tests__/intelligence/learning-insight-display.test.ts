@@ -15,10 +15,17 @@ describe("formatLearningInsights", () => {
       },
     ])
     expect(insight.statement).toContain("Enterprise deals")
-    expect(insight.learnedFrom).toEqual(["memory_promotion"])
+    expect(insight.learnedFrom).toEqual(["Memory promotion"])
     expect(insight.evidence).toEqual(["3 won deals in Q3"])
-    expect(insight.provenance).toContain("memory_promotion")
+    expect(insight.provenance).toBe("Memory promotion")
     expect(insight.learnedAtLabel).toBeTruthy()
+  })
+
+  it("shows no ids", () => {
+    const id = "9c1d2e3f-0000-4000-8000-123456789abc"
+    const insight = formatLearningInsightRow({ businessStatement: `Workflow ${id} fails on Mondays`, evidence: [id], source: { system: "crm", recordId: id } })
+    expect(JSON.stringify({ ...insight, id: "" })).not.toContain(id)
+    expect(insight.evidence).toEqual([])
   })
 
   it("handles sparse rows without inventing evidence", () => {

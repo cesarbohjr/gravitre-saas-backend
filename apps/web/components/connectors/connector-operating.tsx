@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { connectorVendorKey } from "@/lib/connectors"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
+import { plainLabel } from "@/lib/display-names"
 import type { ConnectorActionDefinition } from "@/lib/connector-actions"
 import {
   capabilityActionToConnectorAction,
@@ -131,16 +132,16 @@ export function useAgentsByVendor(enabled: boolean): Map<string, ConnectorAgentR
 }
 
 const BLOCKING_COPY: Record<string, string> = {
-  token_expired: "Authorization expired or was revoked at the provider.",
-  missing_scope: "The connected account is missing a required permission scope.",
-  pending_auth: "Authorization was started but never completed.",
-  misconfigured: "Connection settings are incomplete.",
-  unsupported_action: "The requested action is not supported by this connection.",
+  token_expired: "The sign-in expired or was revoked.",
+  missing_scope: "The connected account is missing a permission.",
+  pending_auth: "Sign-in was started but never finished.",
+  misconfigured: "Some connection settings are missing.",
+  unsupported_action: "This connection doesn’t support that action.",
 }
 
 export function describeBlocking(reason?: string): string | undefined {
   if (!reason) return undefined
-  return BLOCKING_COPY[reason] ?? reason
+  return BLOCKING_COPY[reason] ?? plainLabel(reason, "Something is stopping this connection.")
 }
 
 export type ConnectorAttention = {
@@ -160,15 +161,15 @@ export function deriveConnectorAttention(connector: OperatingConnector): Connect
   const evidence =
     describeBlocking(reason) ??
     (a?.recoveryAction || connector.recoveryAction) ??
-    (connector.status === "error" ? "The last availability check reported an error." : "")
+    (connector.status === "error" ? "The last check failed." : "")
   if (expired) {
     return {
       connector,
       kind: "expired",
-      problem: `${connector.name} access expired`,
-      evidence: evidence || "The stored token is no longer valid.",
+      problem: `${connector.name} sign-in expired`,
+      evidence: evidence || "Sign in again to use it.",
       action: connector.authType === "oauth" ? "reconnect" : "configure",
-      actionLabel: connector.authType === "oauth" ? "Reconnect" : "Update credentials",
+      actionLabel: connector.authType === "oauth" ? "Reconnect" : "Replace the key",
     }
   }
   if (reason === "missing_scope" || (a && a.authenticated && !a.scopesValid)) {
@@ -176,29 +177,29 @@ export function deriveConnectorAttention(connector: OperatingConnector): Connect
       connector,
       kind: "scope",
       problem: `${connector.name} permission missing`,
-      evidence: evidence || "A required scope was not granted.",
+      evidence: evidence || "A permission it needs wasn’t granted.",
       action: connector.authType === "oauth" ? "reconnect" : "configure",
-      actionLabel: "Grant scope",
+      actionLabel: "Grant permission",
     }
   }
   if (reason === "pending_auth" || connector.authStatus === "pending_auth" || (a && a.configured && !a.authenticated)) {
     return {
       connector,
       kind: "unauthorized",
-      problem: `${connector.name} is not authorized`,
-      evidence: evidence || "Authorization has not been completed.",
+      problem: `${connector.name} isn’t signed in`,
+      evidence: evidence || "Sign-in isn’t finished.",
       action: connector.authType === "oauth" ? "reconnect" : "configure",
-      actionLabel: "Authorize",
+      actionLabel: "Sign in",
     }
   }
   if (reason || connector.status === "error" || (a && !a.healthy)) {
     return {
       connector,
       kind: "failing",
-      problem: `${connector.name} cannot act`,
-      evidence: evidence || "The last health check failed.",
+      problem: `${connector.name} isn’t working`,
+      evidence: evidence || "The last check failed.",
       action: "test",
-      actionLabel: "Inspect failure",
+      actionLabel: "Check again",
     }
   }
   return null

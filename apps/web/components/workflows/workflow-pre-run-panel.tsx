@@ -58,11 +58,11 @@ function mapDigitalTwinSteps(
     const predictedMs = simulationDuration(step)
     const note =
       rawSource === "fixture"
-        ? "Connector fixture replay"
+        ? "Sample data"
         : rawSource === "live_read"
-          ? "Knowledge read in simulation"
+          ? "Read from your knowledge"
           : rawSource === "llm"
-            ? "AI simulation"
+            ? "AI estimate"
             : "Source not reported"
     return {
       id: stepId,
@@ -115,7 +115,7 @@ export function WorkflowPreRunPanel({
         ragReads: reportedCount(res.ragReads),
       })
     } catch (err) {
-      setSimError(err instanceof Error ? err.message : "Timing estimate failed")
+      setSimError(err instanceof Error ? err.message : "Couldn't estimate timing. Try again.")
     } finally {
       setSimRunning(false)
     }
@@ -126,10 +126,10 @@ export function WorkflowPreRunPanel({
     setRiskError(null)
     try {
       const res = await workflowsApi.scanFailurePredictions(workflowId)
-      if (!Array.isArray(res.alerts)) throw new Error("Risk scan returned no alert inventory.")
+      if (!Array.isArray(res.alerts)) throw new Error("Couldn't check for risks. Try again.")
       setAlerts(res.alerts)
     } catch (err) {
-      setRiskError(err instanceof Error ? err.message : "Failure scan failed")
+      setRiskError(err instanceof Error ? err.message : "Couldn't check for risks. Try again.")
     } finally {
       setRiskLoading(false)
     }
@@ -147,8 +147,7 @@ export function WorkflowPreRunPanel({
               Before you run
             </CardTitle>
             <CardDescription>
-              Safe checks only — nothing executes against production connectors. Use Run in
-              production below when you are ready to go live.
+              Check timing and risks. Nothing changes in your apps.
             </CardDescription>
           </div>
           <div className="flex gap-1 rounded-lg border border-border p-0.5">
@@ -156,10 +155,10 @@ export function WorkflowPreRunPanel({
               [
                 {
                   id: "timing" as const,
-                  label: "Timing evidence",
+                  label: "Timing",
                   icon: Clock,
                 },
-                { id: "risk" as const, label: "Risk scan", icon: ShieldAlert },
+                { id: "risk" as const, label: "Risks", icon: ShieldAlert },
               ] as const
             ).map((item) => (
               <Button
@@ -191,17 +190,13 @@ export function WorkflowPreRunPanel({
                 ) : (
                   <Clock className="h-4 w-4 mr-2" />
                 )}
-                Run timing simulation
+                Estimate timing
               </Button>
               {nodes.length === 0 ? (
                 <span className="text-xs text-muted-foreground">
                   Add steps in the builder first.
                 </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">
-                  Estimated from past runs and sample data. Nothing is executed.
-                </span>
-              )}
+              ) : null}
             </div>
             {simError ? (
               <p className="text-sm text-destructive flex items-center gap-2">
@@ -214,7 +209,7 @@ export function WorkflowPreRunPanel({
                 <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3 py-2">
                   <span className="text-xs text-muted-foreground flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5" />
-                    Simulation elapsed
+                    Estimated time
                   </span>
                   <span className="font-mono text-sm font-semibold">
                     {formatMs(totalPredictedMs)}
@@ -248,7 +243,7 @@ export function WorkflowPreRunPanel({
                       className="rounded-lg border border-border/70 px-3 py-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium truncate">{step.name}</span>
+                        <span className="min-w-0 break-words text-sm font-medium">{step.name}</span>
                         <span className="font-mono text-xs text-muted-foreground shrink-0">
                           {formatMs(step.predictedMs)}
                         </span>
@@ -281,11 +276,8 @@ export function WorkflowPreRunPanel({
                 ) : (
                   <RefreshCw className="h-4 w-4 mr-2" />
                 )}
-                Scan for failure risks
+                Check for risks
               </Button>
-              <span className="text-xs text-muted-foreground">
-                Prediction only — does not execute steps.
-              </span>
             </div>
             {riskError ? (
               <p className="text-sm text-destructive flex items-center gap-2">
@@ -296,7 +288,7 @@ export function WorkflowPreRunPanel({
             {alerts && alerts.length === 0 && !riskLoading ? (
               <p className="text-sm text-muted-foreground flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-success" />
-                No open failure predictions for this workflow.
+                No risks found.
               </p>
             ) : null}
             {alerts && alerts.length > 0 ? (

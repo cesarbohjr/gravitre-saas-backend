@@ -106,7 +106,7 @@ describe("Trust & Safety environments tab", () => {
     expect(container.textContent).toContain("Default")
     expect(container.textContent).toContain("Connectors3")
     expect(container.textContent).toContain("WorkflowsNone yet")
-    expect(container.textContent).toContain("No endpoint yet. It appears after the first deploy.")
+    expect(container.textContent).toContain("No address yet. It appears after the first deploy.")
   })
 
   it("selects a stage that is not set up and creates it through the real endpoint", async () => {

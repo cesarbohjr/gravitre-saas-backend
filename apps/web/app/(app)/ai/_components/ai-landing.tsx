@@ -88,8 +88,8 @@ export function AiLanding({
           textareaRows={3}
           placeholder={
             modality === "voice"
-              ? "Voice mode active — speak to Gravitre…"
-              : "Ask, delegate, or search…"
+              ? "Voice is on. Speak to Gravitre"
+              : "Ask Gravitre"
           }
           textareaClassName="min-h-[88px] text-sm leading-relaxed"
           duplex={duplex}

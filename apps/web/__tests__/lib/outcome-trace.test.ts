@@ -19,12 +19,12 @@ const trace = (over: Partial<ObjectiveLinkedRun>) => {
   return Object.fromEntries(runTrace(row).map((s) => [s.key, s]))
 }
 
-describe("one run's trace: proposed, decided, confirmed, measured", () => {
+describe("one run's trace: decided, confirmed, measured", () => {
   it("before approval: the decision is the person's, nothing is confirmed or counted", () => {
     const t = trace({ status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "a1", status: "pending" }], viewerCanApprove: true })
     expect([t.decision.state, t.decision.text]).toEqual(["action", "Waiting on you"])
     expect(t.confirmed.state).toBe("waiting")
-    expect(t.measured.text).toBe("Not counted until the source system confirms a change")
+    expect(t.measured.text).toBe("Counts only once the change is confirmed")
   })
 
   it.each([[false, "Waiting for an approver"], [null, "Waiting for a decision"], [undefined, "Waiting for a decision"]] as const)(
@@ -53,14 +53,14 @@ describe("one run's trace: proposed, decided, confirmed, measured", () => {
     expect([t.confirmed.state, t.confirmed.receiptId]).toEqual(["done", "rcpt_1"])
     // Never "done": Core measures the goal, not this run.
     expect(t.measured.state).toBe("waiting")
-    expect(t.measured.text).toMatch(/only when Core measures the goal/)
+    expect(t.measured.text).toMatch(/^Counts only when/)
     expect(Object.values(t).map((s) => s.text).join(" ")).not.toMatch(/SLA met|counted toward|moved the goal|\bwin\b/i)
   })
 
   it("missing proof is unknown, never zero or failure", () => {
     const t = trace({ approvalStatus: "not_required", verifiedOutcomes: null })
-    expect([t.decision.state, t.confirmed.state, t.confirmed.text]).toEqual(["skipped", "unknown", "Proof unavailable. Unknown, not a failure"])
-    expect(t.confirmed.text).not.toMatch(/\b0\b|failed/i)
+    expect([t.decision.state, t.confirmed.state, t.confirmed.text]).toEqual(["skipped", "unknown", "Not confirmed yet. That doesn't mean it failed"])
+    expect(t.confirmed.text).not.toMatch(/\b0\b|run failed|succeed/i)
   })
 
   it("a confirmed failure is stopped and carries its receipt, not a measurement", () => {
@@ -75,7 +75,7 @@ describe("one run's trace: proposed, decided, confirmed, measured", () => {
 
   it("waiting for the source system after a verified write", () => {
     const t = trace({ status: "verifying", approvalStatus: "approved" })
-    expect([t.confirmed.state, t.confirmed.text]).toEqual(["waiting", "Waiting for the source system"])
+    expect([t.confirmed.state, t.confirmed.text]).toEqual(["waiting", "Checking the connected app"])
   })
 
   it("no recorded decision status reads Not recorded, not Approved", () => {
@@ -85,7 +85,7 @@ describe("one run's trace: proposed, decided, confirmed, measured", () => {
 
   it("each step reads as one line, with the confirmation time", () => {
     const t = trace({ approvalStatus: "approved", verifiedOutcomes: [effect("success")] })
-    expect(traceLine(t.confirmed, new Date("2026-12-09T12:00:00Z"))).toBe("Provider confirmation: Confirmed by the source system · Yesterday")
+    expect(traceLine(t.confirmed, new Date("2026-12-09T12:00:00Z"))).toBe("Change: Confirmed in the connected app · Yesterday")
   })
 
   it("the goal's freshness is Core's time only, no score", () => {

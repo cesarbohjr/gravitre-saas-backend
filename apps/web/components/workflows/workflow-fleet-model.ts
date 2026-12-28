@@ -3,6 +3,8 @@
  * departments and canvas nodes included) and derives the counts, filters and
  * sort orders the page shows. Pure functions so the rules stay testable.
  */
+import { plainLabel } from "@/lib/display-names"
+
 export type WorkflowState = "active" | "paused" | "draft" | "error"
 export type WorkflowSegment = "all" | "active" | "paused" | "failing" | "draft"
 export type WorkflowSort = "recent" | "name" | "success" | "runs"
@@ -161,15 +163,51 @@ export function successTone(rate: number | null): "" | "warn" | "bad" {
   return ""
 }
 
-/** ISO day (YYYY-MM-DD) in the viewer's time zone, or "Never". */
+/** "Dec 28" (with the year when it isn't this one) in the viewer's time zone, or "Never". */
 export function lastRunDay(iso: string | null): string {
   if (!iso) return "Never"
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return "Never"
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, "0")
-  const d = String(date.getDate()).padStart(2, "0")
-  return `${y}-${m}-${d}`
+  const thisYear = date.getFullYear() === new Date().getFullYear()
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }) })
+}
+
+export function runsLabel(workflow: Pick<FleetWorkflow, "runCount" | "runStatsComplete">): string {
+  if (workflow.runCount === 0) return "No runs"
+  if (!workflow.runStatsComplete) return `${workflow.runCount.toLocaleString()}+ runs`
+  return workflow.runCount === 1 ? "1 run" : `${workflow.runCount.toLocaleString()} runs`
+}
+
+const RUN_STATUS_LABEL: Record<string, string> = {
+  completed: "Finished",
+  failed: "Failed",
+  running: "Running",
+  pending_approval: "Waiting for approval",
+  awaiting_approval: "Waiting for approval",
+}
+
+/** A run status in plain words. */
+export function runStatusLabel(status: string | null | undefined): string {
+  return RUN_STATUS_LABEL[String(status ?? "").toLowerCase()] ?? plainLabel(status, "Not reported")
+}
+
+const STEP_TYPE_LABEL: Record<string, string> = {
+  connector: "App",
+  tool: "App",
+  invoke_tool: "App",
+  agent: "Agent",
+  task: "Task",
+  source: "Data source",
+  approval: "Approval",
+  decision: "Decision",
+  council: "Agent group",
+  agent_council: "Agent group",
+  trigger: "Start",
+}
+
+/** What kind of step this is, in plain words. */
+export function stepTypeLabel(type: string | null | undefined): string {
+  return STEP_TYPE_LABEL[String(type ?? "").toLowerCase()] ?? plainLabel(type, "Step")
 }
 
 export const STATE_LABEL: Record<WorkflowState, string> = {

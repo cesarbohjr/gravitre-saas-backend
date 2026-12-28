@@ -15,7 +15,7 @@ export function layoutGraphElements(
 
   const graph = new dagre.graphlib.Graph()
   graph.setDefaultEdgeLabel(() => ({}))
-  graph.setGraph({ rankdir: "LR", nodesep: 48, ranksep: 72, marginx: 24, marginy: 24 })
+  graph.setGraph({ rankdir: "LR", nodesep: 48, ranksep: 112, marginx: 24, marginy: 24 })
 
   for (const node of nodes) {
     graph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT })

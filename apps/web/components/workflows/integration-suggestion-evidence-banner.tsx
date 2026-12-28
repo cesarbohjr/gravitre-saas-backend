@@ -1,5 +1,6 @@
 "use client"
 
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
 import useSWR from "swr"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -34,16 +35,17 @@ export function IntegrationSuggestionEvidenceBanner({
 
   const highlights = Object.entries(suggestion.evidence ?? {})
     .slice(0, 4)
-    .map(([key, value]) => `${key}: ${String(value)}`)
+    .filter(([, value]) => ["string", "number"].includes(typeof value) && !looksLikeCode(String(value)))
+    .map(([key, value]) => `${plainLabel(key)}: ${String(value)}`)
 
   return (
     <div className="mb-4 flex flex-col gap-3 rounded-lg border border-primary/25 bg-primary/5 p-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="space-y-2 min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <Lightbulb className="h-4 w-4 text-primary shrink-0" aria-hidden />
-          <p className="text-sm font-medium text-foreground">Applied recommendation context</p>
-          <Badge variant="outline" className="capitalize">
-            {suggestion.suggestionType.replace(/_/g, " ")}
+          <p className="text-sm font-medium text-foreground">From a recommendation</p>
+          <Badge variant="outline" >
+            {plainLabel(suggestion.suggestionType)}
           </Badge>
         </div>
         <p className="text-sm text-muted-foreground">{suggestion.message}</p>

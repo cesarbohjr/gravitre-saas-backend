@@ -34,7 +34,7 @@ import {
   type ScheduleEditorInitial,
 } from "@/components/schedules/schedule-editor-dialog"
 import type { ScheduleOccurrence } from "@/lib/schedules"
-import { describeCron } from "@/lib/schedules"
+import { describeCron, formatDuration } from "@/lib/schedules"
 import {
   canDeleteScheduleItem,
   canMoveScheduleItem,
@@ -142,6 +142,9 @@ export function ScheduleItemDialog({
     }
   }
 
+  const startedBy = item?.meta?.["Triggered by"] ?? (/^schedule(d|r)?$/i.test(item?.triggerType ?? "") ? "Schedule" : undefined)
+  const duration = formatDuration(item?.durationMs)
+
   return (
     <>
       <DetailRoot open={open} onOpenChange={onOpenChange}>
@@ -160,7 +163,7 @@ export function ScheduleItemDialog({
                   {item.isSample ? <StatusBadge variant="muted">Sample</StatusBadge> : null}
                 </div>
                 <DialogTitle className="text-balance text-lg">{item.title}</DialogTitle>
-                <DialogDescription className="text-pretty">{item.subtitle || "Review this occurrence, reschedule it, or open its configuration."}</DialogDescription>
+                <DialogDescription className="text-pretty">{item.kind === "workflow" ? "Scheduled workflow" : item.subtitle || "Run"}</DialogDescription>
               </DialogHeader>
 
               <div className="space-y-5 px-6 py-5">
@@ -179,19 +182,37 @@ export function ScheduleItemDialog({
                 ) : item.cron ? (
                   <div className="rounded-lg border border-border bg-muted/40 p-3">
                     <p className="mb-1 text-xs font-medium text-muted-foreground">
-                      Recurrence
+                      Repeats
                     </p>
-                    <p className="break-all font-mono text-sm text-foreground">{item.cron}</p>
-                    <p className="mt-1 text-sm text-muted-foreground">{describeCron(item.cron)}</p>
+                    <p className="text-sm text-foreground">{describeCron(item.cron)}</p>
                     {item.timezone ? (
                       <p className="mt-1 text-xs text-muted-foreground">Timezone: {item.timezone}</p>
                     ) : null}
                   </div>
                 ) : null}
 
+                {item.status === "failed" && item.error ? (
+                  <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                    <p className="mb-1 text-xs font-medium text-muted-foreground">Why it failed</p>
+                    <p className="text-pretty break-words text-sm text-foreground">{item.error}</p>
+                  </div>
+                ) : null}
+
                 <div className="grid gap-2 text-sm">
+                  {startedBy ? (
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-muted-foreground">Triggered by</span>
+                      <span className="font-medium text-foreground">{startedBy}</span>
+                    </div>
+                  ) : null}
+                  {duration ? (
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-muted-foreground">Took</span>
+                      <span className="font-medium text-foreground">{duration}</span>
+                    </div>
+                  ) : null}
                   <div className="flex items-center justify-between gap-4">
-                    <span className="text-muted-foreground">Shown at</span>
+                    <span className="text-muted-foreground">{occurrence.projected ? "Starts" : "When"}</span>
                     <span className="font-medium text-foreground">
                       {formatDateTime(occurrence.date.toISOString())}
                     </span>
@@ -229,7 +250,7 @@ export function ScheduleItemDialog({
                     <p className="text-xs text-muted-foreground">
                       {targetDate
                         ? scheduleMoveDescription(item, targetDate).replace(/\?$/, ".")
-                        : "Pick a new date and time for this item."}
+                        : "Pick a new date and time."}
                     </p>
                     <Button
                       className="min-h-11 w-full gap-2"
@@ -242,7 +263,7 @@ export function ScheduleItemDialog({
                   </div>
                 ) : (
                   <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-                    This item type cannot be moved from the calendar. Use Edit to change it on its detail page.
+                    This can&apos;t be moved from the calendar.
                   </p>
                 )}
 

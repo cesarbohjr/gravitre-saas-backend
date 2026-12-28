@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Api } from "@companion/api"
 import { age, greeting, initials, toAssignment, type Assignment } from "@companion/model"
+import heroArt from "@web/public/illustrations/home-hero.svg?url"
 import { onResume } from "../lib/lifecycle"
 import { Icon } from "../ui/icons"
 
@@ -72,24 +73,28 @@ export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
   const showJobs = jobs !== null && !failed.jobs
   const count = (s: Assignment["status"]) => (showJobs ? jobs!.filter((j) => j.status === s).length : null)
   const shownWaiting = failed.approvals ? null : waiting
+  // Work that ended without a confirmed result needs looking at too.
+  const attention = showJobs ? (count("failed") ?? 0) + (count("unconfirmed") ?? 0) : null
   const tiles: { label: string; value: number | null; tab: TodayTab; tone: string }[] = [
     { label: "Approvals waiting", value: shownWaiting, tab: "approvals", tone: "td-wait" },
     { label: "Running now", value: count("running"), tab: "assignments", tone: "td-run" },
-    { label: "Needs attention", value: count("failed"), tab: "assignments", tone: "td-fail" },
+    { label: "Needs attention", value: attention, tab: "assignments", tone: "td-fail" },
   ]
   const problems = [failed.approvals ? "Approvals couldn't be loaded." : "", failed.jobs ? "Assignments couldn't be loaded." : ""].filter(Boolean)
   const week = totals ? weekLine(totals) : null
   const results = showJobs ? recentResults(jobs!) : null
   const today = new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })
-  const quiet = shownWaiting === 0 && count("running") === 0 && count("failed") === 0
+  const quiet = shownWaiting === 0 && count("running") === 0 && attention === 0
 
   return (
     <main className="screen">
       <div className="dnav">
         <button className="nav-btn" aria-label="Back" onClick={onBack}><Icon name="back" /></button>
       </div>
-      <h2 id="today-heading" className="d-title" ref={heading} tabIndex={-1}>Today</h2>
-      <p className="muted td-hello">{greeting(name ?? undefined)} · {today}</p>
+      <div className="hero">
+      <span className="hero-art" aria-hidden="true"><img src={heroArt} alt="" /></span>
+      <p className="eyebrow">{today}</p>
+      <h2 id="today-heading" className="hero-t" ref={heading} tabIndex={-1}>{greeting(name ?? undefined)}</h2>
       {problems.length ? <p role="alert" className="note error">{problems.join(" ")} Counts Gravitre couldn't load show a dash.</p> : null}
       <ul className="td-tiles" aria-label="Right now">
         {tiles.map((t) => (
@@ -101,8 +106,9 @@ export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
           </li>
         ))}
       </ul>
-      {quiet ? <p className="muted">Nothing needs you right now.</p> : null}
+      {quiet ? <p className="muted">Nothing needs a decision right now.</p> : null}
       {week ? <p className="td-week">{week}</p> : null}
+      </div>
       <div className="td-actions">
         <button className="srow linkrow td-ask" onClick={() => onTab("ask")}>
           <span className="td-ic td-ic-ask"><Icon name="bubble" size={19} /></span>

@@ -75,11 +75,11 @@ export function AgentKnowledgeSourcesTab({
         assignmentId,
       )
       if (!result.success)
-        throw new Error(result.message || "Sync was not accepted")
-      toast.success(result.message || "Sync request accepted")
+        throw new Error(result.message || "The update didn't start")
+      toast.success("Update started")
       await workspace.mutateAssignments()
     } catch {
-      toast.error("Sync failed")
+      toast.error("Could not start the update. Try again.")
     } finally {
       setSyncingId(null)
       syncLock.current = false
@@ -139,7 +139,7 @@ export function AgentKnowledgeSourcesTab({
             <SelectContent>
               <SelectItem value="all">All types</SelectItem>
               <SelectItem value="file">Files</SelectItem>
-              <SelectItem value="url">URL</SelectItem>
+              <SelectItem value="url">Web pages</SelectItem>
               <SelectItem value="database">Database</SelectItem>
             </SelectContent>
           </Select>
@@ -156,8 +156,7 @@ export function AgentKnowledgeSourcesTab({
           </p>
         ) : workspace.assignmentsError && !assigned.length ? (
           <p className="text-sm text-muted-foreground">
-            Assigned knowledge is unavailable. Retry the knowledge request
-            above.
+            Not available right now. Try again above.
           </p>
         ) : assigned.length === 0 ? (
           <div className="rounded-[var(--np-radius-lg)] border border-dashed border-divide bg-[color:var(--g-surface-2)]/40 px-6 py-10 text-center">
@@ -166,8 +165,7 @@ export function AgentKnowledgeSourcesTab({
               Give this agent something to work with.
             </p>
             <p className="mx-auto mt-2 max-w-md text-sm text-[color:var(--g-text-muted)]">
-              Add company knowledge, expert intelligence, or connected sources
-              so {agentName} can ground its decisions in information you trust.
+              {agentName} will use what you add to answer and decide.
             </p>
           </div>
         ) : (
@@ -205,7 +203,7 @@ export function AgentKnowledgeSourcesTab({
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-medium text-[color:var(--g-text-muted)]">
-            Available organization knowledge
+            Available to add
           </h2>
           <Button
             className="min-h-11"
@@ -223,12 +221,11 @@ export function AgentKnowledgeSourcesTab({
           </p>
         ) : workspace.orgSourcesError && !workspace.orgSources.length ? (
           <p className="text-sm text-muted-foreground">
-            Organization sources are unavailable. Retry the knowledge request
-            above.
+            Not available right now. Try again above.
           </p>
         ) : filteredAvailable.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No unassigned organization sources match your filters.{" "}
+            Nothing else matches.{" "}
             <Link href="/sources" className="underline underline-offset-2">
               Add sources in the library
             </Link>

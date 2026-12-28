@@ -141,7 +141,7 @@ export function GoldenSignalsPanel({ className }: { className?: string }) {
           warning={deploy?.pass === false}
         />
         <GravitreMetric
-          label="Ungoverned fallback rate"
+          label="Fallback rate"
           value={ft?.fallthrough_pct != null ? `${ft.fallthrough_pct}%` : "—"}
           warning={Boolean(ft?.alerts?.length)}
         />
@@ -189,7 +189,7 @@ export function GoldenSignalsPanel({ className }: { className?: string }) {
           label="Research lookups healthy"
           value={
             research?.sample_count
-              ? `${research.serper_pct ?? "Not reported"}% primary (${research.sample_count})`
+              ? `${research.serper_pct ?? "Not available"}% primary (${research.sample_count})`
               : "—"
           }
           warning={Boolean(research?.alerts?.length)}
@@ -202,7 +202,7 @@ export function GoldenSignalsPanel({ className }: { className?: string }) {
           </h4>
           <section className="mt-2 grid grid-cols-2 gap-[var(--np-kpi-gap)] lg:grid-cols-3">
             <GravitreMetric
-              label="Time to first honest speech (P50 / P95)"
+              label="Time to first speech (typical / slow)"
               value={
                 voiceSlo?.metric_a?.p50_ms != null
                   ? `${voiceSlo.metric_a.p50_ms} / ${voiceSlo.metric_a.p95_ms ?? "—"} ms`
@@ -211,7 +211,7 @@ export function GoldenSignalsPanel({ className }: { className?: string }) {
               warning={Boolean(voiceSlo?.alerts?.some((a) => a.includes("metric_a")))}
             />
             <GravitreMetric
-              label="Operator-task completion (P50 / P95)"
+              label="Task completion (typical / slow)"
               value={
                 voiceSlo?.metric_b?.p50_ms != null
                   ? `${voiceSlo.metric_b.p50_ms} / ${voiceSlo.metric_b.p95_ms ?? "—"} ms`
@@ -229,7 +229,7 @@ export function GoldenSignalsPanel({ className }: { className?: string }) {
           </h4>
           <section className="mt-2 grid grid-cols-2 gap-[var(--np-kpi-gap)] lg:grid-cols-3">
             <GravitreMetric
-              label="Voice LLM first token (typical)"
+              label="Voice model first word (typical)"
               value={
                 voiceLatency.llm_first_token?.p50_ms != null
                   ? `${voiceLatency.llm_first_token.p50_ms} ms`
@@ -237,7 +237,7 @@ export function GoldenSignalsPanel({ className }: { className?: string }) {
               }
             />
             <GravitreMetric
-              label="Voice first speech chunk sent to TTS"
+              label="First speech sent to the voice"
               value={
                 voiceLatency.tts_requested?.p50_ms != null
                   ? `${voiceLatency.tts_requested.p50_ms} ms`

@@ -18,6 +18,7 @@ import { NucleoIntelligence } from "@/components/icons/nucleo/semantic"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/auth-context"
 import { agentsApi } from "@/lib/api"
+import { agentDisplayName } from "@/lib/agents-roster"
 import type { Agent, AgentMemory } from "@/types/api"
 import {
   AlertDialog,
@@ -41,9 +42,9 @@ type MemoryCategory = AgentMemory["category"]
 
 
 function formatDate(value?: string): string {
-  if (!value) return "Not reported"
+  if (!value) return "Not available"
   const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return "Not reported"
+  if (Number.isNaN(parsed.getTime())) return "Not available"
   return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
 }
 
@@ -63,7 +64,7 @@ function toDisplayMemory(memory: AgentMemory): DisplayMemory {
     id: memory.id,
     content: memory.content,
     category: memory.category,
-    source: memory.source || memory.provenance || "Not reported",
+    source: memory.source || memory.provenance || "Not available",
     confidence: typeof memory.confidence === "number" && Number.isFinite(memory.confidence) && memory.confidence >= 0 && memory.confidence <= 100 ? Math.round(memory.confidence) : null,
     createdAt: formatDate(memory.createdAt),
     usageCount: typeof memory.usageCount === "number" && Number.isFinite(memory.usageCount) && memory.usageCount >= 0 ? memory.usageCount : null,
@@ -140,11 +141,11 @@ function MemoryEditorDialog({
             </label>
           </div>
           <label className="text-sm space-y-1 block">
-            <span className="text-muted-foreground">Source / provenance</span>
+            <span className="text-muted-foreground">Where it came from</span>
             <input
               value={source}
               onChange={(e) => setSource(e.target.value)}
-              placeholder="Training session, brand guidelines, etc."
+              placeholder="For example, brand guidelines"
               className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm"
             />
           </label>
@@ -284,10 +285,10 @@ export default function AgentMemoryPage({
   return (
     <AppShell title="Agent memory">
       <div className="flex h-full min-h-0 w-full flex-col bg-[color:var(--g-canvas)]">
-        <GravitrePageHeader
+        <GravitrePageHeader art="moment-milestone"
           eyebrow="AI Team"
-          title={`${agent?.name || "Agent"}'s Memory`}
-          description="Facts, preferences, patterns, and rules this agent uses in future work."
+          title={agent?.name ? `What ${agentDisplayName(agent.name)} remembers` : "Agent memory"}
+          description="This agent uses these in future work."
           icon={<NucleoIntelligence className="h-5 w-5" />}
           actions={
             <div className="flex flex-wrap items-center gap-2">
@@ -307,10 +308,10 @@ export default function AgentMemoryPage({
 
         <div data-composition="manage" className="flex-1 pb-28 px-[var(--np-page-pad-sm)] py-6 sm:px-[var(--np-page-pad)]">
           <section className="mb-6 grid grid-cols-1 gap-[var(--np-kpi-gap)] sm:grid-cols-2 lg:grid-cols-4">
-            <GravitreMetric label="Total memories" value={memoriesData ? stats.total : "Not reported"} />
-            <GravitreMetric label="Avg confidence" value={stats.avgConfidence != null && Number.isFinite(stats.avgConfidence) ? `${stats.avgConfidence}%` : "Not reported"} />
-            <GravitreMetric label="Total usage" value={memoriesData ? stats.totalUsage ?? "Not reported" : "Not reported"} />
-            <GravitreMetric label="Protected rules" value={memoriesData ? stats.protected : "Not reported"} />
+            <GravitreMetric label="Total memories" value={memoriesData ? stats.total : "Not available"} />
+            <GravitreMetric label="Average confidence" value={stats.avgConfidence != null && Number.isFinite(stats.avgConfidence) ? `${stats.avgConfidence}%` : "Not available"} />
+            <GravitreMetric label="Times used" value={memoriesData ? stats.totalUsage ?? "Not available" : "Not available"} />
+            <GravitreMetric label="Protected" value={memoriesData ? stats.protected : "Not available"} />
           </section>
 
           <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -365,8 +366,8 @@ export default function AgentMemoryPage({
           {!isLoading && !error && filteredMemories.length === 0 && (
             <GravitreEmpty
               illustration="moment-focus-time"
-              title="No memories found"
-              hint="Try adjusting your search or add a new memory"
+              title={memories.length ? "No matching memories" : "No memories yet"}
+              hint={memories.length ? "Try another search or category." : "What this agent learns from its work appears here. You can also add one."}
               action={
                 <Button
                   className="min-h-11 gap-2"
@@ -393,9 +394,9 @@ export default function AgentMemoryPage({
       <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && !saving && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete memory?</AlertDialogTitle>
+            <AlertDialogTitle>Delete this memory?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the memory from vector search and future agent tasks.
+              This agent will stop using it. You can&apos;t undo this.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

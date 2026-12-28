@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth-context"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { PRODUCTION_BACKEND_URL, publicAppUrl } from "@/lib/public-urls"
 import { Button } from "@/components/ui/button"
+import { SignInCode, StartShell } from "./start-shell"
 import { CODE_CHALLENGE_PATTERN, createCompanionHandoff } from "@/lib/companion-session"
 import { mobileCallbackScheme } from "@/lib/desktop-callback"
 
@@ -83,16 +84,13 @@ export function MobileConnect() {
   }
 
   return (
-    <div className="mx-auto flex min-h-[60vh] max-w-lg flex-col justify-center gap-4 p-6">
+    <StartShell art="moment-remote-call">
       <h1 className="text-2xl font-semibold tracking-tight">Connect your phone</h1>
       <p className="text-sm text-muted-foreground">
         Uses your gravitre.app sign-in and workspace. Your phone gets its own session, which you can sign out of from the app.
       </p>
       {code ? (
-        <div className="rounded-lg border border-divide p-4 text-center">
-          <p className="text-xs text-muted-foreground">Sign-in code</p>
-          <p className="mt-1 font-mono text-2xl font-semibold tracking-[0.2em]">{code.replace(/^(.{3})(.{3})$/, "$1 $2")}</p>
-        </div>
+        <SignInCode code={code} />
       ) : null}
       <p className="text-sm">{guidance}</p>
       {problem ? (
@@ -110,7 +108,7 @@ export function MobileConnect() {
           </Button>
         ) : null}
       </div>
-    </div>
+    </StartShell>
   )
 }
 

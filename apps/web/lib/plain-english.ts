@@ -1,4 +1,24 @@
+import { plainLabel } from "@/lib/display-names"
+
 /** Convert structured/JSON strings into user-facing plain English. */
+
+const ID_IN_TEXT = /\s*[("'“`#]*\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b[)"'”`]*/gi
+
+/** App actions named in a sentence, "hubspot.lists.create", as words: "HubSpot lists create". Web addresses stay. */
+export function plainActions(text: string): string {
+  return text
+    .replace(/(?<![\w./@:-])[a-z][a-z0-9]*(?:\.[a-z][a-z0-9_]*)+(?![\w./@-])/g, (name) => {
+      const parts = name.split(".")
+      const isAction = name.includes("_") || (parts.length > 2 && !/^(com|org|net|io|app|dev|ai|co|uk)$/.test(parts[parts.length - 1]!) && parts[0] !== "www")
+      return isAction ? `${plainLabel(parts[0])} ${plainLabel(parts.slice(1).join("_")).toLowerCase()}` : name
+    })
+    .replace(/\s*\[Errno -?\d+\]/g, "")
+}
+
+/** A stored message without the ids or action names in it: "Run 3f2a… failed." → "Run failed." */
+export function withoutIds(text: string): string {
+  return plainActions(text.replace(ID_IN_TEXT, "")).replace(/\s+([.,;:!?])/g, "$1").replace(/[ \t]{2,}/g, " ").trim()
+}
 
 const PARTIAL_JSON_SUMMARY = /"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/i
 const PARTIAL_JSON_NAME = /"name"\s*:\s*"((?:[^"\\]|\\.)*)"/gi
@@ -11,9 +31,7 @@ function stripCodeFence(text: string): string {
 }
 
 function humanizeActionToken(action: string): string {
-  const token = action.trim().replace(/[_.]/g, " ")
-  if (!token) return "No action taken"
-  return token.charAt(0).toUpperCase() + token.slice(1)
+  return plainLabel(action, "No action taken")
 }
 
 function formatDecision(decision: unknown): string {
@@ -87,14 +105,14 @@ function looksLikeToolEnvelope(record: Record<string, unknown>): boolean {
 
 function humanizeToolEnvelope(record: Record<string, unknown>): string {
   if (record.success === false || record.error) {
-    const err = record.error || record.message || "tool failed"
-    return `Tool error: ${String(err)}`
+    const err = record.error || record.message || "the app returned an error"
+    return `That didn’t work: ${String(err)}`
   }
   const action = humanizeActionToken(String(record.action || record.tool || "Tool"))
   const inner = record.result !== undefined ? record.result : record.data
   if (Array.isArray(inner)) {
     const labels = sampleLabels(inner)
-    const base = `${action} returned ${inner.length} record(s).`
+    const base = `${action} returned ${inner.length} ${inner.length === 1 ? "record" : "records"}.`
     return labels.length ? `${base} Including: ${labels.join(", ")}.` : base
   }
   if (inner && typeof inner === "object") {
@@ -109,7 +127,7 @@ function humanizeToolEnvelope(record: Record<string, unknown>): string {
     }
     for (const key of ["name", "title", "subject", "message", "status"]) {
       if (typeof nested[key] === "string" && String(nested[key]).trim()) {
-        return `${action}: ${key}=${String(nested[key]).trim()}.`
+        return `${action}: ${key === "status" ? plainLabel(String(nested[key])) : String(nested[key]).trim()}.`
       }
     }
   }
@@ -127,10 +145,10 @@ function extractFromPartialJson(text: string): string {
   if (names.length) {
     const shown = names.slice(0, 5).join(", ")
     const more = names.length > 5 ? ` (+${names.length - 5} more)` : ""
-    return `${action} returned ${names.length} item(s). Including: ${shown}${more}.`
+    return `${action} returned ${names.length} ${names.length === 1 ? "item" : "items"}. Including: ${shown}${more}.`
   }
   if (text.includes('"success"') && actionRaw) {
-    return `${action} completed. Structured details were returned — ask if you need the next step.`
+    return `${action} completed. Ask if you need the next step.`
   }
   return ""
 }
@@ -142,9 +160,9 @@ export function humanizePlainEnglish(value: unknown, fallback = ""): string {
   if (Array.isArray(value)) {
     const labels = sampleLabels(value)
     if (labels.length) {
-      return `Returned ${value.length} record(s). Including: ${labels.join(", ")}.`
+      return `${value.length} ${value.length === 1 ? "record" : "records"}. Including: ${labels.join(", ")}.`
     }
-    return fallback || "Details are available in Gravitre — ask if you want help with next steps."
+    return fallback || "Open it in Gravitre to see the details."
   }
 
   if (typeof value === "object") {
@@ -168,7 +186,7 @@ export function humanizePlainEnglish(value: unknown, fallback = ""): string {
     if (looksLikeToolEnvelope(record)) {
       return humanizeToolEnvelope(record)
     }
-    return fallback || "Details are available in Gravitre — ask if you want help with next steps."
+    return fallback || "Open it in Gravitre to see the details."
   }
 
   const text = stripCodeFence(String(value).trim())
@@ -190,7 +208,7 @@ export function humanizePlainEnglish(value: unknown, fallback = ""): string {
   if (text.startsWith("{") || text.startsWith("[")) {
     const partial = extractFromPartialJson(text)
     if (partial) return partial
-    return fallback || "Structured tool results came back — ask if you want a plain-language summary."
+    return fallback || "The app sent back data. Ask for a summary."
   }
 
   return text
@@ -203,7 +221,7 @@ export function formatAssignmentOutput(value: unknown): string {
   const polished = polishAssistantText(humanized)
   // Never leave operators staring at raw JSON in assignment UIs.
   if (polished.trim().startsWith("{") || polished.trim().startsWith("[")) {
-    return humanizePlainEnglish(polished, "Structured tool results came back — ask if you want a plain-language summary.")
+    return humanizePlainEnglish(polished, "The app sent back data. Ask for a summary.")
   }
   return polished
 }

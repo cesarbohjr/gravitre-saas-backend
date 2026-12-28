@@ -109,15 +109,15 @@ export function runRecoveryReceipt(action: string, response?: { success?: boolea
     case "failed":
     case "cancelled":
     case "rejected":
-      return { failed: true, message: `${action} returned run status: ${status}.` }
+      return { failed: true, message: `${action} didn’t finish. The run is ${status}.` }
     case "verification_inconclusive":
-      return { failed: false, message: `${action} returned an inconclusive verification.` }
+      return { failed: false, message: `${action} finished, but the result is inconclusive.` }
     case "paused":
-      return { failed: false, message: `${action} returned a paused run.` }
+      return { failed: false, message: `${action} requested. The run is paused.` }
     case "running":
-      return { failed: false, message: `${action} requested. The run is executing.` }
+      return { failed: false, message: `${action} requested. The run is under way.` }
     case "verifying":
-      return { failed: false, message: `${action} requested. Outcome verification is in progress.` }
+      return { failed: false, message: `${action} requested. Result verification is in progress.` }
     default:
       return { failed: false, message: `${action} requested. Check the run outcome.` }
   }
@@ -132,11 +132,11 @@ export function runProgressPresentation(status: string): {
     case "cancelled": return { label: "Cancelled", tone: "neutral" }
     case "rejected": return { label: "Rejected", tone: "neutral" }
     case "running": return { label: "Step progress", tone: "active" }
-    case "verifying": return { label: "Verifying source-of-record proof", tone: "active" }
-    case "completed": return { label: "Execution steps finished", tone: "neutral" }
-    case "partial_success": return { label: "Partial success", tone: "warning" }
+    case "verifying": return { label: "Checking the result", tone: "active" }
+    case "completed": return { label: "Steps finished", tone: "neutral" }
+    case "partial_success": return { label: "Partly done", tone: "warning" }
     case "flagged_for_review": return { label: "Flagged for review", tone: "warning" }
-    case "verification_inconclusive": return { label: "Verification inconclusive", tone: "warning" }
+    case "verification_inconclusive": return { label: "Couldn’t confirm", tone: "warning" }
     case "paused": return { label: "Paused", tone: "warning" }
     case "awaiting_approval":
     case "pending_approval":
@@ -155,6 +155,10 @@ function trimText(value: unknown): string | null {
 /** Core's stand-in when a run reported no title of its own. As a headline it reads as a verified result. */
 const NO_TITLE = "completed work"
 export const isPlaceholderTitle = (title: string) => title.trim().toLowerCase() === NO_TITLE
+
+/** Titles the backend writes from the status alone. The page already says the status in words. */
+export const isStatusTitle = (title: string) =>
+  /^(awaiting approval|pending approval|completed work|run (completed|rejected|failed|cancelled)|rejected|cancelled|completed|failed\b.*)$/i.test(title.trim())
 
 export function runOutcomeHeadline(input: {
   businessTitle?: string | null

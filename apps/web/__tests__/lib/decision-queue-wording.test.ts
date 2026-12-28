@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { approveOffered, cannotApproveNote, changeLine, normalizeApproval, summarySentence, whatWillHappen, whoDecides } from "@/components/approvals/decision-queue/model"
+import { approveOffered, cannotApproveNote, changeLine, normalizeApproval, policyCopy, slaLine, summarySentence, whatWillHappen, whoDecides } from "@/components/approvals/decision-queue/model"
 
 const item = (over: Record<string, unknown> = {}) => normalizeApproval({ id: "run-1", status: "pending", title: "SLA Rescue", requested_by: "asker", ...over })
 
@@ -41,5 +41,23 @@ describe("whose decision a listed request is", () => {
   })
   it("shows no change sentence when the plan doesn't say what changes", () => {
     expect(changeLine(item())).toBeNull()
+  })
+})
+
+describe("late requests and who can approve, in plain words", () => {
+  it("says overdue, never SLA", () => {
+    const now = Date.parse("2026-12-28T12:00:00Z")
+    const late = item({ requested_at: "2026-12-28T08:00:00Z", sla_deadline: "2026-12-28T10:00:00Z" })
+    expect(slaLine(late, now)).toEqual({ text: expect.stringMatching(/^Overdue · waiting 4 h/), breached: true })
+    expect(summarySentence(1, 1).rest).toBe(" and overdue. Nothing changes until someone approves.")
+    expect(summarySentence(3, 2).rest).toBe(", 2 overdue. Nothing changes until someone approves.")
+    expect(summarySentence(2, 0).rest).toBe(". Nothing changes until someone approves.")
+  })
+  it("names the roles that can approve, all of them and no others", () => {
+    const body = (approverRoles?: string[]) =>
+      policyCopy({ ...item(), policy: { source: "workflow_policy", scope: "org", approverRoles } } as unknown as Parameters<typeof policyCopy>[0])?.body
+    expect(body(["admin", "owner"])).toBe("Admins and owners can approve.")
+    expect(body(["admin"])).toBe("Admins can approve.")
+    expect(body()).toBe("Workspace admins can approve.")
   })
 })

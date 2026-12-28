@@ -96,17 +96,24 @@ export function usageSentence(agents: number, workflows: number, plays = 0): str
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
 }
 
-/** "2 min ago", "3 h ago", "Jun 4" from an ISO time; "Never" when missing. */
+/** "2 minutes ago", "3 hours ago", "Jun 4" from an ISO time; "Never" when missing. */
 export function relativeTime(value: string | null | undefined, now = Date.now()): string {
   if (!value) return "Never"
   const t = new Date(value).getTime()
   if (Number.isNaN(t)) return String(value)
   const s = Math.max(0, Math.round((now - t) / 1000))
   if (s < 60) return "Just now"
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`
-  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`
-  if (s < 7 * 86_400) return `${Math.floor(s / 86_400)} d ago`
+  const ago = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`
+  if (s < 3600) return ago(Math.floor(s / 60), "minute")
+  if (s < 86_400) return ago(Math.floor(s / 3600), "hour")
+  if (s < 7 * 86_400) return ago(Math.floor(s / 86_400), "day")
   return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+}
+
+/** relativeTime inside a sentence: "just now", but "Jun 4" keeps its capital. */
+export function relativeTimeInline(value: string | null | undefined): string {
+  const text = relativeTime(value)
+  return text === "Just now" || text === "Never" ? text.toLowerCase() : text
 }
 
 /** Sync interval choices the backend scheduler honours (it reads hours, days and weeks). */

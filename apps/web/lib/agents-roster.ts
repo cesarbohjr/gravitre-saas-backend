@@ -7,6 +7,7 @@
  * UI renders a calm "No runs yet" / "Not reported" instead.
  */
 import { mapApiDepartmentToFleet } from "@/lib/agent-identity-bridge"
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
 import { resolveProvider } from "@/lib/provider-registry"
 import type { AgentDepartmentId } from "@/components/agents/fleet-v4/types"
 
@@ -184,6 +185,29 @@ export function appDisplayName(raw: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
+/** An agent's saved name with its short forms in capitals: "Msp Service Coordinator" → "MSP Service Coordinator". */
+export function agentDisplayName(name: string | null | undefined, fallback = "Agent"): string {
+  const own = (name ?? "").trim()
+  if (!own) return fallback
+  if (looksLikeCode(own)) return plainLabel(own, fallback)
+  return own.replace(/\b(Msp|Sla|Crm|Seo|Hr|Roi|Api|Sms|Sop)\b/g, (word) => word.toUpperCase())
+}
+
+/** A stored permission as a sentence: "hubspot.contacts.create" → "Create contacts in HubSpot". Written text is kept. */
+export function permissionPhrase(raw: string): string {
+  const text = raw.trim()
+  if (!text || /\s/.test(text)) return text
+  const parts = text.split(/[.:/]+/).filter(Boolean)
+  const app = parts.length > 1 || resolveProvider(parts[0]) ? resolveProvider(parts[0])?.name : undefined
+  const rest = (app ? parts.slice(1) : parts).map((part) => part.replace(/[_-]+/g, " ").trim())
+  const place = app ? ` in ${app}` : ""
+  const last = rest[rest.length - 1]
+  if (!last) return app ?? text
+  if (last === "*") return rest.length === 1 ? (app ? `Everything${place}` : "Everything") : `Anything with ${rest.slice(0, -1).join(" ")}${place}`
+  const words = rest.length > 1 ? `${last} ${rest.slice(0, -1).join(" ")}` : last
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}${place}`
+}
+
 function agentApps(raw: RawAgent): string[] {
   const seen = new Set<string>()
   const out: string[] = []
@@ -244,7 +268,7 @@ export function deriveOutput(name: string, role: string, description: string, ca
 
 export function toRosterAgent(raw: RawAgent, stats: RosterStatsPayload | undefined): RosterAgent {
   const id = String(raw.id ?? "")
-  const name = String(raw.name ?? "Agent")
+  const name = agentDisplayName(raw.name == null ? null : String(raw.name))
   const roleRaw = String(raw.role ?? "").trim()
   const role = roleRaw && roleRaw !== name ? roleRaw : ""
   const descRaw = String(raw.description ?? "").trim()
@@ -319,7 +343,7 @@ export function formatRate(rate: number | null): string | null {
 export function formatLastActive(iso: string | null, now = new Date()): string {
   if (!iso) return "No runs yet"
   const at = new Date(iso)
-  if (Number.isNaN(at.getTime())) return "Not reported"
+  if (Number.isNaN(at.getTime())) return "Not available"
   const minutes = Math.round((now.getTime() - at.getTime()) / 60000)
   if (minutes < 1) return "Just now"
   if (minutes < 60) return `${minutes} min ago`

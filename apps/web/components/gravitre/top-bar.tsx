@@ -44,6 +44,7 @@ import {
 import {
   ensureSelectedOrg,
   getSelectedOrgFromStorage,
+  WORKSPACE_RENAMED,
   invalidateOrgCache,
   setSelectedOrgInStorage,
 } from "@/lib/org-context"
@@ -191,8 +192,16 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
       const detail = (event as CustomEvent<AppEnvironment>).detail
       if (detail) setEnvironment(detail)
     }
+    const onRenamed = () => {
+      const name = getSelectedOrgFromStorage()?.name
+      if (name) setOrg(name)
+    }
     window.addEventListener("gravitre:environment-changed", onEnvChange)
-    return () => window.removeEventListener("gravitre:environment-changed", onEnvChange)
+    window.addEventListener(WORKSPACE_RENAMED, onRenamed)
+    return () => {
+      window.removeEventListener("gravitre:environment-changed", onEnvChange)
+      window.removeEventListener(WORKSPACE_RENAMED, onRenamed)
+    }
   }, [])
 
   const selectEnvironment = (next: AppEnvironment) => {
@@ -278,8 +287,8 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                // From sm up, the workspace name gives way before the environment: it truncates (full name on hover and
-                // in the switcher) so the environment control beside it is never clipped by the centre cluster. On phones
+                // From sm up, a long workspace name wraps to two lines (full name on hover and in the switcher), so the
+                // environment control beside it is never clipped by the centre cluster. On phones
                 // the button is an icon-only touch target and keeps its size.
                 className="h-11 gap-1.5 rounded-[4px] px-2.5 text-sm font-medium hover:bg-accent sm:h-8 sm:min-w-0 sm:shrink sm:px-2 sm:text-[13px]"
                 aria-label={`${org}, switch organization`}
@@ -287,7 +296,9 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
                 data-testid="workspace-identity"
               >
                 <Icon name="company" size="md" className="text-muted-foreground sm:hidden" />
-                <span className="hidden min-w-0 max-w-[180px] truncate font-semibold sm:inline">{org}</span>
+                <span className="hidden min-w-0 max-w-[200px] whitespace-normal text-left text-xs font-semibold leading-[1.2] sm:block 2xl:max-w-[280px]">
+                  <span className="line-clamp-2 break-words">{org}</span>
+                </span>
                 <Icon name="caretDown" size="sm" className="text-muted-foreground sm:hidden" />
                 <Icon
                   name="caretDown"
@@ -306,7 +317,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
                     className="gap-2.5"
                   >
                     <OrgMonogram name={memberOrg.name} size="sm" />
-                    <span className="flex-1 truncate">{memberOrg.name}</span>
+                    <span className="min-w-0 flex-1 break-words">{memberOrg.name}</span>
                     {memberOrg.id === orgId ? (
                       <Icon name="check" size="sm" className="text-primary" />
                     ) : null}
@@ -367,15 +378,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
 
           {title && !chromeQuiet ? (
             <>
-              {/* On phones the org chip collapses to an icon, so the page title
-                  is the only text label — show it there too, at a legible size. */}
-              <span
-                className="max-w-[9rem] truncate text-base font-semibold text-foreground sm:hidden"
-                aria-current="page"
-              >
-                {title}
-              </span>
-              {/* md–lg the page H1 carries the name; the crumb returns where the path has room. */}
+              {/* On phones and at lg the page's own H1 carries the name; the crumb shows where the path has room. */}
               <span className="hidden text-muted-foreground/50 md:inline lg:hidden 2xl:inline" aria-hidden>/</span>
               <span
                 className="hidden max-w-[280px] truncate pl-1 text-[13px] font-semibold text-foreground md:block lg:hidden 2xl:block"
@@ -388,7 +391,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
             </>
           ) : title ? (
             <span
-              className="max-w-[12rem] truncate text-sm font-semibold text-foreground"
+              className="line-clamp-2 max-w-[12rem] break-words text-sm font-semibold leading-tight text-foreground"
               aria-current="page"
             >
               {title}

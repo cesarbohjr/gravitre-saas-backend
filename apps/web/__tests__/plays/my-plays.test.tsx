@@ -96,10 +96,10 @@ function confirmButton(label: string): HTMLButtonElement {
 
 async function grantAct() {
   const grant = side().querySelector<HTMLButtonElement>(".pl-side-act button")!
-  expect(grant.textContent).toBe("Grant Act")
+  expect(grant.textContent).toBe("Turn on Act with approval")
   act(() => grant.click())
   await act(async () => {
-    confirmButton("Grant Act").click()
+    confirmButton("Turn on Act with approval").click()
   })
 }
 
@@ -170,7 +170,7 @@ describe("My plays: workspace scope", () => {
 describe("My plays: layout", () => {
   it("explains authority once instead of repeating the tab counts in cards", () => {
     render()
-    expect(host.querySelector("details.pl-howauth summary")?.textContent).toContain("How authority works")
+    expect(host.querySelector("details.pl-howauth summary")?.textContent).toContain("What each level can do")
     expect(host.querySelector(".pl-lvls")).toBeNull()
   })
 
@@ -180,7 +180,7 @@ describe("My plays: layout", () => {
     const children = Array.from(side().children)
     expect(children.indexOf(side().querySelector(".pl-side-act")!)).toBeLessThan(children.indexOf(side().querySelector(".au-ladder")!))
     const rungs = Array.from(side().querySelectorAll(".au-rung span")).map((n) => n.textContent)
-    expect(rungs).toEqual(["Passed", "Current", "Can be granted"])
+    expect(rungs).toEqual(["Included", "Current", "Available"])
   })
 
   it("opens a play's own page on narrow screens, once per click", () => {
@@ -205,8 +205,8 @@ describe("My plays: Play history", () => {
   it("is labelled as the play's own history, never as a goal's results", () => {
     render()
     const section = side().querySelector("section.pl-latest")!
-    expect(section.querySelector(".au-eyebrow")?.textContent).toBe("Play history")
-    expect(section.textContent).toContain("A goal counts only what Gravitre attributes to it.")
+    expect(section.querySelector(".au-eyebrow")?.textContent).toBe("Results")
+    expect(section.textContent).toContain("Only results linked to a goal count toward it.")
     expect(section.textContent).not.toMatch(/goal result|goal progress/i)
   })
 
@@ -225,13 +225,13 @@ describe("My plays: Play history", () => {
   it("says so when a play has no results, without calling a run a result", () => {
     state.entries[OUTCOMES] = { data: { outcomes: [], truthRule: "" } }
     render()
-    expect(side().querySelector(".pl-latest")?.textContent).toContain("A finished run isn't a result")
+    expect(side().querySelector(".pl-latest")?.textContent).toContain("A finished run counts as a result once the connected app confirms it.")
   })
 
   it("names a read failure as a failure", () => {
     state.entries[OUTCOMES] = { error: new Error("boom") }
     render()
-    expect(side().querySelector(".pl-latest [role=alert]")?.textContent).toContain("Couldn't read this play's history")
+    expect(side().querySelector(".pl-latest [role=alert]")?.textContent).toContain("Couldn't load this play's results")
   })
 })
 

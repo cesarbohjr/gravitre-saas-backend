@@ -54,6 +54,7 @@ export function RelationshipsWorkspace({
     nodes.length === 0 && relationships.filter((r) => !r.archived_at).length > 0 && !nodesLoading
 
   const totalCount = relationships.length
+  const isEmpty = filtered.length === 0 && nodes.length === 0
   const shownLabel =
     filtered.length === totalCount
       ? `${filtered.length} ${filtered.length === 1 ? "link" : "links"}`
@@ -63,12 +64,12 @@ export function RelationshipsWorkspace({
     <div className="space-y-4">
       <KnowledgeCard
         id="relationships-guide-heading"
-        title={viewMode === "graph" ? RELATIONSHIPS_GUIDE.title : "How entities link"}
+        title={viewMode === "graph" ? RELATIONSHIPS_GUIDE.title : "Everything Gravitre knows about"}
         titleSize="lg"
         lead={
           viewMode === "graph"
             ? RELATIONSHIPS_GUIDE.lead
-            : "Every link Gravitre learned between two entities, with its evidence and confidence. Select a row to see why it exists."
+            : "Select a row to see why two things are linked."
         }
         padded={false}
         aside={
@@ -103,8 +104,8 @@ export function RelationshipsWorkspace({
         {loading ? (
           <p className="p-6 text-sm text-[color:var(--g-text-muted)]">Loading relationships…</p>
         ) : (
-          <div className={cn("flex flex-col lg:flex-row", viewMode === "graph" && "min-h-[480px]")}>
-            <div className={cn("min-w-0 flex-1", viewMode === "graph" && "min-h-[420px]")}>
+          <div className={cn("flex flex-col lg:flex-row", viewMode === "graph" && !isEmpty && "min-h-[480px]")}>
+            <div className={cn("min-w-0 flex-1", viewMode === "graph" && !isEmpty && "min-h-[420px]")}>
               {viewMode === "graph" ? (
                 <RelationshipGraphCanvas workspace={workspace} />
               ) : (
@@ -144,12 +145,6 @@ export function RelationshipsWorkspace({
             />
           </SheetContent>
         </Sheet>
-      ) : null}
-
-      {!loading && filtered.length === 0 && relationships.length === 0 && nodes.length === 0 ? (
-        <p className="text-center text-sm leading-relaxed text-[color:var(--g-text-muted)]">
-          {RELATIONSHIPS_GUIDE.linksEmpty}
-        </p>
       ) : null}
 
       <AddKnowledgeNodeSheet workspace={workspace} />

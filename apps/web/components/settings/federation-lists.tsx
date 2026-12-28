@@ -1,6 +1,7 @@
 "use client"
 
 /** Kit-styled federation lists (partners, handoffs, grants, delegated tasks). */
+import { plainLabel } from "@/lib/display-names"
 import { useState } from "react"
 import { ArrowRight, Building2, Check, CheckCircle2, Clock, ClipboardList, Plug, Send, ShieldOff, X } from "lucide-react"
 import type { FederationConnectorGrant, FederationDelegatedTask, FederationHandoff } from "@/types/api"
@@ -84,12 +85,12 @@ export function PartnerList({
               <div className="fd-meta" aria-label="Consent">
                 <span className={`gs-chip fd-consent${p.initiatorConsentAt ? " done" : ""}`}>
                   {p.initiatorConsentAt ? <CheckCircle2 size={12} aria-hidden /> : <Clock size={12} aria-hidden />}
-                  Initiator
+                  {weInvited ? "You" : partnerLabel(p)} {p.initiatorConsentAt ? "agreed" : "not yet"}
                 </span>
                 <ArrowRight size={12} aria-hidden />
                 <span className={`gs-chip fd-consent${p.partnerConsentAt ? " done" : ""}`}>
                   {p.partnerConsentAt ? <CheckCircle2 size={12} aria-hidden /> : <Clock size={12} aria-hidden />}
-                  Partner
+                  {weInvited ? partnerLabel(p) : "You"} {p.partnerConsentAt ? "agreed" : "not yet"}
                 </span>
               </div>
               {isAdmin && (ours || p.status === "active") ? (
@@ -135,8 +136,7 @@ export function PartnerList({
           <AlertDialogHeader>
             <AlertDialogTitle>Revoke {revoking ? partnerLabel(revoking) : "this partner"}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Handoffs, connector grants and delegated tasks with this organization stop. You would need to invite
-              them again to work together.
+              Handoffs, shared connectors and delegated tasks with them stop. To work together again, you’d need to invite them again.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -207,9 +207,6 @@ export function HandoffList({
                 <b>{handoffTitle(h)}</b>
                 <span>
                   {outgoing ? "Sent to partner" : "Received from partner"}
-                  {h.fromAgentId || h.toAgentId
-                    ? ` · ${h.fromAgentId ? h.fromAgentId.slice(0, 6) : "org"} to ${h.toAgentId ? h.toAgentId.slice(0, 6) : "partner"}`
-                    : ""}
                 </span>
               </div>
               <SetPill tone={meta.tone} dot live={h.status === "pending_receiver"}>
@@ -256,15 +253,14 @@ export function GrantList({
             <div className="fd-item-top">
               <SetIco icon={Plug} tone="mute" size="xs" />
               <div className="who">
-                <b>{g.label || g.connectorId}</b>
-                <span className="gs-mono">{g.connectorId}</span>
+                <b>{g.label || plainLabel(g.connectorId, "Shared app")}</b>
               </div>
               <SetPill tone={meta.tone}>{meta.label}</SetPill>
             </div>
             <div className="fd-meta">
               {perms.direction === "outgoing" ? "You share" : perms.direction === "incoming" ? "Shared with you" : "Grant"}
               {": "}
-              {(g.allowedActions ?? []).slice(0, 4).join(", ") || "no actions"}
+              {(g.allowedActions ?? []).map((action) => plainLabel(action)).join(", ") || "no actions"}
               {g.expiresAt
                 ? expiresFuture
                   ? ` · expires ${formatDay(g.expiresAt)}`

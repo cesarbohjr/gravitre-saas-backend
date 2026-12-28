@@ -9,6 +9,7 @@ import { GOAL_STATUS_TABS, cadenceLabel, capitalize, departmentLabel, goalMeasur
 import { formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 import { currentShare } from "@/lib/goals/outcome-ledger"
 import { closedLine, measurementStatus, pendingLine } from "@/lib/goals/measurement-status"
+import { NOT_VERIFIED } from "@/lib/goals/objective-measurement"
 import { canPromote, isMeasured, lifecycleAllowed, rowNext, type ProgressRead } from "@/lib/goals/goals-overview"
 import {
   DropdownMenu,
@@ -19,7 +20,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 
 function statusLabel(status: GoalStatus | "unreported"): string {
-  if (status === "unreported") return "Status not reported"
+  if (status === "unreported") return "No status"
   return GOAL_STATUS_TABS.find((t) => t.id === status)?.label ?? capitalize(status)
 }
 
@@ -43,14 +44,14 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
     return (
       <div className="go-prog">
         <p className="go-flag">Needs a number</p>
-        <p className="go-sub2">Gravitre can&rsquo;t count results for a goal without a measure.</p>
+        <p className="go-sub2">Add a number to track progress.</p>
       </div>
     )
   }
   if (!read || read.state === "loading") {
     return (
       <div className="go-prog" aria-busy="true">
-        <p className="go-sub2">Reading verified progress…</p>
+        <p className="go-sub2">Loading progress…</p>
       </div>
     )
   }
@@ -72,10 +73,10 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
       {typeof p.current === "number" ? (
         <p className="go-num">
           <strong>{value(p.current)}</strong>
-          {typeof p.target === "number" ? <span>{primary?.unit === "currency" && (!p.targetCurrency || p.targetCurrency !== primary.currency) ? "target" : "of"} {primary?.unit === "currency" ? (p.targetCurrency ? formatBusinessValue(p.target, primary.unit, p.targetCurrency) : `${formatBusinessValue(p.target, primary.unit)} (currency unspecified)`) : value(p.target)}</span> : null}
+          {typeof p.target === "number" ? <span>{primary?.unit === "currency" && (!p.targetCurrency || p.targetCurrency !== primary.currency) ? "target" : "of"} {primary?.unit === "currency" ? (p.targetCurrency ? formatBusinessValue(p.target, primary.unit, p.targetCurrency) : `${formatBusinessValue(p.target, primary.unit)} (currency not known)`) : value(p.target)}</span> : null}
         </p>
       ) : (
-        <p className="go-flag muted">Not verified yet</p>
+        <p className="go-flag muted">{NOT_VERIFIED}</p>
       )}
       {share !== null ? (
         <div
@@ -89,10 +90,10 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
           <span style={{ width: `${share * 100}%` }} />
         </div>
       ) : null}
-      <p className="go-sub2">
+      <p className="go-sub2 empty:hidden">
         {/* Pending and closed-without-credit are separate states (Core 907b6b3c1): shown apart, never summed. */}
         {[pendingLine(measures), closedLine(measures)].filter(Boolean).join(" · ") ||
-          (typeof p.current === "number" ? "Verified in the source system" : "No verified value from the source system yet")}
+          (typeof p.current === "number" ? "Verified" : "")}
       </p>
     </div>
   )
@@ -161,7 +162,7 @@ export function GoalRow({
         {sub ? <p className="go-sub">{sub}</p> : null}
         {related ? (
           <p className="go-related">
-            Gravitre found related work: {relatedWorkSummary(related)} <Link href={`/assignments/${related.id}`}>Open the assignment</Link>
+            Related work: {relatedWorkSummary(related)} <Link href={`/assignments/${related.id}`}>Open the assignment</Link>
           </p>
         ) : null}
       </div>

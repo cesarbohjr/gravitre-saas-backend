@@ -94,13 +94,12 @@ export function SourceGovernanceSettings({ isAdmin }: { isAdmin: boolean }) {
     <section
       id="customer-data"
       aria-labelledby="source-governance-heading"
-      className="scroll-mt-24 space-y-4 border-t border-divide pt-6"
+      className="gs-card pad scroll-mt-24 space-y-4"
     >
       <div>
         <h3 id="source-governance-heading" className="text-sm font-medium text-foreground">Customer data</h3>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          Whether Gravitre may keep what customers say in your support and sales systems, and how long indexed
-          documents are kept. Off by default.
+          What Gravitre may keep from customers, and for how long. Off by default.
         </p>
       </div>
 
@@ -115,8 +114,7 @@ export function SourceGovernanceSettings({ isAdmin }: { isAdmin: boolean }) {
           <p>Internal chat and messages from your own colleagues are never read for this.</p>
           <p>Disconnecting a system removes what Gravitre kept from it.</p>
           <p>
-            Readings appear in Accounts after a permitted source is connected and synced. Findings can suggest
-            a Gravitre Play or review assignment. Suggestions do not start work or contact customers.{" "}
+            Findings appear in Accounts and can suggest a play or a review. Suggestions never start work or contact customers.{" "}
             <Link href={CONTEXT_HELP_HREF} className="text-foreground underline underline-offset-2">
               How Gravitre uses your context
             </Link>

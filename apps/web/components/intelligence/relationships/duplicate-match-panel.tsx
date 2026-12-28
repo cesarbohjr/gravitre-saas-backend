@@ -27,7 +27,7 @@ export function DuplicateMatchPanel({
         <div className="min-w-0 space-y-1">
           <p className="text-sm font-medium text-[color:var(--g-text-primary)]">Possible match found</p>
           <p className="text-xs leading-relaxed text-[color:var(--g-text-muted)]">
-            Gravitre found similar names in your graph. Review before creating a separate entity.
+            You may already have this one.
           </p>
         </div>
       </div>

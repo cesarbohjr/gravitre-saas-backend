@@ -127,12 +127,12 @@ export function GanttView({
       {rows.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center text-sm text-muted-foreground">
           <Illustration name="moment-focus-time" width={160} className="mb-3" />
-          No scheduled items this month.
+          Nothing scheduled this month.
         </div>
       ) : (
         <div
           className="min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-auto overscroll-x-contain"
-          aria-label="Gantt timeline — scroll horizontally to see all days"
+          aria-label="Timeline. Scroll sideways to see all days"
         >
           <div style={{ width: boardWidth, minWidth: boardWidth }}>
             {/* Header: day columns */}
@@ -171,7 +171,7 @@ export function GanttView({
                   <button
                     type="button"
                     onClick={() => onOpen(row.segments[0].occurrence)}
-                    title="Click to reschedule or edit"
+                    title="Open details"
                     className={cn(
                       "sticky left-0 z-20 flex shrink-0 items-center gap-2 border-r border-border bg-card px-3 py-2.5 text-left transition-colors hover:bg-muted/50",
                       row.item.id === selectedId && "bg-muted",
@@ -179,7 +179,7 @@ export function GanttView({
                     style={{ width: RAIL_WIDTH }}
                   >
                     <KindDot kind={row.item.kind} />
-                    <span className="truncate text-sm font-medium text-foreground">
+                    <span className="min-w-0 break-words text-sm font-medium text-foreground">
                       {row.item.title}
                     </span>
                   </button>
@@ -228,7 +228,7 @@ export function GanttView({
                           key={`${row.item.id}-${segment.startOffset}`}
                           type="button"
                           onClick={() => onOpen(segment.occurrence)}
-                          title={`${row.item.title} · ${rangeText} · click to reschedule or edit`}
+                          title={`${row.item.title} · ${rangeText}`}
                           initial={reduceMotion ? false : { scaleX: 0, opacity: 0 }}
                           animate={{ scaleX: 1, opacity: 1 }}
                           transition={{

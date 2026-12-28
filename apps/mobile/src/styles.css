@@ -14,9 +14,9 @@
   --bs: #efefea; --bd: #e4e4df; --bx: #8f8f87;
   --br: #087a51; --brh: #0a7d53; --brs: #ddf3e8; --brk: #0a6b47; --onbr: #ffffff;
   --sig: #2b59e0; --sigs: #eef2ff; --ap: #e2a33a; --apk: #8a5a06; --aps: #fbf1dc; --dg: #a3333d; --dgk: #8f2a33; --dgs: #fbe9ea; --ondg: #ffffff;
-  --carbon: #141513; --ws: #a8650b; --onws: #ffffff;
+  --carbon: #141513; --ink: #141513; --onink: #ffffff; --sa: #f3fbf7; --ws: #a8650b; --onws: #ffffff;
   --glass: rgba(255, 255, 255, 0.86); --glassline: rgba(20, 21, 19, 0.08); --scrim: rgba(20, 21, 19, 0.28);
-  --grp: var(--s1); --navbar: #ecece6; --sc-h: #e9e9e3; --focus: #2b59e0;
+  --grp: var(--s1); --navbar: #ecece6; --sc-h: #e9e9e3; --focus: #087a51;
   font-family: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   background: var(--cv);
   color: var(--t1);
@@ -29,9 +29,9 @@
     --bs: #2b2f34; --bd: #353a3f; --bx: #6b7177;
     --br: #19c37d; --brh: #34d08f; --brs: #123a2d; --brk: #7fe0b4; --onbr: #05261a;
     --sig: #7aa3e3; --sigs: #1b2638; --ap: #d9a548; --apk: #e6c27f; --aps: #33291a; --dg: #e07272; --dgk: #ec9a9a; --dgs: #3a2023; --ondg: #2b0b0e;
-    --carbon: #0b0c0e; --ws: #d9a548; --onws: #2a1a02;
+    --carbon: #0b0c0e; --ink: #f0f2f4; --onink: #141513; --sa: #123a2d; --ws: #d9a548; --onws: #2a1a02;
     --glass: rgba(38, 42, 47, 0.9); --glassline: rgba(255, 255, 255, 0.1); --scrim: rgba(0, 0, 0, 0.5);
-    --grp: var(--s2); --navbar: var(--s3); --sc-h: #262a2f; --focus: #7aa3e3;
+    --grp: var(--s2); --navbar: var(--s3); --sc-h: #262a2f; --focus: #19c37d;
   }
 }
 
@@ -356,7 +356,7 @@ body:has(.detail-page) .screen { padding-bottom: 24px; }
 .convo .detail-page { display: flex; flex-direction: column; min-height: 100dvh; }
 .cnav { gap: 8px; }
 .cnav-t { flex: 1; min-width: 0; text-align: center; }
-.cnav-t h2 { font-size: 17px; font-weight: 600; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cnav-t h2 { font-size: 17px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .cnav-t h2:focus { outline: none; }
 .cnav-t h2:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .cnav-s { margin: 2px 0 0; color: var(--t2); font-size: 14px; }
@@ -370,7 +370,7 @@ body:has(.detail-page) .screen { padding-bottom: 24px; }
 .chat .msg.ai { display: flex; gap: 12px; align-items: flex-start; }
 .ai-av { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--s1); box-shadow: 0 0 0 1px var(--bd); color: var(--br); flex: none; }
 .ai-body { flex: 1; min-width: 0; display: grid; gap: 10px; }
-.chat .msg.ai .bub { margin: 4px 0 0; font-size: 17px; line-height: 1.45; }
+.chat .msg.ai .bub { white-space: pre-line; overflow-wrap: anywhere; margin: 4px 0 0; font-size: 17px; line-height: 1.45; }
 [data-platform="android"] .chat .msg.ai .bub { margin: 0; padding: 12px 16px; border-radius: 6px 22px 22px 22px; background: var(--s3); }
 [data-platform="android"] .chat .msg.user .bub { border-radius: 22px 22px 6px 22px; }
 .dots { display: inline-flex; gap: 5px; margin: 12px 0 0; }
@@ -670,3 +670,65 @@ button.srow.linkrow { width: 100%; flex-direction: row; align-items: center; gap
 .theme-seg { margin: 10px 0 2px; }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
+
+/*
+ * The founder's page standard, at phone sizes and the same on both platforms: white cards with a line
+ * and a 16 px radius, a pale band that names the card, stat tiles, and buttons with a 12 px radius.
+ */
+.eyebrow { font: 500 11px "Geist Mono", ui-monospace, monospace; letter-spacing: 0.16em; text-transform: uppercase; color: var(--t3); margin: 14px 0 4px; }
+.hero { background: var(--grp); border: 1px solid var(--bd); border-radius: 20px; padding: 14px; }
+.hero-art { display: block; border-radius: 14px; overflow: hidden; background: var(--s2); }
+.hero-art img { display: block; width: 100%; aspect-ratio: 520 / 310; object-fit: cover; }
+.hero .hero-t { margin: 0 0 12px; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; overflow-wrap: anywhere; }
+.hero-t:focus { outline: none; }
+.hero-t:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+.hero .td-week { margin: 12px 0 0; font-size: 15px; }
+.grp, .d-rows, .td-actions, [data-platform="android"] .grp, [data-platform="android"] .d-rows, [data-platform="android"] .td-actions {
+  display: block; background: var(--grp); border: 1px solid var(--bd); border-radius: 16px; overflow: hidden; box-shadow: none;
+}
+[data-platform="android"] .grp > li, [data-platform="android"] .conv-list > li { background: none; border-radius: 0; box-shadow: none; }
+[data-platform="android"] .grp > li + li { border-top: 1px solid var(--bs); }
+[data-platform="android"] .d-row:first-child { border-top: 0; }
+[data-platform="android"] .d-row { padding: 12px 16px; }
+.sec-h:has(+ .grp), .sec-h:has(+ .d-rows), [data-platform="android"] .sec-h:has(+ .grp), [data-platform="android"] .sec-h:has(+ .d-rows) {
+  margin: 16px 0 0; padding: 11px 16px; background: var(--s2); border: 1px solid var(--bd); border-bottom-color: var(--bs);
+  border-radius: 16px 16px 0 0; font-size: 15px; font-weight: 600; color: var(--t1);
+}
+.sec-h:has(+ .grp) + .grp, .sec-h:has(+ .d-rows) + .d-rows,
+[data-platform="android"] .sec-h:has(+ .grp) + .grp, [data-platform="android"] .sec-h:has(+ .d-rows) + .d-rows { border-top: 0; border-radius: 0 0 16px 16px; }
+[data-platform="android"] .sec-h { color: var(--t1); }
+.td-tiles, [data-platform="android"] .td-tiles { gap: 8px; background: none; border-radius: 0; overflow: visible; }
+.td-tiles .td-tile, [data-platform="android"] .td-tiles .td-tile { background: var(--s2); border-radius: 12px; padding: 12px; }
+.td-tiles li + li .td-tile { box-shadow: none; }
+.td-n, [data-platform="android"] .td-n { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+.btn, [data-platform="android"] .btn, .sheet-actions .btn, .sheet-head .btn.danger, .signin-bar .btn, .code-bar .btn { min-height: 44px; border-radius: 12px; font-weight: 600; }
+.btn.primary.ink { background: var(--ink); color: var(--onink); }
+.pill { font-weight: 600; }
+.pill.wait, [data-platform="android"] .pill.wait { border-radius: 999px; font-size: 13px; padding: 4px 11px; }
+.d-title, .top .lt, [data-platform="android"] .d-title, [data-platform="android"] .top .lt { font-weight: 600; letter-spacing: -0.02em; }
+.ag-stats .td-tile, [data-platform="android"] .ag-stats .td-tile { background: var(--grp); border: 1px solid var(--bd); }
+/* The status sits under a title, so a long one keeps the row's full width. */
+.act-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: start; gap: 6px 10px; }
+.act-row .act-time { padding-top: 3px; }
+.act-row .pill { grid-column: 3; justify-self: start; }
+.acct-txt { max-width: 100%; min-width: 0; }
+.acct-mail { overflow-wrap: anywhere; }
+ul.d-rows, ol.d-rows { list-style: none; padding: 0; }
+.ws-txt { min-width: 0; }
+.ws-n { overflow-wrap: anywhere; }
+.ws-list, [data-platform="android"] .ws-list { background: var(--s1); border: 1px solid var(--bd); border-radius: 16px; }
+[data-platform="android"] .ws-list li + li { border-top: 1px solid var(--bs); }
+[data-platform="android"] .ws-row[aria-current="true"] { border-radius: 0; }
+.steps, .code-steps, [data-platform="android"] .steps { border: 1px solid var(--bd); border-radius: 16px; background: var(--grp); }
+/* Numbers and labels start at the same height in every tile, however long the label. */
+.td-tile { justify-content: flex-start; }
+.act-note { margin: -4px 0 8px; }
+.act-row .act-title, .act-row .ap-sub { display: block; }
+/* Android: the card's own line is the only one, and Today's actions are two 44 px buttons. */
+[data-platform="android"] .d-card { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; overflow: visible; }
+[data-platform="android"] .td-actions { display: flex; flex-wrap: wrap; gap: 8px; background: none; border: 0; border-radius: 0; overflow: visible; }
+[data-platform="android"] .td-actions > button { flex: 1 1 140px; width: auto; min-height: 44px; border-radius: 12px; }
+
+/* What was sent, exactly as sent, for whoever is deciding. */
+.exact summary { min-height: 44px; display: flex; align-items: center; font-size: 15px; font-weight: 600; cursor: pointer; }
+.exact pre { margin: 0 0 8px; max-height: 40vh; overflow: auto; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

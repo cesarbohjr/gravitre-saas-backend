@@ -12,7 +12,7 @@
 .ts-btn.sm{min-height:36px;font-size:13px;padding:0 12px;border-radius:9px}
 .ts-card{background:#FFFFFF;border:1px solid #E4E4DF;border-radius:16px}
 .ts-tile{border-radius:12px;padding:12px 14px;background:#F7F7F4;display:flex;flex-direction:column;gap:2px;min-width:0}
-.ts-tile .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ts-tile .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-0.01em;line-height:1.25;overflow-wrap:anywhere}
 .ts-tile .l{font-size:12px;color:#55564F}
 .ts-tile.good{background:#F3FBF7}.ts-tile.good .v,.ts-tile.good .l{color:#0A6B47}
 .ts-tile.bad{background:#F8E4E6}.ts-tile.bad .v,.ts-tile.bad .l{color:#A3333D}
@@ -118,3 +118,16 @@
 .ts-capbox:focus-visible{outline:2px solid #19C37D;outline-offset:2px}
 .ts-savebar{position:sticky;bottom:12px;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px;background:#FFFFFF;border:1px solid #E4E4DF;border-radius:14px;box-shadow:0 8px 24px rgba(20,21,19,.08)}
 .ts-btn:disabled,.ts-btn[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+/* Wide tables and the stages stack on a phone, so no column is cut off. */
+.ts-roletblin{min-width:560px}
+.ts-stages{display:flex;align-items:center;margin-top:18px;overflow-x:auto;padding-bottom:4px}
+@media (max-width:760px){
+  .ts-stages{flex-direction:column;align-items:stretch;gap:10px}.ts-stages .ts-wcard{flex:0 0 auto !important}
+  .ts-stack .ts-tblin{min-width:0}.ts-stack .ts-tr{display:none}
+  .ts-stack .ts-row{grid-template-columns:minmax(0,1fr) auto;padding:14px 16px !important;gap:6px 12px;border-top:1px solid #EFEFEA}
+  .ts-stack .ts-row .ts-td{padding:0}.ts-stack .ts-row .ts-td:first-child{grid-column:1 / -1}
+  .ts-stack .ts-row .ts-when{grid-column:1 / -1}
+  .ts-roletblin{min-width:max(100%,calc(var(--n) * 72px))}
+  .ts-roletbl .ts-tr,.ts-roletbl .ts-row{grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:10px 0;padding:12px 16px !important}
+  .ts-roletbl .ts-tr > :first-child{display:none}.ts-roletbl .ts-row > :first-child{grid-column:1 / -1}
+}

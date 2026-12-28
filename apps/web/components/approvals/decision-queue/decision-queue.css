@@ -2,10 +2,10 @@
 .gv-ws.dq .dq-head { display: flex; align-items: flex-end; gap: 20px; flex-wrap: wrap; padding: 36px 0 24px; }
 .gv-ws.dq .dq-head-copy { flex: 1 1 420px; min-width: 0; }
 .gv-ws.dq .dq-head h1 { margin: 12px 0 0; font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -0.025em; }
-.gv-ws.dq .dq-lead { margin: 10px 0 0; font-size: 17px; line-height: 1.5; color: var(--gv-muted); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gv-ws.dq .dq-lead { margin: 10px 0 0; font-size: 17px; line-height: 1.5; color: var(--gv-muted); display: flex; align-items: baseline; gap: 10px; }
 .gv-ws.dq .dq-lead strong { font-weight: 600; color: var(--gv-text); }
 .gv-ws.dq .dq-lead strong.warn { color: var(--gv-amber-text); }
-.gv-ws.dq .dq-ping { background: var(--gv-amber); width: 9px; height: 9px; }
+.gv-ws.dq .dq-ping { background: var(--gv-amber); width: 9px; height: 9px; flex: 0 0 auto; }
 .gv-ws.dq .dq-ping.sm { width: 7px; height: 7px; }
 .gv-ws.dq .dq-head-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .gv-ws.dq .dq-fresh { font-size: 13px; color: var(--gv-muted); display: inline-flex; align-items: center; gap: 8px; }
@@ -20,9 +20,8 @@
 .gv-ws.dq .dq-item { display: flex; flex-direction: column; align-items: stretch; }
 .gv-ws.dq .dq-item-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--gv-muted); }
 .gv-ws.dq .dq-item-meta.hot { color: var(--gv-red-text); }
-.gv-ws.dq .dq-item-t { font-size: 16px; font-weight: 600; margin-top: 8px; }
+.gv-ws.dq .dq-item-t { font-size: 16px; font-weight: 600; margin-top: 8px; overflow-wrap: anywhere; }
 .gv-ws.dq .dq-item-change { display: block; font-size: 13px; color: var(--gv-text); margin-top: 2px; overflow-wrap: anywhere; }
-.gv-ws.dq .dq-item-tool { font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 12px; color: var(--gv-muted); margin-top: 2px; overflow-wrap: anywhere; }
 .gv-ws.dq .dq-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .gv-ws.dq .dq-card-copy .dq-chips { margin-top: 0; }
 .gv-ws.dq .dq-item-by { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; color: var(--gv-muted); }
@@ -66,11 +65,12 @@
 .gv-ws.dq .dq-steps .b b { font-weight: 500; }
 .gv-ws.dq .dq-steps .b span { font-size: 12px; color: var(--gv-muted); }
 
-.gv-ws.dq .dq-raw { margin-top: 20px; border: 1px solid var(--gv-subtle); border-radius: 10px; }
-.gv-ws.dq .dq-raw summary { padding: 12px 14px; font-size: 14px; font-weight: 500; display: flex; justify-content: space-between; cursor: pointer; list-style: none; }
-.gv-ws.dq .dq-raw summary::-webkit-details-marker { display: none; }
-.gv-ws.dq .dq-raw summary span { color: var(--gv-muted); }
-.gv-ws.dq .dq-raw pre { margin: 0; padding: 14px; background: #0b0c0c; color: #cbcbc3; font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 12px; line-height: 1.6; border-radius: 0 0 10px 10px; overflow-x: auto; max-height: 320px; }
+.gv-ws.dq .dq-plan { padding: 24px 28px; }
+.gv-ws.dq .dq-plan h3 { margin: 0 0 14px; font-size: 16px; font-weight: 600; }
+.gv-ws.dq .dq-plan .dq-steps { margin: 0 0 18px; }
+.gv-ws.dq .dq-more-rows { margin: 18px 0; }
+.gv-ws.dq .dq-raw { border-top: 1px solid var(--gv-subtle); }
+.gv-ws.dq .dq-raw summary { padding: 14px 28px; font-size: 14px; font-weight: 500; cursor: pointer; }
 
 .gv-ws.dq .dq-policy { display: flex; gap: 12px; align-items: flex-start; background: var(--gv-paper-soft); border-radius: 12px; padding: 14px 16px; font-size: 14px; line-height: 1.5; }
 .gv-ws.dq .dq-policy > svg { color: var(--gv-brand-text, var(--gv-brand)); flex: 0 0 auto; margin-top: 1px; }
@@ -98,9 +98,9 @@
 @media (max-width: 760px) {
   .gv-ws.dq .dq-head { padding: 24px 0 16px; }
   .gv-ws.dq .dq-head h1 { font-size: 32px; }
-  .gv-ws.dq .gv-tab { min-width: 50%; padding: 12px 14px; }
+  .gv-ws.dq .gv-tab { flex: 1 1 45%; min-width: 45%; padding: 12px 14px; }
   .gv-ws.dq .gv-tab .n { font-size: 22px; }
-  .gv-ws.dq .dq-card-head, .gv-ws.dq .dq-actions, .gv-ws.dq .dq-cols > section, .gv-ws.dq .dq-foot { padding-left: 16px; padding-right: 16px; }
+  .gv-ws.dq .dq-card-head, .gv-ws.dq .dq-actions, .gv-ws.dq .dq-cols > section, .gv-ws.dq .dq-plan, .gv-ws.dq .dq-raw summary, .gv-ws.dq .dq-foot { padding-left: 16px; padding-right: 16px; }
   .gv-ws.dq .dq-card-copy h2 { font-size: 22px; }
   .gv-ws.dq .dq-foot { display: none; }
 }

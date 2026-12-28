@@ -1,7 +1,7 @@
 "use client"
 
 import { useReducedMotion } from "framer-motion"
-import type { RosterAgent } from "@/lib/agents-roster"
+import { DEPARTMENT_BY_ID, type RosterAgent } from "@/lib/agents-roster"
 import { DEPARTMENT_ICONS } from "@/lib/department-icons"
 import type { AgentDepartmentId } from "@/components/agents/fleet-v4/types"
 import { cn } from "@/lib/utils"
@@ -62,7 +62,7 @@ export function councilSeats(
     })
     return {
       department,
-      departmentLabel: labels.get(department) ?? department,
+      departmentLabel: labels.get(department) ?? DEPARTMENT_BY_ID.get(department)?.name ?? "General",
       agent: pool[0] ?? null,
       involved: focus.length === 0 || focus.includes(department),
     }

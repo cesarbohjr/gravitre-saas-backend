@@ -19,7 +19,6 @@ import { onboardingApi } from "@/lib/api"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { CenteredLoader, LoadingIndicator } from "@/components/gravitre/gravitre-loader"
 import { NucleoClose } from "@/components/icons/nucleo/semantic"
-import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { clearCachedBillingStatus, readCachedBillingStatus, writeCachedBillingStatus } from "@/lib/billing-status-cache"
 import { familyHidesTopBar, isAiHelpRoute, resolvePageFamily } from "@/lib/page-family"
@@ -544,28 +543,20 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
 
           {/* Welcome Banner (after bootstrap) */}
           {meData?.onboarding?.seeded && !welcomeDismissed && (
-            <div className="border-b border-success/30 bg-success/10 px-4 py-3 text-sm text-foreground">
-              <div className="flex items-start justify-between gap-4 max-w-4xl mx-auto">
-                <div>
-                  <p className="font-medium">Welcome to Gravitre!</p>
-                  {/* On a phone this line would take most of the space the page needs. */}
-                  <p className="hidden text-muted-foreground sm:block">
-                    We&apos;ve set up a starter AI team from your role pack. Connect your tools to activate live execution.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button asChild size="sm" variant="default">
-                    <Link href="/agents">Explore agents</Link>
-                  </Button>
-                  <button 
-                    onClick={handleDismissWelcome} 
-                    aria-label="Dismiss welcome banner"
-                    className="p-1 hover:bg-success/20 rounded transition-colors"
-                  >
-                    <NucleoClose size={16} />
-                  </button>
-                </div>
-              </div>
+            <div data-testid="welcome-banner" className="flex min-h-9 items-center justify-between gap-3 border-b border-success/30 bg-success/10 px-4 py-1.5 text-[13px] text-foreground">
+              <span>
+                <span className="font-medium">Welcome to Gravitre.</span>{" "}
+                <span className="hidden sm:inline">Your starter agents are ready.{" "}</span>
+                <Link href="/agents" className="font-medium underline hover:opacity-80">See your agents</Link>
+              </span>
+              <button
+                type="button"
+                onClick={handleDismissWelcome}
+                aria-label="Dismiss welcome banner"
+                className="shrink-0 rounded p-1 transition-colors hover:bg-success/20"
+              >
+                <NucleoClose size={16} />
+              </button>
             </div>
           )}
 
@@ -593,9 +584,15 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
                   )
                 : cn(
                     "overflow-y-auto overflow-x-hidden",
-                    // Clears the mobile bottom nav only. No band is reserved for the AI
-                    // launcher, open or closed: it is a corner card over the page.
+                    // Clears the mobile bottom nav.
                     pathname.includes("/builder") ? "pb-4" : "pb-16 md:pb-0",
+                    // Room at the end of a scrolling page, so its last lines can scroll clear of
+                    // the Ask Gravitre card. It scrolls with the page. Full-height pages own their
+                    // scrolling, and workspace pages (.gv-page) already end with this room.
+                    !pathname.includes("/builder") &&
+                      // shrink-0: a page squeezed to one screen would leave the room lying over its own
+                      // buttons and taking their clicks.
+                      "[&>.gv-ws]:shrink-0 after:pointer-events-none after:block after:h-[72px] after:shrink-0 after:content-[''] md:after:h-[88px] [&:has(.gv-page)]:after:hidden [&:has(>.h-full)]:after:hidden [&:has(>.flex-1)]:after:hidden",
                     // Invisible: keyboard focus scrolls clear of the floating launcher
                     // (WCAG 2.4.11/2.4.12). Mirrors the launcher's own bottom offsets
                     // plus its 60px height and an 8px gap; no band is painted.

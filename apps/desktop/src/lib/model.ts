@@ -2,6 +2,8 @@
  * View models for the desktop screens. Everything is read from what the API
  * returned; a value the backend did not send stays out of the UI.
  */
+import { looksLikeCode, personName, plainLabel } from "@web/lib/display-names"
+import { providerMark } from "./brands"
 import { humanizeToolName } from "./tools"
 import type { ActivityEvent, AgentJob } from "./api"
 
@@ -214,7 +216,7 @@ export function toAssignment(job: AgentJob): Assignment {
   })
   if (status === "running") steps.push({ title: "Working", detail: "In progress", system: "", state: "running" })
   if (status === "waiting") {
-    steps.push({ title: "Your approval", detail: text(r.human_input_prompt) || "Waiting on a decision", system: "", state: "waiting" })
+    steps.push({ title: "Approval", detail: text(r.human_input_prompt) || "Waiting on a decision", system: "", state: "waiting" })
   }
   if (!steps.length) {
     const runState: StepState = status === "done" ? "done" : status === "failed" ? "failed" : "queued"
@@ -250,6 +252,10 @@ export type ActivityTone = "run" | "wait" | "done" | "fail" | "q"
 
 export function activityStatus(e: ActivityEvent): { cls: string; label: string } {
   const s = (e.status || "").toLowerCase()
+  // Core sends "completed" for a run that only partly worked; its own title and summary say so.
+  const said = `${e.title ?? ""} ${e.body ?? ""}`
+  if (s === "partial_success" || (s === "completed" && /partial success|\bchanges confirmed; \d+ failed\b/.test(said))) return { cls: "st-wait", label: "Partly done" }
+  if (s === "verification_inconclusive" || (s === "completed" && /\b[1-9]\d* could not be confirmed/.test(said))) return { cls: "st-wait", label: "Not confirmed" }
   if (["success", "succeeded", "completed", "done", "approved", "ok", "sent", "created", "updated"].includes(s)) {
     return { cls: "st-done", label: s === "approved" ? "Approved" : "Done" }
   }
@@ -258,15 +264,40 @@ export function activityStatus(e: ActivityEvent): { cls: string; label: string }
   }
   if (["pending", "waiting", "pending_approval", "awaiting_approval"].includes(s)) return { cls: "st-wait", label: "Waiting" }
   if (["running", "in_progress", "started"].includes(s)) return { cls: "st-run", label: "Running" }
-  const label = s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ") : (e.source || "Event").replace(/_/g, " ")
-  return { cls: "st-q", label: label.charAt(0).toUpperCase() + label.slice(1) }
+  return { cls: "st-q", label: plainLabel(s, "Recorded") }
 }
 
-const prettyLabel = (s: string) => s.replace(/[_-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+/** An app's name as people know it: "freshservice" → "Freshservice". */
+export function systemName(slug: string): string {
+  return providerMark(slug)?.name ?? plainLabel(slug, "Connected app")
+}
 
-/** The event's title, or its type in sentence case. Shared by desktop and phone. */
+/**
+ * The event's title, or its type in sentence case. Shared by desktop and phone. An agent's title
+ * carries its whole instruction (cut off by Core at 200 characters): the first sentence says what it was.
+ */
 export function activityTitle(e: ActivityEvent): string {
-  return e.title?.trim() || prettyLabel(e.event_type || "Activity").replace(/\b\w/g, (c, i) => (i ? c.toLowerCase() : c))
+  return workflowName(e) ?? eventTitle(e)
+}
+
+/** The workflow a run entry is about, when Core named it. An id is not a name. */
+function workflowName(e: ActivityEvent): string | null {
+  const name = e.entity_type === "workflow_run" ? text(e.metadata?.workflow_name) : ""
+  return name && !looksLikeCode(name) ? name : null
+}
+
+/** What happened, said under the workflow's name; null when the title already says it. */
+export function activityNote(e: ActivityEvent): string | null {
+  if (!workflowName(e)) return null
+  const said = eventTitle(e)
+  return activityStatus(e).label === "Partly done" && !/part(ial|ly)/i.test(said) ? "Workflow run finished partly" : said
+}
+
+function eventTitle(e: ActivityEvent): string {
+  const title = e.title?.trim() || ""
+  if (!title || looksLikeCode(title)) return plainLabel(title || e.event_type, "Activity")
+  if (!/^Agent (started|task completed): /.test(title)) return title
+  return title.replace(/^(Agent [^:]+: .{10,}?[.!?])\s.*$/s, "$1").replace(/[.]$/, "")
 }
 
 export function activitySystems(e: ActivityEvent): string[] {
@@ -275,31 +306,57 @@ export function activitySystems(e: ActivityEvent): string[] {
   return [...new Set([e.integration, ...list].filter(Boolean) as string[])]
 }
 
+/** A reported result in words. A record is read out by field name; its ids and empty fields are left out. */
+function resultText(value: unknown): string {
+  if (value == null) return ""
+  if (typeof value !== "object") {
+    const t = String(value).trim()
+    return looksLikeCode(t) ? plainLabel(t) : t
+  }
+  if (Array.isArray(value)) return value.map(resultText).filter(Boolean).join(", ")
+  return Object.entries(value)
+    .map(([k, v]) => [plainLabel(k), resultText(v)])
+    .filter(([k, v]) => k && v)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(" · ")
+}
+
+/** Core's run summaries, said the way the rest of the app says them. The counts are Core's own. */
+function plainResult(line: string): string {
+  if (/^Agent step \S+ is running\.?$/.test(line)) return "The agent is working on this step."
+  return line
+    .replace(/^All (\d+) changes confirmed in the source systems\.$/, (_, n: string) => `${n} ${n === "1" ? "change" : "changes"} confirmed in the connected app.`)
+    .replace(/^(\d+ of \d+) changes confirmed; (.+)$/, "$1 changes confirmed. $2")
+    .replace(/(\d+) failed and 0 are unconfirmed\./, "$1 failed.")
+    .replace(/\b0 failed and (\d+) are unconfirmed\./, "$1 not confirmed.")
+    .replace(/(\d+) failed and (\d+) are unconfirmed\./, "$1 failed. $2 not confirmed.")
+    .replace(/in the source systems?\b/, "in the connected app")
+}
+
 /** Result lines the event reported: a list when it sent one, otherwise its body. */
 export function activityResults(e: ActivityEvent): string[] {
   const m = e.metadata || {}
   const list = Array.isArray(m.results) ? m.results : Array.isArray(m.changes) ? m.changes : null
-  if (list) return list.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).filter(Boolean)
-  return e.body ? e.body.split(/\n+/).map((l) => l.replace(/^[-•]\s*/, "").trim()).filter(Boolean) : []
+  const lines = list ? list.map(resultText) : (e.body || "").split(/\n+/).map((l) => l.replace(/^[-•]\s*/, "").trim())
+  return lines.map(plainResult).filter(Boolean)
 }
 
 export function activityApproval(e: ActivityEvent): string | null {
   const m = e.metadata || {}
   const v = m.approval_status ?? m.approval ?? null
-  if (typeof v === "string" && v) return prettyLabel(v)
+  if (typeof v === "string" && v) return plainLabel(v)
   if (m.requires_approval === false) return "Not needed"
   return null
 }
 
 export function activityActor(e: ActivityEvent): string {
   const m = e.metadata || {}
-  return (
-    text(m.agent_name) ||
-    text(m.actor_name) ||
-    text(m.user_name) ||
-    text(m.requested_by) ||
-    (e.source ? e.source.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) : "Gravitre")
-  )
+  // An id is somebody Core didn't name: said as a teammate, never printed.
+  const who = text(m.agent_name) || text(m.actor_name) || text(m.user_name) || text(m.requested_by)
+  if (who) return who === "system" ? "Gravitre" : personName(who)
+  if (e.entity_type === "agent") return "An agent"
+  // The feed's other sources are places Gravitre keeps things, not somebody who acted.
+  return /bot$/.test(e.source || "") ? plainLabel(e.source) : "Gravitre"
 }
 
 /** "Step 4 of 4 · waiting on approval", "6 of 14 done", "43%": only what the run reported. */
@@ -317,8 +374,9 @@ export function progressLine(a: Assignment): string {
 export function greeting(name: string | undefined, now = new Date()): string {
   const h = now.getHours()
   const part = h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
-  const first = (name || "").split(" ")[0]
-  return first ? `${part}, ${first}` : part
+  // First name only, and only a real one: an id or a generated login never greets anyone.
+  const first = personName(name, null, "").split(" ")[0]
+  return first && first !== "You" ? `${part}, ${first}` : part
 }
 
 /** "2 min", "1 h", "Yesterday": the age column in lists. */

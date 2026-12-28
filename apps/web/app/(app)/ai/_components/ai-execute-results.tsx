@@ -105,7 +105,7 @@ export function AiExecuteResults({
     return (
       <div className="flex items-center gap-3 rounded-xl border border-border bg-card/60 p-4 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin text-primary" />
-        Analyzing and building an execution plan…
+        Working out a plan
       </div>
     )
   }
@@ -116,10 +116,10 @@ export function AiExecuteResults({
         {job?.result ? <ExecutionModeBadge source={job.result} showMeta /> : null}
         <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
           {toolCount > 0
-            ? `Tools executed · ${toolCount} tool call${toolCount === 1 ? "" : "s"}`
+            ? `${toolCount} step${toolCount === 1 ? "" : "s"} taken`
             : isProcessing
-              ? "Running analysis"
-              : "Analysis ready"}
+              ? "Working"
+              : "Ready"}
         </span>
         {toolsAvailable > 0 ? (
           <span className="ml-auto text-[10px] text-muted-foreground">{toolsAvailable} available</span>
@@ -152,8 +152,8 @@ export function AiExecuteResults({
       />
     ) : (
       <EmptyPanel
-        title="AI Analysis"
-        body="Run a task in Execute mode to populate analysis for what happened and why."
+        title="What Gravitre found"
+        body="Ask Gravitre to do something and what it finds appears here."
       />
     ),
     results: resultSections.length > 0 ? (
@@ -168,7 +168,7 @@ export function AiExecuteResults({
     ) : (
       <EmptyPanel
         title="Results"
-        body="Concise outcomes and evidence will appear here after Gravitre finishes the task."
+        body="Results appear here when the work finishes."
       />
     ),
     prevention: preventionSections.length > 0 ? (
@@ -183,7 +183,7 @@ export function AiExecuteResults({
     ) : (
       <EmptyPanel
         title="Prevention"
-        body="Future prevention guidance appears here once analysis completes."
+        body="Ways to avoid this next time appear here."
       />
     ),
     actions:
@@ -226,7 +226,7 @@ export function AiExecuteResults({
       ) : (
         <EmptyPanel
           title="Suggested actions"
-          body="Action recommendations appear here when Gravitre identifies concrete next steps."
+          body="Next steps appear here when Gravitre has some."
         />
       ),
     plan:
@@ -235,7 +235,7 @@ export function AiExecuteResults({
         <div className="border-b border-border bg-secondary/30 px-5 py-3">
           <h3 className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
             <ArrowRight className="h-3 w-3" />
-            Execution plan
+            Plan
           </h3>
         </div>
         <div className="space-y-4 p-5">
@@ -309,8 +309,8 @@ export function AiExecuteResults({
       </div>
       ) : (
         <EmptyPanel
-          title="Execution plan"
-          body="Step-by-step execution plans appear here for operational fixes and delegated tasks."
+          title="Plan"
+          body="The steps appear here when there is a plan."
         />
       ),
   }

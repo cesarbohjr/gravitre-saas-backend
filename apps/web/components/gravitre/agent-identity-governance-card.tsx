@@ -10,6 +10,12 @@ import { Loader2 } from "lucide-react"
 
 const TRUST_LEVELS = ["read_only", "write_with_approval", "autonomous"] as const
 
+const TRUST_LABEL: Record<(typeof TRUST_LEVELS)[number], string> = {
+  read_only: "Read only",
+  write_with_approval: "Acts with approval",
+  autonomous: "Acts within your rules",
+}
+
 export function AgentIdentityGovernanceCard({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
   const { data, mutate, isLoading, error } = useSWR(
     agentId ? `agent-identity-${agentId}` : null,
@@ -46,34 +52,29 @@ export function AgentIdentityGovernanceCard({ agentId, canEdit }: { agentId: str
 
   return (
     <div className="rounded-xl border border-border bg-card p-5 space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold tracking-tight">Agent identity &amp; governance</h2>
-        <p className="text-sm text-muted-foreground">
-          Spend limits, tool scope, and delegation — enforced via write-authority gates.
-        </p>
-      </div>
+      <h2 className="text-lg font-semibold tracking-tight">Limits</h2>
 
       {isLoading ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading identity record…
+          Loading…
         </div>
       ) : null}
 
       {error ? (
-        <p className="text-sm text-destructive">Could not load agent identity settings.</p>
+        <p className="text-sm text-destructive">Could not load this agent&apos;s limits.</p>
       ) : null}
 
       {usage ? (
         <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-          Today: {usage.actions} actions · ${usage.spendUsd.toFixed(4)} spend
-          {effective?.activeDelegationId ? " · active delegation" : ""}
+          Today: {usage.actions} {usage.actions === 1 ? "action" : "actions"}, ${usage.spendUsd.toFixed(2)} spent
+          {effective?.activeDelegationId ? ". Using permissions from another agent." : ""}
         </div>
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="trust-level">Trust level</Label>
+          <Label htmlFor="trust-level">How much it can do on its own</Label>
           <select
             id="trust-level"
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
@@ -83,7 +84,7 @@ export function AgentIdentityGovernanceCard({ agentId, canEdit }: { agentId: str
           >
             {TRUST_LEVELS.map((level) => (
               <option key={level} value={level}>
-                {level.replace(/_/g, " ")}
+                {TRUST_LABEL[level]}
               </option>
             ))}
           </select>
@@ -107,7 +108,7 @@ export function AgentIdentityGovernanceCard({ agentId, canEdit }: { agentId: str
           />
         </div>
         <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor="tool-patterns">Allowed tool patterns (comma-separated globs)</Label>
+          <Label htmlFor="tool-patterns">Allowed actions, separated by commas</Label>
           <Input
             id="tool-patterns"
             disabled={!canEdit}
@@ -132,16 +133,16 @@ export function AgentIdentityGovernanceCard({ agentId, canEdit }: { agentId: str
             checked={Boolean(draft.canDelegate)}
             onChange={(e) => setForm((f) => ({ ...f, canDelegate: e.target.checked }))}
           />
-          <Label htmlFor="can-delegate">Allow delegation grants to this agent</Label>
+          <Label htmlFor="can-delegate">Other agents can hand this agent their permissions</Label>
         </div>
       </div>
 
       {canEdit ? (
         <Button size="sm" onClick={save} disabled={saving}>
-          {saving ? "Saving…" : identity ? "Update identity" : "Create identity record"}
+          {saving ? "Saving…" : "Save limits"}
         </Button>
       ) : (
-        <p className="text-xs text-muted-foreground">Org admin required to edit identity settings.</p>
+        <p className="text-xs text-muted-foreground">Only an organization admin can change these.</p>
       )}
     </div>
   )

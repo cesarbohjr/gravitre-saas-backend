@@ -52,7 +52,8 @@ test.describe("Top bar environment control at desktop widths", () => {
           await page.setViewportSize({ width, height: 800 })
           const res = await page.goto(`/e2e/shots/${shot}`)
           expect(res?.status()).toBe(200)
-          const button = page.locator('[data-testid="app-top-bar"] button[aria-label^="Environment:"]')
+          // The server's copy stays hidden in the page for a moment while the app takes over; only the shown one counts.
+          const button = page.locator('[data-testid="app-top-bar"] button[aria-label^="Environment:"]').filter({ visible: true })
           await expect(button).toHaveAttribute("aria-label", new RegExp(`^Environment: ${env}\\.`))
           const m = await measure(page)
           expect(m, "top bar and environment control render").not.toBeNull()

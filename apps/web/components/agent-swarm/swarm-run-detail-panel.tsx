@@ -1,5 +1,6 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import { useMemo, useRef, useState } from "react"
 import useSWR from "swr"
 import { formatDistanceToNow } from "date-fns"
@@ -50,11 +51,11 @@ const TERMINAL_SUBTASK = new Set(["completed", "failed", "cancelled"])
 const ACTIVE_RUN = new Set(["pending", "running", "aggregating"])
 
 function formatRelative(iso: string | null | undefined) {
-  if (!iso) return "Not reported"
+  if (!iso) return "Not available"
   try {
     return formatDistanceToNow(new Date(iso), { addSuffix: true })
   } catch {
-    return "Not reported"
+    return "Not available"
   }
 }
 
@@ -153,7 +154,7 @@ export function SwarmRunDetailPanel({
       onMutateList()
     } catch {
       setActionError(
-        "Could not refresh this run. The last reported evidence remains below.",
+        "Could not refresh this run. The last results are below.",
       )
     } finally {
       finish()
@@ -166,15 +167,15 @@ export function SwarmRunDetailPanel({
       await mutate(updated, { revalidate: false })
       if (updated.status === "failed") {
         setActionError(
-          "The council could not produce a recommendation. Review the reported subtask errors.",
+          "The council could not produce a recommendation. Check each agent’s error below.",
         )
       } else if (updated.status === "completed")
-        toast.success("Council result received")
-      else toast.message("Aggregation request accepted")
+        toast.success("Recommendation ready")
+      else toast.message("Agreeing on a recommendation")
       onMutateList()
     } catch {
       setActionError(
-        "Could not aggregate this run. Its existing evidence is retained; try again.",
+        "Could not finish the recommendation. Nothing was lost. Try again.",
       )
     } finally {
       finish()
@@ -190,7 +191,7 @@ export function SwarmRunDetailPanel({
       onMutateList()
     } catch {
       setActionError(
-        "Could not cancel this run. Check its reported status and try again.",
+        "Could not cancel this run. Check its status and try again.",
       )
     } finally {
       finish()
@@ -241,7 +242,7 @@ export function SwarmRunDetailPanel({
                 ) : (
                   <Sparkles className="h-4 w-4 mr-1" />
                 )}
-                Aggregate
+                Get recommendation
               </Button>
             )}
             {canCancel(run) && (
@@ -288,8 +289,7 @@ export function SwarmRunDetailPanel({
             className="space-y-3 border-l-2 border-[color:var(--g-warmth)] pl-3"
           >
             <p className="text-sm">
-              Cancel this run? Completed subtask evidence remains available;
-              in-flight work will be asked to stop.
+              Cancel this run? Finished work is kept. Work in progress will be asked to stop.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -311,8 +311,8 @@ export function SwarmRunDetailPanel({
         ) : null}
         {error ? (
           <WorkSectionErrorCard
-            title="Could not refresh run evidence"
-            message="Previously reported evidence is retained when available."
+            title="Could not refresh this run"
+            message="The last results are kept below."
             onRetry={() => void refresh()}
           />
         ) : null}
@@ -329,11 +329,11 @@ export function SwarmRunDetailPanel({
                 <dd>{formatRelative(run.createdAt)}</dd>
               </div>
               <div>
-                <dt className="text-muted-foreground">Decision</dt>
+                <dt className="text-muted-foreground">How they decide</dt>
                 <dd className="capitalize">
                   {run.decisionMethod
                     ? decisionMethodLabel(run.decisionMethod)
-                    : "Not reported"}
+                    : "Not available"}
                 </dd>
               </div>
               {typeof run.finalConfidence === "number" &&
@@ -341,7 +341,7 @@ export function SwarmRunDetailPanel({
               run.finalConfidence >= 0 &&
               run.finalConfidence <= 1 ? (
                 <div>
-                  <dt className="text-muted-foreground">Council estimate</dt>
+                  <dt className="text-muted-foreground">Council’s own confidence</dt>
                   <dd>{Math.round(run.finalConfidence * 100)}%</dd>
                 </div>
               ) : null}
@@ -361,7 +361,7 @@ export function SwarmRunDetailPanel({
                   STATUS.pending,
                 )}
               >
-                Council is merging agent outputs into a final recommendation…
+                The council is agreeing on a recommendation…
               </div>
             ) : null}
 
@@ -382,15 +382,6 @@ export function SwarmRunDetailPanel({
                 <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
                   {executiveSummary}
                 </p>
-                {typeof run.finalConfidence === "number" &&
-                Number.isFinite(run.finalConfidence) &&
-                run.finalConfidence >= 0 &&
-                run.finalConfidence <= 1 ? (
-                  <p className="text-xs text-muted-foreground">
-                    Reported council estimate; it does not measure execution
-                    verification.
-                  </p>
-                ) : null}
               </section>
             ) : null}
 
@@ -399,7 +390,7 @@ export function SwarmRunDetailPanel({
               executiveSummary ? (
               <details className="border-t border-border py-2">
                 <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
-                  Full reported recommendation
+                  Full recommendation
                 </summary>
                 <pre className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
                   {run.finalRecommendation}
@@ -449,7 +440,7 @@ export function SwarmRunDetailPanel({
                       ) : null}
                       {round.concerns.length > 0 ? (
                         <div className="text-xs text-[color:var(--status-pending)]">
-                          Open concerns: {round.concerns.join(" · ")}
+                          Concerns: {round.concerns.join(" · ")}
                         </div>
                       ) : null}
                     </li>
@@ -461,7 +452,7 @@ export function SwarmRunDetailPanel({
             {dissent.length > 0 ? (
               <section className="rounded-lg border border-dashed border-border/80 p-3 space-y-2">
                 <p className="text-xs font-medium text-muted-foreground">
-                  Alternate views
+                  Where agents disagreed
                 </p>
                 <ul className="space-y-1 text-sm text-muted-foreground">
                   {dissent.map((item) => (
@@ -472,10 +463,10 @@ export function SwarmRunDetailPanel({
             ) : null}
 
             {run.subtasks === undefined ? (
-              <p className={TYPE.bodyMuted}>Subtask evidence not reported.</p>
+              <p className={TYPE.bodyMuted}>Each agent’s part isn’t available.</p>
             ) : run.subtasks.length === 0 ? (
               <p className={TYPE.bodyMuted}>
-                No subtasks returned for this run.
+                No agent has done any work in this run yet.
               </p>
             ) : (
               <SubagentToolGroup count={run.subtasks.length}>
@@ -512,7 +503,7 @@ function SubtaskCard({
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 font-medium">
           <DepartmentIcon department={departmentOf({ id: subtask.agentId, name: agentName })} size="xs" />
-          {agentName ?? `Agent ${subtask.agentId.slice(0, 8)}`}
+          {agentName ? agentDisplayName(agentName) : "An agent no longer on your team"}
         </span>
         <SwarmSubtaskStatusBadge status={subtask.status} />
       </div>
@@ -527,16 +518,6 @@ function SubtaskCard({
           </div>
           <p className="leading-relaxed">{summary}</p>
         </div>
-      ) : null}
-      {subtask.result ? (
-        <details className="border-t border-border pt-2">
-          <summary className="min-h-11 cursor-pointer py-3 text-sm">
-            Full reported result
-          </summary>
-          <pre className="whitespace-pre-wrap break-words text-xs text-muted-foreground">
-            {JSON.stringify(subtask.result, null, 2)}
-          </pre>
-        </details>
       ) : null}
       {subtask.errorMessage ? (
         <p className="text-destructive text-xs">{subtask.errorMessage}</p>

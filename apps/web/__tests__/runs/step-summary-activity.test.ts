@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { summarizeActivityLog, summarizeStepActivity, summarizeStepError } from "@/lib/runs/step-summary"
+import { summarizeActivityLog, summarizeStepActivity, summarizeStepError, summarizeStepPayload } from "@/lib/runs/step-summary"
 
 describe("summarizeActivityLog", () => {
   it("turns execution-engine JSON into readable facts", () => {
@@ -27,9 +27,11 @@ describe("summarizeActivityLog", () => {
     const summary = summarizeActivityLog(raw)
     expect(summary.isStructured).toBe(true)
     expect(summary.headline).toMatch(/no contact records/i)
-    expect(summary.facts.some((f) => f.label === "Upstream inputs" && /none/i.test(f.value))).toBe(true)
+    expect(summary.facts.some((f) => f.label === "From earlier steps" && /none/i.test(f.value))).toBe(true)
     expect(summary.facts.some((f) => f.label === "Action")).toBe(true)
-    expect(summary.facts.some((f) => f.label === "Bindings")).toBe(true)
+    expect(summary.facts.some((f) => f.label === "Values used")).toBe(true)
+    // Stored names and ids stay out of what people read.
+    expect(JSON.stringify([summary.headline, summary.facts])).not.toMatch(/clay\.crm|invoke_tool|enriched_records|\$/)
   })
 
   it("summarizeStepActivity handles array logs", () => {
@@ -42,13 +44,25 @@ describe("summarizeActivityLog", () => {
     ])
     expect(rows).toHaveLength(1)
     expect(rows[0].isStructured).toBe(true)
-    expect(rows[0].facts.some((f) => f.label === "Upstream inputs" && f.value.includes("1"))).toBe(true)
+    expect(rows[0].facts.some((f) => f.label === "From earlier steps" && f.value.includes("1"))).toBe(true)
   })
 
   it("translates clay.crm.sync missing records errors", () => {
     const err = summarizeStepError("clay.crm.sync requires records or record")
     expect(err?.title).toMatch(/no contact records/i)
     expect(err?.fix).toBeTruthy()
+  })
+})
+
+describe("codes and ids in what a step recorded", () => {
+  it("reads stored keys as words and never shows an id", () => {
+    const run = "f1ebbc9d-73c7-4c09-869e-8df919288005"
+    expect(summarizeStepError("record_refused")?.title).toBe("Record refused")
+    expect(summarizeStepError(`Run ${run} failed.`)?.title).toBe("Run failed.")
+    expect(summarizeStepError('{"code":"x"}')?.title).toBe("This step didn’t finish.")
+    const read = JSON.stringify(summarizeStepPayload({ ticket_status: "closed_won", workflow_id: run }))
+    expect(read).toContain("Ticket status: Closed won")
+    expect(read).not.toContain(run)
   })
 })
 

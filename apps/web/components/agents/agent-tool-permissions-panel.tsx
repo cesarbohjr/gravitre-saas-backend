@@ -8,14 +8,15 @@ import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { appDisplayName, permissionPhrase } from "@/lib/agents-roster"
 import { connectorsApi } from "@/lib/api"
 import { agentToolPermissionsApi, type AgentToolPermission } from "@/lib/agent-tool-permissions"
 
-const formatDate = (value: string | null) => value ? new Date(value).toLocaleString() : "No expiry"
+const formatDate = (value: string | null) => value ? new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never"
 
 function permissionStatus(permission: AgentToolPermission) {
   return permission.expiresAt && new Date(permission.expiresAt).getTime() <= Date.now()
-    ? "Expired" : "Granted"
+    ? "Ended" : "Active"
 }
 
 /** Existing agent Governance tab: live, per-agent, admin-only connector permission management. */
@@ -52,13 +53,18 @@ export function AgentToolPermissionsPanel({
   const hours = Number(expiryHours)
   const validHours = Number.isFinite(hours) && hours > 0 && hours <= 720
 
+  const appName = (permission: AgentToolPermission) => {
+    const connector = connected.find((c) => c.id === permission.connectorId)
+    return connector?.name || (permission.connectorType ? appDisplayName(permission.connectorType) : "App")
+  }
+
   async function grant() {
     if (!canEdit || !selected || !validScopes || !validHours) return
     if (
       !(await confirmDialog({
-        title: `Grant access to ${selected.name} for ${hours} hour(s)?`,
-        description: `Scopes: ${scopes.join(", ")}. Confirm only permissions required for its task.`,
-        confirmLabel: "Grant access",
+        title: `Give access to ${selected.name} for ${hours} ${hours === 1 ? "hour" : "hours"}?`,
+        description: `${agentName || "This agent"} will be able to use: ${scopes.map(permissionPhrase).join(", ")}.`,
+        confirmLabel: "Give access",
         tone: "default",
       }))
     )
@@ -73,14 +79,14 @@ export function AgentToolPermissionsPanel({
       await mutate()
       setScopesText("")
       setConnectorId("")
-      toast.success("Agent connector permission granted")
+      toast.success("Access given")
     } catch (reason) {
       const failure = classifyWriteFailure(reason)
       if (failure.kind === "refused" || failure.kind === "not_sent") {
-        toast.error(saveFailureMessage(reason, "Gravitre refused this grant").message)
+        toast.error(saveFailureMessage(reason, "Gravitre didn't give access").message)
       } else {
         // Access may have been granted: never invite a second grant before the list is read back.
-        toast.error("We couldn't confirm whether access was granted. Check the grants below before granting again.")
+        toast.error("We couldn't confirm whether access was given. Check the list below before trying again.")
         void mutate()
       }
     } finally {
@@ -90,14 +96,14 @@ export function AgentToolPermissionsPanel({
 
   async function revoke(permission: AgentToolPermission) {
     if (!canEdit) return
-    const app = permission.connectorType || connected.find((c) => c.id === permission.connectorId)?.name || "connector"
+    const app = appName(permission)
     const count = permission.scopes.length
     const who = agentName || "This agent"
     if (
       !(await confirmDialog({
-        title: `Revoke ${app} access?`,
-        description: `${who} loses ${count === 1 ? "its" : `all ${count}`} ${app} scope${count === 1 ? "" : "s"} now. Runs in progress that read ${app} will fail.`,
-        confirmLabel: "Revoke",
+        title: `Remove ${app} access?`,
+        description: `${who} loses ${count === 1 ? "its" : `all ${count}`} ${app} permission${count === 1 ? "" : "s"} now. Runs in progress that read ${app} will fail.`,
+        confirmLabel: "Remove access",
         cancelLabel: "Keep access",
       }))
     )
@@ -106,19 +112,19 @@ export function AgentToolPermissionsPanel({
     try {
       await agentToolPermissionsApi.revoke(agentId, permission.id)
       await mutate()
-      toast.success(`${app} access revoked`, { eyebrow: `${app} · Access` })
+      toast.success(`${app} access removed`, { eyebrow: `${app} · Access` })
     } catch (reason) {
       const failure = classifyWriteFailure(reason)
       if (failure.kind === "refused" || failure.kind === "not_sent") {
-        toast.error(`Couldn’t revoke ${app} access`, {
+        toast.error(`Couldn’t remove ${app} access`, {
           eyebrow: `${app} · Access`,
-          description: saveFailureMessage(reason, "Gravitre refused this revoke").message,
+          description: saveFailureMessage(reason, "Gravitre didn't remove this access").message,
         })
       } else {
         // The agent may already have lost access: read the grants back rather than say it's unchanged.
-        toast.error(`We couldn’t confirm whether ${app} access was revoked`, {
+        toast.error(`We couldn’t confirm whether ${app} access was removed`, {
           eyebrow: `${app} · Access`,
-          description: "Check the grants below before trying again.",
+          description: "Check the list below before trying again.",
         })
         void mutate()
       }
@@ -130,68 +136,66 @@ export function AgentToolPermissionsPanel({
   return (
     <section className="space-y-4 rounded-xl border border-border bg-card p-5" aria-labelledby="agent-tool-permissions-heading">
       <div>
-        <h2 id="agent-tool-permissions-heading" className="text-lg font-semibold">Connector tool permissions</h2>
+        <h2 id="agent-tool-permissions-heading" className="text-lg font-semibold">Temporary app access</h2>
         <p className="text-sm text-muted-foreground">
-          Explicit agent-level access to connected systems. Connector availability does not imply permission.
-          These grants are additional to identity, organization and human-approval policies.
+          Give this agent specific permissions in an app for a limited time. Approval rules still apply.
         </p>
       </div>
       {!canEdit ? (
-        <p className="text-sm text-muted-foreground">Organization admin access is required to view or change tool grants.</p>
+        <p className="text-sm text-muted-foreground">Only an organization admin can see or change this.</p>
       ) : (
         <>
-          {isLoading && <p role="status" className="text-sm text-muted-foreground">Loading current grants…</p>}
+          {isLoading && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
           {error && <p role="alert" className="text-sm text-destructive">
-            Could not load grants. {error instanceof Error ? error.message : ""}
+            Could not load access. {error instanceof Error ? error.message : ""}
           </p>}
           {!isLoading && !error && (
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold">Current grants</h3>
+              <h3 className="text-sm font-semibold">Current access</h3>
               {(permissions ?? []).length === 0 && (
-                <p className="text-sm text-muted-foreground">No explicit connector tool permissions recorded.</p>
+                <p className="text-sm text-muted-foreground">None yet.</p>
               )}
               {(permissions ?? []).map((permission) => (
                 <div key={permission.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-3">
                   <div className="min-w-0 space-y-1">
-                    <p className="text-sm font-medium">{permission.connectorType || connected.find((c) => c.id === permission.connectorId)?.name || "Connector"} · {permissionStatus(permission)}</p>
-                    <p className="break-all text-xs text-muted-foreground">Connector: {permission.connectorId || "Type scoped"}</p>
-                    <p className="break-words text-xs text-muted-foreground">Scopes: {permission.scopes.join(", ")}</p>
-                    <p className="text-xs text-muted-foreground">Expires: {formatDate(permission.expiresAt)}</p>
+                    <p className="text-sm font-medium">{appName(permission)} · {permissionStatus(permission)}</p>
+                    <p className="break-words text-xs text-muted-foreground">{permission.connectorId ? "" : "Every connection to this app. "}{permission.scopes.map(permissionPhrase).join(", ")}</p>
+                    <p className="text-xs text-muted-foreground">Ends: {formatDate(permission.expiresAt)}</p>
                   </div>
                   <Button type="button" size="sm" variant="outline" disabled={busy}
-                    onClick={() => void revoke(permission)}>Revoke</Button>
+                    aria-label={`Remove ${appName(permission)} access`} onClick={() => void revoke(permission)}>Remove</Button>
                 </div>
               ))}
             </div>
           )}
           <div className="space-y-3 border-t border-border pt-4">
-            <h3 className="text-sm font-semibold">Grant a limited permission</h3>
-            {connectorError && <p role="alert" className="text-sm text-destructive">Unable to load connected systems.</p>}
+            <h3 className="text-sm font-semibold">Give access</h3>
+            {connectorError && <p role="alert" className="text-sm text-destructive">Could not load your apps.</p>}
             <div className="space-y-1">
-              <Label htmlFor="agent-permission-connector">Connected system</Label>
+              <Label htmlFor="agent-permission-connector">App</Label>
               <select id="agent-permission-connector" value={connectorId}
                 onChange={(event) => setConnectorId(event.target.value)} disabled={busy || connected.length === 0}
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-                <option value="">Select an active connection</option>
+                <option value="">Choose an app</option>
                 {connected.map((connector) => (
-                  <option key={connector.id} value={connector.id}>{connector.name} ({connector.vendor})</option>
+                  <option key={connector.id} value={connector.id}>{connector.name}</option>
                 ))}
               </select>
-              {connected.length === 0 && !connectorError && <p className="text-xs text-muted-foreground">Connect a system before granting agent access.</p>}
+              {connected.length === 0 && !connectorError && <p className="text-xs text-muted-foreground">Connect an app first.</p>}
             </div>
             <div className="space-y-1">
-              <Label htmlFor="agent-permission-scopes">Allowed scopes (comma-separated)</Label>
+              <Label htmlFor="agent-permission-scopes">Permissions, separated by commas</Label>
               <Input id="agent-permission-scopes" value={scopesText} disabled={busy}
                 placeholder="e.g. contacts.read" onChange={(event) => setScopesText(event.target.value)} />
-              <p className="text-xs text-muted-foreground">Specify only supported, required scopes. Wildcard grants are not offered.</p>
+              <p className="text-xs text-muted-foreground">Use the app&apos;s own permission names. Wildcards (*) aren&apos;t allowed.</p>
             </div>
             <div className="space-y-1">
-              <Label htmlFor="agent-permission-expiry">Expires in hours (1–720)</Label>
+              <Label htmlFor="agent-permission-expiry">Ends after (hours, up to 720)</Label>
               <Input id="agent-permission-expiry" type="number" min={1} max={720} step={1}
                 value={expiryHours} disabled={busy} onChange={(event) => setExpiryHours(event.target.value)} />
             </div>
             <Button type="button" size="sm" disabled={busy || !selected || !validScopes || !validHours}
-              onClick={() => void grant()}>Grant permission</Button>
+              onClick={() => void grant()}>Give access</Button>
           </div>
         </>
       )}

@@ -38,7 +38,7 @@ for (const scheme of schemes) {
     // In-input pills: idle + You + Gravitre (11a/11b).
     await page.getByText("You", { exact: true }).first().waitFor({ timeout: 20000 })
     await page.getByText("Gravitre", { exact: true }).first().waitFor({ timeout: 20000 })
-    await page.getByText("Ask, delegate, or search…").first().waitFor({ timeout: 20000 })
+    await page.getByTestId("composer-placeholder").filter({ hasText: "Ask Gravitre" }).first().waitFor({ timeout: 20000 })
     await page.getByText("Atlas").first().waitFor({ timeout: 20000 })
 
     const selected = await page

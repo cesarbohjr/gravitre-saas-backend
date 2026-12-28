@@ -1,5 +1,6 @@
 "use client"
 
+import { plainLabel } from "@/lib/display-names"
 import { useRef, useState } from "react"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import Link from "next/link"
@@ -95,7 +96,7 @@ function TransferHero({
             Payout transfer rate
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Share of your earnings already transferred via Stripe Connect.
+            Earnings already paid to you.
           </p>
         </div>
         <Badge
@@ -126,7 +127,7 @@ function RevenueMixBar({
   if (total <= 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        No gross revenue recorded yet across connector usage or paid assets.
+        No revenue yet.
       </p>
     )
   }
@@ -251,7 +252,7 @@ function RecentPayoutsList({ rows }: { rows: MarketplaceAssetPayoutRow[] }) {
       {rows.map((row) => (
         <li key={row.id} className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="truncate">
+            <p className="break-words">
               {row.assetTitle ?? row.assetSlug ?? "Asset"}
             </p>
             <p className="text-xs text-muted-foreground">
@@ -263,8 +264,7 @@ function RecentPayoutsList({ rows }: { rows: MarketplaceAssetPayoutRow[] }) {
               {formatUsd(row.partnerEarningsCents)}
             </span>
             <Badge variant={payoutStatusVariant(row.status)}>
-              {row.status}
-            </Badge>
+              {plainLabel(row.status)} </Badge>
           </div>
         </li>
       ))}
@@ -285,7 +285,7 @@ function RecentUsageList({ rows }: { rows: MarketplaceUsageEvent[] }) {
       {rows.map((row) => (
         <li key={row.id} className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="truncate font-mono text-xs">{row.action}</p>
+            <p className="break-words text-xs">{plainLabel(row.action, "Action")}</p>
             <p className="text-xs text-muted-foreground">
               {formatDate(row.createdAt)}
             </p>
@@ -294,7 +294,7 @@ function RecentUsageList({ rows }: { rows: MarketplaceUsageEvent[] }) {
             <span className="tabular-nums">
               {formatUsd(row.partnerEarningsCents)}
             </span>
-            <Badge variant="outline">{row.transferStatus}</Badge>
+            <Badge variant="outline">{plainLabel(row.transferStatus)}</Badge>
           </div>
         </li>
       ))}
@@ -310,8 +310,7 @@ function EmptyRevenueState() {
         No publisher revenue yet
       </p>
       <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-        Onboard as a publisher, list paid assets or connector pricing, and sync
-        payouts once sales occur.
+        Earnings appear after your first sale.
       </p>
       <div className="mt-4 flex flex-wrap justify-center gap-2">
         <Button size="sm" asChild>
@@ -416,8 +415,8 @@ export default function MarketplacePublisherAnalyticsPage() {
           title="Publisher revenue analytics"
           description={
             publisherName
-              ? `${publisherName} — connector usage and paid unified asset sales.`
-              : "Combined connector usage and paid unified asset sales for your organization."
+              ? `${publisherName}: connector use and sales.`
+              : "Earnings from connectors and sales."
           }
           icon={<TrendingUp className="h-5 w-5" />}
           actions={
@@ -451,7 +450,7 @@ export default function MarketplacePublisherAnalyticsPage() {
           {error ? (
             <WorkSectionErrorCard
               title="Could not refresh publisher revenue"
-              message="Loaded charts and evidence remain available."
+              message="You're seeing the last loaded figures."
               onRetry={() => void mutate()}
             />
           ) : null}
@@ -498,8 +497,7 @@ export default function MarketplacePublisherAnalyticsPage() {
                     Revenue mix
                   </h2>
                   <p className="mb-4 text-xs text-muted-foreground">
-                    Gross revenue split between connector usage and paid asset
-                    sales.
+                    Connector use and sales.
                   </p>
                   <RevenueMixBar
                     connectorGross={connector?.grossCents ?? 0}
@@ -529,7 +527,7 @@ export default function MarketplacePublisherAnalyticsPage() {
                         </div>
                         <div>
                           <dt className="text-muted-foreground">
-                            Usage events
+                            Times used
                           </dt>
                           <dd className="font-medium tabular-nums">
                             {connector.usageEventCount ?? 0}
@@ -598,7 +596,7 @@ export default function MarketplacePublisherAnalyticsPage() {
                     value={String(data.adoption.totalInstalls)}
                   />
                   <MoneyCard
-                    label="Usage events"
+                    label="Times used"
                     value={String(data.adoption.usageEventCount)}
                   />
                   <MoneyCard
@@ -608,13 +606,13 @@ export default function MarketplacePublisherAnalyticsPage() {
                 </div>
 
                 <TopAssetsTable
-                  title="Top earning assets (your org)"
+                  title="Your top listings"
                   rows={data.topAssetsByEarnings}
                 />
 
                 {isPlatformAdmin && data.platformTopAssets?.length ? (
                   <TopAssetsTable
-                    title="Platform top earning assets"
+                    title="Top listings on Gravitre"
                     rows={data.platformTopAssets}
                   />
                 ) : null}

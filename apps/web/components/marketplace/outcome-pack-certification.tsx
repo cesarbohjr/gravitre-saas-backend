@@ -44,7 +44,7 @@ function CertificationPanel({ assetRef, orgId }: { assetRef: string; orgId: stri
       const result: RunResult = await response.json()
       setReport(result.report)
       setResult(result)
-      setMessage(mode === "install" ? "Internal draft prepared in OBSERVE mode. Open Plays to configure inputs and run through the normal approval gates." : mode === "fixture" ? "Configuration checked. Production evidence is still required." : "Production evidence collected. Review the current publication status.")
+      setMessage(mode === "install" ? "Draft installed. It only watches for now. Open Plays to set it up." : mode === "fixture" ? "Setup checked. Verified results are still needed." : "Results collected. Check the status below.")
       await mutate()
     } catch (cause) {
       setMessage(formatUnknownError(cause))
@@ -55,18 +55,18 @@ function CertificationPanel({ assetRef, orgId }: { assetRef: string; orgId: stri
   }
 
   return <section aria-label="Outcome Pack certification" className="space-y-3 rounded-md border p-3">
-    <h4 className="text-sm font-semibold">Publication evidence</h4>
-    <p role="status" className="text-sm">{error ? "Evidence unavailable. Retry before publication." : !data ? "Checking current evidence…" : ready ? "Production evidence verified for this configuration." : "Production evidence required before publication."}</p>
+    <h4 className="text-sm font-semibold">Ready to publish?</h4>
+    <p role="status" className="text-sm">{error ? "Couldn't check. Try again before publishing." : !data ? "Checking…" : ready ? "Results are verified for this setup." : "Verified results are needed before you can publish."}</p>
     <div className="flex flex-wrap gap-2">
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => void run("install")}>Prepare internal draft</Button>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => void run("fixture")}>Check configuration</Button>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => void run("production")}>Collect production evidence</Button>
-      {error ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => void mutate()}>Retry status</Button> : null}
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void run("install")}>Install a draft</Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void run("fixture")}>Check setup</Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void run("production")}>Collect results</Button>
+      {error ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => void mutate()}>Check again</Button> : null}
     </div>
-    <p className="text-xs text-muted-foreground">Checks inspect existing evidence. Publication still requires the normal approval review.</p>
+    <p className="text-xs text-muted-foreground">Publishing still needs approval.</p>
     {message ? <p role="status" className="text-sm">{message}</p> : null}
     {result?.installation ? <Link className="text-sm underline" href="/plays">Open installed Plays</Link> : null}
-    {result?.scenarios?.checks ? <ul className="list-disc pl-5 text-sm">{Object.entries(result.scenarios.checks).map(([key, passed]) => <li key={key}>{key.replace(/_passed$/, "").replaceAll("_", " ")}: {passed ? "Verified" : "Evidence required"}</li>)}</ul> : null}
+    {result?.scenarios?.checks ? <ul className="list-disc pl-5 text-sm">{Object.entries(result.scenarios.checks).map(([key, passed]) => <li key={key}>{key.replace(/_passed$/, "").replaceAll("_", " ")}: {passed ? "Verified" : "Needed"}</li>)}</ul> : null}
     {(report ?? certificate?.report)?.findings?.length ? <ul className="list-disc pl-5 text-sm">{(report ?? certificate?.report)?.findings?.map((finding, index) => <li key={`${finding.code}-${index}`}>{finding.message}</li>)}</ul> : null}
   </section>
 }

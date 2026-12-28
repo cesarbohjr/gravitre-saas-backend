@@ -64,7 +64,7 @@ import {
 
 function formatRelativeTime(dateStr: string): string {
   const date = new Date(dateStr)
-  if (!Number.isFinite(date.getTime()) || date.getTime() > Date.now()) return "Not reported"
+  if (!Number.isFinite(date.getTime()) || date.getTime() > Date.now()) return ""
   const now = new Date()
   const diffMs = now.getTime() - date.getTime()
   const diffMins = Math.floor(diffMs / 60000)

@@ -116,7 +116,7 @@ describe("the ledger says what it can't show", () => {
     const notes = ledgerNotes({ linkedRecords: linked, attributionStatus: "partial" }, buildLedger(linked))
     expect(notes.join(" ")).toMatch(/newest 50 runs/)
     expect(notes.join(" ")).toMatch(/more decisions than are listed/)
-    expect(notes.join(" ")).toMatch(/confirmed total is incomplete/)
+    expect(notes.join(" ")).toMatch(/total from this goal's runs is incomplete/)
     expect(notes.join(" ")).toMatch(/raise or lower/)
     expect(notes.join(" ")).not.toMatch(/minimum|at least/i)
   })
@@ -182,7 +182,10 @@ describe("next step", () => {
     // Core 3974b89f: pending is per measurement, so a waiting action may already be partly credited.
     const wait = nextAction({ progress: progress({ actionsAwaitingVerification: 2 }), runs: [] })
     expect(wait).toMatchObject({ title: "2 actions are still being confirmed" })
-    expect(wait.detail).toBe("Each result counts once the source system confirms it. Nothing to do yet.")
+    expect(wait.detail).toBe("Nothing to do yet. Each result counts once it's confirmed.")
+    expect(nextAction({ progress: progress({ actionsAwaitingVerification: 1, measurementsAwaitingVerification: 5 }), runs: [] })).toMatchObject({
+      title: "5 results are still being confirmed", detail: "Nothing to do yet. One change can have several results. Each counts once it's confirmed.",
+    })
     expect(nextAction({ progress: progress(), runs: [] }).kind).toBe("start")
   })
 })
@@ -245,9 +248,15 @@ describe("inconclusive, paused and flagged runs (directive 7656536360 items 1-3)
     expect(filterLedger([r], "problems")).toHaveLength(0)
     expect(nextAction({ progress: noTarget, runs: [r] }).kind).not.toBe("problem")
   })
+  it("asks for a ticket only when it's known that nothing has run yet", () => {
+    const plan = [{ playKey: "p", name: "SLA Rescue", status: "ready", capabilityActions: { t: "freshservice.tickets.update_status" } }]
+    const next = (status: string) => nextAction({ progress: { ...noTarget, plan, linkedRecords: { status, truncated: false, runs: [] } } as never, runs: [] }).title
+    expect(next("available")).toBe("Choose the ticket to change")
+    expect(next("unavailable")).toBe("Start the plan")
+  })
   it("flagged_for_review is not a decision waiting on this person", () => {
     const r = row("flagged_for_review")
     expect([r.kind, RUN_LABEL[r.kind], r.pendingApprovalIds]).toEqual(["flagged", "Flagged for review", []])
-    expect(nextAction({ progress: noTarget, runs: [r] })).toMatchObject({ kind: "problem", title: "A run is flagged for review", cta: "See the run" })
+    expect(nextAction({ progress: noTarget, runs: [r] })).toMatchObject({ kind: "problem", title: "A run is held for review", cta: "See the run" })
   })
 })

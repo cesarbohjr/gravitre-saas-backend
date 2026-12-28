@@ -5,15 +5,16 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
 import useSWR from "swr"
-import { AgentCapabilitiesCard } from "@/components/gravitre/agent-capabilities-card"
+import { AgentConnectorRecommendations } from "@/components/connectors/agent-connector-recommendations"
 import { AgentReferenceFoldersPanel } from "@/components/agents/agent-reference-folders-panel"
-import { AgentSurfaceSwitch } from "@/components/agents/agent-surface-switch"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { GravitreEmpty } from "@/components/gravitre/nodus-product"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { Illustration } from "@/components/gravitre/illustration"
 import { Button } from "@/components/ui/button"
-import { Icon, type IconName } from "@/lib/icons"
+import { Icon } from "@/lib/icons"
+import { ProviderLogo } from "@/components/gravitre/provider-logo"
+import { agentDisplayName, appDisplayName } from "@/lib/agents-roster"
 import { AskGravitreSummonButton } from "@/components/intelligence/ask-gravitre-summon-button"
 import { usePublishGravitreAISelection } from "@/components/gravitre/ai-workspace-provider"
 import { cn } from "@/lib/utils"
@@ -28,19 +29,17 @@ import {
 } from "@/components/gravitre/agent-profile-editors"
 import { CenteredLoader } from "@/components/gravitre/gravitre-loader"
 import type { Agent as ApiAgent, AgentStatus } from "@/types/api"
-import { OPERATIONAL_METHODOLOGY_SHORT } from "@/lib/outcome-labels"
 import { responseStyleLabel } from "@/lib/agent-response-style"
 import { voiceProfileIsConfigured } from "@/lib/voice-configure-gate"
 import { AgentIdentityGovernanceCard } from "@/components/gravitre/agent-identity-governance-card"
 import { AgentToolPermissionsPanel } from "@/components/agents/agent-tool-permissions-panel"
-import { AgentAutonomyPanel, AgentStrengthProfile } from "@/components/agents/agent-autonomy-panel"
+import { AgentAutonomyPanel } from "@/components/agents/agent-autonomy-panel"
 import { useOrgAdmin } from "@/lib/use-org-admin"
 // Types
 interface Agent {
   id: string
   name: string
   role: string
-  tagline: string
   description: string
   /** API AgentStatus — never remapped to invented Training/Limited labels. */
   status: AgentStatus
@@ -64,11 +63,11 @@ function toProfileAgent(api: ApiAgent): Agent {
   const rawRate = api.stats?.successRate
   const successRate =
     typeof rawRate === "number" && Number.isFinite(rawRate) ? rawRate : null
+  const work = (api.lastAction ?? "").trim()
   return {
     id: api.id,
-    name: api.name,
+    name: agentDisplayName(api.name),
     role: api.role || "Agent",
-    tagline: api.department ? `${api.department} specialist` : api.role || "AI teammate",
     description: api.description || "No description yet.",
     status: api.status,
     personality: {
@@ -79,15 +78,15 @@ function toProfileAgent(api: ApiAgent): Agent {
     stats: {
       tasksCompleted: api.stats?.tasksToday ?? null,
       successRate,
-      avgResponseTime: String(api.stats?.avgResponseTime ?? "—"),
+      avgResponseTime: String(api.stats?.avgResponseTime || "—").replace(/^-$/, "—"),
       hoursActive: api.stats?.workflowsUsing ?? null,
     },
-    recentWork: api.lastAction
+    recentWork: work && work !== "No recent activity"
       ? [
           {
-            title: api.lastAction,
+            title: work,
             type: "Task",
-            time: api.lastActionTime || "Not reported",
+            time: api.lastActionTime || "Time not recorded",
           },
         ]
       : [],
@@ -108,7 +107,7 @@ function WorkItem({ work, index }: { work: Agent["recentWork"][0]; index: number
         <Icon name="history" size="sm" className="text-muted-foreground" />
       </div>
       <div className="min-w-0 flex-1">
-        <h4 className="line-clamp-1 text-[13px] font-medium text-foreground">{work.title}</h4>
+        <h4 className="break-words text-[13px] font-medium text-foreground">{work.title}</h4>
         <p className="text-xs text-muted-foreground">
           {work.type} · {work.time}
         </p>
@@ -118,7 +117,7 @@ function WorkItem({ work, index }: { work: Agent["recentWork"][0]; index: number
 }
 
 // System Connection
-function SystemBadge({ system, index }: { system: { name: string; icon: string }; index: number }) {
+function SystemBadge({ name, index }: { name: string; index: number }) {
   const reduced = useReducedMotion()
   return (
     <motion.div
@@ -127,8 +126,8 @@ function SystemBadge({ system, index }: { system: { name: string; icon: string }
       transition={{ delay: index * 0.1 }}
       className="flex items-center gap-2 rounded-[var(--np-radius-md)] border border-[color:var(--g-border-default)] px-3 py-2"
     >
-      <Icon name={system.icon as IconName} size="xs" className="text-muted-foreground" />
-      <span className="truncate text-[13px] font-medium text-foreground">{system.name}</span>
+      <ProviderLogo provider={name} size="sm" decorative />
+      <span className="text-[13px] font-medium text-foreground">{appDisplayName(name)}</span>
     </motion.div>
   )
 }
@@ -160,7 +159,7 @@ export default function AgentProfilePage({
   )
 
   usePublishGravitreAISelection(
-    apiAgent ? { kind: "agent", id: apiAgent.id, label: apiAgent.name } : null,
+    apiAgent ? { kind: "agent", id: apiAgent.id, label: agentDisplayName(apiAgent.name) } : null,
   )
 
   if (isLoading && !apiAgent) {
@@ -177,7 +176,7 @@ export default function AgentProfilePage({
         <div className="flex h-full flex-col items-center justify-center gap-3 text-center px-6">
           <Illustration name={error ? "moment-error" : "moment-focus-time"} width={160} />
           {error ? <WorkSectionErrorCard title="Could not load agent" error={error} onRetry={() => void mutateAgent()} /> : null}
-          <p className="text-sm text-muted-foreground">Agent not found or you don&apos;t have access.</p>
+          {error ? null : <p className="text-sm text-muted-foreground">This agent doesn&apos;t exist, or you don&apos;t have access to it.</p>}
           <Button asChild variant="outline" size="sm">
             <Link href="/agents">Back to AI Team</Link>
           </Button>
@@ -195,10 +194,6 @@ export default function AgentProfilePage({
       {/* min-h-full and shrink-0, not h-full: the page grows with its tabs, so the shell's bottom padding clears the
           phone nav after the last control (Save) instead of after a fixed-height box it overflows. */}
       <div className="flex min-h-full w-full shrink-0 flex-col bg-[color:var(--g-canvas)]">
-        <div className="border-b border-divide px-[var(--np-page-pad-sm)] py-3 sm:px-[var(--np-page-pad)]">
-          <AgentSurfaceSwitch surface="operate" agentId={agent.id} />
-        </div>
-
         <div className="px-[var(--np-page-pad-sm)] pt-5 sm:px-[var(--np-page-pad)]">
           <AgentDetailHeader
             agent={apiAgent}
@@ -233,7 +228,7 @@ export default function AgentProfilePage({
               ) : (
                 <AgentStat
                   label="Tasks today"
-                  value={agent.stats.tasksCompleted?.toLocaleString() ?? "Not reported"}
+                  value={agent.stats.tasksCompleted?.toLocaleString() ?? "Not available"}
                   hint={agent.stats.tasksCompleted === 0 ? "No tasks assigned" : undefined}
                 />
               )}
@@ -243,13 +238,13 @@ export default function AgentProfilePage({
                 hint={agent.stats.successRate != null ? undefined : "Shows once runs finish"}
               />
               <AgentStat
-                label="Avg response"
+                label="Average response"
                 value={agent.stats.avgResponseTime === "—" ? "None yet" : agent.stats.avgResponseTime}
                 hint={agent.stats.avgResponseTime === "—" ? "Shows after the first run" : undefined}
               />
               <AgentStat
-                label="Workflows using"
-                value={agent.stats.hoursActive?.toLocaleString() ?? "Not reported"}
+                label="Workflows"
+                value={agent.stats.hoursActive?.toLocaleString() ?? "Not available"}
                 hint={agent.stats.hoursActive === 0 ? "Not in any workflow" : undefined}
               />
             </dl>
@@ -258,9 +253,7 @@ export default function AgentProfilePage({
 
         <div className="flex-1 px-[var(--np-page-pad-sm)] pb-8 pt-5 sm:px-[var(--np-page-pad)]">
           {error ? <WorkSectionErrorCard title="Could not refresh agent" error={error} onRetry={() => void mutateAgent()} /> : null}
-          {capabilityError ? <WorkSectionErrorCard title="Could not refresh access profile" error={capabilityError} onRetry={() => void mutateCapabilities()} /> : null}
-          <p className="mb-4 text-xs text-[color:var(--g-text-muted)]">{OPERATIONAL_METHODOLOGY_SHORT}</p>
-
+          {capabilityError ? <WorkSectionErrorCard title="Could not refresh what this agent can do" error={capabilityError} onRetry={() => void mutateCapabilities()} /> : null}
           <div
             role="tablist"
             aria-label="Agent profile"
@@ -270,7 +263,7 @@ export default function AgentProfilePage({
               { id: "overview", label: "Overview" },
               { id: "personality", label: "Personality" },
               { id: "skills", label: "Capabilities", count: apiAgent.capabilities?.length },
-              { id: "governance", label: "Governance" },
+              { id: "governance", label: "Rules" },
               { id: "history", label: "Work history", count: agent.recentWork.length },
             ].map((tab) => (
               <button
@@ -301,27 +294,15 @@ export default function AgentProfilePage({
                 animate={{ opacity: 1, y: 0 }}
                 exit={reduced ? undefined : { opacity: 0, y: -20 }}
                 data-agent-overview=""
-                className="grid grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]"
+                className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]"
               >
-                <div data-agent-main-field="" className="min-w-0 space-y-6">
-                  <div>
-                    <AgentAutonomyPanel agentId={agent.id} />
-                    <AgentStrengthProfile className="border-t-0" />
-                  </div>
+                <div data-agent-main-field="" className="min-w-0 space-y-4 [&>section]:rounded-2xl [&>section]:border [&>section]:border-[color:var(--g-border-subtle)] [&>section]:bg-[color:var(--g-surface-1)] [&>section]:p-4 sm:[&>section]:p-5">
+                  <AgentAutonomyPanel agentId={agent.id} />
 
-                  <AgentCapabilitiesCard
-                    connectorProfile={capabilityProfile?.connectorProfile}
-                    capabilities={capabilityProfile?.availableReadActions ?? apiAgent.capabilities}
-                    permissions={capabilityProfile?.availableWriteActions}
-                    systems={capabilityProfile?.allowedConnectors}
-                    memoryCount={capabilityProfile?.memoryCount}
-                    advisoryOnly={capabilityProfile?.canExecuteWithApproval === false}
-                  />
-
-                  <section aria-labelledby="agent-systems-heading" className="border-t border-[color:var(--g-border-default)] pt-3">
+                  <section aria-labelledby="agent-systems-heading">
                     <div className="mb-2 flex items-center justify-between gap-3">
                       <h3 id="agent-systems-heading" className="text-[13px] font-semibold text-foreground">
-                        Allowed connectors
+                        Apps
                       </h3>
                       <Button
                         variant="ghost"
@@ -336,12 +317,27 @@ export default function AgentProfilePage({
                     <div className="flex flex-wrap gap-2">
                       {(capabilityProfile?.allowedConnectors?.length ?? 0) > 0 ? (
                         capabilityProfile?.allowedConnectors?.map((name, i) => (
-                          <SystemBadge key={name} system={{ name, icon: "link" }} index={i} />
+                          <SystemBadge key={name} name={name} index={i} />
                         ))
                       ) : (
-                        <p className="text-sm text-muted-foreground">Connector access not reported.</p>
+                        <p className="text-sm text-muted-foreground">
+                          {capabilityProfile
+                            ? "No apps allowed yet. This agent can still answer questions, plan and draft."
+                            : "App access isn’t available right now."}
+                        </p>
                       )}
                     </div>
+                    {capabilityProfile?.connectorProfile?.recommendations.length ? (
+                      <div className="mt-4">
+                        <AgentConnectorRecommendations
+                          profile={{
+                            ...capabilityProfile.connectorProfile,
+                            noIntegrationRationale: null,
+                            authorityNote: "Connecting an app doesn’t let this agent use it. You still choose what it can do.",
+                          }}
+                        />
+                      </div>
+                    ) : null}
                   </section>
 
                   <section aria-labelledby="agent-recent-work-heading" className="border-t border-[color:var(--g-border-default)] pt-3">
@@ -357,13 +353,13 @@ export default function AgentProfilePage({
                       agent.recentWork.map((work, i) => <WorkItem key={work.title} work={work} index={i} />)
                     ) : (
                       <p className="mt-1 text-[12px] text-muted-foreground">
-                        No recent work recorded yet. Work appears here after this agent completes tasks.
+                        No work yet. Finished tasks appear here.
                       </p>
                     )}
                   </section>
                 </div>
 
-                <aside data-agent-rail="" aria-label="Knowledge and learning" className="min-w-0 space-y-6">
+                <aside data-agent-rail="" aria-label="Knowledge and learning" className="min-w-0 space-y-4 [&>section]:rounded-2xl [&>section]:border [&>section]:border-[color:var(--g-border-subtle)] [&>section]:bg-[color:var(--g-surface-1)] [&>section]:p-4 sm:[&>section]:p-5">
                   <AgentReferenceFoldersPanel
                     variant="ruled"
                     folders={apiAgent.referenceFolders ?? []}
@@ -372,7 +368,7 @@ export default function AgentProfilePage({
                   <AgentIntelligenceVisibilitySection
                     agentId={agent.id}
                     orgScopedKey={orgId ? `agent-op-${orgId}-${agent.id}` : null}
-                    layout="rail"
+                    memoryCount={capabilityProfile?.memoryCount}
                   />
                 </aside>
               </motion.div>
@@ -391,7 +387,7 @@ export default function AgentProfilePage({
                     How {agent.name} works with your team
                   </h2>
                   <p className="mt-1 text-[13px] text-muted-foreground">
-                    Currently using{" "}
+                    Uses{" "}
                     <span className="text-foreground">
                       {voiceProfileIsConfigured(apiAgent.voiceProfile)
                         ? "its own voice"
@@ -455,8 +451,8 @@ export default function AgentProfilePage({
                   ) : (
                     <GravitreEmpty
                       illustration="moment-focus-time"
-                      title="No recent work recorded yet"
-                      hint="Work history appears here after this agent completes tasks."
+                      title="No work yet"
+                      hint="Finished tasks appear here."
                     />
                   )}
                 </div>

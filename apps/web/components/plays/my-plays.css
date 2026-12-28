@@ -1,4 +1,4 @@
-/* My plays (Gen 2): one authority explainer instead of three level cards that repeated the tabs,
+/* My plays (Gen 2): one explainer of the levels instead of three cards that repeated the tabs,
    and a list + detail layout where the detail stays in view and leads with its action. */
 
 .gv-ws .pl-howauth { margin: 0 0 16px; border: 1px solid var(--ov-line); border-radius: 14px; background: var(--ov-card); }
@@ -59,4 +59,12 @@
 /* Phones: the illustration filled the first screen. The stats above the tabs filter the same way. */
 @media (max-width: 599px) {
   .gv-ws .pl-page .ov-hero-art { display: none; }
+}
+
+/* A play's name is never cut. Its description is, on one line, only where the full text sits beside it. */
+.gv-ws .ov-page.dash.pl-page .pl-name { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.gv-ws .ov-page.dash.pl-page .pl-tbl thead th { white-space: normal; }
+@media (max-width: 1023px) {
+  .gv-ws .ov-page.dash.pl-page .pl-tbl .pl-desc { white-space: normal; overflow: visible; }
+  .gv-ws .ov-page.dash.pl-page .au-card p { display: block; overflow: visible; }
 }

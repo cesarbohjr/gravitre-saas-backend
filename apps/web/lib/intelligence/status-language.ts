@@ -1,3 +1,5 @@
+import { plainLabel } from "@/lib/display-names"
+
 /**
  * Phase 2.5 (Gravitre Intelligence redesign, 2026-09-11) — honest,
  * business-language status translation.
@@ -29,8 +31,8 @@ export type StatusLanguageEntry = {
 }
 
 const FALLBACK: StatusLanguageEntry = {
-  phrase: "Status unknown",
-  detail: "No status information has been returned yet.",
+  phrase: "Not checked yet",
+  detail: "Gravitre hasn’t confirmed whether this model is working.",
   tone: "neutral",
 }
 
@@ -46,12 +48,12 @@ export const STATUS_LANGUAGE: Record<string, StatusLanguageEntry> = {
   // --- Brief's exact target table -----------------------------------
   untrained: {
     phrase: "Needs training",
-    detail: "No training run has started yet — add data in Model Studio to activate it.",
+    detail: "Add data in Model Studio to train it.",
     tone: "neutral",
   },
   not_trained: {
     phrase: "Needs training",
-    detail: "No training run has started yet — add data in Model Studio to activate it.",
+    detail: "Add data in Model Studio to train it.",
     tone: "neutral",
   },
   training: {
@@ -60,23 +62,23 @@ export const STATUS_LANGUAGE: Record<string, StatusLanguageEntry> = {
     tone: "learning",
   },
   trained: {
-    phrase: "Trained artifact available",
-    detail: "Artifact availability does not establish successful inference or improved outcomes.",
+    phrase: "Trained",
+    detail: "Trained on your data. It hasn’t been shown to improve results yet.",
     tone: "ready",
   },
   ready: {
     phrase: "Ready to use",
-    detail: "A trained version is available and eligible for deployment.",
+    detail: "Trained and ready to go live.",
     tone: "ready",
   },
   deployed: {
-    phrase: "Version deployed",
-    detail: "A deployed version is registered; inference health requires separate evidence.",
+    phrase: "Live",
+    detail: "This version is live. Whether it’s working well is checked separately.",
     tone: "ready",
   },
   evaluating: {
     phrase: "Checking performance",
-    detail: "Validating this model's results before it's marked ready.",
+    detail: "Checking its results before it can go live.",
     tone: "learning",
   },
   validating: {
@@ -86,69 +88,69 @@ export const STATUS_LANGUAGE: Record<string, StatusLanguageEntry> = {
   },
   stale: {
     phrase: "Needs updating",
-    detail: "This model hasn't been refreshed with recent data in a while.",
+    detail: "It hasn’t seen recent data in a while.",
     tone: "attention",
   },
   failed: {
     phrase: "Training needs attention",
-    detail: "The last training run didn't complete successfully.",
+    detail: "The last training run failed.",
     tone: "attention",
   },
   fine_tuning: {
     phrase: "Improving with new examples",
-    detail: "Fine-tuning on newly reviewed examples is underway.",
+    detail: "Training on newly reviewed examples.",
     tone: "learning",
   },
 
   // --- Honest extensions for other real states in this codebase ------
   draft: {
     phrase: "Needs training",
-    detail: "Registered, but no training run has started yet.",
+    detail: "No training has started yet.",
     tone: "neutral",
   },
   archived: {
     phrase: "Archived",
-    detail: "Kept for reference — not active and not receiving new data.",
+    detail: "Kept for reference. It isn’t in use.",
     tone: "off",
   },
   heuristic: {
     phrase: "Estimating with rules",
-    detail: "Using rule-based estimates while it builds toward full training on your org's data.",
+    detail: "Uses built-in rules until it has enough of your data.",
     tone: "learning",
   },
   data_gate: {
     phrase: "Needs more data",
-    detail: "Not enough verified examples yet to train reliably — a minimum quality gate, not a cap.",
+    detail: "Not enough examples yet to train it.",
     tone: "neutral",
   },
   insufficient_data: {
     phrase: "Needs more data",
-    detail: "Not enough verified examples yet to measure or train this reliably.",
+    detail: "Not enough examples yet to measure or train it.",
     tone: "neutral",
   },
   already_trained_recently: {
     phrase: "Recently trained",
-    detail: "This model was trained recently — more data will still improve it further.",
+    detail: "Trained recently. More data can still improve it.",
     tone: "ready",
   },
   planned: {
     phrase: "Not built yet",
-    detail: "On the platform roadmap — not trainable for your org today.",
+    detail: "Not available yet.",
     tone: "off",
   },
   disabled: {
     phrase: "Turned off",
-    detail: "Disabled platform-wide (e.g. pending legal/consent review) — not available today.",
+    detail: "Not available today.",
     tone: "off",
   },
   ok: {
     phrase: "Working normally",
-    detail: "This prediction pack is producing results for your org.",
+    detail: "It’s producing predictions for your team.",
     tone: "ready",
   },
   not_available: {
     phrase: "Not available",
-    detail: "This prediction isn't available for your org yet.",
+    detail: "This prediction isn’t available yet.",
     tone: "off",
   },
   unknown: FALLBACK,
@@ -165,8 +167,8 @@ export function describeStatus(status: string | null | undefined): StatusLanguag
   // Unknown-but-present status: never fabricate a phrase, just humanize the
   // real word we were given and say plainly that no honest mapping exists.
   return {
-    phrase: key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-    detail: "No business-language mapping exists yet for this exact technical status.",
+    phrase: plainLabel(key),
+    detail: "",
     tone: "neutral",
   }
 }

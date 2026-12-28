@@ -126,7 +126,7 @@ def _blocking_details(
             )
         return "misconfigured", f"Configure {vendor} OAuth in server settings or complete connector setup."
     if auth_status == "pending_auth":
-        return "pending_auth", f"Complete OAuth for {vendor} on the Connectors page."
+        return "pending_auth", f"Finish signing in to {vendor} on the Connectors page."
     if auth_status == "pending_property":
         return "pending_auth", "Link a GA4 property for this Google Analytics connector."
     if auth_status == "pending_site":
@@ -136,7 +136,7 @@ def _blocking_details(
     if auth_status == "auth_expired" or not token_valid:
         return "token_expired", f"{vendor.title()} is configured, but authentication has expired. Reconnect {vendor.title()}."
     if not authenticated:
-        return "pending_auth", f"Complete OAuth for {vendor} on the Connectors page."
+        return "pending_auth", f"Finish signing in to {vendor} on the Connectors page."
     if not scopes_valid:
         return "missing_scope", (
             f"{vendor.title()} is connected, but required OAuth scopes are missing. "

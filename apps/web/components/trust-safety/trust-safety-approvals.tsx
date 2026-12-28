@@ -17,6 +17,7 @@ import {
   type RolePermissionsResponse,
 } from "@/lib/settings-api/roles"
 import { approvalsApi } from "@/lib/api"
+import { plainLabel } from "@/lib/display-names"
 import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
 import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { resolveProvider } from "@/lib/provider-registry"
@@ -29,7 +30,6 @@ import {
   isPastSla,
   normalizeApprovals,
   parseTime,
-  titleCase,
   type Approval,
   type RiskLevel,
 } from "@/components/approvals/decision-queue/model"
@@ -81,7 +81,7 @@ function useApprovalCountsFor(identity: ApprovalWorkspaceIdentity | null, authLo
 
 function appName(slug: string | null): string | null {
   if (!slug) return null
-  return resolveProvider(slug)?.name ?? titleCase(slug)
+  return resolveProvider(slug)?.name ?? (plainLabel(slug) || null)
 }
 
 type ApproverChoice = "admins" | "members" | "custom"
@@ -360,10 +360,10 @@ function ScopedTrustSafetyApprovals({
     waiting == null
       ? loading
         ? "Loading the decision queue."
-        : "The decision queue could not be loaded. It refreshes on its own."
+        : "The decision queue didn’t load. It tries again by itself."
       : count > 0
         ? `${count} ${count > 1 ? "requests are" : "request is"} paused until someone decides. High risk items come first.`
-        : "No decisions are waiting. New requests appear the moment an agent pauses."
+        : "No decisions are waiting."
 
   if (accessLost)
     return (
@@ -377,9 +377,9 @@ function ScopedTrustSafetyApprovals({
       <Hero
         art="approvals"
         artState={{ waiting: waiting ?? 0 }}
-        eyebrow="Approvals · decision queue"
+        eyebrow="Approvals"
         big={waiting ?? "–"}
-        unit="pending"
+        unit="waiting"
         advice={advice}
         actions={
           <>
@@ -389,7 +389,7 @@ function ScopedTrustSafetyApprovals({
         }
         tiles={[
           { value: waiting ?? "–", label: "Pending decisions" },
-          { value: waiting == null ? "–" : breached, label: "Past SLA", tone: breached > 0 ? "bad" : undefined },
+          { value: waiting == null ? "–" : breached, label: "Overdue", tone: breached > 0 ? "bad" : undefined },
           { value: approved ?? "–", label: "Approved", tone: "good" },
           { value: rejected ?? "–", label: "Rejected" },
         ]}
@@ -400,7 +400,7 @@ function ScopedTrustSafetyApprovals({
             <div className="ts-cardhead">
               <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                 <div style={{ fontWeight: 600 }}>Decision queue</div>
-                <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Oldest first, across every agent and workflow</div>
+                <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>High risk first, then the oldest</div>
               </div>
               <Segmented
                 label="Risk level"
@@ -417,10 +417,10 @@ function ScopedTrustSafetyApprovals({
                 <div style={{ fontWeight: 600, fontSize: 16 }}>{waiting == null ? (error ? "Queue unavailable" : "Checking the decision queue…") : "All clear"}</div>
                 <div style={{ fontSize: 14, color: "#55564F", maxWidth: 420, lineHeight: 1.5 }}>
                   {waiting == null
-                    ? (error ? "The decision queue could not be loaded. It refreshes on its own." : "Loading requests for this workspace.")
+                    ? (error ? "It tries again by itself." : "Loading requests for this workspace.")
                     : pending.length > 0
                       ? "Nothing at this risk level is waiting."
-                      : "No decisions are waiting. New requests appear the moment an agent pauses for a human."}
+                      : "New requests appear here."}
                 </div>
               </div>
             ) : (
@@ -440,10 +440,10 @@ function ScopedTrustSafetyApprovals({
                     <div style={{ flex: "1 1 260px", minWidth: 0 }}>
                       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         <span style={{ fontWeight: 600 }}>{a.title}</span>
-                        <Pill bg={tone.bg} fg={tone.fg} dot={tone.dot}>{level ? RISK[level].label : "Not scored"}</Pill>
+                        {level ? <Pill bg={tone.bg} fg={tone.fg} dot={tone.dot}>{RISK[level].label}</Pill> : null}
                       </div>
                       <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>
-                        <span className="ts-mono" style={{ fontSize: 12 }}>{a.requestedBy}</span>
+                        {a.requestedBy}
                         {meta.length ? ` · ${meta.join(" · ")}` : ""}
                       </div>
                       {changeLine(a) ? <div style={{ fontSize: 13, marginTop: 2 }}>{changeLine(a)}</div> : null}
@@ -485,9 +485,9 @@ function ScopedTrustSafetyApprovals({
           <RoutingCard policy={policy} onViewPolicies={onViewPolicies} />
           <section className="ts-card ts-side">
             <div className="ts-sidetitle"><span className="ts-ico sm"><Icon name="info" size={15} /></span>How a request flows</div>
-            <div className="ts-step"><span className="ts-stepn">1</span>An agent reaches a step a policy guards and pauses.</div>
-            <div className="ts-step"><span className="ts-stepn">2</span>Approvers are notified and decide here or in chat.</div>
-            <div className="ts-step"><span className="ts-stepn" style={{ background: "#0B8A5C" }}>3</span>The decision is written to the audit trail.</div>
+            <div className="ts-step"><span className="ts-stepn">1</span>An agent pauses at a step that needs approval.</div>
+            <div className="ts-step"><span className="ts-stepn">2</span>Approvers decide here or in chat.</div>
+            <div className="ts-step"><span className="ts-stepn" style={{ background: "#0B8A5C" }}>3</span>The decision is kept in the audit trail.</div>
           </section>
         </aside>
       </div>

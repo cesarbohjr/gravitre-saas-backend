@@ -1,5 +1,6 @@
 import { Check } from "lucide-react"
 
+import { plainLabel } from "@/lib/display-names"
 import { TYPE } from "@/lib/design-system"
 import { cn } from "@/lib/utils"
 
@@ -24,11 +25,11 @@ export function GoalProgressSummary({ progress, milestones }: { progress: number
         <div className="flex min-w-0 flex-col gap-1">
           <h2 id="goal-progress-heading" className={TYPE.eyebrow}>Goal progress</h2>
           <p className="text-sm text-muted-foreground">
-            {list.length ? `${done} of ${list.length} milestones complete` : progress == null ? "No progress measurement was returned for this goal." : "Progress reported by the goal service."}
+            {list.length ? `${done} of ${list.length} milestones complete` : progress == null ? "Progress isn’t tracked for this goal yet." : ""}
           </p>
         </div>
         <p className="font-sans text-4xl font-medium tabular-nums leading-none text-[color:var(--g-text-primary)]">
-          {progress == null ? <span className="text-xl text-muted-foreground">Not reported</span> : <>{progress}<span className="text-xl text-muted-foreground">%</span></>}
+          {progress == null ? <span className="text-xl text-muted-foreground">Not tracked</span> : <>{progress}<span className="text-xl text-muted-foreground">%</span></>}
         </p>
       </div>
 
@@ -110,7 +111,7 @@ export function MilestoneTrack({ milestones }: { milestones: GoalMilestone[] }) 
               </p>
               <p className={cn("text-xs", state === "active" ? "text-[color:var(--g-electric)]" : state === "done" ? "text-[color:var(--g-brand-active)]" : "text-muted-foreground")}>
                 <span className="sr-only">Status: </span>
-                {state === "done" ? "Completed" : state === "active" ? "In progress" : milestone.status && milestone.status !== "pending" ? milestone.status.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase()) : "Not started"}
+                {state === "done" ? "Completed" : state === "active" ? "In progress" : milestone.status && milestone.status !== "pending" ? plainLabel(milestone.status, "Not started") : "Not started"}
               </p>
             </div>
           </li>

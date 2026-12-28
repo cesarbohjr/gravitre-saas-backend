@@ -111,7 +111,7 @@ export function BuilderCanvasRail({
       tools: [
         { key: "fit", label: "Fit workflow", icon: Maximize2, onClick: onFitView },
         { key: "overview", label: "Workflow details", icon: PanelRight, onClick: onShowOverview, pressed: overviewOpen },
-        { key: "trace", label: "Trace overlay", icon: Activity, onClick: onToggleTraceOverlay, pressed: traceOverlay },
+        { key: "trace", label: "Show path", icon: Activity, onClick: onToggleTraceOverlay, pressed: traceOverlay },
         { key: "meson", label: "Meson", icon: Sparkles, onClick: onToggleMeson, pressed: mesonOpen },
       ],
     },
@@ -154,7 +154,7 @@ export type InspectorMode = "configure" | "meson" | "trace"
 const INSPECTOR_TABS: { id: InspectorMode; label: string }[] = [
   { id: "configure", label: "Configure" },
   { id: "meson", label: "Meson" },
-  { id: "trace", label: "Run / Trace" },
+  { id: "trace", label: "Run" },
 ]
 
 /**
@@ -178,12 +178,12 @@ export function BuilderInspector({
 }) {
   return (
     <aside
-      aria-label="Inspector"
+      aria-label="Details"
       data-review-surface="builder-inspector"
       data-inspector-mode={mode}
       className="dark hidden min-h-0 shrink-0 flex-col border-l animate-in slide-in-from-right-2 duration-200 border-[color:var(--g-border-subtle)] bg-[color:var(--g-carbon)] text-foreground lg:flex lg:w-[300px] xl:w-[340px]"
     >
-      <div role="tablist" aria-label="Inspector mode" className="flex h-10 shrink-0 items-stretch gap-4 border-b border-[color:var(--g-border-subtle)] px-4">
+      <div role="tablist" aria-label="Details view" className="flex h-10 shrink-0 items-stretch gap-4 border-b border-[color:var(--g-border-subtle)] px-4">
         {INSPECTOR_TABS.map((tab) => {
           const selected = tab.id === mode
           const showDot = (tab.id === "meson" && mesonAttention && !selected) || (tab.id === "trace" && traceLive)
@@ -319,7 +319,7 @@ export function BuilderWorkflowOverview({
     <div data-review-surface="builder-overview">
       <InspectorSection title="Workflow">
         <p className="text-[13px] leading-5 text-foreground">
-          {intent || "Name the outcome this workflow should produce, then orchestrate it on the canvas."}
+          {intent || "Add a description in settings."}
         </p>
         <p className="mt-2 text-xs text-muted-foreground">Select a step on the canvas to configure it.</p>
         {blockingIssues > 0 ? (
@@ -332,7 +332,7 @@ export function BuilderWorkflowOverview({
 
       <InspectorSection title="Start · inputs" meta={entryNodes.length || undefined}>
         {entryNodes.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No entry step yet.</p>
+          <p className="text-xs text-muted-foreground">No first step yet.</p>
         ) : (
           <div className="-mx-2 flex flex-col">
             {entryNodes.map((node) => (
@@ -361,7 +361,7 @@ export function BuilderWorkflowOverview({
 
       <InspectorSection title="End · output" meta={terminalNodes.length || undefined}>
         {terminalNodes.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No terminal step yet.</p>
+          <p className="text-xs text-muted-foreground">No last step yet.</p>
         ) : (
           <div className="-mx-2 flex flex-col">
             {terminalNodes.map((node) => (
@@ -369,7 +369,7 @@ export function BuilderWorkflowOverview({
                 key={node.id}
                 node={node}
                 onSelect={onSelectNode}
-                detail={<span className="text-xs text-muted-foreground">Workflow output is this step&apos;s result</span>}
+                detail={<span className="text-xs text-muted-foreground">This step&apos;s result is the final result</span>}
               />
             ))}
           </div>
@@ -382,7 +382,7 @@ export function BuilderWorkflowOverview({
 export type TraceStatus = "idle" | "running" | "completed" | "error" | "paused" | "cancelled" | "waiting"
 
 const TRACE_STATUS: Record<TraceStatus, { label: string; dot: string }> = {
-  idle: { label: "No active run", dot: "bg-[color:var(--g-text-muted)]" },
+  idle: { label: "No run in progress", dot: "bg-[color:var(--g-text-muted)]" },
   running: { label: "Running", dot: "bg-[color:var(--info)] motion-safe:animate-pulse" },
   completed: { label: "Verified", dot: "bg-[color:var(--g-emerald)]" },
   error: { label: "Failed", dot: "bg-destructive" },
@@ -459,7 +459,7 @@ export function BuilderRunTrace({
             onClick={onToggleTraceOverlay}
           >
             <Activity className="h-3.5 w-3.5" />
-            Trace overlay
+          Show path
           </Button>
           {lastRunId ? (
             <Button asChild variant="ghost" size="sm" className="h-8 gap-1.5">

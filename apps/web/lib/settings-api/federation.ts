@@ -2,6 +2,7 @@
  * Federation and B2B page mapping (design p17). Pure helpers over the real
  * /api/federation lists: stat tiles, partner labels and per-tab copy.
  */
+import { plainLabel } from "@/lib/display-names"
 import type {
   FederationConnectorGrant,
   FederationDelegatedTask,
@@ -31,7 +32,7 @@ export function federationStats(partnerships: FederationPartnership[], handoffs:
 export function partnerLabel(p: FederationPartnershipRow): string {
   const name = (p.partnerOrgName || "").trim()
   if (name) return name
-  return p.partnerOrgId ? `Org ${p.partnerOrgId.slice(0, 8)}` : "Unknown org"
+  return "Partner organization"
 }
 
 /** The partner invited us and is waiting on our consent. */
@@ -54,21 +55,21 @@ export const FEDERATION_TABS: Array<{
     id: "handoffs",
     label: "Handoffs",
     emptyTitle: "No handoffs yet",
-    emptyText: "When an agent passes work to a partner org, each handoff and its status shows here.",
+    emptyText: "Work your agents pass to a partner appears here.",
     cta: "Send handoff",
   },
   {
     id: "grants",
     label: "Connector grants",
     emptyTitle: "No connector grants",
-    emptyText: "Share read access to a connector with a partner, scoped and time boxed.",
+    emptyText: "Give a partner read access to one connector, for a set time.",
     cta: "Grant access",
   },
   {
     id: "tasks",
     label: "Delegated tasks",
     emptyTitle: "No delegated tasks",
-    emptyText: "Tasks a partner asks your agents to do, waiting for your approval.",
+    emptyText: "Tasks partners ask your agents to do appear here for approval.",
     cta: "Delegate task",
   },
 ]
@@ -108,7 +109,7 @@ export const TASK_STATUS: Record<string, { label: string; tone: PillTone }> = {
 }
 
 export function statusOf(map: Record<string, { label: string; tone: PillTone }>, status: string) {
-  return map[status] ?? { label: status ? status.replace(/_/g, " ") : "Unknown", tone: "neutral" as PillTone }
+  return map[status] ?? { label: plainLabel(status, "Status not available"), tone: "neutral" as PillTone }
 }
 
 export function handoffTitle(h: FederationHandoff): string {

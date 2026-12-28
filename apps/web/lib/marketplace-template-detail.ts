@@ -4,6 +4,7 @@
  * the definition does not say something, the helpers return null/empty so the
  * page can leave the section out instead of inventing content.
  */
+import { plainListingText } from "@/lib/marketplace-text"
 import type { MarketplaceAssetDetail } from "@/types/api"
 
 type Row = Record<string, unknown>
@@ -88,13 +89,14 @@ export function templateSteps(asset: Pick<MarketplaceAssetDetail, "config">): Te
         text(metadata.description) ??
         text(config.description) ??
         null
+      const plainDetail = plainListingText(detail)
       const tool =
         text(config.action) ??
         text(config.tool_action) ??
         text(step.action) ??
         text(metadata.action) ??
         null
-      return { id, title, detail, tool, approval: stepNeedsApproval(step, type) }
+      return { id, title: plainListingText(title), detail: plainDetail ?? null, tool, approval: stepNeedsApproval(step, type) }
     })
 }
 
@@ -124,14 +126,14 @@ function stringList(value: unknown): string[] {
 function normaliseOutput(value: unknown, fallbackTitle: string): TemplateOutput | null {
   const asText = text(value)
   if (asText) {
-    return { title: fallbackTitle, kind: null, description: asText, sections: [], metrics: [], destination: null }
+    return { title: fallbackTitle, kind: null, description: plainListingText(asText), sections: [], metrics: [], destination: null }
   }
   if (!isRow(value)) return null
   const title = text(value.title) ?? text(value.name) ?? text(value.label) ?? fallbackTitle
   return {
     title,
     kind: text(value.kind) ?? text(value.type) ?? text(value.format) ?? null,
-    description: text(value.description) ?? text(value.summary) ?? null,
+    description: plainListingText(text(value.description) ?? text(value.summary)) ?? null,
     sections: stringList(value.sections),
     metrics: stringList(value.metrics ?? value.fields),
     destination: text(value.destination) ?? text(value.lands_in) ?? text(value.landsIn) ?? null,

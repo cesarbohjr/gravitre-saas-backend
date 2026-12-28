@@ -28,10 +28,10 @@ export type KnowledgeCitation = {
 export function contentModeHonestyLabel(mode: string | null | undefined): string | null {
   if (!mode) return null
   if (mode === "curated_summary_live_html_blocked") {
-    return "Curated summary — live source fetch was blocked"
+    return "A saved summary. The source couldn’t be opened"
   }
   if (mode.startsWith("curated_summary")) {
-    return "Curated summary — not a live-fetched source page"
+    return "A saved summary, not the live page"
   }
   if (mode === "live_html" || mode === "live_fetched") {
     return null
@@ -97,7 +97,7 @@ export function KnowledgeCitationCard({
                 </div>
               ) : null}
               <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-                {c.jurisdiction ? <span>Jurisdiction: {c.jurisdiction}</span> : null}
+                {c.jurisdiction ? <span>Applies in: {c.jurisdiction}</span> : null}
                 {c.effective_at || c.last_updated ? (
                   <span>Effective: {c.effective_at || c.last_updated}</span>
                 ) : null}
@@ -109,10 +109,10 @@ export function KnowledgeCitationCard({
               {stale || lowAuth ? (
                 <p className="mt-1 text-[11px] text-warning">
                   {stale && lowAuth
-                    ? "Lower authority and stale — do not treat as equal to a current regulation."
+                    ? "Old and not an official source. Don’t rely on it as a current rule."
                     : stale
-                      ? "Stale source — verify current effective date before relying on this."
-                      : "Lower authority than government / primary sources."}
+                      ? "This may be out of date. Check the current version before relying on it."
+                      : "Not an official source."}
                 </p>
               ) : null}
               {c.web_link ? (

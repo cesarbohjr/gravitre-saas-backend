@@ -73,7 +73,7 @@ function ReviewSession({
       setFailure(
         err instanceof Error
           ? err.message
-          : "Review could not be saved. Your edits are retained.",
+          : "Review could not be saved. Your edits are kept.",
       )
     } finally {
       lock.current = false
@@ -128,8 +128,7 @@ function ReviewSession({
       {error ? (
         <div role="alert" className="space-y-2 text-sm">
           <p>
-            Could not refresh reviews. Loaded reviews and your draft remain
-            available.
+            Couldn&apos;t refresh reviews. Your draft is kept.
           </p>
           <Button variant="outline" onClick={() => void mutate()}>
             Retry reviews
@@ -235,13 +234,13 @@ function ReviewSession({
       ) : data ? (
         <div className="py-4 text-center">
           <Illustration name="moment-focus-time" width={140} className="mx-auto mb-3" />
-          <p className="text-sm text-muted-foreground">No reviews returned.</p>
+          <p className="text-sm text-muted-foreground">No reviews yet.</p>
         </div>
       ) : null}
       {removeOpen ? (
         <MarketplaceDecisionDialog
           title="Remove your review?"
-          description="Your rating and review text will be removed from this asset."
+          description="Your rating and review text will be removed from this listing."
           actionLabel="Confirm review removal"
           destructive
           onCancel={() => setRemoveOpen(false)}

@@ -7,12 +7,12 @@
  * AiWorkspace host owns the live useChat instance across routes.
  */
 
+import { GravitreMark } from "@/components/brand/gravitre-mark"
 import { useCallback } from "react"
 import { motion } from "framer-motion"
 import useSWR from "swr"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { ADMIN_SIDEBAR_NAV, isSidebarItemActive } from "@/components/gravitre/sidebar-nav-config"
-import { NucleoChat } from "@/components/icons/nucleo/semantic"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { GravitreOrb } from "@/components/gravitre/assistant/voice-presentation"
 import { cn } from "@/lib/utils"
@@ -153,9 +153,9 @@ export function GravitreAIHelper() {
   // order, so voice-control users can say "Ask Gravitre" and screen readers hear
   // the pending approvals and status the card shows. "Open AI Chat" (the required
   // name) and the presence label (the status dot is visual only) follow it.
-  const visibleTitle = onBuilder ? "Gravitre AI" : "Ask Gravitre"
-  const visibleChip = pendingApprovals > 0 ? `${pendingApprovals} pending` : routeLabel && !onBuilder ? routeLabel : null
-  const accessibleName = [visibleTitle, visibleChip, helperStatus, `Open AI Chat — ${copy.label}`]
+  const visibleTitle = "Ask Gravitre"
+  const visibleChip = pendingApprovals > 0 ? `${pendingApprovals} waiting` : routeLabel && !onBuilder ? routeLabel : null
+  const accessibleName = [visibleTitle, visibleChip, helperStatus, `Open AI Chat, ${copy.label}`]
     .filter(Boolean)
     .join(", ")
 
@@ -201,9 +201,7 @@ export function GravitreAIHelper() {
                 amplitude={presence === "listening" ? 0.55 : 0.35}
               />
             ) : (
-              // A conversation bubble, not the abstract agent glyph: the control
-              // has to read as "AI Chat" at a glance.
-              <NucleoChat className="h-4 w-4" />
+              <GravitreMark title="" aria-hidden className="h-3.5 text-current" />
             )}
             <span
               className={cn(
@@ -227,7 +225,7 @@ export function GravitreAIHelper() {
               </span>{" "}
               {pendingApprovals > 0 ? (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-approval)]/15 px-1.5 text-[10.5px] font-medium tabular-nums leading-4 text-[color:var(--g-approval)]">
-                  {pendingApprovals} pending
+                  {pendingApprovals} waiting
                 </span>
               ) : routeLabel && !onBuilder ? (
                 <span className="shrink-0 truncate rounded-[4px] border border-[color:var(--g-frame-rule)] px-1.5 font-mono text-[10px] leading-4 text-muted-foreground">
@@ -235,7 +233,7 @@ export function GravitreAIHelper() {
                 </span>
               ) : null}
             </span>{" "}
-            <span className={cn("truncate text-[11px] font-medium leading-tight", copy.tone)}>
+            <span className={cn("line-clamp-2 text-[11px] font-medium leading-tight", copy.tone)}>
               {helperStatus}
             </span>
           </span>

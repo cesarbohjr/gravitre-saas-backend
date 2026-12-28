@@ -59,7 +59,7 @@ function BasisTag({ r }: { r: TopRecommendation }) {
 /** Connected → installed → allowed to act, as three separate facts. */
 function SetupTrack({ r }: { r: TopRecommendation }) {
   if (!r.inCatalog) {
-    return <p className="tr-detail">Not in this workspace&rsquo;s Play catalog, so it can&rsquo;t be set up here yet.</p>
+    return <p className="tr-detail">Not available in this workspace yet.</p>
   }
   const steps: Array<{ label: string; done: boolean; warn?: boolean }> = [
     { label: CONNECTED_LABEL(r.connected), done: r.connected.state === "yes", warn: r.connected.state === "no" },
@@ -144,7 +144,7 @@ function Details({
         {r.basis === "library" ? (
           <div className="tr-fact">
             <dt>Why it&rsquo;s here</dt>
-            <dd>You could set it up today with what&rsquo;s connected. No goal or evidence points to it, so it isn&rsquo;t a personal recommendation.</dd>
+            <dd>You can set it up with the apps you have. It isn&rsquo;t based on your goals or data.</dd>
           </div>
         ) : null}
         {shown ? null : (
@@ -233,7 +233,7 @@ function Group({ group, goals }: { group: RecommendationGroup; goals: GoalPlan[]
       <header className="tr-group-head">
         {group.kind === "goal" ? (
           <>
-            <span className="tr-eyebrow">For your goal</span>
+            <span className="tr-eyebrow">Goal</span>
             <h3 id={headingId}>
               <Link href={`/goals/${encodeURIComponent(group.goal.goalId)}`}>{group.goal.statement}</Link>
             </h3>
@@ -241,13 +241,13 @@ function Group({ group, goals }: { group: RecommendationGroup; goals: GoalPlan[]
           </>
         ) : group.kind === "evidence" ? (
           <>
-            <span className="tr-eyebrow">Found in your data</span>
-            <h3 id={headingId}>From records in your connected systems</h3>
-            <p className="tr-detail">Not tied to a goal yet. Review the evidence before acting; results aren&rsquo;t counted toward a goal.</p>
+            <span className="tr-eyebrow">Your data</span>
+            <h3 id={headingId}>Found in your connected apps</h3>
+            <p className="tr-detail">Not linked to a goal yet, so results won&rsquo;t count toward one.</p>
           </>
         ) : (
           <>
-            <span className="tr-eyebrow">From the library</span>
+            <span className="tr-eyebrow">Library</span>
             <h3 id={headingId}>Ready to set up with what&rsquo;s connected</h3>
             <p className="tr-detail">General suggestions. Not based on your goals or data.</p>
           </>
@@ -297,7 +297,7 @@ export function TopRecommendations({ plays, identity, scope }: Props) {
       <div className="pl-head">
         <div>
           <h2 id="top-recs">Top recommendations</h2>
-          <span className="sub">For your measured goals and what your connected systems show. Advice only: nothing runs until you set it up and approve.</span>
+          <span className="sub">Based on your goals and connected apps. Nothing runs until you set it up and approve.</span>
         </div>
       </div>
       {error ? (
@@ -314,7 +314,7 @@ export function TopRecommendations({ plays, identity, scope }: Props) {
       ) : !featured ? (
         <div className="tr-empty">
           <p>
-            <b>No recommendations yet.</b> They come from goals Gravitre measures and from evidence in your connected systems.
+            <b>No recommendations yet.</b> They appear once you have a measured goal or connected apps with data.
           </p>
           <Link href="/goals" className="ov-btn sm">
             Open goals

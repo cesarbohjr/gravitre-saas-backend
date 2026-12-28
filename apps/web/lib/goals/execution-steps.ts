@@ -18,7 +18,7 @@ export function executionStepView(step: ObjectiveExecutionStep): ExecutionStepVi
   switch (step.state) {
     case "started": {
       const status = String(step.runStatus ?? "").toLowerCase()
-      if (status.includes("approval")) return { label: "Started, waiting for approval", detail: "Nothing changes until someone who can approve it decides. The run is in this goal's ledger.", tone: "wait" }
+      if (status.includes("approval")) return { label: "Started, waiting for approval", detail: "Nothing changes until someone who can approve it decides. The run is listed on this goal.", tone: "wait" }
       return { label: "Run started", detail: null, tone: "wait" }
     }
     case "existing_execution":
@@ -83,7 +83,7 @@ export function refusalMessage(err: unknown): string {
   if (err instanceof ApiRequestError) {
     if (err.status === 403) return "Your role can't start this plan. Viewers can see the plan; an owner, admin or member can start it."
     if (err.status === 404) return "This goal isn't in the current workspace. Nothing was started."
-    if (err.status === 409) return err.message || "Core refused this start because the plan or workspace changed. Reload the page, then try again."
+    if (err.status === 409) return err.message || "The plan or workspace changed, so nothing was started. Reload the page, then try again."
   }
   return err instanceof Error && err.message ? err.message : "The steps weren't started."
 }

@@ -7,7 +7,7 @@ test.describe("/ai load and chat history", () => {
     await page.goto("/e2e/shots/ai")
 
     const started = Date.now()
-    await expect(page.getByPlaceholder(/Ask, delegate, or search/i)).toBeVisible({
+    await expect(page.getByPlaceholder("Ask Gravitre", { exact: true })).toBeVisible({
       timeout: AI_COMPOSER_BUDGET_MS,
     })
     const elapsed = Date.now() - started

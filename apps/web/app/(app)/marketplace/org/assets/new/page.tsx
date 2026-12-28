@@ -55,7 +55,7 @@ export default function CreateOrgAssetPage() {
     event.preventDefault()
     const normalizedSlug = slugify(slug || title)
     if (!title.trim() || !normalizedSlug) {
-      toast.error("Title and slug are required")
+      toast.error("Add a title and a web address name")
       return
     }
     if (lock.current || !isAdmin || !user) return
@@ -109,7 +109,7 @@ export default function CreateOrgAssetPage() {
         pricingType,
         priceCents,
       })
-      toast.success("Draft asset created")
+      toast.success("Draft created")
       router.push(
         `/marketplace/org-admin?created=${encodeURIComponent(result.asset.slug)}`,
       )
@@ -117,7 +117,7 @@ export default function CreateOrgAssetPage() {
       setSaveError(
         err instanceof Error
           ? err.message
-          : "Could not create asset. Your draft is retained.",
+          : "Could not create the listing. Your draft is kept.",
       )
     } finally {
       lock.current = false
@@ -127,7 +127,7 @@ export default function CreateOrgAssetPage() {
 
   if (roleLoading)
     return (
-      <AppShell title="Create org asset">
+      <AppShell title="Create a listing">
         <p role="status" className="p-6">
           Checking organization permissions…
         </p>
@@ -135,16 +135,16 @@ export default function CreateOrgAssetPage() {
     )
   if (!isAdmin) {
     return (
-      <AppShell title="Create org asset">
+      <AppShell title="Create a listing">
         <div className="mx-auto max-w-lg rounded-lg border bg-card p-6 text-center text-sm text-muted-foreground">
-          Admin access is required to create org marketplace assets.
+          Only admins can create listings.
         </div>
       </AppShell>
     )
   }
 
   return (
-    <AppShell title="Create org asset">
+    <AppShell title="Create a listing">
       <div
         className="mx-auto max-w-xl space-y-6 px-4 pb-24 [&_[data-slot=button]]:min-h-11 [&_input]:min-h-11"
         data-composition="create"
@@ -159,11 +159,10 @@ export default function CreateOrgAssetPage() {
         <header>
           <h1 className="flex items-center gap-2 font-sans text-2xl font-medium">
             <PlusCircle className="h-5 w-5 text-primary" aria-hidden />
-            Create an agent asset
+            Create an agent listing
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Save a draft AI agent for your organization. Submit it for review
-            when ready to publish internally.
+            Save a draft, then submit it for review.
           </p>
         </header>
 
@@ -173,7 +172,7 @@ export default function CreateOrgAssetPage() {
         >
           <fieldset disabled={busy} className="min-w-0 space-y-4">
             <p className="text-xs font-medium text-muted-foreground">
-              01 / Identity and purpose
+              About this agent
             </p>
             <div className="space-y-2">
               <label className="text-sm font-medium" htmlFor="title">
@@ -189,7 +188,7 @@ export default function CreateOrgAssetPage() {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium" htmlFor="slug">
-                Slug
+                Web address name
               </label>
               <Input
                 id="slug"
@@ -210,7 +209,7 @@ export default function CreateOrgAssetPage() {
                 id="description"
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
-                placeholder="What does this asset help your team do?"
+                placeholder="What does this help your team do?"
                 rows={3}
               />
             </div>
@@ -246,13 +245,13 @@ export default function CreateOrgAssetPage() {
                 id="purpose"
                 value={purpose}
                 onChange={(event) => setPurpose(event.target.value)}
-                placeholder="Required before submit-for-review — describe the business outcome."
+                placeholder="Needed before you submit. What result should it bring?"
                 rows={3}
               />
             </div>
             <details className="border-t border-border py-2">
               <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
-                02 / Outcome estimates (optional)
+                Expected results (optional)
               </summary>
               <div className="space-y-4">
                 <div className="space-y-2">
@@ -260,13 +259,13 @@ export default function CreateOrgAssetPage() {
                     className="text-sm font-medium"
                     htmlFor="businessOutcome"
                   >
-                    Business outcome
+                    Result
                   </label>
                   <Textarea
                     id="businessOutcome"
                     value={businessOutcome}
                     onChange={(event) => setBusinessOutcome(event.target.value)}
-                    placeholder="Measurable result this asset delivers for your org."
+                    placeholder="What should improve?"
                     rows={2}
                   />
                 </div>

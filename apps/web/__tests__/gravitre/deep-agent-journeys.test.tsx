@@ -245,17 +245,39 @@ it("preserves unrelated policy arrays and approval overrides when saving a zero 
       <AgentPolicyEditor agentId="agent" record={record} onSaved={saved} />,
     ),
   )
-  click("Edit policy")
+  click("Edit rules")
   type(
     document.querySelector<HTMLInputElement>('[aria-label="Actions per day"]')!,
     "0",
   )
-  await act(async () => click("Save policy"))
+  await act(async () => click("Save rules"))
   expect(state.upsert.mock.calls[0][1]).toMatchObject({
     ...record,
     maxActionsPerDay: 0,
   })
   expect(saved).toHaveBeenCalledWith(record)
+})
+it("changes one approval exception and keeps the other saved rules exactly as they were", async () => {
+  const approvalRuleOverrides = { "crm.update": "auto_run", write: "always_approve", delete: "always_deny" }
+  state.upsert.mockResolvedValue({ identity: {} })
+  act(() =>
+    root.render(<AgentPolicyEditor agentId="agent" record={{ approvalRuleOverrides }} onSaved={vi.fn()} />),
+  )
+  click("Edit rules")
+  const choose = (kind: string, value: string) => {
+    const select = document.querySelector<HTMLSelectElement>(`[aria-label="Approval exception for ${kind}"]`)!
+    act(() => {
+      select.value = value
+      select.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+  }
+  expect([...document.querySelectorAll<HTMLSelectElement>('[aria-label^="Approval exception for "]')].map((s) => s.value))
+    .toEqual(["", "always_approve", "always_deny", "auto_run"])
+  choose("Write", "auto_run")
+  choose("Delete", "")
+  await act(async () => click("Save rules"))
+  expect(JSON.stringify(state.upsert.mock.calls[0][1].approvalRuleOverrides))
+    .toBe(JSON.stringify({ "crm.update": "auto_run", write: "auto_run" }))
 })
 it("sends null to clear an existing policy ceiling", async () => {
   state.upsert.mockResolvedValue({ identity: { maxActionsPerDay: null } })
@@ -268,12 +290,12 @@ it("sends null to clear an existing policy ceiling", async () => {
       />,
     ),
   )
-  click("Edit policy")
+  click("Edit rules")
   type(
     document.querySelector<HTMLInputElement>('[aria-label="Actions per day"]')!,
     "",
   )
-  await act(async () => click("Save policy"))
+  await act(async () => click("Save rules"))
   expect(state.upsert.mock.calls[0][1]).toMatchObject({
     maxActionsPerDay: null,
   })
@@ -298,8 +320,12 @@ it("opens native text knowledge creation instead of a disabled tile", () => {
 it("does not present absent governance evidence as configured policy", () => {
   act(() => root.render(<AgentAutonomyPanel agentId="agent" />))
   expect(container.querySelector("[data-active]")).toBeNull()
-  expect(container.textContent).toContain("Daily limits not reported")
-  expect(container.textContent).toContain("Connector permissions not reported")
+  const row = (label: string) =>
+    [...container.querySelectorAll("dt")].find((dt) => dt.textContent === label)
+      ?.nextElementSibling?.textContent
+  expect(row("Daily limits")).toBe("Not available right now")
+  expect(row("Apps")).toBe("Not available right now")
+  expect(container.textContent).not.toMatch(/None allowed yet|No limits set/)
 })
 it("keeps returned retrieval evidence when the next query fails", async () => {
   state.retrieve
@@ -312,11 +338,11 @@ it("keeps returned retrieval evidence when the next query fails", async () => {
     .mockRejectedValueOnce(new Error("Offline"))
   act(() => root.render(<AgentKnowledgeRetrievalTab agentId="agent" />))
   type(container.querySelector<HTMLInputElement>("input")!, "First")
-  await act(async () => click("Test retrieval"))
+  await act(async () => click("Test"))
   type(container.querySelector<HTMLInputElement>("input")!, "Second")
-  await act(async () => click("Test retrieval"))
+  await act(async () => click("Test"))
   expect(container.textContent).toContain("Runbook")
-  expect(container.textContent).toContain("Relevance: 0.000")
+  expect(container.textContent).toContain("Relevance: 0.00")
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
     "Offline",
   )
@@ -325,8 +351,8 @@ it("labels a zero-match response as returned evidence rather than absent telemet
   state.retrieve.mockResolvedValue({ matchCount: 0, sources: [] })
   act(() => root.render(<AgentKnowledgeRetrievalTab agentId="agent" />))
   type(container.querySelector<HTMLInputElement>("input")!, "Question")
-  await act(async () => click("Test retrieval"))
-  expect(container.textContent).toContain("No matches were returned")
+  await act(async () => click("Test"))
+  expect(container.textContent).toContain("No matches")
   expect(container.textContent).not.toContain("No retrieval telemetry")
 })
 it("routes Existing library to Sources before closing the knowledge picker", () => {

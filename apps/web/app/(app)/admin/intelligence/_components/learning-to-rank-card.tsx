@@ -69,7 +69,7 @@ export function LearningToRankCard({ status, delay = 0 }: { status: RetrievalRan
   return (
     <SectionCard
       title="Search ranking improvement"
-      description="Whether Gravitre has learned how to reorder search results for your org, within safe quality limits."
+      description="Whether Gravitre has learned how to reorder search results for your organization, within safe quality limits."
       icon={<ShieldCheck className="h-5 w-5" weight="duotone" aria-hidden />}
       delay={delay}
       action={

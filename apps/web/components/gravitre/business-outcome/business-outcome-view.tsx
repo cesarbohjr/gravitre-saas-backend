@@ -23,9 +23,14 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { reportedOnly } from "@/lib/activity-view-summary"
+import { plainLabel } from "@/lib/display-names"
 import { cn } from "@/lib/utils"
 
 export type BusinessOutcomeDto = {
+  /** Sent by the list endpoint; missing when the name could not be read. */
+  workflowName?: string | null
+  requestedByName?: string | null
   id: string
   orgId?: string
   kind?: string
@@ -113,7 +118,7 @@ type Props = {
  *   "Verified" with the caveat buried in a collapsed detail line.
  * - unproven: it happened but carries no verification proof — calm/neutral.
  */
-type OutcomeState = "verified" | "accepted" | "unproven" | "failed" | "flagged"
+type OutcomeState = "verified" | "reported" | "accepted" | "unproven" | "failed" | "flagged"
 
 const STATE_STYLES: Record<
   OutcomeState,
@@ -134,13 +139,22 @@ const STATE_STYLES: Record<
     pillClass: "bg-success/10 text-success ring-1 ring-inset ring-success/20",
     pillLabel: "Verified",
   },
+  // The run finished and left a result; nobody read the change back from the app.
+  reported: {
+    icon: CheckCircle2,
+    iconClass: "text-muted-foreground",
+    accent: "border-l-border",
+    surface: "border-border/80",
+    pillClass: "bg-muted text-muted-foreground ring-1 ring-inset ring-border",
+    pillLabel: "Reported, not checked",
+  },
   accepted: {
     icon: Clock,
     iconClass: "text-muted-foreground",
     accent: "border-l-border",
     surface: "border-border/80",
     pillClass: "bg-muted text-muted-foreground ring-1 ring-inset ring-border",
-    pillLabel: "Accepted — not yet confirmed",
+    pillLabel: "Accepted, not yet confirmed",
   },
   unproven: {
     icon: CircleDashed,
@@ -178,6 +192,7 @@ function resolveOutcomeState(outcome: BusinessOutcomeDto): OutcomeState {
   if (status === "failed") return "failed"
   if (status === "flagged_for_review" || reviewState === "flagged_for_review") return "flagged"
   const verification = outcome.sections?.verification
+  if (reportedOnly(verification)) return "reported"
   const confidence =
     verification?.confidence ?? (verification?.verified ? "verified" : "unverified")
   if (confidence === "verified") return "verified"
@@ -263,9 +278,6 @@ export function BusinessOutcomeView({
   const style = STATE_STYLES[state]
   const Icon = style.icon
   const verification = sections.verification
-  // Fall back for outcomes projected before `confidence` existed.
-  const confidence =
-    verification?.confidence ?? (verification?.verified ? "verified" : "unverified")
   // Only the inspector surface collapses; chat and export stay fully expanded.
   const collapsibleSections = density === "timeline"
 
@@ -328,10 +340,7 @@ export function BusinessOutcomeView({
             </span>
           </div>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {[outcome.kind, outcome.status, outcome.lifecycleState]
-              .filter(Boolean)
-              .map((raw) => String(raw).replace(/[_-]+/g, " ").trim())
-              .join(" · ")}
+            {plainLabel(outcome.status || outcome.lifecycleState, "")}
           </p>
 
           {/* Evidence — the real vendor link. Requirement #1 elevates this to the
@@ -387,23 +396,15 @@ export function BusinessOutcomeView({
           {verification ? (
             <Section
               title="Verification"
-              defaultOpen={state === "flagged" || confidence !== "verified"}
+              defaultOpen={state !== "verified"}
             >
               <p>
-                {state === "flagged"
-                  ? "Flagged for review"
-                  : confidence === "verified"
-                    ? "Verified"
-                    : confidence === "accepted_unproven"
-                      ? "Accepted — not yet confirmed"
-                      : "Not verified"}
-                {verification.method ? ` · ${verification.method}` : ""}
-                {verification.checkFailed ? ` · check: ${verification.checkFailed}` : ""}
+                {state === "failed" ? "Not verified" : style.pillLabel}
               </p>
               {verification.finding ? (
                 <p className="mt-1 font-medium text-foreground/90">{verification.finding}</p>
               ) : null}
-              {verification.detail ? (
+              {verification.detail && state !== "reported" ? (
                 <p className="mt-0.5 text-muted-foreground">{verification.detail}</p>
               ) : null}
               {verification.nextActions?.length ? (

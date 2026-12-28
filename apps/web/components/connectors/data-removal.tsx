@@ -154,7 +154,7 @@ export function DataRemovalReceipts({ className }: { className?: string }) {
               <ConnectorIcon vendor={r.vendor} size="sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <p className="truncate text-sm font-medium text-foreground">{r.name}</p>
+                  <p className="break-words text-sm font-medium text-foreground">{r.name}</p>
                   <p className={TYPE.meta}>Disconnected {formatWhen(r.disconnectedAt)}</p>
                 </div>
                 <p className={cn("mt-0.5 flex items-center gap-1.5 text-xs", status.tone)}>

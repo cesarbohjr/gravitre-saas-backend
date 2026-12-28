@@ -109,7 +109,7 @@ export function Assignments() {
           </button>
         </div>
         <div style={{ padding: "0 12px 8px" }}>
-          <div className="seg" role="tablist" aria-label="Status" style={{ overflowX: "auto" }}>
+          <div className="seg" role="tablist" aria-label="Status" style={{ flexWrap: "wrap" }}>
             {FILTERS.map((f) => {
               const n = all.filter((a) => matches(a, f.key)).length
               return (
@@ -125,7 +125,7 @@ export function Assignments() {
           {assignments.error && !assignments.at ? <ErrorLine message={assignments.error} onRetry={() => void refresh("assignments")} /> : null}
           {rows.length === 0 ? (
             <div className="sub" style={{ padding: 12 }}>
-              {assignments.at ? (filter === "all" ? "No assignments yet. Hand an objective to an agent on the web or from Ask." : "Nothing here right now.") : "Loading…"}
+              {assignments.at ? (filter === "all" ? "No assignments yet. Give an agent some work on the web or in Ask." : "Nothing here right now.") : "Loading…"}
             </div>
           ) : null}
           {rows.map((a) => (
@@ -141,14 +141,14 @@ export function Assignments() {
               <AgentAvatar id={identityOf(agents, a.agent, a.agentId)} size={26} />
               <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                  <span className="ell" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
+                  <span className="wrap" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
                     {a.title}
                   </span>
-                  <span className="sub">{when(a.createdAt)}</span>
+                  <span className="sub" style={{ whiteSpace: "nowrap" }}>{when(a.createdAt)}</span>
                 </span>
-                <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px", minWidth: 0 }}>
                   <StatusPill status={a.status} />
-                  <span className="sub ell">{rowLine(a)}</span>
+                  <span className="sub wrap">{rowLine(a)}</span>
                 </span>
               </span>
             </button>
@@ -182,13 +182,16 @@ export function Assignments() {
               </span>
             </div>
             <div style={{ padding: "16px 24px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: 13, fontWeight: 600 }}>Objective</span>
-                <span style={{ fontSize: 14, lineHeight: 1.55, color: "var(--t2)" }}>{sel.objective}</span>
-              </div>
+              {/* "Agent task" is the stand-in when Core sent no readable objective: that is not one. */}
+              {sel.objective !== "Agent task" && sel.objective !== sel.title ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>Goal</span>
+                  <span className="wrap" style={{ fontSize: 14, lineHeight: 1.55, color: "var(--t2)" }}>{sel.objective}</span>
+                </div>
+              ) : null}
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ display: "flex" }}>
-                  <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>Plan</span>
+                  <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>Steps</span>
                   <span className="sub">
                     {doneN} of {sel.steps.length} done
                   </span>
@@ -236,19 +239,19 @@ export function Assignments() {
                             </span>
                             {rejecting ? (
                               <>
-                                <button className="btn btn-q btn-sm" onClick={() => setRejecting(false)}>
+                                <button className="btn btn-q btn-lg" onClick={() => setRejecting(false)}>
                                   Cancel
                                 </button>
-                                <button className="btn btn-dp btn-sm" disabled={busy} onClick={() => void act("reject", sel, () => api.rejectJob(sel.id, reason.trim()), `Rejected: ${sel.title}`)}>
+                                <button className="btn btn-dp btn-lg" disabled={busy} onClick={() => void act("reject", sel, () => api.rejectJob(sel.id, reason.trim()), `Rejected: ${sel.title}`)}>
                                   Reject
                                 </button>
                               </>
                             ) : (
                               <>
-                                <button className="btn btn-d btn-sm" disabled={!canApprove} onClick={() => setRejecting(true)}>
+                                <button className="btn btn-d btn-lg" disabled={!canApprove} onClick={() => setRejecting(true)}>
                                   Reject
                                 </button>
-                                <button className="btn btn-p btn-sm" disabled={busy || !canApprove} onClick={() => void act("approve", sel, () => api.approveJob(sel.id), `Approved: ${sel.title}`)}>
+                                <button className="btn btn-p btn-lg" disabled={busy || !canApprove} onClick={() => void act("approve", sel, () => api.approveJob(sel.id), `Approved: ${sel.title}`)}>
                                   Approve
                                 </button>
                               </>
@@ -261,7 +264,7 @@ export function Assignments() {
                 </div>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span style={{ fontSize: 13, fontWeight: 600 }}>Outcome</span>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Result</span>
                 <div
                   style={{
                     border: `1px ${k === "pending" ? "dashed" : "solid"} var(--bd)`,
@@ -275,7 +278,7 @@ export function Assignments() {
                 >
                   <Icon name={k === "done" ? "checkc" : k === "fail" ? "alert" : "clock"} style={{ color: k === "done" ? "var(--ok)" : k === "fail" ? "var(--dg)" : "var(--t3)", marginTop: 2 }} />
                   <span style={{ fontSize: 13, flex: 1, whiteSpace: "pre-wrap", color: "var(--t2)" }}>
-                    {sel.outcome || "Not finished. The result shows here when the run ends."}
+                    {sel.outcome || "Not finished yet. The result shows here."}
                   </span>
                 </div>
               </div>
@@ -284,7 +287,7 @@ export function Assignments() {
         </section>
       ) : (
         <section className="dpane">
-          {assignments.at ? <Empty art={ART.workflows} title="Nothing selected" body="Pick an assignment to see its plan and outcome." /> : null}
+          {assignments.at ? <Empty art={ART.workflows} title="Nothing selected" body="Pick an assignment to see its steps and result." /> : null}
         </section>
       )}
     </div>

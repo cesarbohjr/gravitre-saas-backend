@@ -4,7 +4,7 @@ import { contentModeHonestyLabel } from "@/components/intelligence/knowledge-cit
 describe("KnowledgeCitationCard honesty", () => {
   it("surfaces curated_summary_live_html_blocked distinctly", () => {
     expect(contentModeHonestyLabel("curated_summary_live_html_blocked")).toBe(
-      "Curated summary — live source fetch was blocked",
+      "A saved summary. The source couldn’t be opened",
     )
   })
 

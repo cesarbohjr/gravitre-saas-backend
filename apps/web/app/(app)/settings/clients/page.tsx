@@ -21,8 +21,7 @@ export default function ClientsSettingsPage() {
           <CheckoutReturnNotice />
         </Suspense>
         <SetNote tone="white">
-          Clients is for MSPs and resellers: you pay Gravitre and bill each client yourself. To work with another
-          company as an equal partner, with each side keeping its own billing, use{" "}
+          Working with another company that pays for its own plan? Use{" "}
           <Link href="/settings/federation">Federation</Link> instead.
         </SetNote>
         {/* Reads the desktop link's workspace tag, so it renders inside Suspense like the notice above. */}

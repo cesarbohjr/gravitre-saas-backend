@@ -236,9 +236,7 @@ function FixActionButtons({
       onTryAutoFix()
       return
     }
-    toast.info("Auto-fix queued", {
-      description: "Recommended fixes will be applied after approval.",
-    })
+    toast.info("Nothing has changed yet. Ask Gravitre to make the change you want.")
   }
 
   const handleViewDocumentation = () => {
@@ -273,7 +271,7 @@ function FixActionButtons({
         ) : (
           <Zap className="h-3.5 w-3.5" />
         )}
-        Try auto-fix
+        Fix it
       </Button>
       <Button
         variant="outline"
@@ -490,7 +488,7 @@ function InsightSectionCard({
               {section.type === "actions" && section.actions && (
                 <div className="mt-5 space-y-2">
                   <p className="text-xs font-semibold text-muted-foreground mb-3">
-                    Recommended actions
+                    Suggested next steps
                   </p>
                   {section.actions.map((action, i) => (
                     <motion.div
@@ -569,7 +567,6 @@ export function MesonInsightsPanel({
 }: MesonInsightsPanelProps) {
   const [expandedSections, setExpandedSections] = useState<string[]>(["summary", "root-cause", "actions"])
   const [showFullAnalysis, setShowFullAnalysis] = useState(false)
-  const [showVerifySources, setShowVerifySources] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   const [isTakingAction, setIsTakingAction] = useState(false)
   const [isFixBusy, setIsFixBusy] = useState(false)
@@ -598,7 +595,7 @@ export function MesonInsightsPanel({
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
       setIsExporting(false)
-      toast.success("Analysis exported successfully")
+      toast.success("Exported")
     }, 800)
   }
 
@@ -609,9 +606,7 @@ export function MesonInsightsPanel({
       if (onTakeAction) {
         onTakeAction()
       }
-      toast.success("Actions applied successfully", {
-        description: "The recommended fixes have been queued for execution."
-      })
+      toast.info("Nothing has changed yet. Ask Gravitre to make the change you want.")
     }, 1000)
   }
 
@@ -672,7 +667,7 @@ export function MesonInsightsPanel({
             </div>
             <div>
               <div className="flex items-center gap-3">
-                <h3 className="text-lg font-semibold text-foreground">AI Analysis</h3>
+                <h3 className="text-lg font-semibold text-foreground">What Gravitre found</h3>
                 <SeverityBadge severity={severity} />
               </div>
               <div className="flex items-center gap-3 mt-1.5 text-xs text-muted-foreground">
@@ -683,7 +678,7 @@ export function MesonInsightsPanel({
                     transition={{ duration: 1.5, repeat: Infinity }}
                   >
                     <Icon name="ai" size="xs" className="text-intelligence-text" emphasis />
-                    Analyzing patterns...
+                    Working on it
                   </motion.span>
                 ) : (
                   <>
@@ -727,15 +722,7 @@ export function MesonInsightsPanel({
               className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
             >
               <Icon name="search" size="sm" />
-              View full analysis
-            </button>
-            <span className="text-border">|</span>
-            <button 
-              onClick={() => setShowVerifySources(true)}
-              className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <Icon name="shield" size="sm" />
-              Verify sources
+              See everything
             </button>
           </div>
           <div className="flex items-center gap-2">
@@ -764,7 +751,7 @@ export function MesonInsightsPanel({
               ) : (
                 <Icon name="execution" size="sm" />
               )}
-              {isTakingAction ? "Applying..." : "Take Action"}
+              {isTakingAction ? "Working…" : "Next step"}
             </Button>
           </div>
         </div>
@@ -776,10 +763,10 @@ export function MesonInsightsPanel({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Icon name="aiAnalysis" size="lg" className="text-intelligence-text" />
-              Full AI analysis
+              Everything Gravitre found
             </DialogTitle>
             <DialogDescription>
-              Complete analysis breakdown with all findings and recommendations.
+              Findings and suggestions.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-6 py-4">
@@ -798,7 +785,7 @@ export function MesonInsightsPanel({
                   </p>
                   {section.actions && (
                     <div className="pl-10 space-y-2 mt-3">
-                      <p className="text-xs font-medium text-muted-foreground">Recommended Actions:</p>
+                      <p className="text-xs font-medium text-muted-foreground">Suggested next steps</p>
                       {section.actions.map((action) => (
                         <div key={action.id} className="flex items-center gap-2 text-sm">
                           <Check className="h-4 w-4 text-success-text" />
@@ -827,48 +814,6 @@ export function MesonInsightsPanel({
         </DialogContent>
       </Dialog>
 
-      {/* Verify Sources Dialog */}
-      <Dialog open={showVerifySources} onOpenChange={setShowVerifySources}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Icon name="shield" size="lg" className="text-success-text" />
-              Source verification
-            </DialogTitle>
-            <DialogDescription>
-              All data sources used in this analysis have been verified.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            {[
-              { name: "System Logs", status: "verified", timestamp: "2 min ago" },
-              { name: "Error Traces", status: "verified", timestamp: "2 min ago" },
-              { name: "Performance Metrics", status: "verified", timestamp: "5 min ago" },
-              { name: "Configuration Files", status: "verified", timestamp: "5 min ago" },
-            ].map((source) => (
-              <div key={source.name} className="flex items-center justify-between p-3 rounded-lg bg-secondary/50 border border-border/50">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-success/10">
-                    <Check className="h-4 w-4 text-success-text" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium">{source.name}</p>
-                    <p className="text-xs text-muted-foreground">Last checked {source.timestamp}</p>
-                  </div>
-                </div>
-                <span className="text-xs text-success-text font-medium">{source.status}</span>
-              </div>
-            ))}
-          </div>
-          <div className="flex justify-between items-center pt-4 border-t">
-            <button className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
-              <ExternalLink className="h-3.5 w-3.5" />
-              View raw data
-            </button>
-            <Button onClick={() => setShowVerifySources(false)}>Done</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </motion.div>
   )
 }

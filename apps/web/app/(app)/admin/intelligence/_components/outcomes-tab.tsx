@@ -76,8 +76,7 @@ export function OutcomesTab({ enabled }: { enabled: boolean }) {
           </div>
 
           <p className="mt-4 text-sm leading-relaxed text-muted-foreground text-pretty">
-            Gravitre links agent work to observable connector results (for example HubSpot deal amounts or Stripe
-            subscriptions). Correlation with enough history, not proof the agent caused the outcome.
+            Gravitre links agent work to results in your apps, like HubSpot deals. This isn’t proof the agent caused them.
           </p>
         </SectionCard>
 

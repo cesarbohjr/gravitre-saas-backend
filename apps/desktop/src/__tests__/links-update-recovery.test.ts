@@ -78,14 +78,14 @@ describe("unconfirmed decisions", () => {
     markUnconfirmed(key, { id: "apr_gone", title: "Close ticket" })
     const result = reconcile(key, [approval("apr_wait", "pending")], [approval("apr_done", "approved", "Dana")])
     expect(reconciledText(result)).toEqual([
-      "Your earlier decision on Send invoice is confirmed: Core recorded it as approved by Dana.",
+      "Your earlier decision on Send invoice is confirmed: approved by Dana.",
       "Update deal still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.",
     ])
     expect(listUnconfirmed(key).map((e) => e.id)).toEqual(["apr_wait", "apr_gone"])
     // Said once: the next load doesn't repeat it, and the entry stays until history settles it.
     expect(reconcile(key, [approval("apr_wait", "pending")], [])).toEqual({ decided: [], waiting: [] })
     expect(reconciledText(reconcile(key, [], [approval("apr_wait", "rejected", "Lee")]))).toEqual([
-      "Update deal was decided in Core: rejected by Lee.",
+      "Update deal was rejected by Lee.",
     ])
   })
 

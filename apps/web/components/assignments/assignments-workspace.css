@@ -5,19 +5,17 @@
  */
 
 /* ---------- List: header ---------- */
-.gv-ws .asg-head { display: flex; align-items: flex-end; gap: 20px; flex-wrap: wrap; padding: 36px 0 24px; }
-.gv-ws .asg-head-main { flex: 1 1 420px; min-width: 0; }
-.gv-ws .asg-title { margin: 12px 0 0; font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -0.025em; }
-@media (max-width: 760px) { .gv-ws .asg-title { font-size: 32px; } .gv-ws .asg-head { padding-top: 24px; } }
-.gv-ws .asg-counts { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 12px; font-size: 15px; color: var(--gv-muted); }
-.gv-ws .asg-count { display: inline-flex; align-items: center; gap: 8px; }
-.gv-ws .asg-count strong { color: var(--gv-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.gv-ws .asg-hero { margin: 24px 0 20px; }
+@media (max-width: 760px) { .gv-ws .asg-hero { margin: 16px 0; } }
+.gv-ws .asg-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 88px), 1fr)); gap: 10px; font-size: 13px; line-height: 1.35; color: var(--gv-muted); }
+.gv-ws .asg-count { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px; border-radius: 12px; background: var(--gv-soft); }
+.gv-ws .asg-count > .asg-dot { position: absolute; right: 14px; top: 18px; }
+.gv-ws .asg-count strong { font-size: 24px; line-height: 1; color: var(--gv-text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .gv-ws .asg-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; display: inline-block; }
 .gv-ws .asg-dot.queued { background: var(--gv-quiet); }
 .gv-ws .asg-dot.running { background: var(--gv-accent); }
 .gv-ws .asg-dot.waiting { background: var(--gv-amber); }
 .gv-ws .asg-dot.delivered { background: var(--gv-brand); }
-.gv-ws .asg-head-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .gv-ws .asg-viewtoggle { display: flex; border: 1px solid var(--gv-border); background: var(--gv-card); border-radius: 10px; padding: 3px; }
 .gv-ws .asg-viewbtn { width: 44px; height: 40px; border-radius: 8px; border: 0; background: transparent; color: var(--gv-muted); display: grid; place-items: center; cursor: pointer; }
 .gv-ws .asg-viewbtn:hover { color: var(--gv-text); }

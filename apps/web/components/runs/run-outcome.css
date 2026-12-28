@@ -13,7 +13,6 @@
 .gv-ws .ro-eb-l { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .gv-ws .ro-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--ov-muted); }
 .gv-ws .ro-meta .ov-pill { font-size: 12px; padding: 3px 10px; }
-.gv-ws .ro-meta code { font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 12px; color: var(--ov-muted); }
 .gv-ws .ro-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 .gv-ws .ov-pill.neutral { background: var(--ov-chip); color: var(--ov-chip-ink); }
 
@@ -65,6 +64,7 @@
 .gv-ws .ro-facts dt { color: var(--ov-muted); }
 .gv-ws .ro-facts dd { margin: 0; color: var(--ov-ink); overflow-wrap: anywhere; }
 
+.gv-ws .ro-facts.plain { padding: 0; border: 0; background: none; }
 .gv-ws .ro-check { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
 .gv-ws .ro-card { border: 1px solid var(--ov-border); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; background: var(--ov-card); }
 .gv-ws .ro-card.green { background: var(--ov-green-bg); border-color: var(--ov-green-ring); }
@@ -95,6 +95,6 @@
 .gv-ws .ro-disc[open] > summary .chev { transform: rotate(90deg); }
 .gv-ws .ro-disc > summary .note { font-size: 13px; color: var(--ov-muted); }
 .gv-ws .ro-disc-body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
-.gv-ws .ro-recover { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; padding: 16px 20px 20px; }
+.gv-ws .ro-recover { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px; padding: 16px 20px 20px; }
 .gv-ws .ro-recover .ro-card { gap: 10px; }
 .gv-ws .ro-recover .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

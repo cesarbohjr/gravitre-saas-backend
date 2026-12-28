@@ -145,7 +145,7 @@ describe("GravitreAIHelper — mobile offset does not collide with MobileBottomN
     expect(label.className).toContain("sm:flex")
   })
 
-  it("reserves no band for the launcher on any page, so no empty bar shows behind it", async () => {
+  it("reserves no fixed band for the launcher; scrolling pages end with room that scrolls with them", async () => {
     const { readFileSync } = await import("node:fs")
     const { resolve } = await import("node:path")
     const shell = readFileSync(resolve(__dirname, "../../components/gravitre/app-shell.tsx"), "utf8")
@@ -153,6 +153,10 @@ describe("GravitreAIHelper — mobile offset does not collide with MobileBottomN
     expect(shell).toContain('"pb-16 md:pb-0"')
     expect(shell).not.toContain("data-gravitre-ai-helper")
     expect(shell).not.toContain("data-gravitre-ai-dock")
+    // 60px card plus its gap, inside the scroll area, so the last lines can move clear of it.
+    expect(shell).toContain("after:h-[72px]")
+    expect(shell).toContain("md:after:h-[88px]")
+    expect(shell.match(/after:h-\[88px\]/g)).toHaveLength(1)
   })
 
   it("scrolls keyboard focus clear of the launcher without painting a band (WCAG 2.4.11)", async () => {

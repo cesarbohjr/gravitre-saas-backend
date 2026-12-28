@@ -314,7 +314,7 @@ function ItemView({
             ? [
                 ["Recommendation", rec.kind ? humanize(rec.kind) : "Evidence-backed"],
                 ["Source records", String(rec.sources.length)],
-                ["Advisory only", rec.advisory_only ? "Yes" : "No"],
+                ["Suggestion only", rec.advisory_only ? "Yes" : "No"],
                 ["Approval required", rec.approval_required ? "Yes" : "No"],
                 ["Business impact", rec.business_impact == null ? "Not measured" : String(rec.business_impact)],
                 ["Outcome verified", rec.outcome_verified ? "Yes" : "Not yet"],

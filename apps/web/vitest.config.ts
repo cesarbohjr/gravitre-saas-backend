@@ -14,6 +14,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      // Desktop and phone modules import shared web files this way; some tests here load them.
+      "@web": path.resolve(__dirname, "."),
       "@": path.resolve(__dirname, "."),
     },
   },

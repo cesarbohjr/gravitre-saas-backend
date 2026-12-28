@@ -44,7 +44,7 @@ export function AssetVersionHistory({
       setFailure(
         err instanceof Error
           ? err.message
-          : "Restore failed. The selected snapshot is retained for retry.",
+          : "Restore failed. Try again.",
       )
     } finally {
       lock.current = false
@@ -62,17 +62,16 @@ export function AssetVersionHistory({
       </summary>
       {isLoading && !data ? (
         <p role="status" className="py-3 text-sm">
-          Loading snapshots…
+          Loading versions…
         </p>
       ) : null}
       {error ? (
         <div role="alert" className="space-y-2 py-3 text-sm">
           <p>
-            Could not refresh version history. Loaded snapshots remain
-            available.
+            Couldn&apos;t refresh the versions.
           </p>
           <Button variant="outline" onClick={() => void mutate()}>
-            Retry history
+            Try again
           </Button>
         </div>
       ) : null}
@@ -80,7 +79,7 @@ export function AssetVersionHistory({
         <div className="py-3 text-center">
           <Illustration name="moment-focus-time" width={130} className="mx-auto mb-3" />
           <p className="text-sm text-muted-foreground">
-            No snapshots returned.
+            No earlier versions.
           </p>
         </div>
       ) : null}
@@ -123,8 +122,7 @@ export function AssetVersionHistory({
         >
           <h4 className="text-sm font-medium">Restore version {target}?</h4>
           <p className="text-sm text-muted-foreground">
-            The live asset configuration will match this snapshot. Review the
-            version before replacing the current configuration.
+            This replaces the current version.
           </p>
           {failure ? (
             <p role="alert" className="text-sm text-destructive">

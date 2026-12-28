@@ -48,8 +48,8 @@ export function LearningTab({ agent, enabled }: { agent: Agent; enabled: boolean
     <div className="space-y-6">
       <AgentReferenceFoldersPanel
         folders={agent.referenceFolders ?? []}
-        title="External reference folders"
-        description="Cloud folders this agent reads for department knowledge. Files stay in your drive — Gravitre only references paths."
+        title="Folders"
+        description="Folders this agent reads. Files stay in your drive."
         editHref={`/agents/${agent.id}/knowledge`}
       />
 
@@ -91,11 +91,11 @@ export function LearningTab({ agent, enabled }: { agent: Agent; enabled: boolean
 
       <Card>
         <CardHeader>
-          <CardTitle>Recent memory promotions</CardTitle>
+          <CardTitle>Recently shared memories</CardTitle>
         </CardHeader>
         <CardContent>
           {auditLoading ? (
-            <p className="text-sm text-muted-foreground">Loading audit trail…</p>
+            <p className="text-sm text-muted-foreground">Loading…</p>
           ) : recentPromotions.length > 0 ? (
             <div className="space-y-4">
               {recentPromotions.map((promo, idx) => (
@@ -105,7 +105,7 @@ export function LearningTab({ agent, enabled }: { agent: Agent; enabled: boolean
                 >
                   <div>
                     <p className="text-sm font-medium text-foreground">
-                      {String(promo.content ?? "Memory promoted from usage")}
+                      {String(promo.content ?? "Memory shared")}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {promo.decided_at ? new Date(String(promo.decided_at)).toLocaleDateString() : "—"}
@@ -118,7 +118,7 @@ export function LearningTab({ agent, enabled }: { agent: Agent; enabled: boolean
               ))}
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">No recent promotions in the audit trail.</p>
+            <p className="text-sm text-muted-foreground">Nothing shared recently.</p>
           )}
         </CardContent>
       </Card>
@@ -127,7 +127,7 @@ export function LearningTab({ agent, enabled }: { agent: Agent; enabled: boolean
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Why does this agent remember this?</DialogTitle>
-            <DialogDescription>Plain-language promotion reasoning from the audit trail.</DialogDescription>
+            <DialogDescription></DialogDescription>
           </DialogHeader>
           <p className="rounded-md bg-muted p-4 text-sm text-foreground">
             {selectedPromotion

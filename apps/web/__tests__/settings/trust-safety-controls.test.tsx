@@ -126,11 +126,13 @@ describe("Trust & Safety security tab", () => {
     }
     render(<SecurityTab />)
     expect(byLabel("Require two factor authentication")?.getAttribute("aria-checked")).toBe("true")
-    expect(container.textContent).toContain("SP metadata: https://gravitre.app/api/auth/sso/metadata")
+    expect(container.textContent).toContain("Metadata address for your identity provider: https://gravitre.app/api/auth/sso/metadata")
     expect(container.textContent).toContain("Sign in does not enforce these controls yet")
     expect(button("Configure")).toBeTruthy()
     expect(container.textContent).toContain("Where your data lives")
-    expect(container.textContent).toContain("us/org-1")
+    // The location holds the workspace id: it can be copied for support, not read on screen.
+    expect(container.textContent).not.toContain("us/org-1")
+    expect(container.querySelector('[aria-label="Copy storage location"]')).toBeTruthy()
     expect(container.textContent).toContain("Not available")
     expect(container.textContent).toContain("Forwarding off")
   })

@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button"
 import Link from "next/link"
 import { PlayRequestRejected, startPlayWithApproval, type PlayInstallation } from "@/lib/play-run-handoff"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+import { SupportReference } from "@/components/gravitre/support-reference"
+import { plainLabel } from "@/lib/display-names"
 import { Play, ShieldCheck } from "lucide-react"
 import { clearPlayStartHold, PLAY_START_SAFEGUARD_NOT_SAVED, readPlayStartHold, writePlayStartHold } from "@/lib/plays/play-start-hold"
 
@@ -30,12 +32,12 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
   useEffect(() => { if (notStarted) notStartedRef.current?.focus() }, [notStarted])
   const canActWithApproval = installation?.operatingMode === "ACT WITH APPROVAL" && Boolean(readiness.act_with_approval_ready)
   const canRun = Boolean(!setupBusy && installation?.id && installation.status === "ready" && canActWithApproval)
-  const disabledReason = setupBusy ? "Wait for Play setup to finish saving." : !installation?.id
-    ? "Save Play setup before running it."
+  const disabledReason = setupBusy ? "Wait for setup to finish saving." : !installation?.id
+    ? "Save setup before running this play."
     : installation.status !== "ready"
-      ? "Play setup is not marked ready."
+      ? "Setup isn't finished."
       : !readiness.act_with_approval_ready
-        ? "This Play is not ready to act with approval."
+        ? "Something this play needs isn't ready. Check setup above."
         : installation.operatingMode !== "ACT WITH APPROVAL"
           ? "Choose Act with approval and save setup before running."
           : ""
@@ -61,7 +63,7 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
       }
       clearPlayStartHold(workspaceKey, playKey, installation.id)
       setLastRun(result)
-      toast.success(result.status === "awaiting_approval" ? "Play started and is awaiting approval" : "Play started")
+      toast.success(result.status === "awaiting_approval" ? "Play started. It is waiting for approval." : "Play started")
     } catch (error) {
       if (!scope.isCurrent?.()) return
       if (error instanceof PlayRequestRejected) {
@@ -81,12 +83,12 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
       <p className="text-[13px] leading-5 text-muted-foreground">{text}</p>
     </div>
   )
-  if (!installation) return note("Save Play setup before running it.")
+  if (!installation) return note("Save setup before running this play.")
   if (installation.operatingMode === "OBSERVE" || installation.operatingMode === "RECOMMEND") {
-    return note("This operating mode does not take external action. Action execution is available only after you explicitly choose an action mode.")
+    return note("This level does not take external action. To run the play, choose Act with approval and save setup.")
   }
   if (installation.operatingMode === "ACT WITHIN POLICY") {
-    return note("Act within policy stays locked until effective runtime action authorization can be proven for this Play.")
+    return note("Act within policy isn't available for this play yet. Choose Act with approval to run it.")
   }
 
   return (
@@ -94,7 +96,7 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[15px] font-semibold"><ShieldCheck className="size-4 text-[color:var(--g-emerald)]" />Run with approval</div>
-          <p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">Starts the workflows linked to this Play. Consequential actions remain in Gravitre&apos;s existing approval queue and cannot execute until approved.</p>
+          <p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">Starts this play&apos;s workflows. Changes in your apps wait in Approvals until a person approves them.</p>
         </div>
         <Button onClick={runPlay} disabled={!canRun || running || unconfirmed} aria-describedby={!canRun ? "play-run-disabled-reason" : undefined}>
           <Play className="size-4" />{running ? "Starting…" : "Run play"}
@@ -109,9 +111,9 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
         </Button>
       </div> : null}
       {lastRun ? <div className="mt-3 space-y-2 border-t border-divide pt-3 text-xs text-muted-foreground" aria-live="polite">
-        <p>Play run {lastRun.id.slice(0, 8)} · {lastRun.status.replaceAll("_", " ")}</p>
+        <p>Play started. {lastRun.status === "awaiting_approval" ? "It is waiting for approval." : `Status: ${plainLabel(lastRun.status).toLowerCase()}.`} <SupportReference ids={{ "Play run": lastRun.id }} /></p>
         {lastRun.approvals.length > 0 ? <ul className="space-y-2" aria-label="Workflow runs awaiting approval">
-          {lastRun.approvals.map(({ id, href }) => <li key={id}><Link href={href} className="font-medium underline">Review workflow approval · {id.slice(0, 8)}</Link></li>)}
+          {lastRun.approvals.map(({ id, href }, index) => <li key={id}><Link href={href} className="font-medium underline">{lastRun.approvals.length > 1 ? `Review approval ${index + 1} of ${lastRun.approvals.length}` : "Review approval"}</Link></li>)}
         </ul> : null}
       </div> : null}
     </div>

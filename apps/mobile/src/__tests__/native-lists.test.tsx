@@ -50,11 +50,19 @@ describe("phone Assignments, native design", () => {
     expect(assignmentLine({ ...a, status: "failed", outcome: "Sheets access expired" })).toBe("Sheets access expired")
   })
 
+  it("lists work that ended without a confirmed result under Needs attention", async () => {
+    const a = api([job("p", "completed", { outcome: { status: "partial_success" } })])
+    await act(async () => root.render(<Assignments api={a} jobScope={jobScope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline />))
+    await flush()
+    expect(headings()).toEqual(["Needs attention"])
+    expect(host.textContent).toContain("Job p")
+  })
+
   it("groups active work by what it needs, and keeps done work behind the Done filter", async () => {
     const a = api([job("d", "completed"), job("w", "completed", { requires_approval: true }), job("r", "running"), job("f", "failed")])
     await act(async () => root.render(<Assignments api={a} jobScope={jobScope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline />))
     await flush()
-    expect(headings()).toEqual(["Needs you", "Running", "Needs attention"])
+    expect(headings()).toEqual(["Needs approval", "Running", "Needs attention"])
     expect(button("Active 3")!.getAttribute("aria-pressed")).toBe("true")
     await act(async () => button("Done 1")!.click())
     expect(headings()).toEqual(["Done"])

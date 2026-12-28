@@ -45,7 +45,6 @@ test.describe("Agent knowledge workspace", () => {
 
     await page.getByRole("button", { name: "Sources" }).click()
     await expect(page.getByText("Pricing enablement deck")).toBeVisible()
-    await expect(page.getByText("Indexing")).toBeVisible()
-    await expect(page.getByText("Creating searchable knowledge…")).toBeVisible()
+    await expect(page.getByText("Reading", { exact: true })).toBeVisible()
   })
 })

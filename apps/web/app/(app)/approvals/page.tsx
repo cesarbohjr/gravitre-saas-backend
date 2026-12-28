@@ -17,6 +17,7 @@ import { useMyCapability } from "@/lib/use-my-capability"
 import { approvalsApi } from "@/lib/api"
 import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { resolveProvider } from "@/lib/provider-registry"
+import { SupportReference } from "@/components/gravitre/support-reference"
 import { cn } from "@/lib/utils"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -57,11 +58,12 @@ import {
   slaLine,
   snoozeOptions,
   summarySentence,
+  timeAgo,
   titleCase,
-  typeLabel,
   approveOffered,
   cannotApproveNote,
   changeLine,
+  exactRequest,
   whatWillHappen,
   whoDecides,
   type Approval,
@@ -76,7 +78,8 @@ const POLICIES_HREF = "/trust-safety?tab=policies"
 /** Core's refusal once a membership has ended. */
 /** The pressed button is gone, so focus goes to what replaced it. */
 const accessLostRef = (node: HTMLElement | null) => { node?.focus() }
-const RISK_TONE: Record<RiskLevel, string> = { low: "brand", medium: "amber", high: "red" }
+/** Same on almost every request, so they sit under "More details". */
+const MORE_TERMS = new Set(["Action", "Workflow", "Environment", "Approvals needed", "App", "Proposed on"])
 
 function updatedLabel(at: number | null, now: number): string {
   if (at == null) return "Not updated yet"
@@ -115,7 +118,7 @@ export default function ApprovalsPage() {
 function DecisionQueue() {
   const { identity, loading, signedIn } = useApprovalWorkspace()
   if (!identity) {
-    return <p role="status">{loading ? "Restoring your approval queue…" : signedIn ? "Select a workspace to view approvals." : "Sign in to view approvals."}</p>
+    return <p role="status">{loading ? "Loading approvals…" : signedIn ? "Select a workspace to view approvals." : "Sign in to view approvals."}</p>
   }
   return <ScopedDecisionQueue key={identity.key} identity={identity} />
 }
@@ -385,7 +388,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       await refresh()
       if (!isCurrent()) return
       setDelegateTarget(null)
-      toast.success("Handed off", { description: "They got a notification with a link to this request." })
+      toast.success("Handed off", { description: "They were notified." })
     } catch (err) {
       if (!isCurrent()) return
       if (loseAccess(err)) return
@@ -420,7 +423,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       rejectedNext.current = { id: following }
       setRejectTarget(null)
       setSelectedId(following)
-      toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
+      toast.success("Rejected", { description: "Nothing ran. Your reason is saved." })
     } catch (err) {
       if (!isCurrent()) return
       if (holdUnconfirmed(a, err)) {
@@ -498,8 +501,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       <WsPage className="dq">
         <header className="dq-head">
           <div className="dq-head-copy">
-            <div className="gv-eyebrow">Human in the loop</div>
-            <h1>Decision queue</h1>
+            <div className="gv-eyebrow">Governance</div>
+            <h1>Approvals</h1>
           </div>
         </header>
         <p role="alert" className="ov-alert" ref={accessLostRef} tabIndex={-1}>
@@ -513,8 +516,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
     <WsPage className={cn("dq", selected?.status === "pending" && "dq-has-dock")}>
       <header className="dq-head">
         <div className="dq-head-copy">
-          <div className="gv-eyebrow">Human in the loop</div>
-          <h1 ref={titleRef} tabIndex={-1}>Decision queue</h1>
+          <div className="gv-eyebrow">Governance</div>
+          <h1 ref={titleRef} tabIndex={-1}>Approvals</h1>
           <p className="dq-lead" aria-live="polite">
             {pendingData ? (
               <>
@@ -525,9 +528,9 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
                 </span>
               </>
             ) : pendingError ? (
-              "Could not load the queue."
+              "Couldn’t load approvals."
             ) : (
-              "Loading the queue..."
+              "Loading approvals…"
             )}
           </p>
         </div>
@@ -560,7 +563,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
 
       <nav aria-label="Queue filters" className="gv-card gv-tabs">
         {tabButton("pending", "Pending decisions")}
-        {tabButton("breached", "Past SLA")}
+        {tabButton("breached", "Overdue")}
         {tabButton("approved", "Approved")}
         {tabButton("rejected", "Rejected")}
       </nav>
@@ -571,8 +574,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
             <Search size={16} aria-hidden />
             <input
               type="search"
-              aria-label="Filter requests"
-              placeholder="Filter by agent, app or action"
+              aria-label="Search requests"
+              placeholder="Search requests"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -598,7 +601,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
             ) : null}
             {tab === "breached" ? (
               <button type="button" className="ov-plain" onClick={() => pickTab("pending")}>
-                Past SLA only · Show all
+                Overdue only · Show all
               </button>
             ) : null}
             <select
@@ -616,13 +619,13 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
 
           {loadError ? (
             <div className="ov-alert" role="status">
-              Could not load the latest requests. Showing what was loaded before.
+              Couldn’t load the latest requests. This list may be out of date.
             </div>
           ) : null}
 
           {listLoading ? (
             <div className="gv-card dq-empty" aria-label="Loading requests">
-              <span>Loading requests...</span>
+              <span>Loading requests…</span>
             </div>
           ) : visible.length === 0 && filtersOn && base.length > 0 ? (
             <div className="gv-card dq-empty">
@@ -658,30 +661,33 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
                   }}
                 />
               ))}
-              {waitingTabs ? (
+              {waitingTabs && pending.length > 0 ? (
                 <div className="gv-card dq-zero">
                   <WsArt
-                    src={pending.length ? "/illustrations/ws-approvals-inbox-tray.svg" : "/illustrations/moment-inbox-zero.svg"}
-                    alt={pending.length ? "An inbox tray of approved requests with one request left on top" : ""}
-                    status={pending.length ? `${pending.length} ${pending.length === 1 ? "request" : "requests"} waiting` : "Queue clear"}
-                    tone={pending.length ? "amber" : "green"}
+                    src="/illustrations/ws-approvals-inbox-tray.svg"
+                    alt=""
+                    status={`${pending.length} ${pending.length === 1 ? "request" : "requests"} waiting`}
+                    tone="amber"
                   />
-                  <b>
-                    {pending.length === 0
-                      ? "Inbox zero"
-                      : pending.length === 1
-                        ? "One decision from inbox zero"
-                        : `${pending.length} decisions from inbox zero`}
-                  </b>
-                  <span>New requests appear here the moment an agent pauses.</span>
+                </div>
+              ) : waitingTabs ? (
+                <div className="gv-card dq-zero">
+                  <WsArt
+                    src="/illustrations/moment-inbox-zero.svg"
+                    alt=""
+                    status="All clear"
+                    tone="green"
+                  />
+                  <b>Nothing to approve</b>
+                  <span>Requests appear here when a run or agent needs a decision.</span>
                 </div>
               ) : visible.length === 0 ? (
                 <div className="gv-card dq-empty">
                   <b>{tab === "approved" ? "Nothing approved yet" : "Nothing rejected"}</b>
                   <span>
                     {tab === "approved"
-                      ? "Approved requests and who decided them will show here."
-                      : "Rejected requests and the reasons given will show here."}
+                      ? "Approved requests appear here."
+                      : "Rejected requests and their reasons appear here."}
                   </span>
                 </div>
               ) : null}
@@ -712,7 +718,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
           ) : missing && decided?.id === selectedId ? (
             <div className="gv-card dq-placeholder">
               <b>Your decision is recorded. {decided.title}.</b>
-              <span>Approving isn&rsquo;t the same as finishing. Open the run to see what it did.</span>
+              <span>Open the run to see whether it finished.</span>
               {decided.runId ? <Link className="gv-btn primary" href={`/runs/${encodeURIComponent(decided.runId)}`}>View the run</Link> : null}
             </div>
           ) : missing ? (
@@ -725,12 +731,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
             </div>
           ) : listLoading || linkOpen ? null : (
             <div className="gv-card dq-placeholder">
-              <b>{waitingTabs ? "No pending decisions" : "Pick a request to see the details"}</b>
-              <span>
-                {waitingTabs
-                  ? "When an agent pauses for a decision it lands here, oldest first."
-                  : "The plan, the risk and who decided appear here."}
-              </span>
+              <b>{waitingTabs ? "Nothing is waiting" : "No request to show"}</b>
+              {waitingTabs ? <Link href="/activity">See what Gravitre has done</Link> : null}
             </div>
           )}
         </div>
@@ -794,7 +796,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
           <AlertDialogHeader>
             <AlertDialogTitle>Reject this request?</AlertDialogTitle>
             <AlertDialogDescription>
-              Nothing will run. Tell the requester why, so they know what to change.
+              Nothing will run. Say why, so the person who asked knows what to change.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Textarea
@@ -840,9 +842,10 @@ function RequestItem({
   const sla = slaLine(a, now)
   const env = environmentLabel(a.environment)
   const decided = a.status !== "pending"
-  const level = a.context.riskLevel
   const change = changeLine(a)
-  const tool = change ? null : a.context.tool || a.context.action
+  const testRun = Boolean(env) && a.environment !== "production"
+  const highRisk = a.context.riskLevel === "high"
+  const chips = testRun || highRisk || Boolean(a.delegatedTo) || Boolean(a.editedAt)
   const meta = decided
     ? [a.status === "approved" ? "Approved" : "Rejected", formatDate(a.reviewedAt ?? a.requestedAt, now)]
     : isSnoozed(a, now)
@@ -862,21 +865,21 @@ function RequestItem({
         {sla?.breached ? <AlertTriangle size={14} aria-hidden /> : null}
         {meta.filter(Boolean).join(" · ")}
       </span>
-      <span className="dq-item-t">{a.title}</span>
-      {change ? <span className="dq-item-change">{change}</span> : null}
-      {tool ? <span className="dq-item-tool">{tool}</span> : null}
-      <span className="dq-chips">
-        {env ? <span className={cn("gv-pill", a.environment === "production" ? "brand" : "neutral")}>{env}</span> : null}
-        {level ? <span className={cn("gv-pill", RISK_TONE[level])}>{riskLabel(level)}</span> : null}
-        <span className="gv-pill neutral">{typeLabel(a)}</span>
-        {a.delegatedTo ? <span className="gv-pill outline">Handed to {a.delegatedTo}</span> : null}
-        {a.editedAt ? <span className="gv-pill outline">Edited</span> : null}
-      </span>
+      <span className="dq-item-t">{change ?? a.title}</span>
+      {change && change !== a.title ? <span className="dq-item-change">{a.title}</span> : null}
+      {chips ? (
+        <span className="dq-chips">
+          {testRun ? <span className="gv-pill neutral">{env}</span> : null}
+          {highRisk ? <span className="gv-pill red">High risk</span> : null}
+          {a.delegatedTo ? <span className="gv-pill outline">Handed to {a.delegatedTo}</span> : null}
+          {a.editedAt ? <span className="gv-pill outline">Edited</span> : null}
+        </span>
+      ) : null}
       <span className="dq-item-by">
         <span className="dq-ava" aria-hidden>
           {initialsOf(a.requestedBy)}
         </span>
-        {[a.requestedBy, formatDate(a.requestedAt, now)].filter(Boolean).join(" · ")}
+        {a.requestedBy}
       </span>
     </button>
   )
@@ -935,14 +938,15 @@ function DetailPane({
   const rows = whatWillHappen(a)
   const policy = policyCopy(a)
   const events = activity(a, now)
+  const exact = exactRequest(a)
   const sla = slaLine(a, now)
-  const raw = useMemo(() => {
-    try {
-      return JSON.stringify(a.rawRequest, null, 2)
-    } catch {
-      return "{}"
-    }
-  }, [a.rawRequest])
+  const change = changeLine(a)
+  const headline = change ?? a.title
+  const more = rows.filter((r) => MORE_TERMS.has(r.term))
+  // What will change stays in the open. A single change that is already the headline isn't said twice.
+  const shown = rows.filter((r) => !MORE_TERMS.has(r.term) && r.term !== "Run" && r.value !== headline)
+  const asked = [a.requestedBy === "Gravitre" ? "Gravitre asked" : `${meId && a.requestedById === meId ? "You" : a.requestedBy} asked`, timeAgo(a.requestedAt, now)].filter(Boolean).join(" ")
+  const need = a.requiredApprovals ?? 0
 
   const copyLink = async () => {
     const url = `${window.location.origin}/approvals?id=${encodeURIComponent(a.id)}`
@@ -955,7 +959,7 @@ function DetailPane({
   }
 
   return (
-    <article className="gv-card gv-rise dq-card" aria-label={a.title} data-review-surface="approvals-inspect">
+    <article className="gv-card gv-rise dq-card" aria-label={headline} data-review-surface="approvals-inspect">
       <button type="button" className="ov-linkbtn ov-back" onClick={onBack}>
         Back to the list
       </button>
@@ -975,7 +979,8 @@ function DetailPane({
             ) : (
               <span className="gv-pill red">Rejected</span>
             )}
-            {pending && pastSla ? <span className="gv-pill red">SLA breached</span> : null}
+            {pending && pastSla ? <span className="gv-pill red">Overdue</span> : null}
+            {pending && a.environment ? <span className="gv-pill outline">In {environmentLabel(a.environment)}</span> : null}
             {snoozedNow ? (
               <span className="gv-pill neutral">
                 <Clock size={13} aria-hidden />
@@ -995,14 +1000,16 @@ function DetailPane({
               </span>
             ) : null}
           </div>
-          <h2>{a.title}</h2>
-          {changeLine(a) ? <p>{changeLine(a)}</p> : a.description ? <p>{a.description}</p> : null}
+          <h2>{headline}</h2>
+          <p>{asked}{headline !== a.title ? `, in ${a.title}` : ""}.</p>
+          {need > 1 ? <p>{a.approvalsReceived ?? 0} of {need} approvals so far.</p> : null}
+          {!change && a.description && a.description !== a.title ? <p>{a.description}</p> : null}
         </div>
         <WsArt
           className="gv-hide-sm dq-card-art"
           src="/illustrations/ws-approvals-request-waiting.svg"
           alt="A person thinking at their desk while a request waits"
-          status={pending ? sla?.text ?? "Waiting" : decidedByLine(a, now)}
+          status={pending ? (pastSla ? "Overdue" : "Waiting") : decidedByLine(a, now)}
           tone={pending ? (pastSla ? "red" : "amber") : a.status === "approved" ? "green" : "red"}
         />
       </div>
@@ -1013,7 +1020,7 @@ function DetailPane({
           {UNCONFIRMED_DECISION_NOTICE}
         </p>
       ) : null}
-      {busy ? <p role="status" className="dq-working">Recording your decision. The run can take a moment to start.</p> : null}
+      {busy ? <p role="status" className="dq-working">Saving your decision…</p> : null}
       <div className="dq-actions">
         {pending ? (
           <>
@@ -1027,7 +1034,7 @@ function DetailPane({
                 aria-disabled={busy || undefined}
                 onClick={() => { if (!busy) onApprove() }}
               >
-                {busy ? "Working..." : "Approve"} <span className="gv-kbd">A</span>
+                {busy ? "Working…" : "Approve"} <span className="gv-kbd">A</span>
               </button>
             )}
             {a.editableParameters && approveOffered(a) ? (
@@ -1054,7 +1061,7 @@ function DetailPane({
         <AskGravitreSummonButton
           className="gv-btn outline"
           selected={{ kind: "approval", id: a.id, label: a.title }}
-          label="Ask Gravitre about this"
+          label="Ask about this"
         />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -1110,69 +1117,86 @@ function DetailPane({
         ) : null}
       </div>
 
-      <div className="dq-cols">
-        <section>
-          <h3>What will happen</h3>
-          {rows.length ? (
-            <dl className="gv-dl">
-              {rows.map((r) => (
-                <Fragment key={r.term}>
-                  <dt>{r.term}</dt>
-                  <dd className={cn(r.mono && "gv-mono")}>{r.href ? <Link href={r.href}>{r.value}</Link> : r.value}</dd>
-                </Fragment>
-              ))}
-            </dl>
-          ) : (
-            <p className="dq-muted">
-              The request did not describe its action. The raw request below has everything that was sent.
-            </p>
-          )}
-          {a.steps.length ? (
-            <ol className="dq-steps" aria-label="What the agent asked to do">
-              {a.steps.map((st, i) => (
-                <li key={`${i}-${st.text}`}>
-                  <span className="n">{i + 1}</span>
-                  <span className="b">
-                    <b>{st.text}</b>
-                    <span>{appName(st.app)}</span>
-                  </span>
-                  <span className={cn("gv-pill", st.access === "write" ? "amber" : "neutral")}>
-                    {st.access === "write" ? "Write" : "Read"}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          ) : null}
-          <details className="dq-raw">
-            <summary>
-              View raw request <span>JSON</span>
-            </summary>
-            <pre>{raw}</pre>
-          </details>
-        </section>
-        <section>
-          <h3>Why it paused</h3>
-          <div className="dq-policy">
-            <ShieldCheck size={20} aria-hidden />
-            <div>
-              <strong>{policy?.title ?? policyLine(a)}</strong>
-              {policy?.body ? <div>{policy.body}</div> : null}
-              {a.context.riskLevel ? <div>{riskLabel(a.context.riskLevel)}.</div> : null}
-              <Link href={POLICIES_HREF}>Review policy →</Link>
-            </div>
-          </div>
-          <h3 className="dq-gap">Activity</h3>
-          <ol className="dq-timeline">
-            {events.map((e) => (
-              <li key={e.key} className={e.tone}>
-                <span className="dot" aria-hidden />
-                <div className="t">{e.title}</div>
-                {e.detail ? <div className="d">{e.detail}</div> : null}
+      <section className="dq-plan">
+        <h3>What Gravitre will do</h3>
+        {a.steps.length ? (
+          <ol className="dq-steps" aria-label="What Gravitre will do">
+            {a.steps.map((st, i) => (
+              <li key={`${i}-${st.text}`}>
+                <span className="n">{i + 1}</span>
+                <span className="b">
+                  <b>{st.text}</b>
+                  {st.app ? <span>{appName(st.app)}</span> : null}
+                </span>
+                <span className={cn("gv-pill", st.access === "write" || st.mayChange ? "amber" : "neutral")}>
+                  {st.access === "write" ? "Changes" : st.mayChange ? "May change" : "Reads"}
+                </span>
               </li>
             ))}
           </ol>
-        </section>
-      </div>
+        ) : null}
+        {shown.length ? (
+          <dl className="gv-dl">
+            {shown.map((r, i) => (
+              <Fragment key={`${i}-${r.term}`}>
+                <dt>{r.term}</dt>
+                <dd>{r.href ? <Link href={r.href}>{r.value}</Link> : r.value}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        ) : null}
+        {!a.steps.length && !shown.length ? (
+          <p className="dq-muted">This request doesn&rsquo;t say what it will change. Ask the person who sent it before you approve.</p>
+        ) : null}
+      </section>
+
+      <details className="dq-raw">
+        <summary>More details</summary>
+        <div className="dq-cols">
+          <section>
+            <h3>Why it needs approval</h3>
+            <div className="dq-policy">
+              <ShieldCheck size={20} aria-hidden />
+              <div>
+                <strong>{policy?.title ?? policyLine(a)}</strong>
+                {policy?.body ? <div>{policy.body}</div> : null}
+                {a.context.riskLevel ? <div>{riskLabel(a.context.riskLevel)}.</div> : null}
+                <Link href={POLICIES_HREF}>Review policy</Link>
+              </div>
+            </div>
+            {more.length ? (
+              <dl className="gv-dl dq-more-rows">
+                {more.map((r) => (
+                  <Fragment key={r.term}>
+                    <dt>{r.term}</dt>
+                    <dd>{r.href ? <Link href={r.href}>{r.value}</Link> : r.value}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            ) : null}
+            {exact ? (
+              <details className="dq-raw">
+                <summary>Exact values</summary>
+                <p className="dq-muted">What was sent, including record IDs.</p>
+                <pre tabIndex={0} aria-label="Exact values">{exact}</pre>
+              </details>
+            ) : null}
+            <SupportReference ids={{ Request: a.id, Run: runId, Workflow: a.context.workflowId }} />
+          </section>
+          <section>
+            <h3>History</h3>
+            <ol className="dq-timeline">
+              {events.map((e) => (
+                <li key={e.key} className={e.tone}>
+                  <span className="dot" aria-hidden />
+                  <div className="t">{e.title}</div>
+                  {e.detail ? <div className="d">{e.detail}</div> : null}
+                </li>
+              ))}
+            </ol>
+          </section>
+        </div>
+      </details>
 
       <div className="dq-foot">
         <span>
@@ -1190,7 +1214,7 @@ function DetailPane({
         ) : null}
         {approvedCount != null ? (
           <button type="button" className="dq-history" onClick={onHistory}>
-            {approvedCount} approved · View history →
+            View {approvedCount} approved
           </button>
         ) : null}
       </div>

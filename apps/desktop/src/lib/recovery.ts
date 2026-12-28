@@ -84,9 +84,9 @@ export function reconcile(key: string, pending: Approval[], history: Approval[],
 export function reconciledText(r: Reconciled): string[] {
   return [
     ...r.decided.map((d) => d.status === "approved"
-      ? `Your earlier decision on ${d.title} is confirmed: Core recorded it as approved${d.by ? ` by ${d.by}` : ""}.`
+      ? `Your earlier decision on ${d.title} is confirmed: approved${d.by ? ` by ${d.by}` : ""}.`
       : d.status === "rejected"
-        ? `${d.title} was decided in Core: rejected${d.by ? ` by ${d.by}` : ""}.`
+        ? `${d.title} was rejected${d.by ? ` by ${d.by}` : ""}.`
         : `${d.title} is still waiting for another approver.`),
     ...r.waiting.map((w) => `${w.title} still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.`),
   ]
@@ -108,6 +108,7 @@ const STATUS_WORDS: Record<string, string> = {
   paused: "paused",
   done: "done",
   failed: "failed",
+  unconfirmed: "finished, but not confirmed",
 }
 
 export function reconcileJobs(key: string, rows: JobRow[], now = Date.now()): string[] {
@@ -116,7 +117,7 @@ export function reconcileJobs(key: string, rows: JobRow[], now = Date.now()): st
   for (const entry of listUnconfirmed(key, now)) {
     const row = rows.find((r) => r.id === entry.id)
     if (row && row.status !== "waiting") {
-      lines.push(`${entry.title} is no longer waiting for a decision: Core shows it as ${STATUS_WORDS[row.status] ?? row.status}.`)
+      lines.push(`${entry.title} is no longer waiting for a decision. It is now ${STATUS_WORDS[row.status] ?? "in another state"}.`)
       continue
     }
     if (row && !entry.toldWaiting) {

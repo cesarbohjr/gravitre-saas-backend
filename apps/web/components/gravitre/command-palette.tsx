@@ -1,5 +1,6 @@
 "use client"
 
+import { GravitreMark } from "@/components/brand/gravitre-mark"
 import { useEffect, useState, useCallback } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
@@ -31,24 +32,15 @@ import {
   Plus,
   Play,
   Search,
-  Shield,
   BarChart3,
   Plug,
-  Users,
-  ArrowRight,
-  RotateCcw,
-  Clock,
   CheckCircle,
-  AlertTriangle,
   GitBranch,
-  Zap,
   Home,
   Lightbulb,
   Eye,
   FlaskConical,
   History,
-  TrendingUp,
-  Activity,
   Layers3,
   Cpu,
   ShieldAlert,
@@ -115,26 +107,18 @@ export function CommandPalette({
 
   return (
     <CommandDialog open={open} onOpenChange={setOpen}>
-      <CommandInput placeholder="Type a command or search..." />
+      <CommandInput placeholder="Search or go to…" />
       <CommandList>
-        <CommandEmpty>No results found.</CommandEmpty>
+        <CommandEmpty>Nothing matches. Try another word.</CommandEmpty>
 
         <CommandGroup heading="Quick actions">
           <CommandItem onSelect={() => runCommand(() => summonWorkspace())}>
-            <ArrowRight className="mr-2 h-4 w-4 text-[color:var(--g-emerald-deep)]" />
-            <span>Start chat</span>
-          </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => summonWorkspace())}>
-            <Bot className="mr-2 h-4 w-4 text-success-text" />
-            <span>Open Gravitre AI</span>
+            <GravitreMark title="" aria-hidden className="mr-2 h-2.5" />
+            <span>Ask Gravitre</span>
           </CommandItem>
           <CommandItem onSelect={() => runCommand(() => router.push("/agents/new"))}>
             <Plus className="mr-2 h-4 w-4" />
             <span>Create agent</span>
-          </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => router.push("/workflows"))}>
-            <Play className="mr-2 h-4 w-4" />
-            <span>Run workflow</span>
           </CommandItem>
           <CommandItem onSelect={() => runCommand(() => router.push(APP_ROUTES.approvals))}>
             <CheckCircle className="mr-2 h-4 w-4 text-warning-text" />
@@ -147,8 +131,8 @@ export function CommandPalette({
         <CommandGroup heading="Search">
           <CommandItem onSelect={() => runCommand(openUniversalSearch)}>
             <Search className="mr-2 h-4 w-4 text-success-text" />
-            <span>Universal search</span>
-            <span className="ml-2 text-xs text-muted-foreground">Find records — not chat</span>
+            <span>Search everything</span>
+            <span className="ml-2 text-xs text-muted-foreground">Runs, agents, workflows and files</span>
             <CommandShortcut>⌘K</CommandShortcut>
           </CommandItem>
         </CommandGroup>
@@ -163,26 +147,14 @@ export function CommandPalette({
             })}
           >
             <Target className="mr-2 h-4 w-4 text-success-text" />
-            <span>Create from Goal</span>
+            <span>Turn a goal into a workflow</span>
             <CommandShortcut>G</CommandShortcut>
-          </CommandItem>
-          <CommandItem
-            onSelect={() => runCommand(() => router.push("/workflows"))}
-          >
-            <GitBranch className="mr-2 h-4 w-4 text-muted-foreground" />
-            <span>Generate Workflow from Prompt</span>
           </CommandItem>
           <CommandItem
             onSelect={() => runCommand(() => router.push("/goals"))}
           >
             <BarChart3 className="mr-2 h-4 w-4 text-info" />
-            <span>Show goal progress</span>
-          </CommandItem>
-          <CommandItem
-            onSelect={() => runCommand(() => {})}
-          >
-            <RotateCcw className="mr-2 h-4 w-4 text-warning-text" />
-            <span>Regenerate plan</span>
+            <span>Goals</span>
           </CommandItem>
         </CommandGroup>
 
@@ -218,36 +190,40 @@ export function CommandPalette({
         <CommandSeparator />
 
         {/* Optimization Commands */}
-        <CommandGroup heading="Optimization">
+        {onShowOptimizations || onPreviewChanges || onStartABTest || onCompareVersions ? (
+        <CommandGroup heading="Suggestions">
+          {onShowOptimizations ? (
           <CommandItem
             onSelect={() => runCommand(() => {
               onShowOptimizations?.()
             })}
           >
             <Lightbulb className="mr-2 h-4 w-4 text-[color:var(--g-signal)]" />
-            <span>Show optimization insights</span>
+            <span>Show suggestions</span>
             <CommandShortcut>O</CommandShortcut>
           </CommandItem>
+          ) : null}
+          {onPreviewChanges ? (
           <CommandItem
             onSelect={() => runCommand(() => {
               onPreviewChanges?.()
             })}
           >
             <Eye className="mr-2 h-4 w-4 text-info" />
-            <span>Preview recommended changes</span>
+            <span>Preview suggested changes</span>
           </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => {})}>
-            <TrendingUp className="mr-2 h-4 w-4 text-success-text" />
-            <span>Apply top optimization</span>
-          </CommandItem>
+          ) : null}
+          {onStartABTest ? (
           <CommandItem
             onSelect={() => runCommand(() => {
               onStartABTest?.()
             })}
           >
             <FlaskConical className="mr-2 h-4 w-4 text-warning-text" />
-            <span>Start A/B Test</span>
+            <span>Compare two versions live</span>
           </CommandItem>
+          ) : null}
+          {onCompareVersions ? (
           <CommandItem
             onSelect={() => runCommand(() => {
               onCompareVersions?.()
@@ -256,15 +232,9 @@ export function CommandPalette({
             <History className="mr-2 h-4 w-4 text-info" />
             <span>Compare workflow versions</span>
           </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => {})}>
-            <RotateCcw className="mr-2 h-4 w-4 text-danger-text" />
-            <span>Roll back workflow</span>
-          </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => {})}>
-            <Activity className="mr-2 h-4 w-4 text-intelligence-text" />
-            <span>View agent performance</span>
-          </CommandItem>
+          ) : null}
         </CommandGroup>
+        ) : null}
 
         <CommandSeparator />
 
@@ -281,32 +251,20 @@ export function CommandPalette({
             onSelect={() => runCommand(() => router.push("/workflows"))}
           >
             <Workflow className="mr-2 h-4 w-4" />
-            <span>View all workflows</span>
+            <span>Workflows</span>
           </CommandItem>
           <CommandItem
             onSelect={() => runCommand(() => router.push(`${APP_ROUTES.activity}?tab=failures`))}
           >
             <ShieldAlert className="mr-2 h-4 w-4 text-danger-text" />
-            <span>Failure alerts</span>
-          </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => {})}>
-            <Shield className="mr-2 h-4 w-4 text-danger-text" />
-            <span>Add approval gate</span>
-          </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => {})}>
-            <GitBranch className="mr-2 h-4 w-4 text-[color:var(--g-signal)]" />
-            <span>Add decision node</span>
-          </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => {})}>
-            <Users className="mr-2 h-4 w-4 text-warning-text" />
-            <span>Add Agent Council</span>
+            <span>Failed runs</span>
           </CommandItem>
         </CommandGroup>
 
         <CommandSeparator />
 
         {/* Navigation */}
-        <CommandGroup heading="Navigate">
+        <CommandGroup heading="Go to">
           <CommandItem
             onSelect={() => runCommand(() => router.push(APP_ROUTES.home))}
           >
@@ -318,12 +276,6 @@ export function CommandPalette({
           >
             <Rocket className="mr-2 h-4 w-4 text-success-text" />
             <span>Getting started</span>
-          </CommandItem>
-          <CommandItem
-            onSelect={() => runCommand(() => summonWorkspace())}
-          >
-            <ArrowRight className="mr-2 h-4 w-4 text-[color:var(--g-emerald-deep)]" />
-            <span>Open Gravitre AI</span>
           </CommandItem>
           <CommandItem
             onSelect={() => runCommand(() => router.push(APP_ROUTES.marketplace))}
@@ -372,22 +324,13 @@ export function CommandPalette({
             onSelect={() => runCommand(() => router.push(APP_ROUTES.activity))}
           >
             <Play className="mr-2 h-4 w-4" />
-            <span>Runs</span>
+            <span>Activity</span>
           </CommandItem>
         </CommandGroup>
 
         <CommandSeparator />
 
-        {/* Quick Actions */}
-        <CommandGroup heading="Actions">
-          <CommandItem onSelect={() => runCommand(() => {})}>
-            <Plug className="mr-2 h-4 w-4 text-warning-text" />
-            <span>Add missing connector</span>
-          </CommandItem>
-          <CommandItem onSelect={() => runCommand(() => router.push("/deliverables"))}>
-            <FileText className="mr-2 h-4 w-4 text-success-text" />
-            <span>Open goal deliverables</span>
-          </CommandItem>
+        <CommandGroup heading="Settings">
           <CommandItem
             onSelect={() => runCommand(() => router.push("/settings"))}
           >

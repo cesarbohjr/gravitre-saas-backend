@@ -39,7 +39,6 @@ import {
   releaseHeldCreate,
   heldCreateCandidates,
   CREATE_REFUSED_BEFORE_WRITE,
-  MSP_EARNING_COPY,
   MspRequestError,
 } from "@/lib/msp-program"
 import { classifyWriteFailure } from "@/lib/write-outcome"
@@ -173,7 +172,9 @@ describe("Settings › Clients", () => {
     mocks.byKey[MSP_CLIENTS_KEY] = list
     render()
     const text = host.textContent ?? ""
-    expect(text).toContain(MSP_EARNING_COPY)
+    expect(text).toContain("You pay Gravitre")
+    expect(text).toContain("You bill clients")
+    expect(text).toContain("Your margin")
     expect(text).toContain("Northwind Dental")
     expect(text).toContain("$104.00")
     expect(text).toContain("$250.00")
@@ -186,7 +187,8 @@ describe("Settings › Clients", () => {
     expect(text).toContain("Not shared")
     expect(text).toContain("Set price")
     // Pending link: no name until approved.
-    expect(text).toContain("Workspace abcdef01")
+    expect(text).toContain("Unnamed workspace")
+    expect(text).not.toContain("abcdef01")
     expect(text).toContain("Waiting for approval")
     expect(text).toContain("Withdraw")
     const openButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent === "Open")
@@ -202,11 +204,11 @@ describe("Settings › Clients", () => {
     }
     render()
     const row = host.querySelector('[data-client-id="rel-1"]')!
-    expect(row.textContent).toContain("Attachment needs review")
+    expect(row.textContent).toContain("Link needs review")
     expect(row.textContent).not.toContain("Open")
     expect(row.textContent).not.toContain("Edit")
     expect(row.textContent).toContain("Detach")
-    expect(host.textContent).toContain("Totals exclude these clients")
+    expect(host.textContent).toContain("aren’t in the totals")
   })
 
   it("shows the how-it-works guide when there are no clients and billing is not set up", () => {

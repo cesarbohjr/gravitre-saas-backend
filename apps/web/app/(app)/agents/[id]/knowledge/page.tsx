@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
+import { agentDisplayName } from "@/lib/agents-roster"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { GravitreMetric, GravitrePageHeader } from "@/components/gravitre/nodus-product"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
@@ -39,7 +40,7 @@ const TABS: { id: AgentKnowledgeTab; label: string }[] = [
   { id: "sources", label: "Sources" },
   { id: "expert-packs", label: "Expert packs" },
   { id: "instructions", label: "Instructions" },
-  { id: "retrieval", label: "Retrieval" },
+  { id: "retrieval", label: "Test it" },
 ]
 
 function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
@@ -83,7 +84,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
 
   const kpiTone = useMemo(() => {
     const health = workspace.summary.healthLabel.toLowerCase()
-    if (health === "fresh" || health === "ready") return "emerald"
+    if (health === "good" || health === "fresh" || health === "ready") return "emerald"
     if (health === "stale") return "amber"
     if (health === "failed" || health === "expired") return "red"
     return "neutral"
@@ -94,10 +95,10 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
     try {
       setMutatingId(instruction.id)
       await trainingApi.updateInstruction(instruction.id, { is_active: !instruction.is_active })
-      toast.success(instruction.is_active ? "Instruction deactivated" : "Instruction activated")
+      toast.success(instruction.is_active ? "Instruction turned off" : "Instruction turned on")
       await mutateInstructions()
     } catch {
-      toast.error("Failed to update instruction")
+      toast.error("Could not update this instruction")
     } finally {
       setMutatingId(null)
     }
@@ -113,7 +114,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
       setDeleteDialogOpen(false)
       await mutateInstructions()
     } catch {
-      toast.error("Failed to delete instruction")
+      toast.error("Could not delete this instruction")
     } finally {
       setMutatingId(null)
     }
@@ -132,7 +133,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <Illustration name={agentError ? "moment-error" : "moment-focus-time"} width={160} />
         {agentError ? <WorkSectionErrorCard title="Could not load agent" error={agentError} onRetry={() => void mutateAgent()} /> : null}
-        <p className="text-sm text-muted-foreground">Agent not found or you don&apos;t have access.</p>
+        <p className="text-sm text-muted-foreground">This agent doesn&apos;t exist, or you don&apos;t have access to it.</p>
         <Button asChild variant="outline" size="sm">
           <Link href="/agents">
             Back to AI Team
@@ -144,10 +145,11 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
 
   return (
     <>
-      <GravitrePageHeader
+      <GravitrePageHeader art="spot-knowledge"
+        className="px-0 pt-0 sm:px-0 sm:pt-0"
         eyebrow="AI Team"
-        title="Knowledge"
-        description={`Ground and continuously improve ${agent.name} with company knowledge, expert intelligence and connected sources.`}
+        title={`What ${agentDisplayName(agent.name)} knows`}
+        description="Files, connected apps and instructions this agent can draw on."
         icon={<NavDatabase className="h-5 w-5" />}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -165,14 +167,14 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
       {agentError ? <WorkSectionErrorCard title="Could not refresh agent" error={agentError} onRetry={() => void mutateAgent()} /> : null}
       {workspace.assignmentsError || workspace.capabilitiesError || workspace.orgSourcesError ? <WorkSectionErrorCard title="Could not refresh knowledge" error={workspace.assignmentsError || workspace.capabilitiesError || workspace.orgSourcesError} onRetry={() => void workspace.retry()} /> : null}
       <section className="mb-6 grid grid-cols-1 sm:grid-cols-2 gap-[var(--np-kpi-gap)] lg:grid-cols-4">
-        <GravitreMetric label="Sources" value={workspace.summary.sourceCount} hint="Assigned to this agent" />
-        <GravitreMetric label="Indexed" value={workspace.summary.indexedLabel} hint="Connected knowledge surfaces" />
+        <GravitreMetric label="Sources" value={workspace.summary.sourceCount} />
+        <GravitreMetric label="Ready to use" value={workspace.summary.indexedLabel} />
         <GravitreMetric
           label="Knowledge health"
           value={workspace.summary.healthLabel}
           className={kpiTone === "emerald" ? "text-success" : undefined}
         />
-        <GravitreMetric label="Last sync" value={workspace.summary.lastSyncLabel} />
+        <GravitreMetric label="Last updated" value={workspace.summary.lastSyncLabel} />
       </section>
 
       <div className="relative mb-6 flex w-fit flex-wrap items-center gap-1 rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-2)] p-1">
@@ -207,7 +209,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
           transition={{ duration: reduced ? 0 : 0.2 }}
         >
           {activeTab === "sources" ? (
-            <AgentKnowledgeSourcesTab workspace={workspace} agentId={agentId} agentName={agent.name} />
+            <AgentKnowledgeSourcesTab workspace={workspace} agentId={agentId} agentName={agentDisplayName(agent.name)} />
           ) : null}
           {activeTab === "expert-packs" ? (
             <AgentKnowledgeExpertPacksTab workspace={workspace} agentCapabilities={agent.capabilities} />
@@ -241,7 +243,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
                           </span>
                         ) : null}
                       </div>
-                      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{instruction.content}</p>
+                      <p className="mt-1 whitespace-pre-line break-words text-xs text-muted-foreground">{instruction.content}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -252,7 +254,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
                         disabled={Boolean(mutatingId)}
                         onClick={() => void handleToggleInstruction(instruction)}
                       >
-                        {instruction.is_active ? "Deactivate" : "Activate"}
+                        {instruction.is_active ? "Turn off" : "Turn on"}
                       </Button>
                       <Button
                         type="button"
@@ -291,7 +293,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete instruction?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete &quot;{itemToDelete?.name}&quot;.
+              “{itemToDelete?.name}” will be deleted for every agent that follows it. You can&apos;t undo this.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

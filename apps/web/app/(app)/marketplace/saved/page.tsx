@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { marketplaceApi } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { ArrowLeft, Bookmark, ChevronRight, Star } from "lucide-react"
+import { plainListingText } from "@/lib/marketplace-text"
 
 export default function MarketplaceSavedPage() {
   const { user } = useAuth()
@@ -35,15 +36,15 @@ export default function MarketplaceSavedPage() {
   const saves = data?.saves ?? []
 
   return (
-    <AppShell title="Saved assets">
+    <AppShell title="Saved">
       <div
         className="bg-[color:var(--g-canvas)] pb-24 [&_[data-slot=button]]:min-h-11"
         data-composition="discover"
       >
         <GravitrePageHeader
-          eyebrow="Gravitre Marketplace"
-          title="Saved assets"
-          description="Assets you bookmarked from the unified marketplace catalog."
+          eyebrow="Marketplace"
+          title="Saved"
+          description="Listings you saved for later."
           icon={<Bookmark className="h-5 w-5" />}
           actions={
             <Button variant="outline" size="sm" asChild>
@@ -60,15 +61,15 @@ export default function MarketplaceSavedPage() {
             <GravitreMetric
               label="Saved"
               value={data ? saves.length : "Not reported"}
-              hint="Bookmarks"
+              hint="Listings"
               icon={<Bookmark className="h-4 w-4" />}
             />
           </section>
 
           {error ? (
             <ErrorState
-              title="Could not refresh saved assets"
-              description="Loaded bookmarks remain available."
+              title="Couldn't refresh your saved listings"
+              description="You're seeing the last loaded list."
               onRetry={() => void mutate()}
             />
           ) : null}
@@ -84,8 +85,8 @@ export default function MarketplaceSavedPage() {
           ) : !data ? null : saves.length === 0 ? (
             <GravitreEmpty
               illustration="moment-welcome"
-              title="No saved assets yet"
-              hint="Bookmark assets from the marketplace catalog and they'll show up here for quick access."
+              title="Nothing saved yet"
+              hint="Save a listing and it appears here."
               action={
                 <Button onClick={() => router.push("/marketplace/assets")}>
                   Browse catalog
@@ -128,10 +129,10 @@ export default function MarketplaceSavedPage() {
                             size="sm"
                           />
                           <div className="min-w-0">
-                            <h2 className="truncate font-semibold leading-tight">
+                            <h2 className="break-words font-semibold leading-tight">
                               {asset.title}
                             </h2>
-                            <p className="truncate text-xs text-muted-foreground">
+                            <p className="break-words text-xs text-muted-foreground">
                               {asset.department ??
                                 asset.assetType.replace(/_/g, " ")}
                             </p>
@@ -144,8 +145,8 @@ export default function MarketplaceSavedPage() {
                         />
                       </div>
                       {asset.description ? (
-                        <p className="mb-3 line-clamp-2 flex-1 text-sm text-muted-foreground">
-                          {asset.description}
+                        <p className="mb-3 flex-1 text-sm text-muted-foreground">
+                          {plainListingText(asset.description)}
                         </p>
                       ) : (
                         <div className="flex-1" />

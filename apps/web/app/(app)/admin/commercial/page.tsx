@@ -79,8 +79,7 @@ export default function CommercialAccountsPage() {
           <ShieldAlert className="mx-auto h-10 w-10 text-muted-foreground" aria-hidden />
           <h1 className="text-lg font-semibold">Platform admin access required</h1>
           <p className="text-sm text-muted-foreground">
-            Commercial accounts, founder offers and promo codes are managed by Gravitre platform operators. If you
-            have a promo code, enter it when you upgrade in Billing.
+            Only Gravitre staff can open this page. To use a promo code, enter it when you upgrade in Billing.
           </p>
           <Button variant="outline" asChild>
             <Link href="/settings/billing">Go to Billing</Link>
@@ -95,7 +94,7 @@ export default function CommercialAccountsPage() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Commercial accounts</h1>
-            <p className="mt-1 text-sm text-muted-foreground">Founder-only customer classification, Stripe-backed founder offers and public promo codes. Stripe remains the authority for invoices, subscription status and charges.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Customer types, founder offers and promo codes. Stripe holds invoices, subscriptions and charges.</p>
           </div>
           <div role="tablist" aria-label="Commercial sections" className="flex gap-2">
             <Button role="tab" aria-selected={tab === "accounts"} variant={tab === "accounts" ? "default" : "outline"} size="sm" onClick={() => setTab("accounts")}>Accounts &amp; founder offers</Button>
@@ -344,7 +343,7 @@ function CommercialAccountsPanel() {
                 <Button onClick={() => void saveCategory()} disabled={saving || reason.trim().length < 5}>Save classification</Button>
               </section>
               <section className="space-y-4 rounded-xl border border-border bg-card p-5">
-                <div><h2 className="font-semibold">Founder promotional offer</h2><p className="text-xs text-muted-foreground">Promotions are an acquisition segment, not a separate billing plan. Only external customers can receive offers.</p></div>
+                <div><h2 className="font-semibold">Founder promotional offer</h2><p className="text-xs text-muted-foreground">Only external customers can receive offers.</p></div>
                 <div className="flex gap-2">
                   <Button variant={offerType === "trial" ? "default" : "outline"} onClick={() => setOfferType("trial")}>Free trial</Button>
                   <Button variant={offerType === "discount" ? "default" : "outline"} onClick={() => setOfferType("discount")}>Percentage off</Button>

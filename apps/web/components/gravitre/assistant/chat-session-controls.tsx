@@ -176,8 +176,8 @@ export function ChatSessionControls({
           )}
           title={
             chatMode === "deep"
-              ? "Agent mode — full connector tool surface"
-              : "Fast mode — lighter reasoning"
+              ? "Agent mode. Can use your connected apps."
+              : "Fast mode. Quicker, simpler answers."
           }
           aria-label={`Speed: ${speedLabel}. Tap to switch.`}
         >

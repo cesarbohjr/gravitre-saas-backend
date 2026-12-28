@@ -239,11 +239,11 @@ export function CreateDelegatedTaskDialog({
                       id="task-to-agent"
                       value={delegateAgentId}
                       onChange={(e) => setDelegateAgentId(e.target.value)}
-                      placeholder="Partner agent UUID"
+                      placeholder="Partner agent ID"
                       className="font-mono text-xs"
                     />
                     {trimmedDelegateAgent.length > 0 && !validDelegateAgent ? (
-                      <p className="text-xs text-destructive">Enter a valid agent UUID or leave blank.</p>
+                      <p className="text-xs text-destructive">That agent ID doesn’t look right. Fix it or leave it blank.</p>
                     ) : null}
                   </div>
                 </div>

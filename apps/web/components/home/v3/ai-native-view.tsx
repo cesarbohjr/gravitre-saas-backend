@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent, useSyncExternalStore } from "react"
 import Link from "next/link"
 import { toast } from "@/components/agents/overlays/toast"
 import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
@@ -8,6 +8,7 @@ import { workforceState } from "@/components/home/operating-flow"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { DashboardTeamArt } from "@/components/dashboard/art/dashboard-art"
 import { DepartmentIcon } from "@/components/agents/department-icon"
+import { looksLikeCode, personName, plainLabel } from "@/lib/display-names"
 import { relativeTime } from "@/lib/agent-job-result"
 import { approvalsApi } from "@/lib/api"
 import { approvalDecisionReceipt, assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
@@ -30,6 +31,10 @@ export type PendingApproval = {
   action?: string | null
   requestedByName?: string | null
   requestedAt?: string | null
+  /** Core's answer for the signed-in person. Anything but true: they review, they aren't offered Approve. */
+  viewerCanApprove?: boolean | null
+  /** The goal's plan changed since, so approving can't start it. */
+  planChanged?: boolean
 }
 
 export type AiNativeData = {
@@ -57,6 +62,7 @@ type Decision = {
   title: string
   why: string
   reviewHref: string
+  canApprove: boolean
 }
 
 function shortName(name: string) {
@@ -73,20 +79,26 @@ function firstName(full: string | null | undefined) {
   return n ? n.charAt(0).toUpperCase() + n.slice(1) : ""
 }
 
-function greeting(now = new Date()) {
-  const h = now.getHours()
+const noSubscribe = () => () => {}
+
+function greeting() {
+  const h = new Date().getHours()
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
 }
 
 function stepLabel(a: DemoAssignment) {
   const steps = a.steps ?? []
-  if (steps.length === 0) return "Waiting for you"
+  if (steps.length === 0) return "Waiting for a decision"
   const current = steps.findIndex((s) => s.status !== "done")
   const at = current < 0 ? steps.length : current + 1
   return `Step ${at} of ${steps.length}`
 }
 
-/** Decisions waiting on the viewer: agent assignments paused for approval, then approval queue items. */
+/** What the approvals list says about every request, not about this one. */
+const GENERIC_REASON = new Set(["workflow execution approval", "chat orchestration plan"])
+const NOTHING_YET = "Nothing changes until it’s approved."
+
+/** Open decisions. Only one Core says is the viewer's can be approved from here. Agent assignments paused for approval, then approval queue items. */
 export function buildDecisions(data: AiNativeData): Decision[] {
   const out: Decision[] = []
   for (const a of (data.assignments ?? []).filter((x) => x.status === "needs_approval")) {
@@ -96,20 +108,23 @@ export function buildDecisions(data: AiNativeData): Decision[] {
       agent: a.agent.name,
       step: stepLabel(a),
       title: a.title,
-      why: a.approvalPrompt || "Paused before an action that needs your OK. The draft is ready to review.",
+      why: a.approvalPrompt || NOTHING_YET,
       reviewHref: `/assignments/${a.id}?approval=1`,
+      // GET /api/agent-jobs doesn't say who may approve, so this stays "Review" until it does.
+      canApprove: (a as { viewerCanApprove?: boolean | null }).viewerCanApprove === true,
     })
   }
   for (const item of data.approvals) {
     out.push({
       id: `approval:${item.id}`,
       kind: "approval",
-      agent: item.requestedByName && item.requestedByName !== "System" ? item.requestedByName : "Workflow",
+      agent: item.requestedByName && item.requestedByName !== "System" ? `Asked by ${personName(item.requestedByName)}` : "Workflow",
       // Connector action keys (hubspot.contacts.create) are not shown to people.
-      step: item.action && /\s/.test(item.action) && !/[._]/.test(item.action) ? item.action : "Needs approval",
-      title: item.title,
-      why: item.description || "Paused because this step needs your approval before it runs.",
+      step: item.action && /\s/.test(item.action) && !/[._]|^execute /i.test(item.action) ? item.action : "Needs approval",
+      title: plainLabel(item.title, "A request"),
+      why: item.description && !GENERIC_REASON.has(item.description.trim().toLowerCase()) ? item.description : NOTHING_YET,
       reviewHref: `${APP_ROUTES.approvals}?id=${encodeURIComponent(item.id)}`,
+      canApprove: item.viewerCanApprove === true && !item.planChanged,
     })
   }
   return out
@@ -141,7 +156,7 @@ function liveStates(data: AiNativeData) {
 const ORDER: LiveState[] = ["wait", "exec", "fault", "idle", "paused"]
 
 function nodeStyle(state: LiveState) {
-  if (state === "exec") return { chip: "Executing", fg: "#0A6B47", dot: GREEN, line: GREEN, flow: 1, lift: true }
+  if (state === "exec") return { chip: "Working", fg: "#0A6B47", dot: GREEN, line: GREEN, flow: 1, lift: true }
   if (state === "wait") return { chip: "Needs approval", fg: "#8A5A06", dot: AMBER, line: AMBER, flow: 1, lift: true }
   if (state === "fault") return { chip: "Needs attention", fg: RED, dot: RED, line: RED, flow: 1, lift: false }
   if (state === "paused") return { chip: "Paused", fg: "#55564F", dot: GREY, line: "#33342F", flow: 0, lift: false }
@@ -174,12 +189,11 @@ function HeroScene({ nodes }: { nodes: Array<{ id: string; label: string; state:
   )
 }
 
-const HEART_IDLE = "M2 16 L18 16 L24 14 L30 16 L82 16"
 const HEART_ACTIVE = "M2 16 L16 16 L22 6 L28 24 L34 10 L40 18 L46 16 L56 16 L62 8 L68 22 L74 16 L82 16"
 
 type ChangeItem = { id: string; text: string; meta: string; color: string; href: string; at: number }
 
-/** Agent work since yesterday from assignments; agents with nothing new show their last known action. */
+/** Agent work since yesterday from assignments; then what other agents last did. Agents with nothing to show are left out. */
 export function buildChanges(data: AiNativeData, approvedCount: number, now = Date.now()): ChangeItem[] {
   const since = now - 24 * 60 * 60 * 1000
   const items: ChangeItem[] = []
@@ -187,7 +201,7 @@ export function buildChanges(data: AiNativeData, approvedCount: number, now = Da
     const ts = Date.parse(a.completedAt || a.createdAtIso || "")
     if (!Number.isFinite(ts) || ts < since) continue
     if (a.status === "completed") {
-      items.push({ id: a.id, text: a.resultSummary || `Finished “${a.title}”`, meta: `${a.agent.name} · ${relativeTime(new Date(ts).toISOString())}`, color: GREEN, href: `/assignments/${a.id}`, at: ts })
+      items.push({ id: a.id, text: a.resultSummary && !looksLikeCode(a.resultSummary) ? a.resultSummary : `Finished “${a.title}”`, meta: `${a.agent.name} · ${relativeTime(new Date(ts).toISOString())}`, color: GREEN, href: `/assignments/${a.id}`, at: ts })
     } else if (a.status === "failed") {
       items.push({ id: a.id, text: `Could not finish “${a.title}”`, meta: `${a.agent.name} · ${relativeTime(new Date(ts).toISOString())}`, color: RED, href: `/assignments/${a.id}`, at: ts })
     } else if (a.status === "running") {
@@ -199,12 +213,12 @@ export function buildChanges(data: AiNativeData, approvedCount: number, now = Da
   for (const agent of data.agents) {
     if (items.length >= 5) break
     if (seen.has(agent.name.toLowerCase())) continue
-    const quiet = !agent.lastAction || /no recent activity/i.test(agent.lastAction)
+    if (!agent.lastAction || /^no (recent )?activity/i.test(agent.lastAction)) continue
     items.push({
       id: `agent-${agent.id}`,
-      text: quiet ? "No recent activity" : agent.lastAction,
-      meta: `${agent.name} · ${agent.lastActionTime ? relativeTime(agent.lastActionTime) : "recently"}`,
-      color: quiet ? GREY : BLUE,
+      text: plainLabel(agent.lastAction, "Worked on a task"),
+      meta: agent.lastActionTime ? `${agent.name} · ${relativeTime(agent.lastActionTime)}` : agent.name,
+      color: BLUE,
       href: `${APP_ROUTES.agents}/${agent.id}`,
       at: 0,
     })
@@ -221,25 +235,25 @@ export function buildStartNext(data: AiNativeData): StartCard[] {
   const cards: StartCard[] = []
   const salesAgent = data.agents.find((a) => /sales/i.test(`${a.department} ${a.name}`))
   if (data.agentsLoaded && data.agents.length === 0) {
-    cards.push({ id: "hire", title: "Hire your first agent", body: "Pick a department and Gravitre sets up an agent with the right tools.", href: `${APP_ROUTES.agents}/new`, tint: "var(--gv-mint)", stroke: "#0B8A5C", icon: "bot" })
+    cards.push({ id: "hire", title: "Hire your first agent", body: "Pick a department and Gravitre sets it up.", href: `${APP_ROUTES.agents}/new`, tint: "var(--gv-mint)", stroke: "#0B8A5C", icon: "bot" })
   }
   if (data.runsThisWeek === 0) {
-    cards.push({ id: "run", title: "Run your first workflow", body: "No runs this week. A test run fills every chart on Reports.", href: APP_ROUTES.workflows, tint: "var(--gv-mint)", stroke: "#0B8A5C", icon: "play" })
+    cards.push({ id: "run", title: "Run your first workflow", body: "Its results fill your reports.", href: APP_ROUTES.workflows, tint: "var(--gv-mint)", stroke: "#0B8A5C", icon: "play" })
   }
   if (data.activeConnectors === 0) {
-    cards.push({ id: "connect", title: "Connect a data source", body: salesAgent ? `Give the ${salesAgent.name} your CRM so it can qualify leads.` : "Connect your CRM or inbox so agents can work with real records.", href: APP_ROUTES.connectors, tint: "var(--gv-blue-bg)", stroke: "#2B59E0", icon: "plug" })
+    cards.push({ id: "connect", title: "Connect a data source", body: salesAgent ? `Give the ${salesAgent.name} your CRM.` : "Connect your CRM or inbox.", href: APP_ROUTES.connectors, tint: "var(--gv-blue-bg)", stroke: "#2B59E0", icon: "plug" })
   }
   if (data.approvalPolicies === 0) {
-    cards.push({ id: "policy", title: "Set an approval policy", body: "Choose which actions always pause for your decision.", href: "/trust-safety?tab=policies", tint: "var(--gv-amber-bg)", stroke: "#8A5A06", icon: "shield" })
+    cards.push({ id: "policy", title: "Set an approval policy", body: "Choose which actions always wait for approval.", href: "/trust-safety?tab=policies", tint: "var(--gv-amber-bg)", stroke: "#8A5A06", icon: "shield" })
   }
   if (!data.hasCustomReports) {
-    cards.push({ id: "master", title: "Build your master view", body: "Drag KPIs into a Reports layout that fits your role.", href: "#reports", tint: "var(--gv-subtle)", stroke: "var(--gv-text)", icon: "grid" })
+    cards.push({ id: "master", title: "Build your report", body: "Pick the numbers you want to see.", href: "#reports", tint: "var(--gv-subtle)", stroke: "var(--gv-text)", icon: "grid" })
   }
   const fill: StartCard[] = [
-    { id: "assign", title: "Assign work to an agent", body: "Describe the outcome you want and pick who does it.", href: "/assignments/new", tint: "var(--gv-mint)", stroke: "#0B8A5C", icon: "assign" },
-    { id: "connectors-more", title: "Connect another system", body: "More connected tools means agents can finish more on their own.", href: APP_ROUTES.connectors, tint: "var(--gv-blue-bg)", stroke: "#2B59E0", icon: "plug" },
-    { id: "policy-review", title: "Review approval rules", body: "Check which actions pause for your decision.", href: "/trust-safety?tab=policies", tint: "var(--gv-amber-bg)", stroke: "#8A5A06", icon: "shield" },
-    { id: "reports", title: "Open your reports", body: "See runs, success rate and time saved by agent.", href: "#reports", tint: "var(--gv-subtle)", stroke: "var(--gv-text)", icon: "grid" },
+    { id: "assign", title: "Assign work to an agent", body: "Say what you want done and pick who does it.", href: "/assignments/new", tint: "var(--gv-mint)", stroke: "#0B8A5C", icon: "assign" },
+    { id: "connectors-more", title: "Connect another system", body: "Agents can only work with the apps you connect.", href: APP_ROUTES.connectors, tint: "var(--gv-blue-bg)", stroke: "#2B59E0", icon: "plug" },
+    { id: "policy-review", title: "Review approval rules", body: "Check which actions wait for approval.", href: "/trust-safety?tab=policies", tint: "var(--gv-amber-bg)", stroke: "#8A5A06", icon: "shield" },
+    { id: "reports", title: "Open your reports", body: "See runs, success rate and time saved.", href: "#reports", tint: "var(--gv-subtle)", stroke: "var(--gv-text)", icon: "grid" },
   ]
   for (const f of fill) {
     if (cards.length >= 4) break
@@ -302,22 +316,23 @@ export function AiNativeView({
   const changes = useMemo(() => buildChanges(data, done.length), [data, done.length])
   const start = useMemo(() => buildStartNext(data), [data])
 
+  const allMine = decisions.length > 0 && decisions.every((d) => d.canApprove)
   const decidingAgents = Array.from(new Set(decisions.map((d) => (d.kind === "assignment" ? shortName(d.agent) : "")).filter(Boolean)))
   const workflowDecisions = decisions.filter((d) => d.kind === "approval").length
   const pausedWho = [...decidingAgents, ...(workflowDecisions ? [`${workflowDecisions} workflow${workflowDecisions === 1 ? "" : "s"}`] : [])]
   const subline = decisions.length
     ? `${joinNames(pausedWho)} ${pausedWho.length === 1 && !/workflows$/.test(pausedWho[0]) ? "is" : "are"} paused for a decision. ${available} ${available === 1 ? "agent" : "agents"} available.`
     : !data.agentsLoaded
-      ? "Nothing needs your decision right now."
+      ? "No decisions are waiting."
       : data.agents.length
-        ? `Nothing needs your decision. ${executing} executing, ${available} available.`
-        : "Nothing needs your decision. Hire an agent to start delegating work."
+        ? `No decisions are waiting. ${executing} working, ${available} available.`
+        : "Hire an agent to start handing over work."
 
   const segments = sorted.map((l) => ({ id: l.agent.id, name: l.agent.name, state: l.state }))
   const legend = [
-    executing ? { color: GREEN, n: executing, label: "executing" } : null,
+    executing ? { color: GREEN, n: executing, label: "working" } : null,
     waiting ? { color: AMBER, n: waiting, label: "waiting" } : null,
-    faults ? { color: RED, n: faults, label: "need attention" } : null,
+    faults ? { color: RED, n: faults, label: faults === 1 ? "needs attention" : "need attention" } : null,
     { color: MINT, n: available, label: "available" },
   ].filter(Boolean) as Array<{ color: string; n: number; label: string }>
   const heroPicks = sorted.slice(0, 3)
@@ -333,7 +348,7 @@ export function AiNativeView({
   const suggestions = [
     "What changed since yesterday?",
     data.runsThisWeek === 0 ? "Why were there no runs this week?" : "What ran this week and did anything fail?",
-    firstDecision ? `Summarize “${firstDecision.title}” before I approve it` : "What should I delegate next?",
+    firstDecision ? `Summarize “${firstDecision.title}”` : "What should I delegate next?",
     "Build an agent from a workflow",
   ]
 
@@ -376,13 +391,15 @@ export function AiNativeView({
   }
 
   const name = firstName(userName)
+  // The server's clock can be hours away from the viewer's, so the time of day is only named in the browser.
+  const hello = useSyncExternalStore(noSubscribe, greeting, () => "Hello")
 
   return (
     <div data-dashboard-view="ai">
-      <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 440px), 1fr))", gap: 40, alignItems: "center", padding: "48px 0 32px" }}>
+      <section className="gv-card gv-hero-card">
         <div className="gv-rise">
           <div className="gv-mono gv-greet" style={{ fontSize: 11, color: "var(--gv-muted)", marginBottom: 18 }}>
-            {greeting()}
+            {hello}
             {name ? `, ${name}` : ""}
           </div>
           {!data.decisionsLoaded ? (
@@ -392,7 +409,7 @@ export function AiNativeView({
             </div>
           ) : decisions.length ? (
             <h2 style={{ margin: 0, fontSize: 44, lineHeight: 1.1, fontWeight: 600, letterSpacing: "-0.025em" }}>
-              <span style={{ color: "var(--gv-amber-text)" }}>{decisions.length === 1 ? "1 decision" : `${decisions.length} decisions`}</span> need{decisions.length === 1 ? "s" : ""} you.
+              <span style={{ color: "var(--gv-amber-text)" }}>{decisions.length === 1 ? "1 decision" : `${decisions.length} decisions`}</span> {allMine ? (decisions.length === 1 ? "needs you" : "need you") : "waiting"}.
             </h2>
           ) : (
             <h2 style={{ margin: 0, fontSize: 44, lineHeight: 1.1, fontWeight: 600, letterSpacing: "-0.025em" }}>
@@ -444,7 +461,7 @@ export function AiNativeView({
           <label htmlFor="gvAsk" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
             Ask Gravitre
           </label>
-          <input id="gvAsk" className="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
+          <input id="gvAsk" className="gv-input" placeholder="Ask about your work" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
           <button type="submit" className="gv-btn dark" style={{ minHeight: 48, padding: "0 20px" }}>
             Ask <span className="gv-mono" style={{ fontSize: 12, opacity: 0.6 }}>↵</span>
           </button>
@@ -461,8 +478,8 @@ export function AiNativeView({
 
       <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 380px), 1fr))", gap: 24, marginTop: 40, alignItems: "start" }}>
         <div className="gv-card gv-rise" style={{ padding: 24, animationDelay: "260ms" }} data-dashboard-decisions="">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Needs your decision</h3>
+          <div className="gv-band">
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>Waiting for a decision</h3>
             <span className="gv-mono" style={{ fontSize: 13, color: "var(--gv-muted)" }}>{data.decisionsLoaded ? `${decisions.length} open` : ""}</span>
           </div>
           {!data.decisionsLoaded ? (
@@ -491,11 +508,13 @@ export function AiNativeView({
                     </p>
                   ) : null}
                   <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-                    <button type="button" className="gv-btn primary" disabled={busy === d.id || unconfirmed.has(d.id)} onClick={() => void approve(d)}>
-                      {busy === d.id ? "Approving…" : "Approve"}
-                    </button>
-                    <Link className="gv-btn ghost" href={d.reviewHref}>
-                      Review first
+                    {d.canApprove ? (
+                      <button type="button" className="gv-btn primary" disabled={busy === d.id || unconfirmed.has(d.id)} onClick={() => void approve(d)}>
+                        {busy === d.id ? "Approving…" : "Approve"}
+                      </button>
+                    ) : null}
+                    <Link className={d.canApprove ? "gv-btn ghost" : "gv-btn dark"} href={d.reviewHref}>
+                      {d.canApprove ? "Review first" : "Review"}
                     </Link>
                   </div>
                 </article>
@@ -510,19 +529,19 @@ export function AiNativeView({
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", padding: "28px 12px" }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/illustrations/home-all-clear.svg" alt="Person stretching, all clear" width={260} height={195} style={{ display: "block", width: "100%", maxWidth: 260, height: "auto", borderRadius: 12 }} />
-              <div style={{ fontWeight: 600, marginTop: 14 }}>Inbox zero for decisions</div>
+              <div style={{ fontWeight: 600, marginTop: 14 }}>No decisions waiting</div>
               <div style={{ fontSize: 14, color: "var(--gv-muted)", marginTop: 4, maxWidth: 280 }}>
-                Agents will pause here before anything irreversible, like sending email or changing a deal.
+                Work that needs approval appears here.
               </div>
             </div>
           )}
         </div>
 
         <div className="gv-card gv-rise" style={{ padding: 24, animationDelay: "320ms" }} data-dashboard-agents="">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Agents, live</h3>
+          <div className="gv-band">
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>Agents</h3>
             <button type="button" onClick={onOpenReports} style={{ font: "inherit", fontSize: 14, fontWeight: 500, color: "var(--gv-brand-text, var(--gv-brand))", background: "none", border: 0, cursor: "pointer", padding: 0 }}>
-              Monitor →
+              See reports →
             </button>
           </div>
           {data.agentsLoaded && sorted.length === 0 ? (
@@ -548,7 +567,7 @@ export function AiNativeView({
           {sorted.slice(0, 5).map(({ agent, state }) => {
             const color = state === "exec" ? GREEN : state === "wait" ? AMBER : state === "fault" ? RED : GREY
             const text = state === "wait" ? "var(--gv-amber-text)" : state === "exec" ? "var(--gv-brand-strong)" : state === "fault" ? RED : "var(--gv-muted)"
-            const label = state === "exec" ? "Executing" : state === "wait" ? "Waiting" : state === "fault" ? "Needs attention" : state === "paused" ? "Paused" : "Available"
+            const label = state === "exec" ? "Working" : state === "wait" ? "Waiting" : state === "fault" ? "Needs attention" : state === "paused" ? "Paused" : "Available"
             const active = state === "exec" || state === "wait"
             return (
               <Link key={agent.id} href={`${APP_ROUTES.agents}/${agent.id}`} className="gv-row" style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 8px", borderRadius: 10, borderTop: "1px solid var(--gv-subtle)" }}>
@@ -557,12 +576,14 @@ export function AiNativeView({
                 </DepartmentIcon>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 15 }}>{agent.name}</div>
-                  <div className="gv-mono" style={{ fontSize: 13, color: "var(--gv-muted)" }}>{agent.model || "auto"}</div>
+                  {agent.role || agent.department ? <div style={{ fontSize: 13, color: "var(--gv-muted)" }}>{plainLabel(agent.role || agent.department)}</div> : null}
                 </div>
-                <svg width="84" height="28" viewBox="0 0 84 28" aria-hidden className="gv-hide-sm">
-                  <path d={active ? HEART_ACTIVE : HEART_IDLE} fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={active ? "gv-heart" : undefined} />
-                </svg>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500, color: text, minWidth: 92, justifyContent: "flex-end" }}>
+                {active ? (
+                  <svg width="48" height="28" viewBox="0 0 84 28" aria-hidden className="gv-hide-sm" style={{ flex: "0 0 auto" }}>
+                    <path d={HEART_ACTIVE} fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="gv-heart" />
+                  </svg>
+                ) : null}
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500, color: text, flex: "0 0 auto", justifyContent: "flex-end" }}>
                   <span className={active ? "gv-ping" : undefined} style={{ width: 8, height: 8, borderRadius: "50%", display: "inline-block", background: color }} />
                   {label}
                 </span>
@@ -577,12 +598,12 @@ export function AiNativeView({
         </div>
 
         <div className="gv-card gv-rise" style={{ padding: 24, animationDelay: "380ms" }} data-dashboard-changes="">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>What changed</h3>
+          <div className="gv-band">
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>What changed</h3>
             <span style={{ fontSize: 13, color: "var(--gv-muted)" }}>Since yesterday</span>
           </div>
           {changes.length === 0 ? (
-            <div style={{ fontSize: 14, color: "var(--gv-muted)" }}>No agent activity recorded yet.</div>
+            <div style={{ fontSize: 14, color: "var(--gv-muted)" }}>Nothing new since yesterday. Finished work appears here.</div>
           ) : (
             <div style={{ position: "relative", paddingLeft: 26 }}>
               <div style={{ position: "absolute", left: 6, top: 6, bottom: 6, width: 2, background: "linear-gradient(var(--gv-mint-2), var(--gv-subtle))" }} />
@@ -601,7 +622,6 @@ export function AiNativeView({
       <section style={{ marginTop: 40 }}>
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
           <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Start next</h3>
-          <span style={{ fontSize: 14, color: "var(--gv-muted)" }}>Suggested from your workspace setup</span>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: 16 }}>
           {start.map((c, i) => {

@@ -73,13 +73,13 @@ describe("run outcome story", () => {
   it("never says every step finished when an inconclusive run has a step that didn't", () => {
     expect(runExecutionLead("verification_inconclusive", steps("completed", "completed", "failed")))
       .toBe("“Step 3” couldn't be confirmed. 2 of 3 steps finished before that.")
-    expect(runExecutionLead("verification_inconclusive", steps("completed"))).toMatch(/proof check came back inconclusive/)
+    expect(runExecutionLead("verification_inconclusive", steps("completed"))).toMatch(/couldn’t confirm the result/)
   })
 
   it.each([
     ["flagged_for_review", "The run was flagged for a person to review."],
-    ["verifying", "Gravitre is checking the source systems for proof."],
-    ["verification_inconclusive", "The proof check came back inconclusive."],
+    ["verifying", "Gravitre is checking the result in the connected app."],
+    ["verification_inconclusive", "Gravitre couldn’t confirm the result."],
   ])("counts the steps that finished when a run is %s", (status, then) => {
     expect(runExecutionLead(status, steps("completed", "completed", "running"))).toBe(`2 of 3 steps finished. ${then}`)
     expect(runExecutionLead(status, steps("completed", "completed"))).toBe(`All 2 steps finished. ${then}`)

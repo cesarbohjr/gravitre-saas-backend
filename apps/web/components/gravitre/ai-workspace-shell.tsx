@@ -36,10 +36,11 @@
  * `GravitreFloatingWorkspace`.
  */
 
+import { GravitreMark } from "@/components/brand/gravitre-mark"
 import { useEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { motion } from "framer-motion"
-import { NucleoChat, NucleoPanelToggle } from "@/components/icons/nucleo/semantic"
+import { NucleoPanelToggle } from "@/components/icons/nucleo/semantic"
 import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -149,15 +150,15 @@ export function GravitreAIWorkspaceShell({
       data-gravitre-workspace-layout-id={reduceMotion ? "reduced-motion" : GRAVITRE_AI_WORKSPACE_LAYOUT_ID}
       role={isFullscreen ? "dialog" : "region"}
       aria-modal={isFullscreen ? true : undefined}
-      aria-label="Gravitre AI workspace"
+      aria-label="Gravitre workspace"
     >
       <div className={cn(WINDOW_CHROME.header, "justify-between")}>
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--np-radius-sm)] bg-[color:var(--g-brand-soft)] text-[color:var(--g-brand)]">
-            <NucleoChat width={NUCLEO_SIZE.default} height={NUCLEO_SIZE.default} />
+            <GravitreMark title="" aria-hidden className="h-3 text-current" />
           </span>
           <div className="min-w-0">
-            <p className={cn(TYPE.cardTitle, "truncate")}>Gravitre AI</p>
+            <p className={cn(TYPE.cardTitle, "truncate")}>Ask Gravitre</p>
             {titleAccessory}
           </div>
           <span

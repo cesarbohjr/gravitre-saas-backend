@@ -58,6 +58,8 @@ import {
 import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
 import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
 import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
+import { SupportReference } from "@/components/gravitre/support-reference"
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
 import { actionResults, assignmentFlag, reportedIssueText, shortDate, upgradeLinkFrom } from "@/lib/assignment-signals"
 import "@/components/assignments/assignments-workspace.css"
 
@@ -76,10 +78,6 @@ interface Outcome {
 }
 
 const ACTIVE = ["queued", "running", "paused"]
-
-function capitalizeWord(value: string | null | undefined): string | null {
-  return value ? value.charAt(0).toUpperCase() + value.slice(1) : null
-}
 
 function DetailShell({ children }: { children: ReactNode }) {
   return (
@@ -214,9 +212,6 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const createdLabel = shortDate(job?.createdAt, true)
   const confidencePercent = reportedAssignmentConfidence(handoff?.confidence)
   const sources = (handoff?.rag_sources ?? []).map((s) => s.source).filter((s): s is string => Boolean(s))
-  const toolCallsUsed =
-    handoff?.tool_call_count ?? handoff?.toolCallCount ?? (Array.isArray(handoff?.tool_calls) ? handoff.tool_calls.length : null)
-  const toolsAvailable = handoff?.tools_available ?? handoff?.toolsAvailable ?? null
   const destination = (job?.result as Record<string, unknown> | null)?.destination
 
   const approvalStatus = handoff?.approval_status
@@ -239,11 +234,11 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     const checks: Array<{ label: string; status: "pass" | "warn" }> = []
     if (sources.length > 0) {
       checks.push({
-        label: `Reported sources: ${sources.slice(0, 2).join(" + ")}${sources.length > 2 ? ` and ${sources.length - 2} more` : ""}`,
+        label: `Sources: ${sources.slice(0, 2).join(" + ")}${sources.length > 2 ? ` and ${sources.length - 2} more` : ""}`,
         status: "pass",
       })
     } else {
-      checks.push({ label: "No retrieved sources were reported for this output", status: "warn" })
+      checks.push({ label: "The agent listed no sources", status: "warn" })
     }
     return checks
   }, [sources])
@@ -564,7 +559,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
 
   const isActive = ACTIVE.includes(job.status)
   const statusLabel = needsApproval
-    ? "Needs your decision"
+    ? "Needs a decision"
     : approvalStatus === "approved"
       ? "Approved"
       : approvalStatus === "rejected"
@@ -574,7 +569,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
           : job.status === "queued"
             ? "Queued"
             : job.status === "running"
-              ? "Executing"
+              ? "Working"
               : job.status === "paused"
                 ? "Paused"
                 : job.status === "failed"
@@ -582,9 +577,9 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                   : "Cancelled"
   const statusTone = needsApproval ? "amber" : job.status === "running" ? "brand" : job.status === "failed" ? "red" : "neutral"
   const laneCrumb = needsApproval
-    ? "Waiting on you"
+    ? "Waiting for a decision"
     : job.status === "running"
-      ? "Executing"
+      ? "Working"
       : job.status === "queued" || job.status === "paused"
         ? "Queued"
         : "Delivered"
@@ -598,7 +593,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     </Link>
   )
   const upgradeButton = upgrade ? (
-    <a href={upgrade.href} target="_blank" rel="noopener noreferrer" className="gv-btn primary">
+    <a href={upgrade.href} target="_blank" rel="noopener noreferrer" className="gv-btn dark">
       {upgrade.label}
       <ArrowUpRight size={16} aria-hidden />
     </a>
@@ -609,19 +604,19 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
       return {
         tone: "amber",
         illustration: "moment-request-waiting",
-        eyebrow: "Waiting on you",
-        title: handoff?.human_input_prompt ? formatAssignmentOutput(handoff.human_input_prompt) : "This output is waiting for your decision",
+        eyebrow: "Decision",
+        title: handoff?.human_input_prompt ? formatAssignmentOutput(handoff.human_input_prompt) : "This work is waiting for a decision",
         body: decisionUnconfirmed
           ? UNCONFIRMED_DECISION_NOTICE
-          : "Approving records your decision. Nothing is sent until you push the output to a destination.",
+          : "Approving sends nothing. Sending it is a separate step.",
         role: "status",
         actions: (
           <>
-            <button type="button" className="gv-btn primary" onClick={openReview} disabled={isDecisionPending || decisionUnconfirmed}>
-              Review and decide
+            <button type="button" className="gv-btn dark" onClick={openReview} disabled={isDecisionPending || decisionUnconfirmed}>
+              Review
             </button>
             <Link href="/approvals" className="gv-btn ghost">
-              Open decision queue
+              See all approvals
             </Link>
           </>
         ),
@@ -634,7 +629,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
         status: actions.length > 0 && failedActions > 0 ? `${failedActions} of ${actions.length} actions failed` : "Stopped",
         eyebrow: "Outcome",
         title: "The agent could not finish this assignment",
-        body: issueBody ?? "The job stopped without reporting a reason.",
+        body: issueBody ?? "It stopped without giving a reason.",
         role: "alert",
         actions: (
           <>
@@ -642,7 +637,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
             {(job.failedStepCount ?? 0) > 0 ? (
               <button
                 type="button"
-                className={upgrade ? "gv-btn outline" : "gv-btn primary"}
+                className={upgrade ? "gv-btn outline" : "gv-btn dark"}
                 onClick={() => void handleRetryFailed()}
                 disabled={Boolean(jobAction)}
               >
@@ -706,7 +701,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
             {(job.failedStepCount ?? 0) > 0 ? (
               <button
                 type="button"
-                className={upgrade ? "gv-btn outline" : "gv-btn primary"}
+                className={upgrade ? "gv-btn outline" : "gv-btn dark"}
                 onClick={() => void handleRetryFailed()}
                 disabled={Boolean(jobAction)}
               >
@@ -741,7 +736,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
         illustration: "moment-all-clear",
         eyebrow: "Outcome",
         title: "Delivered",
-        body: summary && summary !== taskTitle ? summary : "The agent finished this assignment. Review the deliverable below.",
+        body: summary && summary !== taskTitle ? summary : "The agent finished. Check the result below.",
         role: "status",
         actions: null,
       }
@@ -750,18 +745,18 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
       return {
         tone: "neutral",
         illustration: job.status === "running" ? "moment-focus-time" : "moment-paused-agents",
-        eyebrow: job.status === "running" ? "Executing" : job.status === "paused" ? "Paused" : "Queued",
+        eyebrow: job.status === "running" ? "Working" : job.status === "paused" ? "Paused" : "Queued",
         title:
           job.status === "running"
             ? `${agentName} is working on this`
             : job.status === "queued"
               ? "Queued. The agent will start shortly."
               : "Paused",
-        body: progress != null ? `Reported progress ${progress}%` : "Results appear here as soon as the agent returns them.",
+        body: progress != null ? `${progress}% done, says the agent` : "The result appears here when it’s ready.",
         role: "status",
         actions:
           job.status === "paused" ? (
-            <button type="button" className="gv-btn primary" onClick={() => void handleRetry()} disabled={Boolean(jobAction)}>
+            <button type="button" className="gv-btn dark" onClick={() => void handleRetry()} disabled={Boolean(jobAction)}>
               {jobAction === "retry" ? "Resuming" : "Resume"}
             </button>
           ) : null,
@@ -774,15 +769,15 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     ? null
     : canPush
       ? typeof destination === "string" && destination && destination !== "export"
-        ? `Push sends this deliverable to ${destination}.`
-        : "Push marks this deliverable as delivered and keeps it ready to export."
+        ? `Push sends this to ${destination}.`
+        : "Push marks this as delivered. You can still export it."
       : needsApproval
-        ? "Push stays off until you decide on this output."
+        ? "Push turns on after this work is approved."
         : approvalStatus === "rejected"
-          ? "Push stays off because this output was rejected."
+          ? "Push is off because this work was rejected."
           : isActive
-            ? "Push turns on once the agent returns its output."
-            : "Push stays off until the assignment delivers an output."
+            ? "Push turns on when the agent finishes."
+            : "Push is off until there is something to send."
 
   const report = deliverable ? <DeliverableReport parsed={deliverable} /> : undefined
   const traceIsOpen = traceOpen ?? (job.status === "running" || job.status === "failed")
@@ -858,7 +853,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem asChild>
-                <Link href="/approvals">Open decision queue</Link>
+                <Link href="/approvals">See all approvals</Link>
               </DropdownMenuItem>
               {isActive ? (
                 <>
@@ -992,15 +987,15 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
             ) : (
               <p className="asgd-empty-line">
                 {isActive
-                  ? "Waiting for the agent to return its output."
-                  : "The agent did not return a written deliverable for this assignment."}
+                  ? "Waiting for the agent."
+                  : "The agent didn’t write anything for this assignment."}
               </p>
             )}
           </section>
 
           <section id="actions" ref={actionsRef} className="gv-card asgd-section" aria-labelledby="actions-heading">
             <div className="asgd-section-head">
-              <h3 id="actions-heading">Action results</h3>
+              <h3 id="actions-heading">Actions</h3>
               {actions.length > 0 ? (
                 <span className="asgd-tally">
                   <span className="ok">{actions.length - failedActions} succeeded</span> ·{" "}
@@ -1023,9 +1018,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                       </span>
                       <div className="asgd-act-main">
                         <div className="asgd-act-name">{row.label}</div>
-                        <div className="gv-mono asgd-act-tool">
-                          {row.tool} · {row.ok ? "executed" : "failed"}
-                        </div>
+                        <div className="asgd-act-tool">{row.ok ? "Done" : "Failed"}</div>
                       </div>
                       {!row.ok ? (
                         <button
@@ -1038,7 +1031,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                         </button>
                       ) : null}
                       {!row.ok && openErrors.has(row.key) ? (
-                        <p className="asgd-act-error">{row.error ? formatAssignmentOutput(row.error) || row.error : "The tool did not report why it failed."}</p>
+                        <p className="asgd-act-error">{row.error ? formatAssignmentOutput(row.error) || row.error : "No reason was given."}</p>
                       ) : null}
                     </li>
                   ))}
@@ -1046,7 +1039,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
               </>
             ) : (
               <p className="asgd-empty-line">
-                {isActive ? "Tool actions appear here as the agent runs them." : "No tool actions were reported for this assignment."}
+                {isActive ? "Actions appear here as the agent works." : "The agent took no actions."}
               </p>
             )}
           </section>
@@ -1059,10 +1052,9 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
             >
               <summary>
                 <ChevronRight size={18} className="chev" aria-hidden />
-                <span className="t">Execution trace</span>
+                <span className="t">Steps</span>
                 <span className="m">
-                  {executionSteps.length} reported step{executionSteps.length === 1 ? "" : "s"} ·{" "}
-                  {toolCallsUsed ?? 0} tool call{toolCallsUsed === 1 ? "" : "s"}
+                  {executionSteps.length} step{executionSteps.length === 1 ? "" : "s"}
                 </span>
               </summary>
               <div className="asgd-trace-body">
@@ -1087,13 +1079,16 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
             ) : (
               <p className="asgd-side-text gv-hint">No brief was recorded.</p>
             )}
+            <div style={{ marginTop: 12 }}>
+              <SupportReference ids={{ Assignment: id }} />
+            </div>
           </div>
 
           <div className="gv-card asgd-side">
-            <div className="gv-eyebrow">Trust signals</div>
+            <div className="gv-eyebrow">Confidence and sources</div>
             <div style={{ marginTop: 14 }}>
               <div className="asgd-row">
-                <span className="l">Confidence, agent reported</span>
+                <span className="l">Agent’s own confidence</span>
                 <strong>{confidencePercent != null ? `${confidencePercent}%` : "Not reported"}</strong>
               </div>
               {confidencePercent != null ? (
@@ -1101,7 +1096,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                   <div
                     className="asgd-meter"
                     role="meter"
-                    aria-label="Agent reported confidence"
+                    aria-label="Agent’s own confidence"
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={confidencePercent}
@@ -1116,37 +1111,24 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                 </>
               ) : null}
             </div>
-            <div className="asgd-row sep">
-              <span className="l">Tool calls</span>
-              <span>
-                {toolCallsUsed != null ? (
-                  <>
-                    <strong>{toolCallsUsed}</strong>
-                    {toolsAvailable != null ? <span className="l"> of {toolsAvailable} available</span> : null}
-                  </>
-                ) : (
-                  <span className="l">Not reported</span>
-                )}
-              </span>
-            </div>
             {sources.length > 0 ? (
-              <ul className="asgd-sources" aria-label={`${sources.length} reported sources`}>
+              <ul className="asgd-sources" aria-label={`${sources.length} sources`}>
                 {sources.slice(0, 8).map((source) => (
                   <li key={source}>
                     <Link2 size={13} aria-hidden style={{ marginTop: 3, flex: "0 0 auto" }} />
-                    <span>{source}</span>
+                    <span>{looksLikeCode(source) ? plainLabel(source, "A connected source") : source}</span>
                   </li>
                 ))}
               </ul>
             ) : (
               <div className="asgd-warn">
                 <AlertTriangle size={16} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
-                No retrieved sources were reported for this output.
+                The agent listed no sources.
               </div>
             )}
             {handoff ? (
               <div style={{ marginTop: 14 }}>
-                <ExecutionModeBadge source={handoff} showMeta />
+                <ExecutionModeBadge source={handoff} />
               </div>
             ) : null}
           </div>
@@ -1161,7 +1143,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                 <span>
                   <b>{linkedGoal.objective || "Untitled goal"}</b>
                   <span>
-                    {[capitalizeWord(linkedGoal.status), linkedGoal.department].filter(Boolean).join(" · ")}
+                    {[plainLabel(linkedGoal.status), plainLabel(linkedGoal.department)].filter(Boolean).join(" · ")}
                   </span>
                 </span>
               </div>
@@ -1219,7 +1201,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                     placeholder="Ask about this assignment"
                     aria-label={`Ask ${agentName}`}
                   />
-                  <button type="submit" className="gv-btn primary sm" disabled={!question.trim()}>
+                  <button type="submit" className="gv-btn dark sm" disabled={!question.trim()}>
                     Ask
                   </button>
                 </label>

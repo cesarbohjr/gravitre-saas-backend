@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import {
   ArrowRight,
-  CircleHelp,
   Search,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -62,7 +61,7 @@ function DetailPanel({ row }: { row: BuiltInModelListItem }) {
     <aside className="flex h-full flex-col" data-review-surface="models-inspect">
       <div className="border-b border-divide p-4">
         <h3 className="text-base font-medium tracking-tight text-foreground">{row.guide.label}</h3>
-        <p className="mt-0.5 font-mono text-xs text-muted-foreground">{row.id}</p>
+        
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{row.guide.summary}</p>
         <ModelStatusBadge status={row.status} className="mt-3" />
       </div>
@@ -73,17 +72,17 @@ function DetailPanel({ row }: { row: BuiltInModelListItem }) {
           <p className="mt-1.5 text-sm leading-relaxed text-foreground/90">{row.guide.whyItMatters}</p>
         </div>
         <div>
-          <p className={TYPE.eyebrow}>Data gate</p>
+          <p className={TYPE.eyebrow}>Data it needs</p>
           <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{row.guide.dataExplainer}</p>
           {row.sufficiency.value != null ? (
             <div className="mt-3 space-y-1.5">
               <div className="flex justify-between text-xs text-muted-foreground">
-                <span>Progress toward minimum</span>
+                <span>Collected so far</span>
                 <span className="tabular-nums">{row.sufficiency.label}</span>
               </div>
               <Progress value={row.sufficiency.value} className="h-1.5" />
               <p className="text-[11px] text-muted-foreground">
-                Reported counts are not proof of eligible labels or improved quality.
+                Having enough examples doesn’t guarantee better results.
               </p>
             </div>
           ) : (
@@ -91,7 +90,7 @@ function DetailPanel({ row }: { row: BuiltInModelListItem }) {
           )}
           {row.guide.howToFeed ? (
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-              <span className="font-medium text-foreground">How to feed it: </span>
+              <span className="font-medium text-foreground">To add more:  </span>
               {row.guide.howToFeed}
             </p>
           ) : null}
@@ -103,7 +102,7 @@ function DetailPanel({ row }: { row: BuiltInModelListItem }) {
           </div>
           <div>
             <p className="text-muted-foreground">Last trained</p>
-            <p className="mt-0.5 font-medium text-foreground">{row.lastTrained === "—" ? "Not yet" : row.lastTrained}</p>
+            <p className="mt-0.5 font-medium text-foreground">{row.lastTrained === "—" ? "Not yet" : Number.isNaN(Date.parse(row.lastTrained)) ? row.lastTrained : new Date(row.lastTrained).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</p>
           </div>
         </div>
       </div>
@@ -158,11 +157,8 @@ export function BuiltInModelsBrain({
       <section>
         <p className={TYPE.eyebrow}>Catalog</p>
         <h2 className="mt-1 text-lg font-semibold tracking-tight text-foreground">Built-in models</h2>
-        <p className={cn(TYPE.meta, "mt-1")}>
-          Organization-specific model inventory. Inspect a model for readiness and evidence.
-        </p>
         <p className={cn(TYPE.meta, "mt-2")}>
-          {health.trained} artifacts loaded · {health.learning} rules fallback · {health.collecting} below reported threshold
+          {health.trained} trained · {health.learning} using built-in rules · {health.collecting} need more data
         </p>
       </section>
 
@@ -172,7 +168,7 @@ export function BuiltInModelsBrain({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search models, domains, or ids…"
+            placeholder="Search models"
             className="h-9 border-divide bg-background pl-8 text-sm"
           />
         </div>
@@ -180,9 +176,9 @@ export function BuiltInModelsBrain({
           {(
             [
               ["all", "All"],
-              ["active", "Artifacts loaded"],
+              ["active", "Trained"],
               ["needs_data", "Need data"],
-              ["roadmap", "Roadmap"],
+              ["roadmap", "Coming later"],
             ] as const
           ).filter(([id]) => id !== "roadmap" || items.some((row) => ["planned", "off"].includes(statusTone(row.status)))).map(([id, label]) => (
             <button
@@ -215,7 +211,7 @@ export function BuiltInModelsBrain({
           )}
           onClick={() => setDomain("all")}
         >
-          All domains
+          All areas
         </button>
         {domainsInCatalog.map((d) => (
           <button
@@ -246,10 +242,10 @@ export function BuiltInModelsBrain({
               <thead className="border-b border-divide text-left text-xs text-muted-foreground font-medium">
                 <tr>
                   <th className="px-3 py-2 font-medium">Model</th>
-                  <th className="px-3 py-2 font-medium">Domain</th>
+                  <th className="px-3 py-2 font-medium">Area</th>
                   <th className="px-3 py-2 font-medium">Status</th>
-                  <th className="px-3 py-2 font-medium">Data gate</th>
-                  <th className="px-3 py-2 font-medium">Outcome</th>
+                  <th className="px-3 py-2 font-medium">Data</th>
+                  <th className="px-3 py-2 font-medium">Score</th>
                 </tr>
               </thead>
               <tbody>
@@ -269,7 +265,7 @@ export function BuiltInModelsBrain({
                             <span className={cn("h-2 w-2 rounded-full", toneDot(tone))} />
                             <span className="font-medium text-foreground">{row.guide.label}</span>
                           </div>
-                          <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">{row.id}</p>
+                          
                         </button>
                       </td>
                       <td className="px-3 py-2 text-muted-foreground">{domainLabel(row.guide.domain)}</td>
@@ -291,15 +287,11 @@ export function BuiltInModelsBrain({
               <DetailPanel row={selected} />
             </div>
           ) : (
-            <p className="sr-only">Select a model — inspector stays closed until then.</p>
+            <p className="sr-only">Select a model to see its details.</p>
           )}
         </div>
       )}
 
-      <p className={cn(TYPE.meta, "flex items-start gap-2")}>
-        <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-        Data bars are quality minimums, not caps. Custom models live in the production registry.
-      </p>
     </div>
   )
 }

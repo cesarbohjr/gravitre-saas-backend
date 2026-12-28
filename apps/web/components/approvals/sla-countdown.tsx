@@ -54,7 +54,7 @@ export function ApprovalSlaCountdown({
       ) : (
         <Clock className="h-3 w-3" aria-hidden />
       )}
-      {breached ? "SLA breached" : `SLA ${formatRemaining(remaining ?? 0)}`}
+      {breached ? "Overdue" : `Due in ${formatRemaining(remaining ?? 0)}`}
     </span>
   )
 }

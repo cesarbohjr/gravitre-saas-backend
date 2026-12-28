@@ -3,6 +3,7 @@
 import { useMemo, useState, useRef, useEffect, useCallback } from "react"
 import useSWR from "swr"
 import { motion, AnimatePresence, type Variants } from "framer-motion"
+import { PageHero } from "@/components/gravitre/page-hero"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { useWorkPageShortcut } from "@/hooks/use-work-page-shortcut"
 import { Search, Loader2, Clock, ArrowRight, Trash2, X, ExternalLink, Command, Zap, Bot, Link2, Workflow, Database, FileText, type LucideIcon } from "lucide-react"
@@ -92,12 +93,12 @@ const SEARCH_GROUP_CONFIG: Array<{
 const SEARCH_QUERY_PATTERNS: Array<{ query: string; returns: string; icon: LucideIcon }> = [
   {
     query: "failed runs in the last 24 hours",
-    returns: "Recent workflow runs that errored, newest first.",
+    returns: "Runs that failed, newest first.",
     icon: Zap,
   },
   {
-    query: "workflows using the Slack connector",
-    returns: "Workflows wired to a specific connector or source.",
+    query: "workflows that use Slack",
+    returns: "Workflows that use one app.",
     icon: Workflow,
   },
 ]
@@ -481,7 +482,7 @@ export default function ChatPage() {
 
   const handleSearch = async (nextQuery?: string) => {
     if (!user) {
-      toast.error("Sign in to use semantic search")
+      toast.error("Sign in to search")
       return
     }
     const effectiveQuery = (nextQuery ?? query).trim()
@@ -638,7 +639,7 @@ export default function ChatPage() {
             }}
             placeholder={searchPlaceholders[placeholderIndex] ?? searchPlaceholders[0]}
             disabled={!user || isSearching}
-            className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none"
+            className="min-w-0 flex-1 text-ellipsis bg-transparent text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none"
           />
           {query.trim() ? (
             <button
@@ -704,27 +705,24 @@ export default function ChatPage() {
   )
 
   return (
-    <AppShell title="Universal search">
+    <AppShell title="Search">
       <div className="flex h-full flex-col md:flex-row" data-composition="understand">
         <div className="flex-1 flex flex-col min-w-0">
-          <div className="border-b border-divide bg-[color:var(--g-surface-1)] px-4 py-3 md:px-6 md:py-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[color:var(--g-emerald-pale)] ring-1 ring-[color:var(--g-emerald)]/20 md:h-10 md:w-10">
-                  <Search className="h-4 w-4 text-[color:var(--g-emerald-deep)] md:h-5 md:w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h1 className="text-base md:text-lg font-semibold text-foreground">Universal search</h1>
-                  <p className="text-xs md:text-sm text-muted-foreground text-pretty">
-                    Find workflows, runs, agents, and docs — returns links to records, not chat replies
-                  </p>
-                </div>
-              </div>
-              <div className="text-xs text-muted-foreground shrink-0 tabular-nums">
-                <AnimatedCounter value={results.length} duration={0.6} /> result{results.length === 1 ? "" : "s"}
-              </div>
-            </div>
-  
+          <div className="px-4 pt-4 md:px-6 md:pt-6">
+            <PageHero
+              compact
+              art="spot-knowledge"
+              eyebrow="Search"
+              title="Search"
+              description="Find runs, workflows, agents, apps and files."
+              actions={
+                results.length > 0 ? (
+                  <span className="text-sm tabular-nums text-muted-foreground">
+                    <AnimatedCounter value={results.length} duration={0.6} /> result{results.length === 1 ? "" : "s"}
+                  </span>
+                ) : undefined
+              }
+            />
           </div>
 
           <div className="sticky top-0 z-20 border-b border-border bg-background/95 px-4 py-3 backdrop-blur-sm md:px-6">
@@ -744,7 +742,7 @@ export default function ChatPage() {
                   </div>
                   <h2 className="text-lg font-semibold text-foreground mb-2">Sign in required</h2>
                   <p className="text-sm text-muted-foreground max-w-md">
-                    Universal Search and search history are available after authentication.
+                    Sign in to search this workspace.
                   </p>
                 </motion.div>
               ) : !hasSearched && !isSearching ? (
@@ -759,9 +757,7 @@ export default function ChatPage() {
                   <h2 className="text-lg font-semibold text-foreground mb-2">
                     What do you want to find?
                   </h2>
-                  <p className="text-sm text-muted-foreground mb-6 max-w-md">
-                    Use natural language to search your workflows, runs, connectors, agents, and documents.
-                  </p>
+                  <p className="mb-6 text-sm text-muted-foreground">Try one of these, or type your own words.</p>
 
                   {/* Worked query patterns — teach phrasing + what each returns */}
                   <div className="mb-6 grid w-full max-w-xl gap-3 sm:grid-cols-2">
@@ -779,7 +775,7 @@ export default function ChatPage() {
                       >
                         <span className="flex items-center gap-2 text-sm font-medium text-foreground">
                           <pattern.icon className="h-4 w-4 shrink-0 text-primary" />
-                          <span className="truncate">{`"${pattern.query}"`}</span>
+                          <span className="min-w-0">{pattern.query}</span>
                         </span>
                         <span className="text-xs leading-relaxed text-muted-foreground">{pattern.returns}</span>
                       </button>
@@ -796,11 +792,11 @@ export default function ChatPage() {
                     onSelect={handleSampleQuery}
                   />
                   <p className="mt-6 text-xs text-muted-foreground/80">
-                    Pro tip: Press{" "}
+                    Press{" "}
                     <kbd className="rounded border border-border bg-secondary/80 px-1.5 py-0.5 font-mono text-[10px]">
                       /
                     </kbd>{" "}
-                    anywhere to focus search
+                    to search
                     <span className="hidden sm:inline">
                       {" "}
                       ·{" "}
@@ -849,7 +845,7 @@ export default function ChatPage() {
                     <div className="rounded-[10px] border border-dashed border-divide bg-[color:var(--g-surface-2)] p-8 text-center">
                       <p className="text-sm font-medium text-foreground mb-1">No matches found</p>
                       <p className="text-sm text-muted-foreground mb-4">
-                        Try refining your query or pick another prompt below.
+                        Try other words, or pick one below.
                       </p>
                       <SearchSuggestionChips
                         chips={suggestionChips}

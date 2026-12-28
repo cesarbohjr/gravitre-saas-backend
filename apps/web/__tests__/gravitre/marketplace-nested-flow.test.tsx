@@ -72,7 +72,7 @@ describe("Nested Marketplace flows", () => {
   it("blocks installation on a failed readiness check even when cached data says ready", () => {
     mocks.response.error = new Error("Readiness unavailable")
     act(() => root.render(sheet()))
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Could not check install requirements")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't check the requirements")
     expect(button("Confirm install")).toBeUndefined()
     act(() => button("Retry check").click())
     expect(mocks.refresh).toHaveBeenCalledOnce()
@@ -92,7 +92,7 @@ describe("Nested Marketplace flows", () => {
     mocks.install.mockResolvedValue({ installed: false, assetId: asset.id })
     act(() => root.render(sheet()))
     await act(async () => button("Confirm install").click())
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("did not confirm installation")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't confirm the install")
     expect(mocks.complete).not.toHaveBeenCalled()
     expect(mocks.success).not.toHaveBeenCalled()
   })

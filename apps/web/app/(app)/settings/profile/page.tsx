@@ -382,7 +382,7 @@ function ProfileContent({ signedIn, isAdmin }: { signedIn: boolean; isAdmin: boo
               Your identity
             </h3>
             <p className="gs-sub" style={{ margin: "8px 0 0", fontSize: 14, lineHeight: 1.55, color: "var(--gs-ink-3)" }}>
-              Your name and photo identify you across the workspace. Access and permissions come from your workspace role.
+              Your team sees this name and photo.
             </p>
             <IdentityChips me={me} isAdmin={isAdmin} />
           </section>

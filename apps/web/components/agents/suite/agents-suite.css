@@ -64,7 +64,7 @@
 .gv-ws .ma-latest .ma-actions { margin-top: 6px; }
 .gv-ws .ma-latest h2 + p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .gv-ws .ma-latest .meta { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 13px; color: #a3a7a3; }
-.gv-ws .ma-latest h2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.gv-ws .ma-latest h2 { overflow-wrap: anywhere; }
 
 /* Multi-agent: council steps and preview */
 .gv-ws .ma-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
@@ -98,7 +98,7 @@
 .gv-ws .ma-card-ic { position: relative; flex: none; width: 46px; height: 46px; border-radius: 12px; background: var(--gv-brand-surface-2); display: grid; place-items: center; color: var(--gv-brand-strong); }
 .gv-ws .ma-card-ic.warn { background: var(--gv-red-bg); color: var(--gv-red-text); }
 .gv-ws .ma-card-ic.idle { background: var(--gv-subtle); color: var(--gv-muted); }
-.gv-ws .ma-card-title { font-size: 16px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.gv-ws .ma-card-title { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .gv-ws .ma-card-sub { font-size: 14px; color: var(--gv-muted); }
 .gv-ws .ma-card-body { margin: 0; font-size: 14px; line-height: 1.5; color: var(--gv-text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .gv-ws .ma-tags { display: flex; flex-wrap: wrap; gap: 6px; }

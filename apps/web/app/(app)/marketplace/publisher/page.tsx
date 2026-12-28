@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
+import { plainListingText } from "@/lib/marketplace-text"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { GravitrePageHeader } from "@/components/gravitre/nodus-product"
@@ -89,7 +90,7 @@ export default function MarketplacePublisherPage() {
         websiteUrl: websiteUrl.trim() || undefined,
       })
       if (!result.publisher)
-        throw new Error("The server did not return a saved publisher profile")
+        throw new Error("Couldn't confirm that your profile was saved")
       dirty.current = false
       toast.success(
         result.publisher.publicPublishingEnabled
@@ -102,7 +103,7 @@ export default function MarketplacePublisherPage() {
       setSaveError(
         err instanceof Error
           ? err.message
-          : "Profile could not be saved. Your edits are retained.",
+          : "Profile could not be saved. Your edits are kept.",
       )
     } finally {
       lock.current = false
@@ -122,8 +123,7 @@ export default function MarketplacePublisherPage() {
     return (
       <AppShell title="Become a publisher">
         <div className="mx-auto max-w-lg rounded-lg border bg-card p-6 text-center text-sm text-muted-foreground">
-          Admin access is required to set up your organization as a marketplace
-          publisher.
+          Only admins can set up a publisher profile.
         </div>
       </AppShell>
     )
@@ -143,8 +143,8 @@ export default function MarketplacePublisherPage() {
         data-composition="create"
       >
         <GravitrePageHeader
-          title="Creator publisher onboarding"
-          description="Register your organization as a creator on the public Gravitre catalog. Internal org publishing does not require this step."
+          title="Become a publisher"
+          description="Share your agents and packs in the public catalog."
           icon={<Sparkles className="h-5 w-5" />}
           actions={
             <Button variant="outline" size="sm" asChild>
@@ -173,13 +173,13 @@ export default function MarketplacePublisherPage() {
               </div>
               {publisher?.description ? (
                 <p className="text-sm text-muted-foreground">
-                  {publisher.description}
+                  {plainListingText(publisher.description)}
                 </p>
               ) : null}
               <dl className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
                 <div>
                   <dt className="font-medium text-foreground/80">
-                    Publisher slug
+                    Web address name
                   </dt>
                   <dd>{publisher?.slug}</dd>
                 </div>
@@ -203,12 +203,12 @@ export default function MarketplacePublisherPage() {
               <div className="flex flex-wrap gap-2 pt-1">
                 <Button size="sm" asChild>
                   <Link href="/marketplace/org/assets/new">
-                    Create draft asset
+                    Create a draft
                     <ArrowRight className="ml-1.5 h-3.5 w-3.5" aria-hidden />
                   </Link>
                 </Button>
                 <Button size="sm" variant="outline" asChild>
-                  <Link href="/marketplace/org-admin">Org publish admin</Link>
+                  <Link href="/marketplace/org-admin">Review drafts</Link>
                 </Button>
               </div>
             </div>
@@ -217,12 +217,11 @@ export default function MarketplacePublisherPage() {
               <p className="font-medium text-foreground">What you unlock</p>
               <ul className="mt-2 list-inside list-disc space-y-1">
                 <li>
-                  Submit org-owned drafts to the public Gravitre review queue
+                  Submit listings to the public catalog
                 </li>
-                <li>Publisher profile shown on your public catalog assets</li>
+                <li>Your profile appears on your listings</li>
                 <li>
-                  Revenue share terms are reported in payout settings after
-                  onboarding
+                  See your revenue share in payout settings
                 </li>
               </ul>
             </div>
@@ -236,13 +235,12 @@ export default function MarketplacePublisherPage() {
                   aria-hidden
                 />
                 <div>
-                  <h2 className="font-semibold">Paid asset revenue share</h2>
+                  <h2 className="font-semibold">Revenue share</h2>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {creatorSharePct == null
                       ? "Revenue share not reported."
-                      : `Your reported creator share is ${creatorSharePct}%.`}{" "}
-                    Connect Stripe to receive automatic transfers when buyers
-                    purchase your public assets.
+                      : `Your share is ${creatorSharePct}%.`}{" "}
+                    Connect Stripe to be paid when someone buys a listing.
                   </p>
                 </div>
               </div>
@@ -285,8 +283,7 @@ export default function MarketplacePublisherPage() {
                 </dl>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  No paid sales yet. Set pricing on public assets after they are
-                  approved.
+                  No paid sales yet. Set a price after a listing is approved.
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
@@ -336,7 +333,7 @@ export default function MarketplacePublisherPage() {
                 </div>
                 <div className="space-y-2">
                   <label className="text-sm font-medium" htmlFor="slug">
-                    Publisher slug
+                    Web address name
                   </label>
                   <Input
                     id="slug"

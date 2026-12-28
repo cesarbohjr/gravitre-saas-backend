@@ -29,13 +29,15 @@ import { playDetailEndpoint, readScopedPlayInstallation } from "@/lib/play-run-h
 import { playHistory } from "@/lib/plays/play-history"
 import { whenLabel } from "@/lib/goals/outcome-ledger"
 import type { PlayOutcomesResponse } from "@/components/plays/play-results"
-import { hasProviderMark, resolveProvider } from "@/lib/provider-registry"
+import { hasProviderMark } from "@/lib/provider-registry"
 import { ProviderLogo } from "@/components/gravitre/provider-logo"
 import { cn } from "@/lib/utils"
 import {
   READINESS_LABEL,
   TIER_LABEL,
   TIER_ORDER,
+  blockerText,
+  blockerVendors,
   connectorChips,
   departmentKey,
   departmentLabel,
@@ -47,6 +49,7 @@ import {
   setupHref,
   summarize,
   tierOf,
+  vendorName,
   type PlayFilters,
   type PlayReadinessState,
   type PlayTier,
@@ -72,26 +75,11 @@ const VIEWS: Array<{ id: View; label: string; icon: typeof LayoutGrid }> = [
   { id: "board", label: "Board", icon: SquareKanban },
 ]
 
-/** The three authority levels. */
-const TIERS: Array<{ tier: Exclude<PlayTier, "off">; n: string; title: string; body: string }> = [
-  {
-    tier: "observe",
-    n: "1",
-    title: "Watch and report",
-    body: "The play reads your data and tells you what it would do. Nothing changes in your apps.",
-  },
-  {
-    tier: "recommend",
-    n: "2",
-    title: "Suggest, you decide",
-    body: "Each move arrives as a recommendation. You approve, edit or skip it.",
-  },
-  {
-    tier: "act",
-    n: "3",
-    title: "Act with approval",
-    body: "The play prepares changes in your apps and each one waits for a person to approve it.",
-  },
+/** What a play may do at each level. */
+const TIERS: Array<{ tier: Exclude<PlayTier, "off">; n: string; body: string }> = [
+  { tier: "observe", n: "1", body: "Reads your data and reports what it finds. Nothing changes in your apps." },
+  { tier: "recommend", n: "2", body: "Suggests what to do. You approve, edit or skip each suggestion." },
+  { tier: "act", n: "3", body: "Prepares changes in your apps. Each one waits for a person to approve it." },
 ]
 
 /** Department swatches in the plays table. */
@@ -118,10 +106,6 @@ function csvCell(value: string | number): string {
 }
 
 const EMPTY_FILTERS: PlayFilters = { query: "", department: "all", readiness: "all", tier: "all" }
-
-function vendorName(slug: string): string {
-  return resolveProvider(slug)?.name ?? slug.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
-}
 
 function workflowsLabel(count: number): string {
   return count === 1 ? "1 workflow" : `${count} workflows`
@@ -153,18 +137,6 @@ function AppChips({ item, max = 3 }: { item: PlayListItem; max?: number }) {
       {extra > 0 ? <span className="pl-app more">+{extra}</span> : null}
     </span>
   )
-}
-
-/** "connector group hunter | snov: not configured" -> the vendors it names, for a readable note with logos. */
-function blockerVendors(blocker: string): string[] | null {
-  const match = /^connector group (.+?):\s*(.+)$/i.exec(blocker.trim())
-  if (!match) return null
-  const vendors = match[1].split("|").map((vendor) => vendor.trim()).filter(Boolean)
-  return vendors.length ? vendors : null
-}
-
-function joinOr(names: string[]): string {
-  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`
 }
 
 function ReadinessBadge({ state }: { state: PlayReadinessState }) {
@@ -294,7 +266,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
 
   /** CSV of the plays that match the current filters (every page, not only this one). */
   const exportCsv = () => {
-    const header = ["Play", "Department", "Authority", "Readiness", "Apps", "Workflows", "Verified results"]
+    const header = ["Play", "Department", "Level", "Setup", "Apps", "Workflows", "Verified results"]
     const rows = visible.map((item) => [
       item.play.name,
       departmentLabel(departmentKey(item)),
@@ -335,17 +307,17 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
       const payload: unknown = await response.json().catch(() => null)
       if (!response.ok) {
         const detail = (payload as { detail?: unknown } | null)?.detail
-        throw new Error(typeof detail === "string" ? detail : "Could not change this play's authority.")
+        throw new Error(typeof detail === "string" ? detail : "Could not change this play.")
       }
       // Only a saved set-up for this play, in this workspace, at the mode asked for confirms the grant.
       const saved = readScopedPlayInstallation(payload, item.play.key, scope).installation
       if (saved?.operatingMode !== mode) throw new Error("The change couldn't be confirmed. Refresh the play before trying again.")
-      toast.success(`${item.play.name}: ${label.replace(/^Grant |^Turn on /, "")} is on`)
+      toast.success(`${item.play.name}: ${label.replace(/^Turn on /, "")} is on`)
       setGrantTarget(null)
       await Promise.all([mutate(), mutateImpact()])
     } catch (err) {
       if (!scope.isCurrent?.()) return
-      toast.error(err instanceof Error ? err.message : "Could not change this play's authority.")
+      toast.error(err instanceof Error ? err.message : "Could not change this play.")
     } finally {
       if (scope.isCurrent?.()) setGranting(false)
     }
@@ -362,7 +334,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
             <div className="au-art-chip">
               <span className="t">
                 <i aria-hidden className={summary.observeReady ? undefined : "idle"} />
-                {summary.observeReady} of {summary.total} ready to observe
+                {summary.observeReady} of {summary.total} set up
               </span>
               <button
                 type="button"
@@ -376,7 +348,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
         </div>
         <div className="ov-hero-copy">
           <div className="ov-hero-eb">
-            <span className="ov-eyebrow">Automate / Plays</span>
+            <span className="ov-eyebrow">Automate</span>
             {error && data ? (
               <span className="ov-fresh stale" role="status">
                 <i aria-hidden />
@@ -388,14 +360,13 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
             ) : plays.length ? (
               <span className="ov-fresh">
                 <i aria-hidden />
-                {isValidating ? "Refreshing..." : `${summary.total} plays in your workspace`}
+                {isValidating ? "Refreshing..." : `${summary.total} ${summary.total === 1 ? "play" : "plays"}`}
               </span>
             ) : null}
           </div>
           <h1 id="plays-hero">Plays</h1>
           <p className="ov-lead">
-            Proven moves your agents can run, from watching quietly to acting on your behalf. Start every play in
-            Observe, then grant more authority when the results earn it.
+            Ready-made jobs your agents can run.
           </p>
           <div className="ov-stats">
             <StatButton
@@ -416,19 +387,19 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
             />
             <StatButton
               value={loading ? null : summary.needsConnector}
-              label="Needs a connector"
+              label="Needs an app"
               tone={summary.needsConnector ? "amber" : undefined}
               onClick={() => filterMine({ ...EMPTY_FILTERS, readiness: "connector" })}
             />
           </div>
           <div className="ov-actions">
-            <Link className="ov-btn dark" href="/marketplace">
-              Browse the play library
+            <Link className="ov-btn dark" href="/marketplace/assets">
+              Browse the marketplace
             </Link>
             <AskGravitreSummonButton
               className="au-ask"
               label="Ask Gravitre which play fits"
-              prompt="Which of my plays fits my goals best right now, and what would it need to start in Observe?"
+              prompt="Which of my plays fits my goals best right now, and what would it need to start?"
             />
           </div>
         </div>
@@ -440,7 +411,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
             {/* eslint-disable-next-line @next/next/no-img-element -- static library scene */}
             <img src="/illustrations/moment-error.svg" alt="" width={160} />
             <b>Could not load plays</b>
-            <p>{error instanceof Error ? error.message : "Unknown error"}</p>
+            <p>{error instanceof Error ? error.message : "Try again in a moment."}</p>
             <button type="button" className="ov-btn sm" onClick={() => void mutate()}>
               Try again
             </button>
@@ -466,8 +437,8 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
       {plays.length ? (
         <details className="pl-howauth">
           <summary>
-            <span className="t">How authority works</span>
-            <span className="d">Every play starts in Observe. Grant more authority when the results earn it.</span>
+            <span className="t">What each level can do</span>
+            <span className="d">You choose the level for each play.</span>
           </summary>
           <ol>
             {TIERS.map((tier) => (
@@ -477,7 +448,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
                 </span>
                 <span>
                   <b>
-                    {TIER_LABEL[tier.tier]} · {tier.title}
+                    {tier.tier === "act" ? "Act with approval" : TIER_LABEL[tier.tier]}
                   </b>
                   <span>{tier.body}</span>
                 </span>
@@ -493,7 +464,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
             <div>
               <h2 id="plays-list">Your plays</h2>
               <span className="sub" role="status">
-                {loading ? "Loading plays..." : `${visible.length} ${visible.length === 1 ? "play matches" : "plays match"} your filters`}
+                {loading ? "Loading plays..." : `${visible.length} ${visible.length === 1 ? "play" : "plays"}`}
               </span>
             </div>
             <div className="acts">
@@ -503,7 +474,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
               </button>
             </div>
           </div>
-          <div className="pl-utabs" role="tablist" aria-label="Filter by authority">
+          <div className="pl-utabs" role="tablist" aria-label="Filter by level">
             {tierCounts.map((item) => (
               <button
                 key={item.id}
@@ -542,14 +513,14 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
               </select>
             </label>
             <label className="pl-flt">
-              Readiness
+              Setup
               <select
                 value={filters.readiness}
                 onChange={(e) => setFilter("readiness", e.target.value as PlayFilters["readiness"])}
               >
                 <option value="all">All</option>
-                <option value="ready">Ready to observe</option>
-                <option value="connector">Needs a connector</option>
+                <option value="ready">Ready</option>
+                <option value="connector">Needs an app</option>
                 <option value="setup">Needs setup</option>
               </select>
             </label>
@@ -576,7 +547,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
                   {/* eslint-disable-next-line @next/next/no-img-element -- static library scene */}
                   <img src="/illustrations/moment-welcome.svg" alt="" width={160} />
                   <b>No plays in this workspace</b>
-                  <p>Plays appear here when the catalog returns them for your organization. Nothing is invented when the list is empty.</p>
+                  <p>Plays you add from the marketplace appear here.</p>
                 </div>
               ) : visible.length === 0 ? (
                 <div className="ov-empty">
@@ -632,17 +603,17 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
                       <col style={{ width: 128 }} />
                       <col style={{ width: 150 }} />
                       <col style={{ width: 104 }} />
-                      <col style={{ width: 88 }} />
+                      <col style={{ width: 96 }} />
                       <col style={{ width: 36 }} />
                     </colgroup>
                     <thead>
                       <tr>
                         <th scope="col">Play</th>
                         <th scope="col" className="pl-c-dept">Department</th>
-                        <th scope="col">Authority</th>
-                        <th scope="col">Readiness</th>
+                        <th scope="col">Level</th>
+                        <th scope="col">Setup</th>
                         <th scope="col">Apps</th>
-                        <th scope="col" className="num">Verified</th>
+                        <th scope="col" className="num">Verified results</th>
                         <th scope="col">
                           <span className="ov-sr">Open</span>
                         </th>
@@ -848,15 +819,15 @@ function PlaySide({
           </Link>
         ) : null}
         <Link className="ov-btn sm" href={`/plays/${item.play.key}`}>
-          Preview a run <ArrowRight size={14} aria-hidden />
+          Open play <ArrowRight size={14} aria-hidden />
         </Link>
       </div>
       {readiness !== "ready" && item.readiness.blockers?.[0] ? (
         <BlockerNote blocker={item.readiness.blockers[0]} />
       ) : null}
 
-      <span className="au-eyebrow">Authority</span>
-      <ol className="au-ladder" aria-label="Authority levels">
+      <span className="au-eyebrow">Level</span>
+      <ol className="au-ladder" aria-label="Levels">
         {ladder(item).map((rung) => (
           <li key={rung.tier} className={cn("au-rung", rung.state, `tone-${rung.tier}`)}>
             <b>{rung.label}</b>
@@ -878,7 +849,7 @@ function PlaySide({
 
       {chips.length ? (
         <>
-          <span className="au-eyebrow">Connectors</span>
+          <span className="au-eyebrow">Apps</span>
           <div className="au-connectors">
             {chips.map((chip, index) => (
               <span key={`${chip.vendor}-${index}`} className={chip.ready ? undefined : "off"}>
@@ -909,8 +880,8 @@ const TIER_RANK: Record<PlayTier, number> = { off: 0, observe: 1, recommend: 2, 
 /** A rung below the current level is behind the play; one above is only available, never "earned". */
 function rungLabel(state: "current" | "earned" | "locked", rung: PlayTier, current: PlayTier): string {
   if (state === "current") return "Current"
-  if (TIER_RANK[rung] < TIER_RANK[current]) return "Passed"
-  return state === "earned" ? "Can be granted" : "Locked"
+  if (TIER_RANK[rung] < TIER_RANK[current]) return "Included"
+  return state === "earned" ? "Available" : "Needs setup"
 }
 
 /**
@@ -937,19 +908,19 @@ function PlayHistory({
     <section className="pl-latest" aria-labelledby={headingId}>
       <div className="pl-latest-head">
         <span className="au-eyebrow" id={headingId}>
-          Play history
+          Results
         </span>
         {entries.length ? <Link href={`/plays/${playKey}`}>See all</Link> : null}
       </div>
-      <p className="pl-latest-note">This play&apos;s own results. A goal counts only what Gravitre attributes to it.</p>
+      <p className="pl-latest-note">Only results linked to a goal count toward it.</p>
       {isLoading && !data ? (
-        <p className="pl-latest-note">Reading this play&apos;s history…</p>
+        <p className="pl-latest-note">Loading results…</p>
       ) : error ? (
         <p className="pl-latest-note" role="alert">
-          Couldn&apos;t read this play&apos;s history right now.
+          Couldn&apos;t load this play&apos;s results. Refresh to try again.
         </p>
       ) : entries.length === 0 ? (
-        <p className="pl-latest-note">No results recorded yet. A finished run isn&apos;t a result until the source system confirms it.</p>
+        <p className="pl-latest-note">No results yet. A finished run counts as a result once the connected app confirms it.</p>
       ) : (
         <ul>
           {entries.map((entry) => (
@@ -976,8 +947,7 @@ function PlayHistory({
 
 function BlockerNote({ blocker }: { blocker: string }) {
   const vendors = blockerVendors(blocker)
-  if (!vendors) return <p className="ov-note">{blocker}</p>
-  const names = vendors.map(vendorName)
+  if (!vendors) return <p className="ov-note">{blockerText(blocker)}</p>
   return (
     <p className="ov-note au-blocker">
       <span className="au-blocker-logos" aria-hidden>
@@ -985,9 +955,7 @@ function BlockerNote({ blocker }: { blocker: string }) {
           <AppChip key={vendor} vendor={vendor} ready={false} />
         ))}
       </span>
-      <span>
-        {vendors.length > 1 ? `Connect one of ${joinOr(names)} to turn this play on.` : `Connect ${names[0]} to turn this play on.`}
-      </span>
+      <span>{blockerText(blocker)}</span>
     </p>
   )
 }

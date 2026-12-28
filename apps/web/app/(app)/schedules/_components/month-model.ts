@@ -1,12 +1,12 @@
 /**
  * Schedules month calendar model. Turns scheduled items (workflow schedules,
  * task runs, training jobs) into dated entries in four run states the page
- * filters on, and derives the month's counts, day agenda and failure hotspots.
+ * filters on, and derives the month's counts, day agenda and most frequent failures.
  *
  * Projected schedule fires are only shown in the future: a fire time that has
  * passed shows up as the run it produced, never twice.
  */
-import { buildOccurrences, type ScheduleOccurrence, type ScheduledItem } from "@/lib/schedules"
+import { buildOccurrences, formatDuration, type ScheduleOccurrence, type ScheduledItem } from "@/lib/schedules"
 
 export type RunState = "running" | "scheduled" | "failed" | "completed"
 
@@ -161,15 +161,6 @@ export function latestFailedPerWorkflow(entries: CalendarEntry[]): CalendarEntry
   return Array.from(latest.values())
 }
 
-export function formatDuration(ms: number | undefined): string | null {
-  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null
-  const secs = Math.round(ms / 1000)
-  if (secs < 60) return `${secs}s`
-  const mins = Math.floor(secs / 60)
-  if (mins < 60) return `${mins}m ${secs % 60}s`
-  return `${Math.floor(mins / 60)}h ${mins % 60}m`
-}
-
 export function timeLabel(date: Date): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
 }
@@ -178,8 +169,8 @@ export function agendaLine(entry: CalendarEntry): string {
   const duration = formatDuration(entry.occurrence.item.durationMs)
   const label = RUN_STATE_LABEL[entry.state]
   if (entry.state === "scheduled") {
-    const subtitle = entry.occurrence.item.kind === "workflow" ? "Schedule" : "Queued"
-    return `${label} · ${subtitle}`
+    const subtitle = entry.occurrence.item.kind === "workflow" ? null : "Waiting to start"
+    return subtitle ?? label
   }
   return duration ? `${label} · ${duration}` : label
 }

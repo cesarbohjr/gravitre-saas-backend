@@ -89,7 +89,7 @@ export function ModelStudioStage({
             (modelsError instanceof Error && modelsError.message) ||
             (jobsError instanceof Error && jobsError.message) ||
             (datasetsError instanceof Error && datasetsError.message) ||
-            "One of the Model Studio lists did not return."
+            "Try again in a moment."
           }
           onRetry={() => {
             void mutateModels()
@@ -98,11 +98,8 @@ export function ModelStudioStage({
           }}
         />
       ) : null}
-      <div className="grid gap-6 lg:grid-cols-[184px_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[184px_minmax(0,1fr)]">
         <div className="space-y-3 lg:border-r lg:border-[color:var(--g-border-subtle)] lg:pr-4">
-          <p className={cn(TYPE.meta)}>
-            Describe what the model should do, then train, evaluate, and deploy it.
-          </p>
           <nav
             aria-label="Model Studio action"
             className="-mx-1 flex gap-1 overflow-x-auto lg:mx-0 lg:flex-col lg:gap-0 lg:overflow-visible"
@@ -138,7 +135,7 @@ export function ModelStudioStage({
           {segment === "create" ? (
             <div className="space-y-4">
               <p className="text-sm text-foreground">What do you want this model to do?</p>
-              <div className="flex flex-col border border-divide lg:flex-row">
+              <div className="flex flex-col overflow-hidden rounded-2xl border border-divide bg-[color:var(--g-surface-1)] lg:flex-row">
                 <ul className="min-w-0 flex-1 divide-y divide-divide" data-review-surface="studio-queue">
                   {STUDIO_INTENTS.map((item) => {
                     const selected = intent === item.id
@@ -169,7 +166,7 @@ export function ModelStudioStage({
                     onOpenChange={setInspectorOpen}
                     pending={improvePending}
                     title={STUDIO_INTENTS.find((item) => item.id === intent)?.label ?? "Model intent"}
-                    description={improvingAgent ? "Pick an agent and choose what to change." : "Review the model's purpose before registering it."}
+                    description=""
                     className="flex-1 border-l border-divide p-4"
                   >
                     {improvingAgent ? (
@@ -185,14 +182,14 @@ export function ModelStudioStage({
                     </p>
                     {compactInspector ? (
                       <Button className="mt-6 min-h-11 w-full gap-1.5" onClick={() => { setInspectorOpen(false); startCreate() }}>
-                        Continue to register <ArrowRight className="h-4 w-4" aria-hidden />
+                        Continue <ArrowRight className="h-4 w-4" aria-hidden />
                       </Button>
                     ) : null}
                     </div>
                     )}
                   </SelectionInspector>
                 ) : (
-                  <p className="sr-only">Select an intent — inspector stays closed until then.</p>
+                  <p className="sr-only">Choose what the model should do.</p>
                 )}
               </div>
               {improvingAgent && !compactInspector ? null : (
@@ -201,7 +198,7 @@ export function ModelStudioStage({
                   disabled={!intent}
                   className="min-h-11 gap-1.5"
                 >
-                  {improvingAgent ? "Choose agent" : compactInspector ? "Review selected intent" : "Continue to register"}
+                  {improvingAgent ? "Choose agent" : compactInspector ? "Review your choice" : "Continue"}
                   <ArrowRight className="h-4 w-4" aria-hidden />
                 </Button>
               )}
@@ -216,7 +213,7 @@ export function ModelStudioStage({
               ) : datasets.length === 0 ? (
                 <EmptyState
                   title="Upload your own training data"
-                  description="Create or upload a private dataset for training. Free public datasets from Hugging Face and Kaggle can be added above."
+                  description="You can also add a public dataset above."
                   action={{
                     label: "Create or upload dataset",
                     onClick: () => {
@@ -250,7 +247,7 @@ export function ModelStudioStage({
               ) : evaluateModels.length === 0 ? (
                 <EmptyState
                   title="Nothing to evaluate yet"
-                  description="Models in training or ready-to-review appear here from the live registry."
+                  description="Models in training or ready to review appear here."
                 />
               ) : (
                 evaluateModels.map((model) => (
@@ -274,7 +271,7 @@ export function ModelStudioStage({
               ) : deployModels.length === 0 ? (
                 <EmptyState
                   title="No models ready to deploy"
-                  description="Ready and live models from the registry appear here. Deploy happens on the model page."
+                  description="Trained models appear here."
                 />
               ) : (
                 deployModels.map((model) => (
@@ -300,7 +297,7 @@ export function ModelStudioStage({
               ) : jobs.length === 0 ? (
                 <EmptyState
                   title="No training runs yet"
-                  description="Reported training jobs appear here. Open a run to inspect progress and preparation requirements."
+                  description="Training runs and their progress appear here."
                 />
               ) : (
                 jobs.slice(0, 12).map((job) => {
@@ -309,7 +306,7 @@ export function ModelStudioStage({
                     <div key={job.id} className="border-b border-divide px-3 py-2 last:border-b-0">
                       <p className="text-sm font-medium">{job.dataset_name || job.model_base}</p>
                       <p className={TYPE.meta}>
-                        {status.phrase} · {job.progress == null ? "Progress not reported" : `${Math.round(job.progress)}%`}
+                        {status.phrase} · {job.progress == null ? "Progress not available" : `${Math.round(job.progress)}%`}
                       </p>
                     </div>
                   )

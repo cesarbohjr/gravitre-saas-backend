@@ -75,8 +75,7 @@ function PendingRequest({ overview, onDone }: { overview: MspOverview; onDone: (
         <h3 id="msp-request-heading">{request.msp_name} wants to manage this workspace</h3>
       </div>
       <p className="gs-sub" style={{ marginTop: 0 }}>
-        If you approve, {request.msp_name} pays Gravitre for this workspace on the {request.plan_name} plan and bills
-        you directly at the price you agreed with them. Gravitre stops billing you. You can detach at any time.
+        If you approve, {request.msp_name} pays Gravitre for the {request.plan_name} plan and bills you. Gravitre stops billing you. You can detach at any time.
       </p>
       {request.own_subscription_conflict ? (
         <SetNote tone="amber">{request.own_subscription_conflict}</SetNote>
@@ -88,15 +87,13 @@ function PendingRequest({ overview, onDone }: { overview: MspOverview; onDone: (
         <label className="gs-orow" style={{ borderTop: 0, padding: "8px 0" }}>
           <input type="radio" name="msp-access" checked={access === "health_only"} onChange={() => setAccess("health_only")} />
           <span>
-            <b>Health only.</b> The people you choose can see whether the workspace is healthy, its member count and
-            usage totals. Nothing else: no conversations, documents, agents or settings.
+            <b>Health only.</b> They see whether the workspace is healthy, its member count and usage totals. They can’t see conversations, documents, agents or settings.
           </span>
         </label>
         <label className="gs-orow" style={{ padding: "8px 0" }}>
           <input type="radio" name="msp-access" checked={access === "full"} onChange={() => setAccess("full")} />
           <span>
-            <b>Full access.</b> The people you choose join this workspace as admins, so they can set it up and run it
-            for you. They are removed again if you detach.
+            <b>Full access.</b> They join as admins and can change anything. They’re removed if you detach.
           </span>
         </label>
       </fieldset>
@@ -167,8 +164,7 @@ function ManagedBy({ overview, onDone }: { overview: MspOverview; onDone: () => 
         <SetPill tone="green">{accessLevelLabel(managed.access_level)}</SetPill>
       </div>
       <p className="gs-sub" style={{ marginTop: 0 }}>
-        {managed.msp_name} pays for this workspace on the {managed.plan_name} plan and bills you directly. Questions
-        about your invoice go to them.
+        {managed.msp_name} pays for your {managed.plan_name} plan and bills you. Ask them about invoices.
       </p>
       {managed.can_detach ? (
         <>
@@ -177,7 +173,7 @@ function ManagedBy({ overview, onDone }: { overview: MspOverview; onDone: () => 
               <MspDelegationPanel customerOrgId={overview.org.id} />
             </div>
           ) : null}
-          <button type="button" className="gs-btn line sm" style={{ marginTop: 14 }} disabled={busy} onClick={() => void detach()}>
+          <button type="button" className="gs-btn line sm" style={{ marginTop: 14, maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={busy} onClick={() => void detach()}>
             Detach from {managed.msp_name}
           </button>
         </>

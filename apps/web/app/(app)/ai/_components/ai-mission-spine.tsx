@@ -27,12 +27,12 @@ export type MissionStage = {
 }
 
 export const MISSION_STAGE_ORDER: Array<{ id: MissionStageId; label: string; explain: string }> = [
-  { id: "objective", label: "Objective", explain: "You state the outcome you want." },
-  { id: "plan", label: "Plan", explain: "Gravitre proposes the steps and the tools it will use." },
-  { id: "work", label: "Work", explain: "Agents execute through your connected systems." },
-  { id: "artifact", label: "Artifact", explain: "Files, records and reports you can open." },
-  { id: "approval", label: "Approval", explain: "Changes to your systems wait for your decision." },
-  { id: "result", label: "Result", explain: "What happened, with the evidence behind it." },
+  { id: "objective", label: "Request", explain: "You say what you want." },
+  { id: "plan", label: "Plan", explain: "Gravitre suggests the steps." },
+  { id: "work", label: "Work", explain: "Agents work in your connected apps." },
+  { id: "artifact", label: "Files", explain: "Files, records and reports you can open." },
+  { id: "approval", label: "Approval", explain: "Changes to your apps wait for a decision." },
+  { id: "result", label: "Result", explain: "What happened, and how we know." },
 ]
 
 function textOf(message: UIMessage | undefined): string | null {
@@ -92,15 +92,15 @@ export function deriveMissionStages(input: {
           ? // A direct answer never needed a plan; "pending" beside a completed
             // Work stage read as a skipped step.
             { state: "not_needed", detail: "Answered directly" }
-          : { state: "pending", detail: "No plan reported" },
+          : { state: "pending", detail: "No plan yet" },
     work: failed
       ? { state: "failed", detail: "Stopped with an error" }
       : partial
         ? { state: "blocked", detail: "Stopped before finishing" }
         : waitingFirstResponse
-          ? { state: "waiting", detail: "Sent — waiting for the first response" }
+          ? { state: "waiting", detail: "Sent. Waiting for the first reply" }
           : executing
-            ? { state: "active", detail: "Executing" }
+            ? { state: "active", detail: "Working" }
             : streaming
               ? { state: "active", detail: "Responding" }
               : turnReplied || delivered
@@ -112,14 +112,14 @@ export function deriveMissionStages(input: {
         : { state: "pending", detail: "None yet" },
     approval:
       runtimeState === "needs_approval"
-        ? { state: "approval", detail: "Waiting for your decision" }
+        ? { state: "approval", detail: "Waiting for a decision" }
         : runtimeState === "blocked"
-          ? { state: "blocked", detail: "Queued for an approver" }
+          ? { state: "blocked", detail: "Waiting for an approver" }
           : approvalResolved
             ? { state: "complete", detail: "Resolved" }
             : { state: "not_needed", detail: "Not requested" },
     result: unconfirmed
-      ? { state: runtimeState === "uncertain" ? "blocked" : "waiting", detail: runtimeState === "uncertain" ? "Outcome unconfirmed" : "Checking the result" }
+      ? { state: runtimeState === "uncertain" ? "blocked" : "waiting", detail: runtimeState === "uncertain" ? "Result not confirmed" : "Checking the result" }
       : cancelled
         ? { state: "blocked", detail: "Cancelled" }
       : failed
@@ -173,7 +173,7 @@ const STATE_UI: Record<MissionStageState, { label: string; icon: LucideIcon; mar
     text: "text-destructive",
   },
   approval: {
-    label: "Approval required",
+    label: "Needs approval",
     icon: Hand,
     marker: "bg-warning text-[color:var(--g-text-primary)] border-warning",
     text: "text-foreground",

@@ -108,7 +108,7 @@ export function lifecycleStatusLabel(taskState: Record<string, unknown> | null |
   const envelope = parseLifecycleEnvelope(taskState)
   if (!envelope) return null
   switch (envelope.customerStage) {
-    case "accepted": return envelope.semanticStage === "AWAITING_APPROVAL" ? "Awaiting approval" : "Ready to execute"
+    case "accepted": return envelope.semanticStage === "AWAITING_APPROVAL" ? "Awaiting approval" : "Ready to run"
     case "verifying": return envelope.semanticStage === "EXECUTING" ? "Executing" : "Checking the result"
     case "verified": return envelope.executionVerified ? "Result verified" : "Checking the result"
     case "uncertain": return "Outcome unconfirmed — review before retrying"

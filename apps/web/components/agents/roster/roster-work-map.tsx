@@ -338,7 +338,7 @@ export function RosterWorkMap({
     { x: 16, w: 188, hx: 30, hw: 160, label: "Data from", count: plural(fullModel.apps.length, "app"), sub: "Apps your agents read from and write to" },
     { x: 224, w: 350, hx: 240, hw: 318, label: "Agents", count: String(model.agents.length), sub: "Who does the work, grouped by department" },
     { x: 598, w: 246, hx: 614, hw: 214, label: "What they produce", count: String(model.outputs.length), sub: "The output each agent delivers" },
-    { x: 856, w: 56, hx: 858, hw: 52, label: "Gate", count: "", sub: "Your OK", gate: true },
+    { x: 856, w: 56, hx: 858, hw: 52, label: "OK", count: "", sub: "You approve", gate: true },
     { x: 926, w: 270, hx: 942, hw: 238, label: "Goals", count: String(model.goals.length), sub: "The result the work counts toward" },
   ]
 
@@ -723,9 +723,9 @@ export function RosterWorkMap({
           <button type="button" className={cn("rs-ins", sel === "all" && "on")} onClick={() => setPicked("all")}>
             <span className="ic">0</span>
             <span>
-              <span className="title">{statsAvailable ? "Nobody has run today" : "Today's runs are not reported"}</span>
+              <span className="title">{statsAvailable ? "Nobody has run today" : "Today's runs aren't available yet"}</span>
               <span className="body" style={{ display: "block" }}>
-                {statsAvailable ? "Give an agent a task and its path lights up here." : "Activity will appear once runs are reported."}
+                {statsAvailable ? "Give an agent a task and its path lights up here." : "Activity appears here after agents run."}
               </span>
             </span>
           </button>
@@ -778,7 +778,7 @@ export function RosterWorkMap({
 
 function GoalProgress({ goal }: { goal: RosterGoal }) {
   const m = goalMeasure({ ...goal, status: goal.status as GoalRecord["status"] })
-  if (m.current === null || m.target === null) return <span className="meta">Progress not reported yet</span>
+  if (m.current === null || m.target === null) return <span className="meta">No progress yet</span>
   return (
     <>
       <span className="wm-goal-num">

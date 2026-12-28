@@ -57,7 +57,7 @@ export function ConnectedFilePickerDialog({ open, onOpenChange, selected, onConf
   const [browseLoading, setBrowseLoading] = useState(false)
   const [search, setSearch] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
-  const [crumbs, setCrumbs] = useState<Crumb[]>([{ id: null, name: "Root" }])
+  const [crumbs, setCrumbs] = useState<Crumb[]>([{ id: null, name: "All files" }])
   const [pending, setPending] = useState<ConnectedFileAttachment[]>([])
 
   const folderCapable = useMemo(
@@ -72,7 +72,7 @@ export function ConnectedFilePickerDialog({ open, onOpenChange, selected, onConf
     setPending(selected.slice(0, MAX_ATTACH))
     setSearch("")
     setDebouncedSearch("")
-    setCrumbs([{ id: null, name: "Root" }])
+    setCrumbs([{ id: null, name: "All files" }])
   }, [open, selected])
 
   useEffect(() => {
@@ -176,14 +176,14 @@ export function ConnectedFilePickerDialog({ open, onOpenChange, selected, onConf
           <DialogTitle>Browse connected files</DialogTitle>
           <DialogDescription>
             {storageNote ||
-              "Pick files from your connected accounts. Gravitre reads them for this chat only — nothing is uploaded or stored here."}
+              "Gravitre reads the files you pick for this chat only. Nothing is uploaded or stored."}
           </DialogDescription>
         </DialogHeader>
 
         {vendorsLoading ? (
           <div className="flex items-center justify-center py-12 text-muted-foreground">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Loading integrations…
+            Loading your apps
           </div>
         ) : vendors.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
@@ -201,7 +201,7 @@ export function ConnectedFilePickerDialog({ open, onOpenChange, selected, onConf
                     variant={activeVendor?.connector_id === vendor.connector_id ? "default" : "outline"}
                     onClick={() => {
                       setActiveVendor(vendor)
-                      setCrumbs([{ id: null, name: "Root" }])
+                      setCrumbs([{ id: null, name: "All files" }])
                     }}
                   >
                     {vendor.label}
@@ -254,7 +254,7 @@ export function ConnectedFilePickerDialog({ open, onOpenChange, selected, onConf
                       Loading…
                     </div>
                   ) : entries.length === 0 ? (
-                    <p className="py-16 text-center text-sm text-muted-foreground">No items here.</p>
+                    <p className="py-16 text-center text-sm text-muted-foreground">This folder is empty.</p>
                   ) : (
                     <ul className="divide-y">
                       {entries.map((entry) => {

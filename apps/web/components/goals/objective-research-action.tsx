@@ -4,6 +4,8 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { objectivesApi, type ObjectiveProgress, type ObjectiveResearchControl } from "@/lib/api"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+import { formatBusinessValue } from "@/lib/dashboard/business-kpis"
+import { windowRange } from "@/lib/goals/objective-measurement"
 import { researchControl } from "@/lib/goals/research-control"
 
 function Decision({ control, scope, onChanged }: { control: ObjectiveResearchControl; scope: RequestWorkspaceScope; onChanged: () => void }) {
@@ -28,12 +30,12 @@ function Decision({ control, scope, onChanged }: { control: ObjectiveResearchCon
     finally { setBusy(false) }
   }
   return <section className="gv-card space-y-3 p-4" aria-label="Research decision">
-    <h2 className="font-medium">{confirm ? "Confirm researched target" : "Enable governed continuation"}</h2>
-    <p>{control.target.currency} {String(control.target.value)} · {control.target.window.start} – {control.target.window.end} (UTC)</p>
-    <p>{confirm ? "Confirm this specific source-derived target. This does not approve execution." : "Allow this confirmed objective to continue through its governed plan. Individual writes still require their existing approvals."}</p>
-    <Button type="button" disabled={busy || done || error} onClick={() => void submit()}>{busy ? "Submitting…" : done ? "Saved" : confirm ? "Confirm target" : "Enable continuation"}</Button>
-    {error ? <p role="alert">Core did not accept this decision. Refresh the objective before trying again. <Button type="button" variant="outline" onClick={() => { setError(false); onChanged() }}>Refresh objective</Button></p> : null}
-    {done ? <p role="status">Decision saved. No provider write was approved by this decision.</p> : null}
+    <h2 className="font-medium">{confirm ? "Confirm this target" : "Let this goal continue"}</h2>
+    <p>{formatBusinessValue(control.target.value, "currency", control.target.currency)}, {windowRange(control.target.window.start, control.target.window.end)}</p>
+    <p>{confirm ? "Gravitre worked out this target from your connected apps. Confirming it starts nothing." : "Gravitre can start the next steps of the plan on its own. Each change to your systems still needs its approval."}</p>
+    <Button type="button" disabled={busy || done || error} onClick={() => void submit()}>{busy ? "Saving…" : done ? "Saved" : confirm ? "Confirm target" : "Let it continue"}</Button>
+    {error ? <p role="alert">Your decision wasn’t accepted. Reload this goal before you try again. <Button type="button" variant="outline" onClick={() => { setError(false); onChanged() }}>Reload goal</Button></p> : null}
+    {done ? <p role="status">Decision saved. It approved no changes to your systems.</p> : null}
   </section>
 }
 

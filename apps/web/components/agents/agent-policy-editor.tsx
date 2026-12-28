@@ -12,6 +12,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
+import { agentDisplayName } from "@/lib/agents-roster"
+import { plainLabel } from "@/lib/display-names"
 import {
   agentIdentityApi,
   agentsApi,
@@ -34,23 +36,11 @@ function parseLines(value: string) {
     .map((item) => item.trim())
     .filter(Boolean)
 }
-function overrideText(overrides: Record<string, string> | undefined) {
-  return Object.entries(overrides ?? {})
-    .map(([key, value]) => `${key}=${value}`)
-    .join("\n")
-}
-function parseOverrides(value: string) {
-  const next: Record<string, string> = {}
-  for (const line of value.split("\n")) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    const at = trimmed.indexOf("=")
-    if (at < 1) return null
-    const key = trimmed.slice(0, at).trim()
-    const option = trimmed.slice(at + 1).trim()
-    if (!OVERRIDE_OPTIONS.some(([id]) => id === option)) return null
-    next[key] = option
-  }
+/** Change one rule and leave every other saved rule, and its order, exactly as it was. */
+function withOverride(current: Record<string, string>, kind: string, option: string) {
+  if (option) return { ...current, [kind]: option }
+  const next = { ...current }
+  delete next[kind]
   return next
 }
 
@@ -69,7 +59,7 @@ export function AgentPolicyEditor({
   const [patterns, setPatterns] = useState("")
   const [scopes, setScopes] = useState("")
   const [kinds, setKinds] = useState<string[]>(["read"])
-  const [overrides, setOverrides] = useState("")
+  const [overrides, setOverrides] = useState<Record<string, string>>({})
   const [canDelegate, setCanDelegate] = useState(false)
   const [baseline, setBaseline] = useState<AgentIdentityRecord | null>(null)
   const [saving, setSaving] = useState(false)
@@ -105,7 +95,7 @@ export function AgentPolicyEditor({
       setPatterns(listText(record?.allowedToolPatterns))
       setScopes(listText(record?.allowedDataScopes))
       setKinds(record?.allowedActionKinds?.length ? record.allowedActionKinds : ["read"])
-      setOverrides(overrideText(record?.approvalRuleOverrides))
+      setOverrides({ ...(record?.approvalRuleOverrides ?? {}) })
       setCanDelegate(Boolean(record?.canDelegate))
       setGrantReason("")
       setGranteeId("")
@@ -126,13 +116,8 @@ export function AgentPolicyEditor({
     const actions = parseLimit(limits.actions, true)
     const tokens = parseLimit(limits.tokens, true)
     const spend = parseLimit(limits.spend, false)
-    const nextOverrides = parseOverrides(overrides)
     if (actions === undefined || tokens === undefined || spend === undefined) {
-      setError("Enter non-negative limits; actions and tokens must be whole numbers.")
-      return
-    }
-    if (!nextOverrides) {
-      setError("Approval overrides must use action=always_approve|always_deny|auto_run.")
+      setError("Limits can't be negative. Actions and tokens must be whole numbers.")
       return
     }
     busy.current = true
@@ -145,7 +130,7 @@ export function AgentPolicyEditor({
         allowedToolPatterns: parseLines(patterns),
         allowedActionKinds: kinds,
         allowedDataScopes: parseLines(scopes),
-        approvalRuleOverrides: nextOverrides,
+        approvalRuleOverrides: overrides,
         canDelegate,
         maxActionsPerDay: actions,
         maxTokensPerDay: tokens,
@@ -154,7 +139,7 @@ export function AgentPolicyEditor({
       onSaved(result.identity)
       setOpen(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save policy")
+      setError(err instanceof Error ? err.message : "Could not save these rules")
     } finally {
       busy.current = false
       setSaving(false)
@@ -162,12 +147,12 @@ export function AgentPolicyEditor({
   }
   async function grant() {
     if (grantBusy || !granteeId.trim()) {
-      setError("Choose a grantee agent.")
+      setError("Choose an agent.")
       return
     }
     const minutes = Number(expires)
     if (!Number.isSafeInteger(minutes) || minutes < 1) {
-      setError("Expiration must be a whole number of minutes.")
+      setError("Enter a whole number of minutes.")
       return
     }
     setGrantBusy(true)
@@ -181,12 +166,12 @@ export function AgentPolicyEditor({
         delegatedPermissions: { trustLevel: trust },
       })
       if (!result.grant) {
-        throw new Error("The server did not return a saved delegation grant.")
+        throw new Error("Gravitre couldn't confirm the hand-over was saved.")
       }
       setGrantReason("")
       await mutateGrants()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the delegation grant")
+      setError(err instanceof Error ? err.message : "Could not hand over permissions")
     } finally {
       setGrantBusy(false)
     }
@@ -199,7 +184,7 @@ export function AgentPolicyEditor({
       await agentIdentityApi.revokeDelegation(agentId, grantId)
       await mutateGrants()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not revoke the delegation grant")
+      setError(err instanceof Error ? err.message : "Could not take the permissions back")
     } finally {
       setRevokeId(null)
     }
@@ -209,21 +194,19 @@ export function AgentPolicyEditor({
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
         <Button className="min-h-11" variant="outline">
-          Edit policy
+          Edit rules
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Agent execution policy</DialogTitle>
+          <DialogTitle>What this agent may do</DialogTitle>
           <DialogDescription>
-            Set stored trust, scopes, daily ceilings, approval overrides and
-            delegation grants. Organization rules and connector permissions
-            still apply.
+            Your organization&apos;s rules and app permissions still apply.
           </DialogDescription>
         </DialogHeader>
         <fieldset disabled={locked} className="min-w-0 space-y-5">
           <label className="block space-y-2 text-sm">
-            <span className="font-medium">Trust level</span>
+            <span className="font-medium">How much it can do on its own</span>
             <select
               className="min-h-11 w-full rounded-md border bg-background px-3"
               value={trust}
@@ -231,10 +214,10 @@ export function AgentPolicyEditor({
             >
               {!["read_only", "write_with_approval", "autonomous"].includes(
                 trust,
-              ) && <option value={trust}>{trust}</option>}
+              ) && <option value={trust}>{plainLabel(trust)}</option>}
               <option value="read_only">Read only</option>
-              <option value="write_with_approval">Act with approval</option>
-              <option value="autonomous">Act within policy</option>
+              <option value="write_with_approval">Acts with approval</option>
+              <option value="autonomous">Acts within your rules</option>
             </select>
           </label>
           <div className="divide-y border-y border-[color:var(--g-border-default)]">
@@ -260,19 +243,18 @@ export function AgentPolicyEditor({
                   onChange={(e) =>
                     setLimits({ ...limits, [key]: e.target.value })
                   }
-                  placeholder="Not set"
+                  placeholder="No limit"
                 />
               </label>
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
-            Blank ceilings remove an existing limit. Zero remains a stored
-            zero.
+            Leave blank for no limit. Zero stops the agent.
           </p>
           <label className="block space-y-2 text-sm">
-            <span className="font-medium">Allowed tool patterns</span>
+            <span className="font-medium">Allowed actions, one per line</span>
             <textarea
-              aria-label="Allowed tool patterns"
+              aria-label="Allowed actions, one per line"
               className="min-h-24 w-full rounded-md border bg-background px-3 py-2"
               value={patterns}
               onChange={(e) => setPatterns(e.target.value)}
@@ -280,7 +262,7 @@ export function AgentPolicyEditor({
             />
           </label>
           <fieldset className="space-y-2 text-sm">
-            <legend className="font-medium">Allowed action kinds</legend>
+            <legend className="font-medium">Kinds of action</legend>
             <div className="flex flex-wrap gap-3">
               {ACTION_KINDS.map((kind) => (
                 <label key={kind} className="flex min-h-11 items-center gap-2">
@@ -295,44 +277,59 @@ export function AgentPolicyEditor({
                       )
                     }
                   />
-                  {kind}
+                  {plainLabel(kind)}
                 </label>
               ))}
             </div>
           </fieldset>
           <label className="block space-y-2 text-sm">
-            <span className="font-medium">Allowed data scopes</span>
+            <span className="font-medium">Data it can use, one per line</span>
             <textarea
-              aria-label="Allowed data scopes"
+              aria-label="Data it can use, one per line"
               className="min-h-20 w-full rounded-md border bg-background px-3 py-2"
               value={scopes}
               onChange={(e) => setScopes(e.target.value)}
               placeholder="org&#10;crm.contacts"
             />
           </label>
-          <label className="block space-y-2 text-sm">
-            <span className="font-medium">Approval rule overrides</span>
-            <textarea
-              aria-label="Approval rule overrides"
-              className="min-h-20 w-full rounded-md border bg-background px-3 py-2"
-              value={overrides}
-              onChange={(e) => setOverrides(e.target.value)}
-              placeholder="write=always_approve"
-            />
-          </label>
+          <fieldset className="space-y-2 text-sm">
+            <legend className="font-medium">Approval exceptions</legend>
+            {[...new Set([...ACTION_KINDS, ...Object.keys(overrides)])].map((kind) => {
+              const saved = overrides[kind] ?? ""
+              return (
+                <label key={kind} className="grid gap-2 sm:grid-cols-2 sm:items-center">
+                  <span>{plainLabel(kind)}</span>
+                  <select
+                    aria-label={`Approval exception for ${plainLabel(kind)}`}
+                    className="min-h-11 w-full min-w-0 rounded-md border bg-background px-3"
+                    value={saved}
+                    onChange={(e) => setOverrides((current) => withOverride(current, kind, e.target.value))}
+                  >
+                    <option value="">No exception</option>
+                    {OVERRIDE_OPTIONS.map(([id, label]) => (
+                      <option key={id} value={id}>{label}</option>
+                    ))}
+                    {saved && !OVERRIDE_OPTIONS.some(([id]) => id === saved) ? (
+                      <option value={saved}>{plainLabel(saved)}</option>
+                    ) : null}
+                  </select>
+                </label>
+              )
+            })}
+          </fieldset>
           <label className="flex min-h-11 items-center gap-2 text-sm">
             <input
               type="checkbox"
               checked={canDelegate}
               onChange={(e) => setCanDelegate(e.target.checked)}
             />
-            This agent can receive delegation grants
+            Other agents can hand this agent their permissions
           </label>
           <section className="space-y-3 border-t border-[color:var(--g-border-default)] pt-4">
-            <h3 className="text-sm font-medium">Delegation grants</h3>
+            <h3 className="text-sm font-medium">Permissions handed to other agents</h3>
             {grantsError ? (
               <p role="alert" className="text-sm text-destructive">
-                Delegation grants could not be loaded.
+                These could not be loaded.
               </p>
             ) : grants.length ? (
               <ul className="divide-y border-y">
@@ -342,8 +339,11 @@ export function AgentPolicyEditor({
                   return (
                     <li key={id || String(grant.createdAt)} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
                       <span>
-                        {String(grant.granteeAgentId ?? grant.grantee_agent_id ?? "Unknown grantee")}
-                        {revoked ? " · Revoked" : ""}
+                        {agentDisplayName(
+                          agents.find((agent) => agent.id === (grant.granteeAgentId ?? grant.grantee_agent_id))?.name,
+                          "An agent no longer on your team",
+                        )}
+                        {revoked ? " · Taken back" : ""}
                       </span>
                       {id && !revoked ? (
                         <Button
@@ -353,7 +353,7 @@ export function AgentPolicyEditor({
                           disabled={locked}
                           onClick={() => void revoke(id)}
                         >
-                          {revokeId === id ? "Revoking…" : "Revoke"}
+                          {revokeId === id ? "Taking back…" : "Take back"}
                         </Button>
                       ) : null}
                     </li>
@@ -361,12 +361,12 @@ export function AgentPolicyEditor({
                 })}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">No grants returned.</p>
+              <p className="text-sm text-muted-foreground">None yet.</p>
             )}
             <label className="block space-y-2 text-sm">
-              <span className="font-medium">Grant to agent</span>
+              <span className="font-medium">Hand permissions to</span>
               <select
-                aria-label="Grant to agent"
+                aria-label="Hand permissions to"
                 className="min-h-11 w-full rounded-md border bg-background px-3"
                 value={granteeId}
                 onChange={(e) => setGranteeId(e.target.value)}
@@ -376,7 +376,7 @@ export function AgentPolicyEditor({
                   .filter((agent) => agent.id && agent.id !== agentId)
                   .map((agent) => (
                     <option key={agent.id} value={agent.id}>
-                      {agent.name}
+                      {agentDisplayName(agent.name)}
                     </option>
                   ))}
               </select>
@@ -384,16 +384,16 @@ export function AgentPolicyEditor({
             <label className="block space-y-2 text-sm">
               <span className="font-medium">Reason</span>
               <input
-                aria-label="Delegation reason"
+                aria-label="Reason"
                 className="min-h-11 w-full rounded-md border bg-background px-3"
                 value={grantReason}
                 onChange={(e) => setGrantReason(e.target.value)}
               />
             </label>
             <label className="block space-y-2 text-sm">
-              <span className="font-medium">Expires in minutes</span>
+              <span className="font-medium">Ends after (minutes)</span>
               <input
-                aria-label="Expires in minutes"
+                aria-label="Ends after (minutes)"
                 className="min-h-11 w-full rounded-md border bg-background px-3"
                 type="number"
                 min="1"
@@ -408,7 +408,7 @@ export function AgentPolicyEditor({
               disabled={locked}
               onClick={() => void grant()}
             >
-              {grantBusy ? "Granting…" : "Create grant"}
+              {grantBusy ? "Handing over…" : "Hand over permissions"}
             </Button>
           </section>
         </fieldset>
@@ -431,7 +431,7 @@ export function AgentPolicyEditor({
             disabled={locked}
             onClick={() => void save()}
           >
-            {saving ? "Saving…" : "Save policy"}
+            {saving ? "Saving…" : "Save rules"}
           </Button>
         </DialogFooter>
       </DialogContent>

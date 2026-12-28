@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { marketplaceApi } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { ArrowLeft, ArrowRight, Building2, Loader2 } from "lucide-react"
+import { plainListingText } from "@/lib/marketplace-text"
 
 export default function OrgMarketplacePage() {
   const { user } = useAuth()
@@ -33,9 +34,9 @@ export default function OrgMarketplacePage() {
         data-composition="discover"
       >
         <GravitrePageHeader
-          eyebrow="Gravitre Marketplace"
+          eyebrow="Marketplace"
           title="Shared in your organization"
-          description="Internal assets published by your team — not visible in the public Gravitre catalog."
+          description="Only people in your workspace can see these."
           icon={<Building2 className="h-5 w-5" />}
           actions={
             <Button variant="outline" size="sm" asChild>
@@ -50,17 +51,16 @@ export default function OrgMarketplacePage() {
         <div className="mx-auto max-w-4xl space-y-6 px-[var(--np-page-pad-sm)] py-4 sm:px-[var(--np-page-pad)] sm:py-5">
           <section className="grid grid-cols-2 gap-[var(--np-kpi-gap)] sm:grid-cols-3">
             <GravitreMetric
-              label="Internal assets"
+              label="Shared listings"
               value={data ? assets.length : "Not reported"}
-              hint="Org visibility"
               icon={<Building2 className="h-4 w-4" />}
             />
           </section>
 
           {error ? (
             <WorkSectionErrorCard
-              title="Could not refresh organization assets"
-              message="Loaded assets remain available."
+              title="Couldn't refresh shared listings"
+              message="You're seeing the last loaded list."
               onRetry={() => void mutate()}
             />
           ) : null}
@@ -74,8 +74,8 @@ export default function OrgMarketplacePage() {
           ) : !data ? null : assets.length === 0 ? (
             <GravitreEmpty
               illustration="moment-welcome"
-              title="No internal assets published yet"
-              hint="Org admins can approve drafts from the publish queue."
+              title="Nothing shared yet"
+              hint="Drafts appear here after an admin approves them."
               action={
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/marketplace/org-admin">Open publish queue</Link>
@@ -101,12 +101,12 @@ export default function OrgMarketplacePage() {
                       {asset.title}
                     </h3>
                     {asset.description ? (
-                      <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-                        {asset.description}
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {plainListingText(asset.description)}
                       </p>
                     ) : null}
                     <span className="mt-3 inline-flex items-center text-sm font-medium text-primary">
-                      View asset
+                      View listing
                       <ArrowRight
                         className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-0.5"
                         aria-hidden

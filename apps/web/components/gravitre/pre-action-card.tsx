@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { RADIUS, TYPE } from "@/lib/design-system"
 import { NucleoApproval } from "@/components/icons/nucleo/semantic"
+import { humanizeToolName } from "@/lib/assignment-signals"
+import { looksLikeCode } from "@/lib/display-names"
 import type { PreActionCardPayload, PreActionRiskLevel } from "@/lib/pre-action-card"
 
 type PreActionCardProps = {
@@ -75,7 +77,7 @@ export function PreActionCard({
   const title =
     variant === "chat"
       ? payload.requiresApproval
-        ? "Needs your approval"
+        ? hideActions ? "Needs approval" : "Needs your approval"
         : "Ready to run"
       : "Pre-action review"
 
@@ -133,7 +135,7 @@ export function PreActionCard({
           {payload.approvalReason ? <Fact label="Why">{sentenceCase(payload.approvalReason)}</Fact> : null}
           {showAction ? (
             <Fact label="Action">
-              <code className="break-all font-mono text-xs text-muted-foreground">{payload.action}</code>
+              {looksLikeCode(payload.action) ? humanizeToolName(payload.action as string) : payload.action}
             </Fact>
           ) : null}
         </dl>

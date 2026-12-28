@@ -70,7 +70,7 @@ describe("exact values", () => {
     expect(el.textContent).toContain('"x⟦U+202E⟧y"')
     expect(el.querySelector("[data-hidden-characters]")).not.toBeNull()
     expect(el.textContent).toContain("(shortened)")
-    expect(el.querySelector('[aria-label^="Fingerprint, first 12 characters"]')).not.toBeNull()
+    expect(el.querySelector('[aria-label^="Change code, first 12 characters"]')).not.toBeNull()
   })
 })
 
@@ -99,7 +99,7 @@ describe("batch review when Approve is unavailable (unreadable writes)", () => {
     expect(button(/^Reject$/, 0).disabled).toBe(false)
     act(() => button(/^Reject$/, 0).click())
     act(() => button(/^Reject$/, 1).click())
-    const submit = button(/Submit batch decisions/)
+    const submit = button(/Save decisions/)
     expect(submit.disabled).toBe(false)
     await act(async () => submit.click())
     expect(onSubmit).toHaveBeenCalledWith([
@@ -114,7 +114,7 @@ describe("batch review when Approve is unavailable (unreadable writes)", () => {
     act(() => button(/^Approve$/, 0).click())
     act(() => button(/^Reject$/, 1).click())
     act(() => root.render(<ApprovalBatchPanel batch={BATCH} approveDisabled onSubmit={onSubmit} />))
-    const submit = button(/Submit batch decisions/)
+    const submit = button(/Save decisions/)
     expect(submit.disabled).toBe(true)
     await act(async () => submit.click())
     expect(onSubmit).not.toHaveBeenCalled()

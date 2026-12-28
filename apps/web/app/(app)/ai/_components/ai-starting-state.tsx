@@ -14,7 +14,7 @@ const BASE_STARTERS: Starter[] = [
   { text: "What changed in my workspace since yesterday?", hint: "Briefing" },
   { text: "Find failed workflow runs from the last 24 hours", hint: "Runs" },
   { text: "Summarize our pipeline health and flag stale deals", hint: "Pipeline" },
-  { text: "Which agents are busiest this week?", hint: "Workforce" },
+  { text: "Which agents are busiest this week?", hint: "Agents" },
 ]
 
 /**
@@ -78,8 +78,8 @@ export function AiCompactStart({
         <p className="flex items-center gap-1.5 text-xs leading-relaxed text-[color:var(--g-text-muted)]">
           <ShieldCheck className="size-3.5 shrink-0 text-[color:var(--g-signal)]" aria-hidden />
           {pending > 0
-            ? `${pending} pending ${pending === 1 ? "decision" : "decisions"}. Nothing changes until it's approved.`
-            : "Reads what you can see. Asks before changing anything."}
+            ? `${pending} ${pending === 1 ? "decision" : "decisions"} waiting. Nothing changes until it's approved.`
+            : "Gravitre asks before changing anything."}
         </p>
       </div>
       <ul className="flex flex-col gap-1" aria-label="Suggested requests">
@@ -135,7 +135,7 @@ export function AiStartingState({
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="size-3.5 text-[color:var(--g-signal)]" aria-hidden />
               <span>
-                <span className="tabular-nums">{pending}</span> pending {pending === 1 ? "decision" : "decisions"}
+                <span className="tabular-nums">{pending}</span> {pending === 1 ? "decision" : "decisions"} waiting
               </span>
             </span>
           ) : null}
@@ -144,7 +144,7 @@ export function AiStartingState({
           What do you want to get done?
         </h2>
         <p className="mt-2 max-w-[560px] text-[14px] leading-relaxed text-[color:var(--g-text-secondary)]">
-          State the outcome. Gravitre plans it, works through your connected systems, and waits for your approval before changing anything.
+          Say what you want done. Gravitre plans it and waits for approval before changing anything.
         </p>
 
         {composer ? <div className="mt-6">{composer}</div> : null}

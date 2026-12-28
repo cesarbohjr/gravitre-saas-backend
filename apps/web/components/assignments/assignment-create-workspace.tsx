@@ -1,12 +1,13 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import { plainLabel } from "@/lib/display-names"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import useSWR from "swr"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { AgentIdentityAvatar } from "@/components/gravitre/agent-identity-avatar"
-import { GravitrePageHeader } from "@/components/gravitre/nodus-product"
+import { PageHero } from "@/components/gravitre/page-hero"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { Button } from "@/components/ui/button"
 import { agentsApi, connectorsApi, marketplaceApi } from "@/lib/api"
@@ -175,22 +176,26 @@ export function NewAssignmentPageContent() {
         className="flex min-h-0 flex-1 flex-col bg-[color:var(--g-canvas)]"
         data-composition="create"
       >
-        <GravitrePageHeader
-          eyebrow="Work · Create"
-          title="New assignment"
-          description="Give an agent a clear brief, useful context, and an outcome to work toward."
-          actions={
-            <Button variant="outline" className="min-h-11" asChild>
-              <Link href="/assignments">All assignments</Link>
-            </Button>
-          }
-        />
-        <div className="grid min-h-0 flex-1 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <div className="shrink-0 px-4 pt-4 sm:px-6 sm:pt-6">
+          <PageHero
+            compact
+            art="feature-assignment-workflow"
+            eyebrow="Assignments"
+            title="New assignment"
+            description="Tell an agent what you need done."
+            actions={
+              <Button variant="outline" className="min-h-11" asChild>
+                <Link href="/assignments">All assignments</Link>
+              </Button>
+            }
+          />
+        </div>
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] lg:grid-cols-[240px_minmax(0,1fr)]">
           <nav
             aria-label="Assignment steps"
-            className="border-b border-[color:var(--g-border-default)] p-4 lg:border-b-0 lg:border-r lg:p-6"
+            className="px-4 pt-4 sm:px-6 lg:p-6"
           >
-            <ol className="flex gap-2 overflow-x-auto lg:flex-col">
+            <ol className="flex flex-wrap gap-2 lg:flex-col lg:flex-nowrap">
               {steps.map((name, i) => (
                 <li key={name} className="shrink-0">
                   <button
@@ -223,14 +228,14 @@ export function NewAssignmentPageContent() {
                     {agent.name}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Assigned agent
+                    Agent
                   </p>
                 </div>
               </div>
             )}
           </nav>
-          <div className="min-w-0 overflow-y-auto px-4 pb-28 pt-6 sm:px-8 lg:px-12">
-            <div className="mx-auto max-w-3xl space-y-6">
+          <div className="min-w-0 px-4 pb-28 pt-4 sm:px-6 lg:overflow-y-auto lg:pl-0 lg:pt-6">
+            <div className="max-w-3xl space-y-6 rounded-[16px] border border-divide bg-[color:var(--g-surface-1)] p-4 sm:p-6">
               <div>
                 <p className="text-xs text-muted-foreground">
                   Step {step} of {steps.length}
@@ -321,7 +326,7 @@ export function NewAssignmentPageContent() {
                       value={brief}
                       onChange={(e) => setBrief(e.target.value)}
                       aria-describedby="brief-help"
-                      placeholder="Describe the goal, audience, constraints, and evidence the agent should use."
+                      placeholder="For example: write a follow-up email for the 12 renewals due in January."
                       className="min-h-56 w-full resize-y rounded-xl border border-[color:var(--g-border-default)] bg-background p-4 text-sm focus-visible:outline-2 focus-visible:outline-[color:var(--g-brand)]"
                     />
                   </label>
@@ -375,14 +380,10 @@ export function NewAssignmentPageContent() {
                       }
                       className="size-5 accent-[var(--g-brand)]"
                     />
-                    Request the agent’s training knowledge
+                    Use what this agent has learned
                   </label>
                   <div>
-                    <h3 className="text-sm font-medium">Connected systems</h3>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Connection status comes from your workspace. Access is
-                      checked during execution.
-                    </p>
+                    <h3 className="text-sm font-medium">Connected apps</h3>
                   </div>
                   {connectorRequest.error && (
                     <WorkSectionErrorCard
@@ -397,8 +398,7 @@ export function NewAssignmentPageContent() {
                     </p>
                   ) : !connectorRequest.error && !connectors.length ? (
                     <p className="text-sm text-muted-foreground">
-                      No connections configured. You can continue with the
-                      brief.
+                      No apps connected. You can carry on without one.
                     </p>
                   ) : null}
                   <div className="divide-y border-y border-[color:var(--g-border-default)]">
@@ -418,7 +418,7 @@ export function NewAssignmentPageContent() {
                           {c.name}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {c.status || "Not reported"}
+                          {plainLabel(c.status)}
                         </span>
                       </label>
                     ))}
@@ -434,8 +434,7 @@ export function NewAssignmentPageContent() {
               {step === 4 && (
                 <fieldset className="space-y-3">
                   <legend className="mb-3 text-sm text-muted-foreground">
-                    Request the deliverables you need. The assignment result
-                    reports what was actually produced.
+                    Pick what you’d like back.
                   </legend>
                   {outputs.map((name) => (
                     <label
@@ -458,9 +457,7 @@ export function NewAssignmentPageContent() {
               {step === 5 && (
                 <div className="space-y-5">
                   <p className="text-sm text-muted-foreground">
-                    Destination preferences are included in the brief. Delivery
-                    depends on available actions and permissions; selecting a
-                    system does not send anything.
+                    Where should the work go? Picking an app sends nothing.
                   </p>
                   {connectorRequest.error && (
                     <WorkSectionErrorCard
@@ -492,11 +489,10 @@ export function NewAssignmentPageContent() {
                       onChange={(e) => setRequireApproval(e.target.checked)}
                       className="size-5 accent-[var(--g-brand)]"
                     />
-                    Request approval before delivery
+                    Ask for approval before sending
                   </label>
                   <p className="text-xs text-muted-foreground">
-                    This preference does not override the workspace’s approval
-                    and authorization rules.
+                    Your workspace’s approval rules still apply.
                   </p>
                 </div>
               )}
@@ -508,8 +504,8 @@ export function NewAssignmentPageContent() {
                       ["Task brief", brief],
                       ["Priority", priority],
                       [
-                        "Training knowledge",
-                        useTrainingKnowledge ? "Requested" : "Not requested",
+                        "What it learned",
+                        useTrainingKnowledge ? "Used" : "Not used",
                       ],
                       [
                         "Context",
@@ -518,18 +514,18 @@ export function NewAssignmentPageContent() {
                           .map((c) => c.name)
                           .join(", ") || "Brief only",
                       ],
-                      ["Outputs requested", selectedOutputs.join(", ")],
+                      ["What you get", selectedOutputs.join(", ")],
                       [
-                        "Destinations requested",
+                        "Goes to",
                         availableDestinations
                           .filter((c) => destinations.includes(c.id))
                           .map((c) => c.name)
                           .join(", ") || "Choose a destination",
                       ],
                       [
-                        "Approval preference",
+                        "Approval",
                         requireApproval
-                          ? "Requested before delivery"
+                          ? "Before sending"
                           : "Workspace rules apply",
                       ],
                     ].map(([name, value]) => (
@@ -547,8 +543,7 @@ export function NewAssignmentPageContent() {
                     ))}
                   </dl>
                   <p className="text-sm text-muted-foreground">
-                    Submit to create an assignment, then follow its execution
-                    and review the returned evidence.
+                    You can follow the work after you start it.
                   </p>
                 </div>
               )}
@@ -580,7 +575,7 @@ export function NewAssignmentPageContent() {
                     disabled={!valid || isWorking}
                     onClick={() => void run()}
                   >
-                    {isWorking ? "Submitting…" : "Run task"}
+                    {isWorking ? "Starting…" : "Start assignment"}
                   </Button>
                 )}
               </div>

@@ -162,7 +162,7 @@ it("exposes uninstall only for admins in the selected inspector", () => {
 it("retains cached installs after a refresh failure without pretending the list is empty", () => {
   mocks.error = new Error("Read failed")
   act(() => root.render(<InstalledPage />))
-  expect(container.textContent).toContain("Could not load installed assets")
+  expect(container.textContent).toContain("Couldn't load what is installed")
   expect(container.textContent).not.toContain("Nothing installed yet")
   expect(container.querySelector("button[aria-pressed]")).not.toBeNull()
 })

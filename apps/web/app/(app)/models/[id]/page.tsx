@@ -101,18 +101,18 @@ export default function ModelDetailPage({ params }: { params: Promise<{ id: stri
     try {
       const inputs = JSON.parse(inferenceJson) as Record<string, unknown>[]
       if (!Array.isArray(inputs) || !inputs.length || inputs.some(input => !input || typeof input !== "object" || Array.isArray(input))) {
-        throw new Error("Payload must be a non-empty JSON array of input objects.")
+        throw new Error("Enter a list with at least one input, in the same format as the sample.")
       }
       const result = await mlModelsApi.predict(id, {
         inputs,
         return_probabilities: model.modelType !== "fine_tuned_llm",
       })
       setPredictResult(JSON.stringify(result, null, 2))
-      toast.success("Inference completed", {
+      toast.success("Test finished", {
         description: typeof result.latencyMs === "number" ? `${Math.round(result.latencyMs)} ms` : undefined,
       })
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Inference failed"
+      const message = err instanceof Error ? err.message : "The test didn’t finish"
       setPredictError(message)
       toast.error(message)
     } finally {
@@ -130,17 +130,18 @@ export default function ModelDetailPage({ params }: { params: Promise<{ id: stri
   const typeMeta = model ? modelTypeMeta(model.modelType) : undefined
   const versionLabel = model
     ? model.deployedVersion != null
-      ? `v${model.currentVersion} · deployed v${model.deployedVersion}`
-      : `v${model.currentVersion}`
+      ? `${model.currentVersion} (live: ${model.deployedVersion})`
+      : String(model.currentVersion)
     : "—"
 
   return (
     <AppShell title={model?.name ?? "Model"}>
       <div>
-        <GravitrePageHeader
+        <GravitrePageHeader art="moment-focus-time"
+          className="mx-auto w-full max-w-7xl"
           eyebrow={SURFACE_COPY.models.title}
           title={model?.name ?? "Model"}
-          description={model?.description ?? SURFACE_COPY.models.description}
+          description={model?.description ?? undefined}
           icon={<NucleoIntelligence className="h-5 w-5" />}
           actions={
             <div className="flex flex-wrap items-center gap-2">
@@ -167,7 +168,7 @@ export default function ModelDetailPage({ params }: { params: Promise<{ id: stri
         <div className="mx-auto max-w-7xl space-y-6 px-[var(--np-page-pad-sm)] py-6 sm:px-[var(--np-page-pad)]" data-composition="understand">
           {error && model ? <WorkSectionErrorCard title="Could not refresh model" error={error} onRetry={() => void mutate()} /> : null}
           {connectorError ? <WorkSectionErrorCard title="Could not refresh connections" error={connectorError} onRetry={() => void mutateConnectors()} /> : null}
-          {connectorsLoading ? <p className="text-sm text-muted-foreground">Loading connection evidence…</p> : null}
+          {connectorsLoading ? <p className="text-sm text-muted-foreground">Loading connections…</p> : null}
           {isLoading && !model ? (
             <div className="space-y-4">
               <Skeleton className="h-24 w-full rounded-xl" />
@@ -176,7 +177,7 @@ export default function ModelDetailPage({ params }: { params: Promise<{ id: stri
           ) : error && !model ? (
             <WorkSectionErrorCard
               title="Model unavailable"
-              message={error instanceof Error ? error.message : "Unknown error"}
+              message={error instanceof Error ? error.message : "Try again in a moment."}
               error={error}
               onRetry={() => mutate()}
             />
@@ -186,18 +187,17 @@ export default function ModelDetailPage({ params }: { params: Promise<{ id: stri
                 <GravitreMetric
                   label="Status"
                   value={<ModelStatusBadge status={model.status} showDetail={false} />}
-                  hint="Lifecycle stage"
+                  
                 />
-                <GravitreMetric label="Version" value={versionLabel} hint="Current · deployed when set" />
+                <GravitreMetric label="Version" value={versionLabel}  />
                 <GravitreMetric
                   label="Type"
                   value={typeMeta?.label ?? formatType(model.modelType)}
-                  hint={formatType(model.modelType)}
+                  
                 />
                 <GravitreMetric
                   label="Base model"
-                  value={model.baseModel ?? "—"}
-                  hint={baseModelOption?.label ?? "Registry base"}
+                  value={baseModelOption?.label ?? model.baseModel ?? "—"}
                 />
               </section>
 

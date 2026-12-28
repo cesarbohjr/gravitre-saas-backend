@@ -57,7 +57,7 @@ describe("run detail projection presentation", () => {
   it("retains actual workflow completion and non-verification lifecycle signals", () => {
     const source = { id: runId, title: "Outcome", status: "completed", lifecycleState: "presented", lifecycleStatesReached: ["created", "presented"] }
     expect(presentRunOutcomeProjection(source)).toBe(source)
-    expect(formatRunOutcomeProjection(source)).toContain("Run outcome status: completed")
+    expect(formatRunOutcomeProjection(source)).toContain("Status: Completed")
   })
 
   it("retains an unconfirmed acknowledgement and review signals", () => {
@@ -75,7 +75,7 @@ describe("run detail projection presentation", () => {
     const unverified = { id: runId, sections: { verification: { verified: false } } }
     expect(presentRunOutcomeProjection(unverified)).toBe(unverified)
     expect(formatRunOutcomeProjection({ ...unverified, title: "Scoped result" })).toContain(
-      "Workflow summary only. This is not independent verification of the outcome.",
+      "This is the run's own summary, not independent proof of the result.",
     )
   })
 })

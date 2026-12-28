@@ -13,14 +13,17 @@ describe("Play outcome UX", () => {
 
   it("separates pending results from verified impact", () => {
     const c = read("components/plays/play-results.tsx")
-    expect(c).toMatch(/Not included in verified impact totals/)
+    expect(c).toMatch(/Not counted in verified results/)
     expect(c).toMatch(/PENDING|pending/i)
   })
 
   it("provides evidence drill-down", () => {
     const c = read("app/(app)/plays/[key]/results/[outcomeId]/page.tsx")
-    expect(c).toMatch(/Source of record/)
-    expect(c).toMatch(/Governance/)
+    expect(c).toMatch(/Records checked/)
+    expect(c).toMatch(/Approval</)
+    // Run ids are only ever copied for support, never printed.
+    expect(c).toMatch(/<SupportReference/)
+    expect(c).not.toMatch(/font-mono/)
     expect(c).toMatch(/Workflow run/)
   })
 })

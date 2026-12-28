@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { approvalsApi } from "@/lib/api"
+import { personName, plainLabel } from "@/lib/display-names"
 import { humanize, type Approval } from "./model"
 
 type FieldKind = "text" | "number" | "boolean" | "json"
@@ -78,7 +79,7 @@ export function EditApproveDialog({
         try {
           out[f.key] = JSON.parse(raw)
         } catch {
-          setError(`${humanize(f.key)} is not valid JSON`)
+          setError(`${humanize(f.key)} has a typo in its brackets, commas or quotes`)
           return
         }
       } else {
@@ -95,8 +96,7 @@ export function EditApproveDialog({
         <DialogHeader>
           <DialogTitle>Edit, then approve</DialogTitle>
           <DialogDescription>
-            Change what {approval.title} will send. Approving runs the edited version, and the original stays on the
-            record.
+            Approving uses your edited values. The original is kept in the history.
           </DialogDescription>
         </DialogHeader>
         <div className="dq-edit-fields">
@@ -182,7 +182,7 @@ export function DelegateDialog({
       <DialogContent className="sm:max-w-[460px]">
         <DialogHeader>
           <DialogTitle>Hand to a teammate</DialogTitle>
-          <DialogDescription>They get a notification and the request shows as theirs in the queue.</DialogDescription>
+          <DialogDescription>They&rsquo;ll be notified.</DialogDescription>
         </DialogHeader>
         <div className="dq-edit-fields">
           <label className="dq-edit-field" htmlFor="dq-delegate-to">
@@ -198,8 +198,8 @@ export function DelegateDialog({
               </option>
               {people.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.role ? ` · ${p.role}` : ""}
+                  {personName(p.name)}
+                  {p.role ? `, ${plainLabel(p.role)}` : ""}
                 </option>
               ))}
             </select>

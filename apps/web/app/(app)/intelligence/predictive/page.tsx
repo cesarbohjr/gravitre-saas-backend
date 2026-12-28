@@ -90,7 +90,7 @@ export default function PredictiveOpsPage() {
   return (
     <AppShell title={copy.title}>
       <div className={INTELLIGENCE_PAGE_FRAME}>
-        <GravitrePageHeader
+        <GravitrePageHeader art="market-pipeline"
           eyebrow="Understand / Forecasts"
           titleScale="display"
           title={copy.title}

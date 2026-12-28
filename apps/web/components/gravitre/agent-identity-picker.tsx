@@ -32,7 +32,7 @@ export function AgentIdentityPicker({ name, icon, avatarColor, department, class
       <div>
         <p className="text-sm font-medium text-foreground">Agent appearance</p>
         <p className="text-xs text-muted-foreground">
-          Agents wear their department&apos;s icon, so this one shows the {deptLabel} icon. Change the department to change it.
+          Uses the {deptLabel} icon. Change the department to change it.
         </p>
       </div>
     </div>

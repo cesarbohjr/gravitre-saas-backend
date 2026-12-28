@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react"
 import { formatStatusLabel } from "@/components/gravitre/status-badge"
 import { StatusChip } from "@/components/gravitre/visual"
+import { looksLikeCode, plainLabel } from "@/lib/display-names"
 import { Button } from "@/components/ui/button"
 import { CheckCircle, Loader2, XCircle } from "lucide-react"
 import type { ApprovalBatchItemView, ApprovalBatchView } from "@/types/api"
@@ -62,7 +63,7 @@ export function ApprovalBatchPanel({
   return (
     <div className="mb-4 space-y-3 rounded-[var(--np-radius-md)] border border-divide bg-[color:var(--g-surface-2)] p-3">
       <p className="text-xs font-medium text-muted-foreground">
-        Batch review ({batch.items.length} items)
+        {batch.items.length} {batch.items.length === 1 ? "item" : "items"} to decide
       </p>
       <ul className="space-y-2">
         {batch.items.map((item) => (
@@ -86,7 +87,7 @@ export function ApprovalBatchPanel({
           onClick={() => void handleSubmit()}
         >
           {isSubmitting ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
-          Submit batch decisions
+          Save decisions
         </Button>
       )}
     </div>
@@ -114,10 +115,7 @@ function BatchItemRow({
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--np-radius-md)] border border-divide px-3 py-2">
       <div>
-        <p className="text-sm font-medium text-foreground">{item.label}</p>
-        {item.sourceNodeId ? (
-          <p className="text-xs text-muted-foreground">from {item.sourceNodeId}</p>
-        ) : null}
+        <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">{looksLikeCode(item.label) ? plainLabel(item.label, "Item") : item.label}</p>
       </div>
       <div className="flex items-center gap-2">
         {item.status !== "pending" ? (

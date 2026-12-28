@@ -48,6 +48,7 @@
  * unchanged — the one already-approved Lucide exception.
  */
 
+import { GravitreMark } from "@/components/brand/gravitre-mark"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type PropsWithChildren, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { motion, useDragControls, useMotionValue, useReducedMotion } from "framer-motion"
@@ -55,7 +56,6 @@ import { motion, useDragControls, useMotionValue, useReducedMotion } from "frame
 // resize-handle affordance (Phase 3) — do not replace it (see the
 // architecture doc's C1 audit and this phase's own instructions).
 import { GripVertical } from "lucide-react"
-import { NucleoChat } from "@/components/icons/nucleo/semantic"
 import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
 import { cn } from "@/lib/utils"
 import {
@@ -294,7 +294,7 @@ export function GravitreFloatingWorkspace({
       data-gravitre-wm-variant={docked ? undefined : variant}
       data-gravitre-workspace-layout-id={reduceMotion ? "reduced-motion" : GRAVITRE_AI_WORKSPACE_LAYOUT_ID}
       role="region"
-      aria-label={docked ? "Gravitre AI, docked" : "Gravitre AI"}
+      aria-label={docked ? "Gravitre, docked" : "Gravitre"}
     >
       <div
         onPointerDown={onHeaderPointerDown}
@@ -308,10 +308,10 @@ export function GravitreFloatingWorkspace({
         <div className="flex min-w-0 items-center gap-2">
           {docked ? null : <GripVertical className="h-3.5 w-3.5 text-[color:var(--g-text-muted)]" aria-hidden />}
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--np-radius-sm)] bg-[color:var(--g-brand-soft)] text-[color:var(--g-brand)]">
-            <NucleoChat className="h-3.5 w-3.5" />
+            <GravitreMark title="" aria-hidden className="h-2.5 text-current" />
           </span>
           <div className="min-w-0">
-            <p className={cn(TYPE.cardTitle, "truncate")}>Gravitre AI</p>
+            <p className={cn(TYPE.cardTitle, "truncate")}>Ask Gravitre</p>
             {titleAccessory}
           </div>
           <span
@@ -349,7 +349,7 @@ export function GravitreFloatingWorkspace({
       */}
       <div
         role="separator"
-        aria-label="Resize Gravitre AI window"
+        aria-label="Resize Gravitre window"
         aria-valuetext={`${Math.round(size.width)} by ${Math.round(size.height)} pixels`}
         tabIndex={0}
         onPointerDown={onResizePointerDown}

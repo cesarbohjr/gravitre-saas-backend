@@ -109,7 +109,7 @@ export function AdvisorBriefPanel({ brief }: { brief: AdvisorBrief | null | unde
       {brief.impact_summary ? (
         <p className={cn("mt-2 text-[11px] text-muted-foreground")}>{brief.impact_summary}</p>
       ) : null}
-      <p className="mt-2 text-[10px] text-muted-foreground">Advisory only — review before acting.</p>
+      <p className="mt-2 text-[10px] text-muted-foreground">A suggestion. Nothing has changed.</p>
     </div>
   )
 }

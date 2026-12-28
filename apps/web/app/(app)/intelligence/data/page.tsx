@@ -60,7 +60,7 @@ export default function IntelligenceDataPage() {
   return (
     <AppShell title={copy.title}>
       <div className={INTELLIGENCE_PAGE_FRAME} data-composition="create">
-        <GravitrePageHeader
+        <GravitrePageHeader art="spot-connectors"
           eyebrow={copy.eyebrow}
           titleScale="display"
           title={copy.title}

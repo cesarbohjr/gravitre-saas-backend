@@ -93,13 +93,13 @@ export function RelationshipToolbar({
           />
           <Input
             id="rel-search"
-            aria-label="Search entities and links"
+            aria-label="Search"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
               setPage(0)
             }}
-            placeholder="Search names, types, or IDs…"
+            placeholder="Search names or types"
             className="pl-9"
           />
         </div>

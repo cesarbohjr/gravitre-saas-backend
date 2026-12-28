@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth-context"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { PRODUCTION_BACKEND_URL, publicAppUrl } from "@/lib/public-urls"
 import { Button } from "@/components/ui/button"
+import { SignInCode, StartShell } from "./start-shell"
 import { CODE_CHALLENGE_PATTERN, createCompanionHandoff } from "@/lib/companion-session"
 import { desktopCallbackScheme } from "@/lib/desktop-callback"
 
@@ -41,9 +42,9 @@ export function DesktopConnectInner() {
   )
 
   useEffect(() => {
-    if (loading) setStatus("Checking your Gravitre session…")
+    if (loading) setStatus("Checking your sign-in…")
     else if (!session) setStatus("Sign in to Gravitre, then return here to connect Desktop.")
-    else if (!orgId) setStatus("Select an organization in the app, then connect Desktop.")
+    else if (!orgId) setStatus("Choose a workspace in Gravitre, then connect Desktop.")
     else if (!code) setStatus("Open this page from the Gravitre desktop app's sign-in button.")
     else if (!challenge) setStatus("This sign-in came from an older version of Gravitre Desktop. Update the app, then start again from it.")
     else setStatus("Check that the code below matches the one in the desktop app, then authorize.")
@@ -52,7 +53,7 @@ export function DesktopConnectInner() {
   const connect = async () => {
     if (!ready || !session?.access_token || !orgId) return
     setBusy(true)
-    setStatus("Creating a session for the desktop app…")
+    setStatus("Connecting the desktop app…")
     try {
       const handoff = await createCompanionHandoff(session.access_token, "desktop", challenge)
       // No token in the link: only the handoff id, which is useless without the app's verifier.
@@ -81,33 +82,26 @@ export function DesktopConnectInner() {
   }
 
   return (
-    <div className="mx-auto flex min-h-[60vh] max-w-lg flex-col justify-center gap-4 p-6">
+    <StartShell art="ws-settings-empty-desk">
       <h1 className="text-2xl font-semibold tracking-tight">Connect Gravitre Desktop</h1>
       <p className="text-sm text-muted-foreground">
-        Uses your existing gravitre.app login and organization — same identity as web and the
-        Chrome extension. Chat, activity, and approvals stay in the companion; Settings, Meson,
-        Agents, and Billing open in the browser.
+        Uses your gravitre.app sign-in and workspace. The desktop app gets its own session.
       </p>
       {code ? (
-        <div className="rounded-lg border border-divide p-4 text-center">
-          <p className="text-xs text-muted-foreground">Sign-in code</p>
-          <p className="mt-1 font-mono text-2xl font-semibold tracking-[0.2em]">
-            {code.replace(/^(.{3}) ?(.{3})$/, "$1 $2")}
-          </p>
-        </div>
+        <SignInCode code={code} />
       ) : null}
       <p className="text-sm">{status}</p>
       <div className="flex gap-2">
-        <Button disabled={!ready || busy} onClick={connect}>
+        <Button className="min-h-11" disabled={!ready || busy} onClick={connect}>
           {busy ? "Connecting…" : "Authorize Desktop"}
         </Button>
         {!session ? (
-          <Button variant="outline" asChild>
+          <Button variant="outline" className="min-h-11" asChild>
             <a href={`/login?next=${encodeURIComponent(`/desktop/connect${returnQuery(code.replace(" ", ""), challenge)}`)}`}>Sign in</a>
           </Button>
         ) : null}
       </div>
-    </div>
+    </StartShell>
   )
 }
 

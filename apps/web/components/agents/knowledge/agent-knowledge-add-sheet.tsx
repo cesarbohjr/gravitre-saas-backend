@@ -52,14 +52,14 @@ export function AgentKnowledgeAddSheet({
   const tiles = [
     {
       icon: FileArrowUp,
-      title: "Open upload library",
-      description: "Add documents through the organization knowledge library.",
+      title: "Upload files",
+      description: "Add documents to your organization's library.",
       href: "/sources",
     },
     {
       icon: Database,
       title: "Existing library",
-      description: "Assign organization sources already indexed in Gravitre.",
+      description: "Use something your organization has already added.",
       action: () => {
         close(false)
         onBrowseSources?.()
@@ -68,8 +68,7 @@ export function AgentKnowledgeAddSheet({
     {
       icon: Sparkle,
       title: "Expert pack",
-      description:
-        "Assign platform-curated intelligence without copying content.",
+      description: "Ready-made knowledge from Gravitre.",
       action: () => {
         close(false)
         onBrowseExpertPacks()
@@ -77,16 +76,14 @@ export function AgentKnowledgeAddSheet({
     },
     {
       icon: Plugs,
-      title: "Configure a connected app",
-      description:
-        "Use connectors that expose a supported ingestion capability.",
+      title: "Use a connected app",
+      description: "Read from an app your organization has connected.",
       href: "/connectors",
     },
     {
       icon: Books,
       title: "Write knowledge",
-      description:
-        "Create a native text document, queue ingestion, and assign it to this agent.",
+      description: "Type or paste text for this agent to use.",
       action: () => {
         setMode("write")
         setError(null)
@@ -103,7 +100,7 @@ export function AgentKnowledgeAddSheet({
           </SheetTitle>
           <SheetDescription>
             {mode === "write"
-              ? "The text is saved as a manual source and queued for ingestion. Assignment does not mean retrieval is ready."
+              ? "This agent can use the text once Gravitre has finished reading it."
               : "What would you like Gravitre to learn from?"}
           </SheetDescription>
         </SheetHeader>

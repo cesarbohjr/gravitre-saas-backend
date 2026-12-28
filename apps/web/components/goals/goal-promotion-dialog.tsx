@@ -72,7 +72,7 @@ export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged
         setPhase({ kind: "ready" })
       } catch (err) {
         const failure = promotionFailure(err)
-        setPhase({ kind: "error", message: failure.kind === "unknown" ? "Core didn't answer. Try the preview again." : failure.message })
+        setPhase({ kind: "error", message: failure.kind === "unknown" ? "Gravitre couldn't load the preview. Try again." : failure.message })
       }
     },
     [goal.id, scope],
@@ -89,7 +89,7 @@ export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged
     if (lock.current || !scope || !inputs || !previewMatches(preview, inputs)) return
     const body = promotionRequest(goal.updatedAt, inputs)
     if (!body) {
-      setPhase({ kind: "error", message: "This goal has no recorded change time, so Core can't check it wasn't changed. Reload goals and try again." })
+      setPhase({ kind: "error", message: "Gravitre can't tell whether this goal changed since you opened it. Reload your goals and try again." })
       return
     }
     lock.current = true
@@ -136,7 +136,7 @@ export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged
         <DialogHeader>
           <DialogTitle>Make this goal measurable</DialogTitle>
           <DialogDescription>
-            Gravitre will count only results your systems confirm. The goal keeps its history and links, and nothing starts until you start the plan.
+            The goal keeps its history. Nothing starts until you start the plan.
           </DialogDescription>
         </DialogHeader>
 
@@ -144,8 +144,8 @@ export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged
 
         {finished ? (
           <div role="status" className="space-y-2">
-            <p className="text-sm font-medium">This goal is now measured by Gravitre.</p>
-            <p className={TYPE.bodyMuted}>Its plan is a draft. Open the goal to review it and start it when you&rsquo;re ready.</p>
+            <p className="text-sm font-medium">This goal is now measurable.</p>
+            <p className={TYPE.bodyMuted}>Open it to review the plan and start it when you&rsquo;re ready.</p>
           </div>
         ) : phase.kind === "stale" ? (
           <div className="space-y-3">
@@ -165,7 +165,7 @@ export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged
                 <span className="block text-sm font-medium">Measure</span>
                 <select
                   id={ids.metric}
-                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border)] bg-transparent px-3 text-sm"
+                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border-default)] bg-transparent px-3 text-sm"
                   value={inputs.metricKey}
                   disabled={busy}
                   onChange={(e) => setInputs({ ...inputs, metricKey: e.target.value })}
@@ -183,7 +183,7 @@ export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged
                   id={ids.target}
                   type="number"
                   inputMode="decimal"
-                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border)] bg-transparent px-3 text-sm"
+                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border-default)] bg-transparent px-3 text-sm"
                   value={inputs.target ?? ""}
                   disabled={busy}
                   aria-describedby={ready.relative ? `${ids.target}-hint` : undefined}
@@ -202,7 +202,7 @@ export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged
                 <span className="block text-sm font-medium">Window</span>
                 <select
                   id={ids.period}
-                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border)] bg-transparent px-3 text-sm"
+                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border-default)] bg-transparent px-3 text-sm"
                   value={inputs.period}
                   disabled={busy}
                   onChange={(e) => setInputs({ ...inputs, period: e.target.value as ObjectivePeriod })}
@@ -225,18 +225,18 @@ export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged
                     ))}
                   </ul>
                 ) : (
-                  <p className={TYPE.bodyMuted}>No step yet: Gravitre found no Play for this measure with your current connections.</p>
+                  <p className={TYPE.bodyMuted}>No steps yet. Gravitre found no Play for this measure with your current connections.</p>
                 )}
               </div>
             ) : (
-              <p className={TYPE.bodyMuted}>Preview these choices before confirming, so you see the plan you&rsquo;re agreeing to.</p>
+              <p className={TYPE.bodyMuted}>Preview your choices to see the plan before you confirm.</p>
             )}
           </div>
         ) : null}
 
         <div aria-live="polite">
-          {phase.kind === "previewing" ? <p className={TYPE.bodyMuted}>Asking Core for a preview…</p> : null}
-          {phase.kind === "checking" ? <p className={TYPE.bodyMuted}>Checking with Core whether the change went through…</p> : null}
+          {phase.kind === "previewing" ? <p className={TYPE.bodyMuted}>Loading the preview…</p> : null}
+          {phase.kind === "checking" ? <p className={TYPE.bodyMuted}>Checking whether the change went through…</p> : null}
           {phase.kind === "error" ? (
             <p role="alert" className="text-sm font-medium text-danger-text">
               {phase.message}

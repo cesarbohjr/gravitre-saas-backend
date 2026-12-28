@@ -6,7 +6,7 @@ import { activityRows, type ActivityRow } from "../lib/activity"
 import { onConnectivity, onResume } from "../lib/lifecycle"
 import { Icon } from "../ui/icons"
 
-export const ACTIVITY_OFFLINE = "You're offline. This is what Core last sent and may be out of date."
+export const ACTIVITY_OFFLINE = "You're offline. This list may be out of date."
 
 type Props = {
   api: Pick<Api, "activity">
@@ -73,7 +73,7 @@ export function Activity({ api, appBase, orgId, environment, stillCurrent, openU
         </div>
       ) : null}
       {rows === null && !error ? <p className="muted">Loading…</p> : null}
-      {rows && rows.length === 0 && !error ? <p className="muted">Nothing has run yet. Runs, changes and decisions show up here as they happen.</p> : null}
+      {rows && rows.length === 0 && !error ? <p className="muted">Nothing has run yet. Runs, changes and decisions show here.</p> : null}
       {days.map((d) => (
         <section key={d.day} aria-label={d.day}>
           <h2 className="sec-h">{d.day}</h2>
@@ -85,6 +85,7 @@ export function Activity({ api, appBase, orgId, environment, stillCurrent, openU
                   <span className="av sm" aria-hidden="true">{initials(r.actor)}</span>
                   <span className="ap-main">
                     <span className="ap-title act-title">{r.title}</span>
+                    {r.note ? <span className="ap-sub">{r.note}</span> : null}
                     <span className="sr-only">, {r.actor}</span>
                   </span>
                   <span className={`pill ${toneOf(r.status)}`}>{r.status}</span>
@@ -102,7 +103,7 @@ export function Activity({ api, appBase, orgId, environment, stillCurrent, openU
 export function toneOf(status: string): string {
   if (status === "Done" || status === "Approved") return "risk-low"
   if (status === "Failed" || status === "Rejected" || status === "Cancelled") return "risk-high"
-  if (status === "Waiting") return "risk-medium"
+  if (status === "Waiting" || status === "Partly done" || status === "Not confirmed") return "risk-medium"
   if (status === "Running") return "tone-run"
   return ""
 }
@@ -118,21 +119,20 @@ function ActivityDetail({ row, onBack, openUrl }: { row: ActivityRow; onBack: ()
         </div>
         <p className={`pill wait ${toneOf(row.status)}`}><i aria-hidden="true" />{row.status}</p>
         <h2 id="activity-heading" className="d-title" ref={heading} tabIndex={-1}>{row.title}</h2>
+        {row.note ? <p className="muted act-note">{row.note}</p> : null}
         <p className="d-by">
           <span className="av sm" aria-hidden="true">{initials(row.actor)}</span>
           <span>{row.actor} · {row.day} {row.time}</span>
         </p>
-        <div className="d-card">
-          <h3 className="sec-h d-card-h">Details</h3>
-          <dl className="d-rows kv">
-            <div className="d-row"><dt>Who</dt><dd>{row.actor}</dd></div>
-            <div className="d-row"><dt>When</dt><dd>{row.day} {row.time}</dd></div>
-            {row.approval ? <div className="d-row"><dt>Approval</dt><dd>{row.approval}</dd></div> : null}
-          </dl>
-        </div>
+        {row.approval ? (
+          <div className="d-card">
+            <h3 className="sec-h d-card-h">Details</h3>
+            <dl className="d-rows kv"><div className="d-row"><dt>Approval</dt><dd>{row.approval}</dd></div></dl>
+          </div>
+        ) : null}
         {row.results.length ? (
           <div className="d-card">
-            <h3 className="sec-h d-card-h">What it reported</h3>
+            <h3 className="sec-h d-card-h">Result</h3>
             <ul className="d-rows">{row.results.map((l, i) => <li key={i} className="d-row"><span className="d-li">{l}</span></li>)}</ul>
           </div>
         ) : null}

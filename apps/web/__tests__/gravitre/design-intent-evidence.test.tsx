@@ -52,7 +52,7 @@ it("distinguishes failed, in-progress, completed and unknown sync results", () =
 it("does not invent lifecycle, environment, counts or timestamps for a sparse source", async () => {
   await render()
   expect(host.textContent).toContain("Not reported")
-  expect(host.textContent).toContain("Environment not reported")
+  expect(host.textContent).not.toMatch(/Production|Staging/)
   expect(host.textContent).not.toContain("connected")
   expect(host.textContent).not.toContain("Never")
   expect(host.textContent).not.toContain("Every 5 minutes")
@@ -62,13 +62,13 @@ it("keeps cached schema and exposes independent retry after refresh failure", as
   state.entries["/api/sources/source-a/schema"] = { data: { tables: [{ name: "accounts", columns: [] }] }, error: new Error("offline") }
   await render()
   expect(host.textContent).toContain("accounts")
-  expect(host.textContent).toContain("Could not refresh schema")
+  expect(host.textContent).toContain("Couldn't load the tables")
   await click("Try again")
   expect(state.refresh).toHaveBeenCalled()
 })
 it("does not announce success when sync returns an error without throwing", async () => {
   state.sync.mockResolvedValue({ success: false, status: "error", error: "Connection refused" })
-  await render(); await click("Sync Now")
+  await render(); await click("Sync now")
   expect(state.error).toHaveBeenCalledWith("Connection refused")
   expect(state.success).not.toHaveBeenCalled()
 })
@@ -87,7 +87,7 @@ it("preserves source context when its refresh fails", async () => {
   state.entries["/api/sources/source-a"].error = new Error("offline")
   await render()
   expect(host.textContent).toContain("Grounding source")
-  expect(host.textContent).toContain("Source refresh unavailable")
+  expect(host.textContent).toContain("Couldn't refresh this source")
   await click("Try again")
   expect(state.refresh).toHaveBeenCalled()
 })

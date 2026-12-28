@@ -42,8 +42,8 @@ test.describe("ExecutionResult navigation buttons", () => {
     await page.goto("/e2e/execution-result?scenario=hosted_files")
     await expect(page.getByTestId("execution-result-harness")).toBeVisible()
     await expect(page.getByTestId("preview-code-pane")).toBeVisible()
-    // Since the Carbon + Emerald redesign, artifacts are listed openly under an "N artifacts" label.
-    await expect(page.getByText(/^\d+ artifacts?$/)).toBeVisible()
+    // Since the Carbon + Emerald redesign, artifacts are listed openly under an "N files" label.
+    await expect(page.getByText(/^\d+ files?$/)).toBeVisible()
     await expect(page.getByTestId("file-reference-chip").first()).toBeVisible()
     await expect(page.getByText("q3-ops-brief.md")).toBeVisible()
     await expect(page.getByText("q3-ops-brief.docx")).toBeVisible()
@@ -74,7 +74,9 @@ test.describe("ExecutionResult navigation buttons", () => {
     await expect(card).toBeVisible()
     await expect(card).toHaveAttribute("data-business-outcome-id", "run-bo-fixture")
     await expect(page.getByText(/Created contact list "MSP Prospects" in Apollo/i)).toBeVisible()
-    await expect(card.getByText(/^Verified ·/)).toBeVisible()
+    // This run only left a result; nobody read the change back from the app, so the card must not call it verified.
+    await expect(card.getByText("Reported, not checked").first()).toBeVisible()
+    await expect(card.getByText(/^Verified\b/)).toHaveCount(0)
     const vendor = page.getByRole("link", { name: "View in Apollo" })
     await expect(vendor).toBeVisible()
     await expect(vendor).toHaveAttribute("href", /app\.apollo\.io/)
@@ -92,7 +94,8 @@ test.describe("ExecutionResult navigation buttons", () => {
     await expect(page.getByText("https://www.iana.org/help/example-domains")).toBeVisible()
     // Plan ids, execution path and digests sit behind the Details disclosure.
     await page.getByTestId("execution-details").locator("summary").click()
-    await expect(page.getByTestId("canonical-screenshot-digest")).toContainText("Browser screenshot digest")
+    // The screenshot code is copied for support, not printed.
+    await expect(page.getByRole("button", { name: "Copy support reference" })).toBeVisible()
     await expect(page.getByTestId("canonical-execution-path")).toHaveText("computer_browser_read")
     await page.screenshot({
       path: "docs/delivery/_artifacts/computer-browser-read-harness.png",

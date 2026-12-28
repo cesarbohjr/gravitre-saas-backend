@@ -137,7 +137,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: "api-keys",
     title: "API keys",
-    description: "Keys let your own systems call Gravitre. Each key only sees what its scope allows.",
+    description: "For your own systems to call Gravitre. Keys don’t work yet.",
     group: "workspace",
     icon: KeyRound,
     tier: "organization",
@@ -201,7 +201,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: "webhooks",
     title: "Webhooks",
-    description: "Configure outbound webhooks",
+    description: "Send events to your other systems",
     group: "workspace",
     icon: Webhook,
     tier: "organization",
@@ -220,7 +220,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: "federation",
     title: "Federation and B2B",
-    description: "Work with another company as an equal partner. Both sides must consent before any agent handoff, connector grant or delegated task crosses org boundaries. Billing is not shared.",
+    description: "Work with another company. Nothing is shared until both sides agree, and billing stays separate.",
     group: "advanced",
     icon: Link2,
     tier: "admin",

@@ -276,7 +276,7 @@ export function MesonPagePanel({
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {error
                   ? "Insights unavailable right now."
-                  : "Monitoring your org — suggestions and insights appear as Meson learns."}
+                  : "Suggestions appear here as Gravitre learns."}
               </p>
             ) : (
               <MesonBannerBody
@@ -320,7 +320,7 @@ export function MesonPagePanel({
 
       {!compact ? (
         <p className="mt-2 text-[10px] text-muted-foreground">
-          Advisory only — review before acting.{" "}
+          Suggestions only. Review before acting.{" "}
           <Link href={APP_ROUTES.intelligence} className="text-intelligence-text underline-offset-4 hover:underline">
             {SURFACE_COPY.insights.title}
           </Link>

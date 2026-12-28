@@ -115,5 +115,5 @@ it("does not label an uncertain provider response as a failed or delivered missi
     executionResult: { success: false, error_code: "OUTCOME_UNCERTAIN" },
   })
   expect(states(stages).work).not.toBe("failed")
-  expect(stages.find((stage) => stage.id === "result")).toMatchObject({ state: "blocked", detail: "Outcome unconfirmed" })
+  expect(stages.find((stage) => stage.id === "result")).toMatchObject({ state: "blocked", detail: "Result not confirmed" })
 })

@@ -33,7 +33,7 @@ import { cn } from "@/lib/utils"
 import type { MlModelDetail, MlModelSummary, TrainingJob } from "@/types/api"
 
 const SHADOW_RUN_GAP =
-  "Shadow runs are not available yet: the model registry has no shadow-run endpoint. You can go live directly once the offline test looks right."
+  "Shadow runs aren’t available yet. You can go live once the offline test looks right."
 
 function Sparkline({ values, tone }: { values: number[]; tone: "brand" | "warning" }) {
   const min = Math.min(...values)
@@ -145,7 +145,7 @@ export function BusinessModelCard({
   const liveRow = liveVersion(model, detail)
   const path = pathToProduction(model, detail)
   const typeMeta = modelTypeMeta(model.modelType)
-  const purpose = (model.description || "").trim() || typeMeta?.tagline || "Registered model"
+  const purpose = (model.description || "").trim() || typeMeta?.tagline || "Your model"
   const href = `/models/${model.id}`
   const canDeploy = !live && model.status === "ready" && model.currentVersion > 0
   const sourceLabel = datasetName ?? (model.datasetId ? "a training dataset" : null)
@@ -183,7 +183,7 @@ export function BusinessModelCard({
               : "bg-[color:var(--g-surface-2)] text-[color:var(--g-text-secondary)]",
           )}
         >
-          {live ? "In production" : "Registered"}
+          {live ? "In production" : "Not live"}
         </span>
       </div>
 
@@ -213,7 +213,7 @@ export function BusinessModelCard({
             <Tile
               label="Last trained"
               value={formatShortDate(latest?.createdAt) ?? "—"}
-              caption={daysAgoLabel(latest?.createdAt) ?? "Date not reported"}
+              caption={daysAgoLabel(latest?.createdAt) ?? "Date not available"}
             />
           ) : (
             <Tile
