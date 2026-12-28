@@ -23,7 +23,7 @@ def _now() -> datetime:
 def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | None,
            viewer_id: str | None = None) -> dict | None:
     from app.services.objective_capability_composer import load_objective
-    from app.services.objective_review_eligibility import viewer_can_approve
+    from app.services.objective_review_eligibility import outdated_runs, viewer_can_approve
 
     objective = goal.get("id")
     workspace = objective_environment_id(client, org, environment, goal)
@@ -58,11 +58,14 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
         lineage = _lineage(run, play, plan, workspace, environment, require_approval=False)
         if not lineage or lineage[0] != objective:
             continue
-        linked[rid] = dict(runId=rid, playRunId=play["id"], status=run.get("status"),
+        linked[rid] = dict(runId=rid, playRunId=play["id"], playKey=play.get("play_key"), planRevisionId=plan.get("id"), status=run.get("status"),
                            approvalStatus=run.get("approval_status"), approvals=[], approvalsTruncated=False,
                            verifiedOutcomes=None)
         if viewer_id:
             linked[rid]["viewerCanApprove"] = viewer_can_approve(client, org, run, viewer_id)
+
+    for rid in outdated_runs(client, org, [run for run in window if run.get("id") in linked]):
+        linked[rid]["planChanged"] = True
 
     partial = len(linked) != len(window) or len(runs) > 50
     if linked:

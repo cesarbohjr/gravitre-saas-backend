@@ -127,6 +127,41 @@ def viewer_can_approve(client: Any, org_id: str, run: dict[str, Any], viewer_id:
         return None
 
 
+def viewer_can_approve_listed(client: Any, org_id: str, runs: list[dict[str, Any]], viewer_id: str | None) -> dict[str, bool]:
+    """For each listed run waiting to start: would the approve endpoint take this viewer's approval now?
+
+    The same rules as ``/runs/{id}/approve``, with the viewer's role and the workspace's settings read once.
+    For wording and controls only: it grants nothing, and that endpoint still checks for itself. A run is
+    left out when the answer isn't known, so nobody is told a decision is or isn't theirs.
+    """
+    from app.auth.org_role_permissions import load_org_settings, role_holds_capability
+    from app.services.run_approver_rules import role_may_approve
+
+    viewer = str(viewer_id or "").strip()
+    waiting = [run for run in runs if run.get("status") == "pending_approval"]
+    if not viewer or not waiting:
+        return {}
+    try:
+        role = _current_role(client, org_id, viewer)
+        capable = bool(role) and role_holds_capability(load_org_settings(client, org_id), role, "approve_writes")
+    except Exception as exc:  # noqa: BLE001 - a wording hint never fails the queue
+        logger.warning("queue_viewer_approval_unknown error=%s", type(exc).__name__)
+        return {}
+    answers: dict[str, bool] = {}
+    for run in waiting:
+        allowed = capable and role_may_approve(run, role)
+        if allowed and is_objective_run(run):
+            allowed = viewer != str(run.get("triggered_by") or "").strip()
+            if allowed and (run.get("required_approvals") or 0) > 1:
+                # Someone who already approved is waiting for another approver.
+                known = viewer_can_approve(client, org_id, run, viewer)
+                if known is None:
+                    continue
+                allowed = known
+        answers[str(run["id"])] = allowed
+    return answers
+
+
 def eligible_approval_count(client: Any, org_id: str, run: dict[str, Any], *, has_capability) -> int:
     """Count recorded approvals whose reviewers are still eligible right now."""
     rows = (
@@ -141,8 +176,11 @@ def eligible_approval_count(client: Any, org_id: str, run: dict[str, Any], *, ha
     )
 
 
-def objective_revision_current(client: Any, org_id: str, run: dict[str, Any]) -> bool:
-    """False when a prepared Objective run was sealed for a revision that is no longer current."""
+def objective_revision_current(client: Any, org_id: str, run: dict[str, Any], *, seen: dict[str, dict[str, Any]] | None = None) -> bool:
+    """False when a prepared Objective run was sealed for a revision that is no longer current.
+
+    ``seen`` lets one list read load each Objective once. The approve endpoint never passes it.
+    """
     definition = run.get("definition_snapshot")
     marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
     if marker is None:
@@ -152,9 +190,46 @@ def objective_revision_current(client: Any, org_id: str, run: dict[str, Any]) ->
         return False
     from app.services.objective_capability_composer import load_objective
 
-    objective = load_objective(client, org_id, str(scope.get("objective_id") or "")) or {}
+    goal_id = str(scope.get("objective_id") or "")
+    if seen is not None and goal_id in seen:
+        objective = seen[goal_id]
+    else:
+        objective = load_objective(client, org_id, goal_id) or {}
+        if seen is not None:
+            seen[goal_id] = objective
     plan = objective.get("plan") or {}
     return bool(plan.get("id")) and str(plan.get("id")) == str(scope.get("revision_id"))
+
+
+def outdated_runs(client: Any, org_id: str, runs: list[dict[str, Any]]) -> set[str]:
+    """Waiting Goal runs an approval can no longer start, because the Goal's plan changed after they were made.
+
+    For wording and controls only, with the same check the approve endpoint makes for itself. A run whose
+    plan can't be read is left out, so nobody is told a request is out of date when that isn't known.
+    """
+    waiting = [run for run in runs if run.get("status") == "pending_approval" and is_objective_run(run)]
+    if not waiting:
+        return set()
+    try:
+        missing = [str(run["id"]) for run in waiting if "definition_snapshot" not in run]
+        snapshots = {}
+        if missing:
+            rows = (client.table("workflow_runs").select("id,definition_snapshot").eq("org_id", org_id)
+                    .in_("id", missing).execute().data or [])
+            snapshots = {str(row["id"]): row.get("definition_snapshot") for row in rows}
+        answer, seen = set(), {}
+        for run in waiting:
+            rid = str(run["id"])
+            if "definition_snapshot" not in run:
+                if rid not in snapshots:
+                    continue
+                run = {**run, "definition_snapshot": snapshots[rid]}
+            if not objective_revision_current(client, org_id, run, seen=seen):
+                answer.add(rid)
+        return answer
+    except Exception as exc:  # noqa: BLE001 - a wording hint never fails the read
+        logger.warning("outdated_runs_unknown error=%s", type(exc).__name__)
+        return set()
 
 
 HOLD_MESSAGES = {

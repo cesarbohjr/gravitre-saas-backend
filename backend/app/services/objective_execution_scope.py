@@ -134,7 +134,8 @@ def existing_objective_claim(client: Any, claim: ObjectivePlayClaim, *, play_key
         or {k: v for k, v in marker.items() if k != "key_digest"}
            != {k: v for k, v in claim.marker().items() if k != "key_digest"}
     ):
-        raise ObjectiveClaimConflict("Idempotency key does not match the saved objective execution")
+        raise ObjectiveClaimConflict("This plan was already tried, and a plan starts only once. Choose the ticket again "
+                                     "or re-check the plan to make a new one, then start that.")
     if claim.single and len(row.get("workflow_run_ids") or []) != 1:
         raise ObjectiveClaimConflict("The selected start is unresolved. Check your runs before retrying.")
     return row

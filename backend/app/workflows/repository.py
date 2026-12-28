@@ -652,6 +652,25 @@ def get_approval_counts(client: Client, run_id: str) -> tuple[int, bool]:
     return approved, rejected
 
 
+def get_run_rejection(client: Client, org_id: str, run_id: str) -> dict[str, Any] | None:
+    """The newest recorded rejection of a run: who, why and when. None when there isn't one or it can't be read."""
+    try:
+        rows = (
+            client.table("run_approvals")
+            .select("approver_id,comment,created_at")
+            .eq("org_id", org_id)
+            .eq("run_id", run_id)
+            .eq("status", "rejected")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        ).data or []
+    except Exception:  # noqa: BLE001 - the run itself must stay readable
+        logger.warning("run_rejection_read_failed run_id=%s", run_id)
+        return None
+    return dict(rows[0]) if rows else None
+
+
 def create_step(
     client: Client,
     run_id: str,

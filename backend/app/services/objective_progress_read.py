@@ -114,6 +114,9 @@ def read_objective_progress(
             progress.get("verifiedWithoutReceipt") or progress.get("attributionUnavailable")
         ):
             progress["attributionStatus"] = "partial"
+    confirmed = _confirmed_input(goal, progress)
+    if confirmed:
+        progress["confirmedInput"] = confirmed
     # Offer only currently eligible choices. A failed optional discovery
     # must never change the persisted progress or its read authorization.
     from app.config import get_settings
@@ -128,6 +131,19 @@ def read_objective_progress(
         if options:
             progress["singlePlayDecisions"] = options
     return progress
+
+
+def _confirmed_input(goal: dict[str, Any], progress: dict[str, Any]) -> dict[str, Any] | None:
+    """The record and values a person confirmed for the plan shown, so they can check them before starting it."""
+    plan = goal.get("plan") or {}
+    impact = plan.get("estimated_impact")
+    binding = impact.get("capabilityInputBinding") if isinstance(impact, dict) else None
+    if not isinstance(binding, dict) or not plan.get("id") or progress.get("revisionId") != plan["id"]:
+        return None
+    record, status = binding.get("record_id"), binding.get("target_status")
+    if record is None or status is None:
+        return None
+    return {"playKey": (binding.get("scope") or {}).get("play_key"), "action": binding.get("action"), "ticketId": record, "status": status}
 
 
 def _require_member(client: Any, org_id: str, actor_id: str | None) -> None:

@@ -87,6 +87,7 @@ from app.workflows.repository import (
     emit_execute_rejected,
     emit_execute_started,
     get_approval_counts,
+    get_run_rejection,
     get_run_with_steps,
     get_supabase_client,
     get_workflow_def,
@@ -606,6 +607,7 @@ def _run_step_out(s: dict, interrupted: dict[str, str] | None = None) -> dict:
         "inputSnapshot": s.get("input_snapshot"),
         "outputSnapshot": s.get("output_snapshot"),
         "isRetryable": bool(s.get("is_retryable")),
+        "errorCode": s.get("error_code"),
         # Additive, read-only: an earlier attempt a later one replaced (status stays as stored).
         **attempt_fields(s.get("id"), interrupted or {}),
     }
@@ -3982,7 +3984,7 @@ def list_approvals_alias(
         client.table("workflow_runs")
         .select(
             "id, workflow_id, created_at, required_approvals, approval_status, triggered_by, "
-            "trigger_type, environment_id, parameters, definition_snapshot"
+            "trigger_type, environment_id, parameters, definition_snapshot, org_id, status, approver_roles"
         )
         .eq("org_id", org_id)
         .eq("environment", environment_name)
@@ -4018,26 +4020,15 @@ def list_approvals_alias(
         for run in runs
         if run.get("triggered_by")
     }
+    from app.services.decision_queue_enrichment import member_labels
+
     user_labels: dict[str, str] = {}
     if user_ids:
-        users = (
-            client.table("users")
-            .select("id, email, full_name")
-            .in_("id", list(user_ids))
-            .execute()
-        )
-        for user in users.data or []:
-            uid = str(user.get("id") or "")
-            if not uid:
-                continue
-            full_name = str(user.get("full_name") or "").strip()
-            email = str(user.get("email") or "").strip()
-            if full_name:
-                user_labels[uid] = full_name
-            elif email:
-                user_labels[uid] = email.split("@")[0].replace(".", " ").replace("_", " ").title()
-            else:
-                user_labels[uid] = f"Member ({uid[:8]}…)"
+        user_labels.update(member_labels(client, user_ids))
+    from app.services.objective_review_eligibility import outdated_runs, viewer_can_approve_listed
+
+    viewer_may_approve = viewer_can_approve_listed(client, org_id, runs, _user.get("user_id"))
+    outdated = outdated_runs(client, org_id, runs)
     approvals = []
     run_meta: dict[str, dict[str, object]] = {}
     for run in runs:
@@ -4084,8 +4075,13 @@ def list_approvals_alias(
                 "status": run_status,
                 "gate_type": "chat_orchestration_plan" if chat_label else "execute",
                 "requested_by": triggered_by,
-                "requested_by_name": user_labels.get(triggered_by, "System"),
+                # A person whose name isn't on file is still a person, never "System".
+                "requested_by_name": user_labels.get(triggered_by, "A teammate" if triggered_by else "System"),
                 "requested_at": run.get("created_at"),
+                # Wording and controls only; the approve endpoint decides. None when it isn't known.
+                "viewer_can_approve": viewer_may_approve.get(str(run["id"])),
+                # The Goal's plan changed since: approving is recorded but can't start this run.
+                "plan_changed": str(run["id"]) in outdated,
                 "reviewed_by": triggered_by if run_status == "approved" and chat_label else None,
                 "reviewed_by_name": (
                     user_labels.get(triggered_by)
@@ -4100,6 +4096,7 @@ def list_approvals_alias(
                     "action": "Execute chat plan" if chat_label else "Execute workflow",
                     "run_id": str(run["id"]),
                     "conversation_id": params.get("conversation_id"),
+                    "goal_id": _goal_id(params),
                 },
                 # Raw request shown behind "View raw request": the run's own parameters.
                 "request": params,
@@ -4172,28 +4169,7 @@ def list_approvals_alias(
             for row in chat_rows
             if row.get("reviewed_by")
         }
-        for uid in chat_requesters - user_ids:
-            try:
-                users = (
-                    client.table("users")
-                    .select("id, email, full_name")
-                    .eq("id", uid)
-                    .limit(1)
-                    .execute()
-                    .data
-                    or []
-                )
-                if users:
-                    full_name = str(users[0].get("full_name") or "").strip()
-                    email = str(users[0].get("email") or "").strip()
-                    if full_name:
-                        user_labels[uid] = full_name
-                    elif email:
-                        user_labels[uid] = (
-                            email.split("@")[0].replace(".", " ").replace("_", " ").title()
-                        )
-            except Exception:  # noqa: BLE001
-                pass
+        user_labels.update(member_labels(client, chat_requesters - user_ids))
         for row in chat_rows:
             pri = str(row.get("priority") or "medium")
             if priority and pri != priority:
@@ -4270,30 +4246,23 @@ def list_approvals_alias(
     from app.services.decision_queue_enrichment import enrich_decision_queue
 
     queue_states = load_states(client, org_id, [str(item.get("id") or "") for item in approvals])
-    for uid in state_user_ids(queue_states) - set(user_labels):
-        label = _member_label(client, uid)
-        if label:
-            user_labels[uid] = label
+    user_labels.update(member_labels(client, state_user_ids(queue_states) - set(user_labels)))
     apply_states(approvals, queue_states, user_labels)
     enrich_decision_queue(client, org_id, approvals, run_meta=run_meta, user_labels=user_labels)
     return {"approvals": approvals}
 
 
+def _goal_id(params: dict) -> str | None:
+    """The Goal a governed run acts for, so its screens can link back to it."""
+    play = params.get("play") if isinstance(params.get("play"), dict) else {}
+    return str(play["objective_id"]) if params.get("_core_objective_environment") and play.get("objective_id") else None
+
+
 def _member_label(client, user_id: str) -> str | None:
     """Display name for a member: full name, else a name from the email."""
-    try:
-        rows = client.table("users").select("id, email, full_name").eq("id", user_id).limit(1).execute().data or []
-    except Exception:  # noqa: BLE001
-        return None
-    if not rows:
-        return None
-    full_name = str(rows[0].get("full_name") or "").strip()
-    email = str(rows[0].get("email") or "").strip()
-    if full_name:
-        return full_name
-    if email:
-        return email.split("@")[0].replace(".", " ").replace("_", " ").title()
-    return None
+    from app.services.decision_queue_enrichment import member_labels
+
+    return member_labels(client, {user_id}).get(str(user_id))
 
 
 class EditApprovalRequest(BaseModel):
@@ -4954,8 +4923,9 @@ async def get_run(
         workflow_name = _workflow_names_for_ids(client, org_id, [workflow_id_value]).get(
             workflow_id_value
         )
-    from app.services.objective_review_eligibility import viewer_can_approve
+    from app.services.objective_review_eligibility import outdated_runs, viewer_can_approve
 
+    rejection = get_run_rejection(client, org_id, run_id_str) if run.get("approval_status") == "rejected" else None
     run_out = {
         "id": str(run["id"]),
         "workflowId": workflow_id_value,
@@ -4967,11 +4937,19 @@ async def get_run(
         "completedAt": run.get("completed_at"),
         "durationMs": run.get("duration_ms"),
         "triggeredBy": run.get("triggered_by"),
+        "triggeredByName": _member_label(client, str(run["triggered_by"])) if run.get("triggered_by") else None,
         "errorMessage": run.get("error_message"),
+        "rejection": {
+            "byId": str(rejection["approver_id"]),
+            "byName": _member_label(client, str(rejection["approver_id"])),
+            "reason": str(rejection.get("comment") or "").strip() or None,
+            "at": rejection.get("created_at"),
+        } if rejection else None,
         "approvalRequired": approval_required,
         "requiredApprovals": required,
         "approvalsReceived": approved_count,
         "viewerCanApprove": viewer_can_approve(client, org_id, run, _user.get("user_id")),
+        "planChanged": run_id_str in outdated_runs(client, org_id, [run]),
         "triggerType": run.get("trigger_type"),
         "parameters": params,
         "definitionSnapshot": snapshot,

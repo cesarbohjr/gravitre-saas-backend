@@ -62,6 +62,32 @@ def _rows(result: Any) -> list[dict[str, Any]]:
     return [row for row in data if isinstance(row, dict)]
 
 
+def member_labels(client: Any, user_ids: set[str]) -> dict[str, str]:
+    """Display names by sign-in id: full name, else a name from the email.
+
+    The queue records who acted by their sign-in id; ``public.users`` keeps that in ``auth_user_id``, and its own
+    ``id`` is a different value. Never fails the queue: a person without a name here is left out.
+    """
+    labels: dict[str, str] = {}
+    # Rows from before the link existed may only match on their own id.
+    for column in ("auth_user_id", "id"):
+        wanted = sorted({str(uid) for uid in user_ids if uid} - set(labels))
+        if not wanted:
+            break
+        try:
+            rows = _rows(client.table("users").select(f"{column}, email, full_name").in_(column, wanted).execute())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("decision_queue name lookup failed error=%s", type(exc).__name__)
+            continue
+        for user in rows:
+            uid = str(user.get(column) or "")
+            name = str(user.get("full_name") or "").strip()
+            email = str(user.get("email") or "").strip()
+            if uid and (name or email):
+                labels[uid] = name or email.split("@")[0].replace(".", " ").replace("_", " ").title()
+    return labels
+
+
 def _load_hitl_policies(client: Any, org_id: str, ids: set[str]) -> dict[str, dict[str, Any]]:
     if not ids:
         return {}
@@ -214,6 +240,8 @@ def _app_of(action: str, fallback: str | None = None) -> str | None:
 
 def _step_rows(snapshot: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Planned steps from a run's definition snapshot (chat plans and workflows)."""
+    from app.services.outcome_verification import DELEGATING_STEP_TYPES, MUTATING_STEP_TYPES
+
     snap = snapshot if isinstance(snapshot, dict) else {}
     raw = snap.get("steps")
     if not isinstance(raw, list) or not raw:
@@ -238,15 +266,36 @@ def _step_rows(snapshot: dict[str, Any] | None) -> list[dict[str, Any]]:
         ).strip()
         integration = str(step.get("connector") or config.get("connector") or config.get("integration") or "").strip().lower()
         text = str(step.get("name") or step.get("label") or "").strip() or (action or f"Step {idx}")
+        access = "write" if _is_write(action) or kind in MUTATING_STEP_TYPES else "read"
         steps.append(
             {
                 "text": text,
                 "action": action or None,
                 "app": _app_of(action, integration or None),
-                "access": "write" if _is_write(action) else "read",
+                "access": access,
+                **(_write_inputs(config) if access == "write" else {}),
+                # An agent picks its own actions, except in a Goal run, whose one write is bound in advance.
+                **({"may_change": True} if kind in DELEGATING_STEP_TYPES and not snap.get("_core_objective_binding") else {}),
             }
         )
     return steps[:20]
+
+
+def _write_inputs(config: dict[str, Any]) -> dict[str, Any]:
+    """What a planned write will send, so the approver can see the record and the new value before deciding.
+
+    Only values fixed in the run's own definition; an input an earlier step will supply is named, not guessed.
+    """
+    from app.services.gate_write_seal import ROUTING_KEYS
+
+    fixed = config.get("params") if isinstance(config.get("params"), dict) else config.get("args")
+    fixed = fixed if isinstance(fixed, dict) else {}
+    later = config.get("param_sources") or config.get("paramSources")
+    later = later if isinstance(later, dict) else {}
+    return {
+        "arguments": {str(k): v for k, v in fixed.items() if k not in ROUTING_KEYS and k not in later},
+        "inputs_from_steps": sorted(str(k) for k in later if k not in ROUTING_KEYS),
+    }
 
 
 def _connector_steps(item: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
@@ -314,18 +363,7 @@ def enrich_decision_queue(
         for d in ds
         if d.get("approver_id") and str(d.get("approver_id")) not in labels
     }
-    if missing_names:
-        try:
-            for user in _rows(
-                client.table("users").select("id, email, full_name").in_("id", sorted(missing_names)).execute()
-            ):
-                uid = str(user.get("id") or "")
-                name = str(user.get("full_name") or "").strip()
-                email = str(user.get("email") or "").strip()
-                if uid and (name or email):
-                    labels[uid] = name or email.split("@")[0].replace(".", " ").replace("_", " ").title()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("decision_queue approver lookup failed org=%s error=%s", org_id, exc)
+    labels.update(member_labels(client, missing_names))
 
     for item in workflow_items:
         run_id = str(item.get("id"))
