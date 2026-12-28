@@ -1824,7 +1824,26 @@ def quiet_goal(case: dict) -> dict:
     return out
 
 
-def load(count: int) -> None:
+def cpu_seconds(pid: int) -> float:
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+class Cores:
+    """How many processor cores the API kept busy meanwhile. One Python process can use little more than one."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def __enter__(self) -> "Cores":
+        self.began, self.used = time.time(), cpu_seconds(self.pid)
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.cores = round((cpu_seconds(self.pid) - self.used) / (time.time() - self.began), 2)
+
+
+def load(stack: Stack, count: int) -> None:
     with ThreadPoolExecutor(4) as pool:
         cases = list(pool.map(lambda _: saved_goal(), range(2 * count + 3)))
     alone, beside, (loud, watched, dropped) = cases[:count], cases[count:-3], cases[-3:]
@@ -1838,10 +1857,16 @@ def load(count: int) -> None:
     for case in (watched, dropped):  # Two more Goals wait for approval through the busy phase.
         call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"], body={"revisionId": case["revision"]})
         case["run"] = runs_of(case)[0]["run_id"]
-    samples = {"alone": [quiet_goal(case) for case in alone]}
+    with Cores(stack.api.pid) as quiet_cores:
+        samples = {"alone": [quiet_goal(case) for case in alone]}
     busy = Busy(loud)
     with busy:
-        samples["beside_busy"] = [quiet_goal(case) for case in beside]
+        # What holds Python's one interpreter lock, sampled for 45 seconds of the busy phase.
+        spy = subprocess.Popen([str(Path(sys.executable).with_name("py-spy")), "record", "--gil", "--nonblocking", "-r", "50", "-d", "45",
+                                "-f", "raw", "-o", str(OUT / "profile.txt"), "--pid", str(stack.api.pid)],
+                               stdout=subprocess.DEVNULL, stderr=(OUT / "py-spy.log").open("w"))
+        with Cores(stack.api.pid) as busy_cores:
+            samples["beside_busy"] = [quiet_goal(case) for case in beside]
         reset_ticket()
         result["stranger"] = attempts(watched, stranger, watched["run"])
         cancelled = call("POST", f"/api/runs/{dropped['run']}/cancel", dropped["requester"], org=dropped["org"], body={}, ok=None)
@@ -1851,6 +1876,8 @@ def load(count: int) -> None:
             time.sleep(0.5)
     result["cancelled"] = {"cancel": [cancelled.status_code, cancelled.text[:300]], "late_approval": [late.status_code, late.text[:300]],
                            "runs": runs_of(dropped), "writes": writes_of(dropped), "receipts": receipts_of(dropped)}
+    result["profile_exit"] = spy.wait(120)
+    result["api_cores_used"] = {"alone": quiet_cores.cores, "beside_busy": busy_cores.cores, "machine": os.cpu_count()}
     result["busy"] = busy.told()
     result["samples"] = samples
     result["quiet"] = {phase: {"reads": spread([s for q in got for s in q["reads"]]),
@@ -1860,7 +1887,7 @@ def load(count: int) -> None:
     keys = {table: [c["key"] or "" for c in charged] for table, charged in charges_of(loud).items()}
     result["busy_charges"] = {"runs": len(made), **{t: len(k) for t, k in keys.items()}}
     save()
-    print(json.dumps({k: result[k] for k in ("quiet", "busy", "busy_charges")}, indent=1), flush=True)
+    print(json.dumps({k: result[k] for k in ("quiet", "busy", "busy_charges", "api_cores_used", "profile_exit")}, indent=1), flush=True)
 
     every = samples["alone"] + samples["beside_busy"]
     check("every_quiet_goal_finished_once", len(every) == 2 * count and all(
@@ -1889,7 +1916,7 @@ def main() -> None:
         if sys.argv[1] == "normal":
             normal(int(sys.argv[2]))
         elif sys.argv[1] == "load":
-            load(int(sys.argv[2]))
+            load(stack, int(sys.argv[2]))
         else:
             {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
              "revoked": lambda: revoked(stack), "sync": sync,

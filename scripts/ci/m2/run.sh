@@ -32,6 +32,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$j/browsers"
 (
   python -m venv --copies "$j/venv"
   "$j/venv/bin/pip" install -q --no-cache-dir -r "$j/src/backend/requirements.txt" 'psycopg[binary]==3.2.9'
+  if [[ $1 == load ]]; then "$j/venv/bin/pip" install -q --no-cache-dir py-spy==0.4.1; fi
 ) >"$j/pip.log" 2>&1 &
 pip=$!
 (
@@ -97,6 +98,7 @@ rc=0
 journey seed "$1"
 journey "$@" || rc=$?
 sudo cp "$j/out/evidence.json" "$evidence/evidence.json" || rc=1
+for extra in profile.txt py-spy.log; do if sudo test -f "$j/out/$extra"; then sudo cp "$j/out/$extra" "$evidence/"; fi; done
 sudo chown "$(id -u)" "$evidence"/*
 { git rev-parse HEAD 'HEAD^{tree}'; } >"$evidence/source.txt"
 for user in "${users[@]}"; do
