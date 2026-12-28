@@ -317,7 +317,7 @@ const CORE_STATE: Record<string, { label: string; tone: FlowTone }> = {
   trace: { label: "Working", tone: "brand" },
   "flow-inward": { label: "Learning", tone: "brand" },
   resolved: { label: "Learning", tone: "brand" },
-  "pending-approval": { label: "Waiting on you", tone: "approval" },
+  "pending-approval": { label: "Waiting for approval", tone: "approval" },
   "low-confidence": { label: "Low confidence", tone: "approval" },
   idle: { label: "Idle", tone: "approval" },
 }

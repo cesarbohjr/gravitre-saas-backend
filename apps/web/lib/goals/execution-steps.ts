@@ -18,7 +18,7 @@ export function executionStepView(step: ObjectiveExecutionStep): ExecutionStepVi
   switch (step.state) {
     case "started": {
       const status = String(step.runStatus ?? "").toLowerCase()
-      if (status.includes("approval")) return { label: "Started, waiting for your approval", detail: null, tone: "wait" }
+      if (status.includes("approval")) return { label: "Started, waiting for approval", detail: "Nothing changes until someone who can approve it decides. The run is in this goal's ledger.", tone: "wait" }
       return { label: "Run started", detail: null, tone: "wait" }
     }
     case "existing_execution":
@@ -28,7 +28,7 @@ export function executionStepView(step: ObjectiveExecutionStep): ExecutionStepVi
     case "runnable":
       return { label: "Ready, not started", detail: reason, tone: "wait" }
     case "needs_setup":
-      return { label: "Not started: the Play isn't installed", detail: null, tone: "stop" }
+      return { label: "Not started: the Play isn't installed", detail: "Open the Play to install it if you want this step too.", tone: "stop" }
     case "needs_action_mode":
       return { label: "Not started: the Play isn't allowed to act", detail: "Set it to act with approval or within policy.", tone: "stop" }
     case "needs_member_input":
@@ -49,6 +49,12 @@ export function executionStepView(step: ObjectiveExecutionStep): ExecutionStepVi
 /** A step's display name. A plan-level answer (no Play) reads as "This plan". */
 export function stepName(step: ObjectiveExecutionStep): string {
   return step.name?.trim() || "This plan"
+}
+
+/** Core's steps in the order a person needs them: what started, then what they can fix, then Plays nobody installed. */
+export function startedFirst(steps: ObjectiveExecutionStep[]): ObjectiveExecutionStep[] {
+  const rank = (s: ObjectiveExecutionStep) => (s.state === "started" ? 0 : s.state === "existing_execution" ? 1 : s.state === "needs_setup" ? 3 : 2)
+  return [...steps].sort((a, b) => rank(a) - rank(b))
 }
 
 /** What Core did with one attempt, as one headline. */

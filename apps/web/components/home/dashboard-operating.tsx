@@ -29,7 +29,7 @@ export function dashboardStatusLine(data: HomeDashboardData): { text: string; to
     parts.push(`${data.agentStatusCounts?.processing ?? 0} of ${data.agentTotal} agents executing`)
   }
   if (data.pendingApprovals > 0) {
-    parts.push(`${data.pendingApprovals} waiting on you`)
+    parts.push(`${data.pendingApprovals} pending decision${data.pendingApprovals === 1 ? "" : "s"}`)
   }
   if (data.metrics.totalRuns != null) {
     parts.push(`${data.metrics.totalRuns} runs in range`)

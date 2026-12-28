@@ -63,6 +63,7 @@ import {
   collectRunSystems,
   lastCompletedStepSummary,
   runDetailRefreshInterval,
+  isPlaceholderTitle,
   runOutcomeHeadline,
   rollbackRunReceipt,
   compensationForContext,
@@ -74,10 +75,23 @@ import {
   refreshRunEvidence,
 } from "@/lib/runs/run-outcome-display"
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Textarea } from "@/components/ui/textarea"
+import { changeNeverStarted, everyStepRecorded, runChange } from "@/lib/planned-change"
+import {
   isApprovalWait,
   noOutcomeDetail,
   outcomeCheck,
   runArtKind,
+  runDidWork,
   runExecutionLead,
   runReachedOutcome,
   runStatusLabel,
@@ -90,6 +104,18 @@ import "@/components/workspace/ops-v4.css"
 import "@/components/workspace/automate-v1.css"
 import "@/components/runs/run-outcome.css"
 
+/** Core's refusal once a membership has ended. */
+const ACCESS_LOST = /no longer have access/i
+/** The pressed button is gone, so focus goes to what replaced it. */
+const accessLostRef = (node: HTMLElement | null) => { node?.focus() }
+
+/** Who started the run, by name. An account id means nothing to a person, so it's never shown. */
+function startedBy(run: Pick<RunView, "triggeredBy" | "triggeredByName">, viewerId: string): string {
+  if (run.triggeredBy === viewerId) return "Started by you"
+  if (run.triggeredByName) return `Started by ${run.triggeredByName}`
+  return /^[0-9a-f-]{36}$/i.test(run.triggeredBy) ? "Started by a teammate" : `Triggered by ${run.triggeredBy}`
+}
+
 /** The element that says why Approve is unavailable while the exact writes aren't shown. */
 const WRITES_GATE_REASON_ID = "proposed-writes-gate-reason"
 
@@ -98,6 +124,15 @@ type StepStatus = ExecutionStepView["status"]
 interface RunView {
   /** Core's in-run approval context (run parameters), read for the writes the gate seals. */
   approvalContext?: unknown
+  /** The exact change this run was built to make, in words. */
+  plannedChange?: string | null
+  /** The run stopped before that change was attempted. */
+  changeNotStarted?: boolean
+  /** False when a planned step has no record, so it may still be waiting to run. */
+  everyStepRecorded?: boolean
+  goalId?: string
+  triggeredByName?: string | null
+  rejection?: NonNullable<RunDetailResponse["run"]["rejection"]>
   id: string
   workflowId: string
   workflowName: string
@@ -118,6 +153,7 @@ interface RunView {
   fromGoal?: boolean
   /** Core's answer on whether this person may approve the waiting run. Left out when it isn't known. */
   viewerCanApprove?: boolean
+  planChanged?: boolean
   /** A Goal run for which Core couldn't say whether this person may approve it. */
   approverUnknown?: boolean
 }
@@ -178,6 +214,8 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       inputSnapshot: step.inputSnapshot ?? null,
       outputSnapshot: step.outputSnapshot ?? null,
       isRetryable: step.isRetryable,
+      // Same as Core's own check: sent, or cut off, without saying whether it took effect.
+      unconfirmed: step.errorCode === "outcome_uncertain" || (step.errorCode === "interrupted" && step.isRetryable !== true),
     }
   })
 
@@ -217,7 +255,16 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       conversationId,
       approvalContext: parameters.approval_context,
       fromGoal: Boolean(parameters._core_objective_environment),
+      goalId: parameters._core_objective_environment
+        ? String((parameters.play as { objective_id?: string } | undefined)?.objective_id ?? "") || undefined
+        : undefined,
+      plannedChange: runChange(definition),
+      changeNotStarted: changeNeverStarted(definition, steps),
+      everyStepRecorded: everyStepRecorded(definition, countedSteps.map((s) => s.name)),
+      triggeredByName: rawRun.triggeredByName ?? null,
+      rejection: rawRun.rejection ?? undefined,
       viewerCanApprove: rawRun.viewerCanApprove ?? undefined,
+      planChanged: rawRun.planChanged === true,
       approverUnknown: rawRun.viewerCanApprove == null && Boolean(parameters._core_objective_environment),
     },
     steps,
@@ -374,9 +421,12 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const canResumePaused = run.status === "paused"
   const canCompensate = run.status === "failed" && isAdmin
   // Core says this person can't approve it, for example because they asked for it. Reject stays available.
-  const approverElsewhere = run.viewerCanApprove === false
-  const canResolveGraphApproval = run.status === "awaiting_approval" && isAdmin
-  const canResolveExecuteApproval = run.status === "pending_approval" && isAdmin
+  // Out of date is the same for everyone: an approval can no longer start this run, and only rejecting it helps.
+  const approverElsewhere = run.viewerCanApprove === false || Boolean(run.planChanged)
+  /** Core's own words once it says this person was removed: nothing on this page can be decided after that. */
+  const [accessLost, setAccessLost] = useState<string | null>(null)
+  const canResolveGraphApproval = run.status === "awaiting_approval" && isAdmin && !accessLost
+  const canResolveExecuteApproval = run.status === "pending_approval" && isAdmin && !accessLost
 
   const { data: approvalBatchData, error: approvalBatchError, mutate: mutateApprovalBatch } = useSWR<{ batch: ApprovalBatchView | null }>(
     data && canResolveGraphApproval ? [`/api/workflows/runs/${id}/approval-batch`, identity.key] as const : null,
@@ -420,7 +470,11 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const businessOutcome = data && !businessOutcomeError && outcomeMatchesRun(projected, id, scope)
     ? projected
     : undefined
-  const displayedOutcome = businessOutcome ? presentRunOutcomeProjection(businessOutcome) : undefined
+  // Before any step ran there is nothing the run can have reported.
+  const didWork = runDidWork(run.status, steps)
+  // The run ended before its change was attempted: there is no result to report and nothing to undo.
+  const stoppedBeforeChange = Boolean(run.changeNotStarted) && ["failed", "cancelled", "rejected"].includes(run.status)
+  const displayedOutcome = businessOutcome && didWork && !stoppedBeforeChange ? presentRunOutcomeProjection(businessOutcome) : undefined
   const projectionExport = businessOutcome ? formatRunOutcomeProjection(businessOutcome) : null
   const durableEffects = businessOutcome && !businessOutcomeError && scope.isCurrent?.()
     ? scopedDurableEffects(businessOutcomePayload?.durableEvidence, data?.run, id, scope)
@@ -532,6 +586,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       if (receipt.failed) toast.error(receipt.message)
       else toast.message(receipt.message)
       await refreshRunEvidence(mutate, refreshOutcome)
+      // The button may be gone now; if so, focus goes to the new result.
+      decidedHereRef.current = true
     } catch (err) {
       if (!canActInCurrentScope()) return
       toast.error("Step retry failed", {
@@ -624,7 +680,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     toast[receipt.tone](receipt.title, { description: receipt.description })
   }
 
-  const handleGraphApproval = async (decision: "approved" | "rejected") => {
+  const handleGraphApproval = async (decision: "approved" | "rejected", comment?: string) => {
     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "single") return
     // Backstop for the button: never approve writes that weren't shown in full.
     if (decision === "approved" && (writesGateClosed || targetGateClosed)) return
@@ -637,6 +693,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     try {
       const result = await workflowsApi.resumeRun(id, {
         decision,
+        ...(comment ? { comment } : {}),
         ...(decision === "approved" && targetOffer.state === "ready" ? { targetConfirmation: targetOffer.selection } : {}),
       }, scope)
       if (!canActInCurrentScope()) return
@@ -647,6 +704,11 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       if (unconfirmedDecisions.hold(id, err)) return
       // Core refused: no decision was made here. (A held, unconfirmed decision keeps the mark.)
       decidedHereRef.current = false
+      if (err instanceof Error && ACCESS_LOST.test(err.message)) {
+        setAccessLost(err.message)
+        void mutate().catch(() => undefined)
+        return
+      }
       toast.error("Could not resolve approval", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -686,6 +748,11 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       if (unconfirmedDecisions.hold(id, err)) return
       // Core refused: no decision was made here. (A held, unconfirmed decision keeps the mark.)
       decidedHereRef.current = false
+      if (err instanceof Error && ACCESS_LOST.test(err.message)) {
+        setAccessLost(err.message)
+        void mutate().catch(() => undefined)
+        return
+      }
       toast.error("Could not submit batch approval", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -695,7 +762,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     }
   }
 
-  const handleExecuteApproval = async (decision: "approved" | "rejected") => {
+  const handleExecuteApproval = async (decision: "approved" | "rejected", comment?: string) => {
     if (!canActInCurrentScope() || !canResolveExecuteApproval || unconfirmedDecisions.has(id)) return
     if (!isAdmin) {
       toast.error("Admin access required to approve execute runs")
@@ -708,7 +775,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     try {
       const result = decision === "approved"
         ? await approvalsApi.approve(id, undefined, scope)
-        : await approvalsApi.reject(id, undefined, scope)
+        : await approvalsApi.reject(id, comment ? { comment } : undefined, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
       await Promise.allSettled([mutate()])
@@ -717,6 +784,11 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       if (unconfirmedDecisions.hold(id, err)) return
       // Core refused: no decision was made here. (A held, unconfirmed decision keeps the mark.)
       decidedHereRef.current = false
+      if (err instanceof Error && ACCESS_LOST.test(err.message)) {
+        setAccessLost(err.message)
+        void mutate().catch(() => undefined)
+        return
+      }
       toast.error("Approval action failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -726,6 +798,16 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       mutationLock.current = false
       setIsResolvingApproval(false)
     }
+  }
+
+  // The same question the Approvals page asks: a rejection ends the run, so it takes a reason and a second step.
+  const [rejectOpen, setRejectOpen] = useState(false)
+  const [rejectReason, setRejectReason] = useState("")
+  const confirmReject = () => {
+    const reason = rejectReason.trim()
+    if (!reason) return
+    setRejectOpen(false)
+    void (canResolveGraphApproval ? handleGraphApproval("rejected", reason) : handleExecuteApproval("rejected", reason))
   }
 
   const handleCancelRollback = () => {
@@ -744,11 +826,21 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
 
   const statusTone = runStatusTone(run.status)
   const storySteps = steps.map((step) => ({ name: step.name, status: step.status }))
+  const changeUnconfirmed = run.status === "verification_inconclusive" || steps.some((step) => step.unconfirmed)
+  // Finishing a partly completed run repeats only what failed. A fresh run would make the finished changes again.
+  // Offered only when it's the last step and everything else finished, so nothing else runs with it.
+  const recorded = steps.filter((step) => step.status !== "interrupted")
+  const partly = run.status === "partial_success"
+  const stepToFinish = partly && !changeUnconfirmed && recorded.at(-1)?.status === "failed" &&
+    recorded.slice(0, -1).every((step) => step.status === "completed") &&
+    run.everyStepRecorded ? recorded.at(-1) : undefined
   const check = outcomeCheck({
     loading: outcomeLoading,
     error: Boolean(businessOutcomeError),
     effects: durableEffects,
     hasProjection: Boolean(displayedOutcome),
+    unconfirmed: changeUnconfirmed,
+    onGoal: Boolean(run.goalId),
   })
   const heroLead = [
     runExecutionLead(run.status, storySteps),
@@ -786,7 +878,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       art={
         artKind === "decision-waiting" ? <ApprovalsArt waiting={1} />
           : artKind === "decision-done" ? <ApprovalsArt waiting={0} />
-            : <ActivityArt failed={artKind === "timeline-failed"} />
+            : <ActivityArt failed={artKind === "timeline-failed"} open={artKind === "timeline-open"} />
       }
       status={`${runStatusLabel(run.status)} · ${stepsDone} of ${run.stepsTotal} steps done`}
       tone={statusTone === "neutral" ? undefined : statusTone}
@@ -819,7 +911,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
           Cancel run
         </button>
       )}
-      {canRetry && (
+      {canRetryStep && stepToFinish && (
+        <button type="button" className="ov-btn sm" onClick={() => void handleRetryStep(stepToFinish.id)} disabled={isRetryingStep} aria-describedby="run-finish-note">
+          {isRetryingStep ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+          Retry the failed step
+        </button>
+      )}
+      {canRetry && !partly && !changeUnconfirmed && (
         <button
           type="button"
           className={cn("ov-btn sm", ["failed", "rejected", "cancelled"].includes(run.status) && "dark")}
@@ -830,6 +928,11 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
           Run again
         </button>
       )}
+      {run.goalId ? (
+        <Link className="ov-btn sm" href={`/goals/${encodeURIComponent(run.goalId)}`}>
+          Open the Goal
+        </Link>
+      ) : null}
       {run.conversationId ? (
         <Link className="ov-btn sm" href={`/ai?c=${encodeURIComponent(run.conversationId)}`}>
           Open conversation
@@ -870,8 +973,15 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     {/* eslint-disable-next-line @next/next/no-img-element -- static library scene */}
                     <img src="/illustrations/moment-error.svg" alt="" width={160} />
                     <b>Run details are unavailable</b>
-                    <span>{accessRemoved ? ACCESS_REMOVED_MESSAGE : "This run could not be loaded in this workspace. Check that the right workspace is selected."}</span>
-                    <button type="button" className="ov-btn sm" onClick={() => void mutate()}>Try again</button>
+                    {accessRemoved ? (
+                      // Found out by the page's own refresh: the decision buttons, and the focus on them, are gone. Trying again can't help.
+                      <span role="alert" tabIndex={-1} ref={accessLostRef}>{ACCESS_REMOVED_MESSAGE} Ask a workspace owner to add you again, or switch to another workspace.</span>
+                    ) : (
+                      <>
+                        <span>This run could not be loaded in this workspace. Check that the right workspace is selected.</span>
+                        <button type="button" className="ov-btn sm" onClick={() => void mutate()}>Try again</button>
+                      </>
+                    )}
                   </>
                 )}
               </div>
@@ -913,11 +1023,17 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   ? <span className="au-tag">{run.environment === "production" ? "Production" : "Staging"}</span>
                   : <span className="au-tag">Environment not reported</span>}
                 {showWorkflowName ? <span className="au-tag">{headerTitle}</span> : null}
-                <span>{run.isChatOrchestration ? "Started from chat" : `Triggered by ${run.triggeredBy}`}</span>
+                <span>{run.isChatOrchestration ? "Started from chat" : startedBy(run, identity.userId)}</span>
                 <span aria-hidden>·</span>
                 <code>{id}</code>
               </div>
               <p className="ov-lead">{heroLead}</p>
+              {run.plannedChange ? (
+                <p className="ro-change" data-testid="run-planned-change">
+                  <b>{approvalWaiting ? "If approved, this run will" : stoppedBeforeChange || (!didWork && ["rejected", "cancelled"].includes(run.status)) ? "Not done. This run was asked to" : didWork ? "This run was asked to" : "This run will"}</b>{" "}
+                  {run.plannedChange.charAt(0).toLowerCase() + run.plannedChange.slice(1)}.
+                </p>
+              ) : null}
               <div className="ov-stats">
                 <div className={cn("ov-stat", progressTone === "red" ? "red" : progressTone === "amber" ? "amber" : run.status === "completed" ? "green" : undefined)}>
                   <span className="v">
@@ -939,6 +1055,11 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 </div>
               </div>
               {heroActions}
+              {canRetryStep && stepToFinish ? (
+                <p id="run-finish-note" className="m">Retrying repeats only “{stepToFinish.name}”. The finished steps aren&apos;t done again.</p>
+              ) : partly && !changeUnconfirmed && !run.fromGoal ? (
+                <p className="m">Check what each step did below before you start this again. A new run repeats every step, including the finished ones.</p>
+              ) : null}
             </div>
           </section>
 
@@ -952,18 +1073,25 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 <div className="ov-band-l">
                   <PulseDot tone="approval" size="md" label="Approval required" />
                   <h2 id="run-approval-title">
-                    {!(canResolveGraphApproval || canResolveExecuteApproval) ? "Waiting for an admin to approve" : approverElsewhere ? "Waiting for an approver" : run.approverUnknown ? "This run needs approval" : "Your approval is needed"}
+                    {accessLost ? "You can't decide this any more" : !(canResolveGraphApproval || canResolveExecuteApproval) ? "Waiting for an admin to approve" : run.planChanged ? "This request is out of date" : approverElsewhere ? "Waiting for an approver" : run.approverUnknown ? "This run needs approval" : "Your approval is needed"}
                   </h2>
                 </div>
                 {awaitingStep ? <span className="note">Step: {awaitingStep.name}</span> : null}
               </div>
               <div className="ro-attn-body">
-                {!(canResolveGraphApproval || canResolveExecuteApproval) ? (
+                {accessLost ? (
+                  <p role="alert" tabIndex={-1} ref={accessLostRef}>{accessLost} To decide this, ask a workspace owner to add you again, or switch to another workspace.</p>
+                ) : !(canResolveGraphApproval || canResolveExecuteApproval) ? (
                   <p className="m">
-                    Only workspace admins can approve or reject this run. It continues automatically once one of them decides.
+                    Only workspace admins can approve or reject this run. Nothing changes until one of them decides.
                   </p>
+                ) : run.planChanged ? (
+                  <p>The goal&apos;s plan changed after this request was made, so approving it can&apos;t start it. Reject it, then start the new plan from the Goal.</p>
                 ) : approverElsewhere ? (
-                  <p>Someone else has to approve this run. Nothing changes until they do.</p>
+                  <p>
+                    {run.triggeredBy === identity.userId ? "You asked for this run, so someone else has to approve it." : "Someone else has to approve this run."}{" "}
+                    Nothing changes until they do. You can still reject it, and then nothing runs.
+                  </p>
                 ) : canResolveGraphApproval ? (
                   approvalBatch ? (
                     <p>Review each item below. Approved items continue; rejected items can go back to the agents that made them.</p>
@@ -979,7 +1107,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     </span>
                   ) : null
                 ) : (
-                  <p>This run needs an admin&apos;s approval before it can start. Approve to run it now, or reject to stop it.</p>
+                  <p>This run needs an admin&apos;s approval before it can start. Approve to run it now, or reject to stop it. Approving records your decision; this page then shows what the run did.</p>
                 )}
                 {canResolveGraphApproval && targetOffer.state === "ready" ? (
                   <label className="flex items-start gap-2">
@@ -1051,18 +1179,63 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       type="button"
                       className="ov-btn sm danger"
                       disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
-                      onClick={() => canResolveGraphApproval ? handleGraphApproval("rejected") : handleExecuteApproval("rejected")}
+                      onClick={() => { setRejectReason(""); setRejectOpen(true) }}
                     >
                       <XCircle className="h-4 w-4" />
                       Reject
                     </button>
                   </div>
                 )}
+                <AlertDialog open={rejectOpen} onOpenChange={setRejectOpen}>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Reject this request?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        {canResolveGraphApproval
+                          ? "This step won't be approved. What the run does next depends on how the workflow is set up. Say why; your reason is kept with this step."
+                          : `${run.plannedChange ? `${run.plannedChange}: this won't be done.` : "The run stops here."} Say why, so the person who asked knows what to change.`}
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <Textarea
+                      aria-label="Reason for rejecting"
+                      value={rejectReason}
+                      onChange={(event) => setRejectReason(event.target.value)}
+                      autoFocus
+                      rows={4}
+                    />
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction
+                        disabled={!rejectReason.trim()}
+                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        onClick={confirmReject}
+                      >
+                        Reject
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
             </section>
           )}
 
-          {runErrorSummary ? (
+          {run.rejection ? (
+            <section className="ov-panel ro-attn" aria-labelledby="run-rejected-title">
+              <div className="ov-band red">
+                <div className="ov-band-l">
+                  <span className="ov-dots" aria-hidden><i /><i /><i /></span>
+                  <h2 id="run-rejected-title">Why it was rejected</h2>
+                </div>
+              </div>
+              <div className="ro-attn-body">
+                <p>{run.rejection.reason ?? "No reason was recorded."}</p>
+                <p className="m">
+                  Rejected by {run.rejection.byId === identity.userId ? "you" : run.rejection.byName ?? "a teammate"}.
+                  {run.goalId ? " To ask for a different change, open the Goal and choose the ticket again." : ""}
+                </p>
+              </div>
+            </section>
+          ) : runErrorSummary ? (
             <section className="ov-panel ro-attn" aria-labelledby="run-error-title">
               <div className="ov-band red">
                 <div className="ov-band-l">
@@ -1151,7 +1324,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     // Core leaves the approval step unresolved on a rejected run; that step is where it was rejected.
                     const rejectedHere = run.status === "rejected" && step.stepType?.toLowerCase() === "approval" &&
                       ["pending", "awaiting_approval"].includes(step.status)
-                    const tone = rejectedHere ? "red" : stepTone(step.status)
+                    const tone = rejectedHere ? "red" : step.unconfirmed ? "amber" : stepTone(step.status)
                     const interrupted = step.status === "interrupted"
                     const laterAttempt = interrupted && step.supersededBy ? steps.find((s) => s.id === step.supersededBy) : undefined
                     return (
@@ -1181,7 +1354,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                           ) : null}
                         </div>
                         <div className="side">
-                          <span className={cn("ov-pill", tone)}>{rejectedHere ? "Rejected" : STEP_STATUS_LABELS[step.status]}</span>
+                          <span className={cn("ov-pill", tone)}>{rejectedHere ? "Rejected" : step.unconfirmed ? "Not confirmed" : STEP_STATUS_LABELS[step.status]}</span>
                           {detail.external ? (
                             <a className="ov-btn sm quiet" href={detail.external} target="_blank" rel="noopener noreferrer">
                               Open in source
@@ -1286,22 +1459,30 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       <b>Reported by the run</b>
                       <span className="ov-pill amber">Not independently checked</span>
                     </div>
-                    {displayedOutcome.title && displayedOutcome.title !== headline ? (
+                    {displayedOutcome.title && displayedOutcome.title !== headline && !isPlaceholderTitle(displayedOutcome.title) ? (
                       <span className="t">{displayedOutcome.title}</span>
                     ) : null}
-                    {displayedOutcome.sections?.summary ? <p>{displayedOutcome.sections.summary}</p> : null}
-                    <p className="m">
-                      This is the workflow&apos;s own summary of what it did. It is not independent proof of the result.
-                    </p>
+                    {changeUnconfirmed ? (
+                      <p>
+                        The connected app never confirmed the change, so Gravitre can&apos;t say whether it was made. Open the record there and check before you run it again.
+                      </p>
+                    ) : projectionExport === null ? (
+                      <p>
+                        {run.status === "partial_success" ? "The run reported the part it finished." : "The run says it finished its change."} It is not independent proof of the result. {run.goalId ? "Open the Goal to see whether the source system confirmed it." : "Check the record in the connected app before you rely on it."}
+                      </p>
+                    ) : (
+                      <>
+                        {displayedOutcome.sections?.summary ? <p>{displayedOutcome.sections.summary}</p> : null}
+                        <p className="m">
+                          This is the workflow&apos;s own summary of what it did. It is not independent proof of the result.
+                        </p>
+                      </>
+                    )}
                     <details>
                       <summary>Full outcome record</summary>
                       <BusinessOutcomeView outcome={displayedOutcome} density="timeline" />
                     </details>
-                    {projectionExport === null ? (
-                      <p className="m">
-                        This summary can&apos;t be copied: it claims a verification that has no independent record behind it.
-                      </p>
-                    ) : (
+                    {projectionExport === null ? null : (
                       <div>
                         <button
                           type="button"
@@ -1398,7 +1579,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                               ) : grammarKey === "verified" ? (
                                 <EvidenceChip label="Verified" tone="evidence" />
                               ) : grammarKey === "failed" ? (
-                                <EvidenceChip label="Failed" tone="error" />
+                                <EvidenceChip label={step.unconfirmed ? "Not confirmed" : "Failed"} tone={step.unconfirmed ? "waiting" : "error"} />
                               ) : (
                                 <span className="rounded-[var(--np-radius-md)] bg-[color:var(--g-surface-1)] px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                   {STEP_STATUS_LABELS[step.status]}
@@ -1439,7 +1620,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
             </div>
           </details>
 
-          <section className="ov-panel" aria-labelledby="run-recover-title">
+          {didWork && !(stoppedBeforeChange && run.fromGoal) ? <section className="ov-panel" aria-labelledby="run-recover-title">
             <div className="ov-band">
               <div className="ov-band-l">
                 <RotateCcw className="h-4 w-4" aria-hidden />
@@ -1527,7 +1708,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 </div>
               )}
             </div>
-          </section>
+          </section> : null}
         </div>
       </WsPage>
     </AppShell>

@@ -78,7 +78,7 @@ export function AiCompactStart({
         <p className="flex items-center gap-1.5 text-xs leading-relaxed text-[color:var(--g-text-muted)]">
           <ShieldCheck className="size-3.5 shrink-0 text-[color:var(--g-signal)]" aria-hidden />
           {pending > 0
-            ? `${pending} waiting for your approval. Nothing changes without it.`
+            ? `${pending} pending ${pending === 1 ? "decision" : "decisions"}. Nothing changes until it's approved.`
             : "Reads what you can see. Asks before changing anything."}
         </p>
       </div>
@@ -135,7 +135,7 @@ export function AiStartingState({
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="size-3.5 text-[color:var(--g-signal)]" aria-hidden />
               <span>
-                <span className="tabular-nums">{pending}</span> waiting for your approval
+                <span className="tabular-nums">{pending}</span> pending {pending === 1 ? "decision" : "decisions"}
               </span>
             </span>
           ) : null}

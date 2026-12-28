@@ -328,7 +328,7 @@ export function attentionItems({
   if (runs > 0) {
     items.push({
       id: "approvals",
-      text: runs === 1 ? "A workflow run is waiting for your approval" : `${runs} workflow runs are waiting for your approval`,
+      text: runs === 1 ? "A workflow run is waiting for approval" : `${runs} workflow runs are waiting for approval`,
       actionLabel: "Review",
       href: routes.approvals,
       tone: "warning",

@@ -42,6 +42,7 @@ import {
   shouldUsePipecatVoice,
 } from "@/lib/pipecat-voice-client"
 import {
+  microphoneErrorMessage,
   acquireVoiceMicrophoneStream,
   createVoiceMicCapture,
   type VoiceMicProcessorHandle,
@@ -2244,9 +2245,9 @@ export function useVoiceDuplexSession(options: Options) {
       activeRef.current = false
       setIsActive(false)
       setPresence("error")
-      optsRef.current.onError?.(
-        err instanceof Error ? err.message : "Microphone permission denied",
-      )
+      const reason = err instanceof Error ? err.message : microphoneErrorMessage(err)
+      setLastServerError(reason)
+      optsRef.current.onError?.(reason)
     } finally {
       startupPlayer?.abandon()
       if (pendingPcmStartupRef.current === startupPlayer) pendingPcmStartupRef.current = null
@@ -2413,9 +2414,9 @@ export function useVoiceDuplexSession(options: Options) {
         activeRef.current = false
         setIsActive(false)
         setPresence("error")
-        optsRef.current.onError?.(
-          err instanceof Error ? err.message : "Microphone permission denied",
-        )
+        const reason = err instanceof Error ? err.message : microphoneErrorMessage(err)
+        setLastServerError(reason)
+        optsRef.current.onError?.(reason)
       }
     } catch (err) {
       if (startupEpoch !== startupEpochRef.current) return

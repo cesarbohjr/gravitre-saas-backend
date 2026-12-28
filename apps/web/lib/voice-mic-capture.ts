@@ -322,6 +322,22 @@ export function updateSpeechGate(
   return gate
 }
 
+/** What to do when the browser won't give a microphone. Its own text ("Requested device not found") says neither. */
+export function microphoneErrorMessage(err: unknown): string {
+  switch ((err as { name?: string } | null)?.name) {
+    case "NotAllowedError":
+    case "SecurityError":
+      return "Microphone access is blocked. Allow it for this site in your browser settings, then start voice again. You can also type instead."
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return "No microphone was found. Connect one, then start voice again. You can also type instead."
+    case "NotReadableError":
+      return "Another app may be using the microphone. Close it, then start voice again. You can also type instead."
+    default:
+      return "The microphone couldn't be started. Try again, or type instead."
+  }
+}
+
 export async function acquireVoiceMicrophoneStream(options: {
   flags: VoiceMicPhase1Flags
   deviceId?: string | null
@@ -339,14 +355,14 @@ export async function acquireVoiceMicrophoneStream(options: {
   let stream: MediaStream
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: constraints })
-  } catch (err) {
-    if (constraints.deviceId) {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: buildMicAudioConstraints(options.flags, { profileOverride: options.profileOverride }),
-      })
-    } else {
-      throw err
+  } catch (first) {
+    const fail = (err: unknown): never => {
+      throw Object.assign(new Error(microphoneErrorMessage(err)), { name: (err as { name?: string } | null)?.name ?? "Error", cause: err })
     }
+    if (!constraints.deviceId) return fail(first)
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: buildMicAudioConstraints(options.flags, { profileOverride: options.profileOverride }),
+    }).catch(fail)
   }
   const track = stream.getAudioTracks()[0]
   const effective = readEffectiveMicSettings(track)

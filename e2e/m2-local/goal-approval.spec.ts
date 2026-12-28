@@ -61,6 +61,11 @@ async function decide(page: Page, button: "Reject") {
   await expect(page.locator("main")).toContainText("Waiting for approval", { timeout: 180_000 })
   await expect(control).toBeEnabled({ timeout: 60_000 })
   await control.click()
+  if (button === "Reject") {
+    const dialog = page.getByRole("alertdialog")
+    await dialog.getByLabel("Reason for rejecting").fill("Not the right change for this ticket.")
+    await dialog.getByRole("button", { name: "Reject", exact: true }).click()
+  }
   await expect.poll(() => sent.length, { timeout: 60_000 }).toBeGreaterThan(0)
   await page.waitForTimeout(1_500)
   return { sent, shown: (await page.locator("body").innerText()).slice(0, 6000) }

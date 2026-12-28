@@ -67,7 +67,7 @@ describe("M1 consumer view on a MOCK fixture", () => {
     expect(v.assistantLabel).toBe("Needs approval")
     expect(v.announcesCompletion).toBe(false)
     expect(v.goalsWithRun).toEqual([GOAL])
-    expect(v.goals.find((g) => g.goalId === GOAL)!.runRows).toEqual([{ kind: "approval", label: "Waiting on your approval" }])
+    expect(v.goals.find((g) => g.goalId === GOAL)!.runRows).toEqual([{ kind: "approval", label: "Waiting for approval" }])
   })
 
   it("after write verification but before SLA measurement: the write is complete, the Goal total hasn't moved", () => {

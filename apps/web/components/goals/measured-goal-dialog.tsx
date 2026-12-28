@@ -70,7 +70,7 @@ export function MeasuredGoalDialog({ scope, open, onOpenChange, onChanged }: Pro
       const saved = await objectivesApi.create(words, scope)
       onChanged()
       onOpenChange(false)
-      router.push(`/goals/${encodeURIComponent(saved.objectiveId)}`)
+      router.push(`/goals/${encodeURIComponent(saved.objectiveId)}?saved=1`)
     } catch (err) {
       const failure = classifyWriteFailure(err)
       if (failure.kind === "refused" || failure.kind === "not_sent") {
@@ -131,7 +131,10 @@ export function MeasuredGoalDialog({ scope, open, onOpenChange, onChanged }: Pro
               <dt className="font-medium">Counts as</dt>
               <dd>{ready.counts}</dd>
               <dt className="font-medium">Target</dt>
-              <dd>{ready.target ?? "No single number stated"}</dd>
+              <dd>
+                {ready.target ?? "No single number stated"}
+                {ready.relative ? <span className="block">If you meant reaching {ready.relative}, change your goal to say “to {ready.relative}” and review again.</span> : null}
+              </dd>
               <dt className="font-medium">Today</dt>
               <dd>{ready.baseline}</dd>
             </dl>
@@ -139,6 +142,7 @@ export function MeasuredGoalDialog({ scope, open, onOpenChange, onChanged }: Pro
               <h3 id={`${field}-options`} className="text-base font-semibold">
                 {ready.options.length ? `Options in this plan (${ready.options.length})` : "No option is available yet"}
               </h3>
+              {ready.options.length ? <p className="text-sm">Each option is a Play: a ready-made job Gravitre can run for you. After saving, you decide what to start.</p> : null}
               <ul className="divide-y divide-divide">
                 {ready.options.map((option) => (
                   <li key={option.playKey} className="space-y-1 py-3">

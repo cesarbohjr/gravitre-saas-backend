@@ -1,7 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { useId, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { TICKET_STATUS_ACTION, ticketStatusChange } from "@/lib/planned-change"
 import useSWR from "swr"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AppShell } from "@/components/gravitre/app-shell"
@@ -24,6 +25,7 @@ import {
   filterLedger,
   INCOMPLETE_LABEL,
   LEDGER_FILTERS,
+  decisionHref,
   ledgerNotes,
   nextAction,
   STOP_TITLE,
@@ -184,12 +186,12 @@ function runDetail(run: LedgerRun): string {
   if (run.kind === "flagged") return "Held for review before anything more happens. Nothing is counted until then."
   if (run.kind === "interrupted")
     return "Some steps ran before it stopped. Nothing is counted, and Gravitre doesn't retry it on its own."
-  if (run.proofUnknown) return "No proof could be read for this run yet."
   if (run.kind === "approval")
     return run.viewerCanApprove === true
       ? run.pendingApprovalIds.length > 0 ? "Nothing changes until you approve." : "Nothing changes until it's approved. Open the run to see the decision."
       : run.viewerCanApprove === false ? "Someone else has to decide this one. Nothing changes until it's approved." : "Nothing changes until it's approved."
   if (run.kind === "declined") return "Nothing more runs. A declined decision is never retried."
+  if (run.proofUnknown) return "No proof could be read for this run yet."
   return "Not counted until the source system confirms a change."
 }
 
@@ -206,10 +208,10 @@ function NextStepBody({ action, onStart }: { action: NextAction; onStart: () => 
       </Link>
     )
   }
-  if (action.kind === "start" && action.title === "Start the plan") {
+  if (action.kind === "start" && action.cta) {
     return (
       <button type="button" className="gv-btn" onClick={onStart}>
-        Go to the plan
+        {action.cta}
       </button>
     )
   }
@@ -279,7 +281,7 @@ function LedgerSection({ runs, available, notes }: { runs: LedgerRun[]; availabl
           <ol className="gl-list" aria-label={`${LEDGER_FILTERS[filter]} ledger entries`}>
             {visible.map((run) => {
               const at = runTime(run)
-              const href = run.kind === "approval" && run.viewerCanApprove === true && run.pendingApprovalIds.length === 1 ? `/approvals?id=${encodeURIComponent(run.pendingApprovalIds[0])}` : run.href
+              const href = run.kind === "approval" && run.viewerCanApprove === true && run.pendingApprovalIds.length > 0 ? decisionHref(run) : run.href
               return (
                 <li key={run.runId} className="gl-entry" data-kind={run.kind}>
                   {at ? <time dateTime={at}>{whenLabel(at)}</time> : <span className="gl-when" aria-hidden="true" />}
@@ -354,6 +356,16 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
     { refreshInterval: 60_000, keepPreviousData: false },
   )
   const data = goalAccessRefused(error) ? undefined : loaded
+  // Arriving from "Save this goal": say so once, and put focus on the title so the keyboard starts here.
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
+  const [justSaved, setJustSaved] = useState(false)
+  const isLoaded = Boolean(data)
+  useEffect(() => {
+    if (!isLoaded || new URLSearchParams(window.location.search).get("saved") !== "1") return
+    window.history.replaceState(window.history.state, "", window.location.pathname)
+    setJustSaved(true)
+    titleRef.current?.focus()
+  }, [isLoaded])
   const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
   const display = objectiveMeasurement(data, primary, Boolean(error))
   const runs = useMemo(() => buildLedger(data?.linkedRecords), [data?.linkedRecords])
@@ -364,7 +376,21 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
   const share = data ? currentShare(data) : null
   const confirmed = data ? attributedValue(data, data.metricKey) : null
   const measures = data ? measurementStatus(data) : null
-  const goToPlan = () => document.getElementById("plan-actions")?.scrollIntoView({ behavior: "smooth", block: "center" })
+  // Focus moves with the scroll, so the next Tab lands on the plan's own controls.
+  const goToPlan = () => {
+    const plan = document.getElementById("plan-actions")
+    plan?.scrollIntoView({ behavior: "smooth", block: "start" })
+    plan?.focus({ preventScroll: true })
+  }
+  // Core starts a saved plan once. After that, another change needs a new plan.
+  const alreadyStarted = Boolean(data?.revisionId && runs.some((r) => r.planRevisionId === data.revisionId))
+  // The Play this plan would start next, when that's certain. Core runs one at a time per Play.
+  const readySteps = data?.plan.filter((step) => step.status === "ready" && step.measurementEligibility !== "advisory") ?? []
+  const nextPlay = data?.confirmedInput?.playKey ?? (readySteps.length === 1 ? readySteps[0].playKey : null)
+  const openRun = runs.find((r) => ["approval", "in_progress", "awaiting", "paused"].includes(r.kind)) ?? null
+  const needsTicket = data && !data.confirmedInput && data.planHistory?.[0]?.reason !== "confirmed_capability_input"
+    ? data.plan.find((s) => s.status === "ready" && Object.values(s.capabilityActions ?? {}).includes(TICKET_STATUS_ACTION))?.name ?? null : null
+  const change = data?.confirmedInput ? ticketStatusChange(data.confirmedInput.action, data.confirmedInput.ticketId, data.confirmedInput.status) : null
   const unit = primary?.unit
   const currency = data?.currentCurrency ?? (data?.targetWindow ? null : primary?.currency)
   const targetCurrency = unit === "currency" ? data?.targetCurrency : currency
@@ -394,7 +420,8 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
             <span aria-hidden>/</span>
             <span>{data ? humanizeMetricKey(data.metricKey) : "Goal"}</span>
           </nav>
-          <h1 className="gl-title">{data?.statement ?? "Goal"}</h1>
+          <h1 className="gl-title" ref={titleRef} tabIndex={-1}>{data?.statement ?? "Goal"}</h1>
+          {justSaved ? <p className="gl-status">Goal saved. Nothing has started yet.</p> : null}
           {statusNote ? <p className="gl-status">{statusNote}</p> : null}
           <p role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-testid="goal-announcer">
             {announcement}
@@ -505,7 +532,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                 <section id="plan" aria-labelledby="goal-plan">
                   <div className="gl-sec-head">
                     <h2 id="goal-plan">Plan</h2>
-                    <p>Proposed steps. Nothing here has run until it appears in the ledger.</p>
+                    <p>Proposed steps. Each one is a Play: a ready-made job Gravitre can run for you. Nothing here has run until it appears in the ledger.</p>
                   </div>
                   <div className="gv-card">
                     {data.plan.length === 0 ? (
@@ -550,8 +577,8 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       </ol>
                     </details>
                   ) : null}
-                  <div id="plan-actions" className="mt-4">
-                    {!researchReview ? <ObjectiveTicketInput key={`ticket-${data.objectiveId}`} progress={data} scope={scope} onChanged={() => void mutate()} /> : null}
+                  <div id="plan-actions" className="mt-4 outline-none" tabIndex={-1}>
+                    {!researchReview ? <ObjectiveTicketInput key={`ticket-${data.objectiveId}`} waitingRunHref={runs.find((r) => r.kind === "approval" && !r.planChanged)?.href} progress={data} scope={scope} onChanged={() => void mutate()} /> : null}
                     {researchReview ? <><ObjectiveResearchAction progress={data} scope={scope} onChanged={() => void mutate()} /><p>Research review required before starting another plan.</p></> : <ObjectivePlanActions
                       key={JSON.stringify([identity?.userId, identity?.workspace, data.objectiveId, data.revisionId])}
                       choices={data.plan.flatMap(step => {
@@ -564,7 +591,12 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       prepared={data.planHistory?.[0]?.reason === "confirmed_capability_input"}
                       strategyReviewRequired={data.strategyReviewRequired}
                       scope={scope}
-                      hasReadyStep={data.plan.some((step) => step.status === "ready" && step.measurementEligibility !== "advisory")}
+                      hasReadyStep={readySteps.length > 0}
+                      change={change}
+                      needsTicket={needsTicket}
+                      needsTicketBlocks={readySteps.length === 1 && readySteps[0].name === needsTicket}
+                      alreadyStarted={alreadyStarted}
+                      priorRun={openRun ? { href: openRun.href, open: true, outdated: openRun.planChanged, blocks: Boolean(nextPlay) && openRun.playKey === nextPlay } : runs[0] ? { href: runs[0].href, open: false } : null}
                       onChanged={() => void mutate()}
                     />}
                   </div>
@@ -610,7 +642,10 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                     {humanizeMetricKey(data.metricKey)} over the {windowLabel}, read from the source system. A run that finishes is not a result; an
                     action counts only once the source system shows the change.
                   </p>
-                  {data.truthRule ? <p>{data.truthRule}</p> : null}
+                  {/* Core's rule for a dated goal is written for the assistant and names its fields, so it's said in plain words here. */}
+                  {data.targetWindow
+                    ? <p>Other workspace numbers on this page are context only, not evidence for this goal. A value nobody has measured is shown as unknown, never as zero.</p>
+                    : data.truthRule ? <p>{data.truthRule}</p> : null}
                 </section>
                 <section className="gv-card gl-why" aria-labelledby="goal-evidence">
                   <h2 id="goal-evidence">Evidence</h2>

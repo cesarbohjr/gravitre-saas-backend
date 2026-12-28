@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { installOverrides, ORG, persona, type Overrides } from "./fixtures"
+import { calls, installOverrides, ORG, persona, setReplies, type Overrides } from "./fixtures"
 
 /**
  * M1 honest run status on Run detail, ISOLATED LOCAL FIXTURES (synthetic, not Integration's exact-run
@@ -19,6 +19,7 @@ const base = {
 }
 const approve = (status: string, extra = {}) => ({ id: "stp_3", name: "Approve P1 reassignment", stepType: "approval", status, orderIndex: 0, ...extra })
 const write = (status: string, extra = {}) => ({ id: "stp_4", name: "Assign tickets in Zendesk", stepType: "connector", status, orderIndex: 1, ...extra })
+const planOf = (...names: string[]) => ({ graph: { nodes: names.map((name) => ({ name, node_type: "connector" })) } })
 const committedRun = {
   run: { ...base, status: "completed", completed_at: T(40) },
   steps: [approve("completed", { outputSnapshot: { decision: "approved" } }), write("completed", { outputSnapshot: { receipt_id: RECEIPT_ID } })],
@@ -69,6 +70,46 @@ test.describe("Run detail: honest status from pending to verified (synthetic fix
     await expect(page.getByText("The approval was rejected, so the run stopped.")).toBeVisible()
     await expect(outcomeCheck).toContainText("there is no business result to check")
     await expect(main).not.toContainText(/steps finished|Completed/)
+    await expect(main).not.toContainText(VERIFIED_CLAIM)
+    expect(errors).toEqual([])
+  })
+
+  // Running the whole thing again would repeat the change that was already made.
+  test("partly done: only the failed step can be retried, the whole run isn't offered again, and focus lands on the result", async ({ page }) => {
+    const partly = { run: { ...base, status: "partial_success", completed_at: T(40), definitionSnapshot: planOf("Assign tickets in Zendesk", "Tell the customer") }, steps: [write("completed"), { ...write("failed"), id: "stp_5", name: "Tell the customer", orderIndex: 2 }] }
+    const retry = `POST /api/runs/${RUN}/steps/stp_5/retry`
+    const { errors } = await open(page, partly)
+    await expect(page.getByRole("button", { name: "Run again" })).toHaveCount(0)
+    const button = page.getByRole("button", { name: "Retry the failed step" })
+    await expect(button).toHaveAccessibleDescription("Retrying repeats only “Tell the customer”. The finished steps aren't done again.")
+    await setReplies(page, { [retry]: { body: { success: true, status: "completed" } }, [`GET /api/runs/${RUN}`]: { body: committedRun } })
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await expect(button).toHaveCount(0)
+    expect(await calls(page, retry)).toBe(1)
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused()
+    expect(errors).toEqual([])
+  })
+
+  for (const [label, first, second] of [["a later step already finished", "failed", "completed"], ["a later step never started and has no record", "completed", "failed"]] as const)
+  test(`partly done, ${label}: no retry that would run other steps too`, async ({ page }) => {
+    const plan = planOf("Assign tickets in Zendesk", "Tell the customer", ...(second === "failed" ? ["Close the case"] : []))
+    const partly = { run: { ...base, status: "partial_success", completed_at: T(40), definitionSnapshot: plan }, steps: [write(first), { ...write(second), id: "stp_5", name: "Tell the customer", orderIndex: 2 }] }
+    const { errors } = await open(page, partly)
+    await expect(page.getByRole("button", { name: /Run again|Retry the failed step/ })).toHaveCount(0)
+    await expect(page.getByText("A new run repeats every step, including the finished ones.")).toBeVisible()
+    expect(errors).toEqual([])
+  })
+
+  test("a change cut off partway counts as unconfirmed: no Run again", async ({ page }) => {
+    const { errors } = await open(page, { run: { ...base, status: "flagged_for_review", completed_at: T(40) }, steps: [write("failed", { errorCode: "interrupted", isRetryable: false })] })
+    await expect(page.getByRole("button", { name: /Run again|Retry the failed step/ })).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test("a change that was never confirmed offers no way to run it again from here", async ({ page }) => {
+    const { errors, main } = await open(page, { run: { ...base, status: "verification_inconclusive", completed_at: T(40) }, steps: [write("completed")] })
+    await expect(page.getByRole("button", { name: /Run again|Retry the failed step/ })).toHaveCount(0)
     await expect(main).not.toContainText(VERIFIED_CLAIM)
     expect(errors).toEqual([])
   })

@@ -109,11 +109,12 @@ function Person({
 const STEP_X = [62, 114, 166, 218, 270]
 
 /** Activity: a five-step run timeline. With a failure, step four is red and under the magnifying glass. */
-export function ActivityArt({ failed }: { failed: boolean }) {
+/** `open`: nothing has passed or failed yet, so no step carries a tick. */
+export function ActivityArt({ failed, open = false }: { failed: boolean; open?: boolean }) {
   const failAt = failed ? 3 : -1
   return (
     <ArtFrame
-      label={failed ? "Run timeline with one failed step under a magnifying glass" : "Run timeline with every step passing"}
+      label={failed ? "Run timeline with one failed step under a magnifying glass" : open ? "Run timeline with its steps not finished" : "Run timeline with every step passing"}
       wash={{ cx: 160, cy: 124, rx: 149, ry: 110, fill: "#E6DFD0" }}
     >
       {STEP_X.map((cx, i) => (
@@ -142,7 +143,7 @@ export function ActivityArt({ failed }: { failed: boolean }) {
             <circle cx={cx} cy="78" r="7" fill="#A3333D" />
             <path d={`M${cx - 2.5} 75.5 l5 5 M${cx + 2.5} 75.5 l-5 5`} stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" />
           </g>
-        ) : i === 4 && failed ? (
+        ) : open || (i === 4 && failed) ? (
           <circle key={cx} cx={cx} cy="78" r="7" fill="#F5F2EA" stroke="#8A8985" strokeWidth="2" />
         ) : (
           <g key={cx}>

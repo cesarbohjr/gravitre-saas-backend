@@ -41,14 +41,15 @@ const brief = (over: Record<string, unknown> = {}, candidates: Record<string, un
 describe("readGoalOptions", () => {
   it("reports only what Core sent", () => {
     expect(readGoalOptions(brief())).toEqual({
-      kind: "ready", measure: "SLA compliance", counts: "Tickets resolved in time", target: "95%",
+      kind: "ready", measure: "SLA compliance", counts: "Tickets resolved in time", target: "95%", relative: null,
       baseline: "No confirmed starting point yet. Gravitre needs confirmed results from your systems first.",
       options: [{ playKey: "sla-rescue", name: "SLA Rescue", why: "Steps in early", movesMain: true, ready: true, systems: ["Freshservice"], needsApproval: true, checkedAfterHours: 1, history: "No confirmed results from this option yet." }],
       unavailable: ["Connect a phone system"],
     })
   })
   it("a change is not shown as a level, and an unknown target stays unknown", () => {
-    expect(readGoalOptions(brief({ target: { value: 24, requested: 20, relative: true } }))).toMatchObject({ target: "A 20% change from your starting point" })
+    expect(readGoalOptions(brief({ target: { value: 24, requested: 20, relative: true } }))).toMatchObject({ target: "A 20% change from your starting point", relative: null })
+    expect(readGoalOptions(brief({ target: { value: null, requested: 95, relative: true } }))).toMatchObject({ target: "A 95% change from your starting point", relative: "95%" })
     expect(readGoalOptions(brief({ target: {} }))).toMatchObject({ target: null })
     expect(readGoalOptions(brief({ unit: "minutes", target: { value: 30 }, baseline: { value: 45 } }))).toMatchObject({ target: "30 minutes", baseline: "Starting point: 45 minutes" })
   })
@@ -118,7 +119,7 @@ describe("Set a measured goal", () => {
     type("Your goal", WORDS)
     await click("Save this goal")
     expect(mocks.create.mock.calls).toEqual([[WORDS, SCOPE]])
-    expect(mocks.push).toHaveBeenCalledWith("/goals/g1")
+    expect(mocks.push).toHaveBeenCalledWith("/goals/g1?saved=1")
   })
   it("a lost answer to saving is never sent again", async () => {
     mocks.preview.mockResolvedValue(brief())

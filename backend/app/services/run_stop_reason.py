@@ -89,7 +89,8 @@ def _stop_reasons(client: Any, org_id: str, runs: dict[str, Any]) -> dict[str, d
     out: dict[str, dict[str, str]] = {}
     for rid in stopped:
         sent = [r for r in receipts if r.get("authority_run_id") == rid and r.get("dispatch_committed_at")]
-        codes = {s.get("error_code") for s in steps if s.get("run_id") == rid}
+        # An analysis the run may carry on without never ends a run, so it isn't the reason this one stopped.
+        codes = {s.get("error_code") for s in steps if s.get("run_id") == rid} - {"agent_analysis_optional"}
         if any(r.get("status") in ("uncertain", "in_progress") for r in sent):
             reason = CHANGE_UNCONFIRMED
         elif runs[rid] == "failed" and not sent and codes in ({CONNECTOR_UNAVAILABLE}, {CONNECTOR_NOT_CONNECTED}):

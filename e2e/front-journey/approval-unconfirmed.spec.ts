@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { calls, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
+import { calls, installOverrides, noHorizontalOverflow, persona, setReplies, type Overrides } from "./fixtures"
 
 /**
  * M1 approval rule on the web Approvals page, ISOLATED LOCAL FIXTURES (no Core):
@@ -50,12 +50,29 @@ test.describe("Approvals: an unconfirmed Approve", () => {
     await page.waitForTimeout(400)
     expect(await calls(page, APPROVE)).toBe(1)
     // The request is still listed as waiting: nothing claims it ran or failed.
-    await expect(page.locator(".dq-card .gv-pill", { hasText: "Waiting on you" })).toBeVisible()
+    await expect(page.locator(".dq-card .gv-pill", { hasText: "Decision pending" })).toBeVisible()
     const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
     expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-approval-unconfirmed.png` })
     expect(errors).toEqual([])
   })
+
+  for (const [label, action, key] of [["Approve", APPROVE, "a"], ["the page's own refresh", "/api/approvals", ""]] as const) {
+    test(`access removed, found by ${label}: says so, holds focus, and shows nothing from that workspace`, async ({ page }) => {
+      const refused = { status: 403, body: { detail: "User is not a member of the requested organization" } }
+      const errors = await open(page, { ...persona.smbOwner, ...(key ? { [action]: refused } : {}) })
+      if (key) await page.keyboard.press(key)
+      else {
+        await setReplies(page, { "/api/approvals": refused })
+        await page.getByRole("button", { name: "Refresh", exact: true }).click()
+      }
+      const lost = page.getByRole("alert").filter({ hasText: "Ask a workspace owner to add you again" })
+      await expect(lost).toBeFocused()
+      await expect(page.getByText("Priya Raman")).toHaveCount(0)
+      await expect(page.getByRole("button", { name: /^(Approve|Reject)/ })).toHaveCount(0)
+      expect(errors).toEqual([])
+    })
+  }
 
   test("Core recorded the approval but held the run: its reason is shown, not 'approved' or 'still needs approval'", async ({ page }) => {
     // Core 6d0351a: an Objective run's atomic claim can keep the run pending after the approval is recorded.

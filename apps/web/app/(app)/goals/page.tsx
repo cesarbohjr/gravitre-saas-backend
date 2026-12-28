@@ -246,14 +246,15 @@ export default function GoalsPage() {
           <div>
             <h1>Goals</h1>
             <p>What you want to move, counted only from results Gravitre re-read in the source system.</p>
+            <p>Choose Set a measured goal to see what Gravitre can do for it and start. New goal only saves a draft.</p>
           </div>
           <div className="go-head-actions">
-            <button type="button" className="gv-btn primary" onClick={() => openNew()}>
+            <button type="button" className="gv-btn primary" onClick={() => setMeasuredOpen(true)}>
               <Plus className="size-[18px]" aria-hidden />
-              New goal
-            </button>
-            <button type="button" className="gv-btn outline" onClick={() => setMeasuredOpen(true)}>
               Set a measured goal
+            </button>
+            <button type="button" className="gv-btn outline" onClick={() => openNew()}>
+              New goal
             </button>
             <a className="gv-btn outline go-hide-sm" href="#templates">
               Browse goal templates

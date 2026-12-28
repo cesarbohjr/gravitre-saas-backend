@@ -19,6 +19,7 @@ import type {
   ObjectiveProgress,
   ObjectiveVerifiedEffect,
 } from "@/lib/api"
+import { TICKET_STATUS_ACTION } from "@/lib/planned-change"
 import { measurementStatus } from "@/lib/goals/measurement-status"
 
 export type RunKind =
@@ -40,6 +41,11 @@ export type RunKind =
 export type LedgerRun = {
   runId: string
   playRunId: string
+  playKey: string | null
+  /** The saved plan it was started from, when Core reports it. */
+  planRevisionId: string | null
+  /** The goal's plan changed after it was made, so an approval can't start it any more. */
+  planChanged: boolean
   kind: RunKind
   status: string | null
   pendingApprovalIds: string[]
@@ -70,7 +76,7 @@ export const STOP_TITLE = {
 } as const
 
 export const RUN_LABEL: Record<RunKind, string> = {
-  approval: "Waiting on your approval",
+  approval: "Waiting for approval",
   declined: "Declined",
   awaiting: "Awaiting confirmation",
   verified: "Verified success",
@@ -138,6 +144,9 @@ export function buildLedger(records: ObjectiveLinkedRecords | undefined): Ledger
     out.push({
       runId: run.runId,
       playRunId: run.playRunId,
+      playKey: run.playKey ?? null,
+      planRevisionId: run.planRevisionId ?? null,
+      planChanged: run.planChanged === true,
       kind: runKind(run, effects),
       status: run.status,
       pendingApprovalIds: run.approvals.filter((a) => a.status === "pending").map((a) => a.approvalId),
@@ -260,26 +269,45 @@ export type NextAction =
   | { kind: "approver"; title: string; detail: string; href: string; cta: string }
   | { kind: "problem"; title: string; detail: string; href: string; cta: string }
   | { kind: "connect"; title: string; detail: string; href: string; cta: string }
-  | { kind: "start"; title: string; detail: string }
+  | { kind: "start"; title: string; detail: string; cta?: string }
+  | { kind: "check"; title: string; detail: string; href: string; cta: string }
   | { kind: "wait"; title: string; detail: string }
   | { kind: "reached"; title: string; detail: string }
   | { kind: "define"; title: string; detail: string }
 
+/**
+ * Where to decide on a waiting run. The Approvals queue lists a run that needs approval to start, under
+ * its run id (never the decision record's own id); one paused partway is decided on its own page.
+ */
+export function decisionHref(run: Pick<LedgerRun, "runId" | "status" | "href">): string {
+  return String(run.status ?? "").toLowerCase() === "pending_approval" ? `/approvals?id=${encodeURIComponent(run.runId)}` : run.href
+}
+
 /** The single most useful next step, from what Core reports. Never invents work. */
 export function nextAction(input: {
   progress: Pick<ObjectiveProgress, "target" | "current" | "remaining" | "plan" | "actionsAwaitingVerification"> &
-    Partial<Pick<ObjectiveProgress, "measurementsAwaitingVerification" | "measurementsClosedWithoutCredit">>
+    Partial<Pick<ObjectiveProgress, "measurementsAwaitingVerification" | "measurementsClosedWithoutCredit" | "confirmedInput">>
   runs: LedgerRun[]
 }): NextAction {
   const { progress, runs } = input
-  const waiting = runs.filter((r) => r.pendingApprovalIds.length > 0)
-  const pending = waiting.filter((r) => r.viewerCanApprove === true).flatMap((r) => r.pendingApprovalIds)
+  const waiting = runs.filter((r) => r.kind === "approval" || r.pendingApprovalIds.length > 0)
+  const outdated = waiting.find((r) => r.planChanged)
+  if (outdated)
+    return {
+      kind: "problem",
+      title: "Close the older request first",
+      detail: "The plan changed after this request was made, so approving it can't start it. While it's open, the same Play can't start again. Open the run and reject it.",
+      href: outdated.href,
+      cta: "Open the older run",
+    }
+  const mine = waiting.filter((r) => r.viewerCanApprove === true && r.pendingApprovalIds.length > 0)
+  const pending = mine.flatMap((r) => r.pendingApprovalIds)
   if (pending.length > 0)
     return {
       kind: "approve",
       title: pending.length === 1 ? "1 decision is waiting on you" : `${pending.length} decisions are waiting on you`,
       detail: "Each change is shown before it's made. Nothing changes until you approve.",
-      href: pending.length === 1 ? `/approvals?id=${encodeURIComponent(pending[0])}` : "/approvals",
+      href: mine.length > 1 && mine.every((r) => String(r.status).toLowerCase() === "pending_approval") ? "/approvals" : decisionHref(mine[0]),
       cta: pending.length === 1 ? "Review decision" : "Review decisions",
     }
   if (waiting.length > 0) {
@@ -292,10 +320,15 @@ export function nextAction(input: {
       cta: "View the run",
     }
   }
-  const stopped = runs.find((r) => PROBLEMS.includes(r.kind) || r.kind === "flagged")
+  // A plain failure matters while it's the newest run. One that may have changed something stays the next step
+  // until a newer run of the same Play is verified, because starting again could repeat it.
+  const settled = (r: LedgerRun, i: number) => runs.slice(0, i).some((n) => n.kind === "verified" && n.playKey !== null && n.playKey === r.playKey)
+  const open = runs.filter((r, i) => i === 0 || !settled(r, i) &&
+    (["interrupted", "inconclusive", "flagged"].includes(r.kind) || ["change_unconfirmed", "partly_done"].includes(r.stopReason?.reason ?? "")))
+  const stopped = open.find((r) => (PROBLEMS.includes(r.kind) && r.kind !== "declined") || r.kind === "flagged")
   if (stopped?.stopReason)
     return { kind: "problem", title: STOP_TITLE[stopped.stopReason.reason], detail: stopped.stopReason.message, href: stopped.href, cta: "See what happened" }
-  const failed = runs.find((r) => r.kind === "failed" || r.kind === "interrupted")
+  const failed = open.find((r) => r.kind === "failed" || r.kind === "interrupted")
   if (failed)
     return {
       kind: "problem",
@@ -304,7 +337,7 @@ export function nextAction(input: {
       href: failed.href,
       cta: "See what happened",
     }
-  const inconclusive = runs.find((r) => r.kind === "inconclusive")
+  const inconclusive = open.find((r) => r.kind === "inconclusive")
   if (inconclusive)
     return {
       kind: "problem",
@@ -313,7 +346,7 @@ export function nextAction(input: {
       href: inconclusive.href,
       cta: "See what happened",
     }
-  const flagged = runs.find((r) => r.kind === "flagged")
+  const flagged = open.find((r) => r.kind === "flagged")
   if (flagged)
     return {
       kind: "problem",
@@ -322,8 +355,26 @@ export function nextAction(input: {
       href: flagged.href,
       cta: "See the run",
     }
-  if (typeof progress.target !== "number") return { kind: "define", title: "Set a target", detail: "Without a target, Gravitre can't say how far there is to go." }
-  if (progress.remaining === 0 && typeof progress.current === "number")
+  const latest = runs[0]
+  if (latest?.kind === "declined")
+    return {
+      kind: "check",
+      title: "The change was rejected",
+      detail: "That run made no change after the rejection. See why it was rejected before you start again.",
+      href: latest.href,
+      cta: "See what happened",
+    }
+  if (latest?.kind === "paused")
+    return { kind: "check", title: "A run is paused", detail: "Nothing more happens until someone resumes it.", href: latest.href, cta: "View the run" }
+  if (latest?.kind === "in_progress" || latest?.kind === "awaiting")
+    return {
+      kind: "check",
+      title: latest.kind === "awaiting" ? "Gravitre is checking the result" : "A run is working now",
+      detail: "Nothing to do yet. Its result shows here once the source system confirms it.",
+      href: latest.href,
+      cta: "View the run",
+    }
+  if (typeof progress.target === "number" && progress.remaining === 0 && typeof progress.current === "number")
     return { kind: "reached", title: "The current value has reached the target", detail: "Keep the plan running to hold it, or set a new target." }
   const plan = progress.plan ?? []
   const blocked = plan.filter((s) => s.status === "blocked")
@@ -344,10 +395,21 @@ export function nextAction(input: {
       title: `${measures.pending} ${measures.pendingUnit}${measures.pending === 1 ? " is" : "s are"} still being confirmed`,
       detail: "Each result counts once the source system confirms it. Nothing to do yet.",
     }
+  if (latest?.kind === "evidence_unavailable" || latest?.kind === "run_finished")
+    return {
+      kind: "check",
+      title: "The last run finished, but its result isn't verified",
+      detail: "Check the record in the connected app before you start again, so a change isn't made twice.",
+      href: latest.href,
+      cta: "See what happened",
+    }
+  if (runnable.some((s) => s.status === "ready" && Object.values(s.capabilityActions ?? {}).includes(TICKET_STATUS_ACTION)) && !progress.confirmedInput && runs.length === 0)
+    return { kind: "start", title: "Choose the ticket to change", detail: "Gravitre needs to know which ticket the plan should change, and its new status. Nothing changes yet.", cta: "Choose the ticket" }
   return {
     kind: "start",
     title: runnable.length ? "Start the plan" : "No plan steps yet",
-    detail: runnable.length ? "Writes still pause for your approval." : "Gravitre found no Play that can move this number with your current connections.",
+    detail: runnable.length ? "Any change to your systems waits for approval first." : "Gravitre found no Play that can move this number with your current connections.",
+    ...(runnable.length ? { cta: "Go to the plan" } : {}),
   }
 }
 

@@ -58,12 +58,13 @@ export function isApprovalWait(status: string): boolean {
 }
 
 /** Which hero scene fits the run without claiming more than the page shows. */
-export function runArtKind(status: string): "timeline" | "timeline-failed" | "decision-waiting" | "decision-done" {
+export function runArtKind(status: string): "timeline" | "timeline-open" | "timeline-failed" | "decision-waiting" | "decision-done" {
   const key = status.trim().toLowerCase()
   if (key === "failed") return "timeline-failed"
   if (isApprovalWait(key)) return "decision-waiting"
   if (key === "rejected") return "decision-done"
-  return "timeline"
+  // Ticks on every step belong to a run whose steps finished, never to one that stopped or is still going.
+  return isDone(key) ? "timeline" : "timeline-open"
 }
 
 const isDone = (s: string) => ["completed", "success"].includes(s.toLowerCase())
@@ -98,7 +99,7 @@ export function runExecutionLead(status: string, rows: StoryStep[]): string {
         ? `Paused at “${waitingOn.name}” until someone approves it. Nothing after that step has run yet.`
         : "Paused until someone approves it. Nothing after the approval has run yet."
     case "pending_approval":
-      return "Waiting for an admin to approve it before it starts."
+      return "Waiting for approval. Nothing has run yet."
     case "rejected":
       return skipped
         ? `The approval was rejected, so the run stopped. ${plural(skipped, "later step")} ${skipped === 1 ? "was" : "were"} skipped.`
@@ -135,6 +136,10 @@ export type OutcomeCheckInput = {
   /** Independently measured effects (durable evidence), never the run's own projection. */
   effects: Array<{ result: "success" | "failure" }>
   hasProjection: boolean
+  /** The app never confirmed the change, so the run can't say whether it was made. */
+  unconfirmed?: boolean
+  /** The run belongs to a Goal, whose ledger holds the independent check. */
+  onGoal?: boolean
 }
 
 export type OutcomeCheck = {
@@ -145,7 +150,7 @@ export type OutcomeCheck = {
   sentence: string
 }
 
-export function outcomeCheck({ loading, error, effects, hasProjection }: OutcomeCheckInput): OutcomeCheck {
+export function outcomeCheck({ loading, error, effects, hasProjection, unconfirmed, onGoal }: OutcomeCheckInput): OutcomeCheck {
   if (error) {
     return { value: "Unavailable", tone: "amber", sentence: "The outcome check could not be loaded." }
   }
@@ -160,6 +165,12 @@ export function outcomeCheck({ loading, error, effects, hasProjection }: Outcome
       : { value: "Verified", tone: "green", sentence: "Its business effect was independently measured and met the target." }
   }
   if (loading) return { value: "Checking", tone: "neutral", sentence: "Loading the outcome check." }
+  if (unconfirmed) {
+    return { value: "Not confirmed", tone: "amber", sentence: "The change may or may not have been made. Check the connected app before you run it again." }
+  }
+  if (hasProjection && onGoal) {
+    return { value: "See the Goal", tone: "amber", sentence: "Finished isn't the same as verified: the Goal shows whether the source system confirmed the result." }
+  }
   if (hasProjection) {
     return {
       value: "Not checked",
@@ -168,6 +179,15 @@ export function outcomeCheck({ loading, error, effects, hasProjection }: Outcome
     }
   }
   return { value: "None reported", tone: "neutral", sentence: "No business result was reported to check." }
+}
+
+/**
+ * Whether any of the run's work can have happened. Before that there is no result, no proof and
+ * nothing to undo, so the page offers none of them.
+ */
+export function runDidWork(status: string, rows: StoryStep[]): boolean {
+  if (rows.some((s) => !["pending", "skipped", "awaiting_approval", "pending_approval"].includes(s.status.toLowerCase()))) return true
+  return !["pending_approval", "needs_approval", "awaiting_approval", "queued", "pending", "rejected", "cancelled"].includes(status.trim().toLowerCase())
 }
 
 /** Finished states where the hero lead also states the outcome check. */

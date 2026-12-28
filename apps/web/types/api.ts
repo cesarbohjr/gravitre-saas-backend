@@ -422,6 +422,8 @@ export interface Run {
   parameters?: Record<string, unknown>
   /** While a Goal run waits: whether Core would let the signed-in person approve it. `null`: not known. */
   viewerCanApprove?: boolean | null
+  /** The goal's plan changed after this waiting run was made, so an approval can't start it. */
+  planChanged?: boolean
   definitionSnapshot?: Record<string, unknown>
   definition_snapshot?: Record<string, unknown>
   result?: Record<string, unknown>
@@ -442,6 +444,9 @@ export interface Run {
   durationMs?: number
   triggered_by?: string
   triggeredBy?: string
+  triggeredByName?: string | null
+  /** The recorded rejection: who and why. Null when the run wasn't rejected. */
+  rejection?: { byId: string; byName: string | null; reason: string | null; at: string | null } | null
   records_processed?: number
   recordsProcessed?: number
   error_message?: string
@@ -462,6 +467,8 @@ export interface RunDetailResponse {
     inputSnapshot?: Record<string, unknown> | null
     outputSnapshot?: Record<string, unknown> | null
     isRetryable?: boolean
+    /** `outcome_uncertain`: the app never confirmed the change, so it may or may not have been made. */
+    errorCode?: string | null
     /** May be string[], a JSON string, or a parsed object from older writers. */
     logs?: string[] | string | Record<string, unknown> | null
     /** Optional, additive (Core): "interrupted" marks a historical attempt whose stored status is still "running". */

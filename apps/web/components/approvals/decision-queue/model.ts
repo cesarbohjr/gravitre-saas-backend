@@ -4,6 +4,8 @@
  * writes). Nothing is invented: a field the backend does not send is left out.
  */
 
+import { plannedWrite, type PlannedWrite } from "@/lib/planned-change"
+
 export type QueueTab = "pending" | "breached" | "approved" | "rejected"
 export type ApprovalStatus = "pending" | "approved" | "rejected"
 export type RiskLevel = "high" | "medium" | "low"
@@ -22,6 +24,7 @@ export type ApprovalPolicy = {
 }
 
 export type ApprovalDecision = {
+  approverId?: string | null
   approverName: string | null
   status: string
   comment: string | null
@@ -34,6 +37,11 @@ export type ApprovalStep = {
   app: string | null
   action: string | null
   access: "read" | "write"
+  /** For a write: the values fixed in the plan, and the inputs an earlier step will supply. */
+  arguments: Record<string, unknown> | null
+  inputsFromSteps: string[]
+  /** An agent decides what this step does, so it may change something the plan doesn't name. */
+  mayChange?: boolean
 }
 
 export type Approval = {
@@ -45,6 +53,10 @@ export type Approval = {
   environment: string
   priority: "high" | "medium" | "low"
   status: ApprovalStatus
+  /** Core's answer for the signed-in person. Null when Core didn't say, so nobody is told it's theirs or not. */
+  viewerCanApprove: boolean | null
+  /** The goal's plan changed after this was asked, so approving can't start it. */
+  planChanged: boolean
   requestedBy: string
   requestedById: string | null
   requestedByEmail: string | null
@@ -69,7 +81,7 @@ export type Approval = {
   editBlockedReason: string | null
   editedAt: string | null
   editedBy: string | null
-  /** Set while the request is snoozed out of "Waiting on you". */
+  /** Set while the request is snoozed out of "Pending decisions". */
   snoozedUntil: string | null
   snoozedBy: string | null
   delegatedToId: string | null
@@ -91,6 +103,8 @@ export type Approval = {
     approvalReason: string | null
     conversationId: string | null
     runId: string | null
+    /** The Goal this run acts for, when it has one. */
+    goalId: string | null
     workflowId: string | null
     pageUrl: string | null
     source: string | null
@@ -176,6 +190,7 @@ export function normalizeApproval(input: Raw): Approval {
         .map((d) => obj(d))
         .filter((d): d is Raw => Boolean(d))
         .map((d) => ({
+          approverId: str(pick(d, "approver_id", "approverId")),
           approverName: str(pick(d, "approver_name", "approverName")),
           status: str(d.status) ?? "",
           comment: str(d.comment),
@@ -192,6 +207,8 @@ export function normalizeApproval(input: Raw): Approval {
     environment: str(input.environment) ?? "",
     priority: priority === "high" || priority === "low" ? priority : "medium",
     status: status === "approved" || status === "rejected" ? status : "pending",
+    planChanged: pick(input, "plan_changed", "planChanged") === true,
+    viewerCanApprove: ((v) => (typeof v === "boolean" ? v : null))(pick(input, "viewer_can_approve", "viewerCanApprove")),
     requestedBy: formatRequester(
       str(pick(input, "requestedByName", "requested_by_name", "requestedBy", "requested_by")),
     ),
@@ -224,6 +241,9 @@ export function normalizeApproval(input: Raw): Approval {
             app: str(row.app),
             action: str(row.action),
             access: str(row.access) === "write" ? ("write" as const) : ("read" as const),
+            arguments: obj(row.arguments),
+            inputsFromSteps: Array.isArray(row.inputs_from_steps) ? row.inputs_from_steps.map(String) : [],
+            ...(row.may_change === true ? { mayChange: true } : {}),
           }))
       : [],
     rawRequest: requestRaw ?? ctx,
@@ -251,6 +271,7 @@ export function normalizeApproval(input: Raw): Approval {
       approvalReason: str(pick(ctx, "approval_reason", "approvalReason")),
       conversationId: str(pick(ctx, "conversation_id", "conversationId")),
       runId: str(pick(ctx, "run_id", "runId")),
+      goalId: str(pick(ctx, "goal_id", "goalId")),
       workflowId: str(pick(ctx, "workflow_id", "workflowId")),
       pageUrl: str(pick(ctx, "page_url", "pageUrl")),
       source: str(ctx.source),
@@ -384,14 +405,15 @@ export function slaLine(a: Approval, now = Date.now()): { text: string; breached
 /** Headline under the page title, from the live counts only. */
 export function summarySentence(waiting: number, breached: number): { lead: string; rest: string } {
   if (waiting === 0) {
-    return { lead: "Nothing is waiting on you", rest: ". New requests appear here the moment an agent pauses." }
+    return { lead: "No pending decisions", rest: ". New requests appear here the moment an agent pauses." }
   }
-  const lead = `${waiting} waiting on you`
+  // The queue is shared: a count of it never says whose decisions they are.
+  const lead = waiting === 1 ? "1 pending decision" : `${waiting} pending decisions`
   let sla: string
   if (breached === 0) sla = waiting === 1 ? ", and it is within its SLA." : ", all within their SLA."
   else if (breached === waiting) sla = waiting === 1 ? ", and it is past its SLA." : ", all past their SLA."
   else sla = `, ${breached} past ${breached === 1 ? "its" : "their"} SLA.`
-  return { lead, rest: `${sla} The paused work continues once you decide.` }
+  return { lead, rest: `${sla} Nothing in a request runs until someone who can approve it decides.` }
 }
 
 /* ------------------------------------------------------------------ */
@@ -418,11 +440,59 @@ function displayValue(value: unknown): string | null {
 
 const HIDDEN_ARG_KEYS = new Set(["page_url", "extension_page_url", "org_id", "user_id", "conversation_id"])
 
+/** The writes a waiting run plans to make, from its own definition. */
+export function plannedWrites(a: Approval): PlannedWrite[] {
+  return isWorkflowGate(a) ? a.steps.filter((s) => s.access === "write").map(plannedWrite) : []
+}
+
+/** One line naming the change being decided, or null when the plan doesn't fix it. */
+export function changeLine(a: Approval): string | null {
+  const writes = plannedWrites(a)
+  if (!writes.length || !writes[0].sentence || a.steps.some((s) => s.mayChange)) return null
+  return writes.length === 1 ? writes[0].sentence : `${writes[0].sentence}, and ${writes.length - 1} more ${writes.length === 2 ? "change" : "changes"}`
+}
+
+/** Whose decision this is, in words. Only Core's own answer makes it personal. */
+export function whoDecides(a: Approval): string {
+  if (a.planChanged) return "Out of date"
+  if (a.viewerCanApprove === true) return "You can decide this"
+  if (a.viewerCanApprove === false) return "Waiting for someone else to approve"
+  return "Decision pending"
+}
+
+/** Whether an Approve button would do anything for this person. Core still checks for itself. */
+export function approveOffered(a: Approval): boolean {
+  return a.viewerCanApprove !== false && !a.planChanged
+}
+
+/** Why the signed-in person sees no Approve button. */
+export function cannotApproveNote(a: Approval, viewerId: string | null): string {
+  if (a.planChanged) return "The goal's plan changed after this was asked, so approving it can't start it. Reject it to clear the way for the new plan."
+  if (viewerId && a.decisions.some((d) => d.approverId === viewerId && d.status === "approved"))
+    return "You already approved this. Someone else has to approve it too. You can still reject it, and then nothing runs."
+  return viewerId && a.requestedById === viewerId
+    ? "You asked for this, so someone else has to approve it. You can still reject it, and then nothing runs."
+    : "Your role can't approve this one, so someone else has to. You can still reject it, and then nothing runs."
+}
+
 export function whatWillHappen(a: Approval): DetailRow[] {
   const rows: DetailRow[] = []
   const ctx = a.context
   const env = environmentLabel(a.environment)
   if (isWorkflowGate(a)) {
+    for (const write of plannedWrites(a)) {
+      if (write.sentence) rows.push({ term: "Change", value: write.sentence })
+      else {
+        const shown = write.inputs.map(({ key, value }) => [humanize(key), displayValue(value)]).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`)
+        const later = write.fromSteps.map(humanize)
+        rows.push({
+          term: "Change",
+          value: [write.name, shown.join(" · "), later.length ? `Set by an earlier step while it runs: ${later.join(", ")}` : ""].filter(Boolean).join(". "),
+        })
+      }
+    }
+    for (const step of a.steps.filter((s) => s.mayChange))
+      rows.push({ term: "May also change", value: `${step.text}. An agent decides what this step does.` })
     rows.push({ term: "Action", value: a.gateType === "chat_orchestration_plan" ? "Run the chat plan" : "Run the workflow" })
     if (ctx.entity) {
       rows.push({
@@ -572,7 +642,7 @@ export function activity(a: Approval, now = Date.now()): ActivityEvent[] {
     })
   }
   if (a.status === "pending") {
-    events.push({ key: "waiting", title: "Waiting on you", detail: "Now", tone: "amber" })
+    events.push({ key: "waiting", title: "Waiting for a decision", detail: "Now", tone: "amber" })
   }
   return events
 }
@@ -584,7 +654,7 @@ export function lockNote(a: Approval): string {
   if (a.gateType === "chat_connector_write") {
     return "Approving runs the staged write through the same gate used for chat confirmations."
   }
-  return "Approving records your decision against your admin role and resumes the paused run."
+  return "Approving records your decision and lets the run start. It doesn't mean the work is finished: the run shows what happened next."
 }
 
 export function matchesQuery(a: Approval, query: string): boolean {
@@ -605,12 +675,12 @@ export function matchesQuery(a: Approval, query: string): boolean {
     .some((v) => String(v).toLowerCase().includes(q))
 }
 
-/** "Member, Jul 18, 2026" / "Dana and Sam, Jul 15, 2026" / "Waiting on you". */
+/** "Member, Jul 18, 2026" / "Dana and Sam, Jul 15, 2026" / "Waiting for a decision". */
 export function decidedByLine(a: Approval, now = Date.now()): string {
   if (a.status === "pending") {
     const got = a.approvalsReceived ?? 0
     const need = a.requiredApprovals ?? a.policy?.requiredApprovals ?? null
-    return need && need > 1 ? `Waiting on you · ${got} of ${need} approvals` : "Waiting on you"
+    return need && need > 1 ? `Waiting for a decision · ${got} of ${need} approvals` : "Waiting for a decision"
   }
   const names = a.decisions.length
     ? [...new Set(a.decisions.filter((d) => d.status === a.status).map((d) => d.approverName).filter(Boolean))]
@@ -641,7 +711,7 @@ export function riskLabel(level: RiskLevel | null): string {
   return `${level.charAt(0).toUpperCase()}${level.slice(1)} risk`
 }
 
-/** True while a pending request is snoozed out of "Waiting on you". */
+/** True while a pending request is snoozed out of "Pending decisions". */
 export function isSnoozed(a: Approval, now: number): boolean {
   if (a.status !== "pending" || !a.snoozedUntil) return false
   const until = parseTime(a.snoozedUntil)

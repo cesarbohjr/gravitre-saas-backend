@@ -132,9 +132,12 @@ describe("the ledger says what it can't show", () => {
 describe("next step", () => {
   const progress = (over: Partial<ObjectiveProgress> = {}) =>
     ({ target: 40, current: 10, remaining: 30, plan: [{ playKey: "p", name: "Follow up", why: "", status: "ready", movesPrimary: true }], actionsAwaitingVerification: 0, ...over }) as ObjectiveProgress
-  it("one pending decision links to that approval by Core's id", () => {
-    const runs = buildLedger(records([run("a", { approvals: [{ approvalId: "ap 1", status: "pending" }], viewerCanApprove: true })]))
-    expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "approve", href: "/approvals?id=ap%201" })
+  it("one pending decision links to its request by the id the queue lists it under, never the decision record's", () => {
+    const runs = buildLedger(records([run("a 1", { status: "pending_approval", approvals: [{ approvalId: "ap 1", status: "pending" }], viewerCanApprove: true })]))
+    expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "approve", href: "/approvals?id=a%201" })
+    // Paused partway: the queue doesn't list it, so it opens on its own page.
+    const partway = buildLedger(records([run("b", { status: "awaiting_approval", approvals: [{ approvalId: "ap 2", status: "pending" }], viewerCanApprove: true })]))
+    expect(nextAction({ progress: progress(), runs: partway })).toMatchObject({ kind: "approve", href: "/runs/b" })
   })
   it.each([[false, "Waiting for an approver"], [undefined, "A decision is waiting"]] as const)(
     "a decision this person can't make, or may not be able to, is never called theirs (%s)", (viewerCanApprove, title) => {
@@ -145,16 +148,34 @@ describe("next step", () => {
     },
   )
   it("only the decisions this person can make are counted as theirs", () => {
-    const pending = (id: string, viewerCanApprove: boolean) => run(id, { approvals: [{ approvalId: `ap-${id}`, status: "pending" }], viewerCanApprove })
+    const pending = (id: string, viewerCanApprove: boolean) => run(id, { status: "pending_approval", approvals: [{ approvalId: `ap-${id}`, status: "pending" }], viewerCanApprove })
     const runs = buildLedger(records([pending("a", false), pending("b", true)]))
-    expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "approve", title: "1 decision is waiting on you", href: "/approvals?id=ap-b" })
+    expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "approve", title: "1 decision is waiting on you", href: "/approvals?id=b" })
+  })
+  it("a request whose plan changed asks for it to be closed first, for either person", () => {
+    for (const viewerCanApprove of [true, false]) {
+      const runs = buildLedger(records([run("old", { status: "pending_approval", approvals: [{ approvalId: "ap1", status: "pending" }], viewerCanApprove, planChanged: true })]))
+      expect(nextAction({ progress: progress(), runs })).toMatchObject({ title: "Close the older request first", href: "/runs/old", cta: "Open the older run" })
+    }
+  })
+  it("a plain failure stops being the next step once a newer run exists; one that may have changed something doesn't", () => {
+    const rejected = run("new", { status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "x", status: "rejected" }] })
+    const next = (older: ObjectiveLinkedRun, newer = rejected) => nextAction({ progress: progress(), runs: buildLedger(records([newer, older])) })
+    expect(next(run("f", { status: "failed" }))).toMatchObject({ title: "The change was rejected", href: "/runs/new" })
+    const unsure = run("u", { status: "failed", playKey: "rescue", stopReason: { reason: "change_unconfirmed", message: "It may have been made." } })
+    expect(next(unsure)).toMatchObject({ kind: "problem", detail: "It may have been made.", href: "/runs/u" })
+    // A newer verified result of the same Play settles it. A different Play's, or one with no Play named, says nothing about it.
+    const verified = (playKey?: string) => run("v", { playKey, verifiedOutcomes: [effect("o", "success")] } as never)
+    expect(next(unsure, verified("rescue")).kind).not.toBe("problem")
+    for (const other of ["remind", undefined]) expect(next(unsure, verified(other))).toMatchObject({ kind: "problem", href: "/runs/u" })
   })
   it("a failed run links to the run, with no retry offered", () => {
     const runs = buildLedger(records([run("a", { status: "failed" })]))
     expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "problem", href: "/runs/a" })
   })
   it("define, reached, connect, wait, start", () => {
-    expect(nextAction({ progress: progress({ target: null }), runs: [] }).kind).toBe("define")
+    // A goal without a target can still be started. "Set a target" had no control behind it, so it was a dead end.
+    expect(nextAction({ progress: progress({ target: null }), runs: [] }).kind).toBe("start")
     expect(nextAction({ progress: progress({ remaining: 0, current: 40 }), runs: [] }).kind).toBe("reached")
     expect(nextAction({ progress: progress({ plan: [{ playKey: "p", name: "X", why: "", status: "blocked", movesPrimary: true }] }), runs: [] }).kind).toBe("connect")
     expect(nextAction({ progress: progress({ actionsAwaitingVerification: 2 }), runs: [] }).kind).toBe("wait")

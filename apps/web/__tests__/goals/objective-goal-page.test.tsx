@@ -150,6 +150,54 @@ describe("member strategy review", () => {
   })
 })
 
+describe("whether the plan can be started now", () => {
+  const start = () => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Start ready steps") as HTMLButtonElement
+  const waiting = (over: Partial<ObjectiveLinkedRun> = {}) =>
+    run({ runId: "r1", status: "pending_approval", playKey: "collect", planRevisionId: "rev-1", approvals: [{ approvalId: "a", status: "pending" }], ...over })
+  const show = async (runs: ObjectiveLinkedRun[], over: Partial<ObjectiveProgress> = {}) => {
+    mocks.progress.mockResolvedValue(progress({ revisionId: "rev-2", linkedRecords: { status: "available", runs, truncated: false }, ...over }))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+  }
+  /** The reason is tied to the button, so a screen reader hears it with the button's name. */
+  const reason = () => host.querySelector(`#${start().getAttribute("aria-describedby")}`)?.textContent ?? ""
+
+  it("control: with no run it can be started", async () => {
+    await show([])
+    expect(start().disabled).toBe(false)
+  })
+  it("an older request that can no longer start blocks it, and says to reject that one first", async () => {
+    await show([waiting({ planChanged: true })])
+    expect(start().disabled).toBe(true)
+    expect(reason()).toContain("Open that run and reject it first")
+  })
+  it("a plan that already has a run can't be started twice", async () => {
+    await show([waiting({ planRevisionId: "rev-2", status: "running", approvals: [] })])
+    expect(start().disabled).toBe(true)
+    expect(reason()).not.toBe("")
+  })
+  const ticketStep = (playKey: string, capabilityActions = {}) => ({ playKey, name: playKey, why: "", status: "ready" as const, movesPrimary: true, capabilityActions })
+  const TICKET = { desk: "freshservice.tickets.update_status" }
+  it("the only step still needs a ticket: nothing to start, and the button says why", async () => {
+    await show([], { plan: [ticketStep("rescue", TICKET)] } as never)
+    expect(start().disabled).toBe(true)
+    expect(reason()).toContain("No ticket is chosen yet, so rescue won’t start")
+  })
+  it("another step can start without the ticket: the button works and still says what won't start", async () => {
+    await show([], { plan: [ticketStep("rescue", TICKET), ticketStep("remind")] } as never)
+    expect(start().disabled).toBe(false)
+    expect(reason()).toContain("rescue won’t start")
+  })
+  it("an open run of a different Play doesn't block this one", async () => {
+    await show([waiting({ playKey: "another" })])
+    expect(start().disabled).toBe(false)
+  })
+  it("with several ready Plays, the one a person chose a ticket for decides", async () => {
+    const plan = ["collect", "remind"].map((playKey) => ({ playKey, name: playKey, why: "", status: "ready" as const, movesPrimary: true }))
+    await show([waiting({ planChanged: true })], { plan, confirmedInput: { playKey: "collect", action: "freshservice.tickets.update_status", ticketId: 4242, status: 4 } } as never)
+    expect(start().disabled).toBe(true)
+  })
+})
+
 describe("verified attribution", () => {
   it("shows a measured zero as zero", async () => {
     mocks.progress.mockResolvedValue(progress())
@@ -287,15 +335,15 @@ describe("ledger from linked records", () => {
     await render(<ObjectiveGoalPage goalId="goal-1" />)
     const entries = Array.from(host.querySelectorAll(".gl-entry"))
     expect(entries.map((e) => e.getAttribute("data-kind"))).toEqual(["approval", "verified", "run_finished", "failed"])
-    expect(entries[0].querySelector("h3 a")?.getAttribute("href")).toBe("/approvals?id=ap-1")
+    expect(entries[0].querySelector("h3 a")?.getAttribute("href")).toBe("/runs/r-approve")
     expect(entries[1].querySelector("h3 a")?.getAttribute("href")).toBe("/runs/r-ok")
     expect(entries[2].textContent).toContain("A finished run isn't a result")
     expect(text()).toContain("Showing the newest 50 runs")
     // The single next step points at the pending decision.
-    expect(host.querySelector(".gl-next a")?.getAttribute("href")).toBe("/approvals?id=ap-1")
+    expect(host.querySelector(".gl-next a")?.getAttribute("href")).toBe("/runs/r-approve")
   })
 
-  it.each([[true, "A decision is waiting on you", "/approvals?id=ap-1"], [false, "Waiting for an approver", "/runs/r1"], [null, "A decision is waiting", "/runs/r1"]] as const)(
+  it.each([[true, "A decision is waiting on you", "/approvals?id=r1"], [false, "Waiting for an approver", "/runs/r1"], [null, "A decision is waiting", "/runs/r1"]] as const)(
     "names whose decision it is from Core's answer (%s)", async (viewerCanApprove, title, href) => {
       mocks.progress.mockResolvedValue(progress({ linkedRecords: { status: "available", truncated: false,
         runs: [run({ runId: "r1", status: "pending_approval", approvalStatus: "pending_approval", approvals: [{ approvalId: "ap-1", status: "pending" }], viewerCanApprove })] } }))

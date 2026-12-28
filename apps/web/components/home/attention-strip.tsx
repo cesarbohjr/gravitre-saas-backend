@@ -46,7 +46,7 @@ export function buildAttentionItems(data: HomeDashboardData): AttentionItem[] {
     items.push({
       id: "approvals",
       tone: "approval",
-      title: `${data.pendingApprovals} approval${data.pendingApprovals === 1 ? "" : "s"} waiting on you`,
+      title: `${data.pendingApprovals} approval${data.pendingApprovals === 1 ? "" : "s"} waiting for a decision`,
       detail: first ? first : "Review before agents continue.",
       href: APP_ROUTES.approvals,
     })

@@ -9,7 +9,7 @@ export function objectiveMeasurement(progress: ObjectiveProgress | undefined, pr
   const current = progress.current
   if (status === "not_started") return {value: "Not started", hint: "The confirmed target window has not begun.", state: "not_verified"}
   if (status !== "verified" || typeof current !== "number" || !Number.isFinite(current)) {
-    if (restricted) return {value: "Unknown", hint: "No verified measurement for this objective scope. Rolling metrics are context only.", state: "unknown"}
+    if (restricted) return {value: "Unknown", hint: "No verified measurement for this goal yet. Other workspace numbers are context only.", state: "unknown"}
     return describeBusinessValue(primary ? {...primary, value: null, status: status === "no_verified_evidence" ? status : "insufficient_data"} : null)
   }
   const currency = progress.currentCurrency ?? (restricted ? null : primary?.currency)

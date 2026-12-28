@@ -152,13 +152,18 @@ function trimText(value: unknown): string | null {
   return next.length > 0 ? next : null
 }
 
+/** Core's stand-in when a run reported no title of its own. As a headline it reads as a verified result. */
+const NO_TITLE = "completed work"
+export const isPlaceholderTitle = (title: string) => title.trim().toLowerCase() === NO_TITLE
+
 export function runOutcomeHeadline(input: {
   businessTitle?: string | null
   goal?: string | null
   lastCompletedSummary?: string | null
 }): string | null {
+  const title = trimText(input.businessTitle)
   return (
-    trimText(input.businessTitle) ||
+    (title?.toLowerCase() === NO_TITLE ? null : title) ||
     trimText(input.goal) ||
     trimText(input.lastCompletedSummary) ||
     null

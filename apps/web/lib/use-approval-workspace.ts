@@ -1,9 +1,10 @@
 "use client"
 
-import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import useSWR from "swr"
 import { useAuth } from "@/lib/auth-context"
 import { fetcher } from "@/lib/fetcher"
+import { ACCESS_REMOVED_MESSAGE, isMembershipDenied } from "@/lib/api-error-message"
 import { getSelectedOrgFromStorage, ORG_STORAGE_KEY } from "@/lib/org-context"
 import { getSelectedEnvironmentFromStorage, ENVIRONMENT_STORAGE_KEY } from "@/lib/environment-context"
 import { WORKSPACE_SCOPE_CHANGED, type RequestWorkspaceScope } from "@/lib/request-workspace-scope"
@@ -73,5 +74,20 @@ export function useApprovalWorkspaceQueue(identity: ApprovalWorkspaceIdentity | 
     refreshInterval: 120_000,
     keepPreviousData: false,
   })
-  return { pending, history, isCurrent, scope }
+  // Core says this person was removed, either while deciding or on the page's own refresh. SWR keeps what it had
+  // on an error, so the requests are dropped here: they belong to a workspace this person can't see any more.
+  const [lostKey, setLostKey] = useState<string | null>(null)
+  const denied = (err: unknown) => err instanceof Error && isMembershipDenied(err.message)
+  const accessLost = identity && (lostKey === identity.key || denied(pending.error) || denied(history.error)) ? ACCESS_REMOVED_MESSAGE : null
+  /** True, and the queue is dropped, when this error says the person was removed. */
+  const loseAccess = (err: unknown): boolean => {
+    if (!identity || !denied(err)) return false
+    setLostKey(identity.key)
+    return true
+  }
+  return {
+    pending: accessLost ? { ...pending, data: undefined } : pending,
+    history: accessLost ? { ...history, data: undefined } : history,
+    isCurrent, scope, accessLost, loseAccess,
+  }
 }

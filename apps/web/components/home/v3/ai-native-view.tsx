@@ -306,7 +306,7 @@ export function AiNativeView({
   const workflowDecisions = decisions.filter((d) => d.kind === "approval").length
   const pausedWho = [...decidingAgents, ...(workflowDecisions ? [`${workflowDecisions} workflow${workflowDecisions === 1 ? "" : "s"}`] : [])]
   const subline = decisions.length
-    ? `${joinNames(pausedWho)} ${pausedWho.length === 1 && !/workflows$/.test(pausedWho[0]) ? "is" : "are"} paused for your approval. ${available} ${available === 1 ? "agent" : "agents"} available.`
+    ? `${joinNames(pausedWho)} ${pausedWho.length === 1 && !/workflows$/.test(pausedWho[0]) ? "is" : "are"} paused for a decision. ${available} ${available === 1 ? "agent" : "agents"} available.`
     : !data.agentsLoaded
       ? "Nothing needs your decision right now."
       : data.agents.length

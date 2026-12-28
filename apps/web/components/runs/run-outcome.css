@@ -6,6 +6,7 @@
 .gv-ws .ro-page .ov-hero-art { min-height: 280px; max-width: 460px; }
 .gv-ws .ro-page .ov-hero h1 { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .gv-ws .ro-page .ov-lead { max-width: 720px; }
+.gv-ws .ro-page .ro-change { margin: 0; max-width: 720px; font-size: 15px; line-height: 1.5; color: var(--ov-ink); overflow-wrap: anywhere; }
 .gv-ws .ro-back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ov-muted); text-decoration: none; }
 .gv-ws .ro-page a.ro-back { color: var(--ov-muted); }
 .gv-ws .ro-page a.ro-back:hover { color: var(--ov-ink); }

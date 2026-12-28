@@ -2886,6 +2886,8 @@ export type ObjectiveStrategyProposal = {
 export type ObjectivePlayChoice = { revisionId: string; playKey: string; decisionId: string }
 
 export type ObjectiveProgress = {
+  /** The record and new value a person confirmed for the plan shown. Left out until one is confirmed. */
+  confirmedInput?: { playKey: string | null; action: string | null; ticketId: number; status: number }
   singlePlayDecisions?: Record<string, string>
   strategyReviewRequired?: boolean
   revisionId?: string | null
@@ -2939,6 +2941,11 @@ export type ObjectiveVerifiedEffect = {
 }
 
 export type ObjectiveLinkedRun = {
+  playKey?: string | null
+  /** The saved plan this run was started from. A saved plan starts once. */
+  planRevisionId?: string | null
+  /** Waiting for an approval that can no longer start it: the goal's plan changed after it was made. */
+  planChanged?: boolean
   runId: string
   playRunId: string
   status: string | null

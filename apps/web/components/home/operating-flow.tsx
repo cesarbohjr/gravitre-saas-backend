@@ -69,7 +69,7 @@ export function buildFlowLanes(
     needs.push({
       id: `approval-${item.id}`,
       title: String(item.title),
-      detail: "Approval waiting on you",
+      detail: "Waiting for a decision",
       href: APP_ROUTES.approvals,
       tone: "attention",
       action: "Review",
@@ -154,7 +154,7 @@ export function buildFlowLanes(
 
   return [
     { id: "changed", label: "Changed", empty: "No agent activity recorded yet.", ask: "What changed in my workspace since yesterday?", items: changed },
-    { id: "needs", label: "Needs you", empty: "Nothing is waiting on you.", ask: "What should I approve first?", items: needs },
+    { id: "needs", label: "Needs attention", empty: "No pending decisions.", ask: "What should I approve first?", items: needs },
     { id: "running", label: "Running", empty: "No work is running right now.", ask: "What is running right now, and is anything stuck?", items: running },
     { id: "risk", label: "At risk", empty: "No failures or revenue risks detected.", ask: "What is at risk in my operation this week?", items: risk },
     { id: "next", label: "Next", empty: "", ask: "What should I start next?", items: next },
@@ -222,7 +222,7 @@ export function briefingSentence(lanes: FlowLane[], workforce: ReturnType<typeof
   if (decisions > 0) {
     sentences.push([
       { text: plural(decisions, "decision", "decisions"), tone: "attention" },
-      { text: decisions === 1 ? " is waiting on you." : " are waiting on you." },
+      { text: decisions === 1 ? " is pending." : " are pending." },
     ])
   }
   if (faults > 0) {

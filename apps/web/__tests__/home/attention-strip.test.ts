@@ -46,7 +46,7 @@ describe("dashboard attention strip", () => {
       }),
     )
     expect(items.map((i) => i.id)).toEqual(["approvals", "agent-errors", "risk-r1", "risk-r2"])
-    expect(items[0].title).toBe("2 approvals waiting on you")
+    expect(items[0].title).toBe("2 approvals waiting for a decision")
     expect(items[0].detail).toBe("Send renewal email")
     expect(items[1].title).toBe("1 agent needs attention")
   })

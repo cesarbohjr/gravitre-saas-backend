@@ -56,6 +56,8 @@ export interface ExecutionStepView {
   inputSnapshot?: Record<string, unknown> | null
   outputSnapshot?: Record<string, unknown> | null
   isRetryable?: boolean
+  /** The app never confirmed this step's change: it may or may not have been made. Not a plain failure. */
+  unconfirmed?: boolean
   /** For an interrupted attempt: the later attempt that replaced it (not its result). */
   supersededBy?: string | null
 }

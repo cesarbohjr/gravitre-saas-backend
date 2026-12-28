@@ -89,7 +89,7 @@ test.describe("Goal ledger: pending, declined, uncertain and measured states (SM
     await expect(ledger.getByText("Done, waiting for the source system to confirm")).toBeVisible()
     await expect(ledger.getByText("Run finished. Result not verified yet.")).toBeVisible()
     await expect(ledger.getByText(/this run doesn't count toward the goal/)).toBeVisible()
-    await expect(page.getByRole("link", { name: "Review decision" })).toHaveAttribute("href", "/approvals?id=appr_1")
+    await expect(page.getByRole("link", { name: "Review decision" })).toHaveAttribute("href", "/runs/run_pending")
     await expectFits(page)
     await snap(page, "goal-ledger-unmeasured")
     expect(productErrors(page)).toEqual([])

@@ -21,6 +21,9 @@ import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from
 import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { resolveProvider } from "@/lib/provider-registry"
 import {
+  approveOffered,
+  cannotApproveNote,
+  changeLine,
   formatDuration,
   isExtensionGate,
   isPastSla,
@@ -48,7 +51,7 @@ export function useApprovalCounts() {
 }
 
 function useApprovalCountsFor(identity: ApprovalWorkspaceIdentity | null, authLoading = false) {
-  const { pending: pendingSwr, history: historySwr, scope, isCurrent } = useApprovalWorkspaceQueue(identity)
+  const { pending: pendingSwr, history: historySwr, scope, isCurrent, accessLost, loseAccess } = useApprovalWorkspaceQueue(identity)
   const [receipt, setReceipt] = useState<{ key: string; time: number } | null>(null)
   useEffect(() => {
     if (identity && pendingSwr.data && isCurrent()) setReceipt({ key: identity.key, time: Date.now() })
@@ -67,6 +70,8 @@ function useApprovalCountsFor(identity: ApprovalWorkspaceIdentity | null, authLo
     loading: authLoading || (identity !== null && !pendingSwr.data && !pendingSwr.error),
     scope,
     isCurrent,
+    accessLost,
+    loseAccess,
     error: pendingSwr.error as unknown,
     updatedAt,
     mutatePending: pendingSwr.mutate,
@@ -180,6 +185,9 @@ function RoutingCard({ policy, onViewPolicies }: { policy: PolicyState; onViewPo
   )
 }
 
+/** Stable, so it moves focus once when the message appears. */
+const focusOnce = (node: HTMLElement | null) => { node?.focus() }
+
 type ApprovalsProps = { policy: PolicyState; onViewPast: () => void; onViewPolicies: () => void }
 
 export function TrustSafetyApprovals(props: ApprovalsProps) {
@@ -196,7 +204,7 @@ function ScopedTrustSafetyApprovals({
   const { isAdmin, loading: adminLoading } = useOrgAdmin()
   const canApproveWrites = useMyCapability("approve_writes")
   const { mutate: mutateCache } = useSWRConfig()
-  const { pending, history, waiting, loading, error, mutatePending, mutateHistory, scope, isCurrent } = useApprovalCountsFor(identity)
+  const { pending, history, waiting, loading, error, mutatePending, mutateHistory, scope, isCurrent, accessLost, loseAccess } = useApprovalCountsFor(identity)
 
   const [risk, setRisk] = useState<"all" | RiskLevel>("all")
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -244,8 +252,11 @@ function ScopedTrustSafetyApprovals({
 
   const canDecide = (a: Approval) => adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === identity.userId)
 
+  // Core already said this person can't approve it, for example because they asked for it. Rejecting stays open to them.
+  const canApprove = (a: Approval) => canDecide(a) && approveOffered(a)
+
   const approve = async (a: Approval) => {
-    if (busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
+    if (busyId || !canApprove(a) || unconfirmed.has(a.id) || !scope || !isCurrent()) return
     setBusyId(a.id)
     try {
       const result = await approvalsApi.approve(a.id, undefined, scope)
@@ -259,6 +270,7 @@ function ScopedTrustSafetyApprovals({
     } catch (err) {
       if (!isCurrent()) return
       if (holdUnconfirmed(a, err)) return
+      if (loseAccess(err)) return
       const message = err instanceof Error ? err.message : "Could not approve"
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
@@ -293,6 +305,7 @@ function ScopedTrustSafetyApprovals({
         setRejectTarget(null)
         return
       }
+      if (loseAccess(err)) return setRejectTarget(null)
       const message = err instanceof Error ? err.message : "Could not reject"
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
@@ -322,7 +335,7 @@ function ScopedTrustSafetyApprovals({
     const previous = seen.current
     seen.current = ids
     if (!previous) return
-    const fresh = pending.filter((a) => !previous.has(a.id) && canDecide(a))
+    const fresh = pending.filter((a) => !previous.has(a.id) && canApprove(a))
     if (fresh.length === 1) {
       const a = fresh[0]
       const level = a.context.riskLevel
@@ -338,7 +351,7 @@ function ScopedTrustSafetyApprovals({
         cancel: { label: "Review", onClick: () => { if (isCurrent()) setRisk("all") } },
       }))
     }
-    // canDecide and approve read the latest render; only a change in the queue should raise a toast.
+    // canApprove and approve read the latest render; only a change in the queue should raise a toast.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, waiting])
 
@@ -352,6 +365,13 @@ function ScopedTrustSafetyApprovals({
         ? `${count} ${count > 1 ? "requests are" : "request is"} paused until someone decides. High risk items come first.`
         : "No decisions are waiting. New requests appear the moment an agent pauses."
 
+  if (accessLost)
+    return (
+      <p role="alert" tabIndex={-1} ref={focusOnce}>
+        {accessLost} Ask a workspace owner to add you again, or switch to another workspace.
+      </p>
+    )
+
   return (
     <>
       <Hero
@@ -359,7 +379,7 @@ function ScopedTrustSafetyApprovals({
         artState={{ waiting: waiting ?? 0 }}
         eyebrow="Approvals · decision queue"
         big={waiting ?? "–"}
-        unit="waiting on you"
+        unit="pending"
         advice={advice}
         actions={
           <>
@@ -368,7 +388,7 @@ function ScopedTrustSafetyApprovals({
           </>
         }
         tiles={[
-          { value: waiting ?? "–", label: "Waiting on you" },
+          { value: waiting ?? "–", label: "Pending decisions" },
           { value: waiting == null ? "–" : breached, label: "Past SLA", tone: breached > 0 ? "bad" : undefined },
           { value: approved ?? "–", label: "Approved", tone: "good" },
           { value: rejected ?? "–", label: "Rejected" },
@@ -426,6 +446,10 @@ function ScopedTrustSafetyApprovals({
                         <span className="ts-mono" style={{ fontSize: 12 }}>{a.requestedBy}</span>
                         {meta.length ? ` · ${meta.join(" · ")}` : ""}
                       </div>
+                      {changeLine(a) ? <div style={{ fontSize: 13, marginTop: 2 }}>{changeLine(a)}</div> : null}
+                      {allowed && !canApprove(a) ? (
+                        <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>{cannotApproveNote(a, identity.userId)}</div>
+                      ) : null}
                       {held ? (
                         <p
                           ref={announceId === a.id ? announceRef : undefined}
@@ -442,10 +466,12 @@ function ScopedTrustSafetyApprovals({
                       {allowed ? (
                         <>
                           <button type="button" className="ts-btn danger sm" disabled={busyId === a.id || held} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
-                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id || held} onClick={() => void approve(a)}>
-                            <Icon name="tick" size={15} width={2} />
-                            Approve
-                          </button>
+                          {canApprove(a) ? (
+                            <button type="button" className="ts-btn green sm" disabled={busyId === a.id || held} onClick={() => void approve(a)}>
+                              <Icon name="tick" size={15} width={2} />
+                              Approve
+                            </button>
+                          ) : null}
                         </>
                       ) : null}
                     </div>

@@ -59,7 +59,11 @@ import {
   summarySentence,
   titleCase,
   typeLabel,
+  approveOffered,
+  cannotApproveNote,
+  changeLine,
   whatWillHappen,
+  whoDecides,
   type Approval,
   type QueueTab,
   type RiskLevel,
@@ -69,6 +73,9 @@ import "@/components/approvals/decision-queue/decision-queue.css"
 
 const POLICIES_HREF = "/trust-safety?tab=policies"
 
+/** Core's refusal once a membership has ended. */
+/** The pressed button is gone, so focus goes to what replaced it. */
+const accessLostRef = (node: HTMLElement | null) => { node?.focus() }
 const RISK_TONE: Record<RiskLevel, string> = { low: "brand", medium: "amber", high: "red" }
 
 function updatedLabel(at: number | null, now: number): string {
@@ -115,7 +122,7 @@ function DecisionQueue() {
 
 function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity }) {
   const { userId } = identity
-  const { pending: pendingQueue, history: historyQueue, scope, isCurrent } = useApprovalWorkspaceQueue(identity)
+  const { pending: pendingQueue, history: historyQueue, scope, isCurrent, accessLost, loseAccess } = useApprovalWorkspaceQueue(identity)
   const searchParams = useSearchParams()
   const router = useRouter()
   const { mutate: mutateCache } = useSWRConfig()
@@ -133,6 +140,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   const holdUnconfirmed = (a: Approval, err: unknown): boolean => unconfirmed.hold(a.id, err)
   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
   const [rejectReason, setRejectReason] = useState("")
+  /** What this person last decided here, so its place never reads as "nothing was decided". */
+  const [decided, setDecided] = useState<{ id: string; title: string; runId: string | null } | null>(null)
   const [editTarget, setEditTarget] = useState<Approval | null>(null)
   const [delegateTarget, setDelegateTarget] = useState<Approval | null>(null)
   const [showSnoozed, setShowSnoozed] = useState(false)
@@ -170,7 +179,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
     () => normalizeApprovals(pendingData).filter((a) => a.status === "pending"),
     [pendingData],
   )
-  // Snoozed requests leave "Waiting on you" until their time comes, then return on their own.
+  // Snoozed requests leave "Pending decisions" until their time comes, then return on their own.
   const pending = useMemo(() => allPending.filter((a) => !isSnoozed(a, now)), [allPending, now])
   const snoozed = useMemo(() => allPending.filter((a) => isSnoozed(a, now)), [allPending, now])
   const history = useMemo(
@@ -211,7 +220,19 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
     return [...rows].sort((x, y) => (oldestFirst ? at(x) - at(y) : at(y) - at(x)))
   }, [base, query, risk, oldestFirst, tab])
 
-  const selected = visible.find((a) => a.id === selectedId) ?? visible[0] ?? null
+  const deepLinkId = searchParams.get("id") || searchParams.get("approval")
+  /** The link's request was opened, or the person chose another one instead. */
+  const [linkDone, setLinkDone] = useState<string | null>(null)
+  const linkOpen = Boolean(deepLinkId) && linkDone !== deepLinkId
+  // Never show another request in place of the one asked for: the next key press or click would decide the
+  // wrong one. That goes for a link that isn't found and for a request that leaves while it's being read.
+  const gone = selectedId !== null && !busyId && !base.some((a) => a.id === selectedId)
+  const selected = visible.find((a) => a.id === selectedId) ?? (linkOpen || gone ? null : visible[0]) ?? null
+  const missing = linkOpen ? Boolean(pendingData && historyData) : gone && Boolean(pendingData)
+  const firstId = selected?.id ?? null
+  useEffect(() => {
+    if (selectedId === null && firstId) setSelectedId(firstId)
+  }, [selectedId, firstId])
   const selectedIndex = selected ? visible.indexOf(selected) : -1
 
   usePublishGravitreAISelection(
@@ -219,33 +240,44 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   )
 
   // Deep link: /approvals?id=<approval or run id> opens that request on its tab.
-  const deepLinkId = searchParams.get("id") || searchParams.get("approval")
-  const deepLinked = useRef<string | null>(null)
   useEffect(() => {
-    if (!deepLinkId || deepLinked.current === deepLinkId) return
+    if (!deepLinkId || linkDone === deepLinkId) return
     const inPending = allPending.find((a) => a.id === deepLinkId)
     const inHistory = history?.find((a) => a.id === deepLinkId)
     if (!inPending && !inHistory) return
-    deepLinked.current = deepLinkId
+    setLinkDone(deepLinkId)
     if (inPending) {
       setTab("pending")
       if (isSnoozed(inPending, Date.now())) setShowSnoozed(true)
     }
     else if (inHistory) setTab(inHistory.status === "rejected" ? "rejected" : "approved")
     setSelectedId(deepLinkId)
-  }, [deepLinkId, allPending, history])
+  }, [deepLinkId, linkDone, allPending, history])
 
   const select = useCallback((id: string, focus = false) => {
+    setLinkDone(deepLinkId)
     setSelectedId(id)
     const node = itemRefs.current.get(id)
     if (node) {
       node.scrollIntoView?.({ block: "nearest" })
       if (focus) node.focus({ preventScroll: true })
     }
-  }, [])
+  }, [deepLinkId])
+
+  // A decision removes the button that was pressed. Put focus on the request now shown, or on the title.
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
+  const focusAfterDecision = (following: string | null) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (active && active !== document.body && !active.closest('[role="alertdialog"]')) return
+      ;((following && itemRefs.current.get(following)) || titleRef.current)?.focus()
+    }))
+  }
+  const rejectedNext = useRef<{ id: string | null } | null>(null)
 
   const pickTab = (next: QueueTab) => {
     setTab(next)
+    setLinkDone(deepLinkId)
     setSelectedId(null)
   }
 
@@ -253,13 +285,16 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
     !unconfirmed.has(a.id) &&
     (adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId))
 
+  // Core already said this person can't approve it, for example because they asked for it. Rejecting stays open to them.
+  const canApprove = (a: Approval) => canDecide(a) && approveOffered(a)
+
   const nextAfter = (id: string) => {
     const idx = visible.findIndex((a) => a.id === id)
     return visible[idx + 1]?.id ?? visible[idx - 1]?.id ?? null
   }
 
   const approve = async (a: Approval) => {
-    if (!isCurrent() || busyId || a.status !== "pending") return
+    if (!isCurrent() || busyId || a.status !== "pending" || !canApprove(a)) return
     const following = nextAfter(a.id)
     setBusyId(a.id)
     try {
@@ -269,7 +304,9 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       await refresh().catch(() => undefined)
       if (!isCurrent()) return
       const receipt = approvalDecisionReceipt(result)
+      setDecided({ id: a.id, title: receipt.title, runId: a.context.runId })
       if (!receipt.keepSelected) setSelectedId(following)
+      focusAfterDecision(receipt.keepSelected ? a.id : following)
       const runId = a.context.runId
       toast[receipt.tone](receipt.title, {
         description: receipt.description,
@@ -281,6 +318,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       if (!isCurrent()) return
       if (holdUnconfirmed(a, err)) return
       const message = err instanceof Error ? err.message : "Could not approve"
+      if (loseAccess(err)) return
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
         if (!isCurrent()) return
@@ -302,6 +340,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       if (!isCurrent()) return
     } catch (err) {
       if (!isCurrent()) return
+      if (loseAccess(err)) { setBusyId(null); return }
       toast.error(err instanceof Error ? err.message : "Could not save the edit")
       setBusyId(null)
       return
@@ -323,13 +362,14 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
         if (!showSnoozed) setSelectedId(nextAfter(a.id))
         toast.success("Snoozed", {
           description: `It comes back ${formatDate(until, Date.now())}.`,
-          action: { label: "Undo", onClick: () => { if (isCurrent()) void approvalsApi.snooze(a.id, null, scope).then(() => { if (isCurrent()) return refresh() }).catch((err) => { if (isCurrent()) toast.error(err instanceof Error ? err.message : "Could not undo snooze") }) } },
+          action: { label: "Undo", onClick: () => { if (isCurrent()) void approvalsApi.snooze(a.id, null, scope).then(() => { if (isCurrent()) return refresh() }).catch((err) => { if (isCurrent() && !loseAccess(err)) toast.error(err instanceof Error ? err.message : "Could not undo snooze") }) } },
         })
       } else {
         toast.success("Back in the queue")
       }
     } catch (err) {
       if (!isCurrent()) return
+      if (loseAccess(err)) return
       toast.error(err instanceof Error ? err.message : "Could not snooze")
     } finally {
       setBusyId(null)
@@ -348,6 +388,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       toast.success("Handed off", { description: "They got a notification with a link to this request." })
     } catch (err) {
       if (!isCurrent()) return
+      if (loseAccess(err)) return
       toast.error(err instanceof Error ? err.message : "Could not hand it off")
     } finally {
       setBusyId(null)
@@ -376,6 +417,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
       await refresh().catch(() => undefined)
       if (!isCurrent()) return
+      rejectedNext.current = { id: following }
       setRejectTarget(null)
       setSelectedId(following)
       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
@@ -386,6 +428,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
         return
       }
       const message = err instanceof Error ? err.message : "Could not reject"
+      if (loseAccess(err)) return setRejectTarget(null)
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
         if (!isCurrent()) return
@@ -450,12 +493,28 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   }
   const waitingTabs = tab === "pending" || tab === "breached"
 
+  if (accessLost)
+    return (
+      <WsPage className="dq">
+        <header className="dq-head">
+          <div className="dq-head-copy">
+            <div className="gv-eyebrow">Human in the loop</div>
+            <h1>Decision queue</h1>
+          </div>
+        </header>
+        <p role="alert" className="ov-alert" ref={accessLostRef} tabIndex={-1}>
+          <AlertTriangle size={16} aria-hidden />
+          {accessLost} Ask a workspace owner to add you again, or switch to another workspace.
+        </p>
+      </WsPage>
+    )
+
   return (
     <WsPage className={cn("dq", selected?.status === "pending" && "dq-has-dock")}>
       <header className="dq-head">
         <div className="dq-head-copy">
           <div className="gv-eyebrow">Human in the loop</div>
-          <h1>Decision queue</h1>
+          <h1 ref={titleRef} tabIndex={-1}>Decision queue</h1>
           <p className="dq-lead" aria-live="polite">
             {pendingData ? (
               <>
@@ -500,7 +559,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       </header>
 
       <nav aria-label="Queue filters" className="gv-card gv-tabs">
-        {tabButton("pending", "Waiting on you")}
+        {tabButton("pending", "Pending decisions")}
         {tabButton("breached", "Past SLA")}
         {tabButton("approved", "Approved")}
         {tabButton("rejected", "Rejected")}
@@ -638,6 +697,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
               now={now}
               busy={busyId === selected.id}
               canDecide={canDecide(selected)}
+              canApprove={canApprove(selected)}
               unconfirmed={unconfirmed.has(selected.id)}
               onApprove={() => void approve(selected)}
               onReject={() => openReject(selected)}
@@ -649,9 +709,23 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
               approvedCount={counts.approved}
               onHistory={() => pickTab("approved")}
             />
-          ) : listLoading ? null : (
+          ) : missing && decided?.id === selectedId ? (
             <div className="gv-card dq-placeholder">
-              <b>{waitingTabs ? "Nothing is waiting on you" : "Pick a request to see the details"}</b>
+              <b>Your decision is recorded. {decided.title}.</b>
+              <span>Approving isn&rsquo;t the same as finishing. Open the run to see what it did.</span>
+              {decided.runId ? <Link className="gv-btn primary" href={`/runs/${encodeURIComponent(decided.runId)}`}>View the run</Link> : null}
+            </div>
+          ) : missing ? (
+            <div className="gv-card dq-placeholder" role="status">
+              <b>That request isn&rsquo;t waiting here</b>
+              <span>
+                {gone && !linkOpen ? "It was decided or moved while you had it open. " : "It may already be decided, or be in another workspace. "}
+                Nothing was decided on this page.{visible.length ? " Pick a request from the list to continue." : ""}
+              </span>
+            </div>
+          ) : listLoading || linkOpen ? null : (
+            <div className="gv-card dq-placeholder">
+              <b>{waitingTabs ? "No pending decisions" : "Pick a request to see the details"}</b>
               <span>
                 {waitingTabs
                   ? "When an agent pauses for a decision it lands here, oldest first."
@@ -664,15 +738,19 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
 
       {selected?.status === "pending" && canDecide(selected) ? (
         <div className="dq-dock" data-testid="approval-mobile-actions" data-gravitre-mobile-action-dock>
-          <button
-            type="button"
-            className="ov-btn dark"
-            data-review-cta="approve"
-            disabled={Boolean(busyId)}
-            onClick={() => void approve(selected)}
-          >
-            Approve
-          </button>
+          {/* The dock stays on screen while the request may not: say what these buttons decide. */}
+          <p className="dq-dock-what">{changeLine(selected) ?? selected.title}</p>
+          {canApprove(selected) ? (
+            <button
+              type="button"
+              className="ov-btn dark"
+              data-review-cta="approve"
+              disabled={Boolean(busyId)}
+              onClick={() => void approve(selected)}
+            >
+              Approve
+            </button>
+          ) : null}
           <button
             type="button"
             className="ov-btn danger"
@@ -704,7 +782,15 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       ) : null}
 
       <AlertDialog open={Boolean(rejectTarget)} onOpenChange={(open) => !open && !busyId && setRejectTarget(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            if (!rejectedNext.current) return
+            event.preventDefault()
+            const { id } = rejectedNext.current
+            rejectedNext.current = null
+            ;((id && itemRefs.current.get(id)) || titleRef.current)?.focus()
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Reject this request?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -755,7 +841,8 @@ function RequestItem({
   const env = environmentLabel(a.environment)
   const decided = a.status !== "pending"
   const level = a.context.riskLevel
-  const tool = a.context.tool || a.context.action
+  const change = changeLine(a)
+  const tool = change ? null : a.context.tool || a.context.action
   const meta = decided
     ? [a.status === "approved" ? "Approved" : "Rejected", formatDate(a.reviewedAt ?? a.requestedAt, now)]
     : isSnoozed(a, now)
@@ -776,6 +863,7 @@ function RequestItem({
         {meta.filter(Boolean).join(" · ")}
       </span>
       <span className="dq-item-t">{a.title}</span>
+      {change ? <span className="dq-item-change">{change}</span> : null}
       {tool ? <span className="dq-item-tool">{tool}</span> : null}
       <span className="dq-chips">
         {env ? <span className={cn("gv-pill", a.environment === "production" ? "brand" : "neutral")}>{env}</span> : null}
@@ -805,6 +893,7 @@ function DetailPane({
   now,
   busy,
   canDecide,
+  canApprove,
   unconfirmed,
   onApprove,
   onReject,
@@ -820,6 +909,7 @@ function DetailPane({
   now: number
   busy: boolean
   canDecide: boolean
+  canApprove: boolean
   unconfirmed: boolean
   onApprove: () => void
   onReject: () => void
@@ -875,7 +965,7 @@ function DetailPane({
             {pending ? (
               <span className="gv-pill amber">
                 <span className="gv-ping dq-ping sm" aria-hidden />
-                Waiting on you
+                {whoDecides(a)}
               </span>
             ) : a.status === "approved" ? (
               <span className="gv-pill brand">
@@ -906,7 +996,7 @@ function DetailPane({
             ) : null}
           </div>
           <h2>{a.title}</h2>
-          {a.description ? <p>{a.description}</p> : null}
+          {changeLine(a) ? <p>{changeLine(a)}</p> : a.description ? <p>{a.description}</p> : null}
         </div>
         <WsArt
           className="gv-hide-sm dq-card-art"
@@ -923,19 +1013,24 @@ function DetailPane({
           {UNCONFIRMED_DECISION_NOTICE}
         </p>
       ) : null}
+      {busy ? <p role="status" className="dq-working">Recording your decision. The run can take a moment to start.</p> : null}
       <div className="dq-actions">
         {pending ? (
           <>
-            <button
-              type="button"
-              className="gv-btn primary"
-              data-review-cta="approve"
-              disabled={busy || !canDecide}
-              onClick={onApprove}
-            >
-              {busy ? "Working..." : "Approve"} <span className="gv-kbd">A</span>
-            </button>
-            {a.editableParameters ? (
+            {!approveOffered(a) ? null : (
+              <button
+                type="button"
+                className="gv-btn primary"
+                data-review-cta="approve"
+                // Stays focusable while it works: a disabled button would drop the keyboard's place.
+                disabled={!canApprove && !busy}
+                aria-disabled={busy || undefined}
+                onClick={() => { if (!busy) onApprove() }}
+              >
+                {busy ? "Working..." : "Approve"} <span className="gv-kbd">A</span>
+              </button>
+            )}
+            {a.editableParameters && approveOffered(a) ? (
               <button type="button" className="gv-btn outline" disabled={busy || !canDecide} onClick={onEditApprove}>
                 <PenLine size={16} aria-hidden />
                 Edit, then approve
@@ -949,6 +1044,11 @@ function DetailPane({
         {runId ? (
           <Link className={cn("gv-btn", pending ? "outline" : "primary")} href={`/runs/${encodeURIComponent(runId)}`}>
             View the run
+          </Link>
+        ) : null}
+        {a.context.goalId ? (
+          <Link className="gv-btn outline" href={`/goals/${encodeURIComponent(a.context.goalId)}`}>
+            Open the Goal
           </Link>
         ) : null}
         <AskGravitreSummonButton
@@ -994,8 +1094,10 @@ function DetailPane({
         {pending ? (
           <p className="dq-lock">
             <Lock size={14} aria-hidden />
-            {canDecide || unconfirmed ? lockNote(a) : "Only workspace admins can decide this request."}
-            {a.editableParameters == null && a.editBlockedReason && canDecide ? ` ${a.editBlockedReason}` : ""}
+            {!(canDecide || unconfirmed)
+              ? "Only workspace admins can decide this request."
+              : !approveOffered(a) ? cannotApproveNote(a, meId) : lockNote(a)}
+            {a.editableParameters == null && a.editBlockedReason && canApprove ? ` ${a.editBlockedReason}` : ""}
           </p>
         ) : null}
         {pending && a.delegateNote ? (
@@ -1076,15 +1178,15 @@ function DetailPane({
         <span>
           <span className="gv-kbd">J</span> <span className="gv-kbd">K</span> Next and previous
         </span>
-        {pending ? (
-          <>
-            <span>
-              <span className="gv-kbd">A</span> Approve
-            </span>
-            <span>
-              <span className="gv-kbd">R</span> Reject with a reason
-            </span>
-          </>
+        {pending && canApprove ? (
+          <span>
+            <span className="gv-kbd">A</span> Approve
+          </span>
+        ) : null}
+        {pending && canDecide ? (
+          <span>
+            <span className="gv-kbd">R</span> Reject with a reason
+          </span>
         ) : null}
         {approvedCount != null ? (
           <button type="button" className="dq-history" onClick={onHistory}>

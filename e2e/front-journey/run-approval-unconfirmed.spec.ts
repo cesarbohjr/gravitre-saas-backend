@@ -95,6 +95,12 @@ test.describe("Run page: an unconfirmed approval decision", () => {
     const reject = panel(page).getByRole("button", { name: "Reject" })
     await reject.focus()
     await page.keyboard.press("Enter")
+    // A rejection asks for a reason first; nothing is sent until it's confirmed.
+    const dialog = page.getByRole("alertdialog", { name: "Reject this request?" })
+    await expect(dialog.getByRole("button", { name: "Reject" })).toBeDisabled()
+    await dialog.getByLabel("Reason for rejecting").fill("Wrong ticket")
+    expect(await calls(page, call)).toBe(0)
+    await dialog.getByRole("button", { name: "Reject" }).click()
     await expectHeld(page, call)
     expect(errors).toEqual([])
   })

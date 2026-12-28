@@ -52,7 +52,7 @@ export function ShellOperatingPulse({
   if (pendingApprovals !== null) {
     segments.push({
       id: "approvals",
-      label: `${pendingApprovals} need you`,
+      label: `${pendingApprovals} pending decision${pendingApprovals === 1 ? "" : "s"}`,
       href: APP_ROUTES.approvals,
       tone: pendingApprovals > 0 ? "attention" : "quiet",
     })

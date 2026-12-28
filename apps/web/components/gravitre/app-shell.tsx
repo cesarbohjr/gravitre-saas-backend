@@ -548,7 +548,8 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
               <div className="flex items-start justify-between gap-4 max-w-4xl mx-auto">
                 <div>
                   <p className="font-medium">Welcome to Gravitre!</p>
-                  <p className="text-muted-foreground">
+                  {/* On a phone this line would take most of the space the page needs. */}
+                  <p className="hidden text-muted-foreground sm:block">
                     We&apos;ve set up a starter AI team from your role pack. Connect your tools to activate live execution.
                   </p>
                 </div>

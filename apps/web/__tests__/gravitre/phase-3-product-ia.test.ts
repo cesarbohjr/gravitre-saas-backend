@@ -217,11 +217,12 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     expect(src).toMatch(/data-review-surface="approvals-inspect"/)
     expect(src).toMatch(/data-review-cta="approve"/)
     expect(src).not.toMatch(/requestsToday|dataFlowRate|usedByWorkflows|triggeredByAgents/)
-    // Workspace redesign v1: stat tabs (Waiting on you / Past SLA / Approved / Rejected)
+    // Workspace redesign v1: stat tabs (Pending decisions / Past SLA / Approved / Rejected)
     // replace the PhaseBand, and the detail pane leads with Approve / Reject plus a
     // reason-required reject dialog. The heuristic suggestion card is gone because
     // /api/approvals never sends one.
-    expect(src).toMatch(/Waiting on you/)
+    expect(src).toMatch(/"Pending decisions"/)
+    expect(src).not.toMatch(/Waiting on you/i)
     expect(src).toMatch(/Past SLA/)
     expect(src).toMatch(/Reject with a reason/)
     expect(src).toMatch(/approvalsApi\.reject\(a\.id, \{ comment: reason \}(, scope)?\)/)

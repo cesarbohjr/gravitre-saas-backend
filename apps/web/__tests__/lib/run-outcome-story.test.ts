@@ -35,6 +35,14 @@ describe("run outcome story", () => {
     }
   })
 
+  it("a change the app never confirmed is 'Not confirmed', and a Goal run points at the Goal's own check", () => {
+    const base = { loading: false, error: false, effects: [], hasProjection: true }
+    expect(outcomeCheck({ ...base, unconfirmed: true }).value).toBe("Not confirmed")
+    expect(outcomeCheck({ ...base, onGoal: true })).toMatchObject({ value: "See the Goal", tone: "amber" })
+    // An unconfirmed change outranks the pointer: it needs checking first.
+    expect(outcomeCheck({ ...base, onGoal: true, unconfirmed: true }).value).toBe("Not confirmed")
+  })
+
   it("only reports Verified from independent effects, never from the projection", () => {
     expect(outcomeCheck({ loading: false, error: false, effects: [], hasProjection: true }).value).toBe("Not checked")
     expect(outcomeCheck({ loading: false, error: false, effects: [{ result: "success" }], hasProjection: true }).value).toBe("Verified")

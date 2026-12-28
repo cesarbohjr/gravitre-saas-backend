@@ -49,6 +49,12 @@ test.describe("After a refresh: the run belongs to another workspace, or access 
       await open(page, { [`/api/runs/${RUN}`]: refusal, [APPROVE]: { body: { success: true } } })
       await expect(page.getByText("Run details are unavailable")).toBeVisible()
       await expect(page.getByText(words)).toBeVisible()
+      // Trying again only helps while the person may still have access. Otherwise the message says who can restore it, and holds focus.
+      await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(refusal === NOT_MEMBER ? 0 : 1)
+      if (refusal === NOT_MEMBER) {
+        const lost = page.getByRole("alert").filter({ hasText: "Ask a workspace owner to add you again" })
+        await expect(lost).toBeFocused()
+      }
       await expect(page.getByText("Support escalation routing")).toHaveCount(0)
       await expect(page.getByRole("button", { name: DECISIONS })).toHaveCount(0)
       await page.waitForTimeout(300)

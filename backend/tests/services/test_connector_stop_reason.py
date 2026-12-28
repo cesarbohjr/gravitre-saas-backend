@@ -61,6 +61,8 @@ def _step(code):
     ("failed", [_receipt("completed")], [_step("connector_unavailable")], None),
     ("failed", [_receipt("completed"), _receipt("uncertain")], [_step("outcome_uncertain")], CHANGE_UNCONFIRMED),
     ("failed", [], [_step("connector_unavailable"), _step("step_failed")], None),
+    # An analysis the run may carry on without never ends it, so it isn't why this one stopped.
+    ("failed", [], [_step("agent_analysis_optional"), _step("connector_unavailable")], CONNECTOR_UNAVAILABLE),
     ("failed", [], [_step("step_failed")], None),
     # Some changes were made before it stopped, with or without a receipt. An unsettled write still comes first.
     ("partial_success", [], [_step("connector_unavailable")], PARTLY_DONE),

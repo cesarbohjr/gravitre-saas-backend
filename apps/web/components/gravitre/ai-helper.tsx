@@ -154,7 +154,7 @@ export function GravitreAIHelper() {
   // the pending approvals and status the card shows. "Open AI Chat" (the required
   // name) and the presence label (the status dot is visual only) follow it.
   const visibleTitle = onBuilder ? "Gravitre AI" : "Ask Gravitre"
-  const visibleChip = pendingApprovals > 0 ? `${pendingApprovals} to approve` : routeLabel && !onBuilder ? routeLabel : null
+  const visibleChip = pendingApprovals > 0 ? `${pendingApprovals} pending` : routeLabel && !onBuilder ? routeLabel : null
   const accessibleName = [visibleTitle, visibleChip, helperStatus, `Open AI Chat — ${copy.label}`]
     .filter(Boolean)
     .join(", ")
@@ -227,7 +227,7 @@ export function GravitreAIHelper() {
               </span>{" "}
               {pendingApprovals > 0 ? (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-approval)]/15 px-1.5 text-[10.5px] font-medium tabular-nums leading-4 text-[color:var(--g-approval)]">
-                  {pendingApprovals} to approve
+                  {pendingApprovals} pending
                 </span>
               ) : routeLabel && !onBuilder ? (
                 <span className="shrink-0 truncate rounded-[4px] border border-[color:var(--g-frame-rule)] px-1.5 font-mono text-[10px] leading-4 text-muted-foreground">

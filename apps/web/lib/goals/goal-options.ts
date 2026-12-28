@@ -19,7 +19,7 @@ export type GoalOption = {
 
 export type GoalOptions =
   | { kind: "clarify"; question: string }
-  | { kind: "ready"; measure: string; counts: string; target: string | null; baseline: string; options: GoalOption[]; unavailable: string[] }
+  | { kind: "ready"; measure: string; counts: string; target: string | null; relative: string | null; baseline: string; options: GoalOption[]; unavailable: string[] }
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.map(obj) : [])
@@ -55,6 +55,8 @@ export function readGoalOptions(brief: Record<string, unknown>): GoalOptions {
     target: target.relative === true && requested !== null
       ? `A ${requested}% change from your starting point`
       : value !== null ? amount(value, contract.unit) : null,
+    // Set only when it's large enough that a level may have been meant ("95% in SLA").
+    relative: target.relative === true && requested !== null && requested >= 50 ? `${requested}%` : null,
     baseline: num(baseline.value) !== null
       ? `Starting point: ${amount(num(baseline.value) ?? 0, contract.unit)}`
       : `No confirmed starting point yet. ${str(baseline.reason) ? "Gravitre needs confirmed results from your systems first." : ""}`.trim(),
