@@ -590,6 +590,17 @@ def _workflow_names_for_ids(client, org_id: str, workflow_ids: list[str]) -> dic
     return names
 
 
+def _workflow_label(client, org_id: str, workflow_id: str, name: str | None) -> str:
+    """The workflow's name for a message a person reads. Never its id, and never the reason a message fails."""
+    if name and str(name).strip():
+        return str(name).strip()
+    try:
+        return _workflow_names_for_ids(client, org_id, [str(workflow_id)]).get(str(workflow_id)) or "A workflow run"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("workflow name lookup failed error=%s", type(exc).__name__)
+        return "A workflow run"
+
+
 def _run_step_out(s: dict, interrupted: dict[str, str] | None = None) -> dict:
     from app.workflows.step_attempts import attempt_fields
 
@@ -1783,13 +1794,13 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
 
     from app.services.approval_record_service import sync_workflow_pending_approval
 
-    wf_name = definition.get("name") if isinstance(definition, dict) else None
+    wf_name = _workflow_label(client, org_id, workflow_id, definition.get("name") if isinstance(definition, dict) else None)
     sync_workflow_pending_approval(
         client,
         org_id=org_id,
         run_id=run_id,
         workflow_id=workflow_id,
-        workflow_name=str(wf_name or workflow_id),
+        workflow_name=wf_name,
         requested_by=requested_by,
         parameters=parameters if isinstance(parameters, dict) else None,
         required_approvals=required_approvals,
@@ -1821,7 +1832,7 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
             ),
             body=format_operator_message(
                 "approval_needed_requester",
-                label=str(wf_name or workflow_id),
+                label=wf_name,
                 confidence_register="certain",
                 allow_humor=False,
             ),
@@ -2466,13 +2477,13 @@ def _open_pending_approval_run(
     emit_execute_pending_approval(client, org_id, actor_id, run_id, workflow_id)
     from app.services.approval_record_service import sync_workflow_pending_approval
 
-    wf_name = definition.get("name") if isinstance(definition, dict) else None
+    wf_name = _workflow_label(client, org_id, workflow_id, definition.get("name") if isinstance(definition, dict) else None)
     sync_workflow_pending_approval(
         client,
         org_id=org_id,
         run_id=run_id,
         workflow_id=workflow_id,
-        workflow_name=str(wf_name or workflow_id),
+        workflow_name=wf_name,
         requested_by=actor_id,
         parameters=parameters if isinstance(parameters, dict) else None,
         required_approvals=required_approvals,
@@ -4853,6 +4864,9 @@ def list_runs(
     runs = list(r.data or [])
     workflow_ids = list({str(run["workflow_id"]) for run in runs if run.get("workflow_id")})
     workflow_names = _workflow_names_for_ids(client, org_id, workflow_ids)
+    from app.services.decision_queue_enrichment import member_labels
+
+    people = member_labels(client, {str(run["triggered_by"]) for run in runs if run.get("triggered_by")})
     items = []
     for run in runs:
         workflow_id_value = str(run["workflow_id"]) if run.get("workflow_id") else None
@@ -4879,6 +4893,7 @@ def list_runs(
                 "completed_at": run.get("completed_at"),
                 "environment": run.get("environment"),
                 "triggered_by": run.get("triggered_by"),
+                "triggered_by_name": people.get(str(run.get("triggered_by") or "")),
             }
         )
     return {"runs": items}
@@ -5020,6 +5035,9 @@ def list_runs_alias(
     total = response.count if response.count is not None else len(rows)
     workflow_ids = list({str(run["workflow_id"]) for run in rows if run.get("workflow_id")})
     workflow_names = _workflow_names_for_ids(client, org_id, workflow_ids)
+    from app.services.decision_queue_enrichment import member_labels
+
+    people = member_labels(client, {str(run["triggered_by"]) for run in rows if run.get("triggered_by")})
     items = []
     for run in rows:
         workflow_id_value = str(run["workflow_id"]) if run.get("workflow_id") else None
@@ -5042,6 +5060,8 @@ def list_runs_alias(
                 "completedAt": run.get("completed_at"),
                 "durationMs": run.get("duration_ms"),
                 "triggeredBy": run.get("triggered_by"),
+                "triggeredByName": people.get(str(run.get("triggered_by") or "")),
+                "triggerType": run.get("trigger_type"),
                 "errorMessage": run.get("error_message"),
             }
         )
@@ -5401,6 +5421,9 @@ def list_workflows_route(
         # when the whole history was read.
         stored_count = w.get("run_count")
         stored_rate = w.get("success_rate")
+        # A stored total below the runs we can see was never kept up to date.
+        if stored_count is not None and int(stored_count or 0) < count:
+            stored_count = stored_rate = None
         derived_complete = not history_truncated
         if stored_rate is not None:
             success_rate: float | None = float(stored_rate or 0)

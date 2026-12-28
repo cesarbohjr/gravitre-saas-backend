@@ -161,8 +161,10 @@ class MemoryPromotionService:
         frequency: int,
         department_count: int,
         metadata: dict[str, Any],
+        fingerprint_text: str | None = None,
     ) -> dict[str, Any]:
-        fingerprint = self.content_fingerprint(org_id, source_table, source_id, content)
+        """``fingerprint_text`` identifies the candidate when its readable text doesn't (two workflows can share a name)."""
+        fingerprint = self.content_fingerprint(org_id, source_table, source_id, fingerprint_text or content)
         if self._is_rejected_fingerprint(client, org_id, fingerprint):
             return {}
         now = self._now().isoformat()
@@ -512,14 +514,25 @@ class MemoryPromotionService:
                 continue
             failures.setdefault(wf_id, []).append(str(row.get("error_message") or "unknown error"))
 
+        names: dict[str, str] = {}
+        repeated = [wf_id for wf_id, errors in failures.items() if len(errors) >= 3]
+        for table in ("workflow_defs", "workflows") if repeated else ():
+            try:
+                rows = client.table(table).select("id, name").eq("org_id", org_id).in_("id", repeated).execute().data or []
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("memory candidate workflow name lookup failed error=%s", type(exc).__name__)
+                continue
+            names.update({str(row["id"]): f"\u201c{row['name']}\u201d" for row in rows if row.get("name")})
+
         created: list[dict[str, Any]] = []
         for wf_id, errors in failures.items():
             if len(errors) < 3:
                 continue
-            content = (
-                f"Workflow {wf_id} has failed {len(errors)} times in the last 30 days. "
+            pattern = (
+                f"has failed {len(errors)} times in the last 30 days. "
                 f"Most recent error: {errors[-1][:200]}"
             )
+            content = f"{names.get(wf_id) or 'A workflow'} {pattern}"
             candidate = self._upsert_candidate(
                 client,
                 org_id=org_id,
@@ -532,6 +545,8 @@ class MemoryPromotionService:
                 frequency=len(errors),
                 department_count=0,
                 metadata={"workflow_id": wf_id, "failure_count": len(errors)},
+                # The identity these always had, so an earlier rejection still counts.
+                fingerprint_text=f"Workflow {wf_id} {pattern}",
             )
             if candidate:
                 created.append(candidate)
