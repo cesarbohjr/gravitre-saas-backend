@@ -1,5 +1,5 @@
 # M3 baseline, not a capacity test: Goals in quiet workspaces on their own, then beside one busy workspace, on the
-# same disposable stack as the M2 journeys. Counts writes, receipts and charges separately, and
+# same disposable stack as the M2 journeys. Work arrives on a fixed clock, however slow the answers are. Counts writes, receipts and charges separately, and
 # samples what keeps the API process busy. No hosted service.
 name: M3 quiet and busy baseline
 on:
