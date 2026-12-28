@@ -35,7 +35,22 @@ _pool_lock = threading.Lock()
 _request_loop: contextvars.ContextVar[asyncio.AbstractEventLoop | None] = contextvars.ContextVar("request_loop", default=None)
 # A lock lives only while someone holds or awaits it. asyncio locks belong to one loop, so the loop is part of the key.
 _turns: weakref.WeakValueDictionary[tuple[int, str], asyncio.Lock] = weakref.WeakValueDictionary()
+_per_key: weakref.WeakSet[PerKey] = weakref.WeakSet()
 _kept: dict[asyncio.Task[Any], asyncio.AbstractEventLoop] = {}
+
+
+def _start_afresh() -> None:
+    """A forked process has none of its parent's threads, and may have copied a lock while one of them held it."""
+    global _pool, _pool_lock
+    _pool, _pool_lock = None, threading.Lock()
+    _kept.clear()
+    _turns.clear()
+    for locks in list(_per_key):
+        locks.reset()
+
+
+if hasattr(os, "register_at_fork"):  # Windows has no fork.
+    os.register_at_fork(after_in_child=_start_afresh)
 
 
 def _workers() -> ThreadPoolExecutor:
@@ -112,6 +127,10 @@ class PerKey:
     """Thread locks by key, for work that any loop or thread may do. Two keys may share one; never nest one set's."""
 
     def __init__(self) -> None:
+        self.reset()
+        _per_key.add(self)
+
+    def reset(self) -> None:
         self._locks = [threading.Lock() for _ in range(64)]
 
     def __call__(self, key: str | None) -> threading.Lock:

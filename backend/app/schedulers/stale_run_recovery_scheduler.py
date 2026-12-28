@@ -12,6 +12,7 @@ from supabase import create_client
 from app.config import Settings, get_settings
 from app.core.db import shared_service_client
 from app.core.logging import get_logger
+from app.services.interrupted_start_recovery import recover_interrupted_starts
 from app.services.stale_run_recovery import recover_stale_runs
 
 logger = get_logger(__name__)
@@ -39,6 +40,11 @@ async def _loop(settings: Settings, interval: int) -> None:
                     result["applied"],
                     result["by_outcome"],
                 )
+            started = await asyncio.to_thread(
+                recover_interrupted_starts, client,
+                threshold_minutes=int(settings.stale_run_recovery_threshold_minutes or 60))
+            if started:
+                logger.info("interrupted_start_recovery outcomes=%s", started)
         except Exception as exc:  # noqa: BLE001
             logger.warning("stale_run_recovery_tick_failed error=%s", exc)
         await asyncio.sleep(interval)

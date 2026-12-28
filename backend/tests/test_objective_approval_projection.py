@@ -6,12 +6,14 @@ from pathlib import Path
 from types import SimpleNamespace, ModuleType
 from unittest import TestCase
 from unittest.mock import patch
-from typing import Any
+from contextlib import asynccontextmanager
+from typing import Any, NamedTuple
 import sys
 from uuid import UUID
 
 from fastapi import HTTPException, status
 from app import services
+from app.core.off_loop import PerKey, off_loop, turn
 
 MODULE=Path(__file__).resolve().parents[1]/"app"/"routers"/"workflows.py"
 RUN=UUID("00000000-0000-0000-0000-000000000001")
@@ -61,13 +63,18 @@ class TestObjectiveApproval(TestCase):
                    try_mark_run_running=lambda *_:True,emit_execute_approved=lambda *_:add("approved_event"),
                    emit_execute_started=lambda *_:None,emit_execute_rejected=lambda *_:None,
                    execute_workflow_steps=dispatch,_step_to_out=lambda s:s,
+                   asynccontextmanager=asynccontextmanager,NamedTuple=NamedTuple,asyncio=asyncio,
+                   turn=turn,off_loop=off_loop,_setting_up=PerKey(),
                    ERROR_CODE_RAG_UNAVAILABLE="RAG",PolicyResolutionError=ValueError,logger=None)
         body=ast.parse(MODULE.read_text()).body
         node=next(n for n in body if isinstance(n,ast.AsyncFunctionDef) and n.name=="approve_run")
         node.decorator_list=[]
         # The shared approver rule a non-Objective run goes through; the real helper, not a stub.
-        approver_rule=next(n for n in body if isinstance(n,ast.FunctionDef) and n.name=="_refuse_unless_run_approver")
-        isolated_route=ast.fix_missing_locations(ast.Module(body=[approver_rule,node],type_ignores=[]))
+        # and the parts approve_run is made of: taking turns, recording the decision, handing over the claimed run.
+        parts=[n for n in body if getattr(n,"name",None) in
+               {"_refuse_unless_run_approver","_decision_turn","_ClaimedRun","_decide_approval"}]
+        self.assertEqual(len(parts),4)
+        isolated_route=ast.fix_missing_locations(ast.Module(body=[*parts,node],type_ignores=[]))
         exec(compile(isolated_route,str(MODULE),"exec",flags=__future__.annotations.compiler_flag),scope)
         with patch.dict(sys.modules,mocks),patch.object(services,"objective_review_eligibility",eligibility,create=True):
             return asyncio.run(scope["approve_run"](RUN,SimpleNamespace(comment=None),{"user_id":"reviewer"},

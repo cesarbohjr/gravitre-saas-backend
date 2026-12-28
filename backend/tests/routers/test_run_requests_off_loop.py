@@ -3,6 +3,8 @@ take turns: starts per workspace, decisions per run."""
 import asyncio
 import contextvars
 import inspect
+import multiprocessing
+import os
 import threading
 import time
 from types import SimpleNamespace
@@ -11,7 +13,7 @@ from uuid import uuid4
 import anyio
 import pytest
 
-from app.core.off_loop import off_loop, on_request_loop, to_the_end, turn
+from app.core.off_loop import PerKey, off_loop, on_request_loop, to_the_end, turn
 from app.routers import workflows as wf
 
 USER = {"user_id": "user-1"}
@@ -205,6 +207,24 @@ def test_shutdown_waits_for_work_whose_caller_has_gone():
         await finish_kept_work()
         assert seen == ["linked"]
     asyncio.run(go())
+
+
+def test_a_forked_process_can_still_start_work():
+    locks = PerKey()
+    asyncio.run(off_loop(time.sleep, 0))  # The parent has an idle thread, which the child won't have.
+
+    def child():
+        with locks("k"):
+            asyncio.run(off_loop(time.sleep, 0))
+        os._exit(7)
+    with locks("k"):
+        forked = multiprocessing.get_context("fork").Process(target=child)
+        forked.start()
+        forked.join(10)
+    if forked.is_alive():
+        forked.kill()
+        forked.join()
+    assert forked.exitcode == 7
 
 
 def test_a_notification_from_a_worker_thread_wakes_its_reader():
