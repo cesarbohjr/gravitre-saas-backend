@@ -650,6 +650,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
 
 
 # Dev-safe CORS: single-origin proxy preferred (see docs). Bearer token model: credentials=false.
+from app.core.stage_clock import StageClock, start_clock
 from app.middleware.api_rate_limit import ApiRateLimitMiddleware
 from app.middleware.billing_gate import billing_access_gate_middleware
 
@@ -729,6 +730,18 @@ async def api_versioning(request: Request, call_next):
     return response
 
 
+async def _log_when_sent(body, request: Request, request_id: str, start: float, clock: StageClock):
+    ended = "cut_off"
+    try:
+        async for part in body:
+            yield part
+        ended = "sent"
+    finally:
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        logger.info("%s %s stream %s %.2fms%s", request.method, request.url.path, ended, duration_ms, clock,
+                    extra={"request_id": request_id})
+
+
 @app.middleware("http")
 async def request_tracing(request: Request, call_next):
     from app.services.conversation_write_guard import (
@@ -744,6 +757,7 @@ async def request_tracing(request: Request, call_next):
         or ""
     ).strip().lower()
     set_smoke_run_context(smoke_header in {"1", "true", "yes", "on"})
+    clock = start_clock()
     start = time.perf_counter()
     try:
         response = await call_next(request)
@@ -752,11 +766,12 @@ async def request_tracing(request: Request, call_next):
         clear_request_actor()
     duration_ms = (time.perf_counter() - start) * 1000
     logger.info(
-        "%s %s %s %.2fms",
+        "%s %s %s %.2fms%s",
         request.method,
         request.url.path,
         response.status_code,
         duration_ms,
+        clock,
         extra={
             "request_id": request_id,
             "method": request.method,
@@ -765,6 +780,9 @@ async def request_tracing(request: Request, call_next):
             "duration_ms": round(duration_ms, 2),
         },
     )
+    if response.headers.get("content-type", "").startswith("text/event-stream"):
+        # The line above is only the wait for the first byte. This one is the whole answer.
+        response.body_iterator = _log_when_sent(response.body_iterator, request, request_id, start, clock)
     # Always set x-request-id for traceability
     if "x-request-id" not in response.headers:
         response.headers["x-request-id"] = request_id

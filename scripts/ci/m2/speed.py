@@ -1,0 +1,237 @@
+"""The speed scorecard: what a person waits for in text, in Voice and when work is done, and where that time goes.
+
+Every attempt is due at a fixed time, first in a quiet workspace and then in the same workspace beside a busy one. It is
+timed from when it was due, and a failed, slow or unverified attempt is counted and never dropped.
+
+* Text is timed to the first words that answer the question, not to a spinner, an acknowledgement or "Here is what I found".
+* Voice is timed from the accepted final transcript, the nearest this scripted microphone has to the end of speech, to the
+  first audio frame that answers. No speaker or real device is involved, so this can't pass a device requirement.
+* Work is timed to the plan being ready, from approval to the first step, and from there to the result being shown as
+  completed with its write confirmed. The person's own wait before approving is kept apart.
+
+The model and the connected app are stand-ins with a fixed pace (PACE), so what the product adds is comparable between
+builds and what a real provider takes is not measured. The browser isn't part of this case.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+import __main__ as j
+import httpx
+
+PACE = {"first": 0.4, "word": 0.02, "app": 0.15}
+SIMPLE = "What is a service desk?"
+SLOW_APP_S = 2.0  # One provider call slower than this is named in the results.
+MIN_SAMPLES = {"p50_s": 5, "p95_s": 20, "p99_s": 100}  # As in turn_latency_trace.PERCENTILE_MIN_SAMPLES.
+ANSWERS = {"simple": re.compile(r"service desk is", re.I), "evidence": re.compile(r"approv|waiting|status|verified", re.I)}
+
+
+def spread(values: list[float]) -> dict:
+    """A percentile is given only with enough attempts for it to mean something."""
+    values = sorted(values)
+    if not values:
+        return {"n": 0}
+    at = lambda q: round(values[max(0, -int(-q * len(values) // 1) - 1)], 3)  # noqa: E731
+    return {"n": len(values), "min_s": round(values[0], 3), "max_s": round(values[-1], 3),
+            **{name: at(q) if len(values) >= MIN_SAMPLES[name] else None for name, q in (("p50_s", 0.5), ("p95_s", 0.95), ("p99_s", 0.99))}}
+
+
+def overlap(calls: list[dict], began: float, ended: float) -> float:
+    """Seconds of this window with at least one of these calls under way."""
+    total, reached = 0.0, began
+    for low, high in sorted((max(c["at"], began), min(c.get("until") or ended, ended)) for c in calls):
+        if high > reached:
+            total += high - max(low, reached)
+            reached = high
+    return total
+
+
+def waited_for(began: float, ended: float, *, request: str | None = None) -> dict:
+    """Where the time of one attempt went. The stand-ins time themselves; the API's log has its database time."""
+    state = j.http.get(f"{j.STUB}/_m2/state").json()
+    out = {}
+    for name in ("model", "apps"):
+        calls = [c for c in state[name] if began <= c["at"] <= ended]
+        out[f"{name}_s"], out[f"{name}_calls"] = round(overlap(calls, began, ended), 3), len(calls)
+        if name == "apps":
+            out["slow_app_calls"] = [c for c in calls if c["until"] - c["at"] > SLOW_APP_S]
+    if request:
+        for line in (j.OUT / "api.log").read_text(errors="replace").splitlines():
+            if request in line and (found := re.search(r" (stream \w+|\d{3}) [\d.]+ms db=([\d.]+)ms/(\d+)", line)):
+                out["db_s"], out["db_calls"] = round(float(found[2]) / 1000, 3), int(found[3])  # The last line is the whole answer.
+    return out
+
+
+def text(case: dict, kind: str) -> dict:
+    request, began = f"speed-{uuid4().hex}", time.time()
+    out: dict = {"useful_s": None, "complete_s": None, "first_text_s": None, "first_byte_s": None}
+    said, finished = "", False
+    try:
+        with httpx.stream("POST", j.API + "/api/assistant/chat", timeout=30, trust_env=False,
+                          headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"], "x-request-id": request},
+                          json={"messages": [{"role": "user", "content": SIMPLE if kind == "simple" else j.ASK}],
+                                "conversation_id": str(uuid4()), "org_id": case["org"]}) as answer:
+            out["status"] = answer.status_code
+            for line in answer.iter_lines():
+                now = round(time.time() - began, 3)
+                out["first_byte_s"] = out["first_byte_s"] or now
+                if line == "data: [DONE]":
+                    finished = True
+                if not line.startswith("data: {"):
+                    continue
+                event = json.loads(line[6:])
+                if event.get("type") == "error":
+                    out["error"] = str(event)[:300]
+                if event.get("type") == "text-delta" and event.get("delta"):
+                    said += event["delta"]
+                    out["first_text_s"] = out["first_text_s"] or now
+                    if out["useful_s"] is None and ANSWERS[kind].search(said):
+                        out["useful_s"] = now
+                    out["last_text_s"] = now
+    except httpx.TimeoutException:
+        out["status"] = "timed out"
+    except httpx.HTTPError as lost:
+        out["status"] = type(lost).__name__
+    ended = time.time()
+    out["complete_s"] = round(ended - began, 3) if finished else None
+    out["said"] = said[:400]
+    out["good"] = out["status"] == 200 and finished and out["useful_s"] is not None and "error" not in out
+    time.sleep(0.2)  # The API writes its last line just after the last byte.
+    return {**out, "waited_for": waited_for(began, ended, request=request)}
+
+
+def voice(case: dict) -> dict:
+    began = time.time()
+    try:
+        turn = j.speak({**case, "conversation": str(uuid4())}, j.ASK, wait=30)
+    except Exception as lost:  # noqa: BLE001 - whatever went wrong, the attempt is counted
+        return {"good": False, "status": f"{type(lost).__name__}: {lost}"[:200], "waited_for": waited_for(began, time.time())}
+    audio = [e for e in j.heard(began, turn["conversation"]) if e["event"] == "first_audio_frame_ready"]
+    useful = next((e["at"] for e in audio if ANSWERS["evidence"].search(e["text"])), None)
+    accepted = turn["accepted_at"]
+    after = lambda at: None if at is None or accepted is None else round(at - accepted, 3)  # noqa: E731
+    ended = useful or time.time()
+    return {"useful_audio_s": after(useful), "first_audio_s": after(turn["first_audio_at"]), "last_audio_s": after(audio[-1]["at"] if audio else None),
+            "said": turn["spoken"][:400], "status": "answered" if useful else "no answer heard",
+            "good": useful is not None and not turn["errors"], "waited_for": waited_for(accepted or began, ended)}
+
+
+def timeline(run: str, approved: float, seen: float) -> list:
+    """What happened between approval and the shown result, in seconds after the approval."""
+    state = j.http.get(f"{j.STUB}/_m2/state").json()
+    after = lambda at: None if at is None else round(at - approved, 2)  # noqa: E731
+    steps = j.rows("""SELECT step_id, extract(epoch FROM started_at)::float AS at, extract(epoch FROM completed_at)::float AS until
+        FROM workflow_steps WHERE run_id=%s""", run)
+    return sorted([[after(s["at"]), after(s["until"]), "step " + s["step_id"]] for s in steps if s["at"]]
+                  + [[after(c["at"]), after(c.get("until")), f"app {c['method']} {c['path']}"] for c in state["apps"] if approved <= c["at"] <= seen]
+                  + [[after(c["at"]), after(c.get("until")), "model " + (c.get("refused") or "answered")] for c in state["model"] if approved <= c["at"] <= seen])
+
+
+def work(case: dict) -> dict:
+    """One saved Goal: its plan checked again, started, approved by someone else after a fixed wait, and read back."""
+    who, org = case["requester"], case["org"]
+    j.reset_ticket()
+    began = time.time()
+    out: dict = {"good": False, "status": "not finished"}
+    try:
+        case["revision"] = j.prepare_plan(case["goal"], org, case["connector"], who)
+        out["plan_ready_s"] = round(time.time() - began, 3)
+        started = time.time()
+        j.call("POST", f"/api/goals/objectives/{case['goal']}/execute", who, org=org, body={"revisionId": case["revision"]})
+        run = j.runs_of(case)[0]["run_id"]
+        out["start_s"] = round(time.time() - started, 3)
+        time.sleep(j.HUMAN_WAIT)
+        approved = time.time()
+        out["human_wait_s"] = round(approved - started - out["start_s"], 3)
+        j.call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=org, body={})
+        shown = j.until("the result to be shown", 60, lambda: (r := j.call(
+            "GET", f"/api/runs/{run}", who, org=org, ok=None)).status_code == 200 and r.json().get("status") in j.STOPPED and r.json(), 0.05)
+        seen = time.time()
+        first = j.first_step_started(run)
+        receipts, writes = j.receipts_of(case), j.writes_of(case)
+        out.update(status=shown["status"], approval_to_first_action_s=round(first - approved, 3), first_action_to_result_s=round(seen - first, 3),
+                   machine_s=round(seen - approved + out["plan_ready_s"] + out["start_s"], 3), writes=len(writes),
+                   receipts=[r["status"] for r in receipts], charges={t: len(c) for t, c in j.charges_of(case).items()})
+        # Finished means the change was made once and its receipt confirms it, not that the run stopped.
+        out["good"] = shown["status"] == "completed" and len(writes) == 1 and out["receipts"] == ["completed"]
+        out["waited_for"], out["timeline"] = waited_for(approved, seen), timeline(run, approved, seen)
+    except (SystemExit, AssertionError, httpx.HTTPError, IndexError) as lost:
+        out["status"] = f"{type(lost).__name__}: {lost}"[:300]
+        out["waited_for"] = waited_for(began, time.time())
+    return out
+
+
+def phase(answering: dict, goals: list[dict], counts: dict) -> dict:
+    """The same clock in both phases. Each kind has a lane, one after the other, so model calls belong to one attempt."""
+    lanes: list[tuple[str, float, int, Callable]] = [
+        ("text_simple", 4, counts["text"], lambda _n: text(answering, "simple")), ("text_evidence", 5, counts["text"], lambda _n: text(answering, "evidence")),
+        ("voice_evidence", 10, counts["voice"], lambda _n: voice(answering)), ("approved_work", 20, len(goals), lambda n: work(goals[n]))]
+    out = {}
+    for name, every, times, one in lanes:
+        began, got = time.time(), []
+        for n in range(times):
+            due = began + n * every
+            time.sleep(max(0, due - time.time()))
+            late = round(time.time() - due, 3)
+            got.append({"late_s": late, **one(n)})
+        out[name] = got
+        j.EVIDENCE.setdefault("speed_attempts", {}).setdefault(str(len(j.EVIDENCE.get("speed_phases", []))), {})[name] = got
+        j.save()
+        print(name, json.dumps(card(got)), flush=True)
+    return out
+
+
+LEGS = ("first_byte_s", "first_text_s", "useful_s", "complete_s", "first_audio_s", "useful_audio_s", "last_audio_s", "plan_ready_s", "start_s",
+        "human_wait_s", "approval_to_first_action_s", "first_action_to_result_s", "machine_s")
+
+
+def card(got: list[dict]) -> dict:
+    """Times come from good attempts; how many weren't is beside them. An attempt sent late is late by that much for the person too."""
+    good = [g for g in got if g["good"]]
+    stages = sorted({k for g in good for k in g["waited_for"] if k != "slow_app_calls"})
+    return {"attempts": len(got), "good": len(good), "sent_late": sum(g["late_s"] > 0.1 for g in got),
+            "timed_out": sum("timed out" in str(g["status"]) for g in got), "not_good": [g["status"] for g in got if not g["good"]],
+            "slow_app_calls": sum(len(g["waited_for"].get("slow_app_calls", [])) for g in got),
+            "legs": {leg: spread([g[leg] + (g["late_s"] if leg != "human_wait_s" else 0) for g in good if g.get(leg) is not None])
+                     for leg in LEGS if any(g.get(leg) is not None for g in good)},
+            "waited_for": {k: spread([g["waited_for"][k] for g in good if k in g["waited_for"]]) for k in stages}}
+
+
+def speed(stack, goals: int) -> None:
+    counts = {"text": 20, "voice": 20}
+    with ThreadPoolExecutor(4) as pool:
+        cases = list(pool.map(lambda _: j.saved_goal(), range(2 * goals + 2)))
+    alone, beside, (loud, answering) = cases[:goals], cases[goals:-2], cases[-2:]
+    for case in cases:
+        j.use_up_the_allowance(case)
+    j.call("POST", f"/api/goals/objectives/{answering['goal']}/execute", answering["requester"], org=answering["org"],
+           body={"revisionId": answering["revision"]})  # Waiting for approval throughout, which is what the evidence questions are about.
+    j.http.post(f"{j.STUB}/_m2/pace", json=PACE)
+    result = j.EVIDENCE["speed"] = {
+        "label": "Synthetic, on one CI machine. Not a device, provider, capacity or acceptance result.", "stand_in_pace_s": PACE,
+        "not_measured_here": ["browser", "speaker and microphone", "real model and app time", "Voice interruption"]}
+    text(answering, "simple")  # Once each before the clock starts, so neither phase pays for a cold start.
+    text(answering, "evidence")
+    result["alone"] = {name: card(got) for name, got in phase(answering, alone, counts).items()}
+    j.EVIDENCE["speed_phases"] = ["alone"]
+    seconds = 4 * counts["text"] + 5 * counts["text"] + 10 * counts["voice"] + 20 * goals + 30
+    reads, runs = j.busy_work(loud, seconds)
+    with reads, runs:
+        time.sleep(3)
+        result["beside_busy"] = {name: card(got) for name, got in phase(answering, beside, counts).items()}
+    result["busy"] = {**reads.told(), **runs.told()}
+    j.save()
+    print(json.dumps(result, indent=1), flush=True)
+    both = [result[p] for p in ("alone", "beside_busy")]
+    j.check("every_attempt_was_counted", all(p[k]["attempts"] == n for p in both for k, n in (
+        ("text_simple", counts["text"]), ("text_evidence", counts["text"]), ("voice_evidence", counts["voice"]), ("approved_work", goals))), both)
+    j.check("every_text_and_voice_question_was_answered", all(p[k]["good"] == p[k]["attempts"] for p in both for k in (
+        "text_simple", "text_evidence", "voice_evidence")), [{k: p[k]["not_good"] for k in p} for p in both])
+    j.check("every_approved_goal_made_one_confirmed_change", all(p["approved_work"]["good"] == goals for p in both), [p["approved_work"]["not_good"] for p in both])
+    j.check("the_busy_workspace_kept_its_schedule", all(
+        b["completed"] - b["unfinished_when_the_schedule_ended"] >= 0.95 * b["scheduled"] for b in result["busy"].values()), result["busy"])

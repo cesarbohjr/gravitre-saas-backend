@@ -51,7 +51,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
@@ -162,6 +162,9 @@ class Stack:
                "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"], "SUPABASE_JWT_SECRET": CONFIG["JWT_SECRET"],
                "PUBLIC_APP_URL": "http://localhost:3000", "STRIPE_SECRET_KEY": "", "BILLING_RECONCILIATION_ENABLED": "false",
                "USAGE_SYNC_INTERVAL_SECONDS": "0",
+               # The release setting: a run's usage and its extra cost are saved together or not at all.
+               **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] == "restart" else {}),
+               **({"LOG_FORMAT": "json"} if sys.argv[1] == "speed" else {}),  # Each line then names its request.
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
                "OPENAI_API_KEY": "sk-placeholder-not-a-key", "OPENAI_BASE_URL": f"{STUB}/v1",
                "NANGO_API_BASE_URL": NANGO, "NANGO_SECRET_KEY": self.secret, "NANGO_WEBHOOK_SIGNING_KEY": self.signing,
@@ -1959,6 +1962,140 @@ def load(stack: Stack, count: int) -> None:
           and not writes_of(dropped) and not [r for r in receipts_of(dropped) if r["committed"]] and runs_of(dropped)[0]["status"] == "cancelled", result["cancelled"])
 
 
+def hold_charges(landed: dict, lost: dict) -> None:
+    """In this throwaway database only: two workspaces' charges wait on a lock the test holds. Once it is let go, one is
+    saved although nobody is left to hear it, and the other is refused, as if it had never arrived."""
+    with psycopg.connect(CONFIG["DB_URL"]) as db:
+        db.execute("""CREATE FUNCTION public.m3_hold_charge() RETURNS trigger LANGUAGE plpgsql AS $f$
+            BEGIN PERFORM pg_advisory_xact_lock_shared(TG_ARGV[0]::bigint);
+            IF TG_ARGV[0] = '772' THEN RAISE EXCEPTION 'never arrived'; END IF; RETURN NEW; END $f$""")
+        for key, case in ((771, landed), (772, lost)):
+            db.execute(f"""CREATE TRIGGER m3_hold_{key} BEFORE INSERT ON public.usage_tracking FOR EACH ROW
+                WHEN (NEW.org_id = '{UUID(case["org"])}') EXECUTE FUNCTION public.m3_hold_charge('{key}')""")
+
+
+def waiting_on(key: int) -> bool:
+    return bool(rows("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=%s AND NOT granted", key))
+
+
+def restart(stack: Stack) -> None:
+    """The server is killed while one busy workspace, reads from others, a sent write and two unsaved charges are under way."""
+    with ThreadPoolExecutor(4) as pool:
+        cases = list(pool.map(lambda _: saved_goal(), range(6)))
+    loud, writing, waiting, landed, lost, quiet = cases
+    for case in cases:
+        use_up_the_allowance(case)
+    result = EVIDENCE["restart"] = {"label": "One killed server on one CI machine. Not a capacity result."}
+    reset_ticket()
+
+    def begin(case: dict, ok=(200, 201)):
+        return call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"],
+                    body={"revisionId": case["revision"]}, ok=ok)
+    for case in (writing, waiting):
+        begin(case)
+        case["run"] = runs_of(case)[0]["run_id"]
+    before = {name: charges_of(case) for name, case in (("writing", writing), ("waiting", waiting))}
+    hold_charges(landed, lost)
+    http.post(f"{STUB}/_m2/hold", json={"armed": True})
+
+    seconds = 150
+    busy_reads, busy_runs = busy_work(loud, seconds)
+    others = Arrivals(senders=64, timeout=10)
+    readers = [waiting, quiet]
+    others.every("read", QUIET_READS, seconds, lambda to, n: to.ask(
+        "GET", ("/api/approvals", "/api/goals")[n % 2], readers[n % 2]["requester"], readers[n % 2]["org"]))
+    cut_off = ThreadPoolExecutor(3)
+
+    def quietly(work, *args):
+        try:
+            return work(*args)
+        except (httpx.HTTPError, SystemExit) as stopped:  # The server is killed under them.
+            return type(stopped).__name__
+    with psycopg.connect(CONFIG["DB_URL"]) as holder, busy_reads, busy_runs, others:
+        holder.execute("SELECT pg_advisory_lock(771), pg_advisory_lock(772)")
+        holder.commit()
+        time.sleep(15)
+        approving = cut_off.submit(quietly, lambda: call(
+            "POST", f"/api/approvals/{writing['run']}/approve", writing["reviewer"], org=writing["org"], body={}, ok=None).status_code)
+        until("the provider to apply the write", 60, lambda: http.get(f"{STUB}/_m2/state").json()["held"])
+        starts = [cut_off.submit(quietly, lambda case=case: begin(case, None).status_code) for case in (landed, lost)]
+        # Well inside the database's own time limit for one statement.
+        until("both charges to be waiting", 7, lambda: waiting_on(771) and waiting_on(772), 0.05)
+        killed, killed_at = stack.kill(), time.time()
+        holder.execute("SELECT pg_advisory_unlock_all()")
+        holder.commit()
+        http.post(f"{STUB}/_m2/hold", json={"armed": False})
+        result["cut_off"] = {"approval": approving.result(90), "starts": [s.result(90) for s in starts]}
+        result["at_the_kill"] = {"exit": killed, "writes": len(writes_of(writing)), "receipts": [r["status"] for r in receipts_of(writing)]}
+        until("the last charge to settle", 15, lambda: not waiting_on(771) and not waiting_on(772))
+        result["left_behind"] = {name: {"runs": all_runs(case), "charges": charges_of(case)} for name, case in (("landed", landed), ("lost", lost))}
+        stack.start()
+        result["down_s"] = time.time() - killed_at
+        orphan = all_runs(lost)[0]["run_id"]
+        early = call("POST", f"/api/approvals/{orphan}/approve", lost["reviewer"], org=lost["org"], body={}, ok=None)
+        result["approving_an_unfinished_start"] = [early.status_code, early.text[:300]]
+    result["load"] = {"busy": {**busy_reads.told(), **busy_runs.told()}, "others": others.told()}
+    save()
+    print(json.dumps(result, indent=1), flush=True)
+
+    unsettled = """SELECT r.id::text FROM workflow_runs r WHERE r.org_id = ANY(%s::uuid[]) AND (r.status IN ('running','verifying')
+        OR (r.status='pending_approval' AND NOT EXISTS (SELECT 1 FROM workflow_steps s WHERE s.run_id=r.id)))
+        UNION ALL SELECT p.id::text FROM play_runs p WHERE p.org_id = ANY(%s::uuid[]) AND p.status='running' AND p.workflow_run_ids='{}'"""
+    orgs = [c["org"] for c in cases]
+    until("everything the kill left behind to be closed", 900, lambda: not rows(unsettled, orgs, orgs), 2)
+    result["all_settled_s"] = time.time() - killed_at
+    run = next(r for r in runs_of(writing) if r["run_id"] == writing["run"])
+    result["writing"] = {"status": run["status"], "writes": writes_of(writing), "receipts": receipts_of(writing), "charges": charges_of(writing)}
+
+    # The Goal that was waiting for its approval carries on as if nothing had happened.
+    reset_ticket()
+    call("POST", f"/api/approvals/{waiting['run']}/approve", waiting["reviewer"], org=waiting["org"], body={})
+    done = until("the waiting run", 120, lambda: next((r for r in runs_of(waiting) if r["status"] in STOPPED), None))
+    result["waiting"] = {"status": done["status"], "writes": len(writes_of(waiting)), "receipts": [r["status"] for r in receipts_of(waiting)],
+                         "charges": charges_of(waiting)}
+    result["after"] = {}
+    for name, case in (("landed", landed), ("lost", lost)):
+        again = begin(case, None)
+        result["after"][name] = {"runs": all_runs(case), "charges": charges_of(case), "writes": len(writes_of(case)),
+                                 "plays": rows("SELECT status, cardinality(workflow_run_ids) AS runs FROM play_runs WHERE org_id=%s", case["org"]),
+                                 "same_start_again": [again.status_code, again.text[:400]]}
+    made = all_runs(loud)
+    keys = {table: [c["key"] or "" for c in charged] for table, charged in charges_of(loud).items()}
+    per_run = {r["run_id"]: {t: sum(r["run_id"] in key for key in k) for t, k in keys.items()} for r in made}
+    result["busy"] = {"runs": len(made), "by_status": {st: sum(r["status"] == st for r in made) for st in {r["status"] for r in made}},
+                      **{t: len(k) for t, k in keys.items()}, "not_charged_once": [
+                          {**r, **per_run[r["run_id"]]} for r in made if set(per_run[r["run_id"]].values()) != {1}]}
+    save()
+    print(json.dumps({k: v for k, v in result.items() if k != "load"}, indent=1), flush=True)
+
+    check("the_kill_hit_a_sent_write_and_two_unsaved_charges", killed == -signal.SIGKILL and result["at_the_kill"]["writes"] == 1
+          and result["at_the_kill"]["receipts"] != ["completed"] and all(len(x["runs"]) == 1 for x in result["left_behind"].values()),
+          [result["at_the_kill"], result["left_behind"]])
+    kept = {name: {t: len(c) for t, c in x["charges"].items()} for name, x in result["left_behind"].items()}
+    check("a_charge_is_saved_whole_or_not_at_all", kept == {"landed": {"usage_tracking": 1, "overage_usage": 1},
+                                                             "lost": {"usage_tracking": 0, "overage_usage": 0}}, kept)
+    check("an_unfinished_start_cannot_be_approved", early.status_code == 409 and not writes_of(lost), result["approving_an_unfinished_start"])
+    check("the_sent_write_is_not_repeated", result["writing"]["status"] == "flagged_for_review" and len(result["writing"]["writes"]) == 1
+          and len(result["writing"]["receipts"]) == 1 and result["writing"]["charges"] == before["writing"], result["writing"])
+    check("the_waiting_goal_finished_once", result["waiting"]["status"] == "completed" and result["waiting"]["writes"] == 1
+          and result["waiting"]["receipts"] == ["completed"] and result["waiting"]["charges"] == before["waiting"], result["waiting"])
+    check("unfinished_starts_were_closed_without_another_charge", all(
+        [r["status"] for r in x["runs"]] == ["failed"] and not x["writes"] and x["charges"] == result["left_behind"][name]["charges"]
+        and all(p["status"] == "failed" for p in x["plays"]) for name, x in result["after"].items()), result["after"])
+    check("no_busy_run_was_charged_twice", all(n <= 1 for run_ in per_run.values() for n in run_.values()), result["busy"])
+    check("only_runs_cut_off_mid_start_went_uncharged", all(r["status"] == "failed" for r in result["busy"]["not_charged_once"]), result["busy"])
+    check("the_busy_workspace_changed_nothing", not writes_of(loud) and not receipts_of(loud), [writes_of(loud), receipts_of(loud)])
+    back = [d for d in others.done if d[1] > killed_at + result["down_s"] + 5]
+    check("other_workspaces_were_served_again_after_the_restart", len(back) > 50 and all(d[4] == 200 for d in back),
+          [len(back), sorted({str(d[4]) for d in back})])
+
+
+def all_runs(case: dict) -> list[dict]:
+    """Every run of a workspace, also one its Goal was never told about."""
+    return rows("SELECT id::text AS run_id, status, (SELECT count(*)::int FROM workflow_steps s WHERE s.run_id=r.id) AS steps "
+                "FROM workflow_runs r WHERE org_id=%s ORDER BY created_at", case["org"])
+
+
 def main() -> None:
     if sys.argv[1] == "seed":
         return seed()
@@ -1970,13 +2107,17 @@ def main() -> None:
         stack.start()
         if sys.argv[1] == "normal":
             normal(int(sys.argv[2]))
+        elif sys.argv[1] == "speed":
+            import speed
+
+            speed.speed(stack, int(sys.argv[2]))
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:
             {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
              "revoked": lambda: revoked(stack), "sync": sync,
              "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack), "partial": lambda: partial(stack), TWO_STEP: lambda: goal_partial(stack), "outsider": lambda: outsider(stack),
-             "customer": lambda: customer(stack), "hands-on": lambda: hands_on(stack)}[sys.argv[1]]()
+             "customer": lambda: customer(stack), "hands-on": lambda: hands_on(stack), "restart": lambda: restart(stack)}[sys.argv[1]]()
         EVIDENCE.setdefault("result", "PASS")
     except BaseException as exc:
         EVIDENCE["result"] = "FAIL"

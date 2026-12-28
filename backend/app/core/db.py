@@ -20,6 +20,7 @@ import supabase
 from supabase import Client, ClientOptions, create_client
 
 from app.config import Settings
+from app.core.stage_clock import stage
 
 _shared_clients: dict[tuple[str, str], Client] = {}
 _shared_lock = threading.Lock()
@@ -36,6 +37,12 @@ _SHARED_HTTP_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 _SHARED_HTTP_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30.0)
 
 
+class _TimedTransport(httpx.HTTPTransport):
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        with stage("db"):
+            return super().handle_request(request)
+
+
 def shared_http_options() -> ClientOptions:
     """Client options for a long-lived, thread-shared service client."""
     http = httpx.Client(
@@ -44,7 +51,7 @@ def shared_http_options() -> ClientOptions:
         follow_redirects=True,
         # A custom transport ignores the client's own limits/http2 arguments,
         # so the pool settings go on the transport itself.
-        transport=httpx.HTTPTransport(retries=2, http2=False, limits=_SHARED_HTTP_LIMITS),
+        transport=_TimedTransport(retries=2, http2=False, limits=_SHARED_HTTP_LIMITS),
     )
     return ClientOptions(httpx_client=http)
 

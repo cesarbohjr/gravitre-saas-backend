@@ -31,6 +31,10 @@ FAULT: dict = {"mode": None, "seen": [], "release": threading.Event()}
 SAY: dict[str, list[str]] = defaultdict(list)
 MODEL: list[dict] = []
 TIMES: list[float] = []
+# How long the model takes to its first word and for each word after it, and an app for each answer. Nothing by default;
+# the speed case sets them, so what the product adds can be told apart from what it waits for.
+PACE = {"first": 0.0, "word": 0.0, "app": 0.0}
+APPS: list[dict] = []
 
 
 def text_of(message: dict) -> str:
@@ -45,6 +49,9 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
     messages = body.get("messages") or []
     tools = {t["function"]["name"] for t in body.get("tools") or [] if t.get("type") == "function"}
     spoken = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
+    if re.match(r"(Task:\s*)?what is a service desk", spoken, re.I) and not body.get("response_format"):  # A plain question.
+        return ("A service desk is the one place people go for help with their technology. "
+                "It records each request and follows it until it is solved."), None
     if not tools:
         # Utility prompts: "I don't know the entity" and "I have no objection".
         if "entity_type=unknown" in spoken:
@@ -135,13 +142,16 @@ class Model(BaseHTTPRequestHandler):
         if url.path == "/_m2/state":
             return self.reply(200, {"held": HOLD["engaged"].is_set(), "writes": len(STATE.writes), "applied_at": TIMES,
                                     "fault": {"mode": FAULT["mode"], "seen": FAULT["seen"]},
-                                    "model": MODEL})
+                                    "model": MODEL, "apps": APPS, "pace": PACE})
         return self.reply(404, {})
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         if self.path == "/_m2/say":
             SAY[body["conversation"]].append(body["text"])
+            return self.reply(200, {})
+        if self.path == "/_m2/pace":
+            PACE.update(body)
             return self.reply(200, {})
         if self.path == "/_m2/hold":
             HOLD["armed"] = bool(body["armed"])
@@ -155,12 +165,14 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {"id": "m2", "model": "stand-in", "results": [
                 {"flagged": False, "categories": {}, "category_scores": {}}]})
         if not self.path.endswith("/chat/completions"):
+            MODEL.append({"at": time.time(), "until": time.time(), "refused": self.path})
             return self.reply(503, {"error": {"message": "no such model in this fixture"}})
         if FAULT["mode"] == "no_analysis" and any(t.get("function", {}).get("name") == "freshservice_tickets_get" for t in body.get("tools") or []):
             FAULT["seen"].append({"at": time.time(), "method": "POST", "path": "model"})
             return self.reply(503, {"error": {"message": "the model is down"}})
+        began = time.time()
         text, call = decide(body)
-        MODEL.append({"tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
+        MODEL.append(entry := {"at": began, "tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
                       "format": bool(body.get("response_format")), "stream": bool(body.get("stream"))})
         if text is None and call is None:
             MODEL[-1]["unanswered"] = {
@@ -175,12 +187,33 @@ class Model(BaseHTTPRequestHandler):
         done = "tool_calls" if call else "stop"
         base = {"id": "m2", "created": int(time.time()), "model": body.get("model") or "stand-in"}
         usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        words = re.findall(r"\S+\s*", text or "")
         if not body.get("stream"):
+            time.sleep(PACE["first"] + PACE["word"] * len(words))
+            entry["until"] = time.time()
             return self.reply(200, {**base, "object": "chat.completion", "usage": usage, "choices": [
                 {"index": 0, "finish_reason": done, "message": delta}]})
         chunks = [{"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
                   {"choices": [{"index": 0, "delta": {}, "finish_reason": done}]}, {"choices": [], "usage": usage}]
-        raw = "".join(f"data: {json.dumps({**base, 'object': 'chat.completion.chunk', **c})}\n\n" for c in chunks)
+        line = lambda c: f"data: {json.dumps({**base, 'object': 'chat.completion.chunk', **c})}\n\n"  # noqa: E731
+        if any(PACE.values()):
+            if not call and words:
+                chunks[:1] = [{"choices": [{"index": 0, "finish_reason": None, "delta": {"content": w, **({} if n else {"role": "assistant"})}}]}
+                              for n, w in enumerate(words)]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            for n, chunk in enumerate(chunks):
+                time.sleep(PACE["word"] if n else PACE["first"])
+                self.wfile.write(line(chunk).encode())
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.close_connection = True
+            entry["until"] = time.time()
+            return None
+        entry["until"] = time.time()
+        raw = "".join(line(c) for c in chunks)
         return self.reply(200, (raw + "data: [DONE]\n\n").encode(), "text/event-stream")
 
 
@@ -229,7 +262,19 @@ def faults(handler) -> None:
         self.close_connection = True
         return None
 
-    handler.do_GET, handler.do_PUT = do_get, do_put
+    def paced(work):
+        def one(self):
+            if not self.path.startswith("/proxy/"):
+                return work(self)
+            entry = {"at": time.time(), "method": self.command, "path": urlparse(self.path).path}
+            time.sleep(PACE["app"])
+            try:
+                return work(self)
+            finally:
+                APPS.append({**entry, "until": time.time()})
+        return one
+
+    handler.do_GET, handler.do_PUT = paced(do_get), paced(do_put)
 
 
 def main() -> None:
