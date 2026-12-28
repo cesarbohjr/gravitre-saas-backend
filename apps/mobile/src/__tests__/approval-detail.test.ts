@@ -16,7 +16,7 @@ describe("approval detail on the phone uses the web wording", () => {
     expect(d.kind).toBe("Workflow run")
     expect(d.rows).toContainEqual({ term: "Workflow", value: "Renewals", href: "/workflows/wf-1" })
     expect(d.rows).toContainEqual({ term: "Approvals needed", value: "2 (1 received)" })
-    expect(d.waiting).toBe("Waiting on you · 1 of 2 approvals")
+    expect(d.waiting).toBe("Waiting for a decision · 1 of 2 approvals")
     expect(d.sla?.text).toMatch(/^Due in/)
     expect(d.environmentMismatch).toBeNull()
   })

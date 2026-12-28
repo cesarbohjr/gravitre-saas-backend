@@ -4,7 +4,7 @@
  * writes). Nothing is invented: a field the backend does not send is left out.
  */
 
-import { plannedWrite, type PlannedWrite } from "@/lib/planned-change"
+import { plannedWrite, type PlannedWrite } from "../../../lib/planned-change"
 
 export type QueueTab = "pending" | "breached" | "approved" | "rejected"
 export type ApprovalStatus = "pending" | "approved" | "rejected"

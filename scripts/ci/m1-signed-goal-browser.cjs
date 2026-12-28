@@ -93,7 +93,7 @@ async function main() {
     stage = "verified progress and approval reminder"
     assert.deepEqual([visible.current,visible.target,visible.remaining], ["1","of 3","2"])
     assert.equal(visible.next, "Start the plan")
-    assert.equal(visible.detail, "Writes still pause for your approval.")
+    assert.equal(visible.detail, "Any change to your systems waits for approval first.")
     stage = "strategy review and progress boundary"
     assert.equal(data.strategyReviewRequired, true)
     const review = page.getByText("A member must review any strategy change. Progress alone does not show that the plan improved.", { exact: true })
