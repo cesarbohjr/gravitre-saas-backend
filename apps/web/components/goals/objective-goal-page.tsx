@@ -107,7 +107,7 @@ const BADGE: Record<RunKind, string> = {
   awaiting: "Awaiting confirmation",
   verified: "Verified",
   verified_failure: "Unsuccessful",
-  evidence_unavailable: "Evidence unavailable",
+  evidence_unavailable: "Result not verified",
   run_finished: "No verified outcome",
   failed: "Failed",
   interrupted: "Stopped partway",
@@ -130,7 +130,7 @@ function runTitle(run: LedgerRun): string {
     case "verified_failure":
       return "Verified as unsuccessful"
     case "evidence_unavailable":
-      return "Run finished · evidence unavailable"
+      return "Run finished. Result not verified yet."
     case "approval":
       if (run.viewerCanApprove === false) return "Waiting for an approver"
       if (run.viewerCanApprove === null) return "A decision is waiting"
@@ -175,7 +175,7 @@ function runDetail(run: LedgerRun): string {
   if (run.kind === "verified_failure")
     return "The source system confirmed the action didn't succeed. It carries no measurement and isn't counted."
   if (run.kind === "evidence_unavailable")
-    return "Gravitre couldn't read proof for this run. That isn't a result or a failure; it's unknown."
+    return "Gravitre couldn't verify what changed, so this run doesn't count toward the goal. A finished run doesn't tell you whether the action worked."
   if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
   if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
   if (run.kind === "inconclusive")
