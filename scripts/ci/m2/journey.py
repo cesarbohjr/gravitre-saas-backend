@@ -1798,6 +1798,7 @@ class Arrivals:
 # About three quarters of what the first baseline's busy workspace got through, so the same schedule can be kept before
 # and after a change.
 BUSY_READS, BUSY_RUNS, QUIET_READS, GOAL_EVERY, HUMAN_WAIT = 10, 4, 4, 15, 5
+BUSY_WORKFLOWS = 8  # The plan allows ten, and the Goal has one of its own.
 
 
 def busy_work(case: dict, seconds: float) -> tuple[Arrivals, Arrivals]:
@@ -1805,7 +1806,7 @@ def busy_work(case: dict, seconds: float) -> tuple[Arrivals, Arrivals]:
     the ticket, which every workspace here shares."""
     who, org = case["requester"], case["org"]
     workflows = []
-    for number in range(12):
+    for number in range(BUSY_WORKFLOWS):
         made = call("POST", "/api/workflows", who, org=org, body={"name": f"Busy {number}", "description": "Synthetic"}).json()["id"]
         call("PUT", f"/api/workflows/{made}/builder", who, org=org, body={"edges": [], "nodes": [{
             "id": "close", "type": "connector", "name": "Mark the ticket resolved", "config": {
@@ -1817,8 +1818,8 @@ def busy_work(case: dict, seconds: float) -> tuple[Arrivals, Arrivals]:
     turn = [threading.Lock() for _ in workflows]
 
     def run(to: Arrivals, n: int):
-        with turn[n % 12]:  # A workflow holds one run at a time.
-            started = to.ask("POST", "/api/workflows/execute", who, org, {"workflow_id": workflows[n % 12], "parameters": {}})
+        with turn[n % BUSY_WORKFLOWS]:  # A workflow holds one run at a time.
+            started = to.ask("POST", "/api/workflows/execute", who, org, {"workflow_id": workflows[n % BUSY_WORKFLOWS], "parameters": {}})
             if started.status_code not in (200, 201, 202):
                 return started
             return to.ask("POST", f"/api/approvals/{started.json()['run_id']}/reject", case["reviewer"], org, {})

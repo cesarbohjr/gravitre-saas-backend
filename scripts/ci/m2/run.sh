@@ -27,6 +27,11 @@ trap cleanup EXIT
 
 mkdir -p "$j/src" "$j/out" "$j/home"
 git archive HEAD package.json pnpm-lock.yaml playwright.m2-local.config.ts e2e apps/web backend scripts/ci | tar xf - -C "$j/src"
+if [[ -n ${M2_APP_FROM:-} ]]; then  # The same case against an earlier build of the API, for a before and after.
+  git fetch -q --depth 1 origin "$M2_APP_FROM"
+  rm -rf "$j/src/backend/app"
+  git archive "$M2_APP_FROM" backend/app | tar xf - -C "$j/src"
+fi
 npm install -g --silent pnpm@10.28.0
 export PLAYWRIGHT_BROWSERS_PATH="$j/browsers"
 (
@@ -100,7 +105,7 @@ journey "$@" || rc=$?
 sudo cp "$j/out/evidence.json" "$evidence/evidence.json" || rc=1
 for extra in profile.txt py-spy.log; do if sudo test -f "$j/out/$extra"; then sudo cp "$j/out/$extra" "$evidence/"; fi; done
 sudo chown "$(id -u)" "$evidence"/*
-{ git rev-parse HEAD 'HEAD^{tree}'; } >"$evidence/source.txt"
+{ git rev-parse HEAD 'HEAD^{tree}'; echo "API from ${M2_APP_FROM:-this commit}: $(git rev-parse "${M2_APP_FROM:-HEAD}:backend/app")"; } >"$evidence/source.txt"
 for user in "${users[@]}"; do
   chain=${user^^}
   total=0
