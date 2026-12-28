@@ -164,11 +164,11 @@ Use the keyboard only. For every step write down where the focus was before and 
 |---|---|---|
 | G1 | Sign in as the person who starts the Goal and open the Goal | The page title, the Goal's name and its state |
 | G2 | Read the plan options and the evidence for them, then start the Goal | Each option and its evidence, the start control's name, and that the run now waits for an approver |
-| G3 | Sign in as the approver and find the waiting decision | That a decision is waiting on you, what it will change, and both controls by name |
-| G4 | On the Approvals page, reject decision A with a reason. The run page has no field for one | The reason field's label, the result, and focus landing somewhere sensible |
+| G3 | Sign in as the approver and find the waiting decision | That this decision is yours to make, what it will change, and both controls by name. The shared list says "Pending decisions" |
+| G4 | Reject decision A with a reason, on the Approvals page. The run page asks for one too | The reason field's label, the result, and focus landing somewhere sensible |
 | G5 | Approve decision B, once | The result announced once, and "decision recorded" not read as "finished" |
-| G6 | Return to the Goal after decision B's run ends | That the run finished and nothing is measured yet. Today the page says "Run finished, evidence unavailable", which is unclear but is not a claim of success. Note whether it makes sense when heard |
-| G7 | With decision C still waiting and open in the approver's window, the workspace owner removes the approver in Settings, Team. The approver then tries to approve C | "You no longer have access to this workspace. Nothing was done." The page may say so by itself within seconds, with the Approve button gone; that also counts. Note where focus went |
+| G6 | Return to the Goal after decision B's run ends | That the run finished and its result is not verified yet. The Ledger says "Run finished. Not verified yet." Note whether it makes sense when heard |
+| G7 | With decision C still waiting and open in the approver's window, the workspace owner removes the approver in Settings, Team members: Edit, Remove from team, Remove member. The approver then tries to approve C | "You no longer have access to this workspace. Nothing was done." The page may say so by itself within seconds, with the Approve button gone; that also counts. Focus should be on that message |
 
 **Session record, one per pairing**
 

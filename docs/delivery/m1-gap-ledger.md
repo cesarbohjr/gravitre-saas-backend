@@ -2871,3 +2871,57 @@ Cesar approved moving the three hands-on categories to a mandatory post-deployme
 **Voice scope, founder decision of 2026-12-28.** The 20-minute conversation (VD-6), and the phone app microphone and in-car audio (VD-7), move until after launch. They are not needed to open the private pilot, their criteria are unchanged, and both stay NOT RUN and NOT PASSED. The other Voice rows in the table are not changed by this.
 
 Integration must link results to the exact deployed build and obtain independent readback before the private pilot opens. Use isolated tests with synthetic data unless separately authorized. Paid provider tests and production changes still need separate approval. The broader-launch accessibility pairings remain NOT RUN. See [the private pilot checklist](PRIVATE_PILOT_CHECKLIST.md#mandatory-hands-on-checkpoint-before-the-pilot).
+
+**Clarified by the founder, 2026-12-28.** "After production" means after an approved deployment, not after the pilot opens. The 300 ms p95 interruption check is due after deployment and before the pilot, and is not a development gate. It stays NOT PASSED with its threshold unchanged. The 20-minute conversation, phone app microphone and in-car audio checks stay after launch, NOT RUN and NOT PASSED.
+
+**Later wording change on the Goal page.** `acf3afb2` changed "evidence unavailable" to "Result not verified yet" after the certified build. Three tests still expected the old words. They now expect the new wording, and still require that the result is not called verified ([signed Goal](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52246328109), [web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52246328168)). Both certified commits are unchanged, and this is not part of either.
+
+## M3 requirement map and first check · 2026-12-28 UTC
+
+M3 is **OPEN**. This maps the [Master Plan M3 section](GRAVITRE_MASTER_PLAN.md#m3--scalability-and-operational-readiness-for-customers) to what exists. It is a first pass over the source, not an audit. "Pieces exist" means code or tests were found; none has been reviewed against M3.
+
+| ID | Requirement | State | Owner |
+|---|---|---|---|
+| M3-01 | Agreed customer mix, load and numeric pass marks, set before testing | OPEN. None recorded. The founder decides | Integration drafts, founder approves |
+| M3-02 | Sustained and burst capacity, slowest-request times, error rates | OPEN. CH-21 covers a small set of Goal reads only. Needs M3-01 | Integration |
+| M3-03 | Queue recovery | PARTIAL. Existing Redis tests cover a dead worker, expired claims and dead letters. Not measured under load | Core |
+| M3-04 | A busy workspace does not degrade others | PARTIAL. Workflow queue ordering fixed, below. Agent jobs and knowledge ingestion still take the oldest job first; not measured under load | Core |
+| M3-05 | Onboarding and offboarding rehearsal | OPEN. Deleting a workspace has not been tested for audit history, running work or billing | Core, Front |
+| M3-06 | Access isolation | PARTIAL. M1 and M2 negatives apply to their builds. Not tested under load | Core |
+| M3-07 | Billing and entitlements | Pieces exist. Not rehearsed end to end | Core |
+| M3-08 | Consent and data lifecycle | Pieces exist: retention, erasure and consent tests | Core, Nexus |
+| M3-09 | Monitoring and escalation, with named owners | OPEN. Metrics exist; no incident procedure with owners was found | Integration, founder names owners |
+| M3-10 | Backup and restore | OPEN. Single test databases are restored in CI; no full restore rehearsal was found | Integration |
+| M3-11 | Rollback keeps audit history and repeats no outside change | PARTIAL. A migration rollback drill exists; not joined to a release rollback | Integration |
+| M3-12 | No launch blockers, and independent acceptance on the release candidate | OPEN | Integration, independent reviewer |
+
+### M3-04 first check: workspaces take turns in the workflow queue
+
+- **Problem, reproduced.** Workflow runs were handed out strictly oldest first, and each worker process does one at a time. With 195 runs queued by one workspace, another workspace's single run waited behind all of them. Four of five new tests failed on the old code.
+- **Change.** `backend/app/workers/workflow_queue.py`, inside the existing atomic claim. The next run comes from the waiting workspace with the longest time since its last turn, so each waits for at most one run from every other. Order inside a workspace is kept. Same queue, lease, single owner per run and recovery. No second queue or scheduler.
+- **Build.** `34675c020dc1397473334d434cd3d5fd20f43aac`, tree `e4f2afdf19ab3eb5a2ba0397b99228c5eb1840a6`.
+- **Tests.** [Full backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52247228916): 23,340 passed. [Static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52247229099) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52247228948) passed. The five queue tests pass.
+- **Cost.** One local measurement with a disposable Redis: a claim took about 1 ms with 100 runs waiting, 3 ms with 1,000, 24 ms with 10,000 and 168 ms with 50,000. This is not a capacity result.
+- **Independent review.** ACCEPT from a read-only AI reviewer started by this session who did not write the change.
+- **Not proven.** A long run still occupies its worker, so waiting time also depends on how many workers there are; M3-01 and M3-02 decide that. The in-memory queue used only in development is still oldest first.
+- **Next.** Agree M3-01, then the same turn-taking check for agent jobs and knowledge ingestion.
+
+## Frontend walkthrough, plain wording and branding · 2026-12-28 UTC
+
+**Result: engineering implemented and tested on `development`. Not a customer or hands-on acceptance.** M1 stays closed on `e03579a4`; M2 stays engineering-certified on `0d95fd0a` only. Neither certificate covers this work.
+
+- **Build.** `16eea27f5017df2f9bda6191d770b21768367f71`, tree `6be55a0378ddb61763024b5879056e3cb3fbd86c`. Most of the change is in `78a387de`; `a38252b5` and `16eea27f` finish it.
+- **Requirements advanced.** Front parity and accessibility of the Goal and approval journey (M2-16a), and the labels the deferred rows M2-16b, M2-17 and M2-19 rely on. No row is closed by this.
+- **Names.** Pages that showed who started, asked for or decided something as an account ID now show the person's name, or "a teammate" when the name isn't available. Names come from the existing workspace membership.
+- **Internal terms.** Record IDs, stored codes and engine names were taken off customer screens. Where support needs an ID, it is behind **Copy support reference**.
+- **Exact values.** An approver can open the literal values of a request. Every value a person gave is shown; only Gravitre's own records are left out, and text can't pass for another field.
+- **Text and layout.** Shorter wording, one shared look on web, Desktop, phone and the browser extension, including setup, connect, not-found and email screens.
+- **Not changed.** Who can approve, permission checks, execution, retry and evidence rules.
+- **CI.** On `16eea27f`: [web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52337263301) and [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52337263225). On `a38252b5`: [all 12 QA journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52333776229). On `78a387de`: [full backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52328536657), [signed Goal](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52328536622), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52328536563), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52328536568) and [MSP browser](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52328536566). All passed. Later commits changed no backend code. Two journeys and one web test first failed on `78a387de` because they expected the old wording; the two journeys now require the page's full status line. One backend group stalled while installing packages and passed when only that group was rerun.
+- **Independent review.** ACCEPT from a read-only AI reviewer started by this session, after rounds of changes on Exact values. Its last two findings were untrue lines in the hands-on guide; both are corrected.
+- **Browser-tested.** 73 web screens at desktop and phone width on a local synthetic workspace, plus setup and connect; Desktop and phone app interfaces in Chromium with stand-in data; the extension's own screenshot tests.
+- **Source only.** Marketplace listing detail, the staff-only `/admin/commercial` and `/platform/cs-workspace` pages, and full Models and Federation content outside fixtures.
+- **NOT RUN.** Signed or native Desktop and phone builds, Safari, real devices, screen readers and any deployed build. The 300 ms p95 interruption check stays NOT PASSED.
+- **Needs a person.** Saved reference pictures in `e2e/front-journey/__screenshots__` were not replaced.
+- **Known gaps.** Long Play and workflow descriptions are shortened in lists and shown in full on their own page. The workspace ID stays on the Organizations page because partner invites need it. Desktop has no Goals screen. Scheduled items and connector activity have no person's name to show. The run page doesn't give the reason when an approval step inside a run is rejected. The Freshservice automatic-start panel stays hidden pending a founder decision.
+- **Next.** Hands-on checks in [the guide](PILOT_HANDS_ON_TEST_GUIDE.md) after a separately approved deployment and before the pilot.
