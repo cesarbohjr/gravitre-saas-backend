@@ -1735,93 +1735,136 @@ def spread(seconds: list[float]) -> dict:
     return {"n": len(values), "p50_s": at(0.5), "p95_s": at(0.95), "p99_s": at(0.99), "max_s": at(1)} if values else {"n": 0}
 
 
-class Busy:
-    """One workspace doing a lot at once: people reading its pages, and runs started and rejected. It never changes
-    the ticket, which every workspace here shares."""
+class Arrivals:
+    """Work sent on a fixed clock, however slow the answers are. Each piece is timed from when it was due, so a slow
+    server can't hide behind fewer requests. Work that is due while every sender is busy waits, and is counted."""
 
-    def __init__(self, case: dict, readers: int = 6, runners: int = 3) -> None:
-        self.case, self.stop, self.calls = case, threading.Event(), []
-        who, org = case["requester"], case["org"]
-        self.workflows = []
-        for number in range(runners):
-            made = call("POST", "/api/workflows", who, org=org, body={"name": f"Busy {number}", "description": "Synthetic"}).json()["id"]
-            call("PUT", f"/api/workflows/{made}/builder", who, org=org, body={"edges": [], "nodes": [{
-                "id": "close", "type": "connector", "name": "Mark the ticket resolved", "config": {
-                    "action": WRITE, "connector_id": case["connector"], "params": {"ticket_id": 4242, "status": 4}}}]})
-            self.workflows.append(made)
-        jobs = [self.read] * readers + [lambda w=w: self.run(w) for w in self.workflows]
-        self.threads = [threading.Thread(target=job, daemon=True) for job in jobs]
+    def __init__(self, senders: int, timeout: float) -> None:
+        self.due, self.done, self.lock = [], [], threading.Lock()
+        self.senders = senders
+        self.client = httpx.Client(trust_env=False, timeout=timeout, limits=httpx.Limits(max_connections=senders))
 
-    def __enter__(self) -> "Busy":
-        self.began = time.time()
-        for thread in self.threads:
-            thread.start()
-        time.sleep(3)
+    def every(self, name: str, per_second: float, seconds: float, work) -> None:
+        self.due += [(n / per_second, name, work, n) for n in range(int(per_second * seconds))]
+
+    def ask(self, method: str, path: str, who: dict, org: str, body=None):
+        head = {"Authorization": "Bearer " + who["token"], "x-org-id": org}
+        return self.client.request(method, API + path, headers=head, json=body)
+
+    def one(self, due: float, name: str, work, n: int) -> None:
+        sent = time.time()
+        try:
+            status = work(self, n).status_code
+        except httpx.TimeoutException:
+            status = "timed out"
+        except httpx.HTTPError as lost:
+            status = type(lost).__name__
+        with self.lock:
+            self.done.append((name, due, sent, time.time(), status))
+
+    def __enter__(self) -> "Arrivals":
+        self.pool, self.began = ThreadPoolExecutor(self.senders), time.time()
+
+        def clock() -> None:
+            for offset, name, work, n in sorted(self.due, key=lambda d: d[0]):
+                time.sleep(max(0, self.began + offset - time.time()))
+                self.pool.submit(self.one, self.began + offset, name, work, n)
+        self.clock = threading.Thread(target=clock, daemon=True)
+        self.clock.start()
         return self
 
     def __exit__(self, *_) -> None:
-        self.stop.set()
-        for thread in self.threads:
-            thread.join(90)
-        self.seconds = time.time() - self.began
-
-    def ask(self, name: str, method: str, path: str, who: str, body=None):
-        began = time.time()
-        try:
-            answer = call(method, path, self.case[who], org=self.case["org"], body=body, ok=None)
-            status = answer.status_code
-        except httpx.HTTPError as lost:
-            answer, status = None, type(lost).__name__
-        self.calls.append((name, status, time.time() - began))
-        return answer if status in (200, 201, 202) else None
-
-    def read(self) -> None:
-        pages = {"goal": f"/api/goals/objectives/{self.case['goal']}/progress", "goals": "/api/goals",
-                 "approvals": "/api/approvals", "audit": "/api/audit"}
-        while not self.stop.is_set():
-            for name, path in pages.items():
-                self.ask(f"read_{name}", "GET", path, "requester")
-
-    def run(self, workflow: str) -> None:
-        while not self.stop.is_set():
-            started = self.ask("start_run", "POST", "/api/workflows/execute", "requester", {"workflow_id": workflow, "parameters": {}})
-            if started is None:
-                time.sleep(1)
-                continue
-            self.ask("reject_run", "POST", f"/api/approvals/{started.json()['run_id']}/reject", "reviewer", {})
+        self.clock.join()
+        self.last_due = self.began + max(offset for offset, *_ in self.due)
+        self.pool.shutdown(wait=True)
+        self.client.close()
 
     def told(self) -> dict:
-        names = sorted({name for name, _, _ in self.calls})
-        return {"seconds": round(self.seconds, 1), "calls_per_second": round(len(self.calls) / self.seconds, 2),
-                "calls": {n: {**spread([s for m, _, s in self.calls if m == n]),
-                              "answers": {str(c): sum(1 for m, x, _ in self.calls if (m, x) == (n, c))
-                                          for c in {x for m, x, _ in self.calls if m == n}}} for n in names}}
+        out = {}
+        for name in sorted({name for _, name, _, _ in self.due}):
+            got = [d for d in self.done if d[0] == name]
+            fine = [d for d in got if d[4] in (200, 201, 202)]
+            out[name] = {"scheduled": sum(1 for d in self.due if d[1] == name), "sent": len(got), "completed": len(fine),
+                         "timed_out": sum(1 for d in got if d[4] == "timed out"),
+                         "answers": {str(c): sum(1 for d in got if d[4] == c) for c in {d[4] for d in got}},
+                         "unfinished_when_the_schedule_ended": sum(1 for d in got if d[3] > self.last_due),
+                         "sent_late": sum(1 for d in got if d[2] - d[1] > 0.1),
+                         "completed_per_second": round(sum(1 for d in fine if d[3] <= self.last_due + 1) / (self.last_due - self.began), 2),
+                         # Failures are counted above, never mixed into the times.
+                         "from_due": spread([d[3] - d[1] for d in fine]), "from_sent": spread([d[3] - d[2] for d in fine])}
+        return out
 
 
-def quiet_goal(case: dict) -> dict:
-    """One Goal: started, approved by someone else, done once. Its owner reads the page while it waits."""
+# About three quarters of what the first baseline's busy workspace got through, so the same schedule can be kept before
+# and after a change.
+BUSY_READS, BUSY_RUNS, QUIET_READS, GOAL_EVERY, HUMAN_WAIT = 10, 4, 4, 15, 5
+
+
+def busy_work(case: dict, seconds: float) -> tuple[Arrivals, Arrivals]:
+    """One workspace doing a lot at once: people reading its pages, and runs started and rejected. It never changes
+    the ticket, which every workspace here shares."""
+    who, org = case["requester"], case["org"]
+    workflows = []
+    for number in range(12):
+        made = call("POST", "/api/workflows", who, org=org, body={"name": f"Busy {number}", "description": "Synthetic"}).json()["id"]
+        call("PUT", f"/api/workflows/{made}/builder", who, org=org, body={"edges": [], "nodes": [{
+            "id": "close", "type": "connector", "name": "Mark the ticket resolved", "config": {
+                "action": WRITE, "connector_id": case["connector"], "params": {"ticket_id": 4242, "status": 4}}}]})
+        workflows.append(made)
+    pages = (f"/api/goals/objectives/{case['goal']}/progress", "/api/goals", "/api/approvals", "/api/audit")
+    # Senders of their own, so runs that back up can't thin out the reads.
+    reads, runs = Arrivals(senders=64, timeout=60), Arrivals(senders=64, timeout=60)
+    turn = [threading.Lock() for _ in workflows]
+
+    def run(to: Arrivals, n: int):
+        with turn[n % 12]:  # A workflow holds one run at a time.
+            started = to.ask("POST", "/api/workflows/execute", who, org, {"workflow_id": workflows[n % 12], "parameters": {}})
+            if started.status_code not in (200, 201, 202):
+                return started
+            return to.ask("POST", f"/api/approvals/{started.json()['run_id']}/reject", case["reviewer"], org, {})
+    reads.every("read", BUSY_READS, seconds, lambda to, n: to.ask("GET", pages[n % 4], who, org))
+    runs.every("run_started_and_rejected", BUSY_RUNS, seconds, run)
+    return reads, runs
+
+
+def quiet_goal(case: dict, due: float) -> dict:
+    """One Goal: started, approved by someone else after a fixed wait, done once."""
+    time.sleep(max(0, due - time.time()))
     reset_ticket()
     who, org = case["requester"], case["org"]
-    out: dict = {"reads": []}
-
-    def timed(method: str, path: str, person_: dict, body=None):
-        began = time.time()
-        return call(method, path, person_, org=org, body=body), time.time() - began
-    _, out["start_s"] = timed("POST", f"/api/goals/objectives/{case['goal']}/execute", who, {"revisionId": case["revision"]})
+    began = time.time()
+    call("POST", f"/api/goals/objectives/{case['goal']}/execute", who, org=org, body={"revisionId": case["revision"]})
+    out = {"started_late_s": began - due, "start_s": time.time() - began}
+    asked = time.time()
     waiting = runs_of(case)
     assert len(waiting) == 1 and waiting[0]["status"] == "pending_approval" and not writes_of(case), waiting
     run = out["run"] = waiting[0]["run_id"]
-    for path in (f"/api/goals/objectives/{case['goal']}/progress", "/api/approvals", "/api/goals") * 3:
-        out["reads"].append(timed("GET", path, who)[1])
+    time.sleep(max(0, asked + HUMAN_WAIT - time.time()))
     approved_at = time.time()
+    out["human_wait_s"] = approved_at - asked
     call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=org, body={})
     ended = until("the quiet run", 120, lambda: next((r for r in runs_of(case) if r["status"] in STOPPED), None), 0.05)
     out["approve_to_first_step_s"] = first_step_started(run) - approved_at
     out["approve_to_result_s"] = ended["completed_at"] - approved_at
+    out["processing_s"] = out["start_s"] + out["approve_to_result_s"]
     out["status"], out["writes"] = ended["status"], len(writes_of(case))
     out["receipts"] = [r["status"] for r in receipts_of(case)]
     out["charges"] = {table: [c["key"] for c in charged] for table, charged in charges_of(case).items()}
     return out
+
+
+def quiet_phase(goals: list[dict], readers: list[dict]) -> tuple[list[dict], dict]:
+    """The same clock every time: reads from the same workspaces, and one Goal every few seconds."""
+    reads = Arrivals(senders=64, timeout=10)
+
+    def read(to: Arrivals, n: int):
+        case = readers[n % len(readers)]
+        path = (f"/api/goals/objectives/{case['goal']}/progress", "/api/approvals", "/api/goals")[n // len(readers) % 3]
+        return to.ask("GET", path, case["requester"], case["org"])
+    reads.every("read", QUIET_READS, GOAL_EVERY * len(goals), read)
+    with reads:
+        done = [quiet_goal(case, reads.began + GOAL_EVERY * n) for n, case in enumerate(goals)]
+    return done, reads.told()["read"]
 
 
 def cpu_seconds(pid: int) -> float:
@@ -1851,22 +1894,28 @@ def load(stack: Stack, count: int) -> None:
     call("POST", "/api/onboarding/skip", stranger, org=workspace(stranger)["id"], ok=None)
     for case in cases:
         use_up_the_allowance(case)
-    result = EVIDENCE["load"] = {"label": "Baseline on one CI machine. Not a capacity result.", "quiet_goals_per_phase": count}
+    result = EVIDENCE["load"] = {"label": "Baseline on one CI machine. Not a capacity result.", "quiet_goals_per_phase": count,
+                                  "schedule": {"quiet_reads_per_second": QUIET_READS, "seconds_between_goals": GOAL_EVERY,
+                                               "human_wait_s": HUMAN_WAIT, "busy_reads_per_second": BUSY_READS, "busy_runs_per_second": BUSY_RUNS}}
 
     reset_ticket()
     for case in (watched, dropped):  # Two more Goals wait for approval through the busy phase.
         call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"], body={"revisionId": case["revision"]})
         case["run"] = runs_of(case)[0]["run_id"]
     with Cores(stack.api.pid) as quiet_cores:
-        samples = {"alone": [quiet_goal(case) for case in alone]}
-    busy = Busy(loud)
-    with busy:
+        samples, reads = {}, {}
+        samples["alone"], reads["alone"] = quiet_phase(alone, alone + beside)
+    busy_reads, busy_runs = busy_work(loud, GOAL_EVERY * count + 5)
+    with busy_reads, busy_runs:
+        time.sleep(3)
         # What holds Python's one interpreter lock, sampled for 45 seconds of the busy phase.
         spy = subprocess.Popen([str(Path(sys.executable).with_name("py-spy")), "record", "--gil", "--nonblocking", "-r", "50", "-d", "45",
                                 "-f", "raw", "-o", str(OUT / "profile.txt"), "--pid", str(stack.api.pid)],
                                stdout=subprocess.DEVNULL, stderr=(OUT / "py-spy.log").open("w"))
         with Cores(stack.api.pid) as busy_cores:
-            samples["beside_busy"] = [quiet_goal(case) for case in beside]
+            samples["beside_busy"], reads["beside_busy"] = quiet_phase(beside, alone + beside)
+            result["waiting_or_running_after"] = rows("""SELECT status, count(*)::int AS runs FROM workflow_runs
+                WHERE status NOT IN ('completed','failed','cancelled','rejected') GROUP BY 1""")
         reset_ticket()
         result["stranger"] = attempts(watched, stranger, watched["run"])
         cancelled = call("POST", f"/api/runs/{dropped['run']}/cancel", dropped["requester"], org=dropped["org"], body={}, ok=None)
@@ -1878,23 +1927,28 @@ def load(stack: Stack, count: int) -> None:
                            "runs": runs_of(dropped), "writes": writes_of(dropped), "receipts": receipts_of(dropped)}
     result["profile_exit"] = spy.wait(120)
     result["api_cores_used"] = {"alone": quiet_cores.cores, "beside_busy": busy_cores.cores, "machine": os.cpu_count()}
-    result["busy"] = busy.told()
+    result["busy"] = {**busy_reads.told(), **busy_runs.told()}
     result["samples"] = samples
-    result["quiet"] = {phase: {"reads": spread([s for q in got for s in q["reads"]]),
-                               **{key: spread([q[key] for q in got]) for key in ("start_s", "approve_to_first_step_s", "approve_to_result_s")}}
+    result["quiet"] = {phase: {"reads": reads[phase],
+                               **{key: spread([q[key] for q in got]) for key in (
+                                   "started_late_s", "start_s", "human_wait_s", "approve_to_first_step_s", "approve_to_result_s", "processing_s")}}
                        for phase, got in samples.items()}
     made = [r["id"] for r in rows("SELECT id::text FROM workflow_runs WHERE org_id=%s", loud["org"])]
     keys = {table: [c["key"] or "" for c in charged] for table, charged in charges_of(loud).items()}
     result["busy_charges"] = {"runs": len(made), **{t: len(k) for t, k in keys.items()}}
     save()
-    print(json.dumps({k: result[k] for k in ("quiet", "busy", "busy_charges", "api_cores_used", "profile_exit")}, indent=1), flush=True)
+    print(json.dumps({k: result[k] for k in ("quiet", "busy", "busy_charges", "api_cores_used", "profile_exit", "waiting_or_running_after")}, indent=1), flush=True)
 
     every = samples["alone"] + samples["beside_busy"]
     check("every_quiet_goal_finished_once", len(every) == 2 * count and all(
         q["status"] == "completed" and q["writes"] == 1 and q["receipts"] == ["completed"] for q in every), every)
     check("every_quiet_goal_was_charged_once", all(
         len(q["charges"][t]) == 1 and q["run"] in (q["charges"][t][0] or "") for q in every for t in q["charges"]), every)
-    check("the_busy_workspace_was_busy", len(made) >= count and result["busy"]["calls"]["read_goal"]["n"] >= count, result["busy"])
+    check("quiet_reads_were_sent_on_schedule_and_answered",
+          all(r["scheduled"] == r["sent"] == r["completed"] and not r["sent_late"] for r in reads.values()), reads)
+    check("quiet_goals_started_on_schedule", all(q["started_late_s"] < 1 for q in every), [q["started_late_s"] for q in every])
+    check("the_busy_workspace_kept_its_schedule", all(  # 95 in 100, finished by the time the schedule ended
+        b["completed"] - b["unfinished_when_the_schedule_ended"] >= 0.95 * b["scheduled"] for b in result["busy"].values()), result["busy"])
     check("each_busy_run_was_charged_once", all(len(k) == len(made) and all(sum(run in key for key in k) == 1 for run in made)
                                                 for k in keys.values()), result["busy_charges"])
     check("the_busy_workspace_changed_nothing", not writes_of(loud) and not receipts_of(loud), [writes_of(loud), receipts_of(loud)])
