@@ -49,9 +49,8 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
     messages = body.get("messages") or []
     tools = {t["function"]["name"] for t in body.get("tools") or [] if t.get("type") == "function"}
     spoken = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
-    if re.match(r"(Task:\s*)?what is a service desk", spoken, re.I) and not body.get("response_format"):  # A plain question.
-        return ("A service desk is the one place people go for help with their technology. "
-                "It records each request and follows it until it is solved."), None
+    if re.match(r"(Task:\s*)?write one sentence thanking", spoken, re.I) and not body.get("response_format"):  # Needs no evidence.
+        return "Thank you for closing that ticket so quickly; it kept the whole team moving.", None
     if not tools:
         # Utility prompts: "I don't know the entity" and "I have no objection".
         if "entity_type=unknown" in spoken:
@@ -172,7 +171,7 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(503, {"error": {"message": "the model is down"}})
         began = time.time()
         text, call = decide(body)
-        MODEL.append(entry := {"at": began, "tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
+        MODEL.append(entry := {"at": began, "about": text_of((body.get("messages") or [{}])[0])[:90], "tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
                       "format": bool(body.get("response_format")), "stream": bool(body.get("stream"))})
         if text is None and call is None:
             MODEL[-1]["unanswered"] = {

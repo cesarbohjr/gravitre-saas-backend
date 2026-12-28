@@ -25,10 +25,10 @@ import __main__ as j
 import httpx
 
 PACE = {"first": 0.4, "word": 0.02, "app": 0.15}
-SIMPLE = "What is a service desk?"
+SIMPLE = "Write one sentence thanking a colleague for closing a ticket."
 SLOW_APP_S = 2.0  # One provider call slower than this is named in the results.
 MIN_SAMPLES = {"p50_s": 5, "p95_s": 20, "p99_s": 100}  # As in turn_latency_trace.PERCENTILE_MIN_SAMPLES.
-ANSWERS = {"simple": re.compile(r"service desk is", re.I), "evidence": re.compile(r"approv|waiting|status|verified", re.I)}
+ANSWERS = {"simple": re.compile(r"thank you for", re.I), "evidence": re.compile(r"approv|waiting|status|verified", re.I)}
 
 
 def spread(values: list[float]) -> dict:
@@ -58,6 +58,8 @@ def waited_for(began: float, ended: float, *, request: str | None = None) -> dic
     for name in ("model", "apps"):
         calls = [c for c in state[name] if began <= c["at"] <= ended]
         out[f"{name}_s"], out[f"{name}_calls"] = round(overlap(calls, began, ended), 3), len(calls)
+        if name == "model":  # What each call was for, to see which could overlap or go.
+            out["model_timeline"] = [[round(c["at"] - began, 2), round(c.get("until", ended) - began, 2), c.get("about")] for c in calls]
         if name == "apps":
             out["slow_app_calls"] = [c for c in calls if c["until"] - c["at"] > SLOW_APP_S]
     if request:
@@ -150,7 +152,7 @@ def work(case: dict) -> dict:
         out["human_wait_s"] = round(approved - started - out["start_s"], 3)
         j.call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=org, body={})
         shown = j.until("the result to be shown", 60, lambda: (r := j.call(
-            "GET", f"/api/runs/{run}", who, org=org, ok=None)).status_code == 200 and r.json().get("status") in j.STOPPED and r.json(), 0.05)
+            "GET", f"/api/runs/{run}", who, org=org, ok=None)).status_code == 200 and r.json()["run"]["status"] in j.STOPPED and r.json()["run"], 0.05)
         seen = time.time()
         first = j.first_step_started(run)
         receipts, writes = j.receipts_of(case), j.writes_of(case)
@@ -169,7 +171,7 @@ def work(case: dict) -> dict:
 def phase(answering: dict, goals: list[dict], counts: dict) -> dict:
     """The same clock in both phases. Each kind has a lane, one after the other, so model calls belong to one attempt."""
     lanes: list[tuple[str, float, int, Callable]] = [
-        ("text_simple", 4, counts["text"], lambda _n: text(answering, "simple")), ("text_evidence", 5, counts["text"], lambda _n: text(answering, "evidence")),
+        ("text_simple", 4, counts["text"], lambda _n: text(answering, "simple")), ("text_evidence", 8, counts["text"], lambda _n: text(answering, "evidence")),
         ("voice_evidence", 10, counts["voice"], lambda _n: voice(answering)), ("approved_work", 20, len(goals), lambda n: work(goals[n]))]
     out = {}
     for name, every, times, one in lanes:
@@ -193,7 +195,7 @@ LEGS = ("first_byte_s", "first_text_s", "useful_s", "complete_s", "first_audio_s
 def card(got: list[dict]) -> dict:
     """Times come from good attempts; how many weren't is beside them. An attempt sent late is late by that much for the person too."""
     good = [g for g in got if g["good"]]
-    stages = sorted({k for g in good for k in g["waited_for"] if k != "slow_app_calls"})
+    stages = sorted({k for g in good for k in g["waited_for"] if k not in ("slow_app_calls", "model_timeline")})
     return {"attempts": len(got), "good": len(good), "sent_late": sum(g["late_s"] > 0.1 for g in got),
             "timed_out": sum("timed out" in str(g["status"]) for g in got), "not_good": [g["status"] for g in got if not g["good"]],
             "slow_app_calls": sum(len(g["waited_for"].get("slow_app_calls", [])) for g in got),
@@ -219,7 +221,7 @@ def speed(stack, goals: int) -> None:
     text(answering, "evidence")
     result["alone"] = {name: card(got) for name, got in phase(answering, alone, counts).items()}
     j.EVIDENCE["speed_phases"] = ["alone"]
-    seconds = 4 * counts["text"] + 5 * counts["text"] + 10 * counts["voice"] + 20 * goals + 30
+    seconds = 4 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 20 * goals + 30
     reads, runs = j.busy_work(loud, seconds)
     with reads, runs:
         time.sleep(3)
