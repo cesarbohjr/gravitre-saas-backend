@@ -2731,6 +2731,8 @@ This replaces an earlier expectation. After a restart, the `recovery` journey an
 - It found no weakened check. No journey assertion disappeared since `7a559069`.
 - **Minor, not fixed so the build does not change:** the small label "Execution steps finished" (`run-outcome-display.ts`) still appears on a completed run with a failed step. The same page says how many finished and which one failed. Change it in the next build.
 
+**Founder decision, 2026-12-28, after that verdict: VD-6 and VD-7 are deferred until after launch.** These are the 20-minute Voice conversation, and the phone app microphone and in-car audio. Their criteria are unchanged, and both stay **NOT RUN and NOT PASSED**. They are not among the Voice checks due before the private pilot; VD-2 to VD-5 still are. The build does not change.
+
 **COMPLETION NOTICE, 2026-12-28: M2-14 and M2-15, independently accepted for the scope stated.** A Goal that ends partly done is reported truthfully on Web, Chat and Voice after a restart, its finished change is never repeated, and only the unfinished step can continue. Evidence: the current candidate and verdict above. This leaves no M2 engineering row open that a machine can close. M2 itself is **OPEN** and nothing is approved for release. Remaining, with owners:
 
 | Open | Owner | Smallest action |
@@ -2738,7 +2740,7 @@ This replaces an earlier expectation. After a restart, the `recovery` journey an
 | M2-16b | Front | Name testers, a Windows 11 PC and a Mac (plus a Linux or Windows computer to run the setup for it). Run G1 to G7 on this build with both pairings |
 | M2-17, then VD-5 | Owner, then Desktop | Get a Windows signing certificate and an Apple Developer ID, confirm which systems are in scope, then test two signed versions on clean machines |
 | VD-2, VD-3, VD-4 | Owner, then Voice | Name the device and tester, and approve the paid speech use |
-| VD-6, VD-7 | Founder | Record a deferral, or have them run |
+| VD-6, VD-7 | Voice | After launch, as the founder decided on 2026-12-28. **NOT RUN, NOT PASSED** |
 | VD-1 | Voice | After production, as decided. **NOT PASSED** |
 | M2-20, M2-21 | Integration, then an independent reviewer | Attach the hands-on evidence to this build and have it reviewed. If product code changes, pin again and rerun only what is affected |
 
@@ -2832,8 +2834,8 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 | VD-3 | Multi-turn conversation | Five consecutive multi-turn acceptance cases with genuine device evidence (Master Plan, Voice gates) | **BLOCKED**: same. No deferral is recorded |
 | VD-4 | Listening quality | On a real device: no clipped or repeated syllables, stale playback, unauthorized speech or bleed between turns (Voice plan, VE-02) | **BLOCKED**: same. No deferral is recorded |
 | VD-5 | Desktop microphone | One permission prompt, and the four failure messages each show their own fix (Desktop runbook, row 5) | **BLOCKED**: needs the signed desktop build |
-| VD-6 | Long conversation | 20 minutes on iOS Safari and on desktop, with production speech providers and the owner's sign-off (Voice plan, V7) | NOT RUN. Its own criterion places it after deployment, but no founder deferral is recorded |
-| VD-7 | Phone app microphone and in-car audio | Rows F6 and F7 in `FRONT_HUMAN_VERIFICATION_CHECKLIST.md` | NOT RUN. The phone app and Driving mode (FRONT-007) are after launch in `FRONT_MASTER_PLAN_CROSSREF_2026-12-11.md`, but no founder deferral is recorded |
+| VD-6 | Long conversation | 20 minutes on iOS Safari and on desktop, with production speech providers and the owner's sign-off (Voice plan, V7) | **NOT RUN, NOT PASSED.** Deferred until after launch by the founder decision of 2026-12-28. The criterion is unchanged |
+| VD-7 | Phone app microphone and in-car audio | Rows F6 and F7 in `FRONT_HUMAN_VERIFICATION_CHECKLIST.md` | **NOT RUN, NOT PASSED.** Deferred until after launch by the founder decision of 2026-12-28. The criterion is unchanged |
 
 **Hands-on gates: what each one needs (M2-16b, M2-17, M2-19).** None of these can be met by an automated run. Nobody and nothing is named yet, so every row is **BLOCKED** except VD-1, which stays deferred to after production and **NOT PASSED** with its 300 ms p95 limit unchanged.
 
@@ -2844,7 +2846,7 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 | Voice on devices (VD-2, VD-3, VD-4) | The phone or computer the owner names for launch | One tester and that device, with its own microphone and speaker | The same test address, with speech providers approved for the test | Owner: name the device and approve the provider use, which is paid |
 | Desktop microphone (VD-5) | As M2-17 | As M2-17 | The signed desktop build | Waits for M2-17 |
 | After production (VD-1) | A physical device | | | Voice: run it after production, as the founder decided. **NOT PASSED** |
-| After deployment or launch (VD-6, VD-7) | As their own criteria say | | | Founder: record a deferral, or have them run. Reading their criteria as "not due yet" is not a decision |
+| After launch (VD-6, VD-7) | As their own criteria say | | | Voice: run them after launch, as the founder decided on 2026-12-28. **NOT RUN, NOT PASSED** |
 
 **First private pilot (owner decision, 2026-12-28).** Freshservice ticket status is the only change allowed. HubSpot, Salesforce, Jira and Zendesk changes are out, and reading is decided separately for each app. The scope, the participant text and an unpublished draft clarification of the public pages are in [`PRIVATE_PILOT_CHECKLIST.md`](PRIVATE_PILOT_CHECKLIST.md). This changes no M2 row, waives nothing and is not release approval.
 
@@ -2865,5 +2867,7 @@ Cesar approved moving the three hands-on categories to a mandatory post-deployme
 | M2-16b: G1–G7 with NVDA + Chrome on Windows and VoiceOver + Safari on macOS | Front | DEFERRED, NOT RUN |
 | M2-17: signed Desktop install and update on in-scope clean machines, with session retention | Desktop | DEFERRED, NOT RUN |
 | M2-19: all applicable real-device Voice checks, retaining original criteria and including the existing 300 ms p95 interruption threshold | Voice | DEFERRED; no new pass |
+
+**Voice scope, founder decision of 2026-12-28.** The 20-minute conversation (VD-6), and the phone app microphone and in-car audio (VD-7), move until after launch. They are not needed to open the private pilot, their criteria are unchanged, and both stay NOT RUN and NOT PASSED. The other Voice rows in the table are not changed by this.
 
 Integration must link results to the exact deployed build and obtain independent readback before the private pilot opens. Use isolated tests with synthetic data unless separately authorized. Paid provider tests and production changes still need separate approval. The broader-launch accessibility pairings remain NOT RUN. See [the private pilot checklist](PRIVATE_PILOT_CHECKLIST.md#mandatory-hands-on-checkpoint-before-the-pilot).
