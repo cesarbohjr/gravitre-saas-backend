@@ -2551,7 +2551,44 @@ Each case is a saved Goal started by Voice and approved once in Web by a separat
 
 **Verdict: SCOPED PASS** for M2-14, M2-09, M2-15, M2-01, M2-02, M2-03, M2-05, M2-10, M2-13 and M2-16a, on synthetic data. This does not complete M2.
 
-**Current candidate (M2-20):** commit `7a5590698718e89fc4a14617f277bcdea6c69327`, tree `2cbe15974ef72343eec7a42c770b4f8bc1a4cd53`. Owner: Core, Front, Voice and Integration.
+**Current candidate (M2-20):** commit `0d95fd0a9d2b8c1859db04ab740bab5c32cb9f27`, tree `ab7302339a73c1f9b91c2e01c7b576ab3b36db23`. Owner: Core, Front, Voice and Integration. Later commits that change only documents do not move it.
+
+| Check | Built from | Run | Result |
+|---|---|---|---|
+| All twelve M2 journeys, 217 checks | `0d95fd0a` | [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567) | PASS |
+| Web regression and build | `0d95fd0a` | [52219071665](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071665) | PASS: 3,287 web tests and 6 core tests, none skipped |
+| Accessibility: Chromium desktop and phone, Firefox, WebKit | `0d95fd0a` | [52219071557](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071557) | PASS: 85 tests in each setup. The 36 reflow tests set their own width and are skipped on the phone setup |
+| Backend regression | `c351dea3` | [52218403017](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52218403017) | PASS, carried over: 23,333 tests, none skipped. The four live-provider sandbox tests are DEFERRED, so the summary file as a whole says `passed: false` |
+| Backend startup and static | `c351dea3` | [52218402906](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52218402906), [52218402943](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52218402943) | PASS, carried over |
+
+**What was refreshed, and why.** `c351dea315655e366b080e22505fd15ab405694d` (tree `3d29f58a6518d249e74c42f082bdd27d3b74ae0f`) fixed the two faults the reviewer found in `7a559069` and one found while testing a Goal, so backend and web both changed. Reading it, the reviewer found that the new wording counted a replaced attempt as an unfinished step. `0d95fd0a` fixes that in web code and checks only.
+
+| Proof | On `0d95fd0a` | Why |
+|---|---|---|
+| Journeys, web, accessibility | Run on it | The web app and the journeys' script changed. The runs of these on `c351dea3` are not evidence |
+| Backend, startup, static | Not run again | `backend` and `supabase` are identical in the two commits, and no backend test reads a file that changed. The reviewer accepted all three |
+
+**A saved Goal that ends partly done (M2-14, M2-15).** The `goal-partial` journey, 17 checks, in [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567):
+
+| Step | Result |
+|---|---|
+| Start and approve | The saved Goal is started by Voice, sealed to one exact ticket change, and approved once in Web by a different person |
+| First step works, second fails | One write, one receipt. The app is then unavailable for the next step |
+| Server killed and started again | Web, Chat and Voice all say the same run of the same Goal was partly done. The Goal gets no credit |
+| Asking for the finished step again | Refused. Copying the Goal's run and a person without access are refused too |
+| Waiting | Nothing continues by itself |
+| Retry of the failed step, asked for in Web | Only that step runs, in the same run, for the same ticket and under the same approval. Still one write and one receipt |
+
+What this does not show:
+- The two-step Play is test-only (`scripts/ci/m2/two_step_play.py`). The product's code is unchanged, but its one-exact-write rule reads the catalog, and the test changes that catalog. The published Play makes its change last, so it should not end this way.
+- The step that continued is a read and needs no approval. Continuing an unfinished approved write is proven by `partial`, for an ordinary workflow.
+
+**Three faults fixed**
+- The run page said "All 4 steps finished" when one had failed. It now counts the finished steps and names the failed one.
+- The Goal page said a run "stopped before any confirmed change" after the approved change had been made. It now says "Stopped partway. A change may have been made".
+- A retry did not notice that a later condition would read a value the run's result had replaced. It is now refused.
+
+**Earlier candidate `7a559069`** (tree `2cbe15974ef72343eec7a42c770b4f8bc1a4cd53`), sign-off withheld:
 
 | Check | Run | Result |
 |---|---|---|
@@ -2561,7 +2598,7 @@ Each case is a saved Goal started by Voice and approved once in Web by a separat
 | Backend regression | [52194533057](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533057) | PASS on `60196aab`, carried over. None skipped. The four live-provider sandbox tests are DEFERRED, so the summary file as a whole says `passed: false` |
 | Backend static and startup | [52194533100](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533100), [52194533043](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533043) | PASS on `60196aab`, carried over |
 
-**What was refreshed, and why.** `60196aab78e84948f02c24698bb80c21f0fc290a` (tree `b696d374cc6c7592a09c0ff4ed8b4c3b4f8af1f4`) has the fixes for the withheld review. It passed journeys [52194533049](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533049), backend, web [52194533079](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533079), startup and static. Accessibility [52194533179](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533179) failed once, in WebKit: the Assignments loading placeholder had a label but no role, so a screen reader may not say it. The fault was in every browser and showed only when a check caught the page loading.
+**What was refreshed for `7a559069`, and why.** `60196aab78e84948f02c24698bb80c21f0fc290a` (tree `b696d374cc6c7592a09c0ff4ed8b4c3b4f8af1f4`) has the fixes for the withheld review. It passed journeys [52194533049](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533049), backend, web [52194533079](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533079), startup and static. Accessibility [52194533179](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52194533179) failed once, in WebKit: the Assignments loading placeholder had a label but no role, so a screen reader may not say it. The fault was in every browser and showed only when a check caught the page loading.
 
 | Proof | On `7a559069` | Why |
 |---|---|---|
@@ -2575,6 +2612,8 @@ Each case is a saved Goal started by Voice and approved once in Web by a separat
 
 | Row | Journey | Assertions |
 |---|---|---|
+| M2-14, M2-15 | `goal-partial` | `the_goal_started_it_with_one_approved_write`, `the_change_was_made_and_the_next_step_failed`, `the_goal_still_points_to_this_run`, `the_goal_gets_no_credit_for_it`, `every_surface_says_it_was_partly_done_after_the_restart`, `the_goal_page_never_denies_the_change`, `the_finished_change_cannot_be_retried`, `nothing_continues_by_itself`, `only_the_unfinished_step_ran`, `it_kept_its_inputs_and_its_approval` |
+| M2-15 | `timeout`, `no_analysis` part | `the_analysis_failed_and_the_run_carried_on`, `the_run_page_names_the_step_that_failed` |
 | M2-14 | `partial` | `run_again_opens_a_new_run_that_waits_for_approval`, `the_first_change_was_made_and_the_second_was_not_sent`, `no_surface_claims_it_finished`, `the_finished_change_cannot_be_retried`, `nothing_retries_it_by_itself`, `only_the_missing_change_was_made`, `the_control_makes_both_changes_once`. Refusing a retry whose inputs were replaced is a unit test, in `test_gov_q1_hold_round2.py` |
 | M2-09 | `outsider` | `stranger_learns_nothing_anywhere`, `stranger_changed_nothing`, `reviewer_in_another_workspace_learns_nothing_anywhere`, `reviewer_in_another_workspace_changed_nothing`, `the_right_person_in_the_right_workspace_finishes_it` |
 | M2-01 | `customer` | `the_workspace_starts_empty`, `connected_on_the_website` |
@@ -2583,7 +2622,7 @@ Each case is a saved Goal started by Voice and approved once in Web by a separat
 | M2-13 | `timeout` | `no_success_is_claimed_someone_else`, `the_source_did_not_prove_it_someone_else`, `the_run_never_earns_their_change`, `nothing_retries_it_later`, `one_write_and_one_receipt_control` |
 | M2-10, M2-11 | `recovery` | `killed_after_effect_before_receipt`, `one_effect_one_unconfirmed_receipt_after_recovery`, `the_ticket_was_read_and_did_not_prove_it`, `replay_changes_nothing` |
 
-**Originals kept.** Every original CI file behind the table above was downloaded, matched against GitHub's own digest and given to the owner as one private archive (sha256 `c4ad10c895ccdea722c47a2126c3ee60b855a1c678f9be5730fecf66f5385284`), with a list of run IDs, file IDs, digests and expiry dates. The earlier archive for `5394cd1e` and `79169c29` is sha256 `23e9f7a4997d46df58b49355f9cbc91d1da83526ab20883ec14f961a4670e905`. On GitHub, backend files expire on 2027-01-04.
+**Originals kept.** All 42 original CI files behind the current candidate were downloaded, matched against GitHub's own digests and given to the owner as one private archive (sha256 `12f4a35e587b957cfd72f262d65a7a6b07b5d96028c16aa94d2418d0a5b8ebfc`), with a list of run IDs, file IDs, digests and expiry dates. The archive for `7a559069` is sha256 `c4ad10c895ccdea722c47a2126c3ee60b855a1c678f9be5730fecf66f5385284`. The earlier archive for `5394cd1e` and `79169c29` is sha256 `23e9f7a4997d46df58b49355f9cbc91d1da83526ab20883ec14f961a4670e905`. On GitHub, backend files expire on 2027-01-04.
 
 **Earlier: why the pin moved to `5394cd1e`.** `79169c294763ee26974fd95aa95fd87507e73073` (tree `2bab297682206b7ea8b743fd7569b249ba3211b3`) passed every check: journeys [52163123864](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123864), backend [52163123877](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123877), web [52163123801](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123801), accessibility [52163123829](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123829), startup [52163123823](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123823) and static [52163123947](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123947). It still credited a run with someone else's change made within 15 seconds, so it could not be final.
 
@@ -2675,6 +2714,34 @@ This replaces an earlier expectation. After a restart, the `recovery` journey an
 - It found no way for a retry to repeat a finished or unconfirmed change, and no weakened check since `5394cd1e`.
 - **Smaller points.** Everyone in a workspace, viewers included, can now see each member's email, title and role in Team settings. Core already allowed this; the owner should confirm it is intended. `hands-on.sh` doesn't say that it needs the internet to install, keeps the test sign-ins on disk afterwards, and its claim to listen on this computer only is not proven for the database containers.
 
+**Independent verdict on `0d95fd0a`: engineering ACCEPTED, M2 sign-off WITHHELD (2026-12-28).** Commit `0d95fd0a9d2b8c1859db04ab740bab5c32cb9f27`, tree `ab7302339a73c1f9b91c2e01c7b576ab3b36db23`. The same read-only AI reviewer that ruled on `7a559069`. It wrote none of the changes and made none of the evidence. It downloaded all 42 original files itself and every one matched GitHub's digest. The verdict covers this commit only. It is not hands-on evidence, final acceptance or release approval.
+
+| Rows | Verdict |
+|---|---|
+| M2-01 to M2-12, M2-16a, M2-18 | Satisfied in their stated scope |
+| M2-13 | Satisfied for the Freshservice status change only |
+| **M2-14** | **Satisfied**, in the scope above |
+| **M2-15** | **Satisfied**, in scope. AI-decided branches and agent steps can still lose a replaced input on a retry; the qualified Play has neither kind of branch |
+| M2-16b, M2-17 | **BLOCKED** |
+| M2-19 | VD-1: founder deferral, **NOT PASSED**. VD-2 to VD-5 **BLOCKED**. VD-6 and VD-7 not satisfied: NOT RUN, and no founder deferral is recorded |
+| **M2-20** | **PARTIAL.** The engineering evidence reconciles on this build. It can't close while mandatory hands-on rows have none |
+| M2-21 | **PARTIAL.** This review accepts the engineering and withholds M2 as a whole |
+
+- It accepted carrying backend, startup and static over from `c351dea3`.
+- It found no weakened check. No journey assertion disappeared since `7a559069`.
+- **Minor, not fixed so the build does not change:** the small label "Execution steps finished" (`run-outcome-display.ts`) still appears on a completed run with a failed step. The same page says how many finished and which one failed. Change it in the next build.
+
+**COMPLETION NOTICE, 2026-12-28: M2-14 and M2-15, independently accepted for the scope stated.** A Goal that ends partly done is reported truthfully on Web, Chat and Voice after a restart, its finished change is never repeated, and only the unfinished step can continue. Evidence: the current candidate and verdict above. This leaves no M2 engineering row open that a machine can close. M2 itself is **OPEN** and nothing is approved for release. Remaining, with owners:
+
+| Open | Owner | Smallest action |
+|---|---|---|
+| M2-16b | Front | Name testers, a Windows 11 PC and a Mac (plus a Linux or Windows computer to run the setup for it). Run G1 to G7 on this build with both pairings |
+| M2-17, then VD-5 | Owner, then Desktop | Get a Windows signing certificate and an Apple Developer ID, confirm which systems are in scope, then test two signed versions on clean machines |
+| VD-2, VD-3, VD-4 | Owner, then Voice | Name the device and tester, and approve the paid speech use |
+| VD-6, VD-7 | Founder | Record a deferral, or have them run |
+| VD-1 | Voice | After production, as decided. **NOT PASSED** |
+| M2-20, M2-21 | Integration, then an independent reviewer | Attach the hands-on evidence to this build and have it reviewed. If product code changes, pin again and rerun only what is affected |
+
 **Earlier reviews.** An independent AI reviewer started by this session reviewed four versions. It found, among other faults, that Chat could call a Goal complete because a run had finished, and that "by at least 10%" was saved as a target of 10%. All blocking faults were fixed and it accepted the code. It also accepted the unanswered-write fix. The changes made after its verdicts were not reviewed again by it: two one-line additions it suggested, one wording change in the goal dialog, and the reason now kept on the audit record of a held run.
 
 **Gaps**
@@ -2687,21 +2754,22 @@ This replaces an earlier expectation. After a restart, the `recovery` journey an
 - The run page still offers "Run again" on an opportunity's run and on one with an unconfirmed change. It then gives the reason it can't.
 - Speech, the language model, Freshservice and its key window are stand-ins. The measurement uses a moved clock, so the hourly schedule itself was not exercised.
 - **Typing in the key window is not proven under a normal browser's settings.** Automated typing sometimes went to the page behind it when the window ran in its own process, as it does for customers. The test runs it in the same process. Check it once by hand (M2-01).
-- A Goal itself could not be brought to "partly done" in the journey; that is covered by unit tests. The journey uses a workflow the customer built.
+- When the language model is down, Gravitre stops calling it for a minute. The journey waits 65 seconds before it asks Chat and Voice, so what they say in that minute is not tested.
+- Everyone in a workspace, viewers included, can see each member's email, title and role in Team settings. The owner should confirm this is intended.
 - The people, the partner link, the reviewer's access and skipping onboarding are set up through the API.
 - A prepared plan does not start if more than one Play is ready.
 - Goals for "this quarter" say a dated measurement is unavailable for a ratio such as SLA compliance.
 - With several numbers in one goal the first one wins, so "In 90 days raise SLA compliance from 80% to 95%" is read as 90. The dialog shows the target before saving.
 - An unconfirmed step can never be shown to be absent, so it can't be retried. When that is added, the check must match changes one to one instead of counting them.
 - A later step that only reads through a general capability also stops a retry once it has run.
-- A step that receives the value without naming it can still lose an input the result replaced.
+- An AI-decided branch, or an agent step that receives the value without naming it, can still lose an input the result replaced.
 - After a reload the ticket panel says a ticket is chosen, but not which one. The run page shows an ID instead of who started the run.
 - Workspaces created earlier keep the old sample agent text.
 - On the development server, two announcer regions can exist for a moment while the Goal page starts on a phone. `goal-announcer-startup.spec.ts` fails intermittently because of it, before this change as well, and no CI workflow runs that test.
 
 ### M2 checklist against existing evidence (2026-12-27)
 
-Every requirement in the Master Plan M2 section, mapped to its evidence. Updated 2026-12-28 for `7a559069`. **M2 is OPEN.** Of 22 rows: 15 SCOPED PASS, 3 PARTIAL, 3 BLOCKED, 1 OPEN. The independent review of this build **withheld sign-off** on M2-14 and M2-15; see its verdict above.
+Every requirement in the Master Plan M2 section, mapped to its evidence. Updated 2026-12-28 for `0d95fd0a`. **M2 is OPEN.** Of 22 rows: 17 SCOPED PASS, 2 PARTIAL, 3 BLOCKED. The independent review **accepted the engineering rows** on this build and **withheld M2 sign-off**; see its verdict above.
 
 - **SCOPED PASS** means it passed for one Play, on synthetic data, on the commit named. It does not certify the final build.
 - **PARTIAL** means some proof exists and the missing part is named.
@@ -2711,28 +2779,28 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 
 | ID | Requirement | Status | Existing evidence | What is missing |
 |---|---|---|---|---|
-| M2-01 | Connect an authorized system | SCOPED PASS | Slice 9 above, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484): connected and limited on the website | Typing in the key window under normal browser settings. Other connectors |
-| M2-02 | State an objective on a surface | SCOPED PASS | Slice 9 above, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484): typed and saved on the website. Voice starts a saved Goal (slices 1 to 5) | Goals with several numbers |
-| M2-03 | Review evidence-backed options | SCOPED PASS | Slice 9 above, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484): options, evidence and unavailable options shown before saving, then one chosen | One ready Play per plan |
-| M2-04 | Route an eligible action for approval | SCOPED PASS | Slices 1, 3 and 4, and [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) on the pinned build | |
-| M2-05 | The same verified result on every supported surface | SCOPED PASS | Slice 9 above, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484): the measured 100% against 95% on Web, Chat and Voice | The clock was moved to reach the measurement |
-| M2-06 | Unavailable connector | SCOPED PASS | Slice 6 above, [52064652854](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652854) on `36ac201b`: down at the start, down just before the write, and access revoked. Again on the current candidate, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) | Access lost between the last read and the write gets no specific reason. Other connectors |
-| M2-07 | Approval denial | SCOPED PASS | Slice 4, [52048194716](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52048194716). Again on the current candidate, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) | Rejection at a pause inside a run |
-| M2-08 | Revoked access | SCOPED PASS | Slice 5 above, for member removal and a change to viewer. Again on the current candidate, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) | The partner (MSP) access, audit and billing cases listed as not tested in slice 5 |
-| M2-09 | Cross-tenant and wrong-workspace requests | SCOPED PASS | Slice 8 above, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484): a stranger and the wrong workspace on API, Web, Chat and Voice | |
-| M2-10 | Worker restart | SCOPED PASS | [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484), `recovery`: the server is killed after the write lands. One write, one unconfirmed receipt, the run held for a person, nothing sent again | An unanswered Freshservice write is not completed automatically |
-| M2-11 | Replay | SCOPED PASS | Slices 1 and 3: one write and one receipt after repeats. Again on the current candidate, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) |  |
-| M2-12 | Disconnection | SCOPED PASS | Slice 3: the Voice socket dropped and reconnected. Again on the current candidate, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) | A silent network loss was not tested |
-| M2-13 | Connector timeout | SCOPED PASS | Slice 10 above, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484), `timeout`: applied, not applied, and the same change by someone else 3 seconds later are all unconfirmed. An answered control finishes | Freshservice only. Other apps still credit a matching record |
-| M2-14 | Partial completion | PARTIAL | Slice 7 above, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) | **OPEN CASE:** a Goal, rather than a workflow, ending partly done. Only unit tests cover it; no signed-in journey proves it. The Play qualified here makes one change, so its run makes it or stops before changing anything. Closing this needs a Play that makes two changes |
-| M2-15 | No lost work, unauthorized or duplicate effect, or false completion | PARTIAL | Held in all eleven journeys, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484), including the run page after a restart: it counts the steps that finished | The gaps listed in each slice |
-| M2-16a | Accessibility, automated | SCOPED PASS | [52206844489](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844489), four browser setups, now also while pages load | Home picture between 401 and 430 px. Local fixture pages, not signed-in ones |
-| M2-16b | Accessibility, real screen reader | **BLOCKED** | None. Owner: Front. The setup for the tester's own computer is `scripts/ci/m2/hands-on.sh`, rehearsed by script | A tester runs the [signed-in Goal and approval journey](FRONT_HUMAN_VERIFICATION_CHECKLIST.md#g-m2-signed-in-goal-and-approval-journey-with-a-screen-reader). Front has not named a tester or a machine |
+| M2-01 | Connect an authorized system | SCOPED PASS | Slice 9 above, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567): connected and limited on the website | Typing in the key window under normal browser settings. Other connectors |
+| M2-02 | State an objective on a surface | SCOPED PASS | Slice 9 above, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567): typed and saved on the website. Voice starts a saved Goal (slices 1 to 5) | Goals with several numbers |
+| M2-03 | Review evidence-backed options | SCOPED PASS | Slice 9 above, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567): options, evidence and unavailable options shown before saving, then one chosen | One ready Play per plan |
+| M2-04 | Route an eligible action for approval | SCOPED PASS | Slices 1, 3 and 4, and [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567) on the pinned build | |
+| M2-05 | The same verified result on every supported surface | SCOPED PASS | Slice 9 above, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567): the measured 100% against 95% on Web, Chat and Voice | The clock was moved to reach the measurement |
+| M2-06 | Unavailable connector | SCOPED PASS | Slice 6 above, [52064652854](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52064652854) on `36ac201b`: down at the start, down just before the write, and access revoked. Again on the current candidate, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567) | Access lost between the last read and the write gets no specific reason. Other connectors |
+| M2-07 | Approval denial | SCOPED PASS | Slice 4, [52048194716](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52048194716). Again on the current candidate, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567) | Rejection at a pause inside a run |
+| M2-08 | Revoked access | SCOPED PASS | Slice 5 above, for member removal and a change to viewer. Again on the current candidate, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567) | The partner (MSP) access, audit and billing cases listed as not tested in slice 5 |
+| M2-09 | Cross-tenant and wrong-workspace requests | SCOPED PASS | Slice 8 above, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567): a stranger and the wrong workspace on API, Web, Chat and Voice | |
+| M2-10 | Worker restart | SCOPED PASS | [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567), `recovery`: the server is killed after the write lands. One write, one unconfirmed receipt, the run held for a person, nothing sent again | An unanswered Freshservice write is not completed automatically |
+| M2-11 | Replay | SCOPED PASS | Slices 1 and 3: one write and one receipt after repeats. Again on the current candidate, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567) |  |
+| M2-12 | Disconnection | SCOPED PASS | Slice 3: the Voice socket dropped and reconnected. Again on the current candidate, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567) | A silent network loss was not tested |
+| M2-13 | Connector timeout | SCOPED PASS | Slice 10 above, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567), `timeout`: applied, not applied, and the same change by someone else 3 seconds later are all unconfirmed. An answered control finishes | Freshservice only. Other apps still credit a matching record |
+| M2-14 | Partial completion | SCOPED PASS | [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567): `goal-partial`, a saved Goal, and `partial`, a workflow with two approved changes | The Goal case uses a test-only two-step Play, and the step that continued is a read |
+| M2-15 | No lost work, unauthorized or duplicate effect, or false completion | SCOPED PASS | Held in all twelve journeys, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567), including after a restart, after a failed analysis and for a run that recovered | AI-decided branches and agent steps can still lose a replaced input on a retry. The gaps listed above |
+| M2-16a | Accessibility, automated | SCOPED PASS | [52219071557](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071557), four browser setups, now also while pages load | Home picture between 401 and 430 px. Local fixture pages, not signed-in ones |
+| M2-16b | Accessibility, real screen reader | **BLOCKED** | None. Owner: Front. The setup for the tester's own computer is `scripts/ci/m2/hands-on.sh`. On 2026-12-28 the exact script and build `0d95fd0a` were started on a Linux test machine without a tester: it was ready to hand over, two decisions were waiting, and the database listened on that computer only. That is setup, not a result | A tester runs the [signed-in Goal and approval journey](FRONT_HUMAN_VERIFICATION_CHECKLIST.md#g-m2-signed-in-goal-and-approval-journey-with-a-screen-reader). Front has not named a tester or a machine |
 | M2-17 | Signed desktop | **BLOCKED** | Unsigned Linux QA build only. Owner: Desktop | The signed installer on a clean machine for each system in the table below. No certificates, signed installer or machines are available |
-| M2-18 | Voice, synthetic | SCOPED PASS | Slices 1, 3 and 5; simulated Voice 51979601618 on `e03579a4`. Again on the current candidate, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) | This is not microphone or playback proof |
+| M2-18 | Voice, synthetic | SCOPED PASS | Slices 1, 3 and 5; simulated Voice 51979601618 on `e03579a4`. Again on the current candidate, [52219071567](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52219071567) | This is not microphone or playback proof |
 | M2-19 | Voice on physical devices | **BLOCKED** | None. Owner: Voice | See the separate rows below |
-| M2-20 | Every named assertion on one pinned commit and tree, evidence retained | PARTIAL | `7a559069`, tree `2cbe1597`: journeys, Web and accessibility run on it; backend, startup and static carried over from `60196aab`, which the reviewer accepted | M2-14 and M2-15 need code changes, so the build changes. Then the BLOCKED rows |
-| M2-21 | Independent engineering review of that exact build | **OPEN** | Withheld on `7a559069` and, before it, on `5394cd1e`. See the reviews above | A new review of the build with the fixes |
+| M2-20 | Every named assertion on one pinned commit and tree, evidence retained | PARTIAL | `0d95fd0a`, tree `ab730233`: see the table above. Backend, startup and static are carried over from `c351dea3`, which the reviewer accepted | The hands-on rows below have no evidence on this build |
+| M2-21 | Independent engineering review of that exact build | PARTIAL | Engineering accepted on `0d95fd0a`, M2 sign-off withheld. See the verdict above | A short independent review of the hands-on evidence |
 
 **Remaining work, grouped**
 
@@ -2764,8 +2832,8 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 | VD-3 | Multi-turn conversation | Five consecutive multi-turn acceptance cases with genuine device evidence (Master Plan, Voice gates) | **BLOCKED**: same. No deferral is recorded |
 | VD-4 | Listening quality | On a real device: no clipped or repeated syllables, stale playback, unauthorized speech or bleed between turns (Voice plan, VE-02) | **BLOCKED**: same. No deferral is recorded |
 | VD-5 | Desktop microphone | One permission prompt, and the four failure messages each show their own fix (Desktop runbook, row 5) | **BLOCKED**: needs the signed desktop build |
-| VD-6 | Long conversation | 20 minutes on iOS Safari and on desktop, with production speech providers and the owner's sign-off (Voice plan, V7) | NOT RUN. Its own criterion places it after deployment |
-| VD-7 | Phone app microphone and in-car audio | Rows F6 and F7 in `FRONT_HUMAN_VERIFICATION_CHECKLIST.md` | NOT RUN. The phone app and Driving mode (FRONT-007) are after launch in `FRONT_MASTER_PLAN_CROSSREF_2026-12-11.md` |
+| VD-6 | Long conversation | 20 minutes on iOS Safari and on desktop, with production speech providers and the owner's sign-off (Voice plan, V7) | NOT RUN. Its own criterion places it after deployment, but no founder deferral is recorded |
+| VD-7 | Phone app microphone and in-car audio | Rows F6 and F7 in `FRONT_HUMAN_VERIFICATION_CHECKLIST.md` | NOT RUN. The phone app and Driving mode (FRONT-007) are after launch in `FRONT_MASTER_PLAN_CROSSREF_2026-12-11.md`, but no founder deferral is recorded |
 
 **Hands-on gates: what each one needs (M2-16b, M2-17, M2-19).** None of these can be met by an automated run. Nobody and nothing is named yet, so every row is **BLOCKED** except VD-1, which stays deferred to after production and **NOT PASSED** with its 300 ms p95 limit unchanged.
 
@@ -2775,7 +2843,8 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 | Signed desktop (M2-17) | Windows 10 and 11 x64; macOS 11 or later on Apple silicon and Intel | One tester with four clean machines | Windows installer signed with a code-signing certificate; macOS disk image signed with a Developer ID and notarized; test web and API addresses | Owner: get the two certificates and confirm which systems are in scope |
 | Voice on devices (VD-2, VD-3, VD-4) | The phone or computer the owner names for launch | One tester and that device, with its own microphone and speaker | The same test address, with speech providers approved for the test | Owner: name the device and approve the provider use, which is paid |
 | Desktop microphone (VD-5) | As M2-17 | As M2-17 | The signed desktop build | Waits for M2-17 |
-| After deployment or launch (VD-1, VD-6, VD-7) | As their own criteria say | | | Not due yet, and not passed |
+| After production (VD-1) | A physical device | | | Voice: run it after production, as the founder decided. **NOT PASSED** |
+| After deployment or launch (VD-6, VD-7) | As their own criteria say | | | Founder: record a deferral, or have them run. Reading their criteria as "not due yet" is not a decision |
 
 **First private pilot (owner decision, 2026-12-28).** Freshservice ticket status is the only change allowed. HubSpot, Salesforce, Jira and Zendesk changes are out, and reading is decided separately for each app. The scope, the participant text and an unpublished draft clarification of the public pages are in [`PRIVATE_PILOT_CHECKLIST.md`](PRIVATE_PILOT_CHECKLIST.md). This changes no M2 row, waives nothing and is not release approval.
 

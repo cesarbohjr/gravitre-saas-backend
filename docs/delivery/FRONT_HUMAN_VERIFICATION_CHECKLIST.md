@@ -148,7 +148,7 @@ It starts the same local stack as the CI journeys, prints where the sign-ins and
 - **It runs the development server.** Its floating developer button can be read out. It is not part of the product, so note it but don't count it.
 - **Starting and stopping.** Setting up needs the internet and takes about ten minutes. The database listens on this computer only; the script stops if it does not. The sheet with the test sign-ins is deleted at the end.
 
-**Rehearsal (2026-12-28, not a result).** A script went through G1 to G7 in Chromium on Linux, by mouse, without a screen reader. The setup works and the system recorded A rejected, B run once and confirmed, the approver removed and C still waiting. It found that Settings, Team listed only the signed-in person, so G7 could not be done. That is fixed. It says nothing about what a tester will hear.
+**Rehearsal (2026-12-28, not a result).** A script went through G1 to G7 in Chromium on Linux, by mouse, without a screen reader. The setup works and the system recorded A rejected, B run once and confirmed, the approver removed and C still waiting. It found that Settings, Team listed only the signed-in person, so G7 could not be done. That is fixed. It says nothing about what a tester will hear. The current build, `0d95fd0a9d2b8c1859db04ab740bab5c32cb9f27`, was then started once with this script on the same day: it reached the point where the tester takes over, and the database listened on that computer only. The steps were not repeated on it.
 
 **People and data.** One synthetic workspace. One person starts the Goal and also owns the workspace, so they remove the approver in G7. The other is the approver. **Three separate waiting decisions**, so no step uses up another's:
 
