@@ -10,6 +10,7 @@ on:
       - 'scripts/ci/m1_signed_goal_browser.py'
       - 'scripts/ci/m1-signed-goal-browser.cjs'
       - 'apps/web/components/goals/objective-goal-page.tsx'
+      - 'apps/web/__tests__/goals/objective-goal-page.test.tsx'
       - 'apps/web/lib/goals/outcome-ledger.ts'
       - 'backend/tests/db/test_nexus_signed_goal_decision_proof_pg.py'
 

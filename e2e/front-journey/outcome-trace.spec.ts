@@ -48,7 +48,7 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
     // Waiting for the provider after the write.
     await expect(trace(page, "Done, waiting for the source system to confirm").getByRole("listitem").nth(2)).toHaveText(/Waiting for the source system/)
     // Unknown proof stays unknown: not zero, not failure.
-    const unknown = trace(page, "Run finished · evidence unavailable").getByRole("listitem").nth(2)
+    const unknown = trace(page, "Run finished. Result not verified yet.").getByRole("listitem").nth(2)
     await expect(unknown).toHaveText(/Proof unavailable\. Unknown, not a failure/)
     await expect(unknown).not.toHaveText(/\b0\b|failed/i)
 

@@ -326,7 +326,10 @@ describe("ledger from linked records", () => {
     expect(entries.map((e) => e.getAttribute("data-kind"))).toEqual(["verified_failure", "evidence_unavailable", "run_finished"])
     expect(entries[0].textContent).toContain("Verified as unsuccessful")
     expect(entries[0].textContent).toContain("carries no measurement")
-    expect(entries[1].textContent).toContain("evidence unavailable")
+    // Finished but unverified: not a success, not a failure, and not counted.
+    expect(entries[1].textContent).toContain("Run finished. Result not verified yet.")
+    expect(entries[1].textContent).toContain("doesn't count toward the goal")
+    expect(entries[1].textContent).not.toMatch(/verified success|verified as unsuccessful|confirmed by the source system/i)
     expect(entries[2].textContent).toContain("no verified outcome")
     expect(text()).not.toMatch(/no change/i)
     // No measurement from Core: unknown, not zero.
