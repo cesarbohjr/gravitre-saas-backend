@@ -398,7 +398,7 @@ export default function GoalsPage() {
         <div className="gv-goals-cols">
           <div className="gv-goals-main">
             {isLoading && !data ? (
-              <div className="gv-card gv-goal" aria-busy="true" aria-label="Loading goals">
+              <div className="gv-card gv-goal" aria-busy="true" role="img" aria-label="Loading goals">
                 <div className="gv-skel" style={{ width: "30%" }} />
                 <div className="gv-skel" style={{ width: "70%", height: 18, marginTop: 16 }} />
                 <div className="gv-skel" style={{ width: "100%", height: 90, marginTop: 22, borderRadius: 12 }} />

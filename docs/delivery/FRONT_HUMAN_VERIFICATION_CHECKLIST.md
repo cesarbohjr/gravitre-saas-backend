@@ -127,23 +127,61 @@ above for the named build.
 
 ## G. M2: signed-in Goal and approval journey with a screen reader
 
-Added 2026-12-27 for M2-16b. **Owner: Front.** A person runs this with a real screen reader, on NVDA with Chrome (Windows) or VoiceOver with Safari (macOS), whichever the supported launch matrix requires. That matrix is not written down in one place yet; Front confirms it before the session. `FRONT_QA_MATRICES.md` section 2 lists both pairings.
+Added 2026-12-27 for M2-16b. **Owner: Front.** A person runs this with a real screen reader. If no machine, tester or address is available the row stays **BLOCKED**; it is not passed or waived. Automated checks and simulated screen readers do not count.
 
-Setup: the pinned M2 commit on a non-production origin, one synthetic workspace, one account that starts the Goal and one that approves. Keyboard only. If no machine or tester is available the row stays **BLOCKED**; it is not passed or waived. Automated checks and simulated screen readers do not count.
+**Pairings (owner direction, 2026-12-28).** Start with whichever is available: NVDA 2025.x with Chrome on Windows 11, or VoiceOver with Safari on macOS 15 or later. Record the pairing actually used. A pass on one is not a pass on the other, and a desktop pass is not a phone pass.
+
+**iPhone and NVDA with Firefox: NOT RUN, scope not decided.** `FRONT_QA_MATRICES.md` section 2 (2026-12-09) lists both. The current plan names neither, but it does not drop them: FRONT-005 puts responsive mobile web, the supported browser engines and accessibility before launch, and no document lists supported browsers and screen readers. Both stay in scope until the owner decides.
+
+**Build.** The exact M2 candidate named in `m1-gap-ledger.md`, on the tester's own computer, with synthetic people and data. No hosting and no new accounts. From a clean checkout of that commit:
+
+```
+bash scripts/ci/m2/hands-on.sh <full commit>
+```
+
+It starts the same local stack as the CI journeys, prints where the sign-ins and addresses are, and stays open until the tester presses Enter. Then it saves what the system recorded. That file is not the screen-reader result.
+
+- **Windows 11:** run it in Ubuntu in WSL 2, and use Chrome and NVDA in Windows at `http://localhost:3000`.
+- **Mac:** the setup needs Linux on Intel or AMD, so it does not run directly on a Mac. Run it on a Linux or Windows computer, then on the Mac open `ssh -N -L 3000:localhost:3000 <that computer>` and use Safari at `http://localhost:3000`.
+- Neither has been tried on a tester's computer yet.
+
+**Rehearsal (2026-12-28, not a result).** A script went through G1 to G7 in Chromium on Linux, by mouse, without a screen reader. The setup works and the system recorded A rejected, B run once and confirmed, the approver removed and C still waiting. It found that Settings, Team listed only the signed-in person, so G7 could not be done. That is fixed. It says nothing about what a tester will hear.
+
+**People and data.** One synthetic workspace. One person starts the Goal and also owns the workspace, so they remove the approver in G7. The other is the approver. **Three separate waiting decisions**, so no step uses up another's:
+
+| Decision | Used in | What happens to it |
+|---|---|---|
+| A | G4 | Rejected with a reason |
+| B | G5, G6 | Approved once, runs, and its result is read back |
+| C | G7 | Left waiting. The workspace owner removes the approver, and the approver then tries to approve it. It must stay waiting |
+
+Use the keyboard only. For every step write down where the focus was before and after, and the words actually heard, not the words expected.
 
 | Step | Do | Expect to hear |
 |---|---|---|
 | G1 | Sign in as the person who starts the Goal and open the Goal | The page title, the Goal's name and its state |
 | G2 | Read the plan options and the evidence for them, then start the Goal | Each option and its evidence, the start control's name, and that the run now waits for an approver |
 | G3 | Sign in as the approver and find the waiting decision | That a decision is waiting on you, what it will change, and both controls by name |
-| G4 | Reject one run with a reason | The reason field's label, the result, and focus landing somewhere sensible |
-| G5 | Approve another run | The result announced once, and "decision recorded" not read as "finished" |
-| G6 | Return to the Goal after the run ends | The outcome, and whether it has been verified |
-| G7 | Have an admin remove the approver, then try to approve | "You no longer have access to this workspace. Nothing was done." |
+| G4 | On the Approvals page, reject decision A with a reason. The run page has no field for one | The reason field's label, the result, and focus landing somewhere sensible |
+| G5 | Approve decision B, once | The result announced once, and "decision recorded" not read as "finished" |
+| G6 | Return to the Goal after decision B's run ends | That the run finished and nothing is measured yet. Today the page says "Run finished, evidence unavailable", which is unclear but is not a claim of success. Note whether it makes sense when heard |
+| G7 | With decision C still waiting and open in the approver's window, the workspace owner removes the approver in Settings, Team. The approver then tries to approve C | "You no longer have access to this workspace. Nothing was done." The page may say so by itself within seconds, with the Approve button gone; that also counts. Note where focus went |
+
+**Session record, one per pairing**
+
+| Step | Focus before | Focus after | Words heard | Done by keyboard | Pass or fail |
+|---|---|---|---|---|---|
+| G1 | | | | | |
+| G2 | | | | | |
+| G3 | | | | | |
+| G4 (A) | | | | | |
+| G5 (B) | | | | | |
+| G6 (B) | | | | | |
+| G7 (C) | | | | | |
 
 Pass: every step completes by keyboard, every control has a name, role and state, every state change is announced, and focus is never lost.
 
 | Pairing | Tester | OS and version | Browser and screen reader versions | Build | Result |
 |---|---|---|---|---|---|
-| NVDA with Chrome, Windows | none named | | | | **BLOCKED**: no tester, no machine, no non-production origin |
-| VoiceOver with Safari, macOS | none named | | | | **BLOCKED**: same |
+| NVDA with Chrome, Windows | none named | | | | **BLOCKED**: Front has not named a tester or a Windows 11 PC |
+| VoiceOver with Safari, macOS | none named | | | | **BLOCKED**: Front has not named a tester or a Mac |

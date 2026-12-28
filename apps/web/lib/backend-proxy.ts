@@ -115,7 +115,7 @@ export async function proxyToFastApi(request: NextRequest, backendPath: string) 
 export async function callFastApiAsCaller(
   request: NextRequest,
   backendPath: string,
-  method: "POST" | "PATCH" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
   body: unknown,
   orgId?: string,
 ): Promise<{ ok: boolean; status: number; payload: unknown }> {
@@ -128,7 +128,7 @@ export async function callFastApiAsCaller(
     const upstream = await fetch(`${baseUrl}${normalizedPath}`, {
       method,
       headers,
-      body: JSON.stringify(body ?? {}),
+      body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
       cache: "no-store",
     })
     return { ok: upstream.ok, status: upstream.status, payload: await safeReadPayload(upstream) }

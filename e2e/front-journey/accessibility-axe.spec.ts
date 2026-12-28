@@ -108,6 +108,16 @@ async function axe(page: Page) {
   }, TAGS)
 }
 
+/** The same pages while their list is still on its way. Without this, the loading state is checked only when a slow
+ * browser happens to be caught in it. */
+const HELD = { body: {}, delayMs: 90_000 }
+const LOADING: Array<{ page: string; who: Case["who"]; held: string; says: string }> = [
+  { page: "assignments", who: "mspOperatorInClient", held: "/api/assignments", says: "Loading assignments" },
+  { page: "goals", who: "smbOwner", held: "/api/goals", says: "Loading goals" },
+  { page: "goal-detail", who: "smbOwner", held: "/api/goals/objectives/goal_overdue/progress", says: "Loading goal progress" },
+  { page: "agents", who: "smbOwner", held: "/api/agents", says: "Loading agents" },
+]
+
 test.describe("Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages", () => {
   for (const c of CASES) {
     test(`${c.page}${c.label ? ` (${c.label})` : ""} as ${c.who}`, async ({ page }) => {
@@ -122,6 +132,18 @@ test.describe("Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages", () => 
       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
       expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
+    })
+  }
+
+  for (const c of LOADING) {
+    test(`${c.page} while it is loading`, async ({ page }) => {
+      await installOverrides(page, { ...persona[c.who], [c.held]: HELD })
+      await page.goto(`/e2e/shots/${c.page}`)
+      const placeholder = page.getByRole("img", { name: c.says, exact: true })
+      await expect(placeholder).toBeVisible()
+      const violations = await axe(page)
+      await expect(placeholder).toBeVisible()
+      expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([])
     })
   }
 })

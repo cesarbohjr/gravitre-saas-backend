@@ -74,7 +74,7 @@ export function AgentInspector({
 }
 
 function Metric({ label, value, verified = false }: { label: string; value: string; verified?: boolean }) {
-  return <div className="rounded-[8px] bg-background px-3 py-2.5"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-[color:var(--g-text-muted)]">{label}</p><p className="mt-1 flex items-center gap-1.5 text-lg font-semibold tabular-nums text-[color:var(--g-text-primary)]">{verified ? <span className="size-1.5 rounded-full bg-[color:var(--g-emerald)]" aria-label="Verified" /> : null}{value}</p></div>
+  return <div className="rounded-[8px] bg-background px-3 py-2.5"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-[color:var(--g-text-muted)]">{label}</p><p className="mt-1 flex items-center gap-1.5 text-lg font-semibold tabular-nums text-[color:var(--g-text-primary)]">{verified ? <span className="size-1.5 rounded-full bg-[color:var(--g-emerald)]" role="img" aria-label="Verified" /> : null}{value}</p></div>
 }
 
 function Field({ label, value }: { label: string; value: string }) {

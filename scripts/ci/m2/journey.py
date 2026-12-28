@@ -20,6 +20,8 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
     journey.py customer      a new workspace, on the website: connect the service desk, set a measured goal, review its options,
                              choose the ticket, start, approve; then the result is measured and every surface reads it
 
+    journey.py hands-on      three decisions, and the stack stays open for a person with a screen reader (hands-on.sh)
+
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
 
 Apart from that seed, database access here is read-only. Nothing in the product is patched except the two
@@ -917,6 +919,13 @@ def remove(case: dict, actor: dict, who: dict) -> dict:
     return call("DELETE", f"/api/org/members/{member['id']}", actor, org=case["org"]).json()
 
 
+def web_team(case: dict, who: dict) -> dict:
+    """Who the website's Team page lists, by user id. An owner who can't see a person there can't remove them there."""
+    answer = http.get("http://localhost:3000/api/settings/team", params={"org_id": case["org"]},
+                      headers={"Authorization": "Bearer " + who["token"], "x-org-id": case["org"]})
+    return {m["userId"]: m["role"] for m in answer.json().get("team", [])} if answer.status_code == 200 else {"error": answer.status_code}
+
+
 def make_viewer(case: dict, actor: dict, who: dict) -> dict:
     """The product's own role change, by an owner. A viewer can read but not approve or start work."""
     member, = [m for m in call("GET", "/api/org/members", actor, org=case["org"]).json()["members"] if m["user_id"] == who["id"]]
@@ -965,7 +974,11 @@ def three_surfaces(case: dict, change: str) -> dict:
     if change != "none":
         # The session has just been used, so anything that remembers its access is as fresh as it can be.
         call("GET", f"/api/goals/objectives/{case['goal']}/progress", who, org=case["org"])
+        team = [web_team(case, owner)]
         seen["changed"] = (remove if change == "removed" else make_viewer)(case, owner, who)
+        team.append(web_team(case, owner))
+        check(f"the_team_page_lists_the_approver_and_then_the_change_{label}", [t.get(who["id"]) for t in team] == [
+              "admin", None if change == "removed" else "viewer"] and all(t.get(owner["id"]) == "owner" for t in team), team)
         (OUT / "web-member.go").write_text("go")
         seen["api"] = attempts(case, who, run)
         check(f"the_open_session_is_refused_at_once_{label}", told(seen["api"] if change == "removed" else {k: seen["api"][k] for k in ACTS})
@@ -1523,6 +1536,60 @@ def customer(stack: Stack) -> None:
           and len([r for r in receipts_of(case) if r["committed"]]) == 1, [runs_of(case), fixture()["writes"], receipts_of(case)])
 
 
+def hands_on(stack: Stack) -> None:
+    """The stack stays open while a person does section G of FRONT_HUMAN_VERIFICATION_CHECKLIST.md in their own browser.
+    One workspace, two people and three separate decisions. Afterwards this reads what the system recorded. What the person
+    heard is written down by them; nothing here says whether the screen-reader test passed."""
+    case = saved_goal()  # Decision B: the Goal, ready to start. The tester starts it.
+    who, org, reviewer = case["requester"], case["org"], case["reviewer"]
+    for theirs in call("GET", "/api/organizations", reviewer).json()["organizations"]:  # Else they sign in to first-time setup.
+        call("POST", "/api/onboarding/skip", reviewer, org=theirs["id"], ok=None)
+    waiting = {}
+    for letter in ("A", "C"):
+        name = f"Decision {letter}: mark the ticket pending"
+        workflow = call("POST", "/api/workflows", who, org=org, body={"name": name, "description": "Synthetic"}).json()["id"]
+        call("PUT", f"/api/workflows/{workflow}/builder", who, org=org, body={"edges": [], "nodes": [
+            {"id": "change", "type": "connector", "name": "Mark the ticket pending", "config": {
+                "action": WRITE, "connector_id": case["connector"], "params": {"ticket_id": 4242, "status": 3}}}]})
+        waiting[letter] = workflow_run(case, workflow)
+    team = web_team(case, who)
+    check("the_owner_can_see_the_approver_in_team_settings", team.get(reviewer["id"]) == "admin", team)
+    sheet = OUT / "tester-sheet.txt"
+    sheet.touch(0o600)
+    sheet.write_text(f"""Open http://localhost:3000
+
+Person who starts the Goal, and owns the workspace
+  email     {who['email']}
+  password  {who['password']}
+Approver. After signing in, switch to the workspace "{case['orgName']}".
+  email     {reviewer['email']}
+  password  {reviewer['password']}
+
+G1, G2  Goal:        http://localhost:3000/goals/{case['goal']}
+G3, G4  Decision A:  http://localhost:3000/approvals, where all three decisions are listed
+G5, G6  Decision B:  the run that starting the Goal creates
+G7      Decision C:  http://localhost:3000/runs/{waiting['C']}
+        The workspace owner removes the approver in Settings, Team, in a second browser window.
+""")
+    print(f"\nREADY. The sign-ins and addresses are in {sheet}\nPress Enter here when the session is over.", flush=True)
+    sys.stdin.readline()
+
+    runs = {r["id"]: r["status"] for r in rows("SELECT id::text, status FROM workflow_runs WHERE org_id=%s", org)}
+    goal_runs = runs_of(case)
+    seen = EVIDENCE["recorded"] = {
+        "decision_a": runs.get(waiting["A"]), "decision_b": goal_runs, "decision_c": runs.get(waiting["C"]),
+        "receipts": receipts_of(case), "writes": [w["body"].get("status") for w in writes_of(case)],
+        "ticket": fixture()["ticket"]["ticket"]["status"],
+        "approver_still_a_member": bool(rows("SELECT 1 FROM organization_members WHERE org_id=%s AND user_id=%s", org, reviewer["id"]))}
+    save()
+    check("decision_a_was_rejected_and_not_run", seen["decision_a"] == "cancelled", seen)
+    check("decision_b_ran_once_and_was_confirmed", [r["status"] for r in goal_runs] == ["completed"] and seen["writes"] == [4]
+          and [r["status"] for r in seen["receipts"] if r["committed"]] == ["completed"] and seen["ticket"] == 4, seen)
+    check("the_approver_was_removed", not seen["approver_still_a_member"], seen)
+    check("decision_c_is_still_waiting", seen["decision_c"] == "pending_approval", seen)
+    EVIDENCE["result"] = "RECORDED: the system state is as expected. The screen-reader result is the tester's."
+
+
 def seed() -> None:
     os.environ.update({"SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"]})
     assert CONFIG["API_URL"] == "http://127.0.0.1:54321"
@@ -1552,8 +1619,8 @@ def main() -> None:
             {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
              "revoked": lambda: revoked(stack), "sync": sync,
              "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack), "partial": lambda: partial(stack), "outsider": lambda: outsider(stack),
-             "customer": lambda: customer(stack)}[sys.argv[1]]()
-        EVIDENCE["result"] = "PASS"
+             "customer": lambda: customer(stack), "hands-on": lambda: hands_on(stack)}[sys.argv[1]]()
+        EVIDENCE.setdefault("result", "PASS")
     except BaseException as exc:
         EVIDENCE["result"] = "FAIL"
         EVIDENCE["stopped_at"] = f"{type(exc).__name__}: {exc}"[:1500]

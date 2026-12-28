@@ -512,7 +512,7 @@ function MultiAgentRunContent() {
           </div>
           <div className="as-split-main" style={{ padding: 20 }}>
             {loadingRuns && !orgError ? (
-              <div className="ma-cards" aria-busy="true" aria-label="Loading runs">
+              <div className="ma-cards" aria-busy="true" role="img" aria-label="Loading runs">
                 {Array.from({ length: 2 }).map((_, i) => (
                   <div key={i} className="gv-skel as-skel-card" />
                 ))}

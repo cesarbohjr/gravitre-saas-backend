@@ -173,7 +173,7 @@ export default function AssignmentsPage() {
         ) : null}
 
         {loading ? (
-          <div className="asg-board" aria-busy="true" aria-label="Loading assignments">
+          <div className="asg-board" aria-busy="true" role="img" aria-label="Loading assignments">
             {LANES.map((lane) => (
               <div key={lane.id} className={`asg-lane ${lane.id}`}>
                 <div className="gv-skel" style={{ width: "50%" }} />

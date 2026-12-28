@@ -386,7 +386,7 @@ export function AiNativeView({
             {name ? `, ${name}` : ""}
           </div>
           {!data.decisionsLoaded ? (
-            <div style={{ display: "grid", gap: 12 }} aria-label="Loading decisions">
+            <div style={{ display: "grid", gap: 12 }} role="img" aria-label="Loading decisions">
               <div className="gv-skel" style={{ width: "70%", height: 40 }} />
               <div className="gv-skel" style={{ width: "85%" }} />
             </div>

@@ -348,7 +348,7 @@ export function AuditTrail({ standalone = false }: { standalone?: boolean } = {}
 
   const tileValue = (value: number | undefined | null) =>
     firstLoad ? (
-      <span className="gs-skel adt-tile-skel" aria-label="Loading" />
+      <span className="gs-skel adt-tile-skel" role="img" aria-label="Loading" />
     ) : value === undefined || value === null ? (
       <span className="adt-tile-na">Unavailable</span>
     ) : (

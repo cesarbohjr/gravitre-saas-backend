@@ -822,7 +822,7 @@ export default function ChatPage() {
                     </Button>
                   </div>
                   {isSearching && (
-                    <div className="space-y-3" aria-label="Searching" aria-busy="true">
+                    <div className="space-y-3" role="img" aria-label="Searching" aria-busy="true">
                       {[0, 1, 2].map((i) => (
                         <div
                           key={i}

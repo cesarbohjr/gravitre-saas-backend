@@ -74,7 +74,7 @@ const VIEWS: Array<{ id: RosterView; label: string; hint: string; icon: React.Re
 
 function RosterSkeleton() {
   return (
-    <div className="gv-card" style={{ padding: 28, display: "grid", gap: 14 }} aria-busy="true" aria-label="Loading agents">
+    <div className="gv-card" style={{ padding: 28, display: "grid", gap: 14 }} aria-busy="true" role="img" aria-label="Loading agents">
       <div className="gv-skel" style={{ width: 120 }} />
       <div className="gv-skel" style={{ width: "50%", height: 28 }} />
       <div className="gv-skel" style={{ width: "70%" }} />

@@ -29,85 +29,29 @@ export async function GET(request: NextRequest) {
     }
     await ensureDemoDataForOrg(supabase, orgId)
 
-    const { data: members, error: membersError } = await supabase
-      .from("organization_members")
-      .select("id, org_id, user_id, role, created_at")
-      .eq("org_id", orgId)
-      .order("created_at", { ascending: false })
-
-    if (membersError) {
-      return NextResponse.json({ error: membersError.message }, { status: 500 })
-    }
-
-    // organization_members.user_id stores the auth UID; public.users links via auth_user_id.
-    const authUserIds = Array.from(
-      new Set((members ?? []).map((member) => member.user_id).filter(Boolean)),
+    // Core lists the members. Under the caller's own database access each person can read only their own membership.
+    const listed = await callFastApiAsCaller(
+      request, `/api/organizations/${encodeURIComponent(orgId)}/members`, "GET", null, orgId,
     )
-    type TeamUserRow = {
-      id: string
-      auth_user_id?: string | null
-      email?: string | null
-      full_name?: string | null
-      avatar_url?: string | null
-      job_title?: string | null
-      department?: string | null
-    }
-    let usersByAuthId: Record<string, TeamUserRow> = {}
-    if (authUserIds.length > 0) {
-      const { data: users } = await supabase
-        .from("users")
-        .select("id, auth_user_id, email, full_name, avatar_url, job_title, department")
-        .in("auth_user_id", authUserIds)
-      usersByAuthId = Object.fromEntries(
-        (users ?? [])
-          .filter((user) => user.auth_user_id)
-          .map((user) => [String(user.auth_user_id), user as TeamUserRow]),
-      )
+    const members = (listed.payload as { members?: Record<string, string | null>[] } | null)?.members
+    if (!listed.ok || !Array.isArray(members)) {
+      return NextResponse.json({ error: "Could not load team members" }, { status: listed.ok ? 502 : listed.status })
     }
 
-    let team = (members ?? []).map((member) => {
-      const authUserId = String(member.user_id)
-      const user = usersByAuthId[authUserId]
-      return {
-        // Prefer public.users.id so PATCH/DELETE against /api/settings/team keep working.
-        id: user?.id ?? member.id,
-        membershipId: member.id,
-        orgId,
-        userId: authUserId,
-        role: membershipRole(member.role),
-        createdAt: member.created_at ?? null,
-        email: user?.email ?? null,
-        name: user?.full_name ?? null,
-        full_name: user?.full_name ?? null,
-        avatar_url: user?.avatar_url ?? null,
-        job_title: user?.job_title ?? null,
-        department: user?.department ?? null,
-      }
-    })
-
-    if (team.length === 0) {
-      const { data: orgUsers } = await supabase
-        .from("users")
-        .select("id, auth_user_id, email, full_name, avatar_url, job_title, department, role, created_at")
-        .eq("org_id", orgId)
-        .order("created_at", { ascending: false })
-        .limit(20)
-
-      team = (orgUsers ?? []).map((user) => ({
-        id: user.id,
-        membershipId: null,
-        orgId,
-        userId: user.auth_user_id ?? user.id,
-        role: normalizeUserRole(user.role),
-        createdAt: user.created_at ?? null,
-        email: user.email ?? null,
-        name: user.full_name ?? null,
-        full_name: user.full_name ?? null,
-        avatar_url: user.avatar_url ?? null,
-        job_title: user.job_title ?? null,
-        department: user.department ?? null,
-      }))
-    }
+    const team = members.map((member) => ({
+      // public.users.id, so PATCH/DELETE against /api/settings/team keep working.
+      id: member.id,
+      orgId,
+      userId: member.user_id,
+      role: membershipRole(member.role),
+      createdAt: member.created_at ?? null,
+      email: member.email ?? null,
+      name: member.full_name ?? null,
+      full_name: member.full_name ?? null,
+      avatar_url: member.avatar_url ?? null,
+      job_title: member.job_title ?? null,
+      department: member.department ?? null,
+    }))
 
     return NextResponse.json({ team })
   } catch (error) {

@@ -443,7 +443,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
         aria-pressed={tab === id}
         onClick={() => pickTab(id)}
       >
-        <span className="n">{n == null ? <span className="ov-skel-n" aria-label="Loading" /> : n}</span>
+        <span className="n">{n == null ? <span className="ov-skel-n" role="img" aria-label="Loading" /> : n}</span>
         {label}
       </button>
     )

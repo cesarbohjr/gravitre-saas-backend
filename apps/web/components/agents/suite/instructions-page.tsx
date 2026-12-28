@@ -672,7 +672,7 @@ export function InstructionsPage() {
               />
             </div>
           ) : (isLoading || !orgReady) && !data && !orgError ? (
-            <div style={{ padding: 20, display: "grid", gap: 12 }} aria-busy="true" aria-label="Loading instructions">
+            <div style={{ padding: 20, display: "grid", gap: 12 }} aria-busy="true" role="img" aria-label="Loading instructions">
               <div className="gv-skel" style={{ width: "40%" }} />
               <div className="gv-skel" style={{ width: "70%" }} />
               <div className="gv-skel" style={{ width: "55%" }} />

@@ -480,7 +480,7 @@ function ChangedTimeline({ items }: { items: FlowItem[] }) {
 
 function LoadingRows() {
   return (
-    <div className="flex flex-col gap-2" aria-busy="true" aria-label="Loading">
+    <div className="flex flex-col gap-2" aria-busy="true" role="img" aria-label="Loading">
       <span className="h-14 animate-pulse rounded-[var(--np-radius-md)] bg-[color:var(--g-surface-1)] motion-reduce:animate-none" />
       <span className="h-14 animate-pulse rounded-[var(--np-radius-md)] bg-[color:var(--g-surface-1)] motion-reduce:animate-none" />
     </div>

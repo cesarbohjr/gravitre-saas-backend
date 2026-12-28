@@ -98,7 +98,7 @@ export function BillingPlanCard({
         <div className="bl-hero-side">
           <div className="bl-price" aria-live="polite">
             {loading && !price ? (
-              <span className="gs-skel" style={{ display: "inline-block", width: 120, height: 40 }} aria-label="Loading price" />
+              <span className="gs-skel" style={{ display: "inline-block", width: 120, height: 40 }} role="img" aria-label="Loading price" />
             ) : price ? (
               <>
                 <b>{price.amount}</b>
@@ -297,7 +297,7 @@ export function BillingPaymentCard({
       <div className="bl-pay-body">
         <h3>Payment method</h3>
         {loading && !card ? (
-          <span className="gs-skel" style={{ height: 58 }} aria-label="Loading payment method" />
+          <span className="gs-skel" style={{ height: 58 }} role="img" aria-label="Loading payment method" />
         ) : (
           <div className="bl-cardline">
             <SetIco icon={CreditCard} tone="mute" />

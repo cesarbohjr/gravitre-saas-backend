@@ -269,6 +269,32 @@ Local evidence in [`front-006-qa-package/`](front-006-qa-package/result.json). T
 - **Launch.** `unshare -rn ./launch_zero_egress.sh <out> <binary>` starts the app signed out under Xvfb. Loopback is the only network, and a logging proxy answers 403. In three runs of 30 s each: 0 internet sockets, 0 DNS queries, 0 proxy requests. Data lands in `~/.local/share/app.gravitre.desktop.qa`. A stand-in binary run through the same harness shows that the harness does catch proxied and direct requests.
 - **Not run.** The signed-in update request needs a QA session (Integration's lane). Windows and macOS need the hosts, signing and devices in Prerequisites above.
 
+## M2-17: what the signed desktop check needs (2026-12-28, BLOCKED)
+
+**Systems.** Windows 10 x64, Windows 11 x64, macOS on Apple silicon and macOS on Intel, as in the release-ready rule above. The owner confirms them. Linux is not a launch target.
+
+**Two signed packages per system.** Row 7 updates one signed version to the next, so one package is not enough:
+
+| Package | Version | Built from | Exists |
+|---|---|---|---|
+| First signed version | Not 0.4.1. That number is already published, unsigned, from `e3bb18ad`, and 92 desktop files have changed since | The M2 candidate | No |
+| Next signed version | One higher | The same commit, with only the version changed in the release config | No |
+
+**Checked on 2026-12-28.** The published Windows installers `Gravitre_0.4.0_x64-setup.exe` and `Gravitre_0.4.1_x64-setup.exe` have no signature in them. `desktop-tauri.yml` passes no signing details, so every build it makes is unsigned. It also publishes a release, so it must not be used for this check. The macOS packages were not opened.
+
+**An update here means installing the next version over the first.** The app has no built-in updater.
+
+**Missing, exactly:** a Windows code-signing certificate; an Apple Developer ID certificate and notarization login; a Windows and a macOS build computer that hold them; four clean machines; one named tester; and, for sign-in, https web and API test addresses for the candidate.
+
+**Record for each system:**
+
+| System | Tester | Exact OS version | First version and SHA-256 | Next version and SHA-256 | Commit | Install | Still signed in after the update | Result |
+|---|---|---|---|---|---|---|---|---|
+| Windows 10 x64 | | | | | | | | **BLOCKED** |
+| Windows 11 x64 | | | | | | | | **BLOCKED** |
+| macOS, Apple silicon | | | | | | | | **BLOCKED** |
+| macOS, Intel | | | | | | | | **BLOCKED** |
+
 ## Results matrix (fill when run; everything NOT RUN today)
 
 | # | Case | Windows 10 | Windows 11 | macOS Apple silicon | macOS Intel |

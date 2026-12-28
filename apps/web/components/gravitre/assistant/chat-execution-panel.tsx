@@ -909,7 +909,7 @@ export function ChatExecutionPanel({
                     {steps.map((step) => (
                       <li key={step.stepId || step.index} className="flex items-baseline gap-2 text-sm">
                         {step.success === false ? (
-                          <span aria-label="Not completed" className="h-3 w-3 shrink-0 translate-y-0.5 rounded-full border border-border" />
+                          <span role="img" aria-label="Not completed" className="h-3 w-3 shrink-0 translate-y-0.5 rounded-full border border-border" />
                         ) : (
                           <CheckCircle2 aria-label="Completed" className="h-3.5 w-3.5 shrink-0 translate-y-0.5 text-muted-foreground" />
                         )}
