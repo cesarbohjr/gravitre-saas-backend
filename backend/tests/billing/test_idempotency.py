@@ -182,3 +182,16 @@ def test_usage_total_reads_all_pages_beyond_postgrest_row_limit():
     client = MagicMock()
     client.table.side_effect = lambda _name: Page(entries)
     assert billing._sum_usage(client, "org-1", "ai_credits", PERIOD_START, PERIOD_END) == 2402
+
+
+@pytest.mark.parametrize("already_used,overage", [(0, 0), (3, 1)])
+def test_a_workflow_run_is_charged_once_and_two_runs_twice(monkeypatch, already_used, overage):
+    from app.routers.workflows import _record_workflow_run_usage
+
+    client = _FakeClient()
+    monkeypatch.setattr(billing, "_sum_usage", lambda *a, **k: already_used)
+    plan = {"workflow_runs_included": 3}
+    for run in ("run-1", "run-1", "run-2"):  # the first is repeated, as after a lost answer
+        _record_workflow_run_usage(client, "org-1", "production", plan, run)
+    assert len([k for k in client.store if k[0] == "usage_tracking"]) == 2
+    assert len([k for k in client.store if k[0] == "overage_usage"]) == 2 * overage

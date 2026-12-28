@@ -464,7 +464,8 @@ def _edge_out(edge: dict) -> dict:
     }
 
 
-def _record_workflow_run_usage(client, org_id: str, environment_name: str, plan: dict) -> None:
+def _record_workflow_run_usage(client, org_id: str, environment_name: str, plan: dict, run_id: str) -> None:
+    """One charge per run: the run's id is the key, as for ticket-started runs, so a repeat can't charge again."""
     period_start, period_end = get_current_period()
     apply_usage_with_overage(
         client=client,
@@ -475,6 +476,7 @@ def _record_workflow_run_usage(client, org_id: str, environment_name: str, plan:
         plan=plan,
         period_start=period_start,
         period_end=period_end,
+        metadata={"source": "workflow_run", "source_id": run_id},
     )
 
 
@@ -2138,7 +2140,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
 
         if ticket_trigger is None:
             persist_run_approval_scope(client, run_id, definition)
-            _record_workflow_run_usage(client, org_id, environment_name, plan)
+            _record_workflow_run_usage(client, org_id, environment_name, plan, run_id)
         if ticket_trigger is None and approval_floor_applied:
             write_audit_event(
                 client,
@@ -2235,7 +2237,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 )
             raise
         run_id = str(run["id"])
-        _record_workflow_run_usage(client, org_id, environment_name, plan)
+        _record_workflow_run_usage(client, org_id, environment_name, plan, run_id)
         emit_execute_created(client, org_id, current_user["user_id"], run_id, workflow_id)
         emit_execute_started(client, org_id, current_user["user_id"], run_id)
         if await try_enqueue_workflow_run(
@@ -2451,7 +2453,7 @@ def _open_pending_approval_run(
     from app.services.workflow_approval_scope import persist_run_approval_scope
 
     persist_run_approval_scope(client, run_id, definition)
-    _record_workflow_run_usage(client, org_id, environment_name, plan)
+    _record_workflow_run_usage(client, org_id, environment_name, plan, run_id)
     if approval_floor_applied:
         write_audit_event(
             client,
@@ -2686,7 +2688,7 @@ def _execute_workflow_with_context(
                 )
             raise
         run_id = str(run["id"])
-        _record_workflow_run_usage(client, org_id, environment_name, plan)
+        _record_workflow_run_usage(client, org_id, environment_name, plan, run_id)
         emit_execute_created(client, org_id, actor_id, run_id, workflow_id)
         emit_execute_started(client, org_id, actor_id, run_id)
         # force_inline: skip durable queue (extension overlay needs e2e completion

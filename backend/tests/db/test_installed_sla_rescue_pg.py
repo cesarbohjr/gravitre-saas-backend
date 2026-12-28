@@ -675,7 +675,11 @@ def race_creation(patch, client, pg, *, legacy_first):
     if legacy_first:
         def unkeyed(trigger, store, run_id, plan, floor):
             assert not floor
-            workflows._record_workflow_run_usage(store, ORG, ENVIRONMENT, plan)
+            # What builds before the run-keyed charge did: a random key.
+            start, end = workflows.get_current_period()
+            workflows.apply_usage_with_overage(
+                client=store, org_id=ORG, environment=ENVIRONMENT, metric_type="workflow_runs", quantity=1,
+                plan=plan, period_start=start, period_end=end)
             workflows.emit_execute_created(store, ORG, REQUESTER, run_id, trigger.event.workflow_id)
             workflows.emit_execute_pending_approval(store, ORG, REQUESTER, run_id, trigger.event.workflow_id)
 
