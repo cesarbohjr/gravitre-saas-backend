@@ -122,6 +122,18 @@ def forget_user_org_context(user_id: str) -> None:
                 store.pop(key, None)
 
 
+def forget_org_context_of_org(org_id: str) -> None:
+    """This workspace was deleted: drop every answer that is it or was asked about it, whoever's it is."""
+    global _EPOCH
+    suffix = f":{org_id}"
+    with _LOCK:
+        _EPOCH += 1
+        for key in [k for k, row in list(_CACHE.items()) if row[1] == org_id or k.endswith(suffix)]:
+            _CACHE.pop(key, None)
+        for key in [k for k in list(_INFLIGHT) if k.endswith(suffix)]:
+            _INFLIGHT.pop(key, None)
+
+
 def clear_org_context_cache() -> None:
     """Test-only / ops escape hatch — never called from request-serving code."""
     _CACHE.clear()

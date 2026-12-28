@@ -3174,3 +3174,25 @@ Already recorded and reused as they are: Voice interruption 300 ms p95 (founder 
 - [Run 52408195153](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52408195153) on `8fdbd285` ([evidence](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52408195153/artifacts/18096488872)): the owner's deletion worked, and a member, a stranger and a legal hold were refused. It then stopped because two rows in each audit table still named the workspace. From the source, these look like the partner's own entries for linking and approving that client, which name it by ID. That run didn't save whose rows they were, so this is not proven.
 - The test now saves those rows and allows only these two entries, only in the partner's workspace. It also goes on after a miss. Everything after that check, the restore included, is still unproven in CI.
 - **Open for the 90-day decision.** A partner's own audit history keeps a deleted client's ID for as long as the partner's workspace exists.
+
+### M3-05/08: deletion rehearsal, third try. 13 of 14, NOT PASSED · 2026-12-28
+
+[Run 52409469924](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52409469924) on `32555d53` / `9ac40c5b`, [evidence](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52409469924/artifacts/18096943639). Synthetic, one small database on one CI machine; not a recovery-time result.
+
+- **FAILED: access ended late.** A former reviewer still got a normal answer in the deleted workspace. The API remembers who is in a workspace for up to 20 seconds and forgot only the owner who deleted it. The data was already gone. Fixed in source, forgetting everybody at once; in review, not yet proven in CI. Other API processes would still wait out the 20 seconds.
+- **Passed.** The rows that still named the workspace are the partner's own two entries, checked one by one. None of its names, addresses, Goal or ticket text was left. The record holds who, what and when, no content, and ended on day 90. The other workspace lost nothing.
+- **Restore passed.** A backup from before the deletion came back complete, 335 of 335 rows in 282 tables, and did hold the workspace. Carrying the deletion out again removed it, a second time changed nothing, and the original date was kept.
+
+### M3-05/07/02: unpaid workspaces, access after a deletion, and the Freshservice wait · 2026-12-28
+
+**Implemented; each reviewed by a separate AI reviewer started by this session: ACCEPT for development. Not yet proven in CI.** No setting, migration or deployment.
+
+1. **An unpaid, paused or expired workspace starts no run and no AI, on the routes checked:** runs, approvals, resumes, batches, schedules, events, Lite, Voice and phone. It is refused before anything is saved. A rejection is refused too if the step is set to carry on into a write after one. Reading, rejecting, cancelling, paying and leaving stay open. A paid answer is remembered for up to 30 seconds. The reviewer rejected two earlier versions.
+   - **Open.** Not checked: embeddings and knowledge sync, reading and transcribing files, training started by an administrator. A chat that starts a plan relies on the page check and the model check. A rejection that carries on only into reading is allowed. `/compensate` stays open on purpose. A run already queued when payment fails can stop at a model step and keep its charge.
+   - **Open.** A schedule missed while unpaid is skipped, not saved up; a one-time one is switched off and must be set again.
+   - **Founder decision open.** There is no grace period: one failed card stops new work, and a partner's failed card stops all its clients.
+2. **Deleting a workspace ends everybody's access at once** in the API process that handled it, and within 20 seconds in any other. This is the fault the deletion rehearsal found.
+   - **Open.** Someone who joins during the deletion can keep it for up to 20 seconds in one narrow case. If the database's answer is lost, only the request is logged, not the outcome.
+3. **Freshservice calls no longer wait one by one.** Five may go out together, then one a second as before: at most 65 in a minute for each connection, where it was 61. The limit is for each connection, but Freshservice's is for the whole account, reported as 100 a minute on its lowest plan and not confirmed in its own documentation. A before-and-after run follows. Earlier scorecards include the test's own refused requests, so they can't be the "before".
+
+Local tests: 164 database and master QA files. 1299 passed and 10 were skipped; 25 could not start PostgreSQL at first and passed when run apart.

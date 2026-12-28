@@ -36,8 +36,10 @@ billing_status_cache = TTLCache(_ttl, max_entries=4096)
 entitlements_cache = TTLCache(_ttl, max_entries=4096)
 # (user_id, org_id, email) -> /api/auth/me payload
 auth_me_cache = TTLCache(_ttl, max_entries=8192)
+# (org_id,) -> True for a workspace that was not blocked a moment ago (billing/entitlement_service.py)
+can_start_work_cache = TTLCache(_ttl, max_entries=4096)
 
-_ALL_CACHES = (billing_status_cache, entitlements_cache, auth_me_cache)
+_ALL_CACHES = (billing_status_cache, entitlements_cache, auth_me_cache, can_start_work_cache)
 
 
 def org_tag(org_id: str | None) -> tuple[str, str]:

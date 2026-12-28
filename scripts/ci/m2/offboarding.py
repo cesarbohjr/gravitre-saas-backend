@@ -153,8 +153,8 @@ def offboarding() -> None:
         ("owner, deleted workspace", owner, org), ("reviewer, deleted workspace", gone["reviewer"], org), ("owner, second workspace", owner, second))}
     profile = sql(f"SELECT org_id FROM public.users WHERE auth_user_id = '{owner['id']}'")
     result["people"] = {**asked, "owner_profile_moved_to_second": profile == second}
-    check("its_owner_still_has_their_profile_and_other_workspace", profile == second and asked["owner, second workspace"] == 200
-            and asked["owner, deleted workspace"] != 200 and asked["reviewer, deleted workspace"] != 200, result["people"])
+    check("its_owner_still_has_their_profile_and_other_workspace", profile == second and asked["owner, second workspace"] == 200, result["people"])
+    check("nobody_is_let_into_the_deleted_workspace", [asked["owner, deleted workspace"], asked["reviewer, deleted workspace"]] == [403, 403], result["people"])
     result["other_after"] = others()
     lost = {t: [n, result["other_after"].get(t, 0)] for t, n in result["other_before"].items() if result["other_after"].get(t, 0) < n}
     works = j.call("GET", f"/api/goals/objectives/{other['goal']}/progress", other["requester"], org=other["org"], ok=None).status_code

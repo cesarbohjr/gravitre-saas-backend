@@ -1,6 +1,7 @@
 """Single source of truth for org billing access (trial expiry, subscription state)."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
@@ -49,6 +50,19 @@ BILLING_GATE_BLOCKED_PREFIXES: tuple[str, ...] = (
     "/api/workflows/dry-run",
     "/api/workflows/digital-twin",
     "/api/workflows/from-goal",
+)
+
+# Sending these starts work that costs money or changes a customer's app. Reading and stopping stay open.
+_STARTS_WORK = re.compile(
+    r"/api/(?:approvals/[^/]+/approve$|plays/[^/]+/runs$|goals/objectives/[^/]+/(?:execute|execute-one|replan)$"
+    r"|goals/objectives(?:/plan)?$|workflows/[^/]+/(?:execute|run|ai/)|extension/(?:chat|actions/|workflows/|enrich)"
+    r"|voice/(?:tts|stt|preview|session/turn|design)|voice-gateway/sessions$|agent-council/start$|intelligence/(?:ask|execute|plan|forecast)$"
+    r"|training/|ml/(?:models/[^/]+/(?:deploy|predict)$|train/)|knowledge/connectors/[^/]+/sync$|connectors/[^/]+/[a-z]+-sync/run$)"
+)
+# A workspace that can't start work can still stop, refuse or pause what is already running.
+_STOPS_WORK = re.compile(
+    r"/api/(?:runs/[^/]+/(?:cancel|reject|pause)|assistant/chat/stop|agent-jobs/[^/]+/(?:cancel|reject|pause)"
+    r"|agent-swarm/[^/]+/cancel|lite/tasks/[^/]+/cancel|agents/[^/]+/stop|training/jobs/[^/]+/cancel)"
 )
 
 
@@ -291,9 +305,30 @@ def assert_org_not_blocked(client: Client, org_id: str) -> dict[str, Any]:
     return state
 
 
-def should_gate_path(path: str) -> bool:
+def assert_org_can_start_work(client: Client, org_id: str) -> None:
+    """Refuse new work for an unpaid, paused or expired workspace, however it was asked for.
+
+    Called where a workflow or Lite run is created, where an approval would release one, and before budgeted model calls,
+    so a schedule, webhook or Voice session is held to the same answer as the pages. Call it before saving a decision. "Not blocked" is remembered for up to 30 seconds and dropped when billing changes.
+    """
+    from app.core.org_state_cache import can_start_work_cache, cache_allowed, org_tag
+
+    shared = cache_allowed(client)
+    if shared and can_start_work_cache.get((org_id,)):
+        return
+    generation = can_start_work_cache.token()
+    assert_org_not_blocked(client, org_id)
+    if shared:
+        can_start_work_cache.set((org_id,), True, tags=(org_tag(org_id),), token=generation)
+
+
+def should_gate_path(path: str, method: str = "GET") -> bool:
     if not path.startswith("/api/"):
         return False
+    if method == "POST" and _STOPS_WORK.fullmatch(path):
+        return False
+    if method == "POST" and _STARTS_WORK.match(path):
+        return True
     for prefix in BILLING_GATE_ALLOWED_PREFIXES:
         if path.startswith(prefix):
             return False

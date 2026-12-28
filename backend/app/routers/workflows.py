@@ -3234,6 +3234,20 @@ class _ClaimedRun(NamedTuple):
     approved_count: int
 
 
+def _refuse_if_unpaid(client, org_id: str) -> None:
+    """An approval releases work, so an unpaid workspace is refused before the decision is saved."""
+    from app.billing.entitlement_service import assert_org_can_start_work
+
+    assert_org_can_start_work(client, org_id)
+
+
+def _step_decision_releases_work(run: dict, decision: str, route_node: str | None = None) -> bool:
+    """Everything but a rejection does, and a rejection too if the step is set to carry on into a write after one."""
+    from app.workflows.execution_engine_runtime import paused_gate_rejection_releases_write
+
+    return decision != "rejected" or paused_gate_rejection_releases_write(run, route_node=route_node)
+
+
 def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dict, org_id: str | None,
                      environment_name: str, settings: Settings) -> dict | _ClaimedRun:
     """Record the decision and, if it is the last one needed, claim the run. Returns the answer, or the claimed run."""
@@ -3303,6 +3317,7 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
 
     if never_set_up(run, run.get("steps") or []):  # Its charge may never have been saved. It can still be rejected.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLOSED)
+    _refuse_if_unpaid(client, org_id)  # Approving releases work. Rejecting stays open.
     try:
         insert_run_approval(
             client=client,
@@ -3725,6 +3740,8 @@ def resume_graph_run(
         # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
     _refuse_requester_write_approval(run, current_user["user_id"], decision=str(body.decision).lower())
+    if _step_decision_releases_work(run, str(body.decision).lower()):
+        _refuse_if_unpaid(client, org_id)
 
     from app.workflows.execution_engine import GraphValidationError, resume_workflow_graph
 
@@ -3952,6 +3969,8 @@ def decide_run_approval_batch(
         if outcome is not None:
             _refuse_requester_write_approval(run, current_user["user_id"], approved_keys + rejected_keys,
                                              decision=outcome, route_node=route)
+    if approved_keys or (body.resume and outcome is not None and _step_decision_releases_work(run, outcome, route)):
+        _refuse_if_unpaid(client, org_id)
 
     try:
         updated = apply_batch_decisions(

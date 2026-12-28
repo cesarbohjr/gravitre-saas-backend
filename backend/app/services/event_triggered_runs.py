@@ -272,6 +272,12 @@ async def _start_event_triggered_run(
         logger.info("%s_run_pending_approval workflow_id=%s run_id=%s", source, workflow_id, pending["run_id"])
         return {"workflow_id": workflow_id, "run_id": pending["run_id"], "status": pending["status"]}
 
+    from app.billing.entitlement_service import assert_org_can_start_work
+
+    try:
+        assert_org_can_start_work(client, org_id)
+    except HTTPException:
+        return {"workflow_id": workflow_id, "status": "skipped", "reason": "plan_required"}
     progress["run_write_attempted"] = True
     created_run = create_execute_run(
         client=client,

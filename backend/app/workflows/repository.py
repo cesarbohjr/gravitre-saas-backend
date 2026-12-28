@@ -517,8 +517,10 @@ def create_execute_run(
     Only this argument sets it; a value arriving in caller parameters is dropped, and a run
     recorded without it (including every run created before this change) keeps its list enforced.
     """
+    from app.billing.entitlement_service import assert_org_can_start_work
     from app.services.run_approver_rules import SOURCE_KEY, SOURCES
 
+    assert_org_can_start_work(client, org_id)
     parameters = strip_resume_state(parameters, org_id=org_id)
     if isinstance(parameters, dict) and SOURCE_KEY in parameters:
         logger.warning("approver_roles_source_dropped org_id=%s workflow_id=%s", org_id, workflow_id)

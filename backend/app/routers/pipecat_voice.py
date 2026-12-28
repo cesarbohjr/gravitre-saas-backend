@@ -216,6 +216,19 @@ async def pipecat_voice_ws(
         return
     client = access["client"]
     resolved_org = str(access["org_id"])
+    from app.billing.entitlement_service import PlanRequiredError, assert_org_can_start_work
+
+    try:  # The billing block for pages doesn't see WebSockets.
+        await asyncio.to_thread(assert_org_can_start_work, client, resolved_org)
+    except PlanRequiredError as exc:
+        await websocket.send_json({"type": "error", "error": str(exc.detail["message"]), "error_class": "plan_required"})
+        await websocket.close(code=1008)
+        return
+    except Exception as exc:  # noqa: BLE001 - said out loud, not a dropped connection
+        logger.warning("voice plan check failed org_id=%s error=%s", resolved_org, type(exc).__name__)
+        await websocket.send_json({"type": "error", "error": "Voice couldn't start just now. Try again.", "error_class": "unavailable"})
+        await websocket.close(code=1011)
+        return
     agent: dict[str, Any] | None = access.get("agent")
 
     async def require_history_access() -> None:

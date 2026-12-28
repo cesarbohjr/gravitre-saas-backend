@@ -454,9 +454,9 @@ MANAGED_SERVICE_DESK_TOOL_EXECUTORS = {
 MANAGED_SERVICE_DESK_WRITES = frozenset({FRESHSERVICE_STATUS_WRITE})
 
 
-# F1b: the sealed pre-write read takes the bucket's only token (Freshservice capacity 1,
-# refill 1/s), so admission waits a bounded time for that refill. Nothing has been sent
-# or committed while it waits; capacity, refill and one token per request are unchanged.
+# F1b: the reads before a write, the sealed one included, can empty the bucket (connector_capacity,
+# refill 1/s), so admission waits a bounded time for a refill. Nothing has been sent or committed
+# while it waits, and each request still takes one token.
 ADMISSION_MAX_WAIT_S = 3.0
 _sleep = time.sleep
 _clock = time.monotonic
