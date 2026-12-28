@@ -2575,7 +2575,7 @@ Each case is a saved Goal started by Voice and approved once in Web by a separat
 
 | Row | Journey | Assertions |
 |---|---|---|
-| M2-14 | `partial` | `the_run_page_counts_the_steps_that_finished`, `run_again_opens_a_new_run_that_waits_for_approval`, `the_first_change_was_made_and_the_second_was_not_sent`, `no_surface_claims_it_finished`, `the_finished_change_cannot_be_retried`, `nothing_retries_it_by_itself`, `only_the_missing_change_was_made`, `the_control_makes_both_changes_once`. Refusing a retry whose inputs were replaced is a unit test, in `test_gov_q1_hold_round2.py` |
+| M2-14 | `partial` | `run_again_opens_a_new_run_that_waits_for_approval`, `the_first_change_was_made_and_the_second_was_not_sent`, `no_surface_claims_it_finished`, `the_finished_change_cannot_be_retried`, `nothing_retries_it_by_itself`, `only_the_missing_change_was_made`, `the_control_makes_both_changes_once`. Refusing a retry whose inputs were replaced is a unit test, in `test_gov_q1_hold_round2.py` |
 | M2-09 | `outsider` | `stranger_learns_nothing_anywhere`, `stranger_changed_nothing`, `reviewer_in_another_workspace_learns_nothing_anywhere`, `reviewer_in_another_workspace_changed_nothing`, `the_right_person_in_the_right_workspace_finishes_it` |
 | M2-01 | `customer` | `the_workspace_starts_empty`, `connected_on_the_website` |
 | M2-02, M2-03 | `customer` | `options_and_evidence_are_shown_before_saving`, `only_a_ticket_the_service_desk_has_is_accepted` |
@@ -2653,8 +2653,27 @@ This replaces an earlier expectation. After a restart, the `recovery` journey an
 |---|---|---|
 | M2-15 | After a restart the run page said "The steps finished" when one of four had failed. The journey's check did not look for those words | The page counts the steps that finished, and the check looks for the words |
 | M2-14 | A retry checked only the retried step for a lost input, not the later steps it also runs. Found while fixing it: a finished step beside the failed one was run again, and a later step already sent was run again without a check | All steps that will run are checked. Finished work is kept. A change that was made or is unconfirmed stops the retry, with the reason |
-| M2-20 | Every named assertion on one pinned commit and tree, evidence retained | PARTIAL | `7a559069`, tree `2cbe1597`: see the table above. Backend, startup and static are carried over from `60196aab` | The BLOCKED rows |
+| M2-20 | The Web evidence was carried over from an earlier build, and the run page's fault is in a web file that evidence covers | A new build, with Web and accessibility run on it |
 | Outside the rows | "Run again" was always refused by the database | It opens a new run for a finished run, with a new approval where one is needed. It refuses runs from a Goal or an opportunity, unfinished runs, and runs with an unconfirmed change |
+
+**Independent verdict on `7a559069`: sign-off WITHHELD (2026-12-28).** Commit `7a5590698718e89fc4a14617f277bcdea6c69327`, tree `2cbe15974ef72343eec7a42c770b4f8bc1a4cd53`. A new read-only AI reviewer, started by this session, who wrote none of the changes and made none of the evidence, opened the pinned code and downloaded all 41 original CI files itself. Every file matched GitHub's digest. The verdict covers this commit only, not any later code.
+
+| Row | Verdict |
+|---|---|
+| M2-01 to M2-12, M2-16a, M2-18 | Satisfied in their stated scope |
+| M2-13 | Satisfied for the Freshservice status change only |
+| M2-14 | PARTIAL. An ordinary workflow is proven. A Goal ending partly done, and fault 2 below, are open |
+| M2-15 | NOT SATISFIED: faults 1 and 2 below |
+| M2-16b, M2-17 | BLOCKED |
+| M2-19 | VD-1 deferred by the founder and **NOT PASSED**. VD-2 to VD-5 BLOCKED. VD-6 and VD-7 not run, with no recorded founder deferral |
+| M2-20 | PARTIAL: the evidence reconciles; open rows and three ledger mistakes, now corrected |
+| M2-21 | Not closed: this review withholds |
+
+- **The `60196aab` backend result carries forward to `7a559069`: accepted.** `backend`, `supabase`, `.github` and the qualification scripts are identical in the two commits. The one web file that changed and that a backend test reads is covered by that test, which the reviewer ran on this commit (15 passed). The backend suite was not run again.
+- **Fault 1, false completion (M2-15).** The run page said "All 4 steps finished" for a completed run in which one step had failed. This can happen with the qualified Play: when the AI analysis fails, the approved change is still made.
+- **Fault 2, a lost input (M2-14, M2-15).** A retry did not notice when the run's result had replaced a value that a later condition reads. The retry could then take the other branch and make that branch's change.
+- It found no way for a retry to repeat a finished or unconfirmed change, and no weakened check since `5394cd1e`.
+- **Smaller points.** Everyone in a workspace, viewers included, can now see each member's email, title and role in Team settings. Core already allowed this; the owner should confirm it is intended. `hands-on.sh` doesn't say that it needs the internet to install, keeps the test sign-ins on disk afterwards, and its claim to listen on this computer only is not proven for the database containers.
 
 **Earlier reviews.** An independent AI reviewer started by this session reviewed four versions. It found, among other faults, that Chat could call a Goal complete because a run had finished, and that "by at least 10%" was saved as a target of 10%. All blocking faults were fixed and it accepted the code. It also accepted the unanswered-write fix. The changes made after its verdicts were not reviewed again by it: two one-line additions it suggested, one wording change in the goal dialog, and the reason now kept on the audit record of a held run.
 
@@ -2682,7 +2701,7 @@ This replaces an earlier expectation. After a restart, the `recovery` journey an
 
 ### M2 checklist against existing evidence (2026-12-27)
 
-Every requirement in the Master Plan M2 section, mapped to its evidence. Updated 2026-12-28 for `7a559069`. **M2 is OPEN.** Of 22 rows: 15 SCOPED PASS, 3 PARTIAL, 3 BLOCKED, 1 OPEN. A new independent review of this build has not ruled yet; rows 14, 15 and 20 stay PARTIAL until it does.
+Every requirement in the Master Plan M2 section, mapped to its evidence. Updated 2026-12-28 for `7a559069`. **M2 is OPEN.** Of 22 rows: 15 SCOPED PASS, 3 PARTIAL, 3 BLOCKED, 1 OPEN. The independent review of this build **withheld sign-off** on M2-14 and M2-15; see its verdict above.
 
 - **SCOPED PASS** means it passed for one Play, on synthetic data, on the commit named. It does not certify the final build.
 - **PARTIAL** means some proof exists and the missing part is named.
@@ -2712,8 +2731,8 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 | M2-17 | Signed desktop | **BLOCKED** | Unsigned Linux QA build only. Owner: Desktop | The signed installer on a clean machine for each system in the table below. No certificates, signed installer or machines are available |
 | M2-18 | Voice, synthetic | SCOPED PASS | Slices 1, 3 and 5; simulated Voice 51979601618 on `e03579a4`. Again on the current candidate, [52206844484](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52206844484) | This is not microphone or playback proof |
 | M2-19 | Voice on physical devices | **BLOCKED** | None. Owner: Voice | See the separate rows below |
-| M2-20 | Every named assertion on one pinned commit and tree, evidence retained | PARTIAL | `5394cd1e`, tree `7ade37ac`: every engineering check. Web and accessibility carried over from `79169c29`, whose web files are identical | The BLOCKED rows |
-| M2-21 | Independent engineering review of that exact build | **OPEN** | Withheld on `5394cd1e` (2026-12-28), see "Final engineering review" above | A new review of the build that has the fixes |
+| M2-20 | Every named assertion on one pinned commit and tree, evidence retained | PARTIAL | `7a559069`, tree `2cbe1597`: journeys, Web and accessibility run on it; backend, startup and static carried over from `60196aab`, which the reviewer accepted | M2-14 and M2-15 need code changes, so the build changes. Then the BLOCKED rows |
+| M2-21 | Independent engineering review of that exact build | **OPEN** | Withheld on `7a559069` and, before it, on `5394cd1e`. See the reviews above | A new review of the build with the fixes |
 
 **Remaining work, grouped**
 
