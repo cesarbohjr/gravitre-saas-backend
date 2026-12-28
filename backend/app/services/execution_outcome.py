@@ -381,12 +381,15 @@ def without_recorded_outcome(parameters: dict[str, Any]) -> dict[str, Any]:
 def overwritten_inputs(config: dict[str, Any], parameters: dict[str, Any], step_outputs: dict[str, Any]) -> list[str]:
     """Run inputs a step names that the run's own outcome has replaced, so their first value is gone."""
     from app.services.tool_service import _resolve_param_source
+    from app.workflows.branching import condition_inputs
 
     kept = without_recorded_outcome(parameters)
     named = [spec for part in ("params", "param_sources") if isinstance(config.get(part), dict) for spec in config[part].values()]
     named += [f"${key}" for name, key in config.items() if str(name).endswith("_input_key") and isinstance(key, str)]
-    return sorted({spec[1:] for spec in named if isinstance(spec, str) and spec.startswith("$") and spec[1:] in parameters
-                   and spec[1:] not in kept and _resolve_param_source(spec, kept, step_outputs) is None})
+    lost = {spec[1:] for spec in named if isinstance(spec, str) and spec.startswith("$") and spec[1:] in parameters
+            and spec[1:] not in kept and _resolve_param_source(spec, kept, step_outputs) is None}
+    # A condition without its first value would take a different branch, and make that branch's changes.
+    return sorted(lost | (condition_inputs(config, parameters) - kept.keys()))
 
 
 def _apply_committed_outcome(event: ExecutionOutcomeEvent, result: dict[str, Any], proof_keys: tuple[str, ...]) -> None:

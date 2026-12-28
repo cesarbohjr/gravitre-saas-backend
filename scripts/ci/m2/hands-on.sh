@@ -3,8 +3,9 @@
 # Usage, from a clean checkout of the candidate:  bash scripts/ci/m2/hands-on.sh <full commit>
 # Needs 64-bit Linux on Intel or AMD (on Windows 11, Ubuntu in WSL 2), Docker with no containers, Node 22, Python 3.12,
 # pnpm 10.28 and 25 GB of free disk in /tmp. The tester uses their own browser and screen reader on http://localhost:3000.
-# Synthetic data and people only. Everything listens on this computer only. Nothing is deployed, no hosted project is
-# reached and no paid service is called. This starts the product; it never decides whether the screen-reader test passed.
+# Synthetic data and people only. Everything listens on this computer only. Setting up needs the internet, for packages,
+# the database images and the database tool. After that nothing is deployed, no hosted project is used and no paid service is called.
+# This starts the product; it never decides whether the screen-reader test passed.
 set -euo pipefail
 candidate=${1:?Give the full commit to test}
 cd "$(git rev-parse --show-toplevel)"
@@ -22,13 +23,14 @@ done
 j=$(mktemp -d /tmp/m2-hands-on.XXXXXX)
 mkdir -p "$j/src" "$j/out" "$j/home"
 git rev-parse HEAD 'HEAD^{tree}' >"$j/out/source.txt"
-d='' web=''
+d='' web='' net=m2-hands-on
 cleanup() {
   [[ -z $web ]] || kill "$web" 2>/dev/null || true
   [[ -z $d ]] || "$d/bin/supabase" stop --no-backup --workdir "$d/stack" >/dev/null 2>&1 || true
   # Only what this script made. The recorded evidence in out/ stays.
   [[ $d != /tmp/msp-qualification.* ]] || rm -rf "$d"
-  rm -rf "$j/src" "$j/venv" "$j/home"
+  rm -rf "$j/src" "$j/venv" "$j/home" "$j/out/tester-sheet.txt"  # The sheet has the test sign-ins.
+  docker network rm "$net" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -43,10 +45,16 @@ for line in ('  source "$(dirname "${BASH_SOURCE[0]}")/msp-qualification-source.
              "test \"$(docker version --format '{{.Server.Version}}')\" = 28.5.1\n"):
     assert text.count(line) == 1, line
     text = text.replace(line, "  :\n")
+# The database would otherwise listen on every network this computer is on.
+for call in ('"$cli" start', '"$cli" db reset --local'):
+    assert text.count(call + ' ') == 1, call
+    text = text.replace(call + ' ', call + ' --network-id m2-hands-on ')
 open(sys.argv[2], "w").write(text)
 PY
+docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$net" >/dev/null
 env -u M1_MIGRATION_ONLY MSP_BOOTSTRAP_ONLY=1 MSP_BOOTSTRAP_STATE="$j/state" bash "$j/bootstrap.sh"
 d=$(cat "$j/state")
+[[ -z $(docker ps --format '{{.Ports}}' | grep -E '(0\.0\.0\.0|\[::\]|:::)') ]] || { echo 'The test database is open to the network, so this stops here.' >&2; exit 1; }
 
 echo 'Installing the web app and the server. This takes a few minutes.'
 git archive HEAD package.json pnpm-lock.yaml apps/web backend scripts/ci | tar xf - -C "$j/src"

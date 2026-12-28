@@ -5,7 +5,8 @@
   call answers 503), "down_before_write" (the same, once the last read before the write is served), "down_after_write"
   (the same, once a write has been applied and read back), "revoked"
   (the app's owner took back access: the connection is gone), "applied_then_silent" (the write is applied and never answered) and
-  "silent" (the write is received, never applied and never answered).
+  "silent" (the write is received, never applied and never answered). "no_analysis" leaves the app alone: the model doesn't
+  answer the Play's own analysis step.
 * The language model: an OpenAI-compatible endpoint with fixed rules. It may only
   choose a product tool from the words it was given; it holds no Goal, run or
   approval identity and never sees the fixture's state.
@@ -155,6 +156,9 @@ class Model(BaseHTTPRequestHandler):
                 {"flagged": False, "categories": {}, "category_scores": {}}]})
         if not self.path.endswith("/chat/completions"):
             return self.reply(503, {"error": {"message": "no such model in this fixture"}})
+        if FAULT["mode"] == "no_analysis" and any(t.get("function", {}).get("name") == "freshservice_tickets_get" for t in body.get("tools") or []):
+            FAULT["seen"].append({"at": time.time(), "method": "POST", "path": "model"})
+            return self.reply(503, {"error": {"message": "the model is down"}})
         text, call = decide(body)
         MODEL.append({"tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
                       "format": bool(body.get("response_format")), "stream": bool(body.get("stream"))})

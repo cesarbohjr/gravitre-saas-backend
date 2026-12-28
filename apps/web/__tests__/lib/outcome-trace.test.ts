@@ -40,6 +40,13 @@ describe("one run's trace: proposed, decided, confirmed, measured", () => {
     expect([t.confirmed.state, t.confirmed.text]).toEqual(["unknown", "Not confirmed. The change may or may not have been made"])
   })
 
+  it("a run that stopped partway never says nothing was changed", () => {
+    const t = trace({ status: "partial_success", approvalStatus: "approved", approvals: [{ approvalId: "a1", status: "approved" }],
+      stopReason: { reason: "partly_done", message: "x" } })
+    expect([t.confirmed.state, t.confirmed.text]).toEqual(["unknown", "Stopped partway. A change may have been made"])
+    expect(t.measured.text).toBe("Not counted")
+  })
+
   it("a verified ticket update is confirmed with its receipt, but is not an SLA result", () => {
     const t = trace({ approvalStatus: "approved", approvals: [{ approvalId: "a1", status: "approved" }], verifiedOutcomes: [effect("success")] })
     expect([t.decision.state, t.decision.text]).toEqual(["done", "Approved"])

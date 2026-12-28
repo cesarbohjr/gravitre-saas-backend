@@ -46,6 +46,15 @@ describe("run outcome story", () => {
     expect(outcomeCheck({ loading: false, error: false, effects: [], hasProjection: false }).value).toBe("None reported")
   })
 
+  it("never says every step finished when a completed run has a step that didn't", () => {
+    expect(runExecutionLead("completed", steps("completed", "failed", "completed"))).toBe(
+      "2 of 3 steps finished. “Step 2” failed, and the run carried on without it.")
+    expect(runExecutionLead("completed", steps("completed", "skipped"))).toBe("1 of 2 steps finished. 1 step was skipped.")
+    expect(runExecutionLead("completed", steps("completed", "failed", "skipped", "skipped"))).toBe(
+      "1 of 4 steps finished. “Step 2” failed, and the run carried on without it. 2 steps were skipped.")
+    expect(runExecutionLead("completed", steps("completed", "pending"))).toBe("1 of 2 steps finished.")
+  })
+
   it("never says every step finished when an inconclusive run has a step that didn't", () => {
     expect(runExecutionLead("verification_inconclusive", steps("completed", "completed", "failed")))
       .toBe("“Step 3” couldn't be confirmed. 2 of 3 steps finished before that.")

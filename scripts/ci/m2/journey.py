@@ -15,6 +15,8 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
                              else makes the same change meanwhile
     journey.py partial       a workflow's first change is made and the connector is lost before its second; the failed
                              step is then retried in Web; and a control
+    journey.py goal-partial  a saved Goal's approved change is made and the connector is lost before the next step; the server
+                             restarts; the failed step is then retried in Web. Its Play is test-only (two_step_play.py)
     journey.py outsider      a stranger, and the reviewer working in another workspace, ask for the same Goal, run and approval
 
     journey.py customer      a new workspace, on the website: connect the service desk, set a measured goal, review its options,
@@ -25,7 +27,7 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
 
 Apart from that seed, database access here is read-only. Nothing in the product is patched except the two
-speech providers (server.py).
+speech providers (server.py) and, for goal-partial only, which steps the catalog's SLA Rescue has.
 """
 from __future__ import annotations
 
@@ -73,6 +75,7 @@ OWN_GOAL = "Reduce ticket resolution time by 15% this quarter"
 LEVEL = "Raise SLA compliance to 95%"
 PARTLY = "Part of this run was done before it stopped."
 OUTCOME = "latest run was approved and has finished"
+TWO_STEP = "goal-partial"  # The case that runs the test-only two-step Play.
 PLAY, WRITE = "sla-rescue", "freshservice.tickets.update_status"
 RECOVERY_THRESHOLD_MINUTES, RECOVERY_INTERVAL_S = 5, 60
 http = httpx.Client(timeout=180, trust_env=False)
@@ -165,7 +168,8 @@ class Stack:
                "STALE_RUN_RECOVERY_INTERVAL_SECONDS": str(RECOVERY_INTERVAL_S),
                "STALE_RUN_RECOVERY_THRESHOLD_MINUTES": str(RECOVERY_THRESHOLD_MINUTES),
                "VOICE_PIPECAT_ENABLED": "true",
-               "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK)}
+               "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK),
+               **({"M2_TWO_STEP_PLAY": "1"} if sys.argv[1] == TWO_STEP else {})}
         self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=ROOT / "backend",
                                     env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
                                     **as_user("M2_API_USER"))
@@ -1128,7 +1132,7 @@ def waiting_goal(label: str) -> dict:
     return {**case, "run": started["runs"][0]["run_id"]}
 
 
-def approve_and_read(label: str, case: dict, *, meanwhile=None) -> dict:
+def approve_and_read(label: str, case: dict, *, meanwhile=None, once_ended=None) -> dict:
     """The reviewer approves the waiting run in Web. Once it ends, everything Core stored and all three surfaces are read."""
     run, before = case["run"], len(writes_of(case))
     page = browser(case, "approve", run, background=True)
@@ -1141,7 +1145,11 @@ def approve_and_read(label: str, case: dict, *, meanwhile=None) -> dict:
     seen: dict = {"ids": {k: case[k] for k in ("goal", "revision", "org", "run")}, "ended": ended,
                   "web_approval": json.loads((OUT / "web-approve.json").read_text()),
                   "provider": http.get(f"{STUB}/_m2/state").json()["fault"]}
+    if once_ended:
+        once_ended()
     fault(None)
+    if seen["provider"]["mode"] == "no_analysis":
+        time.sleep(65)  # The product stops calling a failing model for a minute.
     # The answer to "how is my goal": Voice as spoken, then the Goal, run and Chat pages.
     seen["voice"] = speak(case, case.get("ask", ASK))["delivered"]
     seen["web"] = browser(case, "outcome", run)
@@ -1276,6 +1284,19 @@ def timeout(stack: Stack) -> None:
     case = waiting_goal("control")  # The same Goal and approval with the app answering.
     completes("control", approve_and_read("control", case), None)
 
+    # The change doesn't use the Play's analysis, so it is made when the analysis fails. The page must not say every step finished.
+    case = waiting_goal("no_analysis")
+    fault("no_analysis")
+    seen = approve_and_read("no_analysis", case)
+    check("the_analysis_failed_and_the_run_carried_on", bool(seen["provider"]["seen"])
+          and sorted((s["status"], s["error_code"] or "") for s in seen["steps"])
+          == [("completed", "")] * 3 + [("failed", "agent_analysis_optional")], seen["steps"])
+    completes("no_analysis", seen, None)
+    shown = {r: seen["web"][r]["run"] for r in ("reviewer", "requester")}
+    check("the_run_page_names_the_step_that_failed", all(
+        re.search(r"3 of 4 steps finished\. “[^”]+” failed, and the run carried on without it\.", text)
+        and not re.search(r"All 4 steps finished|every step finished", text, re.I) for text in shown.values()), shown)
+
 
 def workflow_run(case: dict, workflow: str) -> str:
     """Started the way the workflow page does. It waits for approval, and nothing has been sent."""
@@ -1365,6 +1386,78 @@ def partial(stack: Stack) -> None:
     check("run_again_opens_a_new_run_that_waits_for_approval", again["run_id"] not in {run, control} and len(writes_of(case)) == made
           and [(r["status"], r["approval_status"], r["trigger_type"]) for r in fresh] == [("pending_approval", "pending_approval", "manual")],
           [again, fresh])
+
+
+def goal_partial(stack: Stack) -> None:
+    """A saved Goal whose approved change is made and whose next step then fails. The Play is test-only (two_step_play.py)."""
+    case = waiting_goal("two_steps")
+    run, org = case["run"], case["org"]
+
+    def stored() -> dict:
+        row, = rows("SELECT definition_snapshot, parameters->'play' AS play, triggered_by::text AS requester FROM workflow_runs WHERE id=%s", run)
+        return {**row, "ids": [r["play_run_id"] for r in runs_of(case)]}
+
+    started = stored()
+    check("the_goal_started_it_with_one_approved_write", started["play"]["objective_id"] == case["goal"]
+          and started["definition_snapshot"]["_core_objective_binding"]["scope"]["revision_id"] == case["revision"]
+          and started["definition_snapshot"]["_core_objective_binding"]["arguments"] == {
+              "connector_id": case["connector"], "ticket_id": 4242, "status": 4}
+          and started["requester"] == case["requester"]["id"] and len(started["ids"]) == 1, started["play"])
+
+    def restart() -> None:
+        stack.kill()
+        stack.start()
+
+    fault("down_after_write")
+    seen = approve_and_read("goal_partial", case, once_ended=restart)
+    check("the_change_was_made_and_the_next_step_failed", seen["ended"]["status"] == "partial_success"
+          and [w["body"].get("status") for w in seen["writes"]] == [4] and seen["ticket"] == 4
+          and [(r["status"], r["committed"]) for r in seen["receipts"]] == [("completed", True)]
+          and [(s["status"], s["error_code"]) for s in seen["steps"]] == [("completed", None), ("failed", "connector_unavailable")], seen)
+    check("the_goal_still_points_to_this_run", seen["linked"] is not None and seen["linked"]["approvalStatus"] == "approved"
+          and seen["linked"]["status"] == "partial_success" and [r["run_id"] for r in seen["runs"]] == [run], [seen["linked"], seen["runs"]])
+    said = pages(seen)
+    shown = {r: seen["web"][r]["run"] for r in ("reviewer", "requester")}
+    check("every_surface_says_it_was_partly_done_after_the_restart", all(PARTLY in text for text in said.values()), said)
+    check("both_people_see_which_steps_finished", all("Some work finished, some did not. 1 of 2 steps finished." in t for t in shown.values()), shown)
+    check("the_goal_page_never_denies_the_change", all("A change may have been made" in seen["web"][r]["goal"] and "before any confirmed" not in
+          seen["web"][r]["goal"] for r in ("reviewer", "requester")), {r: seen["web"][r]["goal"] for r in seen["web"]})
+    check("no_surface_claims_the_goal_or_run_finished", not [k for k, v in {**said, **shown}.items() if re.search(
+        r"has finished|run finished|status is completed|All 2 steps finished|the steps finished|verified success|Verified so far", v, re.I)], [said, shown])
+
+    # The app is back. The finished change can't be asked for again, and nothing continues until an administrator asks.
+    where = "SELECT id::text, status, error_code FROM workflow_steps WHERE run_id=%s ORDER BY step_index"
+    first, second = rows(where, run)
+    refused = call("POST", f"/api/runs/{run}/steps/{first['id']}/retry", case["requester"], org=org, body={}, ok=None)
+    check("the_finished_change_cannot_be_retried", refused.status_code == 400 and "not retryable" in refused.text, refused.text[:300])
+    copied = call("POST", f"/api/runs/{run}/retry", case["reviewer"], org=org, body={}, ok=None)
+    check("the_goal_run_is_not_copied_outside_its_goal", copied.status_code == 409 and "started from a Goal" in copied.text, copied.text[:300])
+    stranger = person("outsider")
+    denied = call("POST", f"/api/runs/{run}/steps/{second['id']}/retry", stranger, org=org, body={}, ok=None)
+    check("someone_without_access_cannot_continue_it", denied.status_code in (403, 404), denied.text[:300])
+    time.sleep(RECOVERY_INTERVAL_S + 15)
+    check("nothing_continues_by_itself", len(writes_of(case)) == 1 and rows(where, run) == [first, second], rows(where, run))
+
+    # Only the step that failed runs, in the same run, with what it was first given and under the same approval.
+    def activity_reads() -> list[int]:
+        return [r["ticket_id"] for r in fixture()["reads"] if r["resource"] == "activities" and r["connection_id"] == case["connection"]]
+
+    reads = len(activity_reads())
+    seen["retried_in_web"] = browser(case, "retry", run)
+    done = EVIDENCE["continued"] = {
+        "run": runs_of(case), "steps": rows(where, run), "writes": [w["body"].get("status") for w in writes_of(case)],
+        "receipts": [(r["status"], r["committed"]) for r in receipts_of(case)], "reads": activity_reads()[reads:],
+        "approvals": [a["row"]["approver_id"] for a in approvals_of(case)], "voice": speak(case, ASK)["delivered"],
+        "web": browser(case, "outcome", run)}
+    save()
+    check("only_the_unfinished_step_ran", [(r["run_id"], r["status"]) for r in done["run"]] == [(run, "completed")]
+          and done["steps"][0]["id"] == first["id"] and [s["status"] for s in done["steps"]] == ["completed"] * 2
+          and done["writes"] == [4] and done["receipts"] == [("completed", True)]
+          and done["reads"] == [4242] and seen["retried_in_web"]["posts"] == 1, [done, seen["retried_in_web"]])
+    check("it_kept_its_inputs_and_its_approval", stored() == started and done["approvals"] == [case["reviewer"]["id"]], done["approvals"])
+    check("every_surface_says_it_finished", OUTCOME in done["voice"] and "approval status is approved" in pages(done)["chat"]
+          and all("Run finished" in done["web"][r]["goal"] and "All 2 steps finished." in done["web"][r]["run"] for r in ("reviewer", "requester"))
+          and not any(PARTLY in text for text in pages(done).values()), pages(done))
 
 
 # ---------------------------------------------------------------- someone from another workspace asks for the same things
@@ -1596,6 +1689,10 @@ def seed() -> None:
     sys.path.insert(0, str(ROOT / "backend"))
     from supabase import create_client
 
+    if TWO_STEP in sys.argv[2:]:
+        import two_step_play
+
+        two_step_play.install()
     from app.marketplace.seed_catalog import list_catalog_assets
     from app.marketplace.seed_service import fetch_publisher_id, upsert_catalog_asset
 
@@ -1618,7 +1715,7 @@ def main() -> None:
         else:
             {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
              "revoked": lambda: revoked(stack), "sync": sync,
-             "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack), "partial": lambda: partial(stack), "outsider": lambda: outsider(stack),
+             "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack), "partial": lambda: partial(stack), TWO_STEP: lambda: goal_partial(stack), "outsider": lambda: outsider(stack),
              "customer": lambda: customer(stack), "hands-on": lambda: hands_on(stack)}[sys.argv[1]]()
         EVIDENCE.setdefault("result", "PASS")
     except BaseException as exc:

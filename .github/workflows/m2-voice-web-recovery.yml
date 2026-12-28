@@ -27,6 +27,7 @@ on:
       - 'backend/app/services/response_composer.py'
       - 'backend/app/services/task_classifier.py'
       - 'backend/app/services/tool_service.py'
+      - 'backend/app/workflows/branching.py'
       - 'backend/app/workflows/execution_engine_runtime.py'
       - 'backend/app/workflows/repository.py'
       - 'apps/web/lib/api-error-message.ts'
@@ -78,6 +79,7 @@ jobs:
           - { name: unavailable, args: unavailable }
           - { name: timeout, args: timeout }
           - { name: partial, args: partial }
+          - { name: goal-partial, args: goal-partial }
           - { name: outsider, args: outsider }
           - { name: customer, args: customer }
           - { name: timing, args: normal 20 }

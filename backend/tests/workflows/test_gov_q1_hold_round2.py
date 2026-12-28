@@ -555,6 +555,27 @@ def test_a_retry_is_refused_when_a_later_step_lost_its_input():
     assert _retry_beside(steps, edges=[("a", "b")], configs=needs)["kept"] == set()  # it was never given
 
 
+@pytest.mark.parametrize("said", ['{{summary}} == "urgent"', 'summary == "urgent"', "$summary contains urgent", "$Summary == urgent",
+                                  "steps.b.ok and params.summary == urgent", "not (Parameters.Summary.first == urgent)"])
+@pytest.mark.parametrize("where", ["expression", "condition", "paths", "named_paths"])
+def test_a_retry_is_refused_when_the_result_replaced_a_value_a_later_condition_reads(said, where):
+    """Without it the run would take the other branch, and make that branch's change."""
+    steps = [_step("a", {}, "failed", 0), _step("c", {}, "pending", 1), _step("w", {}, "pending", 2)]
+    config = {"paths": {"paths": [{"id": "yes", "condition": said}, {"id": "no", "is_default": True}]},
+              "named_paths": {"paths": {"yes": said}}}.get(where, {where: said})
+    edges = [("a", "c"), ("c", "w")]
+    refused = _retry_beside(steps, edges=edges, configs={"c": config}, parameters={"summary": "0 of 1 done"})
+    assert "replaced the value it was given for summary" in refused
+    assert _retry_beside(steps, edges=edges, configs={"c": config})["kept"] == set()  # it was never given
+
+
+@pytest.mark.parametrize("said", ['$status == "summary"', "steps.summary.ok", "input.summary == urgent", '$priority == "$summary"', "(("])
+def test_a_retry_goes_ahead_when_a_condition_only_mentions_the_name(said):
+    steps = [_step("a", {}, "failed", 0), _step("c", {}, "pending", 1)]
+    assert isinstance(_retry_beside(steps, edges=[("a", "c")], configs={"c": {"expression": said}},
+                                    parameters={"summary": "0 of 1 done", "status": "open"}), dict)
+
+
 # ---------------------------------------------------------------- #7 runtime status writes
 
 

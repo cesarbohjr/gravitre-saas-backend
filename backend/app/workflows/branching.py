@@ -294,6 +294,30 @@ class _Parser:
         raise ConditionError(f"Expected a value but found {value!r}")
 
 
+def condition_inputs(config: dict[str, Any], parameters: dict[str, Any]) -> set[str]:
+    """Run inputs a condition step names, in every form ``_resolve_word`` reads."""
+    expressions = [config.get("expression"), config.get("condition")]
+    expressions += [path["condition"] for path in normalize_paths(config.get("paths"))]
+    by_lower = {str(key).lower(): key for key in parameters}
+    named: set[str] = set()
+    for expression in expressions:
+        try:
+            tokens = _tokenize(str(expression or ""))
+        except ConditionError:
+            continue  # the evaluator reports an unreadable condition itself
+        for word in (value for kind, value in tokens if kind == "word"):
+            head, *rest = word.split(".")
+            if head.startswith("$"):
+                head = head[1:]
+            elif head.lower() in {"params", "parameters"} and rest:
+                head = rest[0]
+            elif head not in parameters:
+                continue
+            if head in parameters or head.lower() in by_lower:
+                named.add(head if head in parameters else by_lower[head.lower()])
+    return named
+
+
 def evaluate_condition(expression: Any, ctx: ConditionContext) -> bool:
     """Evaluate a path condition. Empty conditions are true."""
     text = str(expression or "").strip()

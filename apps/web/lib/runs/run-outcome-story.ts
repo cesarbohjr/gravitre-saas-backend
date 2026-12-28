@@ -82,7 +82,12 @@ export function runExecutionLead(status: string, steps: StoryStep[]): string {
 
   switch (key) {
     case "completed":
-      return total ? `All ${plural(total, "step")} finished.` : "The run finished."
+      // A run can complete although an optional step failed or was skipped: say which.
+      return !total ? "The run finished." : [
+        stepsDone.trim(),
+        failedStep ? `“${failedStep.name}” failed, and the run carried on without it.` : "",
+        skipped ? `${plural(skipped, "step")} ${skipped === 1 ? "was" : "were"} skipped.` : "",
+      ].filter(Boolean).join(" ")
     case "partial_success":
       return `Some work finished, some did not. ${finished} of ${plural(total, "step")} finished. Check which ones before you run anything again, so a change isn’t made twice.`
     case "awaiting_approval":

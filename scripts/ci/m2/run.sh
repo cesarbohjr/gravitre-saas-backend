@@ -4,8 +4,8 @@
 # stack that qualify-msp-first-client.sh bootstraps. Slice 3: Voice drops and
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
-# its first change and then loses the app before its second. Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh recovery | reconnect | denial | revoked | unavailable | timeout | partial | outsider | customer | normal N | sync
+# its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
+# Usage: run.sh recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -66,7 +66,7 @@ sudo chmod -R g+w "$j/src/apps/web" "$j/out" "$j/home"
 sudo find "$j/out" "$j/home" -type d -exec chmod 2770 {} +
 
 nodebin=$(dirname "$(command -v node)")
-if [[ $1 == recovery || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == outsider || $1 == customer ]]; then
+if [[ $1 == recovery || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer ]]; then
   eval "$(python - "$d/config/local.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))
@@ -94,7 +94,7 @@ journey() {
     "$j/venv/bin/python" "$j/src/scripts/ci/m2/journey.py" "$@"
 }
 rc=0
-journey seed
+journey seed "$1"
 journey "$@" || rc=$?
 sudo cp "$j/out/evidence.json" "$evidence/evidence.json" || rc=1
 sudo chown "$(id -u)" "$evidence"/*

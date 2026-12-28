@@ -144,6 +144,9 @@ It starts the same local stack as the CI journeys, prints where the sign-ins and
 - **Windows 11:** run it in Ubuntu in WSL 2, and use Chrome and NVDA in Windows at `http://localhost:3000`.
 - **Mac:** the setup needs Linux on Intel or AMD, so it does not run directly on a Mac. Run it on a Linux or Windows computer, then on the Mac open `ssh -N -L 3000:localhost:3000 <that computer>` and use Safari at `http://localhost:3000`.
 - Neither has been tried on a tester's computer yet.
+- **Is plain HTTP enough? For G1 to G7, yes.** Nothing in the pass rule or the Master Plan asks for HTTPS here, and no step uses the microphone, the one feature that would need it. The older matrix asked for a hosted workspace; the owner replaced that with this local setup on 2026-12-28. Safari has not been tried against it. If sign-in fails there, stop and record the row as BLOCKED. Voice on a device and the signed Desktop app do need HTTPS addresses, and none exist.
+- **It runs the development server.** Its floating developer button can be read out. It is not part of the product, so note it but don't count it.
+- **Starting and stopping.** Setting up needs the internet and takes about ten minutes. The database listens on this computer only; the script stops if it does not. The sheet with the test sign-ins is deleted at the end.
 
 **Rehearsal (2026-12-28, not a result).** A script went through G1 to G7 in Chromium on Linux, by mouse, without a screen reader. The setup works and the system recorded A rejected, B run once and confirmed, the approver removed and C still waiting. It found that Settings, Team listed only the signed-in person, so G7 could not be done. That is fixed. It says nothing about what a tester will hear.
 

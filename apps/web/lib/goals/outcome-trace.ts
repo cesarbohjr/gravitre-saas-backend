@@ -75,7 +75,8 @@ function confirmed(run: LedgerRun): TraceStep {
     case "run_finished":
       return { ...base, state: "unknown", text: "No confirmed change" }
     case "interrupted":
-      return { ...base, state: "stopped", text: "Stopped before any confirmed change" }
+      // Some steps finished, and Core's linked run doesn't say whether one of them made a change.
+      return { ...base, state: "unknown", text: "Stopped partway. A change may have been made" }
     case "inconclusive":
       return { ...base, state: "stopped", text: "Checked, couldn't be confirmed" }
     case "paused":
