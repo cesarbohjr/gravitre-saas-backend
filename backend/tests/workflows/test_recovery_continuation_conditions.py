@@ -338,7 +338,7 @@ def test_c_the_queue_serialises_jobs_of_one_run():
 
     # The claim script passes over a job whose org:run already has a live owner; the Redis tests in
     # tests/workers prove it stays queued and is handed out once that owner is done.
-    assert "not (key and redis.call('HGET', KEYS[4], key))" in workflow_queue._CLAIM
+    assert "not (key and redis.call('HGET', KEYS[9], key))" in workflow_queue._CLAIM
 
 
 # (f) ---------------------------------------------------------------------------------------------------------
