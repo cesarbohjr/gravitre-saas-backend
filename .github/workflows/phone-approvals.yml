@@ -1,0 +1,44 @@
+# The Approvals page's own interaction test at desktop and phone width: review before Approve, focus moving to the
+# details, and no decision sent by the review tap, a double tap or a held key. Local fixtures; the backend's own
+# tests cover who may approve.
+name: Approvals page interactions
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/phone-approvals.yml'
+      - 'e2e/front-journey/approval-unconfirmed.spec.ts'
+      - 'apps/web/app/(app)/approvals/**'
+      - 'apps/web/components/approvals/**'
+permissions:
+  contents: read
+jobs:
+  interactions:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.22.0'
+      - name: Install the locked packages and Chromium
+        run: |
+          npm install -g --silent pnpm@10.28.0
+          pnpm install --frozen-lockfile --ignore-scripts --silent
+          pnpm --dir apps/web install --frozen-lockfile --ignore-scripts --silent
+          node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Run the interactions
+        run: |
+          node node_modules/@playwright/test/cli.js test -c playwright.front-journey.config.ts --trace off --project=desktop-chromium --project=mobile-chromium approval-unconfirmed
+          git rev-parse HEAD 'HEAD^{tree}' | tee e2e/front-journey/results/source.txt
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: approval-interactions-${{ github.sha }}
+          path: e2e/front-journey/results/
+          if-no-files-found: error
+          retention-days: 90
