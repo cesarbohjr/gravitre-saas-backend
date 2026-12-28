@@ -3127,3 +3127,50 @@ Already recorded and reused as they are: Voice interruption 300 ms p95 (founder 
 - **Two things still make a deletion fail with a server error:** marketplace payouts, and a trained model version made by a member who has no other workspace.
 
 [Full backend 52403050788](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52403050788) PASS, all ten parts, on `db4fd9a7`: the directory-removal and unpaid-workspace fixes.
+
+### Speed scorecard: first complete result · 2026-12-28
+
+**Measured, not scored: the limits below still need the founder's approval.** [Run 52401569647](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52401569647) on `15f19a9b` / `5e2e97ff`, [raw timings](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52401569647/artifacts/18095977608). Every attempt answered, none timed out, none left out. The model and app are stand-ins with a fixed pace, on one CI machine: no browser, microphone, speaker, real provider or Voice interruption. An earlier [run 52394549907](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52394549907) on `453fc854` FAILED from faults in the test script; its text and Voice times agree with these.
+
+| Seconds, p50 / p95 | Alone | Beside a busy workspace |
+|---|---|---|
+| Text, simple: first useful words | 1.43 / 1.47 | 1.85 / 2.63 |
+| Text, simple: complete answer | 3.32 / 3.45 | 3.95 / 4.74 |
+| Text, from evidence: first useful words | 4.25 / 4.38 | 4.42 / 4.60 |
+| Text, from evidence: complete answer | 4.78 / 4.89 | 5.27 / 5.85 |
+| Voice, typed transcript to first useful audio (not physical speech) | 1.69 / 1.76 | 1.81 / 1.89 |
+| Voice, transcript to last audio | 4.39 / 4.50 | 4.78 / 5.39 |
+| Work: plan ready, p50 / slowest | 0.29 / 0.31 | 0.31 / 0.36 |
+| Work: approval to first action, p50 / slowest | 0.07 / 0.11 | 0.08 / 0.20 |
+| Work: first action to verified result, p50 / slowest | **10.56 / 10.64** | **10.66 / 10.97** |
+
+20 attempts for each text and Voice row, 6 for each work row. The person's fixed 5-second wait before approving is in none of them. Voice said a filler after 0.61 s; it isn't counted.
+
+- **Largest delay: first action to verified result.** The app answered for 0.75 s and the model for 1.02 s of 10.6 s. Two causes were seen in the timeline. The product allowed one call at a time to each connected app, then one a second, so a run waited about 1 to 1.6 s before each later call. And the stand-in refused every embedding request, so the product's own retries were timed; that part is the test's fault, now corrected.
+- **Next largest: an answer from evidence.** 3.5 of its 4.25 s is ten model calls, six of them one after another.
+- **Existing goals, not claimed as met here.** Voice 500 ms p50 to a meaningful reply: this synthetic path takes 1.69 s, over the goal before any device or provider is added. Plan-only 5 s p50: plan ready in 0.29 s without Voice. Interruption 300 ms p95: not measured here, NOT PASSED.
+
+| Proposed limit, p95 with these stand-ins. NOT APPROVED | Proposal |
+|---|---|
+| Simple text: first useful / complete | 2.5 s / 5 s |
+| Text from evidence: first useful / complete | 5 s / 8 s |
+| Plan ready to review | 2 s |
+| Approval to first action, no queue | 2 s (already in the approved M3-01 target) |
+| First action to verified result, one approved change | 8 s |
+| Any of these beside a busy workspace | 1.5 times the same time alone, as approved for reads in M3-01 |
+
+### M3-03/07: rejected runs give their charge back, through a killed server. PASS · 2026-12-28
+
+**PASS, 16 of 16 checks, on `9521a29b` / `403803df`.** [Run 52406547377](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52406547377), [evidence](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52406547377/artifacts/18098235372). This is the first CI proof of the founder's rejection rule. Synthetic, one restart on one CI machine, with `USAGE_ATOMIC_ENABLED` and `STALE_RUN_RECOVERY_ENABLED` on.
+
+- **Rejected runs.** 416 busy runs were charged and 414 of them rejected: 416 charges and 414 reversals in each of the two tables, one each. The 2 still waiting for a decision keep their charge until they are decided.
+- **Cut off by the kill.** The approved run that had not begun, and the start whose charge was saved, each have +1 and -1. The start whose charge was not saved has nothing. A later sweep repeated none of it.
+- **A write already sent.** One write, one uncertain receipt, one of each charge; held for a person and not sent again.
+- Down 20 seconds; everything settled in 5 minutes 16 seconds with a 5-minute limit set for this test. Another workspace could neither see nor act on the interrupted runs.
+
+### M3-05/08: deletion rehearsal, first two tries. NOT PASSED · 2026-12-28
+
+- [Run 52406547508](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52406547508) on `9521a29b` stopped in the test's own set-up, before any check.
+- [Run 52408195153](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52408195153) on `8fdbd285` ([evidence](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52408195153/artifacts/18096488872)): the owner's deletion worked, and a member, a stranger and a legal hold were refused. It then stopped because two rows in each audit table still named the workspace. From the source, these look like the partner's own entries for linking and approving that client, which name it by ID. That run didn't save whose rows they were, so this is not proven.
+- The test now saves those rows and allows only these two entries, only in the partner's workspace. It also goes on after a miss. Everything after that check, the restore included, is still unproven in CI.
+- **Open for the 90-day decision.** A partner's own audit history keeps a deleted client's ID for as long as the partner's workspace exists.
