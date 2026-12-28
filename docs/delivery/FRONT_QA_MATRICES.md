@@ -71,6 +71,8 @@ Local automated results (separate engines, build-backed) are in `FRONT_T4_VERIFI
 - **NVDA-FF:** NVDA with Firefox.
 - **NVDA-Ch:** NVDA with Chrome.
 
+**Amendment, 2026-12-28 (owner decision, before any run).** VO-mac and NVDA-Ch are required for the first private pilot. VO-iOS and NVDA-FF move to broader launch validation. Reason: the pilot is limited in scope. No cell, criterion or flow is removed, and every cell stays NOT RUN. See [`PRIVATE_PILOT_CHECKLIST.md`](PRIVATE_PILOT_CHECKLIST.md).
+
 | # | Flow | VO-mac | VO-iOS | NVDA-FF | NVDA-Ch | Prerequisite missing |
 |---|---|---|---|---|---|---|
 | S1 | Sign in and pick a workspace | NOT RUN | NOT RUN | NOT RUN | NOT RUN | devices, tester, hosted accounts |

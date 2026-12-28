@@ -129,9 +129,9 @@ above for the named build.
 
 Added 2026-12-27 for M2-16b. **Owner: Front.** A person runs this with a real screen reader. If no machine, tester or address is available the row stays **BLOCKED**; it is not passed or waived. Automated checks and simulated screen readers do not count.
 
-**Pairings (owner direction, 2026-12-28).** Start with whichever is available: NVDA 2025.x with Chrome on Windows 11, or VoiceOver with Safari on macOS 15 or later. Record the pairing actually used. A pass on one is not a pass on the other, and a desktop pass is not a phone pass.
+**Pairings (owner decision, 2026-12-28).** The first pilot needs **both**: NVDA 2025.x with Chrome on Windows 11, and VoiceOver with Safari on macOS 15 or later. Either may be run first. A pass on one is not a pass on the other, and a desktop pass is not a phone pass.
 
-**iPhone and NVDA with Firefox: NOT RUN, scope not decided.** `FRONT_QA_MATRICES.md` section 2 (2026-12-09) lists both. The current plan names neither, but it does not drop them: FRONT-005 puts responsive mobile web, the supported browser engines and accessibility before launch, and no document lists supported browsers and screen readers. Both stay in scope until the owner decides.
+**Moved to broader launch validation, both NOT RUN:** VoiceOver with Safari on iPhone, and NVDA with Firefox ESR. They are not passed and not dropped. The scope and the commitments checked are in [`PRIVATE_PILOT_CHECKLIST.md`](PRIVATE_PILOT_CHECKLIST.md#3-screen-readers).
 
 **Build.** The exact M2 candidate named in `m1-gap-ledger.md`, on the tester's own computer, with synthetic people and data. No hosting and no new accounts. From a clean checkout of that commit:
 
@@ -185,3 +185,5 @@ Pass: every step completes by keyboard, every control has a name, role and state
 |---|---|---|---|---|---|
 | NVDA with Chrome, Windows | none named | | | | **BLOCKED**: Front has not named a tester or a Windows 11 PC |
 | VoiceOver with Safari, macOS | none named | | | | **BLOCKED**: Front has not named a tester or a Mac |
+| VoiceOver with Safari, iPhone (broader launch) | | | | | **NOT RUN** |
+| NVDA with Firefox ESR, Windows (broader launch) | | | | | **NOT RUN** |

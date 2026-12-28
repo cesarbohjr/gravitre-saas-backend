@@ -2752,11 +2752,13 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 
 | Gate | Platforms | Tester and machine | Build and origin | Smallest next step, and who |
 |---|---|---|---|---|
-| Screen reader (M2-16b) | Whichever is available first: NVDA with Chrome on Windows 11, or VoiceOver with Safari on a Mac. Record the one used. iPhone VoiceOver and NVDA with Firefox: **NOT RUN**, still in scope until the owner decides | One screen-reader user on their own computer | `scripts/ci/m2/hands-on.sh` with the candidate commit, on that computer. No hosting or new accounts. A Mac needs a second Linux or Windows computer to run the setup | Front: name the tester and the computer |
+| Screen reader (M2-16b) | **Both:** NVDA with Chrome on Windows 11, and VoiceOver with Safari on a Mac. iPhone VoiceOver and NVDA with Firefox ESR moved to broader launch validation (owner decision, 2026-12-28), both **NOT RUN** | A screen-reader user per pairing, on their own computer | `scripts/ci/m2/hands-on.sh` with the candidate commit, on that computer. No hosting or new accounts. A Mac needs a second Linux or Windows computer to run the setup | Front: name the testers, a Windows 11 PC and a Mac |
 | Signed desktop (M2-17) | Windows 10 and 11 x64; macOS 11 or later on Apple silicon and Intel | One tester with four clean machines | Windows installer signed with a code-signing certificate; macOS disk image signed with a Developer ID and notarized; test web and API addresses | Owner: get the two certificates and confirm which systems are in scope |
 | Voice on devices (VD-2, VD-3, VD-4) | The phone or computer the owner names for launch | One tester and that device, with its own microphone and speaker | The same test address, with speech providers approved for the test | Owner: name the device and approve the provider use, which is paid |
 | Desktop microphone (VD-5) | As M2-17 | As M2-17 | The signed desktop build | Waits for M2-17 |
 | After deployment or launch (VD-1, VD-6, VD-7) | As their own criteria say | | | Not due yet, and not passed |
+
+**First private pilot (owner decision, 2026-12-28).** Freshservice ticket status is the only change allowed. HubSpot, Salesforce, Jira and Zendesk changes are out, and reading is decided separately for each app. The scope, the participant text and an unpublished draft clarification of the public pages are in [`PRIVATE_PILOT_CHECKLIST.md`](PRIVATE_PILOT_CHECKLIST.md). This changes no M2 row, waives nothing and is not release approval.
 
 **Independent review (M2-21).** Owner direction, 2026-12-27:
 - The reviewer is a separate, read-only AI reviewer that wrote none of the changes and produced none of the evidence. Agents that reviewed slices 1 to 5 suggested fixes along the way, so M2 uses a new one.
