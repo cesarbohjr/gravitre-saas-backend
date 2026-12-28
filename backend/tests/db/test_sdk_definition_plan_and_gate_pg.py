@@ -306,6 +306,10 @@ def test_definition_only_connector_is_planned_then_gated_in_run(monkeypatch, dec
                       VALUES (%s,%s,%s,%s,'hash',%s,%s,'execute','pending_approval',%s,1,%s,'pending_approval',%s,%s)""",
                    (RUN, ORG, WF, str(uuid4()), ENVIRONMENT, ENV_ID, REQUESTER, Jsonb(["admin", "owner"]),
                     Jsonb(definition), Jsonb(parameters)))
+        for index, planned in enumerate(definition["steps"]):  # The start saves every step before anyone can approve.
+            db.execute("""INSERT INTO workflow_steps(run_id,org_id,step_id,step_index,step_name,step_type,status)
+                          VALUES (%s,%s,%s,%s,%s,%s,'pending')""",
+                       (RUN, ORG, planned["id"], index, planned["name"], planned["type"]))
 
         # The model behind the analysis step: a deterministic stub that selects the first record the provider holds.
         selection = {"deal_id": next(iter(provider[ACCOUNT])), "properties": {"next_step": "Call the champion"}}
@@ -319,7 +323,8 @@ def test_definition_only_connector_is_planned_then_gated_in_run(monkeypatch, dec
             return db.execute("SELECT status, approval_status, parameters FROM workflow_runs WHERE id=%s", (RUN,)).fetchone()
 
         def steps():
-            return db.execute("SELECT step_id, status FROM workflow_steps WHERE run_id=%s ORDER BY step_index",
+            # Steps that were worked on; before that each is only planned.
+            return db.execute("SELECT step_id, status FROM workflow_steps WHERE run_id=%s AND status <> 'pending' ORDER BY step_index",
                               (RUN,)).fetchall()
 
         def receipts():

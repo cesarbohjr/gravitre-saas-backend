@@ -197,6 +197,10 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
                       VALUES (%s,%s,%s,%s,'hash',%s,%s,'execute','pending_approval',%s,1,%s,'pending_approval',%s,%s)""",
                    (RUN, ORG, WF, str(uuid4()), ENVIRONMENT, ENV_ID, REQUESTER, Jsonb(["admin", "owner"]),
                     Jsonb(definition), Jsonb(parameters)))
+        for index, planned in enumerate(definition["steps"]):  # The start saves every step before anyone can approve.
+            db.execute("""INSERT INTO workflow_steps(run_id,org_id,step_id,step_index,step_name,step_type,status)
+                          VALUES (%s,%s,%s,%s,%s,%s,'pending')""",
+                       (RUN, ORG, planned["id"], index, planned["name"], planned["type"]))
 
 
         async def analysis(*args, **kwargs):
@@ -224,7 +228,7 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
             assert calls == [READ]
             assert started.json()["status"] == "failed", started.text
             assert terminal[0][0] == "failed"
-            assert db.execute("SELECT step_id, status FROM workflow_steps WHERE run_id=%s", (RUN,)).fetchall() == [
+            assert db.execute("SELECT step_id, status FROM workflow_steps WHERE run_id=%s AND status <> 'pending'", (RUN,)).fetchall() == [
                 ("sla-ticket-context", "failed")]
             return
         assert calls == [READ, ACTIVITY], (calls, started.text)

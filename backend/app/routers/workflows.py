@@ -3299,6 +3299,10 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=objective_review.denied_detail(reason))
     else:
         _refuse_unless_run_approver(run, role)
+    from app.services.interrupted_start_recovery import CLOSED, never_set_up
+
+    if never_set_up(run, run.get("steps") or []):  # Its charge may never have been saved. It can still be rejected.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLOSED)
     try:
         insert_run_approval(
             client=client,

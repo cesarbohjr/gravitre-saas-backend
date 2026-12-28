@@ -52,7 +52,7 @@ async def test_actual_approve_route_claims_pending_run_once_then_durable_termina
             "run_type": workflows.RUN_TYPE_EXECUTE,
             "required_approvals": 1,
             "definition_snapshot": {"steps": [{"id": "s1", "type": "noop", "name": "Local noop"}]},
-            "parameters": {}, "environment": "synthetic", "steps": [],
+            "parameters": {}, "environment": "synthetic", "steps": [{"id": "row-1", "step_id": "s1", "status": "pending"}],
         }
 
     monkeypatch.setattr(workflows, "get_run_with_steps", current_run)

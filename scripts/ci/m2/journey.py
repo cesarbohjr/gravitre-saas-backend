@@ -162,7 +162,7 @@ class Stack:
                "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"], "SUPABASE_JWT_SECRET": CONFIG["JWT_SECRET"],
                "PUBLIC_APP_URL": "http://localhost:3000", "STRIPE_SECRET_KEY": "", "BILLING_RECONCILIATION_ENABLED": "false",
                "USAGE_SYNC_INTERVAL_SECONDS": "0",
-               # The release setting: a run's usage and its extra cost are saved together or not at all.
+               # Off unless set, and still to be turned on for a release: a run's usage and extra cost are saved together or not at all.
                **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] == "restart" else {}),
                **({"LOG_FORMAT": "json"} if sys.argv[1] == "speed" else {}),  # Each line then names its request.
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
@@ -1978,6 +1978,17 @@ def waiting_on(key: int) -> bool:
     return bool(rows("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=%s AND NOT granted", key))
 
 
+def charge_faults(runs: list[dict], charges: dict) -> list:
+    """Every charge belongs to one run and counts one; every run has one of each kind, or none if its start was cut off."""
+    faults = [["not one run's charge", table, c] for table, charged in charges.items() for c in charged
+              if sum(r["run_id"] in (c["key"] or "") for r in runs) != 1 or float(c["quantity"]) != 1]
+    for run in runs:
+        had = [sum(run["run_id"] in (c["key"] or "") for c in charged) for charged in charges.values()]
+        if had != [1, 1] and not (had == [0, 0] and run["status"] == "failed" and not run["steps"]):
+            faults.append(["run", run, had])
+    return faults
+
+
 def restart(stack: Stack) -> None:
     """The server is killed while one busy workspace, reads from others, a sent write and two unsaved charges are under way."""
     with ThreadPoolExecutor(4) as pool:
@@ -1995,6 +2006,9 @@ def restart(stack: Stack) -> None:
         begin(case)
         case["run"] = runs_of(case)[0]["run_id"]
     before = {name: charges_of(case) for name, case in (("writing", writing), ("waiting", waiting))}
+    check("both_waiting_goals_were_charged_once_to_begin_with", all(
+        [len(c) for c in before[name].values()] == [1, 1] and not charge_faults(all_runs(case), before[name])
+        for name, case in (("writing", writing), ("waiting", waiting))), before)
     hold_charges(landed, lost)
     http.post(f"{STUB}/_m2/hold", json={"armed": True})
 
@@ -2059,31 +2073,44 @@ def restart(stack: Stack) -> None:
         result["after"][name] = {"runs": all_runs(case), "charges": charges_of(case), "writes": len(writes_of(case)),
                                  "plays": rows("SELECT status, cardinality(workflow_run_ids) AS runs FROM play_runs WHERE org_id=%s", case["org"]),
                                  "same_start_again": [again.status_code, again.text[:400]]}
+    # A later sweep must not repeat anything either.
+    everything = lambda: {n: [writes_of(case), receipts_of(case), charges_of(case)] for n, case in enumerate(cases)}  # noqa: E731
+    settled = everything()
+    time.sleep(RECOVERY_INTERVAL_S + 15)
+    later = everything()
     made = all_runs(loud)
     keys = {table: [c["key"] or "" for c in charged] for table, charged in charges_of(loud).items()}
     per_run = {r["run_id"]: {t: sum(r["run_id"] in key for key in k) for t, k in keys.items()} for r in made}
     result["busy"] = {"runs": len(made), "by_status": {st: sum(r["status"] == st for r in made) for st in {r["status"] for r in made}},
                       **{t: len(k) for t, k in keys.items()}, "not_charged_once": [
-                          {**r, **per_run[r["run_id"]]} for r in made if set(per_run[r["run_id"]].values()) != {1}]}
+                          {**r, **per_run[r["run_id"]]} for r in made if set(per_run[r["run_id"]].values()) != {1}],
+                      "faults": charge_faults(made, charges_of(loud))}
+    back_at = killed_at + result["down_s"]
+    result["busy_served"] = {when: {to: sum(d[4] in (200, 201, 202) and within(d) for d in work.done) for to, work in (("reads", busy_reads), ("runs", busy_runs))}
+                             for when, within in (("before_the_kill", lambda d: d[3] < killed_at), ("after_the_restart", lambda d: d[1] > back_at))}
     save()
     print(json.dumps({k: v for k, v in result.items() if k != "load"}, indent=1), flush=True)
 
     check("the_kill_hit_a_sent_write_and_two_unsaved_charges", killed == -signal.SIGKILL and result["at_the_kill"]["writes"] == 1
           and result["at_the_kill"]["receipts"] != ["completed"] and all(len(x["runs"]) == 1 for x in result["left_behind"].values()),
           [result["at_the_kill"], result["left_behind"]])
+    check("nobody_heard_back_from_the_killed_requests", all(isinstance(x, str) for x in [result["cut_off"]["approval"], *result["cut_off"]["starts"]]), result["cut_off"])
+    check("the_other_workspace_was_busy_before_and_after", all(n["reads"] >= 100 and n["runs"] >= 20 for n in result["busy_served"].values()), result["busy_served"])
     kept = {name: {t: len(c) for t, c in x["charges"].items()} for name, x in result["left_behind"].items()}
     check("a_charge_is_saved_whole_or_not_at_all", kept == {"landed": {"usage_tracking": 1, "overage_usage": 1},
-                                                             "lost": {"usage_tracking": 0, "overage_usage": 0}}, kept)
-    check("an_unfinished_start_cannot_be_approved", early.status_code == 409 and not writes_of(lost), result["approving_an_unfinished_start"])
+                                                             "lost": {"usage_tracking": 0, "overage_usage": 0}}
+          and not charge_faults(result["after"]["landed"]["runs"], result["after"]["landed"]["charges"]), [kept, result["after"]["landed"]])
+    check("an_unfinished_start_cannot_be_approved", early.status_code == 409 and "stopped while this run was being set up" in early.text
+          and not writes_of(lost), result["approving_an_unfinished_start"])
     check("the_sent_write_is_not_repeated", result["writing"]["status"] == "flagged_for_review" and len(result["writing"]["writes"]) == 1
           and len(result["writing"]["receipts"]) == 1 and result["writing"]["charges"] == before["writing"], result["writing"])
     check("the_waiting_goal_finished_once", result["waiting"]["status"] == "completed" and result["waiting"]["writes"] == 1
           and result["waiting"]["receipts"] == ["completed"] and result["waiting"]["charges"] == before["waiting"], result["waiting"])
     check("unfinished_starts_were_closed_without_another_charge", all(
         [r["status"] for r in x["runs"]] == ["failed"] and not x["writes"] and x["charges"] == result["left_behind"][name]["charges"]
-        and all(p["status"] == "failed" for p in x["plays"]) for name, x in result["after"].items()), result["after"])
-    check("no_busy_run_was_charged_twice", all(n <= 1 for run_ in per_run.values() for n in run_.values()), result["busy"])
-    check("only_runs_cut_off_mid_start_went_uncharged", all(r["status"] == "failed" for r in result["busy"]["not_charged_once"]), result["busy"])
+        and [p["status"] for p in x["plays"]] == ["failed"] and x["same_start_again"][0] < 500 for name, x in result["after"].items()), result["after"])
+    check("each_busy_run_was_charged_once_or_cut_off_before_its_charge", not result["busy"]["faults"], result["busy"])
+    check("a_later_sweep_repeats_nothing", later == settled, [settled, later])
     check("the_busy_workspace_changed_nothing", not writes_of(loud) and not receipts_of(loud), [writes_of(loud), receipts_of(loud)])
     back = [d for d in others.done if d[1] > killed_at + result["down_s"] + 5]
     check("other_workspaces_were_served_again_after_the_restart", len(back) > 50 and all(d[4] == 200 for d in back),

@@ -116,6 +116,7 @@ def test_objective_approval_requires_eligible_distinct_reviewer(case, monkeypatc
             environment_name="synthetic", objective_environment_id=ENV,
         )
         run_id = str(run["id"])
+        repository.create_step(client, run_id, ORG, WRITE["id"], 0, WRITE["name"], WRITE["type"])  # As every start does.
 
         app = FastAPI()
         app.include_router(workflows.router)
@@ -231,6 +232,7 @@ def test_non_objective_run_keeps_existing_approval_behaviour(monkeypatch):
         run = repository.create_execute_run(
             client, ORG, WF, ACTOR, {"steps": [WRITE]}, {}, "hash", "pending_approval", "pending_approval",
             1, ["admin"], environment_name="synthetic")
+        repository.create_step(client, str(run["id"]), ORG, WRITE["id"], 0, WRITE["name"], WRITE["type"])
         app = FastAPI()
         app.include_router(workflows.router)
         app.dependency_overrides.update({
