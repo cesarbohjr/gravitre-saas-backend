@@ -57,6 +57,8 @@ test.describe("Run detail: interrupted step attempts (synthetic, branch-only con
     await expect(row.locator(".ov-pill")).toHaveText("Interrupted attempt")
     await expect(steps.locator(".ov-pill", { hasText: /^Running$/ })).toHaveCount(0)
     await expect(steps).toContainText("2 of 2")
+    // The sentence at the top counts the same steps: a run that recovered and finished isn't called unfinished.
+    await expect(page.locator("main")).toContainText("All 2 steps finished.")
     const note = row.getByTestId("interrupted-attempt-note")
     await expect(note).toContainText("This attempt stopped before it finished and isn't running.")
     await expect(note).toContainText("check that attempt's own status for what happened")

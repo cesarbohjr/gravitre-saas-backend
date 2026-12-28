@@ -1,8 +1,10 @@
 """Test only: SLA Rescue as two steps, so a Goal's run can end partly done.
 
 The approved status change comes first and a read of the ticket's activity second. Both are the published Play's own
-steps, in this process's copy of the catalog. The Goal start, the sealed approval of one exact write, the connector
-checks and the retry rules are the product's, unchanged. Nothing in the product can load this.
+steps, in this process's copy of the catalog. The product's code is unchanged, but its one-exact-write rule compares a
+run with the catalog's SLA Rescue, and that is what changes here. So this proves the Goal, the engine, the retry and the
+surfaces for a two-step Play. It doesn't show that the published Play can end this way: there the change is the last step.
+Nothing in the product can load this.
 """
 from __future__ import annotations
 

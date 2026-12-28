@@ -55,6 +55,13 @@ describe("run outcome story", () => {
     expect(runExecutionLead("completed", steps("completed", "pending"))).toBe("1 of 2 steps finished.")
   })
 
+  it("doesn't count an interrupted attempt that a later attempt replaced", () => {
+    expect(runExecutionLead("completed", steps("completed", "interrupted", "completed", "completed"))).toBe("All 3 steps finished.")
+    expect(runExecutionLead("completed", steps("completed", "interrupted", "failed"))).toBe(
+      "1 of 2 steps finished. “Step 3” failed, and the run carried on without it.")
+    expect(runExecutionLead("partial_success", steps("completed", "interrupted", "failed"))).toContain("1 of 2 steps finished.")
+  })
+
   it("never says every step finished when an inconclusive run has a step that didn't", () => {
     expect(runExecutionLead("verification_inconclusive", steps("completed", "completed", "failed")))
       .toBe("“Step 3” couldn't be confirmed. 2 of 3 steps finished before that.")

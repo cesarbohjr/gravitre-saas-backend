@@ -69,8 +69,10 @@ export function runArtKind(status: string): "timeline" | "timeline-failed" | "de
 const isDone = (s: string) => ["completed", "success"].includes(s.toLowerCase())
 
 /** One or two sentences about execution only. */
-export function runExecutionLead(status: string, steps: StoryStep[]): string {
+export function runExecutionLead(status: string, rows: StoryStep[]): string {
   const key = status.trim().toLowerCase()
+  // An interrupted attempt is history, replaced by a later attempt of the same step: it isn't a step of its own.
+  const steps = rows.filter((s) => s.status.toLowerCase() !== "interrupted")
   const total = steps.length
   const finished = steps.filter((s) => isDone(s.status)).length
   const skipped = steps.filter((s) => s.status.toLowerCase() === "skipped").length

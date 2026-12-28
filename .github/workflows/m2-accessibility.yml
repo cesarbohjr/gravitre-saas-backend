@@ -50,7 +50,7 @@ jobs:
         env:
           FJ_ENGINES: all
           PROJECT: ${{ matrix.project }}
-        run: node node_modules/@playwright/test/cli.js test -c playwright.front-journey.config.ts --trace off --project="$PROJECT" accessibility-axe keyboard-focus reflow
+        run: node node_modules/@playwright/test/cli.js test -c playwright.front-journey.config.ts --trace off --project="$PROJECT" accessibility-axe keyboard-focus reflow run-step-attempts
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

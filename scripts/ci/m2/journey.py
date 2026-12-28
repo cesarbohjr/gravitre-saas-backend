@@ -1416,6 +1416,7 @@ def goal_partial(stack: Stack) -> None:
           and [(s["status"], s["error_code"]) for s in seen["steps"]] == [("completed", None), ("failed", "connector_unavailable")], seen)
     check("the_goal_still_points_to_this_run", seen["linked"] is not None and seen["linked"]["approvalStatus"] == "approved"
           and seen["linked"]["status"] == "partial_success" and [r["run_id"] for r in seen["runs"]] == [run], [seen["linked"], seen["runs"]])
+    check("the_goal_gets_no_credit_for_it", not seen["linked"].get("verifiedOutcomes"), seen["linked"])
     said = pages(seen)
     shown = {r: seen["web"][r]["run"] for r in ("reviewer", "requester")}
     check("every_surface_says_it_was_partly_done_after_the_restart", all(PARTLY in text for text in said.values()), said)
