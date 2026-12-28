@@ -95,3 +95,5 @@ The draft does not mention the private pilot, remove any app, or change what is 
 ## Mandatory hands-on checkpoint before the pilot
 
 The pilot remains **NOT OPEN**. M2 is certified only for the independently accepted synthetic engineering scope. After separately authorized deployment and before any pilot access, Front must pass both desktop screen-reader pairings, Desktop must pass signed install and update with session retention, and Voice must complete the applicable device checks under their original criteria (including 300 ms p95 for interruption). Keep all deferred outcomes unpassed until verified. Integration records exact-build results and obtains independent review before pilot opening. No production change, paid use, or live data is authorized by this record. See [the M2 decision](m1-gap-ledger.md#m2-certified-for-the-engineering-scope-only--2026-12-28-utc).
+
+Testers: use the [plain-language hands-on test guide](PILOT_HANDS_ON_TEST_GUIDE.md) for systems, steps, expected results, and what to record.
