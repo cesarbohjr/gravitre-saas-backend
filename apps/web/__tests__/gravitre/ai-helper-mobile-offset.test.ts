@@ -106,7 +106,7 @@ describe("GravitreAIHelper — mobile offset does not collide with MobileBottomN
       "max-md:[:root:has([data-gravitre-mobile-action-dock])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+76px)]",
     )
     expect(button.className).toContain(
-      "max-lg:[:root:has([data-testid=approval-mobile-actions])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+84px)]",
+      "max-lg:[:root:has([data-testid=approval-mobile-actions])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+142px)]",
     )
     // 76px reserves the existing 36px action + 24px padding + border + gap.
     expect(76).toBeGreaterThan(36 + 24 + 1)
@@ -170,8 +170,8 @@ describe("GravitreAIHelper — mobile offset does not collide with MobileBottomN
     expect(shell).toContain("scroll-pb-[calc(56px+env(safe-area-inset-bottom)+12px+68px)] md:scroll-pb-[88px]")
     expect(button.className).toContain("[:root:has([data-gravitre-mobile-action-dock])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+76px)]")
     expect(shell).toContain("[:root:has([data-gravitre-mobile-action-dock])_&]:scroll-pb-[calc(56px+env(safe-area-inset-bottom)+76px+68px)]")
-    expect(button.className).toContain("[:root:has([data-testid=approval-mobile-actions])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+84px)]")
-    expect(shell).toContain("[:root:has([data-testid=approval-mobile-actions])_&]:scroll-pb-[calc(56px+env(safe-area-inset-bottom)+84px+68px)]")
+    expect(button.className).toContain("[:root:has([data-testid=approval-mobile-actions])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+142px)]")
+    expect(shell).toContain("[:root:has([data-testid=approval-mobile-actions])_&]:scroll-pb-[calc(56px+env(safe-area-inset-bottom)+142px+68px)]")
   })
 
   it("stacks above MobileBottomNav (z-30) but below modal sheets and dialogs (z-50)", async () => {

@@ -7,14 +7,13 @@
  * AiWorkspace host owns the live useChat instance across routes.
  */
 
-import { GravitreMark } from "@/components/brand/gravitre-mark"
+import { NucleoChat } from "@/components/icons/nucleo/semantic"
 import { useCallback } from "react"
 import { motion } from "framer-motion"
 import useSWR from "swr"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { ADMIN_SIDEBAR_NAV, isSidebarItemActive } from "@/components/gravitre/sidebar-nav-config"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { GravitreOrb } from "@/components/gravitre/assistant/voice-presentation"
 import { cn } from "@/lib/utils"
 import { formatGravitreAiContextLabel, gravitreHelperStatusCopy } from "@/lib/gravitre-ai-context-label"
 import { GRAVITRE_AI_FLOAT_ENABLED } from "@/lib/ai-workspace-flags"
@@ -24,7 +23,6 @@ import {
   deriveGravitreHelperPresence,
   GRAVITRE_HELPER_PRESENCE_COPY,
   GRAVITRE_HELPER_PRESENCE_DOT,
-  type GravitreHelperPresence,
 } from "@/lib/gravitre-ai-presence"
 
 /**
@@ -87,11 +85,6 @@ export function routeContextLabel(pathname: string): string | null {
   return null
 }
 
-function helperOrbSpeaker(presence: GravitreHelperPresence): "user" | "agent" {
-  if (presence === "listening") return "user"
-  return "agent"
-}
-
 export function GravitreAIHelper() {
   const {
     pageContext,
@@ -139,10 +132,6 @@ export function GravitreAIHelper() {
     selectedLabel: pageContext.selected?.label,
   })
   const helperStatus = gravitreHelperStatusCopy(presence, copy.label, contextLabel)
-  const orbActive =
-    presence === "listening" ||
-    presence === "thinking" ||
-    presence === "executing"
 
   // Reopens at whatever mode the user left, rather than always forcing "float".
   // Someone who minimised from fullscreen used to come back to a small window.
@@ -180,7 +169,7 @@ export function GravitreAIHelper() {
             // Pack actions occupy the space directly above mobile navigation.
             // Match only while that bar is mounted, without shifting other routes.
             "max-md:[:root:has([data-gravitre-mobile-action-dock])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+76px)]",
-            "max-lg:[:root:has([data-testid=approval-mobile-actions])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+84px)]",
+            "max-lg:[:root:has([data-testid=approval-mobile-actions])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+142px)]",
             onBuilder
               ? "left-5 md:left-[calc(var(--np-sidebar-rail)+12px)] md:[:root:has([data-nav-expanded=true])_&]:left-[calc(var(--np-sidebar)+12px)]"
               : "right-5 md:right-6",
@@ -194,15 +183,9 @@ export function GravitreAIHelper() {
           aria-expanded={false}
         >
           <span className="relative flex size-9 shrink-0 items-center justify-center rounded-[9px] bg-[color:var(--g-brand)]/15 text-[color:var(--g-brand)]">
-            {orbActive ? (
-              <GravitreOrb
-                speaker={helperOrbSpeaker(presence)}
-                className="!h-9 !w-9"
-                amplitude={presence === "listening" ? 0.55 : 0.35}
-              />
-            ) : (
-              <GravitreMark title="" aria-hidden className="h-3.5 text-current" />
-            )}
+            {/* The closed button always reads as chat, also while Gravitre is busy: the dot below shows that.
+                The logo appears once the window is open. */}
+            <NucleoChat aria-hidden data-chat-icon="" className="h-4 w-4" />
             <span
               className={cn(
                 "absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[color:var(--g-frame)]",

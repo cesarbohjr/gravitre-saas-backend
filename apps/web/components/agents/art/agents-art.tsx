@@ -1,6 +1,7 @@
 "use client"
 
 import { useId, type ReactNode } from "react"
+import { GravitreBars } from "@/components/brand/gravitre-mark"
 import "./agents-art.css"
 
 /**
@@ -304,9 +305,7 @@ export function SourcesArt({ broken }: { broken: number }) {
         </g>
       ))}
       <rect x="168" y="100" width="64" height="64" rx="16" fill="#22272D" />
-      <rect x="182" y="116" width="36" height="7" rx="3.5" fill="#4CC27F" className="g-pulse" />
-      <rect x="182" y="129" width="28" height="7" rx="3.5" fill="#2E9E5B" className="g-pulse" style={{ animationDelay: "0.4s" }} />
-      <rect x="182" y="142" width="20" height="7" rx="3.5" fill="#1F7A4A" className="g-pulse" style={{ animationDelay: "0.8s" }} />
+      <GravitreBars x={180} y={120.5} width={40} className="g-pulse" />
       <path d="M232 140 C246 140 248 156 258 156" fill="none" stroke="#26282C" strokeWidth="3" strokeLinecap="round" />
       <rect x="254" y="150" width="12" height="12" rx="2" fill="#3B4048" />
       <Person x={276} shirt="#7C8F6B" bun={8}>

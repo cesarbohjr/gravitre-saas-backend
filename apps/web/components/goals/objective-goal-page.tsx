@@ -192,7 +192,7 @@ function NextStepBody({ action, onStart }: { action: NextAction; onStart: () => 
   return null
 }
 
-/** One next step: in the rail on wide screens, right after the number on narrow ones. */
+/** One next step: in the rail on wide screens, before the numbers on narrow ones. */
 function NextStepCard({ action, onStart, placement }: { action: NextAction; onStart: () => void; placement: "rail" | "inline" }) {
   const id = useId()
   return (
@@ -420,6 +420,8 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
               ) : null}
               {justSaved ? <p className="gl-status">Goal saved. Nothing has started yet.</p> : null}
               {statusNote ? <p className="gl-status">{statusNote}</p> : null}
+              {/* Phones: the decision comes before the numbers and the picture. */}
+              {action ? <NextStepCard action={action} onStart={goToPlan} placement="inline" /> : null}
               {data ? (
 <section className="gl-progress" aria-labelledby="goal-number">
                   <h2 id="goal-number" className="sr-only">
@@ -507,8 +509,6 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                 {error ? (
                   <WorkSectionErrorCard title="Could not refresh this goal" message="These are the last numbers Gravitre read. Try again for the latest." onRetry={() => void mutate()} />
                 ) : null}
-                {action ? <NextStepCard action={action} onStart={goToPlan} placement="inline" /> : null}
-
                 <ul className="gl-jump" aria-label="On this page">
                   <li>
                     <a href="#ledger">Runs</a>

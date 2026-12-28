@@ -63,6 +63,7 @@ import {
   approveOffered,
   cannotApproveNote,
   changeLine,
+  changeSummary,
   exactRequest,
   whatWillHappen,
   whoDecides,
@@ -512,6 +513,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       </WsPage>
     )
 
+  const dockChange = selected ? changeSummary(selected) : null
   return (
     <WsPage className={cn("dq", selected?.status === "pending" && "dq-has-dock")}>
       <header className="dq-head">
@@ -741,7 +743,16 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       {selected?.status === "pending" && canDecide(selected) ? (
         <div className="dq-dock" data-testid="approval-mobile-actions" data-gravitre-mobile-action-dock>
           {/* The dock stays on screen while the request may not: say what these buttons decide. */}
-          <p className="dq-dock-what">{changeLine(selected) ?? selected.title}</p>
+          <div className="dq-dock-what">
+            <p>
+              <b>What will change{dockChange && dockChange.lines.length > 1 ? (dockChange.partial ? " (first of several)" : ` (1 of ${dockChange.lines.length})`) : ""}:</b>{" "}
+              {dockChange?.lines[0] ?? dockChange?.note}
+              {dockChange?.lines.length === 1 && dockChange.note ? `. ${dockChange.note}` : ""}
+            </p>
+            <button type="button" className="ov-linkbtn" onClick={showDetails}>
+              Full details
+            </button>
+          </div>
           {canApprove(selected) ? (
             <button
               type="button"
@@ -891,6 +902,15 @@ function initialsOf(name: string): string {
   return (parts.length === 1 ? parts[0].slice(0, 2) : `${parts[0][0]}${parts[parts.length - 1][0]}`).toUpperCase()
 }
 
+/** Opens everything Gravitre knows about the request and moves there, so a keyboard or screen reader lands on it too. */
+function showDetails() {
+  const more = document.getElementById("approval-more-details")
+  if (more instanceof HTMLDetailsElement) more.open = true
+  const heading = document.getElementById("approval-details")
+  heading?.focus({ preventScroll: true })
+  heading?.scrollIntoView({ block: "start" })
+}
+
 function DetailPane({
   approval: a,
   now,
@@ -941,6 +961,7 @@ function DetailPane({
   const exact = exactRequest(a)
   const sla = slaLine(a, now)
   const change = changeLine(a)
+  const changes = changeSummary(a)
   const headline = change ?? a.title
   const planHeading = pending ? "What Gravitre will do" : a.status === "approved" ? "What was approved" : "What was asked for"
   const more = rows.filter((r) => MORE_TERMS.has(r.term))
@@ -1022,6 +1043,19 @@ function DetailPane({
         </p>
       ) : null}
       {busy ? <p role="status" className="dq-working">Saving your decision…</p> : null}
+      {pending ? (
+        <section className="dq-change" data-change-summary="" aria-label="What will change">
+          <h3>What will change</h3>
+          {changes.lines.length ? (
+            <ul>
+              {changes.lines.slice(0, 3).map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+              {changes.lines.length > 3 ? <li>And {changes.partial ? "at least " : ""}{changes.lines.length - 3} more</li> : null}
+            </ul>
+          ) : null}
+          {changes.note ? <p>{changes.note}</p> : null}
+          <button type="button" className="ov-linkbtn" onClick={showDetails}>See full details</button>
+        </section>
+      ) : null}
       <div className="dq-actions">
         {pending ? (
           <>
@@ -1119,7 +1153,7 @@ function DetailPane({
       </div>
 
       <section className="dq-plan">
-        <h3>{planHeading}</h3>
+        <h3 id="approval-details" tabIndex={-1}>{planHeading}</h3>
         {a.steps.length ? (
           <ol className="dq-steps" aria-label={planHeading}>
             {a.steps.map((st, i) => (
@@ -1151,7 +1185,7 @@ function DetailPane({
         ) : null}
       </section>
 
-      <details className="dq-raw">
+      <details className="dq-raw" id="approval-more-details">
         <summary>More details</summary>
         <div className="dq-cols">
           <section>

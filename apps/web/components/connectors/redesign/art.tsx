@@ -2,6 +2,7 @@
 
 import { useId, type CSSProperties } from "react"
 import { ProviderLogo } from "@/components/gravitre/provider-logo"
+import { GravitreBars } from "@/components/brand/gravitre-mark"
 import { hasProviderMark } from "@/lib/provider-registry"
 import { COVER_ICONS, coverFor, vendorLook, type CoverSpec } from "./vendor-look"
 
@@ -116,16 +117,6 @@ export function ConnectorCover({ vendor, category, spec }: { vendor?: string; ca
   )
 }
 
-function Logo({ x, y, scale }: { x: number; y: number; scale: number }) {
-  return (
-    <g transform={`translate(${x} ${y}) scale(${scale})`} fill="#19C37D">
-      <path d="M7 0h23l-4 6H3z" />
-      <path d="M5 8h22l-4 6H1z" />
-      <path d="M3 16h20l-4 6H0z" />
-    </g>
-  )
-}
-
 type TileState = "ok" | "bad" | "empty"
 
 /**
@@ -141,7 +132,7 @@ export function HubHeroArt({ tiles }: { tiles: [TileState, TileState, TileState]
     tiles.filter((t) => t === "ok").length === 1 ? "system" : "systems"
   }${tiles.includes("bad") ? " and one that needs attention" : ""}`
   return (
-    <svg role="img" aria-label={label} viewBox="-10 -50 340 290" preserveAspectRatio="xMidYMid slice" className="cn-art">
+    <svg role="img" aria-label={label} viewBox="-10 -50 340 274" preserveAspectRatio="xMidYMax slice" className="cn-art">
       <defs>
         <filter id={id("b")} x="-50%" y="-50%" width="200%" height="200%">
           <feGaussianBlur stdDeviation={19} />
@@ -191,7 +182,7 @@ export function HubHeroArt({ tiles }: { tiles: [TileState, TileState, TileState]
         )
       })}
       <rect x="178" y="66" width="56" height="52" rx="12" fill="#141513" />
-      <Logo x={188} y={78.8} scale={1.2} />
+      <GravitreBars x={188} y={81.7} width={36} />
       {tiles.includes("ok") ? (
         <g className="g-float">
           <circle cx="234" cy="64" r="10" fill="#2E9E5B" stroke="#F5F2EA" strokeWidth="3" />
@@ -237,7 +228,7 @@ export function FirstRunArt() {
         <circle className="g-mesh" cx="280" cy="210" r="70" fill="#EBDCC0" />
       </g>
       <rect x="196" y="58" width="78" height="72" rx="16" fill="#141513" />
-      <Logo x={211} y={76.4} scale={1.6} />
+      <GravitreBars x={211} y={80.2} width={48} />
       <rect x="186" y="84" width="12" height="20" rx="3" fill="#F5F2EA" stroke="#8A8985" strokeWidth="1.4" strokeDasharray="3 3" />
       <g transform="translate(108 0)">
         <rect x="-8" y="146" width="7" height="40" rx="3" fill="#26282C" />

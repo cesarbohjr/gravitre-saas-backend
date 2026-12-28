@@ -74,6 +74,8 @@ jobs:
       PLAYWRIGHT_E2E: '1'
       NEXT_PUBLIC_PLAYWRIGHT_E2E: '1'
       NEXT_TELEMETRY_DISABLED: '1'
+      # The pictures' fixed clock (FIXED_TIME in visual-baselines.spec.ts), so sample dates don't change daily.
+      E2E_SHOT_NOW: '2026-12-09T12:00:00Z'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

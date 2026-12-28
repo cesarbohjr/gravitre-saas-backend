@@ -2,6 +2,7 @@
 
 import { useId, type ReactNode } from "react"
 import { ArtFrame } from "@/components/agents/art/agents-art"
+import { GravitreBars } from "@/components/brand/gravitre-mark"
 import { providerLogoSrc } from "@/lib/provider-registry"
 import "./dashboard-art.css"
 
@@ -693,9 +694,7 @@ export function ConnectionsQueueArt({ broken, queued, apps }: { broken: boolean;
       <AppTile y={71} code={b} tone="green" />
       <AppTile y={117} code={c} tone={broken ? "amber" : "green"} />
       <circle cx="160" cy="86" r="16" fill="#141513" />
-      <g transform="translate(150.5 79.5) scale(0.63)">
-        <path d="M7 0h23l-4 6H3z M5 8h22l-4 6H1z M3 16h20l-4 6H0z" fill="#19C37D" />
-      </g>
+      <GravitreBars x={150.5} y={80.5} width={19} />
       <g className="g-float">
         <rect x="226" y="72" width="66" height="26" rx="13" fill="#FBF1DC" stroke="#D9D1C2" strokeWidth="1.5" />
         <circle cx="240" cy="85" r="4" fill="#19C37D" />

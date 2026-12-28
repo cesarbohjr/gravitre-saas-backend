@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import Image from "next/image"
 import useSWR from "swr"
+import { GravitreMark } from "@/components/brand/gravitre-mark"
 import { toast } from "@/components/agents/overlays/toast"
 import { Loader2 } from "lucide-react"
 import { organizationsApi, settingsApi, type WorkspaceDefaults } from "@/lib/api"
@@ -289,10 +290,7 @@ export function OrganizationSettings({
               {logoPreview ? (
                 <Image src={logoPreview} alt="Workspace logo" width={64} height={64} unoptimized />
               ) : (
-                <svg width="34" height="22" viewBox="0 0 34 22" aria-label="No logo yet">
-                  <path d="M4 4h26l-6 6H4z" fill="#4CC27F" />
-                  <path d="M10 12h20l-6 6H4z" fill="#2E9E5B" />
-                </svg>
+                <GravitreMark title="No logo yet" className="h-5" />
               )}
             </span>
             <div className="st-logo-side">

@@ -1,6 +1,6 @@
 "use client"
 
-import { GravitreMark } from "@/components/brand/gravitre-mark"
+import { NucleoChat } from "@/components/icons/nucleo/semantic"
 import { useEffect, useState, useCallback } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
@@ -113,7 +113,7 @@ export function CommandPalette({
 
         <CommandGroup heading="Quick actions">
           <CommandItem onSelect={() => runCommand(() => summonWorkspace())}>
-            <GravitreMark title="" aria-hidden className="mr-2 h-2.5" />
+            <NucleoChat aria-hidden data-chat-icon="" className="mr-2 h-4 w-4" />
             <span>Ask Gravitre</span>
           </CommandItem>
           <CommandItem onSelect={() => runCommand(() => router.push("/agents/new"))}>

@@ -43,6 +43,15 @@
 .gv-ws.dq .dq-card-copy p { margin: 8px 0 0; font-size: 16px; line-height: 1.5; color: var(--gv-muted); }
 .gv-ws.dq .dq-card-art { flex: 0 0 200px; width: 200px; aspect-ratio: 320 / 230; }
 
+/* Phones and tablets: the change is said before the buttons that approve it. Wide screens show the plan beside them. */
+.gv-ws.dq .dq-change { display: none; }
+@media (max-width: 1023px) {
+  .gv-ws.dq .dq-change { display: block; padding: 18px 16px; border-bottom: 1px solid var(--gv-subtle); }
+  .gv-ws.dq .dq-change h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+  .gv-ws.dq .dq-change ul { margin: 0; padding-left: 18px; list-style: disc; }
+  .gv-ws.dq .dq-change li, .gv-ws.dq .dq-change p { margin: 0 0 4px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+  .gv-ws.dq .dq-change button { min-height: 44px; }
+}
 .gv-ws.dq .dq-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 18px 28px; border-bottom: 1px solid var(--gv-subtle); background: var(--gv-card); }
 .gv-ws.dq .dq-actions .dq-more { margin-left: auto; }
 .gv-ws.dq .dq-lock { flex: 1 1 100%; margin: 0; font-size: 13px; color: var(--gv-muted); display: flex; align-items: center; gap: 8px; }

@@ -139,7 +139,8 @@
 .gv-ws .gl-next[data-placement="inline"] { display: none; }
 @media (max-width: 1023px) {
   .gv-ws .gl-next[data-placement="rail"] { display: none; }
-  .gv-ws .gl-next[data-placement="inline"] { display: block; }
+  .gv-ws .gl-next[data-placement="inline"] { display: block; margin: 14px 0 18px; padding: 16px; }
+  .gv-ws .gl-hero-art { order: 1; }
 }
 
 /* Mobile in-page nav, so the ledger, plan and evidence are one tap away without hiding any of them. */

@@ -3,6 +3,7 @@
  * Deterministic, shaped exactly like GET /api/metrics/home-reports.
  */
 import type { HomeReports } from "@/lib/dashboard/home-reports"
+import { shotNow } from "./e2e-shot-now"
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
@@ -16,7 +17,7 @@ function rng(seed: number) {
 
 export function homeReportsShotFixture(): HomeReports {
   const r = rng(11)
-  const today = new Date()
+  const today = new Date(shotNow())
   today.setHours(0, 0, 0, 0)
   const agents = [
     { key: "agt_lead_triage", name: "Inbound Lead Triage", model: "gpt-4o", lat: 3.1 },
@@ -57,7 +58,7 @@ export function homeReportsShotFixture(): HomeReports {
   }))
   return {
     range: "7d",
-    generatedAt: new Date().toISOString(),
+    generatedAt: new Date(shotNow()).toISOString(),
     weekly: false,
     totals: {
       runs,
@@ -82,7 +83,7 @@ export function homeReportsShotFixture(): HomeReports {
       failed: per[i] - Math.round(per[i] * 0.96),
       successRate: [97.5, 95.6, 93.9][i],
       latencyP50Sec: a.lat,
-      lastRunAt: new Date(Date.now() - [2, 14, 60][i] * 60000).toISOString(),
+      lastRunAt: new Date(shotNow() - [2, 14, 60][i] * 60000).toISOString(),
       spark: Array.from({ length: 12 }, () => Math.round(2 + r() * 8)),
     })),
     buckets,

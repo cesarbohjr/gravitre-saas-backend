@@ -598,7 +598,7 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
                     // plus its 60px height and an 8px gap; no band is painted.
                     "scroll-pb-[calc(56px+env(safe-area-inset-bottom)+12px+68px)] md:scroll-pb-[88px]",
                     "max-md:[:root:has([data-gravitre-mobile-action-dock])_&]:scroll-pb-[calc(56px+env(safe-area-inset-bottom)+76px+68px)]",
-                    "max-lg:[:root:has([data-testid=approval-mobile-actions])_&]:scroll-pb-[calc(56px+env(safe-area-inset-bottom)+84px+68px)]",
+                    "max-lg:[:root:has([data-testid=approval-mobile-actions])_&]:scroll-pb-[calc(56px+env(safe-area-inset-bottom)+142px+68px)]",
                   ),
             )}
           >

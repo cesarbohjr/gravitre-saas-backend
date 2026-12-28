@@ -15,6 +15,7 @@
 
 import shotActionCatalog from "./e2e-shot-action-catalog.json"
 import { MARKETPLACE_SHOT_FIXTURES } from "./e2e-shot-marketplace-fixtures"
+import { shotNow } from "./e2e-shot-now"
 import { homeReportsShotFixture } from "./e2e-shot-home-reports-fixture"
 
 const DEMO_ORG_ID = "00000000-0000-0000-0000-000000000001"
@@ -31,10 +32,11 @@ const T = (minutesAgo: number) =>
  * T()-based value renders as however far the pinned instant happens to be from
  * today ("5 months ago") and makes a fresh capture look abandoned. This is
  * evaluated server-side as the fixtures are serialised into the harness
- * bootstrap, so it is always current at capture time.
+ * bootstrap, so it is always current at capture time. Reviewed pictures set
+ * E2E_SHOT_NOW to the browser's fixed clock, so they don't change from day to day.
  */
 const AGO = (minutesAgo: number) =>
-  new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  new Date(shotNow() - minutesAgo * 60_000).toISOString()
 
 const supabaseUser = {
   id: "8f14e45f-ceea-467a-9f4c-2d5b1f0a3c21",

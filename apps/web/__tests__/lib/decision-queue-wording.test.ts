@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { approveOffered, cannotApproveNote, changeLine, normalizeApproval, policyCopy, slaLine, summarySentence, whatWillHappen, whoDecides } from "@/components/approvals/decision-queue/model"
+import { approveOffered, cannotApproveNote, changeLine, changeSummary, normalizeApproval, policyCopy, slaLine, summarySentence, whatWillHappen, whoDecides } from "@/components/approvals/decision-queue/model"
 
 const item = (over: Record<string, unknown> = {}) => normalizeApproval({ id: "run-1", status: "pending", title: "SLA Rescue", requested_by: "asker", ...over })
 
@@ -38,6 +38,50 @@ describe("whose decision a listed request is", () => {
   })
   it("the shared count never says the decisions are this person's", () => {
     for (const n of [0, 1, 3]) expect(Object.values(summarySentence(n, 0)).join(" ")).not.toMatch(/waiting on you/i)
+  })
+  describe("what will change, said above the phone buttons", () => {
+    const status = { text: "Set it", action: "freshservice.tickets.update_status", access: "write", arguments: { ticket_id: 4242, status: 4 } }
+    const agent = { text: "Decide", access: "read", may_change: true }
+    const run = (steps: unknown[], over = {}) => changeSummary(item({ gate_type: "execute", steps, ...over }))
+    const connector = (context: Record<string, unknown>, title = "Request") =>
+      changeSummary(item({ type: "connector", title, gate_type: context.gate_type, context, steps: [{ text: context.label ?? title, action: context.invoke_action, app: "hubspot", access: "write" }] }))
+
+    it("lists each planned change, and what an agent may change", () => {
+      const { lines, note } = run([status, agent])
+      expect(lines).toEqual([expect.stringContaining("4242"), expect.stringMatching(/^May change: Decide/)])
+      expect(note).toBeNull()
+    })
+    it("says so when a field is emptied", () => {
+      expect(run([{ text: "Update deal", access: "write", action: "hubspot.deals.update", arguments: { owner: null, note: "" } }]).lines[0]).toBe("Update deal. Owner: (empty) · Note: (empty)")
+    })
+    it("shows a chat request's app and values as one change", () => {
+      const { lines } = connector({ gate_type: "chat_connector_write", label: "Create contact", integration: "hubspot", invoke_action: "hubspot.contacts.create", parameters: { status: "awaiting_confirm", args: { email: "a@example.com", owner: null } } })
+      expect(lines).toEqual(["Create contact in HubSpot. Email: a@example.com · Owner: (empty)"])
+    })
+    it("says a field inside a group is emptied, and names the connected server", () => {
+      const { lines } = connector({ gate_type: "chat_connector_write", label: "Update deal", integration: "mcp", entity: "Acme tools", args: { properties: { owner: null, email: "a@example.com" }, tags: [] } })
+      expect(lines).toEqual(["Update deal in Acme tools. Properties: Owner: (empty); Email: a@example.com · Tags: (empty)"])
+    })
+    it("says a request marked as reading only lists no change", () => {
+      expect(changeSummary(item({ type: "connector", gate_type: "chat_connector_write", steps: [{ text: "Search contacts", access: "read" }] }))).toMatchObject({ lines: [], note: "This request is marked as reading only." })
+    })
+    it("puts an extension change in words, not its code", () => {
+      const { lines } = connector({ gate_type: "browser_extension_write", invoke_action: "hubspot.contacts.create", action: "hubspot.contacts.create", args: { email: "a@example.com", page_url: "https://x.example" } }, "Approve extension write: hubspot.contacts.create")
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toMatch(/HubSpot/)
+      expect(lines[0]).toContain("Email: a@example.com")
+      expect(lines[0]).not.toMatch(/contacts\.create|Approve extension|x\.example/)
+    })
+    it("says an extension workflow's own changes aren't listed", () => {
+      const s = connector({ gate_type: "browser_extension_workflow", workflow_name: "Refunds" })
+      expect(s).toEqual({ lines: ["Runs the workflow Refunds"], note: "This request doesn't list what that workflow changes.", partial: true })
+    })
+    it("never claims a full list when it may be cut, only read, out of date or missing", () => {
+      expect(run(Array(20).fill(status))).toMatchObject({ partial: true, note: expect.stringContaining("may be more") })
+      expect(run([{ text: "Read", access: "read" }]).note).toContain("only read")
+      expect(run([status], { plan_changed: true })).toMatchObject({ lines: [], note: expect.stringMatching(/^Nothing/) })
+      expect(run([]).note).toContain("doesn't say")
+    })
   })
   it("shows no change sentence when the plan doesn't say what changes", () => {
     expect(changeLine(item())).toBeNull()

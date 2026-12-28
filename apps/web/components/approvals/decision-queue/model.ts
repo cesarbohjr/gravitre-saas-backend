@@ -272,7 +272,8 @@ export function normalizeApproval(input: Raw): Approval {
       label: str(ctx.label),
       integration: str(ctx.integration),
       tool,
-      args: obj(ctx.args),
+      // A chat request keeps its values one level down.
+      args: obj(ctx.args) ?? obj(obj(ctx.parameters)?.args),
       impact: str(pick(ctx, "impact", "estimated_impact", "estimatedImpact")),
       riskLevel: riskOf(pick(ctx, "risk_level", "riskLevel")),
       riskDerived: Boolean(pick(ctx, "risk_derived", "riskDerived")),
@@ -560,6 +561,59 @@ export function changeLine(a: Approval): string | null {
   if (!writes.length || !writes[0].sentence || a.steps.some((s) => s.mayChange)) return null
   return writes.length === 1 ? writes[0].sentence : `${writes[0].sentence}, and ${writes.length - 1} more ${writes.length === 2 ? "change" : "changes"}`
 }
+
+/** The server lists at most this many steps of a run. */
+const LISTED_STEPS = 20
+
+/** Every part of a value, including the parts being emptied. */
+function wholeValue(value: unknown): string {
+  if (Array.isArray(value) && value.some((v) => v === null || typeof v === "object")) return value.map(wholeValue).join(", ")
+  if (isGroup(value) && Object.keys(value).length) return Object.entries(value).map(([key, v]) => `${humanize(key)}: ${wholeValue(v)}`).join("; ")
+  return displayValue(value) ?? "(empty)"
+}
+
+/** A value for the summary: a field being emptied is said, and long text is cut with a mark. */
+function summaryValue(key: string, value: unknown): string {
+  const shown = wholeValue(value)
+  return `${humanize(key)}: ${shown.length > 120 ? `${shown.slice(0, 120).trimEnd()}…` : shown}`
+}
+
+/**
+ * What approving would change, one line per action. Never says less than is known: what the request doesn't
+ * state, or only an agent will decide, is said to be so. `partial` means there may be more than is listed.
+ */
+export function changeSummary(a: Approval): { lines: string[]; note: string | null; partial: boolean } {
+  if (a.planChanged) return { lines: [], note: "Nothing. This request is out of date, so approving it can't start it.", partial: false }
+  if (a.gateType === "browser_extension_workflow")
+    return { lines: [`Runs the workflow ${a.context.entity || "named in this request"}`], note: "This request doesn't list what that workflow changes.", partial: true }
+  const mayChange = a.steps.filter((s) => s.mayChange).map((s) => `May change: ${s.text}. The agent decides this while it runs.`)
+  if (isWorkflowGate(a)) {
+    const writes = plannedWrites(a).map((w) => {
+      if (w.sentence) return w.sentence
+      const later = w.fromSteps.map(humanize)
+      return [w.name, w.inputs.map(({ key, value }) => summaryValue(key, value)).join(" · "), later.length ? `Set by an earlier step while it runs: ${later.join(", ")}` : ""].filter(Boolean).join(". ")
+    })
+    const lines = [...writes, ...mayChange]
+    const cut = a.steps.length >= LISTED_STEPS
+    const note = cut
+      ? `Only the first ${LISTED_STEPS} steps are listed, so there may be more changes.`
+      : lines.length ? null : a.steps.length ? "The listed steps only read. None of them makes a change." : NO_CHANGE_STATED
+    return { lines, note, partial: cut }
+  }
+  const { args, label, action, tool, integration } = a.context
+  const values = Object.entries(args ?? {}).filter(([key]) => !HIDDEN_ARG_KEYS.has(key)).map(([key, value]) => summaryValue(key, value)).join(" · ")
+  const inApp = (text: string, app: string | null) => (app && !text.toLowerCase().includes(app.toLowerCase()) ? `${text} in ${app}` : text)
+  const writes = a.steps.filter((s) => s.access === "write")
+  // One request is one action. Its step repeats the label, or the title when there is no label.
+  if (writes.length > 1) return { lines: [...writes.map((s) => inApp(s.text, s.app ? plainLabel(s.app) : null)), ...mayChange], note: values || null, partial: false }
+  if (a.steps.length && !writes.length && !mayChange.length) return { lines: [], note: "This request is marked as reading only.", partial: false }
+  const what = words(label || action || tool || writes[0]?.text || "")
+  if (!what) return { lines: mayChange, note: mayChange.length ? null : NO_CHANGE_STATED, partial: false }
+  const app = integration === "mcp" ? a.context.entity : integration ?? writes[0]?.app
+  return { lines: [[inApp(what, app ? plainLabel(app) : null), values].filter(Boolean).join(". "), ...mayChange], note: null, partial: false }
+}
+
+const NO_CHANGE_STATED = "This request doesn't say what it will change."
 
 /** Whose decision this is, in words. Only Core's own answer makes it personal. */
 export function whoDecides(a: Approval): string {
