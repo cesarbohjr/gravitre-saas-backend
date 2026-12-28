@@ -68,6 +68,7 @@ def offboarding() -> None:
     ticket = json.loads((Path(__file__).parents[3] / "backend/tests/services/fixtures/freshservice/ticket_view.json").read_text())["ticket"]["subject"]
     words = [j.STATEMENT, ticket]
     result["words_before"] = tables_holding(words)
+    j.reset_ticket()  # The other workspace resolved it, and a Goal is only planned for a ticket that is still open.
     gone = j.saved_goal()
     owner, org = gone["requester"], gone["org"]
     second = j.call("POST", "/api/organizations", owner, body={"name": "Second workspace"}, headers={"Idempotency-Key": str(j.uuid4())}).json()

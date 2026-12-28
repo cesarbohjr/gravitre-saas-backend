@@ -14,8 +14,11 @@
 """
 from __future__ import annotations
 
+import base64
 import json
+import random
 import re
+import struct
 import sys
 import threading
 import time
@@ -33,7 +36,17 @@ MODEL: list[dict] = []
 TIMES: list[float] = []
 # How long the model takes to its first word and for each word after it, and an app for each answer. Nothing by default;
 # the speed case sets them, so what the product adds can be told apart from what it waits for.
-PACE = {"first": 0.0, "word": 0.0, "app": 0.0}
+PACE = {"first": 0.0, "word": 0.0, "app": 0.0, "embed": 0.0}
+
+
+def embedded(text: str, size: int) -> list[float]:
+    """The same text always gets the same unit-length numbers; they carry no meaning."""
+    draw = random.Random(text)
+    raw = [draw.gauss(0, 1) for _ in range(size)]
+    length = sum(v * v for v in raw) ** 0.5
+    return [v / length for v in raw]
+
+
 APPS: list[dict] = []
 
 
@@ -163,6 +176,16 @@ class Model(BaseHTTPRequestHandler):
         if self.path.endswith("/moderations"):
             return self.reply(200, {"id": "m2", "model": "stand-in", "results": [
                 {"flagged": False, "categories": {}, "category_scores": {}}]})
+        if self.path.endswith("/embeddings") and PACE.get("embed"):  # Only where time is measured: a refusal makes the product retry.
+            began, texts = time.time(), body["input"] if isinstance(body["input"], list) else [body["input"]]
+            time.sleep(PACE["embed"])
+            data = []
+            for n, given in enumerate(texts):
+                vector = embedded(str(given), int(body.get("dimensions") or 1536))
+                data.append({"object": "embedding", "index": n, "embedding": base64.b64encode(struct.pack(f"<{len(vector)}f", *vector)).decode()
+                             if body.get("encoding_format") == "base64" else vector})
+            MODEL.append({"at": began, "until": time.time(), "about": "embedding"})
+            return self.reply(200, {"object": "list", "model": body.get("model"), "data": data, "usage": {"prompt_tokens": 1, "total_tokens": 1}})
         if not self.path.endswith("/chat/completions"):
             MODEL.append({"at": time.time(), "until": time.time(), "refused": self.path})
             return self.reply(503, {"error": {"message": "no such model in this fixture"}})

@@ -24,7 +24,7 @@ from uuid import uuid4
 import __main__ as j
 import httpx
 
-PACE = {"first": 0.4, "word": 0.02, "app": 0.15}
+PACE = {"first": 0.4, "word": 0.02, "app": 0.15, "embed": 0.05}
 SIMPLE = "Write one sentence thanking a colleague for closing a ticket."
 SLOW_APP_S = 2.0  # One provider call slower than this is named in the results.
 MIN_SAMPLES = {"p50_s": 5, "p95_s": 20, "p99_s": 100}  # As in turn_latency_trace.PERCENTILE_MIN_SAMPLES.
