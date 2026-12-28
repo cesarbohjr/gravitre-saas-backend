@@ -1,5 +1,6 @@
 # M3, not a capacity test: the server is killed while one workspace is busy, others are reading, an approved write has
 # been sent but not recorded, and two charges are being saved. Counts writes, receipts, usage and extra cost separately.
+# Every run the busy workspace rejects must also have given back its one charge.
 # Disposable stack, no hosted service.
 name: M3 server restart under load
 on:
