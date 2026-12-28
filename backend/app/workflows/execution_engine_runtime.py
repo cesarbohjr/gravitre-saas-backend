@@ -2210,6 +2210,11 @@ def _route_upstream_on_reject(
 ) -> tuple[str, list[dict], list[str], bool]:
     route_node = approval_context.get("reject_route_node_id")
     if not route_node or not _route_is_upstream(ctx.graph, route_node, str(paused_at)):
+        refused = {"approved": False, "decision": "rejected", "comment": comment, "approval_context": approval_context}
+        try:
+            _record_gate_decision(ctx, str(paused_at), refused, skipped=False)
+        except Exception as exc:  # noqa: BLE001 - the run stops either way
+            return _gate_record_failed(ctx, exc)
         return _finalize_run(
             ctx,
             final_status=RUN_STATUS_FAILED,

@@ -2882,7 +2882,7 @@ M3 is **OPEN**. This maps the [Master Plan M3 section](GRAVITRE_MASTER_PLAN.md#m
 
 | ID | Requirement | State | Owner |
 |---|---|---|---|
-| M3-01 | Agreed customer mix, load and numeric pass marks, set before testing | DRAFTED in the last entry of this ledger. Waiting for the founder | Integration drafts, founder approves |
+| M3-01 | Agreed customer mix, load and numeric pass marks, set before testing | AGREED 2026-12-28: the founder approved the draft as the engineering test target, not a launch promise or a deployment approval. Not yet run | Integration drafts, founder approves |
 | M3-02 | Sustained and burst capacity, slowest-request times, error rates | OPEN. CH-21 covers a small set of Goal reads only. Needs M3-01 | Integration |
 | M3-03 | Queue recovery | PARTIAL. Existing Redis tests cover a dead worker, expired claims and dead letters. Queue recovery also measured beside 5,000 waiting runs. A real server kill and restart under mixed load passed on `9abb2c7b`, with atomic billing on (see the restart entry) | Core |
 | M3-04 | A busy workspace does not degrade others | PARTIAL. Workflow runs take turns at a flat cost. One busy workspace no longer slows other workspaces' reads much: 41 ms alone, 64 ms beside it at p95 (was 51 and 534). Agent jobs and knowledge ingestion still take the oldest first | Core |
@@ -3013,7 +3013,7 @@ Founder decisions of 2026-12-28: keep Freshservice automatic start hidden and of
 - **Turn-taking for agent jobs, tradeoff measured on a disposable Postgres, draft not in the product.** Claim p95 / p99 with 10,000 waiting: oldest first 0.1 / 0.2 ms; turns 0.8 / 1.2 ms with 50 workspaces waiting and 12.7 / 13.7 ms with 1,000. 300,000 past jobs did not slow it. The effect on other database users has not been measured.
 - **Independent review.** Two read-only AI reviewers started by this session, neither an author. The first rejected the phone and queue changes for two defects (a double tap could approve; a new run could overtake an older one), then accepted them with the billing change. The second rejected the agent-job fix (an error could leave closed jobs unreported) and the deletion check (it missed work approved days later), then accepted both and the migration. The two small edits the first reviewer asked for with its acceptance, and the baseline script, were not re-reviewed. This is engineering review, not customer acceptance.
 
-### M3-01 draft for the founder. Not approved
+### M3-01: approved 2026-12-28 as the engineering test target, not a launch promise
 
 Already recorded and reused as they are: Voice interruption 300 ms p95 (founder gate, NOT PASSED); recovery point 15 minutes and recovery time 60 minutes ([runbook](../integration/workflow-dr-runbook.md) targets; no founder approval of them was found); chat first words 1.5 s p50 and 5 s p99 (alert defaults, not approved marks).
 
@@ -3092,3 +3092,38 @@ Already recorded and reused as they are: Voice interruption 300 ms p95 (founder 
 - **Open, offboarding.** If the directory first renames a person whose row has no sign-in and turns them off in a later request, they aren't found; it is only logged.
 - **Open, billing.** Stripe events are trusted in the order they arrive. A late "active" after a cancellation, or two paid subscriptions, can leave the wrong one stored. A first purchase also waits for its webhook, so someone may see "activated" a moment before access returns. Reading the live subscription before saving would close both.
 
+### M3 founder decisions: rejected runs, launch load, audit history · 2026-12-28
+
+1. **M3-07, rejected or cancelled before approval.** No execution charge: no allowance used, no extra cost, and a charge already recorded is taken back exactly once. AI used for planning or research keeps its own meter and is never charged again as execution. The rejection or cancellation stays in the audit trail.
+   - **Implemented; reviewed by a separate AI reviewer started by this session: ACCEPT.** `20261229150000`: the charge is taken back in the transaction that ends the run, whether the whole run was rejected or cancelled, or an approval step inside it was refused or went unanswered with nothing but approvals run before. A run that did any work keeps its charge; an unclear one is held. Tests on PostgreSQL PASS locally, including eight at once and races with a first step. The load and restart rehearsals now expect it for every rejected run. Not yet proven in CI; not on any managed database.
+   - **Held and refund_due charges are now reported** by the recovery sweep, every time, until someone records that they settled them. It runs only with `STALE_RUN_RECOVERY_ENABLED` on, which is a release condition. Still no screen for it, and no named owner for the alert.
+   - **Open.** If an earlier run is rejected after later ones went over the allowance, it is marked `refund_due` for a person, because the allowance isn't saved with a charge. A run approved and then failed before its first step, with no server stop, still keeps its charge.
+2. **M3-01/02, launch load.** The draft is approved as the M3 engineering target: 25 active workspaces, 50 people with a burst of 100, 10 runs a minute for an hour, one workspace queuing 200 in a minute, and every pass mark in it, including 1.5 times for a quiet workspace. The latest 1.56 is an improvement, **not a pass**. No launch promise and no deployment approval.
+3. **M3-05/08, audit history after a workspace is deleted.** Proposed default, for testing on development only: 90 days, minimal security audit metadata, no prompts, connector payloads or customer documents, restricted access, automatic expiry, and a restore must not bring deleted content back. **Not a production policy** until contractual requirements, scoped legal holds and separate billing-record rules are confirmed.
+
+### M3-07: charged, then killed before the first step. PASS · 2026-12-28
+
+**PASS, 16 of 16 checks, on `f593971e` / `4d4348d6`.** [Run 52401971702](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52401971702), [evidence](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52401971702/artifacts/18095531615). [Full backend 52401971646](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52401971646), all ten parts, PASS on the same commit. Synthetic, one restart on one CI machine.
+
+| At the kill | Afterwards: usage / extra cost |
+|---|---|
+| Approved and charged, first step not begun | +1 and -1 / +1 and -1. Closed, nothing sent |
+| Start cut off, charge saved | +1 and -1 / +1 and -1. Closed, nothing sent |
+| Start cut off, charge not saved | none / none. Closed, nothing sent |
+| Approved write sent, receipt not saved | One write, one receipt, one of each charge. Held for a person, not sent again |
+| 440 busy runs | 440 / 440, one each |
+
+- A later recovery pass repeated nothing. Another workspace could not see or act on the held runs in 50 requests. Down 12 seconds; settled in 5 minutes 10 seconds with a 5-minute limit set for this test.
+- An abandoned run is reversed, not resumed: resuming the original run after such a stop is not built. Proven only with `USAGE_ATOMIC_ENABLED` and `STALE_RUN_RECOVERY_ENABLED` on.
+- This is before the rejection rule above, so rejected busy runs still kept their charge here. The rehearsal now expects them back.
+
+### M3-05/08: what is left of a deleted workspace · 2026-12-28
+
+- **Implemented; reviewed by a separate AI reviewer started by this session: ACCEPT for development. Not proven in CI yet.** `20261229160000`, for development only. Deleting a workspace keeps each audit entry's action, person, resource and time for 90 days and nothing else. Nobody signed in can read it; the API can read but not change it; it expires daily by itself. An unreleased legal hold refuses the deletion in the database too.
+- **Two faults fixed on the way.** People who also belong to another workspace lost their profile when their first one was deleted; now it moves with them. Rows in tables not linked to the workspace stayed behind; they are now cleared, except three that hold only proof of erasure.
+- **Restore.** A backup from before the deletion does contain the workspace. `replay_workspace_deletions` carries the deletion out again with its original dates. 14 tests on PostgreSQL PASS locally, including a real dump and restore. A rehearsal on the full schema is added.
+- **Needed for release.** The migration goes in before the API that calls it. The list of deletions must be kept outside the database (the API logs each one), and no backup may be kept longer than 90 days.
+- **Open before 90 days can be a production policy.** Contractual requirements; holds that cover only part of a workspace; how long billing records stay, which still go with the workspace; revoking connected apps at the provider; files in object storage; logs and error tracking; sign-in accounts, with their address, of people who have no other workspace; the list of connected apps still to be cleaned up after, IDs only, kept until it is delivered.
+- **Two things still make a deletion fail with a server error:** marketplace payouts, and a trained model version made by a member who has no other workspace.
+
+[Full backend 52403050788](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52403050788) PASS, all ten parts, on `db4fd9a7`: the directory-removal and unpaid-workspace fixes.

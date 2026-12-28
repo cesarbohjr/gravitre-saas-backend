@@ -67,6 +67,15 @@ def close_unstarted_run(client: Any, run: dict[str, Any], message: str, actor: s
     return outcome
 
 
+def report_charges_for_a_person(client: Any) -> int:
+    """Say, every sweep until someone settles them, which ended runs still have a charge a person must decide on."""
+    rows = (client.table("run_charge_reversals").select("run_id,outcome").in_("outcome", ["refund_due", "held"])
+            .is_("settled_at", "null").order("created_at").limit(100).execute().data or [])
+    if rows:
+        logger.error("run_charges_need_a_person count=%s oldest_run_id=%s outcome=%s", len(rows), rows[0]["run_id"], rows[0]["outcome"])
+    return len(rows)
+
+
 def _close_run(client: Any, run: dict[str, Any], now: datetime) -> bool:
     return close_unstarted_run(client, run, CLOSED, ACTOR, now) in {"reversed", "nothing_charged", "refund_due", "held"}
 

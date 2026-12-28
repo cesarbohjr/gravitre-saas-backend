@@ -25,6 +25,8 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
     journey.py load N       M3 baseline, not a capacity test: N Goals in quiet workspaces on their own, then N beside one busy
                              workspace. Meanwhile a stranger and a cancelled Goal run are refused, and charges are counted
 
+    journey.py offboarding   an owner deletes a workspace that did real work; what is left; and a restored backup
+
     journey.py hands-on      three decisions, and the stack stays open for a person with a screen reader (hands-on.sh)
 
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
@@ -1937,9 +1939,10 @@ def load(stack: Stack, count: int) -> None:
                                **{key: spread([q[key] for q in got]) for key in (
                                    "started_late_s", "start_s", "human_wait_s", "approve_to_first_step_s", "approve_to_result_s", "processing_s")}}
                        for phase, got in samples.items()}
-    made = [r["id"] for r in rows("SELECT id::text FROM workflow_runs WHERE org_id=%s", loud["org"])]
-    keys = {table: [c["key"] or "" for c in charged] for table, charged in charges_of(loud).items()}
-    result["busy_charges"] = {"runs": len(made), **{t: len(k) for t, k in keys.items()}}
+    made, charged = all_runs(loud), charges_of(loud)
+    result["busy_charges"] = {"runs": len(made), "by_status": {st: sum(r["status"] == st for r in made) for st in {r["status"] for r in made}},
+                              **{t: {"entries": len(c), "add_up_to": sum(float(x["quantity"]) for x in c)} for t, c in charged.items()},
+                              "faults": charge_faults(made, charged)}
     save()
     print(json.dumps({k: result[k] for k in ("quiet", "busy", "busy_charges", "api_cores_used", "profile_exit", "waiting_or_running_after")}, indent=1), flush=True)
 
@@ -1953,8 +1956,7 @@ def load(stack: Stack, count: int) -> None:
     check("quiet_goals_started_on_schedule", all(q["started_late_s"] < 1 for q in every), [q["started_late_s"] for q in every])
     check("the_busy_workspace_kept_its_schedule", all(  # 95 in 100, finished by the time the schedule ended
         b["completed"] - b["unfinished_when_the_schedule_ended"] >= 0.95 * b["scheduled"] for b in result["busy"].values()), result["busy"])
-    check("each_busy_run_was_charged_once", all(len(k) == len(made) and all(sum(run in key for key in k) == 1 for run in made)
-                                                for k in keys.values()), result["busy_charges"])
+    check("a_rejected_run_gives_back_its_one_charge_and_any_other_keeps_it", made and not result["busy_charges"]["faults"], result["busy_charges"])
     check("the_busy_workspace_changed_nothing", not writes_of(loud) and not receipts_of(loud), [writes_of(loud), receipts_of(loud)])
     check("a_stranger_is_refused_under_load", told(result["stranger"]) and not untouched(watched, watched["run"]),
           [result["stranger"], untouched(watched, watched["run"])])
@@ -1982,15 +1984,16 @@ def waiting_on(key: int) -> bool:
 
 
 def charge_faults(runs: list[dict], charges: dict) -> list:
-    """Every entry belongs to one run and counts one. A run has one charge of each kind; one whose start was cut off
-    has none, or one that was taken back once."""
+    """Every entry belongs to one run and counts one. A run has one charge of each kind. One that ended before it began
+    has none, or one that was taken back once: always taken back if a person rejected it."""
     faults = [["not one run's entry", table, c] for table, charged in charges.items() for c in charged
               if sum(r["run_id"] in (c["key"] or "") for r in runs) != 1
               or float(c["quantity"]) != (-1 if (c["key"] or "").endswith(":reversal") else 1)]
     for run in runs:
         had = [sorted(float(c["quantity"]) for c in charged if run["run_id"] in (c["key"] or "")) for charged in charges.values()]
-        never = run["status"] == "failed" and not run["began"]
-        if had not in ([[[], []], [[-1, 1], [-1, 1]]] if never else [[[1], [1]]]):
+        back = [[-1, 1], [-1, 1]]
+        right = [[[1], [1]]] if run["began"] else {"failed": [[[], []], back], "cancelled": [back]}.get(run["status"], [[[1], [1]]])
+        if had not in right:
             faults.append(["run", run, had])
     return faults
 
@@ -2105,7 +2108,7 @@ def restart(stack: Stack) -> None:
     per_run = {r["run_id"]: {t: sum(r["run_id"] in key for key in k) for t, k in keys.items()} for r in made}
     result["busy"] = {"runs": len(made), "by_status": {st: sum(r["status"] == st for r in made) for st in {r["status"] for r in made}},
                       **{t: len(k) for t, k in keys.items()}, "not_charged_once": [
-                          {**r, **per_run[r["run_id"]]} for r in made if set(per_run[r["run_id"]].values()) != {1}],
+                          {**r, **per_run[r["run_id"]]} for r in made if set(per_run[r["run_id"]].values()) != {2 if r["status"] == "cancelled" else 1}],
                       "faults": charge_faults(made, charges_of(loud))}
     back_at = killed_at + result["down_s"]
     result["busy_served"] = {when: {to: sum(d[4] in (200, 201, 202) and within(d) for d in work.done) for to, work in (("reads", busy_reads), ("runs", busy_runs))}
@@ -2173,6 +2176,10 @@ def main() -> None:
             import speed
 
             speed.speed(stack, int(sys.argv[2]))
+        elif sys.argv[1] == "offboarding":
+            import offboarding
+
+            offboarding.offboarding()
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:

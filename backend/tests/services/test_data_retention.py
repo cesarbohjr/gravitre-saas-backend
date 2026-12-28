@@ -2,6 +2,7 @@
 legal hold and floors respected, archive written before anything is deleted."""
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 from datetime import UTC, datetime
@@ -71,9 +72,30 @@ def test_off_does_nothing_at_all():
     assert client.calls == []
 
 
-def test_scheduler_not_started_when_off(monkeypatch):
-    monkeypatch.setattr(sched, "get_settings", lambda: _settings(audit_retention_days=0))
-    assert sched.start_audit_retention_scheduler() is None
+@pytest.mark.parametrize("days, interval, waited, pruned", [(0, 60, 60, 0), (365, 60, 60, 1), (365, 0, 86400, 0)])
+def test_deleted_workspaces_expire_daily_even_when_retention_is_off(monkeypatch, days, interval, waited, pruned):
+    ran = []
+
+    async def sleep(seconds):
+        if "expired" in ran:
+            assert seconds == waited
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(sched, "shared_service_client", lambda *_a: None)
+    monkeypatch.setattr(sched, "expire_deleted_workspaces", lambda _client: ran.append("expired"))
+    monkeypatch.setattr(sched, "run_data_retention", lambda *_a: ran.append("pruned") or {})
+    monkeypatch.setattr(sched.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(sched._loop(_settings(audit_retention_days=days, telemetry_retention_days=0), interval))
+    assert ran == ["expired"] + ["pruned"] * pruned
+
+
+def test_a_failed_expiry_is_tried_again_and_stops_nothing():
+    class Down:
+        def rpc(self, *_a):
+            raise RuntimeError("no database")
+
+    assert sched.expire_deleted_workspaces(Down()) is None
 
 
 def test_plan_raises_to_floors_and_never_includes_guardrail_events():

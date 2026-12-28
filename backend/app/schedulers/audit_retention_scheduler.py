@@ -1,12 +1,13 @@
-"""Daily audit-log / telemetry retention (services/data_retention.py).
+"""Daily audit-log / telemetry retention (services/data_retention.py), and the end of deleted workspaces' audit entries.
 
-Off unless AUDIT_RETENTION_DAYS or TELEMETRY_RETENTION_DAYS is above 0. Dry run by
-default (AUDIT_RETENTION_DRY_RUN). The receipt row is a lease, so several replicas
+The second always runs, daily if the interval is 0: those entries carry their own 90-day date. The first is off unless
+AUDIT_RETENTION_DAYS or TELEMETRY_RETENTION_DAYS is above 0 and the interval is too. Dry run by default (AUDIT_RETENTION_DRY_RUN). The receipt row is a lease, so several replicas
 never prune at the same time.
 """
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from supabase import create_client
 
@@ -20,13 +21,27 @@ logger = get_logger(__name__)
 _INITIAL_DELAY_S = 300
 
 
+def expire_deleted_workspaces(client: Any) -> int | None:
+    """Remove what is left of workspaces deleted over 90 days ago. A failure is logged and tried again next time."""
+    try:
+        gone = int(client.rpc("expire_deleted_workspace_audit", {}).execute().data or 0)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("deleted_workspace_audit_expiry_failed error=%s", type(exc).__name__)
+        return None
+    logger.info("deleted_workspace_audit_expired workspaces=%s", gone)
+    return gone
+
+
 async def _loop(settings: Settings, interval: int) -> None:
     client = shared_service_client(settings, create_client)
+    prune, interval = interval > 0, interval if interval > 0 else 86400
     await asyncio.sleep(min(_INITIAL_DELAY_S, interval))
     while True:
+        await asyncio.to_thread(expire_deleted_workspaces, client)
         try:
-            receipt = await asyncio.to_thread(run_data_retention, client, settings)
-            logger.info("audit_retention_tick status=%s", receipt.get("status"))
+            if prune and retention_plan(settings):
+                receipt = await asyncio.to_thread(run_data_retention, client, settings)
+                logger.info("audit_retention_tick status=%s", receipt.get("status"))
         except Exception as exc:  # noqa: BLE001
             logger.warning("audit_retention_tick_failed error=%s", type(exc).__name__)
         await asyncio.sleep(interval)
@@ -35,13 +50,9 @@ async def _loop(settings: Settings, interval: int) -> None:
 def start_audit_retention_scheduler() -> asyncio.Task | None:
     try:
         settings = get_settings()
-        enabled = bool(retention_plan(settings))
         interval = int(getattr(settings, "audit_retention_interval_seconds", 86400) or 0)
     except Exception as exc:  # noqa: BLE001
         logger.warning("audit retention not started: %s", exc)
-        return None
-    if not enabled or interval <= 0:
-        logger.info("audit retention disabled (retention days 0 = keep forever)")
         return None
     return asyncio.create_task(_loop(settings, interval))
 

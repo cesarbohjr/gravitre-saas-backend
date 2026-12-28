@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
+from app.core.logging import get_logger
 from app.core.org_state_cache import invalidate_org_and_users, invalidate_org_state, invalidate_user_state
 
 from app.auth.dependencies import get_current_user, get_org_context, require_admin, require_capability
@@ -36,6 +37,7 @@ from app.services.org_member_invite_service import (
 from app.workflows.audit import write_audit_event
 from app.services.org_member_guard import assert_invite_role_allowed, assert_member_change_allowed, load_member
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/api/org", tags=["org"])
 organizations_router = APIRouter(prefix="/api/organizations", tags=["organizations"])
 
@@ -771,7 +773,10 @@ def delete_organization(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an owner can delete the organization")
     if reason := _reason_not_to_delete(client, org_id_str):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
-    client.table("organizations").delete().eq("id", org_id_str).execute()
+    # Keeps who did what for 90 days, without content, and removes the rest. The database refuses it under a legal hold.
+    deleted_at = client.rpc("delete_workspace", {"p_org_id": org_id_str, "p_deleted_by": current_user["user_id"]}).execute().data
+    # Outside the database on purpose: after a restore, this is the list of deletions to carry out again.
+    logger.warning("workspace_deleted org_id=%s deleted_by=%s deleted_at=%s", org_id_str, current_user["user_id"], deleted_at)
     invalidate_org_and_users(org_id_str, [current_user["user_id"]])
     return {"ok": True}
 

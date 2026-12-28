@@ -99,6 +99,11 @@ class _Db:
     def table(self, name):
         return _Query(self, name)
 
+    def rpc(self, name, params):
+        assert name == "delete_workspace"
+        self.deleted_by = params["p_deleted_by"]
+        return self.table("organizations").delete().eq("id", params["p_org_id"])
+
     def role(self, user_id, org=ORG):
         for r in self.tables["organization_members"]:
             if r["user_id"] == user_id and r["org_id"] == org:
@@ -255,6 +260,7 @@ def test_only_an_owner_deletes_the_organization(env):
     assert db.tables["organizations"]
     _as(state, OWNER)
     assert client.delete(f"/api/organizations/{ORG}").status_code == 200
+    assert not db.tables["organizations"] and db.deleted_by == OWNER
 
 
 # ------------------------------------------------- custom roles and team_roles

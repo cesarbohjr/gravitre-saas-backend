@@ -12,7 +12,7 @@ from supabase import create_client
 from app.config import Settings, get_settings
 from app.core.db import shared_service_client
 from app.core.logging import get_logger
-from app.services.interrupted_start_recovery import recover_interrupted_starts
+from app.services.interrupted_start_recovery import recover_interrupted_starts, report_charges_for_a_person
 from app.services.stale_run_recovery import recover_stale_runs
 
 logger = get_logger(__name__)
@@ -47,6 +47,10 @@ async def _loop(settings: Settings, interval: int) -> None:
                 logger.info("interrupted_start_recovery outcomes=%s", started)
         except Exception as exc:  # noqa: BLE001
             logger.warning("stale_run_recovery_tick_failed error=%s", exc)
+        try:  # On its own, so a failed recovery doesn't also hide these.
+            await asyncio.to_thread(report_charges_for_a_person, client)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("run_charge_report_failed error=%s", exc)
         await asyncio.sleep(interval)
 
 
