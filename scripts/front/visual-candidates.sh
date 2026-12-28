@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Render Firefox and WebKit candidate screenshots for review, next to the reviewed Chromium baselines.
+# Render candidate screenshots in all four reviewed setups (desktop Chromium, Firefox and WebKit, phone Chromium) for
+# review, each next to its own reviewed picture.
 # Review-only: nothing is compared and nothing becomes a baseline. Promotion needs a per-page, per-engine QA verdict
 # (see e2e/front-journey/__screenshots__/REVIEW.md).
 #
@@ -7,7 +8,7 @@
 #
 # OUT_DIR must be outside this repository checkout. PLAYWRIGHT_BASE_URL must be `next start` on a completed
 # `next build` with the journey fixture env (a dev-server render is not baseline material); the script checks that
-# the server answers with the BUILD_ID of the finished build in apps/web/.next. PLAYWRIGHT_BROWSERS_PATH must hold the pinned Firefox and WebKit builds.
+# the server answers with the BUILD_ID of the finished build in apps/web/.next. PLAYWRIGHT_BROWSERS_PATH must hold the pinned Chromium, Firefox and WebKit builds.
 set -euo pipefail
 out=${1:?usage: visual-candidates.sh OUT_DIR}
 : "${PLAYWRIGHT_BASE_URL:?set PLAYWRIGHT_BASE_URL to a next start server}"
@@ -33,7 +34,7 @@ fi
 
 hashes > "$out/reviewed-hashes.before.txt"
 FJ_ENGINES=all FJ_CANDIDATES="$out" npx playwright test -c playwright.front-journey.config.ts \
-  e2e/front-journey/visual-baselines.spec.ts --project=desktop-firefox --project=desktop-webkit \
+  e2e/front-journey/visual-baselines.spec.ts --project=desktop-chromium --project=mobile-chromium --project=desktop-firefox --project=desktop-webkit \
   --update-snapshots=all --trace off --reporter=line
 hashes > "$out/reviewed-hashes.after.txt"
 if ! cmp -s "$out/reviewed-hashes.before.txt" "$out/reviewed-hashes.after.txt"; then
@@ -42,10 +43,10 @@ if ! cmp -s "$out/reviewed-hashes.before.txt" "$out/reviewed-hashes.after.txt"; 
 fi
 
 node -e '
-const { firefox, webkit } = require("@playwright/test")
+const { chromium, firefox, webkit } = require("@playwright/test")
 ;(async () => {
   const v = { source: process.argv[1], server: process.argv[3], buildId: process.argv[4], reviewOnly: true }
-  for (const [name, type] of [["desktop-firefox", firefox], ["desktop-webkit", webkit]]) {
+  for (const [name, type] of [["desktop-chromium", chromium], ["mobile-chromium", chromium], ["desktop-firefox", firefox], ["desktop-webkit", webkit]]) {
     const b = await type.launch(); v[name] = `${type.name()} ${b.version()}`; await b.close()
   }
   require("fs").writeFileSync(process.argv[2], JSON.stringify(v, null, 1))

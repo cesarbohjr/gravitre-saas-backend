@@ -23,6 +23,7 @@ from app.services import freshservice_trigger_service as fts
 KEY = "d" * 64
 SECRET = "fs-secret-123"
 
+ON, OFF = SimpleNamespace(freshservice_auto_start_enabled=True), SimpleNamespace(freshservice_auto_start_enabled=False)
 UPDATE_STATUS_WORKFLOW = {
     "schema_version": "v1",
     "steps": [
@@ -171,7 +172,7 @@ async def test_status_change_event_opens_pending_approval_for_ticket_write():
     )
     execution = AsyncMock()
     settings = SimpleNamespace(policy_allowed_envs="", policy_max_steps=0, policy_max_runtime_seconds=0,
-                               disable_connectors=False)
+                               disable_connectors=False, freshservice_auto_start_enabled=True)
     with (
         patch.object(fts, "get_supabase_client", return_value=client),
         patch("app.workflows.policy.resolve_policy", return_value=(0, [])),
@@ -206,7 +207,7 @@ async def test_status_change_event_opens_pending_approval_for_ticket_write():
 async def test_non_matching_status_starts_nothing():
     with patch.object(fts, "start_workflow_from_freshservice", new=AsyncMock()) as start:
         out = await fts.process_freshservice_event_batch(
-            SimpleNamespace(), CONNECTOR, [{"event": "ticket.updated", "ticket_id": "42", "status": "Open"}]
+            ON, CONNECTOR, [{"event": "ticket.updated", "ticket_id": "42", "status": "Open"}]
         )
     assert out == []
     start.assert_not_called()
@@ -215,8 +216,7 @@ async def test_non_matching_status_starts_nothing():
 # --- inbound HTTP -----------------------------------------------------------
 
 
-def _app(monkeypatch, connector: dict[str, Any] | None):
-    from app.config import get_settings
+def _app(monkeypatch, connector: dict[str, Any] | None, *, auto_start: bool = False):
     from app.routers.webhooks import freshservice_inbound as inbound
 
     db = MagicMock()
@@ -233,7 +233,8 @@ def _app(monkeypatch, connector: dict[str, Any] | None):
     monkeypatch.setattr(inbound, "process_freshservice_event_batch", batch)
     app = FastAPI()
     app.include_router(inbound.router)
-    app.dependency_overrides[get_settings] = lambda: SimpleNamespace(connector_secrets_encryption_key=KEY)
+    app.dependency_overrides[inbound.get_settings] = lambda: SimpleNamespace(
+        connector_secrets_encryption_key=KEY, freshservice_auto_start_enabled=auto_start)
     return TestClient(app), calls
 
 
@@ -282,3 +283,95 @@ def test_inbound_rejects_oversized_body(monkeypatch):
     client, _ = _app(monkeypatch, _sealed_connector())
     big = "x" * (256 * 1024 + 1)
     assert client.post(URL, content=big, headers={fw.SECRET_HEADER: SECRET}).status_code == 413
+
+
+# --- starting on its own is off for the pilot --------------------------------
+# Decision, 2026-12-28: the setup panel stays hidden and people start work themselves. These show that ticket events
+# start nothing, not only that the panel is out of sight.
+
+
+def test_automatic_start_is_off_unless_the_server_is_told_otherwise(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("FRESHSERVICE_AUTO_START_ENABLED", raising=False)
+    assert Settings.model_fields["freshservice_auto_start_enabled"].default is False
+
+
+def _connected(**config: Any) -> dict[str, Any]:
+    """A Freshservice connection as connecting an account leaves it, plus ``config``."""
+    return {"id": "conn-fs", "org_id": "org-1", "type": "freshservice", "status": "active",
+            "environment": "default", "config": {"domain": "synthetic.example.test", **config}}
+
+
+def _signed() -> dict[str, Any]:
+    from app.connectors.crypto import encrypt_secret
+
+    return {"webhook_secret_encrypted": encrypt_secret(SECRET, KEY)}
+
+
+def _post_event(monkeypatch, connector: dict[str, Any], event: str, *, auto_start: bool):
+    from app.routers.webhooks import freshservice_inbound as inbound
+
+    client, _ = _app(monkeypatch, connector, auto_start=auto_start)
+    monkeypatch.setattr(inbound, "process_freshservice_event_batch", fts.process_freshservice_event_batch)
+    with patch.object(fts, "start_workflow_from_freshservice", new=AsyncMock(return_value={"status": "started"})) as start:
+        r = client.post(URL, headers={fw.SECRET_HEADER: SECRET},
+                        content=json.dumps({"event": event, "ticket_id": "42", "status": "Pending"}))
+    return r, start
+
+
+@pytest.mark.parametrize("secret", [None, "", "guess"])
+def test_a_ticket_event_is_refused_on_a_connection_nobody_set_up(monkeypatch, secret):
+    client, calls = _app(monkeypatch, _connected())
+    headers = {} if secret is None else {fw.SECRET_HEADER: secret}
+    assert client.post(URL, content=BODY, headers=headers).status_code == 401
+    assert calls == []
+
+
+@pytest.mark.parametrize("event", ["ticket.created", "ticket.updated", "ticket.status_changed"])
+def test_while_off_a_correctly_signed_event_starts_nothing_even_with_a_saved_active_trigger(monkeypatch, event):
+    saved = [{"event": event, "workflow_id": "wf-fs", "active": True}]
+    connector = _connected(**_signed(), freshservice_triggers=saved)
+    r, start = _post_event(monkeypatch, connector, event, auto_start=False)
+    assert r.status_code == 200 and r.json() == {"received": 1, "dispatched": 0, "results": []}
+    start.assert_not_called()
+    # The switch is what stopped it: the same event starts the work once the server allows it.
+    r, start = _post_event(monkeypatch, connector, event, auto_start=True)
+    assert r.json()["dispatched"] == 1
+    start.assert_called_once()
+
+
+@pytest.mark.parametrize("saved", [None, [], {}, "on", [{"event": "ticket.updated", "workflow_id": "wf-fs", "active": False}]])
+def test_with_it_on_nothing_starts_without_an_active_saved_trigger(monkeypatch, saved):
+    connector = _connected(**_signed(), freshservice_triggers=saved)
+    r, start = _post_event(monkeypatch, connector, "ticket.updated", auto_start=True)
+    assert r.status_code == 200 and r.json()["dispatched"] == 0
+    start.assert_not_called()
+
+
+def test_while_off_an_admin_cannot_save_a_trigger_but_can_clear_them(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.routers import freshservice_triggers as routes
+
+    monkeypatch.setattr(routes, "shared_service_client", lambda *_a: MagicMock())
+    monkeypatch.setattr(routes, "_load_connector", lambda *_a: _connected())
+    monkeypatch.setattr(routes, "ensure_connector_webhook_secret", lambda *_a: SECRET)
+    monkeypatch.setattr(routes, "freshservice_inbound_webhook_url", lambda *_a: "https://example.test")
+    save = MagicMock(side_effect=lambda _c, _o, _i, triggers: triggers)
+    monkeypatch.setattr(routes, "set_freshservice_triggers", save)
+    binding = routes.FreshserviceTriggerBinding(event="ticket.updated", workflow_id="wf-fs")
+    with pytest.raises(HTTPException) as refused:
+        routes.update_freshservice_triggers("conn-fs", routes.FreshserviceTriggersUpdate(triggers=[binding]), "org-1", {}, None, OFF)
+    assert refused.value.status_code == 409
+    save.assert_not_called()
+    routes.update_freshservice_triggers("conn-fs", routes.FreshserviceTriggersUpdate(triggers=[]), "org-1", {}, None, OFF)
+    assert save.call_args.args[-1] == []
+
+
+def test_a_connection_update_cannot_save_triggers_past_the_admin_check():
+    # Members who can edit connections used to be able to send these in the general settings.
+    from app.connectors.nango_client import customer_connector_config
+
+    sent = {f"{vendor}_triggers": [{"workflow_id": "wf"}] for vendor in ("freshservice", "hubspot", "salesforce", "segment", "pagerduty")}
+    assert customer_connector_config({**sent, "region": "us"}) == {"region": "us"}

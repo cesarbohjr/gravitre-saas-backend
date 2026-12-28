@@ -93,7 +93,7 @@ def _members(client: Any, org_id: str) -> list[dict[str, Any]]:
         email = str(user.get("email") or "").strip()
         if not email:
             continue
-        name = str(user.get("full_name") or "").strip() or email.split("@")[0]
+        name = (str(user.get("full_name") or "").strip() or email).split("@")[0]
         people.append({"id": uid, "name": name, "email": email})
     people.sort(key=lambda p: p["name"].lower())
     return people
@@ -156,7 +156,8 @@ def email_available(settings: Settings, client: Any, org_id: str) -> bool:
 
 
 def share_options(client: Any, org_id: str, settings: Settings, *, user_id: str) -> dict[str, Any]:
-    people = [p for p in _members(client, org_id) if p["id"] != user_id]
+    # Names and ids are enough to pick someone: sending looks the address up again on the server.
+    people = [{"id": p["id"], "name": p["name"]} for p in _members(client, org_id) if p["id"] != user_id]
     apps: list[dict[str, Any]] = []
     unavailable: list[str] = []
 

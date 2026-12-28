@@ -147,7 +147,9 @@ def get_settings_route(
     r = client.table("organizations").select("id, settings").eq("id", org_id).limit(1).execute()
     if not r.data:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return {"settings": r.data[0].get("settings") or {}}
+    from app.services.intelligence_reports_service import without_author_emails
+
+    return {"settings": without_author_emails(r.data[0].get("settings"))}
 
 
 @router.patch("")

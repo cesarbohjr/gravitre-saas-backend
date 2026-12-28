@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Builds a self-contained review sheet for candidate screenshots (Firefox, WebKit) next to the reviewed Chromium
- * baselines, for a person to approve or reject. Nothing here becomes a baseline.
+ * Builds a self-contained review sheet for candidate screenshots, each next to the reviewed picture of the same page,
+ * browser and screen size, for a person to approve or reject. Nothing here becomes a baseline.
  *
  *   node scripts/front/visual-review-sheet.mjs <candidates-dir> <out.html>
  *
@@ -32,8 +32,14 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 const img = (file) => (existsSync(file) ? `<img src="data:image/png;base64,${readFileSync(file).toString("base64")}" alt="">` : "<p class=missing>missing</p>")
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
 
-const projects = readdirSync(dir).filter((p) => existsSync(path.join(dir, p, spec))).sort()
-const names = [...new Set(projects.flatMap((p) => readdirSync(path.join(dir, p, spec)).filter((f) => f.endsWith(".png"))))].sort()
+/** Listed first, in this order; the rest follow alphabetically. */
+const first = (order) => (a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99) || a.localeCompare(b)
+const projects = readdirSync(dir).filter((p) => existsSync(path.join(dir, p, spec))).sort(first(["desktop-chromium", "mobile-chromium"]))
+const names = [...new Set(projects.flatMap((p) => readdirSync(path.join(dir, p, spec)).filter((f) => f.endsWith(".png"))))].sort(
+  first(["goal-detail.png", "approvals.png", "run-detail.png"]),
+)
+const savedFile = (project, name) => path.join(baselines, project, spec, name)
+const savedOn = (project) => reviewed[project.split("-").pop()] ?? null
 if (!projects.length || !names.length) {
   console.error(`no candidate images under ${dir}/<project>/${spec}/`)
   process.exit(1)
@@ -54,29 +60,31 @@ const manifest = {
   status: "CAPTURE ONLY: not approved. No image is a baseline until a person records a verdict for every page and browser under the review procedure in e2e/front-journey/__screenshots__/REVIEW.md.",
   capture: { source: versions.source ?? null, buildId: versions.buildId ?? null, server: versions.server ?? null, reviewOnly: versions.reviewOnly === true },
   browsers: Object.fromEntries(projects.map((p) => [p, versions[p] ?? null])),
-  approvedBaselines: { browser: reviewed.chromium ?? null, hashListBefore: before, hashListAfter: after, unchangedDuringCapture: before !== null && before === after, matchCurrentCheckout: now },
+  approvedBaselines: { browser: Object.fromEntries(projects.map((p) => [p, savedOn(p)])), hashListBefore: before, hashListAfter: after, unchangedDuringCapture: before !== null && before === after, matchCurrentCheckout: now },
   pages: names.map((name) => ({
     page: name.replace(/\.png$/, ""),
-    baseline: existsSync(path.join(baselines, "desktop-chromium", spec, name)) ? sha256(path.join(baselines, "desktop-chromium", spec, name)) : null,
-    candidates: Object.fromEntries(projects.map((p) => [p, { sha256: existsSync(path.join(dir, p, spec, name)) ? sha256(path.join(dir, p, spec, name)) : null, verdict: "pending", reviewer: null, reason: null }])),
+    candidates: Object.fromEntries(projects.map((p) => [p, { baseline: existsSync(savedFile(p, name)) ? sha256(savedFile(p, name)) : null, sha256: existsSync(path.join(dir, p, spec, name)) ? sha256(path.join(dir, p, spec, name)) : null, verdict: "pending", reviewer: null, reason: null }])),
   })),
 }
 writeFileSync(path.join(path.dirname(out), "signoff-manifest.json"), JSON.stringify(manifest, null, 1) + "\n")
 
 const short = (h) => (h ? `<code title="${h}">${h.slice(0, 12)}…</code>` : "<span class=missing>none</span>")
 const rows = manifest.pages
-  .map(({ page, baseline, candidates }) => {
+  .map(({ page, candidates }) => {
     const name = `${page}.png`
-    const cells = [
-      `<figure><figcaption>desktop-chromium (approved baseline, ${esc(reviewed.chromium)}) ${short(baseline)}</figcaption>${img(path.join(baselines, "desktop-chromium", spec, name))}</figure>`,
-      ...projects.map(
-        (p) => `<figure><figcaption>${esc(p)} candidate${versions[p] ? `, ${esc(versions[p])}` : ""} ${short(candidates[p].sha256)}</figcaption>${img(path.join(dir, p, spec, name))}</figure>`,
-      ),
-    ]
+    const pairs = projects
+      .map((p) => {
+        const c = candidates[p]
+        const same = c.baseline && c.baseline === c.sha256 ? " (identical)" : ""
+        return `<h3>${esc(p)}${same}</h3><div class="row${p.startsWith("mobile") ? " phone" : ""}">
+<figure><figcaption>Saved picture${savedOn(p) ? `, ${esc(savedOn(p))}` : ""} ${short(c.baseline)}</figcaption>${img(savedFile(p, name))}</figure>
+<figure><figcaption>New build${versions[p] ? `, ${esc(versions[p])}` : ""} ${short(c.sha256)}</figcaption>${img(path.join(dir, p, spec, name))}</figure></div>`
+      })
+      .join("")
     const verdicts = projects
       .map((p) => `<tr><td>${esc(p)}</td><td>${short(candidates[p].sha256)}</td><td>☐ approve ☐ reject</td><td>reason: ______________</td><td>reviewer, date: ______________</td></tr>`)
       .join("")
-    return `<section><h2>${esc(page)}</h2><div class=row>${cells.join("")}</div>
+    return `<section><h2>${esc(page)}</h2>${pairs}
 <table class=verdict><tr><th>Browser</th><th>Image</th><th>Verdict</th><th>Reason</th><th>Signed</th></tr>${verdicts}</table></section>`
   })
   .join("\n")
@@ -84,7 +92,7 @@ const header = `<table class=meta>
 <tr><th>Status</th><td><strong>Capture only, not approved.</strong> Every verdict below is pending.</td></tr>
 <tr><th>Source</th><td><code>${esc(versions.source ?? "unknown")}</code>, build <code>${esc(versions.buildId ?? "unknown")}</code>, served by <code>next start</code> (${esc(versions.server ?? "unknown")})</td></tr>
 <tr><th>Browsers</th><td>${projects.map((p) => `${esc(p)}: ${esc(versions[p] ?? "unknown")}`).join("; ")}</td></tr>
-<tr><th>Approved baselines</th><td>${esc(reviewed.chromium ?? "unknown")}; hash list before ${short(before)}, after ${short(after)}: ${before && before === after ? "unchanged during the capture" : "<span class=missing>CHANGED or missing</span>"}; ${now ? "match the files shown here" : "<span class=missing>do not match the files shown here</span>"}</td></tr>
+<tr><th>Approved baselines</th><td>${projects.map((p) => `${esc(p)}: ${esc(savedOn(p) ?? "none")}`).join("; ")}; hash list before ${short(before)}, after ${short(after)}: ${before && before === after ? "unchanged during the capture" : "<span class=missing>CHANGED or missing</span>"}; ${now ? "match the files shown here" : "<span class=missing>do not match the files shown here</span>"}</td></tr>
 <tr><th>Manifest</th><td><code>signoff-manifest.json</code> (same folder): image sha256s and one verdict per page per browser</td></tr>
 </table>`
 
@@ -92,11 +100,11 @@ writeFileSync(
   out,
   `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Candidate screenshots for review</title>
 <style>body{font:14px/1.4 system-ui,sans-serif;margin:24px;color:#111}h1{font-size:20px}h2{font-size:16px;margin:32px 0 8px}
-.row{display:grid;grid-template-columns:repeat(${projects.length + 1},1fr);gap:12px}figure{margin:0}img{width:100%;border:1px solid #ccc}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.phone{max-width:860px}h3{font-size:13px;margin:16px 0 4px}figure{margin:0}img{width:100%;border:1px solid #ccc}
 figcaption{font-size:12px;color:#444;margin-bottom:4px}.missing{color:#a00}table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left;font-size:13px}.meta th{width:11em}</style></head><body>
 <h1>Candidate screenshots for review: NOT baselines</h1>
 ${header}
-<p>Candidates rendered from <code>${esc(versions.source ?? "unknown source")}</code> by an <code>FJ_CANDIDATES</code> run. Same fixtures, clock, seed, light scheme and reduced motion as the Chromium baselines. Engines render text differently: compare layout, copy and state, not anti-aliasing. Approved images are copied into <code>e2e/front-journey/__screenshots__/&lt;project&gt;/</code>, and <code>BROWSER.json</code> and <code>REVIEW.md</code> are updated in the same commit.</p>
+<p>Candidates rendered from <code>${esc(versions.source ?? "unknown source")}</code> by an <code>FJ_CANDIDATES</code> run. Same fixtures, clock, seed, light scheme and reduced motion as the saved pictures. Compare layout, copy and state, not anti-aliasing. Approved images are copied into <code>e2e/front-journey/__screenshots__/&lt;project&gt;/</code>, and <code>BROWSER.json</code> and <code>REVIEW.md</code> are updated in the same commit.</p>
 ${rows}
 </body></html>
 `,

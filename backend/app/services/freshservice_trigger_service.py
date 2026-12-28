@@ -4,6 +4,8 @@ A matched event starts the bound workflow through ``start_event_triggered_run``,
 so the run gets the same policy and approval floor as a manual run: a workflow
 that changes a ticket (``freshservice.tickets.update_status``) waits for human
 approval, and the step reads the ticket back before it reports success.
+
+Off unless ``FRESHSERVICE_AUTO_START_ENABLED`` is set (pilot decision, 2026-12-28).
 """
 from __future__ import annotations
 
@@ -136,6 +138,10 @@ async def process_freshservice_event_batch(
     connector_id = str(connector["id"])
     triggers = get_freshservice_triggers(connector)
     if not triggers:
+        return []
+    if not settings.freshservice_auto_start_enabled:
+        # Off for the pilot whatever is saved on the connection. People start the same work themselves.
+        logger.info("freshservice_auto_start_off connector_id=%s events=%s", connector_id, len(events))
         return []
     outcomes: list[dict[str, Any]] = []
     for event in events:

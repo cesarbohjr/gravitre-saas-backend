@@ -40,6 +40,7 @@ from app.connectors.platform import (
     store_connector_api_key,
 )
 from app.services.partner_marketplace_service import is_published_partner_vendor
+from app.services.member_email_visibility import EmailFilter
 from app.services.twilio_tools import resolve_twilio_account_sid_from_api_key
 from app.connectors.hubspot_oauth import ensure_hubspot_access_token, normalize_vendor
 from app.connectors.salesforce_oauth import ensure_salesforce_access_token, normalize_vendor as normalize_salesforce_vendor
@@ -378,6 +379,19 @@ def _validate_webhook(url: str | None) -> None:
         )
 
 
+def _shown_config(config: Any, emails: EmailFilter) -> dict[str, Any]:
+    """Settings of a connection without its stored secrets, or any setting that names a teammate by email.
+
+    Those are left out, not masked: a caller may save what it was shown, and a mask would replace the address.
+    """
+    stored = safe_normalize_stored_dict({"config": config}, key="config")
+    return {
+        key: value for key, value in stored.items()
+        if not key.endswith("_encrypted")
+        and (emails.manager or (key != "pagerduty_requester_email" and emails.clean(value) == value))
+    }
+
+
 @router.get("")
 def list_integrations_route(
     _user: Annotated[dict, Depends(get_current_user)],
@@ -393,13 +407,14 @@ def list_integrations_route(
         )
     client = shared_service_client(settings, create_client)
     items = list_connectors(client, org_id, environment_name=environment_name)
+    emails = EmailFilter.for_viewer(client, org_id, _user)
     return {
         "integrations": [
             {
                 "id": str(c["id"]),
                 "type": c["type"],
                 "status": c["status"],
-                "config": c.get("config", {}),
+                "config": _shown_config(c.get("config"), emails),
                 "environment": c.get("environment", environment_name),
                 "updated_at": c.get("updated_at"),
             }
@@ -444,12 +459,14 @@ def create_integration_route(
     if vendor_key in ADVANCED_CONNECTORS:
         require_feature(plan, "advanced_connectors")
     client = service_client
-    conn = create_connector(client, org_id, body.type, body.config, _user["user_id"], environment_name=environment_name)
+    from app.connectors.nango_client import customer_connector_config
+    config = customer_connector_config(body.config or {})
+    conn = create_connector(client, org_id, body.type, config, _user["user_id"], environment_name=environment_name)
     return {
         "id": str(conn["id"]),
         "type": conn["type"],
         "status": conn["status"],
-        "config": conn.get("config", {}),
+        "config": _shown_config(conn.get("config"), EmailFilter.for_viewer(client, org_id, _user)),
         "environment": conn.get("environment", environment_name),
         "updated_at": conn.get("updated_at"),
     }
@@ -477,7 +494,7 @@ def get_integration_route(
         "id": str(conn["id"]),
         "type": conn["type"],
         "status": conn["status"],
-        "config": conn.get("config", {}),
+        "config": _shown_config(conn.get("config"), EmailFilter.for_viewer(client, org_id, _user)),
         "environment": conn.get("environment", environment_name),
         "updated_at": conn.get("updated_at"),
     }
@@ -494,14 +511,22 @@ def update_integration_route(
     """Update integration config/status."""
     _user, org_id = _admin
     client = shared_service_client(settings, create_client)
-    conn = update_connector(client, org_id, str(integration_id), body.config, body.status, environment_name=environment_name)
+    from app.connectors.nango_client import customer_connector_config
+    config = None
+    if body.config is not None:
+        # Same merge as PATCH /api/connectors: what a caller may not send, or was not shown, stays as stored.
+        stored = get_connector(client, org_id, str(integration_id), environment_name=environment_name)
+        if not stored:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Integration not found")
+        config = {**safe_normalize_stored_dict(stored, key="config"), **customer_connector_config(body.config)}
+    conn = update_connector(client, org_id, str(integration_id), config, body.status, environment_name=environment_name)
     if not conn:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Integration not found")
     return {
         "id": str(conn["id"]),
         "type": conn["type"],
         "status": conn["status"],
-        "config": conn.get("config", {}),
+        "config": _shown_config(conn.get("config"), EmailFilter.for_viewer(client, org_id, _user)),
         "environment": conn.get("environment", environment_name),
         "updated_at": conn.get("updated_at"),
     }
@@ -901,12 +926,13 @@ def connector_activity_route(
             detail=error_detail("Failed to load connector activity.", "CONNECTOR_ACTIVITY_QUERY_FAILED"),
         ) from exc
     rows = list(result.data or [])
+    emails = EmailFilter.for_viewer(client, org_id, _user)
     events = [
         {
             "id": str(r.get("id") or ""),
             "action": str(r.get("action") or ""),
             "actorId": r.get("actor_id"),
-            "metadata": r.get("metadata") if isinstance(r.get("metadata"), dict) else {},
+            "metadata": emails.clean(r["metadata"]) if isinstance(r.get("metadata"), dict) else {},
             "createdAt": r.get("created_at"),
         }
         for r in rows

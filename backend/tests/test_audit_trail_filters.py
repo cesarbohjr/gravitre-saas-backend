@@ -80,6 +80,8 @@ def _client():
     return table_client(
         {
             "audit_logs": audit,
+            # An owner: people who manage invitations are the ones who get teammates' emails.
+            "organization_members": chain_mock(data=[{"user_id": "user-1", "role": "owner"}]),
             "users": chain_mock(
                 data=[{"auth_user_id": ACTOR_A, "full_name": "Dana Admin", "email": "dana@example.com"}]
             ),

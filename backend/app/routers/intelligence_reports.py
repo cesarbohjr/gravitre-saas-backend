@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.dependencies import require_org_member
 from app.config import Settings, get_settings
+from app.services.decision_queue_enrichment import member_labels
 from app.services.intelligence_reports_service import (
     CADENCES,
     TEMPLATES,
@@ -72,14 +73,14 @@ def reports_save_view(
     member: Annotated[tuple, Depends(require_org_member)],
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    user_id, org_id, is_admin, email = _who(member)
+    user_id, org_id, is_admin, _email = _who(member)
     client = get_supabase_client(settings)
     try:
         view = save_view(
             client,
             org_id,
             user_id=user_id,
-            user_name=email,
+            user_name=member_labels(client, {user_id}).get(user_id),
             template_id=body.templateId,
             period_days=body.periodDays,
             label=body.label,

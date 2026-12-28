@@ -20,6 +20,21 @@ function membershipRole(role: unknown): string {
   return CUSTOM_ROLE_KEY.test(value) ? value : "member"
 }
 
+/** Core's member list, as this caller may see it: emails only for people who manage invitations, or their own. */
+async function listMembers(request: NextRequest, orgId: string) {
+  const listed = await callFastApiAsCaller(
+    request, `/api/organizations/${encodeURIComponent(orgId)}/members`, "GET", null, orgId,
+  )
+  const members = (listed.payload as { members?: Record<string, string | null>[] } | null)?.members
+  return listed.ok && Array.isArray(members) ? { members } : { status: listed.ok ? 502 : listed.status }
+}
+
+/** The users row id for an email. Signed-in callers can't read emails from the database, so Core's list answers. */
+async function memberIdByEmail(request: NextRequest, orgId: string, email: string) {
+  const listed = await listMembers(request, orgId)
+  return listed.members?.find((member) => member.email?.trim().toLowerCase() === email)?.id ?? null
+}
+
 export async function GET(request: NextRequest) {
   try {
     const supabase = createSupabaseRouteClient(request)
@@ -30,13 +45,8 @@ export async function GET(request: NextRequest) {
     await ensureDemoDataForOrg(supabase, orgId)
 
     // Core lists the members. Under the caller's own database access each person can read only their own membership.
-    const listed = await callFastApiAsCaller(
-      request, `/api/organizations/${encodeURIComponent(orgId)}/members`, "GET", null, orgId,
-    )
-    const members = (listed.payload as { members?: Record<string, string | null>[] } | null)?.members
-    if (!listed.ok || !Array.isArray(members)) {
-      return NextResponse.json({ error: "Could not load team members" }, { status: listed.ok ? 502 : listed.status })
-    }
+    const { members, status } = await listMembers(request, orgId)
+    if (!members) return NextResponse.json({ error: "Could not load team members" }, { status })
 
     const team = members.map((member) => ({
       // public.users.id, so PATCH/DELETE against /api/settings/team keep working.
@@ -89,7 +99,7 @@ export async function PATCH(request: NextRequest) {
 
     const body = await request.json().catch(() => ({}))
     const snake = camelToSnake(body as Record<string, unknown>)
-    const id = snake.id ? String(snake.id) : null
+    let id = snake.id ? String(snake.id) : null
     const email = snake.email ? String(snake.email).trim().toLowerCase() : null
 
     if (!id && !email) {
@@ -111,6 +121,8 @@ export async function PATCH(request: NextRequest) {
     if (Object.keys(updates).length === 0) {
       return NextResponse.json({ error: "No updatable fields provided" }, { status: 400 })
     }
+    if (!id && email) id = await memberIdByEmail(request, orgId, email)
+    if (!id) return NextResponse.json({ error: "Member not found" }, { status: 404 })
 
     // Role changes are an admin action. The membership row is the source of
     // truth for permissions, so it is changed by the backend (admin check, last
@@ -136,9 +148,7 @@ export async function PATCH(request: NextRequest) {
         return NextResponse.json({ error: "Ownership cannot be assigned here" }, { status: 400 })
       }
 
-      let target = supabase.from("users").select("auth_user_id").eq("org_id", orgId)
-      target = id ? target.eq("id", id) : target.eq("email", email ?? "")
-      const { data: targetUser } = await target.maybeSingle()
+      const { data: targetUser } = await supabase.from("users").select("auth_user_id").eq("org_id", orgId).eq("id", id).maybeSingle()
       if (!targetUser?.auth_user_id) {
         return NextResponse.json({ error: "Member not found" }, { status: 404 })
       }
@@ -159,15 +169,13 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
-    let query = supabase
+    const { data, error } = await supabase
       .from("users")
       .update(updates)
       .eq("org_id", orgId)
-
-    query = id ? query.eq("id", id) : query.eq("email", email ?? "")
-
-    const { data, error } = await query
-      .select("id, org_id, auth_user_id, email, full_name, avatar_url, job_title, department, role, status, created_at, updated_at")
+      .eq("id", id)
+      // No email: signed-in callers can't read that column, and the member list already says who may see it.
+      .select("id, org_id, auth_user_id, full_name, avatar_url, job_title, department, role, status, created_at, updated_at")
       .single()
 
     if (error) {
@@ -193,7 +201,7 @@ export async function DELETE(request: NextRequest) {
     await ensureDemoDataForOrg(supabase, orgId)
 
     const body = await request.json().catch(() => ({}))
-    const id = body?.id ? String(body.id) : null
+    let id = body?.id ? String(body.id) : null
     const email = body?.email ? String(body.email).trim().toLowerCase() : null
 
     if (!id && !email) {
@@ -219,10 +227,10 @@ export async function DELETE(request: NextRequest) {
     if (callerRole !== "owner" && callerRole !== "admin") {
       return NextResponse.json({ error: "Only an org admin can remove members" }, { status: 403 })
     }
+    if (!id && email) id = await memberIdByEmail(request, orgId, email)
+    if (!id) return NextResponse.json({ error: "Member not found" }, { status: 404 })
 
-    let target = supabase.from("users").select("auth_user_id").eq("org_id", orgId)
-    target = id ? target.eq("id", id) : target.eq("email", email ?? "")
-    const { data: targetUser } = await target.maybeSingle()
+    const { data: targetUser } = await supabase.from("users").select("auth_user_id").eq("org_id", orgId).eq("id", id).maybeSingle()
     if (!targetUser) {
       return NextResponse.json({ error: "Member not found" }, { status: 404 })
     }
@@ -244,10 +252,7 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
-    let query = supabase.from("users").delete().eq("org_id", orgId)
-    query = id ? query.eq("id", id) : query.eq("email", email ?? "")
-
-    const { error } = await query
+    const { error } = await supabase.from("users").delete().eq("org_id", orgId).eq("id", id)
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }

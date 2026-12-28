@@ -17,6 +17,7 @@ from app.billing.seat_context import (
 )
 from app.config import Settings, get_settings
 from app.core.errors import error_detail
+from app.services.member_email_visibility import manages_invitations, visible_email, visible_name
 
 router = APIRouter(prefix="/api/departments", tags=["departments"])
 
@@ -114,13 +115,15 @@ def list_department_members(
     """Lite users assigned to a department (org admins and its managers only).
 
     Returns only what the Lite seats panel shows: member row id, user id, role
-    and the user's email / name when a profile exists.
+    and the user's name when a profile exists. The email comes only for people who
+    manage invitations, or for the caller's own row.
     """
     if org_id is None:
         raise HTTPException(status_code=403, detail="Organization context required")
     seat = _seat(current_user, org_id, settings)
     assert_department_manager(seat, department_id)
     client = _client(settings)
+    manager = manages_invitations(client, org_id, current_user.get("user_id"))
     dept = (
         client.table("departments")
         .select("id")
@@ -164,13 +167,19 @@ def list_department_members(
     for r in rows:
         uid = str(r.get("user_id") or "")
         profile = profiles.get(uid) or {}
+        email = visible_email(
+            profile.get("email"),
+            person_id=profile.get("auth_user_id") or uid,
+            viewer_id=current_user.get("user_id"),
+            manager=manager,
+        )
         members.append(
             {
                 "id": str(r.get("id") or uid),
                 "user_id": uid,
                 "role": "admin" if str(r.get("role") or "").lower() == "admin" else "viewer",
-                "email": profile.get("email"),
-                "name": profile.get("full_name"),
+                "email": email,
+                "name": visible_name(profile.get("full_name"), email),
                 "created_at": r.get("created_at"),
             }
         )

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseRouteClient, resolveOrgId } from "@/lib/supabase/server"
-import { snakeToCamel } from "@/lib/supabase/transforms"
+import { organizationForMembers } from "@/lib/supabase/transforms"
 
 const MAX_BYTES = 2 * 1024 * 1024
 
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
-    return NextResponse.json({ organization: snakeToCamel<Record<string, unknown>>(data), logoUrl })
+    return NextResponse.json({ organization: organizationForMembers(data), logoUrl })
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Unknown error" },
@@ -100,7 +100,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
-    return NextResponse.json({ organization: snakeToCamel<Record<string, unknown>>(data), logoUrl: null })
+    return NextResponse.json({ organization: organizationForMembers(data), logoUrl: null })
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Unknown error" },

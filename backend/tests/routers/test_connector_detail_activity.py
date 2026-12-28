@@ -43,6 +43,9 @@ class _Table:
         self._limit = value
         return self
 
+    def range(self, *_a):
+        return self
+
     def execute(self) -> MagicMock:
         rows = [dict(r) for r in self.client.store.get(self.name, [])]
         for key, value in self._filters:

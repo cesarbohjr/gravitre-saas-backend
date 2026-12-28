@@ -107,6 +107,11 @@ def update_freshservice_triggers(
 ) -> dict[str, Any]:
     client = shared_service_client(settings, create_client)
     _load_connector(client, org_id, connector_id)
+    if body.triggers and not settings.freshservice_auto_start_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="Starting work from Freshservice tickets is off. Start it from Goals, Plays or Workflows.",
+        )
     workflow_ids = {item.workflow_id for item in body.triggers}
     if workflow_ids:
         found = (

@@ -209,4 +209,18 @@ describe("DELETE /api/settings/team", () => {
     expect(res.status).toBe(403)
     expect(state.usersUpdate).not.toHaveBeenCalled()
   })
+
+  it("finds a person by email through Core, since callers can't read emails from the database", async () => {
+    state.callerRole = "admin"
+    callFastApiAsCaller.mockImplementation(async (_req: unknown, _path: string, method: string) =>
+      method === "GET"
+        ? { ok: true, status: 200, payload: { members: [{ id: "u1", email: "Pat@example.test" }, { id: "u2", email: null }] } }
+        : { ok: true, status: 200, payload: {} })
+    const { PATCH } = await import("@/app/api/settings/team/route")
+    expect((await PATCH(patch({ email: "pat@example.test", role: "admin" }))).status).toBe(200)
+    expect(callFastApiAsCaller).toHaveBeenCalledWith(
+      expect.anything(), `/api/organizations/${ORG}/members/target`, "PATCH", { role: "admin" }, ORG)
+    const missing = await PATCH(patch({ email: "hidden@example.test", role: "admin" }))
+    expect(missing.status).toBe(404)
+  })
 })

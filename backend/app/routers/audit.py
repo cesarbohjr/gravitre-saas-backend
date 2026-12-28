@@ -18,6 +18,7 @@ from app.billing.service import get_plan_for_org, require_feature
 from app.config import Settings, get_settings
 from app.core.errors import error_detail
 from app.core.logging import get_logger, request_id_ctx
+from app.services.member_email_visibility import EmailFilter
 
 logger = get_logger(__name__)
 
@@ -255,7 +256,8 @@ def _resolve_actor_names(client, logs: list[dict]) -> None:
         name = log.get("user_name")
         if not uid or not _is_uuid_text(uid):
             continue
-        if name and str(name) != str(uid) and not _is_uuid_text(name):
+        # An address written as the actor's name still gets the person's real name.
+        if name and str(name) != str(uid) and not _is_uuid_text(name) and "@" not in str(name):
             continue
         key = str(uid)
         if key not in seen:
@@ -287,6 +289,25 @@ def _resolve_actor_names(client, logs: list[dict]) -> None:
             log["user_name"] = full_name or email
         if email and not log.get("user_email"):
             log["user_email"] = email
+
+
+# Events that name a teammate in their details. The person may have left since, so every address in them is hidden.
+_PERSON_ENTITIES = frozenset({"org_member", "department_member", "user", "invite", "member"})
+
+
+def _hide_teammate_emails(logs: list[dict], emails: EmailFilter) -> None:
+    """Before search and paging, so a search can't confirm an address the viewer isn't shown."""
+    if emails.manager:
+        return
+    for log in logs:
+        about_person = log.get("category") == "member" or log.get("entity_type") in _PERSON_ENTITIES
+        name = str(log.get("user_name") or "")
+        own = str(log.get("user_email") or "").strip().lower()
+        for key, value in list(log.items()):
+            log[key] = emails.clean(value, every_address=about_person or key in {"user_name", "user_email"})
+        log["user_email"] = log["user_email"] if own and own == emails.own else None
+        if name and log["user_name"] != name:
+            log["user_name"] = "A teammate"
 
 
 def _apply_view_filters(
@@ -321,6 +342,7 @@ def _prepare_logs(
     client,
     org_id: str,
     *,
+    viewer: dict,
     action: str | None,
     user_id: str | None,
     entity_type: str | None,
@@ -336,6 +358,7 @@ def _prepare_logs(
     logs = [_annotate(_normalize_log(row)) for row in rows]
     logs = _filter_logs(logs, user_id=user_id, entity_type=entity_type, from_dt=from_dt, to_dt=to_dt)
     _resolve_actor_names(client, logs)
+    _hide_teammate_emails(logs, EmailFilter.for_viewer(client, org_id, viewer))
     logs = _apply_view_filters(logs, category=category, outcome=outcome, q=q)
     return logs, truncated
 
@@ -455,6 +478,7 @@ def list_audit_logs(
     logs, truncated = _prepare_logs(
         client,
         org_id,
+        viewer=_user,
         action=action,
         user_id=user_id,
         entity_type=entity_type,
@@ -514,6 +538,7 @@ def audit_summary(
     logs = [_annotate(_normalize_log(row)) for row in rows]
     logs = _filter_logs(logs, user_id=None, entity_type=None, from_dt=from_dt, to_dt=None)
     _resolve_actor_names(client, logs)
+    _hide_teammate_emails(logs, EmailFilter.for_viewer(client, org_id, _user))
 
     by_action: dict[str, int] = {}
     by_entity_type: dict[str, int] = {}
@@ -572,6 +597,7 @@ def export_audit(
     logs, truncated = _prepare_logs(
         client,
         org_id,
+        viewer=_user,
         action=action,
         user_id=user_id,
         entity_type=entity_type,
@@ -651,4 +677,5 @@ def get_audit_log(
         raise HTTPException(status_code=404, detail="Audit log not found")
     log = _annotate(_normalize_log(dict(response.data[0])))
     _resolve_actor_names(client, [log])
+    _hide_teammate_emails([log], EmailFilter.for_viewer(client, org_id, _user))
     return log

@@ -62,6 +62,8 @@ import "@/components/settings/orgs.css"
 type Member = User & { role: string; user_id?: string }
 type View = "list" | "grid"
 
+const memberName = (member: Member) => member.full_name?.trim() || member.email || "Unnamed member"
+
 export default function ManageOrganizationsPage() {
   const { user } = useAuth()
   // Controls which sections the settings rail exposes.
@@ -250,7 +252,7 @@ function OrganizationsContent({
 
   const handleRemoveMember = async (member: Member) => {
     if (!membersDialogOrg) return
-    if (!(await confirmDialog({ title: `Remove ${member.email ?? member.id}?`, description: "They lose access to this organization right away.", confirmLabel: "Remove member" }))) return
+    if (!(await confirmDialog({ title: `Remove ${memberName(member)}?`, description: "They lose access to this organization right away.", confirmLabel: "Remove member" }))) return
     try {
       setIsMutating(true)
       await organizationsApi.removeMember(membersDialogOrg.id, memberKey(member))
@@ -563,8 +565,8 @@ function OrganizationsContent({
                   <div className="flex min-w-0 items-center gap-3">
                     <UserAccountAvatar name={member.full_name} email={member.email} avatarUrl={member.avatar_url} size="sm" />
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{member.full_name || member.email || member.id}</p>
-                      <p className="truncate text-xs text-muted-foreground">{member.email ?? member.id}</p>
+                      <p className="truncate text-sm font-medium">{memberName(member)}</p>
+                      <p className="truncate text-xs text-muted-foreground">{[member.email, member.job_title, member.department].filter(Boolean).join(" · ")}</p>
                       {[member.job_title, member.department].filter(Boolean).length > 0 ? (
                         <p className="truncate text-[11px] text-muted-foreground/80">
                           {[member.job_title, member.department].filter(Boolean).join(" · ")}

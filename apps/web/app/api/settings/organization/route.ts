@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseRouteClient, resolveOrgId } from "@/lib/supabase/server"
 import { ensureDemoDataForOrg } from "@/lib/supabase/demo-bootstrap"
-import { camelToSnake, snakeToCamel } from "@/lib/supabase/transforms"
+import { camelToSnake, organizationForMembers } from "@/lib/supabase/transforms"
 
 export async function GET(request: NextRequest) {
   try {
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
-      organization: data ? snakeToCamel<Record<string, unknown>>(data) : null,
+      organization: data ? organizationForMembers(data) : null,
     })
   } catch (error) {
     return NextResponse.json(
@@ -66,7 +66,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
-    return NextResponse.json({ organization: snakeToCamel<Record<string, unknown>>(data) })
+    return NextResponse.json({ organization: organizationForMembers(data) })
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Unknown error" },

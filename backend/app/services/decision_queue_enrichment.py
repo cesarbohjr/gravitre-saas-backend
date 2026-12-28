@@ -83,6 +83,8 @@ def member_labels(client: Any, user_ids: set[str]) -> dict[str, str]:
         for user in rows:
             uid = str(user.get(column) or "")
             name = str(user.get("full_name") or "").strip()
+            if "@" in name:  # An address sent as the name; everyone in the workspace sees these labels.
+                name = ""
             email = str(user.get("email") or "").strip()
             if uid and (name or email):
                 local = email.split("@")[0].split("+")[0]

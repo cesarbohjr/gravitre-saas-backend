@@ -323,7 +323,7 @@ export function TeamSettings({
             <input
               type="search"
               aria-label="Search members"
-              placeholder="Search by name or email"
+              placeholder={isAdmin ? "Search by name or email" : "Search by name"}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

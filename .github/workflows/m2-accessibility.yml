@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/m2-accessibility.yml'
       - 'playwright.front-journey.config.ts'
+      - 'scripts/front/visual-*'
       - 'e2e/front-journey/*.ts'
       - 'apps/web/app/**'
       - 'apps/web/components/**'
@@ -56,5 +57,53 @@ jobs:
         with:
           name: m2-accessibility-${{ matrix.project }}-${{ github.sha }}
           path: e2e/front-journey/results/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Opt-in: pictures of the finished build beside the saved ones, for a person to review. Never replaces a saved picture.
+  screenshots:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development' && contains(github.event.head_commit.message, '[screenshots]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: local-fixture-anon
+      NEXT_PUBLIC_APP_URL: http://localhost:3005
+      FASTAPI_BASE_URL: http://127.0.0.1:9
+      NEXT_PUBLIC_VOICE_WS_BASE: http://127.0.0.1:8799
+      PLAYWRIGHT_E2E: '1'
+      NEXT_PUBLIC_PLAYWRIGHT_E2E: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.22.0'
+      - name: Install the locked packages
+        run: |
+          npm install -g --silent pnpm@10.28.0
+          pnpm install --frozen-lockfile --ignore-scripts --silent
+          pnpm --dir apps/web install --frozen-lockfile --ignore-scripts --silent
+      - name: Install the reviewed browsers
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium firefox webkit
+      - name: Build the web app
+        working-directory: apps/web
+        run: node --max-old-space-size=8192 node_modules/next/dist/bin/next build --webpack
+      - name: Take the pictures
+        run: |
+          (cd apps/web && exec node node_modules/next/dist/bin/next start --port 3005 > "$RUNNER_TEMP/web.log" 2>&1) &
+          timeout 90 bash -c 'until curl -fsS -o /dev/null http://localhost:3005/e2e/shots/goal-detail; do sleep 1; done'
+          PLAYWRIGHT_BASE_URL=http://localhost:3005 bash scripts/front/visual-candidates.sh "$RUNNER_TEMP/pictures"
+          git diff --exit-code -- e2e/front-journey/__screenshots__
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: screenshot-comparison-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/pictures/
+            ${{ runner.temp }}/web.log
           if-no-files-found: error
           retention-days: 30

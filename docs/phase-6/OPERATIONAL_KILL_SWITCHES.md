@@ -2,6 +2,7 @@
 
 ## Switches
 - `DISABLE_EXECUTE=true` — blocks execute runs and approvals from starting execution.
+- `FRESHSERVICE_AUTO_START_ENABLED`: off by default. While it is off, Freshservice ticket events start nothing, whatever is saved on the connection, and new triggers can't be saved. Starting work by hand is unaffected.
 - `DISABLE_CONNECTORS=true` — blocks connector steps (Slack/Email/Webhook).
 - `DISABLE_INGESTION=true` — blocks ingestion enqueue and worker processing.
 

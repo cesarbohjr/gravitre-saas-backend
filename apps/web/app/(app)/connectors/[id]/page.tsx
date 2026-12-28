@@ -24,7 +24,6 @@ import { AppShell } from "@/components/gravitre/app-shell"
 import { Illustration } from "@/components/gravitre/illustration"
 import { usePublishGravitreAISelection } from "@/components/gravitre/ai-workspace-provider"
 import { AskGravitreSummonButton } from "@/components/intelligence/ask-gravitre-summon-button"
-import { FreshserviceTriggersPanel } from "@/components/connectors/freshservice-triggers-panel"
 import { KnowledgeSyncButton } from "@/components/connectors/knowledge-sync-button"
 import { DATA_REMOVAL_KEY } from "@/components/connectors/data-removal"
 import { CONNECTOR_DEPARTMENTS } from "@/components/connectors/department-filter"
@@ -1061,7 +1060,6 @@ export default function ConnectorDetailPage() {
                     {readinessCard}
                     {actionsCard(false)}
                     {usageCard}
-                    {vendor === "freshservice" ? <FreshserviceTriggersPanel connectorId={connector.id} /> : null}
                   </>
                 ) : null}
                 {tab === "actions" ? actionsCard(true) : null}

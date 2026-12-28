@@ -122,3 +122,10 @@ describe("Freshservice triggers save", () => {
     expect(mocks.toast.error).toHaveBeenCalledWith("Your workspace or environment changed, so the triggers weren't saved.")
   })
 })
+
+it("is not placed on any page during the pilot", async () => {
+  const { readFileSync, readdirSync } = await import("node:fs")
+  const pages = readdirSync("app", { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".tsx"))
+  expect(pages.length).toBeGreaterThan(50)
+  expect(pages.filter((file) => readFileSync(`app/${file}`, "utf8").includes("FreshserviceTriggersPanel"))).toEqual([])
+})

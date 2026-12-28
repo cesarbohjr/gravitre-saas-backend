@@ -58,6 +58,7 @@ export function freshserviceSaveFailure(raw: unknown): string {
   return err.message.trim() || "The triggers weren't saved."
 }
 
+/** Not shown anywhere during the pilot: starting work from ticket events is off on the server (FRESHSERVICE_AUTO_START_ENABLED). */
 export function FreshserviceTriggersPanel({ connectorId }: { connectorId: string }) {
   // Read and write pinned to the workspace this panel was opened in; the cache entry is keyed by it too.
   const { identity } = useApprovalWorkspace()

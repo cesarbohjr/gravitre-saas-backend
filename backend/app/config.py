@@ -917,6 +917,8 @@ class Settings(BaseSettings):
     disable_execute: bool = False
     disable_connectors: bool = False
     disable_ingestion: bool = False
+    # Work that starts by itself from a Freshservice ticket event (the connection's saved triggers). Off for the pilot; people start it themselves.
+    freshservice_auto_start_enabled: bool = False
 
     # AI governance / safety (chokepoint-enforced in ModelRouter)
     # Global LLM killswitch — when true, all model_router completions are refused.

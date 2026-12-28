@@ -27,6 +27,7 @@ from app.auth.org_role_permissions import (
 )
 from app.config import Settings, get_settings
 from app.billing.service import DEFAULT_PLANS, PLAN_CODE_ALIASES
+from app.services.member_email_visibility import manages_invitations, visible_email, visible_name
 from app.services.org_member_invite_service import (
     _invite_redirect_url as invite_redirect_url,
     invite_org_member_by_email,
@@ -345,6 +346,7 @@ def list_pending_invites(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     client = shared_service_client(settings, create_client)
     _require_org_member(client, org_id, current_user["user_id"])
+    manager = manages_invitations(client, org_id, current_user["user_id"])
     rows = (
         client.table("organization_members")
         .select("user_id, role, created_at")
@@ -365,7 +367,9 @@ def list_pending_invites(
             invites.append(
                 {
                     "user_id": str(row["user_id"]),
-                    "email": state["email"],
+                    "email": visible_email(
+                        state["email"], person_id=row["user_id"], viewer_id=current_user["user_id"], manager=manager
+                    ),
                     "role": normalize_org_member_role(row.get("role")),
                     "invited_at": state["invited_at"] or row.get("created_at"),
                 }
@@ -782,6 +786,7 @@ def list_organization_members(
     org_id_str = str(org_id)
     client = shared_service_client(settings, create_client)
     _require_org_member(client, org_id_str, current_user["user_id"])
+    manager = manages_invitations(client, org_id_str, current_user["user_id"])
     membership_rows = (
         client.table("organization_members")
         .select("user_id, role")
@@ -803,12 +808,15 @@ def list_organization_members(
             .execute()
         )
         user = (user_resp.data or [{}])[0]
+        email = visible_email(
+            user.get("email"), person_id=auth_user_id, viewer_id=current_user["user_id"], manager=manager
+        )
         members.append(
             {
                 "id": str(user.get("id") or auth_user_id),
                 "user_id": auth_user_id,
-                "email": user.get("email"),
-                "full_name": user.get("full_name"),
+                "email": email,
+                "full_name": visible_name(user.get("full_name"), email),
                 "avatar_url": user.get("avatar_url"),
                 "job_title": user.get("job_title"),
                 "department": user.get("department"),

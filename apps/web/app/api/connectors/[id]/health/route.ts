@@ -21,7 +21,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     const { data: connector, error: connectorError } = await supabase
       .from("connectors")
-      .select("*")
+      // Signed-in callers can't read a connection's settings, which can hold a teammate's email.
+      .select("id, status, last_sync_at")
       .eq("org_id", orgId)
       .eq("id", id)
       .single()
@@ -83,7 +84,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       avgLatency: avgLatency || 0,
       errorCount: Math.max(failedRuns, recentErrors),
       rateLimitHits,
-      lastSuccessfulSync: system.last_sync ?? system.last_synced_at ?? null,
+      lastSuccessfulSync: system.last_sync_at ?? system.last_sync ?? system.last_synced_at ?? null,
       status: String(system.status ?? "disconnected"),
       trendOverTime: (runs ?? [])
         .slice(0, 7)

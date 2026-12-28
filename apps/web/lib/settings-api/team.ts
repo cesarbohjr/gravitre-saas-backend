@@ -96,7 +96,7 @@ export function buildTeamRows(members: TeamApiMember[], invites: PendingInvite[]
       key: String(member.membershipId ?? member.id ?? userId ?? email),
       id: member.id ?? null,
       userId,
-      name: (member.full_name || member.name || "").trim() || (email ? email.split("@")[0] : "Unnamed member"),
+      name: (member.full_name || member.name || "").trim() || (email ? email.split("@")[0] : invite ? "Invited member" : "Unnamed member"),
       email,
       avatarUrl: member.avatar_url ?? null,
       subtitle: [member.job_title, member.department].filter(Boolean).join(" · ") || null,

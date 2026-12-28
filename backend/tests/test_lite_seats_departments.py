@@ -127,7 +127,7 @@ def _patch_departments(monkeypatch, client, seat):
 
 
 def test_department_members_lists_profiles_for_org_admin(monkeypatch):
-    client = _Client(_store())
+    client = _Client({**_store(), "organization_members": [{"org_id": ORG, "user_id": "admin", "role": "admin"}]})
     _patch_departments(
         monkeypatch,
         client,

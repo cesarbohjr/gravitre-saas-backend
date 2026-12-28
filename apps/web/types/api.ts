@@ -4,7 +4,8 @@
 // ============ Auth & User ============
 export interface User {
   id: string
-  email: string
+  /** Null when the viewer may not see it: only the person and people who manage invitations get it. */
+  email: string | null
   full_name?: string
   avatar_url?: string
   job_title?: string | null

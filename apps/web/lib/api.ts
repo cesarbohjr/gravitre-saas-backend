@@ -4472,7 +4472,7 @@ export type RevenueOpportunities = {
   generatedAt: string
 }
 
-export type ShareFindingPerson = { id: string; name: string; email: string }
+export type ShareFindingPerson = { id: string; name: string }
 export type ShareFindingChannel = { id: string; name: string; private: boolean; members: number | null }
 export type ShareFindingApp = {
   id: "slack" | "email"

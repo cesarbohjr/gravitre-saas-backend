@@ -70,8 +70,20 @@ def _reports_state(settings: dict[str, Any] | None) -> dict[str, Any]:
     views = state.get("views")
     schedules = state.get("schedules")
     state["views"] = [v for v in views if isinstance(v, dict)] if isinstance(views, list) else []
+    # Older views saved the person's email as their name, and teammates see who saved a view.
+    state["views"] = [
+        {**v, "savedByName": None} if "@" in str(v.get("savedByName") or "") else v for v in state["views"]
+    ]
     state["schedules"] = dict(schedules) if isinstance(schedules, dict) else {}
     return state
+
+
+def without_author_emails(settings: dict[str, Any] | None) -> dict[str, Any]:
+    """Workspace settings as every member may see them."""
+    settings = dict(settings or {})
+    if isinstance(settings.get(REPORTS_KEY), dict):
+        settings[REPORTS_KEY] = _reports_state(settings)
+    return settings
 
 
 def load_reports_state(client: Any, org_id: str) -> dict[str, Any]:

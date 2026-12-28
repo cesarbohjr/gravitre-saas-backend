@@ -91,3 +91,19 @@ it("does not invent pending invites when they cannot be checked", () => {
   expect(stats[2]).toContain("None yet")
   expect(container.textContent).toContain("Could not check which invites are still pending")
 })
+
+it("shows a member everyone's name, role and title without addresses the server held back", () => {
+  mocks.swr["/api/org/invites"] = { data: { invites: [{ user_id: "u2", email: null, role: "viewer", invited_at: null }] } }
+  const seen = [
+    { ...members[0], email: null, job_title: "Head of support" },
+    { ...members[1], email: null },
+    { id: "p3", email: "me@x.com", full_name: "Mia Member", role: "member", userId: "u3", orgId: "org-1" },
+  ]
+  act(() => root.render(<TeamSettings members={seen} isAdmin={false} onUpdate={async () => {}} />))
+  expect(container.textContent).toContain("Olive Owner")
+  expect(container.textContent).toContain("Head of support")
+  expect(container.textContent).toContain("Invited member")
+  expect(container.innerHTML).toContain("me@x.com")
+  expect(container.innerHTML.match(/@x\.com/g)).toHaveLength(1)
+  expect(container.querySelector('input[placeholder="Search by name"]')).not.toBeNull()
+})
