@@ -33,6 +33,9 @@ def test_invoice_payment_does_not_mutate_subscription_status(monkeypatch, event_
 
 def test_stripe_subscription_event_still_updates_status(monkeypatch):
     client = MagicMock()
+    # An expired first payment only counts for the subscription this workspace is waiting on.
+    client.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+        {"stripe_subscription_id": "sub_expired", "billing_status": "pending"}]
     monkeypatch.setattr(stripe_webhook, "_write_event", MagicMock())
     monkeypatch.setattr("app.billing.msp_billing.is_wholesale_event", lambda *args: False)
 

@@ -49,6 +49,17 @@ def load_member(client: Any, org_id: str, *, user_id: str | None = None, member_
     return MemberRow(id=str(row.get("id")), user_id=str(row.get("user_id")), role=_role(row.get("role")))
 
 
+def profiles_with_email(client: Any, email: str | None, columns: str = "*", *, org_id: str | None = None) -> list[dict[str, Any]]:
+    """Profiles whose email is exactly this one, whatever its capitals. ``_`` and ``%`` in an address are not wildcards."""
+    wanted = str(email or "").strip()
+    if not wanted:
+        return []
+    pattern = wanted.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    query = client.table("users").select(columns).ilike("email", pattern)
+    rows = (query.eq("org_id", org_id) if org_id else query).execute().data or []
+    return [dict(r) for r in rows if str(r.get("email") or "").strip().lower() == wanted.lower()]
+
+
 def _org_roles(client: Any, org_id: str) -> list[tuple[str, str]]:
     rows = (
         client.table("organization_members").select("user_id, role").eq("org_id", org_id).execute().data or []
@@ -94,7 +105,12 @@ def assert_member_change_allowed(
     touches_owner = target.role == OWNER or wanted == OWNER
     if touches_owner and actor.role != OWNER:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an owner can change an owner")
+    assert_still_managed(client, org_id, target, wanted)
+    return target
 
+
+def assert_still_managed(client: Any, org_id: str, target: MemberRow, wanted: str | None) -> None:
+    """The workspace keeps an owner if it has one, and someone who can manage it."""
     roles = _org_roles(client, org_id)
     after = [(uid, (wanted if uid == target.user_id else role)) for uid, role in roles if not (uid == target.user_id and wanted is None)]
     had_owner = any(role == OWNER for _uid, role in roles)
@@ -108,4 +124,3 @@ def assert_member_change_allowed(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The organization must keep at least one owner or admin",
         )
-    return target

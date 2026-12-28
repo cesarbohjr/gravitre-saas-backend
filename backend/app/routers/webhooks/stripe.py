@@ -198,6 +198,33 @@ def _write_event(
     ).execute()
 
 
+def _changes_nothing(client, org_id: str | None, subscription_id: Any, status: Any, *, ended: bool = False) -> bool:
+    """Whether what Stripe says about this subscription must leave the workspace's plan and access as they are.
+
+    * Opening the payment form starts a subscription each time. Until one is paid it neither gives access nor ends any.
+    * While the workspace runs on a paid or trial subscription, another one falling behind or ending is not its affair.
+    """
+    status = str(status or "").lower()
+    ended = ended or status == "canceled"
+    if not org_id or (status in {"active", "trialing"} and not ended):
+        return False
+    rows = client.table("org_billing").select("stripe_subscription_id,billing_status").eq("org_id", org_id).limit(1).execute().data
+    if not rows:  # Signing up makes one, so there is no plan or trial here to protect.
+        return False
+    row = rows[0]
+    current, standing = str(row.get("stripe_subscription_id") or ""), str(row.get("billing_status") or "").lower()
+    same = current == str(subscription_id or "")
+    if status in {"incomplete", "incomplete_expired"} and not ended:
+        # Rows saved as pending before this rule still end when their payment form expires.
+        return not (status == "incomplete_expired" and standing in {"pending", "incomplete"} and same)
+    if same:
+        return False
+    if standing in {"active", "trialing"} and current:
+        return True
+    # A trial of our own has no subscription. A paid plan saved without one can't be told apart from the one that ended.
+    return ended and (standing == "trialing" or (standing == "past_due" and bool(current)))
+
+
 def _apply_subscription_deleted(
     client,
     *,
@@ -442,12 +469,13 @@ def _apply_stripe_event(
                 org_billing_row["plan_code"] = plan_code
             if price_id:
                 org_billing_row["stripe_price_id"] = price_id
-            client.table("subscriptions").upsert(
-                subscription_row, on_conflict="org_id"
-            ).execute()
-            client.table("org_billing").upsert(
-                org_billing_row, on_conflict="org_id"
-            ).execute()
+            if not _changes_nothing(client, org_id, subscription_id, remote_status):
+                client.table("subscriptions").upsert(
+                    subscription_row, on_conflict="org_id"
+                ).execute()
+                client.table("org_billing").upsert(
+                    org_billing_row, on_conflict="org_id"
+                ).execute()
             # Only signed Stripe Checkout completion can consume a founder grant.
             # Customer-supplied checkout parameters never grant promotions.
             if getattr(
@@ -473,6 +501,12 @@ def _apply_stripe_event(
                                 "subscription_id": str(subscription_id),
                             },
                         )
+
+    if event_type in {"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"} \
+            and _changes_nothing(client, org_id, data.get("id"), data.get("status"), ended=event_type.endswith(".deleted")):
+        logger.info("stripe_subscription_not_current org_id=%s event=%s", org_id, event_type)
+        _write_event(client, org_id, event_type, event)
+        return
 
     if event_type in {"customer.subscription.created", "customer.subscription.updated"}:
         _upsert_subscription_from_event(client, settings, org_id, data, metadata)

@@ -2238,15 +2238,14 @@ async def reactivate_subscription(
 
     from app.routers.webhooks.stripe import _normalize_subscription_status
 
-    resumed_status = _normalize_subscription_status(str(
-        stripe_result.get("status") or billing.get("billing_status") or sub_row.get("status") or "inactive"
-    ))
+    said = str(stripe_result.get("status") or billing.get("billing_status") or sub_row.get("status") or "inactive")
+    resumed_status = _normalize_subscription_status(said)
     reactivate_resp = _execute_billing_query(
         client.table("org_billing").upsert(
             {
                 "org_id": org_id,
                 "cancel_at_period_end": False,
-                "billing_status": normalize_billing_status(resumed_status),
+                "billing_status": normalize_billing_status("pending" if said == "incomplete" else said),
                 "updated_at": now,
             },
             on_conflict="org_id",

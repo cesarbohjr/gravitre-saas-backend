@@ -138,3 +138,10 @@ def test_get_org_billing_state_integration_shape(monkeypatch):
     state = get_org_billing_state(FakeClient(), "org-1")
     assert state["status"] == "trial_expired"
     assert state["is_blocked"] is True
+
+
+@pytest.mark.parametrize(("stripe_says", "status"), [("unpaid", "past_due"), ("paused", "past_due"),
+                                                     ("incomplete_expired", "canceled"), ("canceled", "canceled")])
+def test_a_subscription_stripe_has_stopped_is_blocked(stripe_says, status):
+    state = resolve_billing_state(billing_row={"plan_code": "control", "billing_status": stripe_says}, trial_ends_at=None)
+    assert state["is_blocked"] is True and state["status"] == status

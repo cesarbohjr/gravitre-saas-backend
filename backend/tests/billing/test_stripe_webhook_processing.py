@@ -351,3 +351,72 @@ def test_billing_page_reconciliation_preserves_stripe_status_and_trial_end(monke
     assert client._store["subscriptions"][0]["status"] == remote_status
     expected_end = trial_end if remote_status == "trialing" else period_end
     assert billing["current_period_end"] == datetime.fromtimestamp(expected_end, tz=timezone.utc).isoformat()
+
+
+def _standing_after(monkeypatch, start: dict[str, Any], *events: tuple[str, str, str]) -> dict[str, Any]:
+    monkeypatch.setattr(stripe_webhook_router, "_write_event", lambda *_a, **_k: None)
+    store = {"org_billing": [{"org_id": "o", "plan_code": "node", **start}]}
+    client = MagicMock()
+    client.table.side_effect = lambda name: _FakeTable(store, name)
+    settings = MagicMock(commercial_offers_enabled=False)
+    for kind, subscription, status in events:
+        if kind == "checkout":
+            monkeypatch.setattr("app.billing.stripe.init_stripe", lambda *_a: None)
+            monkeypatch.setattr(stripe_webhook_router.stripe.Subscription, "retrieve",
+                                lambda _id, status=status: {"customer": "cus", "status": status})
+            for name in ("app.services.org_membership.promote_user_to_org_owner", "app.services.org_membership.resolve_user_id_by_email"):
+                monkeypatch.setattr(name, lambda *_a: None)
+            stripe_webhook_router._apply_stripe_event(
+                client, settings, "checkout.session.completed",
+                {"id": "cs", "subscription": subscription, "customer": "cus", "metadata": {"plan_code": "command"}},
+                {"plan_code": "command"}, "o", {})
+            continue
+        stripe_webhook_router._apply_stripe_event(
+            client, settings, f"customer.subscription.{kind}",
+            {"id": subscription, "status": status, "customer": "cus"}, {}, "o", {})
+    return store["org_billing"][0]
+
+
+def test_an_abandoned_payment_form_never_ends_a_paid_plan(monkeypatch):
+    row = _standing_after(monkeypatch, {"billing_status": "trialing"}, ("created", "first", "incomplete"),
+                          ("created", "paid", "active"), ("updated", "first", "incomplete_expired"), ("deleted", "first", "canceled"))
+    assert (row["billing_status"], row["stripe_subscription_id"]) == ("active", "paid")
+
+
+def test_an_abandoned_payment_form_never_ends_or_renews_a_trial(monkeypatch):
+    start = {"billing_status": "trialing", "current_period_end": "2026-12-01T00:00:00+00:00"}
+    row = _standing_after(monkeypatch, start, ("created", "first", "incomplete"), ("updated", "first", "incomplete_expired"))
+    assert row == {"org_id": "o", "plan_code": "node", **start}
+
+
+@pytest.mark.parametrize("event", [("deleted", "paid", "canceled"), ("updated", "paid", "unpaid"), ("updated", "paid", "paused")])
+def test_the_current_subscription_ending_still_counts(monkeypatch, event):
+    row = _standing_after(monkeypatch, {"billing_status": "active", "stripe_subscription_id": "paid"}, event)
+    assert row["billing_status"] in {"cancelled", "unpaid", "paused"}
+
+
+def test_an_active_plan_saved_without_its_subscription_can_still_be_cancelled(monkeypatch):
+    row = _standing_after(monkeypatch, {"billing_status": "active", "stripe_subscription_id": None}, ("deleted", "paid", "canceled"))
+    assert row["billing_status"] == "cancelled"
+
+
+@pytest.mark.parametrize("opened", [("created", "new", "incomplete"), ("checkout", "new", "incomplete"), ("updated", "new", "incomplete_expired")])
+@pytest.mark.parametrize("standing", ["cancelled", "unpaid", "paused", "past_due", "trialing", "active"])
+def test_opening_a_payment_form_neither_gives_nor_takes_access(monkeypatch, standing, opened):
+    start = {"billing_status": standing, "stripe_subscription_id": "old" if standing not in {"cancelled", "trialing"} else None}
+    assert _standing_after(monkeypatch, start, opened) == {"org_id": "o", "plan_code": "node", **start}
+
+
+@pytest.mark.parametrize("late", [("updated", "old", "unpaid"), ("updated", "old", "past_due"), ("updated", "old", "paused"),
+                                  ("updated", "old", "canceled"), ("deleted", "old", "canceled"), ("checkout", "old", "past_due"),
+                                  ("created", "new", "incomplete")])
+@pytest.mark.parametrize("paid_by", ["updated", "checkout"])
+def test_an_old_subscription_cannot_block_someone_who_paid_on_a_new_one(monkeypatch, paid_by, late):
+    row = _standing_after(monkeypatch, {"billing_status": "past_due", "stripe_subscription_id": "old"}, (paid_by, "new", "active"), late)
+    assert (row["billing_status"], row["stripe_subscription_id"]) == ("active", "new")
+
+
+@pytest.mark.parametrize("standing", ["pending", "incomplete"])
+def test_a_row_saved_as_pending_before_this_rule_still_ends(monkeypatch, standing):
+    row = _standing_after(monkeypatch, {"billing_status": standing, "stripe_subscription_id": "first"}, ("updated", "first", "incomplete_expired"))
+    assert row["billing_status"] == "incomplete_expired"

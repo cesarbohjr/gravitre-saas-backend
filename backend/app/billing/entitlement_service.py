@@ -155,8 +155,9 @@ def resolve_billing_state(
     now = datetime.now(timezone.utc)
     billing = billing_row or {}
     raw_status = str(billing.get("billing_status") or "trialing").strip().lower()
-    if raw_status == "canceled":
-        raw_status = "cancelled"
+    # Stripe's own words, saved as they arrive: payment has stopped, or never went through.
+    raw_status = {"canceled": "cancelled", "incomplete_expired": "cancelled",
+                  "unpaid": "past_due", "paused": "past_due"}.get(raw_status, raw_status)
 
     plan_code = normalize_plan_code(billing.get("plan_code") or "node")
     status = raw_status

@@ -11,8 +11,10 @@ from pydantic import BaseModel, EmailStr, Field
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
-from app.core.org_state_cache import invalidate_org_state
+from app.core.org_state_cache import invalidate_org_and_users, invalidate_org_state
 from app.middleware.entitlements import resolve_entitlements
+from app.services.org_member_guard import assert_still_managed, load_member, profiles_with_email
+from app.workflows.audit import write_audit_event
 from app.workflows.repository import get_supabase_client
 
 logger = get_logger(__name__)
@@ -130,6 +132,31 @@ async def verify_scim_token(
     org_id = str(token_data["org_id"])
     _assert_scim_feature(settings, org_id)
     return {"org_id": org_id}
+
+
+def _end_access(client: Any, org_id: str, user: dict[str, Any]) -> None:
+    """Someone the company directory turned off loses this workspace at once, as with "Remove member".
+
+    Turning them on again doesn't bring the membership back: someone here has to invite them.
+    """
+    # The directory's own row often isn't linked to a sign-in: the link is on the profile the person signed up with.
+    people = {str(user.get("auth_user_id") or "")} | {
+        str(row.get("auth_user_id") or "") for row in profiles_with_email(client, user.get("email"), "auth_user_id,email")}
+    members = [m for m in (load_member(client, org_id, user_id=person) for person in sorted(people - {""})) if m]
+    if not members:
+        logger.warning("scim_user_off_without_membership user_id=%s org_id=%s", user.get("id"), org_id)
+    for member in members:
+        assert_still_managed(client, org_id, member, None)
+        client.table("organization_members").delete().eq("id", member.id).eq("org_id", org_id).execute()
+        invalidate_org_and_users(org_id, [member.user_id])
+        write_audit_event(client, org_id=org_id, actor_id="system:scim", action="org.member.removed",
+                          resource_type="org_member", resource_id=member.id,
+                          metadata={"removed_user_id": member.user_id, "role": member.role, "reason": "company_directory"})
+
+
+def _is_on(value: Any) -> bool:
+    """Some directories send the word instead of true or false."""
+    return value.strip().lower() == "true" if isinstance(value, str) else bool(value)
 
 
 def _compose_full_name(user: SCIMUser) -> str | None:
@@ -250,6 +277,8 @@ def create_user(
     if existing.data:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User already exists")
 
+    if not user.active:
+        _end_access(client, org_id, {"email": str(user.userName)})
     now = datetime.now(timezone.utc).isoformat()
     row = {
         "id": str(uuid4()),
@@ -280,9 +309,11 @@ def replace_user(
 ) -> SCIMUser:
     client = get_supabase_client(settings)
     org_id = auth["org_id"]
-    existing = client.table("users").select("id").eq("id", user_id).eq("org_id", org_id).limit(1).execute()
+    existing = client.table("users").select("id,auth_user_id,email").eq("id", user_id).eq("org_id", org_id).limit(1).execute()
     if not existing.data:
         raise HTTPException(status_code=404, detail="User not found")
+    if not user.active:
+        _end_access(client, org_id, dict(existing.data[0]))
     payload = {
         "email": str(user.userName),
         "full_name": _compose_full_name(user),
@@ -315,22 +346,27 @@ def patch_user(
     )
     if not existing.data:
         raise HTTPException(status_code=404, detail="User not found")
-    user_data = dict(existing.data[0])
+    before = dict(existing.data[0])
+    user_data = dict(before)
     for op in patch.Operations:
         operation = str(op.get("op") or "").lower()
         path = str(op.get("path") or "")
         value = op.get("value")
         if operation != "replace":
             continue
+        if not path and isinstance(value, dict) and "active" in value:  # The change may come without a path.
+            path, value = "active", value["active"]
         if path == "active":
-            user_data["is_active"] = bool(value)
-            user_data["status"] = "active" if bool(value) else "disabled"
+            user_data["is_active"] = _is_on(value)
+            user_data["status"] = "active" if _is_on(value) else "disabled"
         elif path == "userName":
             user_data["email"] = str(value)
         elif path in {"displayName", "name.formatted"}:
             user_data["full_name"] = str(value)
         elif path == "externalId":
             user_data["external_id"] = str(value) if value is not None else None
+    if user_data.get("status") == "disabled":
+        _end_access(client, org_id, before)
     user_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     result = client.table("users").update(user_data).eq("id", user_id).eq("org_id", org_id).execute()
     invalidate_org_state(org_id)
@@ -345,6 +381,9 @@ def delete_user(
 ) -> Response:
     client = get_supabase_client(settings)
     org_id = auth["org_id"]
+    existing = client.table("users").select("id,auth_user_id,email").eq("id", user_id).eq("org_id", org_id).limit(1).execute()
+    if existing.data:
+        _end_access(client, org_id, dict(existing.data[0]))
     result = (
         client.table("users")
         .update({"is_active": False, "status": "disabled", "updated_at": datetime.now(timezone.utc).isoformat()})

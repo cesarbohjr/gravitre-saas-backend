@@ -3084,3 +3084,11 @@ Already recorded and reused as they are: Voice interruption 300 ms p95 (founder 
 - **Money already collected.** No code in the repository sends workflow-run extra cost to Stripe today, so no automatic refund is built. A person must settle the charge (`refund_due`) when it is marked as reported to Stripe, when its billing period has ended, or when a later run may have cost extra because of it.
 - **First review: REJECT, five faults, all corrected with a test each.** An old run approved a moment ago could be closed; a run that began could be reversed after a retry deleted its steps; another run's extra cost could be taken back; a held run told people to start it again; a charge from an ended month was reversed. The second review accepted it.
 - **Open.** Nobody is shown a `refund_due` or `held` charge yet: it needs a named owner, an alert and a way to close it (M3-09). Runs rejected or cancelled before approval keep their charge: asked of the founder.
+
+### M3-05/06: access and billing fixes, and open items · 2026-12-28
+
+- **Implemented, independently reviewed; same-build CI pending.** Someone the company directory turns off loses this workspace at once. Unpaid, paused and expired subscriptions are blocked; an unpaid payment form neither gives nor ends access, and an old subscription can't block a workspace that has paid on a new one. The reviewer rejected the first versions (one for people whose directory row has no sign-in, two for billing) and accepted these.
+- **Open, onboarding.** A person's first single sign-on fails when their account is created automatically: sign-up already made their profile.
+- **Open, offboarding.** If the directory first renames a person whose row has no sign-in and turns them off in a later request, they aren't found; it is only logged.
+- **Open, billing.** Stripe events are trusted in the order they arrive. A late "active" after a cancellation, or two paid subscriptions, can leave the wrong one stored. A first purchase also waits for its webhook, so someone may see "activated" a moment before access returns. Reading the live subscription before saving would close both.
+

@@ -622,6 +622,12 @@ async def _provision_user(client, user_info: dict[str, Any], config: dict[str, A
     last_name = user_info.get(mapping.get("last_name", "family_name"), "")
     full_name = f"{first_name} {last_name}".strip()
 
+    from app.services.org_member_guard import profiles_with_email
+
+    if any(str(row.get("status") or "").lower() == "disabled"
+           for row in profiles_with_email(client, email, "email,status", org_id=org_id)):
+        raise HTTPException(status_code=403, detail="This account was turned off by your company directory")
+
     existing = client.table("users").select("*").eq("org_id", org_id).eq("email", email).limit(1).execute()
     existing_err = response_error(existing)
     if existing_err:
