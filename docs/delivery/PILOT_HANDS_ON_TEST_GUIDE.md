@@ -43,6 +43,22 @@ Integration gives each tester the approved test address, deployed build ID, disp
 
 **Record:** Tester, device, OS/app/browser versions, microphone and output route, sample count, timestamps, measured values and any failed turn. Attach approved redacted captures where permitted. [Voice test plan](gravitre-voice-3-master-engineering-qa-plan.md).
 
+## Before and after each action: check what the person understands
+
+Walk through these checkpoints on the exact build before giving the guide to a tester. At each one, capture the screen or announcement before the action, immediately after, and after refresh or reconnect where relevant. Record the exact sentence and the next button that is available. If the interface and guide disagree, record which one is wrong. Fix confusing or missing product feedback rather than explaining it away in the guide.
+
+| Checkpoint | Before the action | After the action |
+|---|---|---|
+| Connect Freshservice | The workspace and disposable account are identifiable; the guide says what will be connected. | The connection shows which workspace it belongs to and whether it is ready to use. |
+| Create a goal and choose a Play | The objective, evidence, proposed action and exact ticket are clear. | The goal is visibly saved; the page shows what’s ready and what still needs approval. Nothing has been written. |
+| Start, approve, or reject | The requester knows who needs to act. Only an eligible approver is offered a decision. The action and target are clear. | The page distinguishes waiting, approved and declined. A recorded approval does not mean the work finished. |
+| Check the outcome | The run shows what is still running or waiting for confirmation. | Web, Chat and Voice distinguish verified change, unverified result and partial completion. Show what finished and what can safely happen next. |
+| Remove access or reconnect | A pending decision is visible in the right workspace and account. | Reconnecting shows the same permitted state. Lost access removes controls and protected details; a stale click has no effect. |
+| Install and update Desktop | The installer and app identify the publisher, current version and available update. | The app opens at the expected version and explains whether the test session was retained or sign-in is needed again. |
+| Use Voice and interrupt it | The microphone and listening state are clear; if permission is denied, the next step is explicit. | The old reply stops, the new request is handled, and any approval or outcome agrees with Web. |
+
+**Open interface gap:** The Approvals page can label a shared queue “Waiting on you” when a request is waiting for someone else. Check this in both accounts; the release walkthrough must distinguish a personal action from a decision the person can only observe. This is not a change to who can approve.
+
 ## Return one result sheet per system and pairing
 
 Record: date/time and zone, tester, deployed build ID, device and software versions, scenario, expected result, actual result, **Pass / Fail / Blocked / Not run**, and private evidence link. For any failure write the exact steps to reproduce, without credentials. Integration attaches the results to the deployed build and obtains independent review before the pilot opens.
