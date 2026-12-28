@@ -5,6 +5,7 @@ caller authenticated via get_current_user / require_admin overrides.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -29,6 +30,7 @@ class _Query:
     def __init__(self, db: "_Db", table: str) -> None:
         self.db, self.table = db, table
         self.filters: list[tuple[str, Any]] = []
+        self.tests: list[Any] = []
         self.op = "select"
         self.payload: Any = None
 
@@ -40,6 +42,14 @@ class _Query:
         return self
 
     def limit(self, *_a):
+        return self
+
+    def in_(self, key, values):
+        self.tests.append(lambda row: row.get(key) in values)
+        return self
+
+    def gte(self, key, value):
+        self.tests.append(lambda row: bool(row.get(key)) and row[key] >= value)
         return self
 
     def update(self, payload):
@@ -55,7 +65,7 @@ class _Query:
         return self
 
     def _match(self, row):
-        return all(str(row.get(k)) == v for k, v in self.filters)
+        return all(str(row.get(k)) == v for k, v in self.filters) and all(test(row) for test in self.tests)
 
     def execute(self):
         rows = self.db.tables.setdefault(self.table, [])
@@ -303,3 +313,62 @@ def test_member_without_team_roles_still_cannot_change_roles(env):
     resp = client.patch(f"/api/organizations/{ORG}/members/{MEMBER}", json={"role": "viewer"})
     assert resp.status_code == 403
     assert "Role permissions" in resp.json()["detail"]
+
+
+def _started(hours: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+
+
+@pytest.mark.parametrize(("table", "row", "words"), [
+    ("org_legal_holds", {"released_at": None}, "legal hold"),
+    ("workflow_runs", {"status": "running", "created_at": _started(1)}, "still running"),
+    ("workflow_runs", {"status": "verifying", "created_at": _started(1)}, "still running"),
+    ("workflow_steps", {"status": "running", "started_at": _started(1)}, "still running"),
+    ("agent_jobs", {"status": "running", "created_at": _started(99), "updated_at": _started(1)}, "still running"),
+    ("subscriptions", {"stripe_subscription_id": "sub_1", "status": "active"}, "active subscription"),
+    ("org_billing", {"stripe_subscription_id": "sub_1", "billing_status": "active"}, "active subscription"),
+    ("org_billing", {"stripe_subscription_id": "sub_1", "billing_status": "past_due"}, "active subscription"),
+])
+def test_a_workspace_something_still_depends_on_is_not_deleted(env, table, row, words):
+    client, db, state, _ = env
+    _as(state, OWNER)
+    db.tables[table] = [{"org_id": OTHER_ORG, **row}]  # another workspace's never counts
+    db.tables[table].append({"org_id": ORG, **row})
+    refused = client.delete(f"/api/organizations/{ORG}")
+    assert refused.status_code == 409 and words in refused.json()["detail"]
+    assert db.tables["organizations"]
+    db.tables[table].pop()
+    assert client.delete(f"/api/organizations/{ORG}").status_code == 200
+    assert not db.tables["organizations"]
+
+
+@pytest.mark.parametrize(("table", "row"), [
+    ("org_legal_holds", {"released_at": _started(1)}),
+    ("workflow_runs", {"status": "pending_approval", "created_at": _started(1)}),
+    ("workflow_runs", {"status": "running", "created_at": _started(30)}),
+    ("workflow_steps", {"status": "running", "started_at": _started(30)}),
+    ("agent_jobs", {"status": "running", "updated_at": _started(30)}),
+    ("subscriptions", {"stripe_subscription_id": "sub_1", "status": "canceled"}),
+    ("org_billing", {"stripe_subscription_id": "sub_1", "billing_status": "incomplete_expired"}),
+    ("org_billing", {"stripe_subscription_id": None, "billing_status": "trialing"}),
+    ("org_billing", {"stripe_subscription_id": "sub_1", "billing_status": "cancelled"}),
+    ("org_billing", {"stripe_subscription_id": "sub_1", "billing_status": "active", "cancel_at_period_end": True}),
+])
+def test_finished_things_do_not_block_deletion(env, table, row):
+    client, db, state, _ = env
+    _as(state, OWNER)
+    db.tables[table] = [{"org_id": ORG, **row}]
+    assert client.delete(f"/api/organizations/{ORG}").status_code == 200
+
+
+def test_an_unreadable_check_deletes_nothing(env, monkeypatch):
+    client, db, state, _ = env
+    _as(state, OWNER)
+
+    def unreadable(*_a):
+        raise ConnectionError
+
+    monkeypatch.setattr(org_router, "get_org_billing", unreadable)
+    with pytest.raises(ConnectionError):
+        client.delete(f"/api/organizations/{ORG}")
+    assert db.tables["organizations"]

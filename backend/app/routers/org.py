@@ -26,7 +26,7 @@ from app.auth.org_role_permissions import (
     validate_role_definitions,
 )
 from app.config import Settings, get_settings
-from app.billing.service import DEFAULT_PLANS, PLAN_CODE_ALIASES
+from app.billing.service import DEFAULT_PLANS, PLAN_CODE_ALIASES, get_org_billing
 from app.services.member_email_visibility import manages_invitations, visible_email, visible_name
 from app.services.org_member_invite_service import (
     _invite_redirect_url as invite_redirect_url,
@@ -731,6 +731,32 @@ def update_organization(
     return _normalize_org_row(updated.data[0])
 
 
+def _reason_not_to_delete(client, org_id: str) -> str | None:
+    """Deleting the row takes everything in the workspace with it, so nothing may still depend on it.
+
+    A check that can't be read raises, and nothing is deleted.
+    """
+    held = client.table("org_legal_holds").select("org_id, released_at").eq("org_id", org_id).execute().data or []
+    if any(not hold.get("released_at") for hold in held):
+        return "This workspace is under a legal hold and can't be deleted."
+    # Each kind of work by when it last moved, so a run approved days later counts. Stuck for over a day no longer does.
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    for table, states, moved in (("workflow_runs", ["running", "verifying"], "created_at"),
+                                 ("workflow_steps", ["running"], "started_at"), ("agent_jobs", ["running"], "updated_at")):
+        if client.table(table).select("id").eq("org_id", org_id).in_("status", states).gte(moved, since).limit(1).execute().data:
+            return "Work is still running in this workspace. Wait for it to finish or cancel it, then try again."
+    billing = get_org_billing(client, org_id) or {}
+    if not (subscription_id := billing.get("stripe_subscription_id")):
+        rows = client.table("subscriptions").select("stripe_subscription_id, status").eq("org_id", org_id).limit(1).execute().data
+        subscription_id = rows[0].get("stripe_subscription_id") if rows else None
+        # Cancelling writes both tables. The status that goes with the ID is this one.
+        billing = {**billing, "billing_status": rows[0].get("status") if rows else None}
+    if (subscription_id and billing.get("billing_status") not in ("cancelled", "canceled", "incomplete_expired")
+            and not billing.get("cancel_at_period_end")):
+        return "This workspace has an active subscription. Cancel it in Billing first, so you aren't charged again."
+    return None
+
+
 @organizations_router.delete("/{org_id}")
 def delete_organization(
     org_id: UUID,
@@ -743,6 +769,8 @@ def delete_organization(
     actor = load_member(client, org_id_str, user_id=current_user["user_id"])
     if actor is None or actor.role != "owner":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an owner can delete the organization")
+    if reason := _reason_not_to_delete(client, org_id_str):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
     client.table("organizations").delete().eq("id", org_id_str).execute()
     invalidate_org_and_users(org_id_str, [current_user["user_id"]])
     return {"ok": True}

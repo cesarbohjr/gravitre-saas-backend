@@ -15,6 +15,7 @@ from app.services.write_authority import authorized as _write_authorized
 
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -269,6 +270,37 @@ def fail_or_requeue_job(client: Any, job: dict[str, Any], error: str) -> bool:
     return bool(query.execute().data)
 
 
+# On top of a job's own time limit, for a live worker to stop it and record the result.
+ABANDONED_MARGIN_SECONDS = 120
+ABANDONED_ERROR = "This stopped before it finished. Check what it already changed before you run it again."
+
+
+def _time_limit(job: dict[str, Any]) -> int:
+    return int((job.get("payload") or {}).get("timeout_seconds") or 300)
+
+
+def longest_running_jobs(client: Any) -> list[dict[str, Any]]:
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=ABANDONED_MARGIN_SECONDS)
+    return (client.table("agent_jobs").select("*").eq("status", "running").lt("updated_at", cutoff.isoformat())
+            .order("updated_at").limit(100).execute().data or [])
+
+
+def fail_if_abandoned(client: Any, job: dict[str, Any]) -> dict[str, Any] | None:
+    """Fail a job still "running" past its time limit: the worker that had it is gone. Returns it if this call did.
+
+    Never queued again: the lost attempt may already have changed something, and nothing here can tell.
+    """
+    last = datetime.fromisoformat(str(job["updated_at"]).replace("Z", "+00:00"))
+    if datetime.now(timezone.utc) - last < timedelta(seconds=_time_limit(job) + ABANDONED_MARGIN_SECONDS):
+        return None
+    # The same attempt, untouched since it was read. A worker that finishes first wins.
+    rows = (client.table("agent_jobs")
+            .update({"status": "failed", "error": ABANDONED_ERROR, "finished_at": _now(), "updated_at": _now()})
+            .eq("id", job["id"]).eq("org_id", job["org_id"]).eq("status", "running")
+            .eq("attempts", job.get("attempts")).eq("updated_at", job["updated_at"]).execute().data)
+    return rows[0] if rows else None
+
+
 def pause_job(client: Any, org_id: str, job_id: str) -> dict[str, Any] | None:
     """Pause a queued/running job for this org."""
     job = get_job(client, org_id, job_id)
@@ -307,7 +339,8 @@ def retry_job(client: Any, org_id: str, job_id: str) -> dict[str, Any] | None:
         return None
     upd = (
         client.table("agent_jobs")
-        .update({"status": "queued", "attempts": 0, "error": None, "finished_at": None, "updated_at": _now()})
+        # started_at too: with attempts back at 0, it is what tells this try from a lost one that reports late.
+        .update({"status": "queued", "attempts": 0, "started_at": None, "error": None, "finished_at": None, "updated_at": _now()})
         .eq("id", job_id)
         .eq("org_id", org_id)
         .execute()
@@ -1162,7 +1195,7 @@ async def _process_job_id(settings: Settings, job_id: str) -> bool:
 
 async def _process_claimed_job(settings: Settings, client: Any, job: dict[str, Any]) -> bool:
     handler = _HANDLERS.get(job.get("kind") or "")
-    timeout_s = int((job.get("payload") or {}).get("timeout_seconds") or 300)
+    timeout_s = _time_limit(job)
     from app.services.agent_interrupt_service import AgentExecutionInterrupted
 
     try:
@@ -1220,10 +1253,37 @@ async def _process_one(settings: Settings) -> bool:
         return False
     return await _process_claimed_job(settings, client, job)
 
+async def _close_abandoned_jobs(settings: Settings, limit: int = 10) -> None:
+    """Closes and reports one job at a time, a few per check, so a failure or restart can't leave many unreported."""
+    client = get_supabase_client(settings)
+    closed = 0
+    for job in await asyncio.to_thread(longest_running_jobs, client):
+        try:
+            failed = await asyncio.to_thread(fail_if_abandoned, client, job)
+            if not failed:
+                continue
+            closed += 1
+            logger.warning("agent_job_abandoned id=%s kind=%s", job.get("id"), job.get("kind"))
+            await _notify_swarm_job_finished(settings, client, failed)
+            await _notify_operator_job_finished(settings, client, failed, {"error": ABANDONED_ERROR})
+        except Exception as exc:  # noqa: BLE001 - the others still need closing
+            logger.warning("agent_job_abandoned_close_failed id=%s error=%s", job.get("id"), type(exc).__name__)
+        if closed >= limit:
+            return
+        await asyncio.sleep(0)
+
+
 async def _worker_loop(poll_seconds: int, settings: Settings) -> None:
     from app.workers.queue import dequeue_agent_execution_job
 
+    next_check = 0.0
     while True:
+        if time.monotonic() >= next_check:
+            next_check = time.monotonic() + 60
+            try:
+                await _close_abandoned_jobs(settings)
+            except Exception as exc:  # noqa: BLE001 - waiting jobs must still run
+                logger.warning("agent_job_abandoned_check_failed error=%s", str(exc))
         try:
             raw = await dequeue_agent_execution_job(timeout_seconds=poll_seconds)
             if raw:

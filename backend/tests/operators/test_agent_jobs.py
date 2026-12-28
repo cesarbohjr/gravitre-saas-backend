@@ -1,7 +1,9 @@
 """Tests for the durable async agent-job queue (repo + endpoints)."""
 from __future__ import annotations
 
+import asyncio
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -44,6 +46,10 @@ class _Query:
         self._filters.append((col, val))
         return self
 
+    def lt(self, col, val):
+        self._filters.append((col, "__lt__", val))
+        return self
+
     def in_(self, col, vals):
         self._filters.append((col, "__in__", tuple(vals)))
         return self
@@ -59,7 +65,10 @@ class _Query:
 
     def _match(self, row):
         for filt in self._filters:
-            if len(filt) == 3 and filt[1] == "__in__":
+            if len(filt) == 3 and filt[1] == "__lt__":
+                if not row.get(filt[0]) or row[filt[0]] >= filt[2]:
+                    return False
+            elif len(filt) == 3 and filt[1] == "__in__":
                 col, _, vals = filt
                 if row.get(col) not in vals:
                     return False
@@ -135,6 +144,115 @@ def test_fail_requeue_then_fail():
     j = jobs.claim_job_by_id(c, j["id"])  # at max -> failed
     jobs.fail_or_requeue_job(c, j, "boom")
     assert jobs.get_job(c, "org-1", j["id"])["status"] == "failed"
+
+
+async def test_a_job_whose_worker_died_is_closed_once_and_never_run_again(monkeypatch):
+    c = FakeSupabase()
+
+    def running(org, minutes, **kw):
+        job = jobs.claim_job_by_id(c, jobs.create_job(c, org, created_by="u1", **kw)["id"])
+        row = next(r for r in c.store["agent_jobs"] if r["id"] == job["id"])
+        row["updated_at"] = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+        return dict(row)
+
+    lost = running("org-1", 8, payload={"task": "x"})
+    part = running("org-2", 8, kind="swarm_subtask", payload={"task": "y"})
+    working = running("org-1", 6, payload={"task": "z"})
+    allowed_longer = running("org-1", 8, payload={"task": "w", "timeout_seconds": 900})
+    told, parents = [], []
+
+    async def tell(settings, client, job, result):
+        told.append((job["id"], job["status"], result["error"]))
+        raise RuntimeError("mail is down")
+
+    async def parent(settings, client, job):
+        parents.append(job["id"])
+
+    monkeypatch.setattr(jobs, "get_supabase_client", lambda settings: c)
+    monkeypatch.setattr(jobs, "_notify_operator_job_finished", tell)
+    monkeypatch.setattr(jobs, "_notify_swarm_job_finished", parent)
+    for _ in range(2):
+        await jobs._close_abandoned_jobs(None)
+
+    assert sorted(told) == sorted((j["id"], "failed", jobs.ABANDONED_ERROR) for j in (lost, part))
+    assert sorted(parents) == sorted([lost["id"], part["id"]])
+    for job in (working, allowed_longer):
+        assert jobs.get_job(c, "org-1", job["id"])["status"] == "running"
+    assert jobs.claim_next_job(c) is None  # nothing went back in the queue
+    # The old worker was only slow: its late result is refused.
+    assert not jobs.complete_job(c, lost["id"], {"ok": True}, claim=lost)
+    assert jobs.get_job(c, "org-1", lost["id"])["status"] == "failed"
+
+
+def _long_running(c, org="org-1", **kw):
+    job = jobs.claim_job_by_id(c, jobs.create_job(c, org, created_by="u1", payload={"task": "x"}, **kw)["id"])
+    row = next(r for r in c.store["agent_jobs"] if r["id"] == job["id"])
+    row["updated_at"] = (datetime.now(timezone.utc) - timedelta(minutes=8)).isoformat()
+    return row
+
+
+@pytest.mark.parametrize("change", [{"status": "completed"}, {"status": "cancelled"}, {"attempts": 2},
+                                    {"updated_at": "2026-12-29T00:00:00+00:00"}])
+def test_a_job_that_moved_on_after_it_was_read_is_left_alone(change):
+    c = FakeSupabase()
+    row = _long_running(c)
+    read = dict(row)
+    row.update(change)
+    now = dict(row)
+    assert jobs.fail_if_abandoned(c, read) is None
+    assert row == now
+
+
+async def test_one_bad_job_does_not_leave_another_closed_but_unreported(monkeypatch):
+    c, told = FakeSupabase(), []
+    rows = [_long_running(c) for _ in range(5)]
+    rows[1]["payload"] = {"timeout_seconds": "soon"}
+    close = jobs.fail_if_abandoned
+
+    def flaky(client, job):
+        if job["id"] == rows[2]["id"]:
+            raise ConnectionError
+        return close(client, job)
+
+    async def tell(settings, client, job, result):
+        told.append(job["id"])
+
+    monkeypatch.setattr(jobs, "fail_if_abandoned", flaky)
+    monkeypatch.setattr(jobs, "get_supabase_client", lambda settings: c)
+    monkeypatch.setattr(jobs, "_notify_operator_job_finished", tell)
+    await jobs._close_abandoned_jobs(None, limit=2)
+    assert len(told) == 2  # a few per check
+    await jobs._close_abandoned_jobs(None)
+    assert sorted(told) == sorted(r["id"] for r in rows if r["status"] == "failed") == sorted(
+        rows[i]["id"] for i in (0, 3, 4))
+
+
+async def test_the_worker_checks_for_abandoned_jobs_and_still_runs_waiting_ones(monkeypatch):
+    checked = []
+
+    async def check(settings):
+        checked.append(1)
+        raise ConnectionError
+
+    async def stop(timeout_seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(jobs, "_close_abandoned_jobs", check)
+    monkeypatch.setattr("app.workers.queue.dequeue_agent_execution_job", stop)
+    with pytest.raises(asyncio.CancelledError):
+        await jobs._worker_loop(1, None)
+    assert checked == [1]
+
+
+def test_a_lost_worker_cannot_finish_the_retry_of_its_job():
+    c = FakeSupabase()
+    lost = dict(_long_running(c))
+    assert jobs.fail_if_abandoned(c, lost)
+    assert jobs.retry_job(c, "org-1", lost["id"])["started_at"] is None
+    retry = jobs.claim_job_by_id(c, lost["id"])
+    assert retry["attempts"] == lost["attempts"]
+    assert not jobs.complete_job(c, lost["id"], {"late": True}, claim=lost)
+    assert jobs.complete_job(c, lost["id"], {"ok": True}, claim=retry)
 
 
 def test_list_jobs_scoped_and_filtered():
