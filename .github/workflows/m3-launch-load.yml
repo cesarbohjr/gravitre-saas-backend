@@ -1,5 +1,6 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
+# Second try: the first could not install Redis, so the script never ran.
 name: M3 launch load
 on:
   push:
