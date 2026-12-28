@@ -410,7 +410,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
               </div>
             </div>
           ) : !data ? (
-            <div aria-busy="true" aria-label="Loading goal progress" className="gl-grid">
+            <div aria-busy="true" role="img" aria-label="Loading goal progress" className="gl-grid">
               <div className="gl-main">
                 <div className="gv-card gl-hero">
                   <Skeleton className="h-14 w-40" />
