@@ -5105,6 +5105,10 @@ def get_run_observability(
     return build_run_observability(client, org_id=org_id, run_payload=run, steps=steps)
 
 
+_RUN_AGAIN_STATUSES = frozenset({
+    "completed", "failed", "cancelled", "rejected", "partial_success", "verification_inconclusive", "flagged_for_review"})
+
+
 @runs_router.post("/{run_id}/retry")
 def retry_run_alias(
     run_id: UUID,
@@ -5112,7 +5116,7 @@ def retry_run_alias(
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
-    """Cancel a stuck/active run if needed, then start a fresh execute of the same workflow."""
+    """Start a fresh run of a finished run's workflow, with the same inputs and a new approval."""
     user, org_id = _admin
     if settings.disable_execute:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Execute is disabled")
@@ -5137,22 +5141,32 @@ def retry_run_alias(
             status_code=status.HTTP_409_CONFLICT,
             detail="This run wasn't approved. That decision stands, so it can't be run again.",
         )
+    marks = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
+    if is_objective_run(run) or marks.get("_core_opportunity_environment"):
+        # A copy opened here would lose what it was approved for, and with it the rules on who may approve it.
+        source = "Goal" if is_objective_run(run) else "opportunity"
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This run was started from {'a' if source == 'Goal' else 'an'} {source}, so it can't be run again from here. "
+                   f"Open the {source} to start a new one.",
+        )
+    if str(run.get("status") or "") not in _RUN_AGAIN_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This run hasn't finished. Cancel it or wait for it to finish before you run it again.",
+        )
     workflow_id = run.get("workflow_id")
     if not workflow_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Run missing workflow reference")
-    run_status = str(run.get("status") or "")
-    if run_status in {"running", "paused", "pending", "pending_approval", "approved"}:
-        from app.services.agent_interrupt_service import request_interrupt
+    from app.services.run_stop_reason import step_unconfirmed, unsettled_writes
 
-        request_interrupt(
-            client,
-            org_id=org_id,
-            target_type="workflow_run",
-            target_id=str(run_id),
-            signal="cancel",
-            actor_id=user["user_id"],
-            source="ui",
-            metadata={"reason": "retry_replaced_active_run"},
+    steps = client.table("workflow_steps").select("status,error_code,is_retryable").eq("run_id", str(run_id)).eq(
+        "org_id", org_id).execute().data or []
+    if any(step_unconfirmed(step) for step in steps) or unsettled_writes(client, org_id, str(run_id)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Part of this run was cut off or never confirmed, so it may already have made its change. "
+                   "Check the connected app first. If the change is still needed, start the workflow from its own page.",
         )
     parameters = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
     from app.services.execution_outcome import without_recorded_outcome
@@ -5166,7 +5180,7 @@ def retry_run_alias(
         workflow_id=str(workflow_id),
         parameters=retry_params,
         actor_id=user["user_id"],
-        trigger_type="retry",
+        trigger_type="manual",  # a person asked for it
     )
 
 

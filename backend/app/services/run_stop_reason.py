@@ -40,6 +40,22 @@ _MESSAGES = {
     PARTLY_DONE: ("Part of this run was done before it stopped. Check which steps finished before you run anything again, "
                   "so a change isn't made twice."),
 }
+
+
+def unsettled_writes(client: Any, org_id: str, run_id: str) -> int:
+    """How many changes this run sent and never settled. A failed read raises: not knowing isn't none."""
+    rows = (client.table("write_invoke_idempotency").select("status,dispatch_committed_at").eq("org_id", org_id)
+            .eq("authority_run_id", run_id).in_("status", ["uncertain", "in_progress"]).limit(501).execute().data or [])
+    return sum(1 for row in rows if row.get("dispatch_committed_at"))
+
+
+def step_unconfirmed(step: dict[str, Any]) -> bool:
+    """A step that was sent, or cut off, without saying whether it took effect."""
+    code = str(step.get("error_code") or "").lower()
+    return (code == "outcome_uncertain" or step.get("status") == "running"
+            or (code == "interrupted" and step.get("is_retryable") is not True))
+
+
 _STOPPED = frozenset({"failed", "partial_success", "verification_inconclusive", "flagged_for_review"})
 
 

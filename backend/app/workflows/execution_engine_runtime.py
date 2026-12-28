@@ -2879,8 +2879,6 @@ def retry_workflow_step(
         raise GraphValidationError("Step not found")
     if str(target.get("status") or "") != STEP_STATUS_FAILED and not target.get("is_retryable"):
         raise GraphValidationError("Step is not retryable")
-    if str(target.get("error_code") or "").lower() == "outcome_uncertain":
-        _require_absent_before_retry(settings, org_id, user_id, run_id, run, target, client, environment_name)
 
     node_id = str(target.get("step_id") or "")
     if not node_id:
@@ -2889,28 +2887,58 @@ def retry_workflow_step(
     graph, batches = _graph_from_run(run)
     batch_index = _batch_index_for_node(batches, node_id)
     step_index = int(target.get("step_index") or 0)
-    prior_steps = [step for step in steps if int(step.get("step_index") or 0) < step_index]
-    node_outputs = _node_outputs_from_completed_steps(prior_steps)
     downstream = _downstream_node_ids(graph, node_id)
-    for downstream_id in downstream:
-        node_outputs.pop(downstream_id, None)
-    node_outputs.pop(node_id, None)
+    # Finished work that doesn't depend on this step stays, wherever it ran: a step beside
+    # this one may have finished after it failed, and must not be run a second time.
+    kept = [step for step in steps if str(step.get("step_id") or "") not in {node_id, *downstream} and (
+        int(step.get("step_index") or 0) < step_index or step.get("status") == STEP_STATUS_COMPLETED)]
+    node_outputs = _node_outputs_from_completed_steps(kept)
+    to_run = [nid for batch in batches[batch_index:] for nid in batch if nid not in node_outputs]
+    replaced = [step for step in steps if str(step.get("step_id") or "") in to_run]
 
     from app.services.execution_outcome import overwritten_inputs, without_recorded_outcome
+    from app.services.run_stop_reason import step_unconfirmed, unsettled_writes
 
     stored = safe_normalize_stored_dict(run, key='parameters')
-    config = (_node_to_step(graph.nodes_by_id[node_id], graph.nodes_by_id, _graph.graph_edge_dicts(graph)) or {}).get("config")
-    if lost := overwritten_inputs(config if isinstance(config, dict) else {}, stored, node_outputs):
+    definitions = {nid: _node_to_step(graph.nodes_by_id[nid], graph.nodes_by_id, _graph.graph_edge_dicts(graph)) or {}
+                   for nid in to_run}
+    configs = {nid: safe_normalize_stored_dict(definitions[nid], key="config") for nid in to_run}
+    writes = {nid for nid in to_run if definitions[nid] and _needs_graph_dispatch_journal(
+        str(definitions[nid].get("type") or ""), configs[nid])}
+    absent = 0
+    for step in replaced:
+        nid = str(step.get("step_id"))
+        if str(step.get("error_code") or "").lower() == "outcome_uncertain" or (nid in writes and step_unconfirmed(step)):
+            _require_absent_before_retry(settings, org_id, user_id, run_id, run, step, client, environment_name)
+            absent += 1
+        elif nid != node_id and nid in writes and step.get("status") == STEP_STATUS_COMPLETED:
+            raise GraphValidationError(
+                f"This step can't be retried: “{step.get('step_name') or nid}” comes after it and already ran, "
+                "so retrying could make its change twice. Start a new run instead, and check which changes were already made."
+            )
+    # A step on a branch this run didn't take won't run, so it needs no inputs.
+    lost, expected = set(), dict(node_outputs)
+    for nid in to_run:
+        if _graph.untaken_branch_reason(graph, nid, expected, []) is not None:
+            expected[nid] = {"skipped": True, "reason": "branch_not_taken"}
+        elif not (branch := resolve_active_branch(expected)) or not should_skip_for_branch(configs[nid], branch):
+            lost.update(overwritten_inputs(configs[nid], stored, node_outputs))
+    if lost:
         raise GraphValidationError(
-            f"This step can't be retried: the run's result replaced the value it was given for {', '.join(lost)}. "
+            f"This step can't be retried: the run's result replaced the value it was given for {', '.join(sorted(lost))}. "
             "Start a new run instead, and check which changes were already made so none is made twice."
+        )
+    if writes and unsettled_writes(client, org_id, run_id) > absent:
+        raise GraphValidationError(
+            "Gravitre cannot yet confirm whether one of this run's changes was applied. "
+            "Check the connected system first; retrying now could create a duplicate."
         )
 
     # Claim the run before deleting anything: only one retry (or other caller) moves it
     # out of the status it was read in, and a lost claim leaves every step row intact.
     if not try_transition_run(client, run_id, org_id, from_status, RUN_STATUS_RUNNING, error_message=None):
         raise GraphValidationError("Run was already retried or changed status")
-    client.table("workflow_steps").delete().eq("run_id", run_id).gte("step_index", step_index).execute()
+    client.table("workflow_steps").delete().eq("run_id", run_id).in_("id", [str(step["id"]) for step in replaced]).execute()
 
     from app.workflows.repository import RESUME_STATE_KEYS
 
@@ -2927,7 +2955,7 @@ def retry_workflow_step(
         environment_name=environment_name,
         node_outputs=node_outputs,
         skipped_nodes=[],
-        step_index=step_index,
+        step_index=max([step_index, *(int(step.get("step_index") or 0) + 1 for step in kept)]),
     )
     merge_run_parameters(
         client,
