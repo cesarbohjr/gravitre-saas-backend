@@ -379,7 +379,7 @@ export function TeamSettings({
                     <UserAccountAvatar name={row.name} email={row.email} avatarUrl={row.avatarUrl} size="sm" />
                     <div>
                       <div className="t">{row.name}</div>
-                      <div className="s">{[row.email, row.subtitle].filter(Boolean).join(" · ")}</div>
+                      <div className="s">{[row.subtitle, row.email].filter(Boolean).join(" · ")}</div>
                     </div>
                   </div>
                 </div>

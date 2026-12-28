@@ -35,26 +35,28 @@ def visible_name(name: Any, email: str | None) -> str | None:
     return text if text and (email or not _EMAIL.search(text)) else None
 
 
-def _all(query: Any, page: int = 1000) -> list[dict[str, Any]]:
-    """Every row. PostgREST returns at most its row limit per request."""
+def _all(query: Any) -> list[dict[str, Any]]:
+    """Every row, whatever the server's row limit per request is: a short page isn't taken as the last one."""
     rows: list[dict[str, Any]] = []
+    last: list[dict[str, Any]] = []
     while True:
-        batch = query().range(len(rows), len(rows) + page - 1).execute().data or []
-        rows += batch
-        if len(batch) < page:
+        batch = query().range(len(rows), len(rows) + 999).execute().data or []
+        if not batch or batch == last:
             return rows
+        rows += batch
+        last = batch
 
 
 def _teammate_emails(client: Any, org_id: str) -> frozenset[str]:
     """Emails of this workspace's members, plus people whose home workspace this is or was."""
-    ids = [
-        str(row["user_id"])
-        for row in _all(lambda: client.table("organization_members").select("user_id").eq("org_id", org_id).order("user_id"))
-        if row.get("user_id")
-    ]
-    rows = _all(lambda: client.table("users").select("email").eq("org_id", org_id).order("id"))
+    members = _all(
+        lambda: client.table("organization_members").select("user_id").eq("org_id", org_id).order("user_id")
+    )
+    ids = [str(row["user_id"]) for row in members if row.get("user_id")]
+    rows = _all(lambda: client.table("users").select("id, email").eq("org_id", org_id).order("id"))
     for start in range(0, len(ids), 200):
-        rows += client.table("users").select("email").in_("auth_user_id", ids[start : start + 200]).execute().data or []
+        some = ids[start : start + 200]
+        rows += _all(lambda: client.table("users").select("id, email").in_("auth_user_id", some).order("id"))
     return frozenset(str(row["email"]).strip().lower() for row in rows if row.get("email"))
 
 
