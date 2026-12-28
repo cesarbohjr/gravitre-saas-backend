@@ -336,8 +336,9 @@ def test_c_a_concurrent_second_execution_of_a_claimed_later_node_is_refused(monk
 def test_c_the_queue_serialises_jobs_of_one_run():
     from app.workers import workflow_queue
 
-    # The claim script pushes back a job whose org:run already has a live owner.
-    assert "HGET', KEYS[4], runkey" in workflow_queue._CLAIM and "RPUSH', KEYS[1], payload" in workflow_queue._CLAIM
+    # The claim script passes over a job whose org:run already has a live owner; the Redis tests in
+    # tests/workers prove it stays queued and is handed out once that owner is done.
+    assert "not (key and redis.call('HGET', KEYS[4], key))" in workflow_queue._CLAIM
 
 
 # (f) ---------------------------------------------------------------------------------------------------------

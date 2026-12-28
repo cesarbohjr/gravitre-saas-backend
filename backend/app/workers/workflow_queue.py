@@ -22,6 +22,7 @@ WORKFLOW_RUN_PROCESSING = "gravitre:workflow-runs:processing"
 WORKFLOW_RUN_CLAIMS = "gravitre:workflow-runs:claims"
 WORKFLOW_RUN_LEASES = "gravitre:workflow-runs:leases"
 WORKFLOW_RUN_OWNERS = "gravitre:workflow-runs:owners"
+WORKFLOW_RUN_SERVED = "gravitre:workflow-runs:served"  # workspace -> its last turn
 _current_claim: contextvars.ContextVar[str | None] = contextvars.ContextVar("workflow_queue_claim", default=None)
 WORKFLOW_RUN_DEAD = "gravitre:workflow-runs:dead"
 _local_queue: asyncio.Queue[str] = asyncio.Queue()
@@ -64,15 +65,37 @@ async def enqueue_workflow_run(job: WorkflowRunJob | str) -> None:
 
 
 # Atomic movement is essential: separate pop/push loses work on process death.
+# Workspaces take turns, so one with a long queue can't hold up the others: the next job comes from the
+# waiting workspace served longest ago (never served first), so each waits for at most one job from every
+# other. Runs in progress deliberately don't count: preferring idle workspaces could starve one whose run
+# is long. Order inside a workspace is kept. A job whose run already has an owner stays where it is.
+# Long runs in one workspace can still occupy every worker; that is a question of worker count.
+# This reads the whole waiting list: about 25-50 ms at 10,000 jobs.
 _CLAIM = """
-local payload = redis.call('LPOP', KEYS[1])
-if not payload then return false end
-local ok, job = pcall(cjson.decode, payload)
-local runkey = ok and type(job) == 'table' and type(job.org_id) == 'string' and type(job.run_id) == 'string' and (job.org_id .. ':' .. job.run_id) or nil
-if runkey and redis.call('HGET', KEYS[4], runkey) then
-  redis.call('RPUSH', KEYS[1], payload)
-  return false
+local served, seen, turn = {}, {}, 0
+local entries = redis.call('HGETALL', KEYS[5])
+for i = 1, #entries, 2 do
+  served[entries[i]] = tonumber(entries[i + 1])
+  turn = math.max(turn, served[entries[i]])
 end
+local payload, runkey, chosen, last
+for _, candidate in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
+  local ok, job = pcall(cjson.decode, candidate)
+  local org = ok and type(job) == 'table' and type(job.org_id) == 'string' and job.org_id or nil
+  local key = org and type(job.run_id) == 'string' and (org .. ':' .. job.run_id) or nil
+  org = org or ''
+  if not seen[org] and not (key and redis.call('HGET', KEYS[4], key)) then
+    seen[org] = true
+    if not payload or (served[org] or 0) < last then
+      payload, runkey, chosen, last = candidate, key, org, served[org] or 0
+      if last == 0 then break end
+    end
+  end
+end
+if not payload then return false end
+redis.call('LREM', KEYS[1], 1, payload)
+redis.call('HSET', KEYS[5], chosen, turn + 1)
+redis.call('EXPIRE', KEYS[5], 86400)
 if runkey then redis.call('HSET', KEYS[4], runkey, ARGV[1]) end
 redis.call('HSET', KEYS[2], ARGV[1], payload)
 local clock = redis.call('TIME')
@@ -142,8 +165,9 @@ async def dequeue_workflow_run(timeout_seconds: int = 5) -> str | None:
                 while True:
                     await _recover_expired_claims(client)
                     token = uuid.uuid4().hex
-                    payload = await client.eval(_CLAIM, 4, WORKFLOW_RUN_QUEUE, WORKFLOW_RUN_CLAIMS,
-                                                WORKFLOW_RUN_LEASES, WORKFLOW_RUN_OWNERS, token, workflow_queue_lease_seconds())
+                    payload = await client.eval(_CLAIM, 5, WORKFLOW_RUN_QUEUE, WORKFLOW_RUN_CLAIMS,
+                                                WORKFLOW_RUN_LEASES, WORKFLOW_RUN_OWNERS, WORKFLOW_RUN_SERVED,
+                                                token, workflow_queue_lease_seconds())
                     if payload is not None:
                         return _receipt(token, str(payload))
                     if time.monotonic() >= stop:

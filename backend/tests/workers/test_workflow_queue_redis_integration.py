@@ -18,12 +18,12 @@ requires_redis = pytest.mark.skipif(
 )
 
 
-def _job(run_id: str | None = None, *, attempt: int = 0) -> str:
+def _job(run_id: str | None = None, *, attempt: int = 0, org: str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") -> str:
     rid = run_id or str(uuid.uuid4())
     return json.dumps(
         {
             "run_id": rid,
-            "org_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "org_id": org,
             "workflow_id": "wf-1",
             "delivery_attempt": attempt,
         }
@@ -51,7 +51,8 @@ async def _flush_redis():
     from redis.asyncio import from_url
 
     client = from_url(REDIS_URL, decode_responses=True)
-    await client.delete(wq.WORKFLOW_RUN_QUEUE, wq.WORKFLOW_RUN_PROCESSING, wq.WORKFLOW_RUN_DEAD, wq.WORKFLOW_RUN_CLAIMS, wq.WORKFLOW_RUN_LEASES, wq.WORKFLOW_RUN_OWNERS)
+    await client.delete(wq.WORKFLOW_RUN_QUEUE, wq.WORKFLOW_RUN_PROCESSING, wq.WORKFLOW_RUN_DEAD, wq.WORKFLOW_RUN_CLAIMS, wq.WORKFLOW_RUN_LEASES, wq.WORKFLOW_RUN_OWNERS,
+                        wq.WORKFLOW_RUN_SERVED)
     await client.aclose()
     yield
 
@@ -220,3 +221,93 @@ async def test_lease_loss_fences_new_provider_writes():
             await client.zadd(wq.WORKFLOW_RUN_LEASES, {token: time.time() - 1})
         with pytest.raises(RuntimeError, match="write refused"):
             await asyncio.to_thread(wq.assert_current_workflow_claim_live)
+
+
+BUSY, QUIET, THIRD = (f"{n * 8}-aaaa-4aaa-8aaa-aaaaaaaaaaaa" for n in "bcd")
+
+
+async def _take(count: int, *, finish: bool = True) -> list[tuple[str, str]]:
+    """Claim jobs as one worker would; (workspace, run) in the order they were handed out."""
+    taken = []
+    for _ in range(count):
+        receipt = await wq.dequeue_workflow_run(timeout_seconds=0)
+        assert receipt is not None
+        job = wq.parse_workflow_run_job(receipt)
+        taken.append((job.org_id, job.run_id))
+        if finish:
+            await wq.acknowledge_workflow_run(receipt)
+    return taken
+
+
+@pytest.mark.asyncio
+async def test_a_busy_workspace_cannot_hold_up_another():
+    for n in range(200):
+        await wq.enqueue_workflow_run(_job(f"busy-{n}", org=BUSY))
+    await _take(5)
+    await wq.enqueue_workflow_run(_job("quiet-0", org=QUIET))
+    assert (QUIET, "quiet-0") in await _take(1)
+
+
+@pytest.mark.asyncio
+async def test_waiting_workspaces_take_turns_and_nothing_is_lost():
+    for n in range(20):
+        await wq.enqueue_workflow_run(_job(f"busy-{n}", org=BUSY))
+    for n in range(3):
+        await wq.enqueue_workflow_run(_job(f"quiet-{n}", org=QUIET))
+        await wq.enqueue_workflow_run(_job(f"third-{n}", org=THIRD))
+    order = await _take(26)
+    # While all three wait, each gets one run in every three.
+    assert all({org for org, _ in order[i:i + 3]} == {BUSY, QUIET, THIRD} for i in (0, 3, 6))
+    # Every run handed out once, and in order inside each workspace.
+    for org, name, count in ((BUSY, "busy", 20), (QUIET, "quiet", 3), (THIRD, "third", 3)):
+        assert [run for o, run in order if o == org] == [f"{name}-{n}" for n in range(count)]
+    assert await wq.dequeue_workflow_run(timeout_seconds=0) is None
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_with_a_long_run_still_gets_its_turn():
+    await wq.enqueue_workflow_run(_job("long", org=QUIET))
+    await _take(1, finish=False)  # still running throughout
+    for n in range(50):
+        await wq.enqueue_workflow_run(_job(f"busy-{n}", org=BUSY))
+        await wq.enqueue_workflow_run(_job(f"third-{n}", org=THIRD))
+    await wq.enqueue_workflow_run(_job("quiet-0", org=QUIET))
+    # The others always look idle, but it waits for at most one run from each.
+    assert (QUIET, "quiet-0") in await _take(3)
+
+
+@pytest.mark.asyncio
+async def test_unreadable_jobs_take_one_turn_like_any_workspace():
+    for n in range(50):
+        await wq.enqueue_workflow_run(f"not json {n}")
+    await wq.enqueue_workflow_run(_job("quiet-0", org=QUIET))
+    receipts = [await wq.dequeue_workflow_run(timeout_seconds=0) for _ in range(2)]
+    assert "quiet-0" in receipts[1]
+
+
+@pytest.mark.asyncio
+async def test_one_owner_per_run_even_without_a_workspace_id():
+    for _ in range(2):
+        await wq.enqueue_workflow_run(_job("x", org=""))
+    assert await wq.dequeue_workflow_run(timeout_seconds=0) is not None
+    assert await wq.dequeue_workflow_run(timeout_seconds=0) is None
+
+
+@pytest.mark.asyncio
+async def test_a_run_already_in_progress_does_not_block_or_repeat():
+    await wq.enqueue_workflow_run(_job("busy-0", org=BUSY))
+    first = await wq.dequeue_workflow_run(timeout_seconds=0)
+    await wq.enqueue_workflow_run(_job("busy-0", org=BUSY))  # delivered again while it runs
+    await wq.enqueue_workflow_run(_job("busy-1", org=BUSY))
+    assert await _take(1) == [(BUSY, "busy-1")]
+    assert await wq.dequeue_workflow_run(timeout_seconds=0) is None
+    await wq.acknowledge_workflow_run(first)
+    assert await _take(1) == [(BUSY, "busy-0")]
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_job_is_still_handed_out_so_it_can_be_discarded():
+    await wq.enqueue_workflow_run("not json")
+    await wq.enqueue_workflow_run(_job("quiet-0", org=QUIET))
+    receipts = [await wq.dequeue_workflow_run(timeout_seconds=0) for _ in range(2)]
+    assert sorted(wq._unpack_receipt(r)[1] == "not json" for r in receipts) == [False, True]
