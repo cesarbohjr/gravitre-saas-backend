@@ -64,10 +64,15 @@ def workflows(case: dict) -> None:
 def many_workflows(case: dict) -> list[str]:
     """200 like the queued one. A workflow holds one run at a time, and the plan lets a person make ten, so these are copied."""
     made = []
+    active = j.rows("SELECT active_version_id::text AS id FROM workflow_active_versions WHERE workflow_id = %s", case["queued"])[0]["id"]
     with psycopg.connect(j.CONFIG["DB_URL"]) as db:
         for n in range(BURST_RUNS):
             made.append(new := str(uuid4()))
             copied(db, "workflow_defs", "id", case["queued"], id=new, name=f"Launch queued {n}")
+            version = str(uuid4())
+            copied(db, "workflow_versions", "id", active, id=version, workflow_id=new)
+            db.execute("""INSERT INTO workflow_active_versions (org_id, environment, workflow_id, active_version_id)
+                SELECT org_id, environment, %s, %s FROM workflow_active_versions WHERE workflow_id = %s""", (new, version, case["queued"]))
             copied(db, "approval_policies", "workflow_id", case["queued"], id=str(uuid4()), workflow_id=new)
     return made
 
@@ -240,7 +245,9 @@ def launch(stack, minutes: float) -> None:
     j.save()
     print("ready", result["setup_s"], result["rows_after_history"], flush=True)
 
+    at = {"alone": time.time()}
     result["alone"] = lane_alone(people, quiet)
+    at["sustained"] = time.time()
     stop = threading.Event()
     threading.Thread(target=people.sign_in_again, args=(stop,), daemon=True).start()
     first = len(people.started)
@@ -259,6 +266,7 @@ def launch(stack, minutes: float) -> None:
     for case, more in zip(cases, extra):  # A hundred people from here.
         case["people"] += more
     first = len(people.started)
+    at["burst"] = time.time()
     crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
     flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
     with j.Cores(stack.api.pid) as cores, crowd, watch:
@@ -273,7 +281,24 @@ def launch(stack, minutes: float) -> None:
     j.until("the burst's runs", DRAIN_S, lambda: ended(orgs), 1)
     result["burst"]["drained_after_s"] = round(time.time() - began, 1)
     stop.set()
+    if minutes < 60:
+        result["loop_held"] = loop_held(at, time.time())
     report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
+
+
+def loop_held(began: dict, ended_at: float) -> dict:
+    """What watch_loop.py saw, for each phase: how often and how long the API's event loop was held, and by what."""
+    lines = [json.loads(line.split("LOOP_HELD ", 1)[1]) for line in (j.OUT / "api.log").read_text(errors="replace").splitlines() if "LOOP_HELD {" in line]
+    ends = [*list(began.values())[1:], ended_at]
+    out = {}
+    for (name, start), end in zip(began.items(), ends):
+        mine = [x for x in lines if start <= x["at"] < end]
+        by = defaultdict(list)
+        for x in mine:
+            by[x["where"]].append(x["ms"])
+        out[name] = {"times": len(mine), "total_ms": sum(x["ms"] for x in mine), "longest_ms": max((x["ms"] for x in mine), default=0),
+                     "by": [{"total_ms": sum(ms), "times": len(ms), "longest_ms": max(ms), "where": where} for where, ms in sorted(by.items(), key=lambda b: -sum(b[1]))[:12]]}
+    return out
 
 
 def lane_alone(people: People, quiet: list[dict]) -> dict:

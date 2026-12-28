@@ -118,4 +118,9 @@ objective_capability_composer._now = objective_run_readback._now = later
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app.main:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="info")
+    if os.environ.get("M2_WATCH_LOOP"):
+        import watch_loop
+
+        watch_loop.install(uvicorn.Server)(uvicorn.Config("app.main:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="info")).run()
+    else:
+        uvicorn.run("app.main:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="info")
