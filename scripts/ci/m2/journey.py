@@ -22,6 +22,9 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
     journey.py customer      a new workspace, on the website: connect the service desk, set a measured goal, review its options,
                              choose the ticket, start, approve; then the result is measured and every surface reads it
 
+    journey.py load N       M3 baseline, not a capacity test: N Goals in quiet workspaces on their own, then N beside one busy
+                             workspace. Meanwhile a stranger and a cancelled Goal run are refused, and charges are counted
+
     journey.py hands-on      three decisions, and the stack stays open for a person with a screen reader (hands-on.sh)
 
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
@@ -1725,6 +1728,155 @@ def seed() -> None:
     upsert_catalog_asset(client, fetch_publisher_id(client, slug="gravitre"), asset)
 
 
+# ---------------------------------------------------------------- a quiet workspace beside a busy one (M3 baseline)
+def spread(seconds: list[float]) -> dict:
+    values = sorted(seconds)
+    at = lambda q: round(values[max(0, math.ceil(q * len(values)) - 1)], 3)  # noqa: E731
+    return {"n": len(values), "p50_s": at(0.5), "p95_s": at(0.95), "p99_s": at(0.99), "max_s": at(1)} if values else {"n": 0}
+
+
+class Busy:
+    """One workspace doing a lot at once: people reading its pages, and runs started and rejected. It never changes
+    the ticket, which every workspace here shares."""
+
+    def __init__(self, case: dict, readers: int = 6, runners: int = 3) -> None:
+        self.case, self.stop, self.calls = case, threading.Event(), []
+        who, org = case["requester"], case["org"]
+        self.workflows = []
+        for number in range(runners):
+            made = call("POST", "/api/workflows", who, org=org, body={"name": f"Busy {number}", "description": "Synthetic"}).json()["id"]
+            call("PUT", f"/api/workflows/{made}/builder", who, org=org, body={"edges": [], "nodes": [{
+                "id": "close", "type": "connector", "name": "Mark the ticket resolved", "config": {
+                    "action": WRITE, "connector_id": case["connector"], "params": {"ticket_id": 4242, "status": 4}}}]})
+            self.workflows.append(made)
+        jobs = [self.read] * readers + [lambda w=w: self.run(w) for w in self.workflows]
+        self.threads = [threading.Thread(target=job, daemon=True) for job in jobs]
+
+    def __enter__(self) -> "Busy":
+        self.began = time.time()
+        for thread in self.threads:
+            thread.start()
+        time.sleep(3)
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.stop.set()
+        for thread in self.threads:
+            thread.join(90)
+        self.seconds = time.time() - self.began
+
+    def ask(self, name: str, method: str, path: str, who: str, body=None):
+        began = time.time()
+        try:
+            answer = call(method, path, self.case[who], org=self.case["org"], body=body, ok=None)
+            status = answer.status_code
+        except httpx.HTTPError as lost:
+            answer, status = None, type(lost).__name__
+        self.calls.append((name, status, time.time() - began))
+        return answer if status in (200, 201, 202) else None
+
+    def read(self) -> None:
+        pages = {"goal": f"/api/goals/objectives/{self.case['goal']}/progress", "goals": "/api/goals",
+                 "approvals": "/api/approvals", "audit": "/api/audit"}
+        while not self.stop.is_set():
+            for name, path in pages.items():
+                self.ask(f"read_{name}", "GET", path, "requester")
+
+    def run(self, workflow: str) -> None:
+        while not self.stop.is_set():
+            started = self.ask("start_run", "POST", "/api/workflows/execute", "requester", {"workflow_id": workflow, "parameters": {}})
+            if started is None:
+                time.sleep(1)
+                continue
+            self.ask("reject_run", "POST", f"/api/approvals/{started.json()['run_id']}/reject", "reviewer", {})
+
+    def told(self) -> dict:
+        names = sorted({name for name, _, _ in self.calls})
+        return {"seconds": round(self.seconds, 1), "calls_per_second": round(len(self.calls) / self.seconds, 2),
+                "calls": {n: {**spread([s for m, _, s in self.calls if m == n]),
+                              "answers": {str(c): sum(1 for m, x, _ in self.calls if (m, x) == (n, c))
+                                          for c in {x for m, x, _ in self.calls if m == n}}} for n in names}}
+
+
+def quiet_goal(case: dict) -> dict:
+    """One Goal: started, approved by someone else, done once. Its owner reads the page while it waits."""
+    reset_ticket()
+    who, org = case["requester"], case["org"]
+    out: dict = {"reads": []}
+
+    def timed(method: str, path: str, person_: dict, body=None):
+        began = time.time()
+        return call(method, path, person_, org=org, body=body), time.time() - began
+    _, out["start_s"] = timed("POST", f"/api/goals/objectives/{case['goal']}/execute", who, {"revisionId": case["revision"]})
+    waiting = runs_of(case)
+    assert len(waiting) == 1 and waiting[0]["status"] == "pending_approval" and not writes_of(case), waiting
+    run = out["run"] = waiting[0]["run_id"]
+    for path in (f"/api/goals/objectives/{case['goal']}/progress", "/api/approvals", "/api/goals") * 3:
+        out["reads"].append(timed("GET", path, who)[1])
+    approved_at = time.time()
+    call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=org, body={})
+    ended = until("the quiet run", 120, lambda: next((r for r in runs_of(case) if r["status"] in STOPPED), None), 0.05)
+    out["approve_to_first_step_s"] = first_step_started(run) - approved_at
+    out["approve_to_result_s"] = ended["completed_at"] - approved_at
+    out["status"], out["writes"] = ended["status"], len(writes_of(case))
+    out["receipts"] = [r["status"] for r in receipts_of(case)]
+    out["charges"] = {table: [c["key"] for c in charged] for table, charged in charges_of(case).items()}
+    return out
+
+
+def load(count: int) -> None:
+    with ThreadPoolExecutor(4) as pool:
+        cases = list(pool.map(lambda _: saved_goal(), range(2 * count + 3)))
+    alone, beside, (loud, watched, dropped) = cases[:count], cases[count:-3], cases[-3:]
+    stranger = person("outsider")
+    call("POST", "/api/onboarding/skip", stranger, org=workspace(stranger)["id"], ok=None)
+    for case in cases:
+        use_up_the_allowance(case)
+    result = EVIDENCE["load"] = {"label": "Baseline on one CI machine. Not a capacity result.", "quiet_goals_per_phase": count}
+
+    reset_ticket()
+    for case in (watched, dropped):  # Two more Goals wait for approval through the busy phase.
+        call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"], body={"revisionId": case["revision"]})
+        case["run"] = runs_of(case)[0]["run_id"]
+    samples = {"alone": [quiet_goal(case) for case in alone]}
+    busy = Busy(loud)
+    with busy:
+        samples["beside_busy"] = [quiet_goal(case) for case in beside]
+        reset_ticket()
+        result["stranger"] = attempts(watched, stranger, watched["run"])
+        cancelled = call("POST", f"/api/runs/{dropped['run']}/cancel", dropped["requester"], org=dropped["org"], body={}, ok=None)
+        late = call("POST", f"/api/approvals/{dropped['run']}/approve", dropped["reviewer"], org=dropped["org"], body={}, ok=None)
+        end = time.time() + 60  # A cancel is a signal that the run obeys when it next moves, here on the late approval.
+        while time.time() < end and runs_of(dropped)[0]["status"] not in STOPPED:
+            time.sleep(0.5)
+    result["cancelled"] = {"cancel": [cancelled.status_code, cancelled.text[:300]], "late_approval": [late.status_code, late.text[:300]],
+                           "runs": runs_of(dropped), "writes": writes_of(dropped), "receipts": receipts_of(dropped)}
+    result["busy"] = busy.told()
+    result["samples"] = samples
+    result["quiet"] = {phase: {"reads": spread([s for q in got for s in q["reads"]]),
+                               **{key: spread([q[key] for q in got]) for key in ("start_s", "approve_to_first_step_s", "approve_to_result_s")}}
+                       for phase, got in samples.items()}
+    made = [r["id"] for r in rows("SELECT id::text FROM workflow_runs WHERE org_id=%s", loud["org"])]
+    keys = {table: [c["key"] or "" for c in charged] for table, charged in charges_of(loud).items()}
+    result["busy_charges"] = {"runs": len(made), **{t: len(k) for t, k in keys.items()}}
+    save()
+    print(json.dumps({k: result[k] for k in ("quiet", "busy", "busy_charges")}, indent=1), flush=True)
+
+    every = samples["alone"] + samples["beside_busy"]
+    check("every_quiet_goal_finished_once", len(every) == 2 * count and all(
+        q["status"] == "completed" and q["writes"] == 1 and q["receipts"] == ["completed"] for q in every), every)
+    check("every_quiet_goal_was_charged_once", all(
+        len(q["charges"][t]) == 1 and q["run"] in (q["charges"][t][0] or "") for q in every for t in q["charges"]), every)
+    check("the_busy_workspace_was_busy", len(made) >= count and result["busy"]["calls"]["read_goal"]["n"] >= count, result["busy"])
+    check("each_busy_run_was_charged_once", all(len(k) == len(made) and all(sum(run in key for key in k) == 1 for run in made)
+                                                for k in keys.values()), result["busy_charges"])
+    check("the_busy_workspace_changed_nothing", not writes_of(loud) and not receipts_of(loud), [writes_of(loud), receipts_of(loud)])
+    check("a_stranger_is_refused_under_load", told(result["stranger"]) and not untouched(watched, watched["run"]),
+          [result["stranger"], untouched(watched, watched["run"])])
+    check("a_cancelled_goal_run_sends_nothing_when_approved_late_under_load", cancelled.status_code == 200
+          and not writes_of(dropped) and not [r for r in receipts_of(dropped) if r["committed"]] and runs_of(dropped)[0]["status"] == "cancelled", result["cancelled"])
+
+
 def main() -> None:
     if sys.argv[1] == "seed":
         return seed()
@@ -1736,6 +1888,8 @@ def main() -> None:
         stack.start()
         if sys.argv[1] == "normal":
             normal(int(sys.argv[2]))
+        elif sys.argv[1] == "load":
+            load(int(sys.argv[2]))
         else:
             {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
              "revoked": lambda: revoked(stack), "sync": sync,
