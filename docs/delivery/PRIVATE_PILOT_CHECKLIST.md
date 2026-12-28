@@ -49,6 +49,25 @@ A desktop pass is not a phone pass, and a Chrome pass is not a Firefox pass. Do 
 | P5 | Public wording clarification (section 6) approved and live | The owner approves; Front publishes | DRAFT, NOT PUBLISHED |
 | P6 | Participants have the text in section 5 | The owner | DRAFT, NOT SENT |
 | P7 | Release approval | The owner | NOT GIVEN |
+| P8 | Freshservice automatic start confirmed off in each pilot workspace (section 4a). Confirms a default; does not hold up opening the pilot | Integration | NOT RUN: no pilot workspace exists yet |
+| P9 | Migration `20261228180000` applied through the governed release, after the web app of the same commit. Until then a member can still read teammates' emails straight from the database | Integration; the owner authorizes | NOT APPLIED |
+
+### 4a. Freshservice automatic start is off
+
+People start Freshservice work by hand in the pilot (owner decision, 2026-12-28). Starting from a ticket event is off on the server unless `FRESHSERVICE_AUTO_START_ENABLED=true` is set, whatever is saved on a connection, and the setup panel is on no page. In each pilot workspace:
+
+1. Confirm that variable is not set on the deployed server.
+2. Run this read-only query with the workspace's ID. All three numbers must be 0. The second and third cover two general features an admin could use to start any workflow without a person: a workflow's own signed web address, and a schedule.
+
+```sql
+SELECT
+  (SELECT count(*) FROM connectors c WHERE c.org_id = :'workspace'
+     AND c.config ->> 'freshservice_triggers' IS NOT NULL AND c.config -> 'freshservice_triggers' <> '[]') AS ticket_triggers,
+  (SELECT count(*) FROM workflow_defs w WHERE w.org_id = :'workspace' AND w.webhook_config ->> 'enabled' = 'true') AS open_webhooks,
+  (SELECT count(*) FROM workflow_schedules s WHERE s.org_id = :'workspace' AND s.enabled) AS schedules_on;
+```
+
+If a number isn't 0, ask the workspace's owner whether they want it, and turn it off in the product if not. Don't open the Freshservice trigger address to check: reading it creates a webhook secret.
 
 ## 5. Text for participants (draft)
 
