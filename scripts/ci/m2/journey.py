@@ -1962,16 +1962,19 @@ def load(stack: Stack, count: int) -> None:
           and not writes_of(dropped) and not [r for r in receipts_of(dropped) if r["committed"]] and runs_of(dropped)[0]["status"] == "cancelled", result["cancelled"])
 
 
-def hold_charges(landed: dict, lost: dict) -> None:
-    """In this throwaway database only: two workspaces' charges wait on a lock the test holds. Once it is let go, one is
-    saved although nobody is left to hear it, and the other is refused, as if it had never arrived."""
+def hold_charges(landed: dict, lost: dict, approved: dict) -> None:
+    """In this throwaway database only: two workspaces' charges and one's first step wait on a lock the test holds. Once
+    it is let go, one charge is saved although nobody is left to hear it. The other, and the step, are refused, as if
+    they had never arrived."""
     with psycopg.connect(CONFIG["DB_URL"]) as db:
         db.execute("""CREATE FUNCTION public.m3_hold_charge() RETURNS trigger LANGUAGE plpgsql AS $f$
             BEGIN PERFORM pg_advisory_xact_lock_shared(TG_ARGV[0]::bigint);
-            IF TG_ARGV[0] = '772' THEN RAISE EXCEPTION 'never arrived'; END IF; RETURN NEW; END $f$""")
+            IF TG_ARGV[0] <> '771' THEN RAISE EXCEPTION 'never arrived'; END IF; RETURN NEW; END $f$""")
         for key, case in ((771, landed), (772, lost)):
             db.execute(f"""CREATE TRIGGER m3_hold_{key} BEFORE INSERT ON public.usage_tracking FOR EACH ROW
                 WHEN (NEW.org_id = '{UUID(case["org"])}') EXECUTE FUNCTION public.m3_hold_charge('{key}')""")
+        db.execute(f"""CREATE TRIGGER m3_hold_773 BEFORE INSERT OR UPDATE ON public.workflow_steps FOR EACH ROW
+            WHEN (NEW.org_id = '{UUID(approved["org"])}' AND NEW.status = 'running') EXECUTE FUNCTION public.m3_hold_charge('773')""")
 
 
 def waiting_on(key: int) -> bool:
@@ -1979,21 +1982,24 @@ def waiting_on(key: int) -> bool:
 
 
 def charge_faults(runs: list[dict], charges: dict) -> list:
-    """Every charge belongs to one run and counts one; every run has one of each kind, or none if its start was cut off."""
-    faults = [["not one run's charge", table, c] for table, charged in charges.items() for c in charged
-              if sum(r["run_id"] in (c["key"] or "") for r in runs) != 1 or float(c["quantity"]) != 1]
+    """Every entry belongs to one run and counts one. A run has one charge of each kind; one whose start was cut off
+    has none, or one that was taken back once."""
+    faults = [["not one run's entry", table, c] for table, charged in charges.items() for c in charged
+              if sum(r["run_id"] in (c["key"] or "") for r in runs) != 1
+              or float(c["quantity"]) != (-1 if (c["key"] or "").endswith(":reversal") else 1)]
     for run in runs:
-        had = [sum(run["run_id"] in (c["key"] or "") for c in charged) for charged in charges.values()]
-        if had != [1, 1] and not (had == [0, 0] and run["status"] == "failed" and not run["steps"]):
+        had = [sorted(float(c["quantity"]) for c in charged if run["run_id"] in (c["key"] or "")) for charged in charges.values()]
+        never = run["status"] == "failed" and not run["began"]
+        if had not in ([[[], []], [[-1, 1], [-1, 1]]] if never else [[[1], [1]]]):
             faults.append(["run", run, had])
     return faults
 
 
 def restart(stack: Stack) -> None:
-    """The server is killed while one busy workspace, reads from others, a sent write and two unsaved charges are under way."""
+    """The server is killed while one busy workspace, reads from others, a sent write, two unsaved charges and an approved run that has not begun are under way."""
     with ThreadPoolExecutor(4) as pool:
-        cases = list(pool.map(lambda _: saved_goal(), range(6)))
-    loud, writing, waiting, landed, lost, quiet = cases
+        cases = list(pool.map(lambda _: saved_goal(), range(7)))
+    loud, writing, waiting, landed, lost, approved, quiet = cases
     for case in cases:
         use_up_the_allowance(case)
     result = EVIDENCE["restart"] = {"label": "One killed server on one CI machine. Not a capacity result."}
@@ -2002,14 +2008,14 @@ def restart(stack: Stack) -> None:
     def begin(case: dict, ok=(200, 201)):
         return call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"],
                     body={"revisionId": case["revision"]}, ok=ok)
-    for case in (writing, waiting):
+    for case in (writing, waiting, approved):
         begin(case)
         case["run"] = runs_of(case)[0]["run_id"]
-    before = {name: charges_of(case) for name, case in (("writing", writing), ("waiting", waiting))}
-    check("both_waiting_goals_were_charged_once_to_begin_with", all(
+    before = {name: charges_of(case) for name, case in (("writing", writing), ("waiting", waiting), ("approved", approved))}
+    check("the_waiting_goals_were_charged_once_to_begin_with", all(
         [len(c) for c in before[name].values()] == [1, 1] and not charge_faults(all_runs(case), before[name])
-        for name, case in (("writing", writing), ("waiting", waiting))), before)
-    hold_charges(landed, lost)
+        for name, case in (("writing", writing), ("waiting", waiting), ("approved", approved))), before)
+    hold_charges(landed, lost, approved)
     http.post(f"{STUB}/_m2/hold", json={"armed": True})
 
     seconds = 150
@@ -2018,7 +2024,7 @@ def restart(stack: Stack) -> None:
     readers = [waiting, quiet]
     others.every("read", QUIET_READS, seconds, lambda to, n: to.ask(
         "GET", ("/api/approvals", "/api/goals")[n % 2], readers[n % 2]["requester"], readers[n % 2]["org"]))
-    cut_off = ThreadPoolExecutor(3)
+    cut_off = ThreadPoolExecutor(4)
 
     def quietly(work, *args):
         try:
@@ -2026,28 +2032,42 @@ def restart(stack: Stack) -> None:
         except (httpx.HTTPError, SystemExit) as stopped:  # The server is killed under them.
             return type(stopped).__name__
     with psycopg.connect(CONFIG["DB_URL"]) as holder, busy_reads, busy_runs, others:
-        holder.execute("SELECT pg_advisory_lock(771), pg_advisory_lock(772)")
+        holder.execute("SELECT pg_advisory_lock(771), pg_advisory_lock(772), pg_advisory_lock(773)")
         holder.commit()
         time.sleep(15)
         approving = cut_off.submit(quietly, lambda: call(
             "POST", f"/api/approvals/{writing['run']}/approve", writing["reviewer"], org=writing["org"], body={}, ok=None).status_code)
         until("the provider to apply the write", 60, lambda: http.get(f"{STUB}/_m2/state").json()["held"])
         starts = [cut_off.submit(quietly, lambda case=case: begin(case, None).status_code) for case in (landed, lost)]
+        beginning = cut_off.submit(quietly, lambda: call(
+            "POST", f"/api/approvals/{approved['run']}/approve", approved["reviewer"], org=approved["org"], body={}, ok=None).status_code)
         # Well inside the database's own time limit for one statement.
-        until("both charges to be waiting", 7, lambda: waiting_on(771) and waiting_on(772), 0.05)
+        until("both charges and the first step to be waiting", 7, lambda: all(waiting_on(key) for key in (771, 772, 773)), 0.05)
         killed, killed_at = stack.kill(), time.time()
         holder.execute("SELECT pg_advisory_unlock_all()")
         holder.commit()
         http.post(f"{STUB}/_m2/hold", json={"armed": False})
-        result["cut_off"] = {"approval": approving.result(90), "starts": [s.result(90) for s in starts]}
+        result["cut_off"] = {"approval": approving.result(90), "starts": [s.result(90) for s in starts], "first_step": beginning.result(90)}
         result["at_the_kill"] = {"exit": killed, "writes": len(writes_of(writing)), "receipts": [r["status"] for r in receipts_of(writing)]}
-        until("the last charge to settle", 15, lambda: not waiting_on(771) and not waiting_on(772))
-        result["left_behind"] = {name: {"runs": all_runs(case), "charges": charges_of(case)} for name, case in (("landed", landed), ("lost", lost))}
+        until("the last charge to settle", 15, lambda: not any(waiting_on(key) for key in (771, 772, 773)))
+        result["left_behind"] = {name: {"runs": all_runs(case), "charges": charges_of(case)} for name, case in (("landed", landed), ("lost", lost), ("approved", approved))}
         stack.start()
         result["down_s"] = time.time() - killed_at
         orphan = all_runs(lost)[0]["run_id"]
         early = call("POST", f"/api/approvals/{orphan}/approve", lost["reviewer"], org=lost["org"], body={}, ok=None)
         result["approving_an_unfinished_start"] = [early.status_code, early.text[:300]]
+        # Someone from another workspace, while the interrupted runs are still open, asking in that workspace and in their own.
+        told_outsider = result["another_workspace"] = []
+        for name, case in (("writing", writing), ("waiting", waiting), ("landed", landed), ("lost", lost), ("approved", approved)):
+            held = all_runs(case)[0]["run_id"]
+            for where in (case["org"], quiet["org"]):
+                for method, path in (("GET", f"/api/runs/{held}"), ("GET", "/api/approvals"), ("POST", f"/api/approvals/{held}/approve"),
+                                     ("POST", f"/api/approvals/{held}/reject"), ("POST", f"/api/runs/{held}/retry")):
+                    answer = call(method, path, quiet["requester"], org=where, body={} if method == "POST" else None, ok=None)
+                    told_outsider.append({"run": name, "asked_in": "that workspace" if where == case["org"] else "their own",
+                                          "ask": f"{method} {path.replace(held, '…')}", "status": answer.status_code,
+                                          # The path a refusal repeats back is not something it gave away.
+                                          "shows_the_run": held in answer.text.replace(path, "")})
     result["load"] = {"busy": {**busy_reads.told(), **busy_runs.told()}, "others": others.told()}
     save()
     print(json.dumps(result, indent=1), flush=True)
@@ -2068,7 +2088,7 @@ def restart(stack: Stack) -> None:
     result["waiting"] = {"status": done["status"], "writes": len(writes_of(waiting)), "receipts": [r["status"] for r in receipts_of(waiting)],
                          "charges": charges_of(waiting)}
     result["after"] = {}
-    for name, case in (("landed", landed), ("lost", lost)):
+    for name, case in (("landed", landed), ("lost", lost), ("approved", approved)):
         again = begin(case, None)
         result["after"][name] = {"runs": all_runs(case), "charges": charges_of(case), "writes": len(writes_of(case)),
                                  "plays": rows("SELECT status, cardinality(workflow_run_ids) AS runs FROM play_runs WHERE org_id=%s", case["org"]),
@@ -2076,6 +2096,8 @@ def restart(stack: Stack) -> None:
     # A later sweep must not repeat anything either.
     everything = lambda: {n: [writes_of(case), receipts_of(case), charges_of(case)] for n, case in enumerate(cases)}  # noqa: E731
     settled = everything()
+    result["reversals"] = [[name, row["outcome"]] for name, case in (("lost", lost), ("landed", landed), ("approved", approved))
+                           for row in rows("SELECT outcome FROM run_charge_reversals WHERE org_id=%s", case["org"])]
     time.sleep(RECOVERY_INTERVAL_S + 15)
     later = everything()
     made = all_runs(loud)
@@ -2094,21 +2116,33 @@ def restart(stack: Stack) -> None:
     check("the_kill_hit_a_sent_write_and_two_unsaved_charges", killed == -signal.SIGKILL and result["at_the_kill"]["writes"] == 1
           and result["at_the_kill"]["receipts"] != ["completed"] and all(len(x["runs"]) == 1 for x in result["left_behind"].values()),
           [result["at_the_kill"], result["left_behind"]])
-    check("nobody_heard_back_from_the_killed_requests", all(isinstance(x, str) for x in [result["cut_off"]["approval"], *result["cut_off"]["starts"]]), result["cut_off"])
+    check("nobody_heard_back_from_the_killed_requests", all(isinstance(x, str) for x in [result["cut_off"]["approval"], result["cut_off"]["first_step"], *result["cut_off"]["starts"]]), result["cut_off"])
     check("the_other_workspace_was_busy_before_and_after", all(n["reads"] >= 100 and n["runs"] >= 20 for n in result["busy_served"].values()), result["busy_served"])
     kept = {name: {t: len(c) for t, c in x["charges"].items()} for name, x in result["left_behind"].items()}
-    check("a_charge_is_saved_whole_or_not_at_all", kept == {"landed": {"usage_tracking": 1, "overage_usage": 1},
-                                                             "lost": {"usage_tracking": 0, "overage_usage": 0}}
-          and not charge_faults(result["after"]["landed"]["runs"], result["after"]["landed"]["charges"]), [kept, result["after"]["landed"]])
+    check("a_charge_is_saved_whole_or_not_at_all", kept == {"landed": {"usage_tracking": 1, "overage_usage": 1}, "approved": {"usage_tracking": 1, "overage_usage": 1},
+                                                             "lost": {"usage_tracking": 0, "overage_usage": 0}}, kept)
+    taken_back = {name: {t: sorted(float(c["quantity"]) for c in charged) for t, charged in x["charges"].items()} for name, x in result["after"].items()}
+    at_kill = result["left_behind"]["approved"]["runs"]
+    check("the_approved_run_was_charged_and_had_not_begun_at_the_kill", [(r["run_id"], r["status"], r["steps"] > 0, r["began"]) for r in at_kill]
+          == [(approved["run"], "running", True, False)] and result["left_behind"]["approved"]["charges"] == before["approved"], at_kill)
+    check("a_run_that_never_started_is_not_charged", taken_back == {"approved": {"usage_tracking": [-1, 1], "overage_usage": [-1, 1]}, "landed": {"usage_tracking": [-1, 1], "overage_usage": [-1, 1]},
+                                                                    "lost": {"usage_tracking": [], "overage_usage": []}}
+          and not any(charge_faults(x["runs"], x["charges"]) for x in result["after"].values())
+          and result["reversals"] == [["lost", "nothing_charged"], ["landed", "reversed"], ["approved", "reversed"]], [taken_back, result["reversals"]])
     check("an_unfinished_start_cannot_be_approved", early.status_code == 409 and "stopped while this run was being set up" in early.text
           and not writes_of(lost), result["approving_an_unfinished_start"])
+    check("another_workspace_can_neither_see_nor_act_on_interrupted_runs", len(told_outsider) == 50 and all(
+        not a["shows_the_run"] and (a["status"] == 403 if a["asked_in"] == "that workspace"
+                                    else a["status"] == 200 if a["ask"] == "GET /api/approvals" else a["status"] in (403, 404))
+        for a in told_outsider), told_outsider)
     check("the_sent_write_is_not_repeated", result["writing"]["status"] == "flagged_for_review" and len(result["writing"]["writes"]) == 1
           and len(result["writing"]["receipts"]) == 1 and result["writing"]["charges"] == before["writing"], result["writing"])
     check("the_waiting_goal_finished_once", result["waiting"]["status"] == "completed" and result["waiting"]["writes"] == 1
           and result["waiting"]["receipts"] == ["completed"] and result["waiting"]["charges"] == before["waiting"], result["waiting"])
-    check("unfinished_starts_were_closed_without_another_charge", all(
-        [r["status"] for r in x["runs"]] == ["failed"] and not x["writes"] and x["charges"] == result["left_behind"][name]["charges"]
-        and [p["status"] for p in x["plays"]] == ["failed"] and x["same_start_again"][0] < 500 for name, x in result["after"].items()), result["after"])
+    check("unfinished_starts_were_closed_and_sent_nothing", all(
+        [r["status"] for r in x["runs"]] == ["failed"] and not x["writes"]
+        and (name == "approved" or [p["status"] for p in x["plays"]] == ["failed"]) and x["same_start_again"][0] < 500
+        for name, x in result["after"].items()), result["after"])
     check("each_busy_run_was_charged_once_or_cut_off_before_its_charge", not result["busy"]["faults"], result["busy"])
     check("a_later_sweep_repeats_nothing", later == settled, [settled, later])
     check("the_busy_workspace_changed_nothing", not writes_of(loud) and not receipts_of(loud), [writes_of(loud), receipts_of(loud)])
@@ -2119,7 +2153,8 @@ def restart(stack: Stack) -> None:
 
 def all_runs(case: dict) -> list[dict]:
     """Every run of a workspace, also one its Goal was never told about."""
-    return rows("SELECT id::text AS run_id, status, (SELECT count(*)::int FROM workflow_steps s WHERE s.run_id=r.id) AS steps "
+    return rows("SELECT id::text AS run_id, status, (SELECT count(*)::int FROM workflow_steps s WHERE s.run_id=r.id) AS steps, "
+                "EXISTS (SELECT 1 FROM workflow_steps s WHERE s.run_id=r.id AND (s.status<>'pending' OR s.started_at IS NOT NULL)) AS began "
                 "FROM workflow_runs r WHERE org_id=%s ORDER BY created_at", case["org"])
 
 

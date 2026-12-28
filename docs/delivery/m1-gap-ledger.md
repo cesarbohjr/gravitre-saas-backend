@@ -2884,11 +2884,11 @@ M3 is **OPEN**. This maps the [Master Plan M3 section](GRAVITRE_MASTER_PLAN.md#m
 |---|---|---|---|
 | M3-01 | Agreed customer mix, load and numeric pass marks, set before testing | DRAFTED in the last entry of this ledger. Waiting for the founder | Integration drafts, founder approves |
 | M3-02 | Sustained and burst capacity, slowest-request times, error rates | OPEN. CH-21 covers a small set of Goal reads only. Needs M3-01 | Integration |
-| M3-03 | Queue recovery | PARTIAL. Existing Redis tests cover a dead worker, expired claims and dead letters. Queue recovery also measured beside 5,000 waiting runs; a full worker restart under load is not | Core |
-| M3-04 | A busy workspace does not degrade others | PARTIAL. Workflow runs take turns at a flat cost. One busy workspace still slows other workspaces' reads about 13 times. Agent jobs and knowledge ingestion still take the oldest first | Core |
+| M3-03 | Queue recovery | PARTIAL. Existing Redis tests cover a dead worker, expired claims and dead letters. Queue recovery also measured beside 5,000 waiting runs. A real server kill and restart under mixed load passed on `9abb2c7b`, with atomic billing on (see the restart entry) | Core |
+| M3-04 | A busy workspace does not degrade others | PARTIAL. Workflow runs take turns at a flat cost. One busy workspace no longer slows other workspaces' reads much: 41 ms alone, 64 ms beside it at p95 (was 51 and 534). Agent jobs and knowledge ingestion still take the oldest first | Core |
 | M3-05 | Onboarding and offboarding rehearsal | OPEN. Deletion now refuses a legal hold, running work or a live subscription; audit history still goes with an allowed deletion. No rehearsal yet | Core, Front |
 | M3-06 | Access isolation | PARTIAL. A stranger was refused on 11 of 11 requests under a baseline load. M1 and M2 negatives apply to their builds | Core |
-| M3-07 | Billing and entitlements | PARTIAL. One usage and one extra-cost charge per run, shown through a crash, a replay and a baseline load. Entitlements not rehearsed end to end | Core |
+| M3-07 | Billing and entitlements | PARTIAL. One usage and one extra-cost charge per run, shown through a crash, a replay, a baseline load and a restart that cut off two charges. Entitlements not rehearsed end to end | Core |
 | M3-08 | Consent and data lifecycle | Pieces exist: retention, erasure and consent tests | Core, Nexus |
 | M3-09 | Monitoring and escalation, with named owners | OPEN. Metrics exist; no incident procedure with owners was found | Integration, founder names owners |
 | M3-10 | Backup and restore | OPEN. Single test databases are restored in CI; no full restore rehearsal was found | Integration |
@@ -3056,3 +3056,31 @@ Already recorded and reused as they are: Voice interruption 300 ms p95 (founder 
 - **Independent review.** Rejected twice (a cancelled request could leave a run stranded; two starts could race on the extra-cost check), then accepted. A read-only AI reviewer started by this session. It had not run the file with the seven failures.
 - **Known limits.** Turns cover one API process, which is how it is run today. Several other routes still call the database on the event loop. Stopping the API may take up to 10 seconds longer.
 
+## M3: a real server restart under load · 2026-12-28 UTC
+
+**Result: PASS, 13 of 13 checks, on `9abb2c7b` / `4e408a36`. Synthetic, one restart on one CI machine.** [Run 52394959343](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52394959343), [evidence](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52394959343/artifacts/18091063819). M3 is not qualified; nothing was deployed.
+
+- **Setup.** The API was killed (exit -9) while one workspace read pages and started and rejected runs, others were reading, one approved write had been sent but not recorded, and two charges were being saved.
+
+| Under way at the kill | Afterwards |
+|---|---|
+| Approved write, sent, receipt not saved | Flagged for a person. One write, one receipt marked uncertain, one usage and one extra-cost charge. Not sent again |
+| A Goal waiting for its approval | Approved after the restart: one write, one receipt, one of each charge |
+| A start whose charge reached the database | Both charges saved once; the run closed as failed, nothing sent |
+| A start whose charge didn't | Neither charge saved; approving it was refused; closed as failed, nothing sent |
+| The busy workspace, 483 runs | One of each charge per run; one run still waiting for its decision, as it should |
+
+- **Time.** Down for 15 seconds. Everything left unfinished was settled 5 minutes 13 seconds after the kill, with a 5-minute limit set for this test. The product's default is 60 minutes, and the clean-up is off unless `STALE_RUN_RECOVERY_ENABLED` is set.
+- **Fix found on the way.** A run whose start was cut off could still be approved without ever being charged, and blocked its workflow until then. Approving it is now refused, and the clean-up closes it, links finished runs to their Play, or closes the Play. It never charges.
+- **Independent review.** A read-only AI reviewer started by this session rejected the first version for five faults and the test for six loose checks, then accepted both.
+- **Needed for release.** `USAGE_ATOMIC_ENABLED` on: this result holds only with it. It is off by default, and with it off a crash can lose a run's extra cost. `STALE_RUN_RECOVERY_ENABLED` on, with its limit chosen.
+- **Open.** On this commit a start that was charged and then cut off stays charged. The founder decided this on 2026-12-28 (next entry). A cut-off start over 7 days old isn't closed by itself; it can be rejected. A Play with several workflows can look healthy though some never started. A Goal needs its plan checked again before it can restart.
+
+### M3-07 founder decision: a run that never started is not charged · 2026-12-28
+
+- **Rule.** If the original run can safely be resumed, it keeps its one charge. If it is abandoned and verified never started, its usage and extra-cost entries are reversed, once. If money was already collected, the original payment is refunded, not credited. If nobody can tell whether it started, it is held for a person: no retry and no refund.
+- **Acceptance.** A crash after charging and before the first step; recovery run twice; one charge on the same run, or exactly one reversal; usage and extra cost counted separately.
+- **State: IMPLEMENTED, independently reviewed, not proven in CI.** Migration `20261229120000`, **not applied to any managed database**. It must be applied before `STALE_RUN_RECOVERY_ENABLED` is turned on.
+- **Money already collected.** No code in the repository sends workflow-run extra cost to Stripe today, so no automatic refund is built. A person must settle the charge (`refund_due`) when it is marked as reported to Stripe, when its billing period has ended, or when a later run may have cost extra because of it.
+- **First review: REJECT, five faults, all corrected with a test each.** An old run approved a moment ago could be closed; a run that began could be reversed after a retry deleted its steps; another run's extra cost could be taken back; a held run told people to start it again; a charge from an ended month was reversed. The second review accepted it.
+- **Open.** Nobody is shown a `refund_due` or `held` charge yet: it needs a named owner, an alert and a way to close it (M3-09). Runs rejected or cancelled before approval keep their charge: asked of the founder.

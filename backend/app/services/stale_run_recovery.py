@@ -56,6 +56,8 @@ class RecoveryDecision:
     reason: str
     interrupted_steps: list[str] = field(default_factory=list)
     write_in_flight: bool = False
+    never_started: bool = False  # No step has begun, so its charge is taken back as it is closed.
+    idle_before: datetime | None = None  # A run set running since then is left alone.
     not_settled: str | None = None  # Why the write could not be confirmed, kept on the audit record.
 
     def as_dict(self) -> dict[str, Any]:
@@ -82,7 +84,8 @@ def _ts(value: Any) -> datetime | None:
 
 
 def _last_activity(run: dict[str, Any], steps: list[dict[str, Any]]) -> datetime | None:
-    stamps = [_ts(run.get("created_at"))]
+    # Approving, resuming or retrying a run sets it running again, however long ago it was created.
+    stamps = [_ts(run.get("created_at")), _ts(run.get("running_since"))]
     for s in steps:
         stamps.extend(_ts(s.get(k)) for k in ("created_at", "started_at", "completed_at"))
     stamps = [t for t in stamps if t]
@@ -156,6 +159,8 @@ def decide(run: dict[str, Any], steps: list[dict[str, Any]], *, now: datetime, t
             "No external change was in progress. Nothing was re-run."
         ),
         interrupted_steps=[str(s.get("id")) for s in in_flight],
+        never_started=all(s.get("status") == "pending" and not s.get("started_at") for s in steps),
+        idle_before=now - threshold,
     )
 
 
@@ -653,7 +658,7 @@ def _candidates(client: Any, cutoff: datetime) -> list[dict[str, Any]]:
     while True:
         rows = (
             client.table("workflow_runs")
-            .select("id,org_id,status,created_at,triggered_by,workflow_id,environment,parameters")
+            .select("id,org_id,status,created_at,running_since,triggered_by,workflow_id,environment,parameters")
             .in_("status", ["running", "verifying"])
             .lt("created_at", cutoff.isoformat())
             .order("created_at")
@@ -669,6 +674,14 @@ def _candidates(client: Any, cutoff: datetime) -> list[dict[str, Any]]:
 def _apply(client: Any, decision: RecoveryDecision, now: datetime) -> bool:
     from app.workflows.audit import write_audit_event
 
+    if decision.never_started:
+        from app.services.interrupted_start_recovery import close_unstarted_run
+
+        outcome = close_unstarted_run(
+            client, {"id": decision.run_id, "org_id": decision.org_id, "status": decision.from_status},
+            decision.reason, "system:stale_run_recovery", decision.idle_before or now)
+        if outcome != "started":  # A step began meanwhile: closed below, and its charge stands.
+            return outcome not in {"changed", "already"}
     updated = (
         client.table("workflow_runs")
         .update(
