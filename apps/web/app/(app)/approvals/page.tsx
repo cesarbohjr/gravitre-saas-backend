@@ -141,7 +141,13 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   // Decisions sent without an answer from Core: they may or may not have gone through, so they
   // are not offered again until the person reloads and sees what Core recorded. Never retried.
   const unconfirmed = useUnconfirmedDecisions()
-  const holdUnconfirmed = (a: Approval, err: unknown): boolean => unconfirmed.hold(a.id, err)
+  /** Something was sent from this page, answered or not, so it can't say nothing was decided here. */
+  const [decidedHere, setDecidedHere] = useState(false)
+  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
+    const held = unconfirmed.hold(a.id, err)
+    if (held) setDecidedHere(true)
+    return held
+  }
   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
   const [rejectReason, setRejectReason] = useState("")
   /** What this person last decided here, so its place never reads as "nothing was decided". */
@@ -277,6 +283,19 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       ;((following && itemRefs.current.get(following)) || titleRef.current)?.focus()
     }))
   }
+  // A long change is cut to a few lines beside the buttons: say so, next to the way to the rest.
+  const dockTextRef = useRef<HTMLParagraphElement | null>(null)
+  const [dockCut, setDockCut] = useState(false)
+  useEffect(() => {
+    const measure = () => {
+      const text = dockTextRef.current
+      setDockCut(Boolean(text && text.scrollHeight > text.clientHeight + 1))
+    }
+    measure()
+    window.addEventListener("resize", measure)
+    return () => window.removeEventListener("resize", measure)
+  })
+
   const rejectedNext = useRef<{ id: string | null } | null>(null)
 
   const pickTab = (next: QueueTab) => {
@@ -308,6 +327,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       await refresh().catch(() => undefined)
       if (!isCurrent()) return
       const receipt = approvalDecisionReceipt(result)
+      setDecidedHere(true)
       setDecided({ id: a.id, title: receipt.title, runId: a.context.runId })
       if (!receipt.keepSelected) setSelectedId(following)
       focusAfterDecision(receipt.keepSelected ? a.id : following)
@@ -421,6 +441,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
       await refresh().catch(() => undefined)
       if (!isCurrent()) return
+      setDecidedHere(true)
       rejectedNext.current = { id: following }
       setRejectTarget(null)
       setSelectedId(following)
@@ -728,7 +749,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
               <b>That request isn&rsquo;t waiting here</b>
               <span>
                 {gone && !linkOpen ? "It was decided or moved while you had it open. " : "It may already be decided, or be in another workspace. "}
-                Nothing was decided on this page.{visible.length ? " Pick a request from the list to continue." : ""}
+                {/* Someone else can decide the next request while this person decides the one before it. */}
+                {decidedHere ? "" : "Nothing was decided on this page."}{visible.length ? " Pick a request from the list to continue." : ""}
               </span>
             </div>
           ) : listLoading || linkOpen ? null : (
@@ -744,14 +766,18 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
         <div className="dq-dock" data-testid="approval-mobile-actions" data-gravitre-mobile-action-dock>
           {/* The dock stays on screen while the request may not: say what these buttons decide. */}
           <div className="dq-dock-what">
-            <p>
-              <b>What will change{dockChange && dockChange.lines.length > 1 ? (dockChange.partial ? " (first of several)" : ` (1 of ${dockChange.lines.length})`) : ""}:</b>{" "}
+            {canApprove(selected) ? null : <p className="who">{whoDecides(selected)}</p>}
+            <p ref={dockTextRef} className={canApprove(selected) ? undefined : "short"}>
+              <b>{canApprove(selected) ? "What will change" : "If approved"}{dockChange && dockChange.lines.length > 1 ? (dockChange.partial ? " (first of several)" : ` (1 of ${dockChange.lines.length})`) : ""}:</b>{" "}
               {dockChange?.lines[0] ?? dockChange?.note}
               {dockChange?.lines.length === 1 && dockChange.note ? `. ${dockChange.note}` : ""}
             </p>
-            <button type="button" className="ov-linkbtn" onClick={showDetails}>
-              Full details
-            </button>
+            <span className="more">
+              <button type="button" className="ov-linkbtn" onClick={showDetails}>
+                Full details
+              </button>
+              {dockCut ? <small>Shortened here</small> : null}
+            </span>
           </div>
           {canApprove(selected) ? (
             <button

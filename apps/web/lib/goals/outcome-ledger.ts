@@ -283,6 +283,15 @@ export function decisionHref(run: Pick<LedgerRun, "runId" | "status" | "href">):
   return String(run.status ?? "").toLowerCase() === "pending_approval" ? `/approvals?id=${encodeURIComponent(run.runId)}` : run.href
 }
 
+/**
+ * Where the other person decides. Only a run that hasn't started is on the Approvals page: one that paused
+ * partway is decided on its own page.
+ */
+export function someoneElseDecides(waiting: Array<Pick<LedgerRun, "status">>): string {
+  const queued = waiting.every((r) => String(r.status).toLowerCase() === "pending_approval")
+  return `Someone else with approval access has to decide, on the ${queued ? "Approvals" : "run's own"} page. Nothing changes until it's approved.`
+}
+
 /** The single most useful next step, from what Core reports. Never invents work. */
 export function nextAction(input: {
   progress: Pick<ObjectiveProgress, "target" | "current" | "remaining" | "plan" | "actionsAwaitingVerification"> &
@@ -315,7 +324,7 @@ export function nextAction(input: {
     return {
       kind: "approver",
       title: theirs ? "Waiting for an approver" : "A decision is waiting",
-      detail: theirs ? "Someone else has to decide. Nothing changes until it's approved." : "Nothing changes until it's approved.",
+      detail: theirs ? someoneElseDecides(waiting) : "Nothing changes until it's approved.",
       href: waiting[0].href,
       cta: "View the run",
     }

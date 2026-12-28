@@ -43,6 +43,14 @@ describe("run outcome story", () => {
     expect(outcomeCheck({ ...base, onGoal: true, unconfirmed: true }).value).toBe("Not confirmed")
   })
 
+  it("a run where no step finished has no result to check, and a partly done one names what didn't finish", () => {
+    const base = { loading: false, error: false, effects: [], hasProjection: true, nothingFinished: true }
+    expect(outcomeCheck(base)).toMatchObject({ value: "None", sentence: "Nothing was verified." })
+    // A change that may have been made still has to be checked first.
+    expect(outcomeCheck({ ...base, unconfirmed: true }).value).toBe("Not confirmed")
+    expect(runExecutionLead("partial_success", steps("completed", "failed"))).toContain("1 of 2 steps finished. “Step 2” didn’t.")
+  })
+
   it("only reports Verified from independent effects, never from the projection", () => {
     expect(outcomeCheck({ loading: false, error: false, effects: [], hasProjection: true }).value).toBe("Not checked")
     expect(outcomeCheck({ loading: false, error: false, effects: [{ result: "success" }], hasProjection: true }).value).toBe("Verified")

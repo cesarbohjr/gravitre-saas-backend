@@ -147,6 +147,12 @@ describe("next step", () => {
       expect(JSON.stringify(next)).not.toMatch(/\byou\b/i)
     },
   )
+  it.each([["pending_approval", "on the Approvals page"], ["awaiting_approval", "on the run's own page"]])(
+    "someone who can't decide is told where it's decided (%s)", (status, where) => {
+      const runs = buildLedger(records([run("a", { status, approvals: [{ approvalId: "ap1", status: "pending" }], viewerCanApprove: false })]))
+      expect(nextAction({ progress: progress(), runs })?.detail).toContain(where)
+    },
+  )
   it("only the decisions this person can make are counted as theirs", () => {
     const pending = (id: string, viewerCanApprove: boolean) => run(id, { status: "pending_approval", approvals: [{ approvalId: `ap-${id}`, status: "pending" }], viewerCanApprove })
     const runs = buildLedger(records([pending("a", false), pending("b", true)]))

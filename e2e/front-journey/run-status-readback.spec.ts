@@ -101,6 +101,36 @@ test.describe("Run detail: honest status from pending to verified (synthetic fix
     expect(errors).toEqual([])
   })
 
+  test("partly done: headed by the run's name, and the advice agrees with Retry the failed step", async ({ page }) => {
+    const partly = { run: { ...base, status: "partial_success", completed_at: T(40), definitionSnapshot: planOf("Assign tickets in Zendesk", "Tell the customer") }, steps: [write("completed"), { ...write("failed"), id: "stp_5", name: "Tell the customer", orderIndex: 2 }] }
+    const { errors, outcomeCheck } = await open(page, partly, { businessOutcome: {
+      ...projectionClaimingVerified, title: "The connected app wasn't available, so this step didn't finish.",
+      sections: { summary: "1 of 2 changes confirmed.", verification: { verified: false, nextActions: ["Don't run this again until you have checked."] } },
+    } })
+    await expect(page.getByRole("heading", { level: 1, name: "Support escalation routing" })).toBeVisible()
+    // The run's own report stays whole under Full result. The advice in view is the page's.
+    const advice = outcomeCheck.getByRole("list", { name: "What to do next" }).locator("visible=true")
+    await expect(advice).toContainText("check the finished changes")
+    await expect(advice).toContainText("Retrying repeats only “Tell the customer”.")
+    await expect(advice).not.toContainText("until you have checked")
+    expect(errors).toEqual([])
+  })
+
+  test("failed after a finished step: says Run again repeats it", async ({ page }) => {
+    const { errors } = await open(page, { run: { ...base, status: "failed", completed_at: T(40) }, steps: [write("completed"), { ...write("failed"), id: "stp_5", name: "Tell the customer", orderIndex: 2 }] })
+    await expect(page.getByRole("button", { name: "Run again" })).toHaveAccessibleDescription(/repeats every step, including the finished ones/)
+    expect(errors).toEqual([])
+  })
+
+  test("failed before any step finished: no result is claimed, and nothing warns about finished steps", async ({ page }) => {
+    const { errors, main } = await open(page, { run: { ...base, status: "failed", completed_at: T(40) }, steps: [write("failed")] }, { businessOutcome: projectionClaimingVerified })
+    await expect(main).not.toContainText("It reported a result")
+    await expect(main).not.toContainText("including the finished ones")
+    await expect(main).not.toContainText("The run says it finished its change")
+    await expect(page.getByRole("button", { name: "Run again" })).toBeVisible()
+    expect(errors).toEqual([])
+  })
+
   test("a change cut off partway counts as unconfirmed: no Run again", async ({ page }) => {
     const { errors } = await open(page, { run: { ...base, status: "flagged_for_review", completed_at: T(40) }, steps: [write("failed", { errorCode: "interrupted", isRetryable: false })] })
     await expect(page.getByRole("button", { name: /Run again|Retry the failed step/ })).toHaveCount(0)

@@ -412,8 +412,12 @@
 .gv-ws .dq-dock { position: fixed; left: 0; right: 0; bottom: calc(3.5rem + env(safe-area-inset-bottom)); z-index: 40; border-top: 1px solid var(--ov-line); background: var(--ov-card); padding: 12px 16px; display: none; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 1023px) { .gv-ws .dq-dock { display: flex; } .gv-ws.dq-has-dock { padding-bottom: 180px; } }
 .gv-ws .dq-dock .ov-btn { flex: 1 1 0; justify-content: center; }
-.gv-ws .dq-dock .dq-dock-what { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; }
+.gv-ws .dq-dock .dq-dock-what { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
 .gv-ws .dq-dock .dq-dock-what p { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 18px; color: var(--ov-ink, inherit); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.gv-ws .dq-dock .dq-dock-what p.short { -webkit-line-clamp: 2; }
+.gv-ws .dq-dock .dq-dock-what p.who { flex: 1 1 100%; font-weight: 600; }
+.gv-ws .dq-dock .dq-dock-what .more { flex: none; text-align: right; }
+.gv-ws .dq-dock .dq-dock-what .more small { display: block; font-size: 12px; line-height: 16px; color: var(--ov-muted); }
 .gv-ws .dq-dock .dq-dock-what button { flex: none; min-height: 36px; font-size: 13px; }
 
 /* Sources: real table laid out on the design's grid, compact list below 1024px */

@@ -53,7 +53,7 @@ The workspace needs one connected Freshservice test account and the **SLA Rescue
 
 | Do | You should hear or find | It fails if |
 |---|---|---|
-| 13. Requester: open the Goal from the run with **Open the Goal**. | Under **Next step**, that measurements are still being confirmed and there is nothing to do yet. In the **Ledger**, “Run finished. Not verified yet.” That is the expected result here, not a failure: the run doesn't count until the source system confirms it. | It says success, or the state is given only by color or an icon. |
+| 13. Requester: open the Goal from the run with **Open the Goal**. | Under **Next step**, that measurements are still being confirmed and there is nothing to do yet. Under **Runs**, “Run finished. Not verified yet.” That is the expected result here, not a failure: the run doesn't count until the source system confirms it. | It says success, or the state is given only by color or an icon. |
 | 14. Refresh the page. Then turn the network off for ten seconds, turn it on again, and wait. | The same Goal, state and result. | The state changes, or the page goes blank. |
 
 ### When access is removed
@@ -136,7 +136,7 @@ Walk through these checkpoints on the exact build before giving the guide to a t
 | Install and update Desktop | The installer and app identify the publisher, current version and available update. | The app opens at the expected version and explains whether the test session was retained or sign-in is needed again. |
 | Use Voice and interrupt it | The microphone and listening state are clear; if permission is denied, the next step is explicit. | The old reply stops, the new request is handled, and any approval or outcome agrees with Web. |
 
-**Known limits, so testers don't report them twice.** On a page with many controls, keyboard users who don't use **Skip to main content** press Tab 40 or more times. For chat, browser extension and tool requests only, the Desktop app's **Approvals** may show **Approve** to the person who asked; Gravitre checks again when it is chosen. If it shows **Approve** to the requester of the test Goal, that is a failure: report it. **Assignments** still uses “waiting on you” for its own items. If a change to one ticket was never confirmed and the same Play later succeeds on another ticket, the Goal's **Next step** moves on; the unconfirmed run stays in the **Ledger**. A goal worded “Resolve 95% of tickets” is read as a 95% change; the review says so before saving and suggests “to 95%”.
+**Known limits, so testers don't report them twice.** On a page with many controls, keyboard users who don't use **Skip to main content** press Tab 40 or more times. For chat, browser extension and tool requests only, the Desktop app's **Approvals** may show **Approve** to the person who asked; Gravitre checks again when it is chosen. If it shows **Approve** to the requester of the test Goal, that is a failure: report it. **Assignments** still uses “waiting on you” for its own items. If a change to one ticket was never confirmed and the same Play later succeeds on another ticket, the Goal's **Next step** moves on; the unconfirmed run stays under **Runs**. A goal worded “Resolve 95% of tickets” is read as a 95% change; the review says so before saving and suggests “to 95%”.
 
 ## Record every step the same way
 

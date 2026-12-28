@@ -802,7 +802,9 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
 
   // What the run reports it did, when it says something. A title that only repeats the status isn't a headline.
   const reportedTitle = withoutIds(businessOutcome?.title ?? "")
-  const headline = reportedTitle && !isPlaceholderTitle(reportedTitle) && !isStatusTitle(reportedTitle) && !looksLikeCode(reportedTitle) ? reportedTitle : headerTitle
+  // A run that didn't finish reports its error as its title. "This step" means nothing at the top of the page.
+  const unfinished = ["failed", "partial_success", "verification_inconclusive"].includes(run.status)
+  const headline = reportedTitle && !unfinished && !isPlaceholderTitle(reportedTitle) && !isStatusTitle(reportedTitle) && !looksLikeCode(reportedTitle) ? reportedTitle : headerTitle
 
   const statusTone = runStatusTone(run.status)
   const storySteps = steps.map((step) => ({ name: step.name, status: step.status }))
@@ -814,6 +816,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const stepToFinish = partly && !changeUnconfirmed && recorded.at(-1)?.status === "failed" &&
     recorded.slice(0, -1).every((step) => step.status === "completed") &&
     run.everyStepRecorded ? recorded.at(-1) : undefined
+  // A new run starts from the first step, so say so wherever some steps already finished.
+  const repeatsFinished = ["failed", "cancelled", "rejected"].includes(run.status) && recorded.some((step) => step.status === "completed")
   const check = outcomeCheck({
     loading: outcomeLoading,
     error: Boolean(businessOutcomeError),
@@ -821,6 +825,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     hasProjection: Boolean(displayedOutcome),
     unconfirmed: changeUnconfirmed,
     onGoal: Boolean(run.goalId),
+    nothingFinished: run.status === "failed" && recorded.length > 0 && !recorded.some((step) => step.status === "completed"),
   })
   const heroLead = [
     runExecutionLead(run.status, storySteps),
@@ -829,6 +834,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const artKind = runArtKind(run.status)
   const awaitingStep = steps.find((step) => step.status === "awaiting_approval")
   const approvalWaiting = isApprovalWait(run.status)
+  // The Approvals page lists runs that haven't started. One that paused partway is decided here.
+  const decidedWhere = run.status === "pending_approval" ? "on the Approvals page" : "on this page"
   // After every render, not only when the waiting state changes: the decision controls can go before the
   // run's status does (the approval check fails once Core has the decision), and focus went with them.
   useEffect(() => {
@@ -900,7 +907,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       {canRetry && !partly && !changeUnconfirmed && (
         <button
           type="button"
-          className={cn("ov-btn sm", ["failed", "rejected", "cancelled"].includes(run.status) && "dark")}
+          className={cn("ov-btn sm", ["failed", "rejected", "cancelled"].includes(run.status) && !repeatsFinished && "dark")}
+          aria-describedby={repeatsFinished ? "run-repeat-note" : undefined}
           onClick={handleRetry}
           disabled={isRetryingStep}
         >
@@ -1037,6 +1045,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 <p id="run-finish-note" className="m">Retrying repeats only “{stepToFinish.name}”. The finished steps aren&apos;t done again.</p>
               ) : partly && !changeUnconfirmed && !run.fromGoal ? (
                 <p className="m">Check each step below first. A new run repeats every step, including the finished ones.</p>
+              ) : repeatsFinished && canRetry && !changeUnconfirmed ? (
+                <p id="run-repeat-note" className="m">Check the finished steps below first. Run again repeats every step, including the finished ones.</p>
               ) : null}
             </div>
           </section>
@@ -1067,7 +1077,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <p>The goal&apos;s plan changed after this request was made, so approving it can&apos;t start it. Reject it, then start the new plan from the Goal.</p>
                 ) : approverElsewhere ? (
                   <p>
-                    {run.triggeredBy === identity.userId ? "You asked for this run, so someone else has to approve it." : "Someone else has to approve this run."}{" "}
+                    {run.triggeredBy === identity.userId ? `You asked for this run, so someone else has to approve it ${decidedWhere}.` : `Someone else has to approve this run ${decidedWhere}.`}{" "}
                     Nothing changes until they do. You can still reject it, and then nothing runs.
                   </p>
                 ) : canResolveGraphApproval ? (
@@ -1439,9 +1449,10 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       </p>
                     ) : projectionExport === null ? (
                       <>
-                        {displayedOutcome.sections?.summary ? <p>{withoutIds(displayedOutcome.sections.summary)}</p> : null}
+                        {/* A finished Goal run's own "confirmed" isn't the Goal's: only the Goal says when it counts. */}
+                        {displayedOutcome.sections?.summary && !(run.goalId && run.status === "completed") ? <p>{withoutIds(displayedOutcome.sections.summary)}</p> : null}
                         <p>
-                          {run.status === "partial_success" ? "The run reported the part it finished." : "The run says it finished its change."} It is not independent proof of the result. {run.goalId ? "Open the Goal to see whether the source system confirmed it." : "Check the record in the connected app before you rely on it."}
+                          {run.status === "partial_success" ? "The run reported the part it finished." : run.status === "failed" ? "The run stopped before it finished, so this is only its own report." : "The run says it finished its change."} It is not independent proof of the result. {run.goalId ? "Open the Goal to see whether the source system confirmed it." : "Check the record in the connected app before you rely on it."}
                         </p>
                       </>
                     ) : (
@@ -1452,7 +1463,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                         </p>
                       </>
                     )}
-                    {displayedOutcome.sections?.verification?.nextActions?.length ? (
+                    {stepToFinish ? (
+                      // The run's own advice is about starting over. This run can finish without that.
+                      <ul aria-label="What to do next">
+                        <li>Open the record in the connected app and check the finished changes.</li>
+                        <li>Don&apos;t start a new run, or the finished changes are made again.{canRetryStep ? ` Retrying repeats only “${stepToFinish.name}”.` : ""}</li>
+                      </ul>
+                    ) : displayedOutcome.sections?.verification?.nextActions?.length ? (
                       <ul aria-label="What to do next">
                         {displayedOutcome.sections.verification.nextActions.map((next) => <li key={next}>{withoutIds(next)}</li>)}
                       </ul>
@@ -1607,7 +1624,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <div className="hd">
                     <b>Clean up after the failure</b>
                   </div>
-                  <p>Undoes the changes this run made before it failed.</p>
+                  <p>Undoes any changes this run made before it failed.</p>
                   <div className="acts">
                     <button type="button" className="ov-btn sm" onClick={handleCompensate} disabled={!isAdmin || isCompensating}>
                       {isCompensating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <RotateCcw className="h-4 w-4" aria-hidden />}

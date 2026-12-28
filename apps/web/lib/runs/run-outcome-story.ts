@@ -94,7 +94,7 @@ export function runExecutionLead(status: string, rows: StoryStep[]): string {
         skipped ? `${plural(skipped, "step")} ${skipped === 1 ? "was" : "were"} skipped.` : "",
       ].filter(Boolean).join(" ")
     case "partial_success":
-      return `${finished} of ${plural(total, "step")} finished. Check which ones before you run anything again, so a change isn’t made twice.`
+      return `${finished} of ${plural(total, "step")} finished.${failedStep ? ` “${failedStep.name}” didn’t.` : ""} Check which ones before you run anything again, so a change isn’t made twice.`
     case "awaiting_approval":
     case "needs_approval":
       return waitingOn
@@ -142,6 +142,8 @@ export type OutcomeCheckInput = {
   unconfirmed?: boolean
   /** The run belongs to a Goal, whose ledger holds the independent check. */
   onGoal?: boolean
+  /** The run stopped before any step finished. */
+  nothingFinished?: boolean
 }
 
 export type OutcomeCheck = {
@@ -152,7 +154,7 @@ export type OutcomeCheck = {
   sentence: string
 }
 
-export function outcomeCheck({ loading, error, effects, hasProjection, unconfirmed, onGoal }: OutcomeCheckInput): OutcomeCheck {
+export function outcomeCheck({ loading, error, effects, hasProjection, unconfirmed, onGoal, nothingFinished }: OutcomeCheckInput): OutcomeCheck {
   if (error) {
     return { value: "Unavailable", tone: "amber", sentence: "The result check didn’t load." }
   }
@@ -169,6 +171,10 @@ export function outcomeCheck({ loading, error, effects, hasProjection, unconfirm
   if (loading) return { value: "Checking", tone: "neutral", sentence: "Checking the result." }
   if (unconfirmed) {
     return { value: "Not confirmed", tone: "amber", sentence: "The change may or may not have been made. Check the connected app before you run it again." }
+  }
+  // What a run says about itself isn't a result when no step finished.
+  if (nothingFinished) {
+    return { value: "None", tone: "neutral", sentence: "Nothing was verified." }
   }
   if (hasProjection && onGoal) {
     return { value: "See the Goal", tone: "amber", sentence: "The Goal shows whether the connected app confirmed the result." }

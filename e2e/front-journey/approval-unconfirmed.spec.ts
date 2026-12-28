@@ -101,4 +101,44 @@ test.describe("Approvals: an unconfirmed Approve", () => {
     expect(await calls(page, APPROVE)).toBe(1)
     expect(errors).toEqual([])
   })
+
+  test("someone who can't approve is told who decides, beside Reject and what would change, with no Approve", async ({ page }, info) => {
+    await open(page, { ...persona.smbOwner })
+    const request = await page.evaluate(async () => {
+      const body = await (await fetch("/api/approvals")).json()
+      return { ...body.approvals[0], viewer_can_approve: false, viewerCanApprove: false }
+    })
+    const errors = await open(page, { ...persona.smbOwner, "GET /api/approvals": { status: 200, body: { approvals: [request] } } })
+    await expect(approveButtons(page)).toHaveCount(0)
+    await expect(page.getByText("Waiting for someone else to approve").locator("visible=true").first()).toBeVisible()
+    await expect(page.getByText(/waiting on you/i)).toHaveCount(0)
+    const dock = page.getByTestId("approval-mobile-actions")
+    if (info.project.name.startsWith("mobile")) {
+      await expect(dock).toContainText("Waiting for someone else to approve")
+      await expect(dock).toContainText("If approved")
+      await expect(dock.getByRole("button", { name: "Full details" })).toBeVisible()
+      await expect(dock.getByRole("button", { name: "Reject" })).toBeVisible()
+    }
+    expect(errors).toEqual([])
+  })
+
+  test("after rejecting one request, another person deciding the next isn't told as 'nothing was decided'", async ({ page }) => {
+    const REJECT = `POST /api/approvals/${ID}/reject`
+    const errors = await open(page, { ...persona.smbOwner, [REJECT]: { status: 200, body: { status: "rejected" } } })
+    const all = await page.evaluate(async () => (await (await fetch("/api/approvals")).json()).approvals)
+    const next = all.filter((a: { id: string }) => a.id !== ID)
+    expect(next.length).toBeGreaterThan(1)
+    await page.locator("button:visible", { hasText: /^Reject/ }).last().click()
+    await page.getByRole("alertdialog").getByRole("textbox").fill("Wrong ticket")
+    await setReplies(page, { "GET /api/approvals": { status: 200, body: { approvals: next } } })
+    await page.getByRole("alertdialog").getByRole("button", { name: "Reject" }).click()
+    await expect(page.getByText("Nothing ran. Your reason is saved.")).toBeVisible()
+    const shown = await page.locator('[data-review-surface="approvals-inspect"] h2').first().innerText()
+    // Whichever request is on screen now, someone else decides it.
+    await setReplies(page, { "GET /api/approvals": { status: 200, body: { approvals: [] } } })
+    await page.getByRole("button", { name: /refresh/i }).first().click()
+    await expect(page.getByText("It was decided or moved while you had it open."), shown).toBeVisible()
+    await expect(page.getByText("Nothing was decided on this page.")).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
 })

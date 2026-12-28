@@ -29,6 +29,7 @@ import {
   ledgerNotes,
   nextAction,
   STOP_TITLE,
+  someoneElseDecides,
   whenLabel,
   type AttributedValue,
   type LedgerFilter,
@@ -163,7 +164,7 @@ function runDetail(run: LedgerRun): string | null {
     case "approval":
       if (run.viewerCanApprove === true)
         return run.pendingApprovalIds.length > 0 ? "Nothing changes until you approve." : "Nothing changes until it's approved. Open the run to see the decision."
-      return run.viewerCanApprove === false ? "Someone else has to decide. Nothing changes until it's approved." : "Nothing changes until it's approved."
+      return run.viewerCanApprove === false ? someoneElseDecides([run]) : "Nothing changes until it's approved."
     default:
       return null
   }
