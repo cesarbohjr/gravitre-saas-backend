@@ -33,6 +33,7 @@ if [[ -n ${M2_APP_FROM:-} ]]; then  # The same case against an earlier build of 
   git archive "$M2_APP_FROM" backend/app | tar xf - -C "$j/src"
 fi
 if [[ $1 == launch ]]; then
+  sudo apt-get update -qq  # The runner's own list names packages that are gone.
   sudo apt-get install -y -qq redis-server >/dev/null
   redis-server --port 6399 --bind 127.0.0.1 --save '' --appendonly no --daemonize yes >/dev/null
 fi
