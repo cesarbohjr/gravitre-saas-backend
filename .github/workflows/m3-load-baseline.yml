@@ -1,6 +1,6 @@
 # M3 baseline, not a capacity test: Goals in quiet workspaces on their own, then beside one busy workspace, on the
-# same disposable stack as the M2 journeys. Work arrives on a fixed clock, however slow the answers are. Counts writes, receipts and charges separately, and
-# samples what keeps the API process busy. No hosted service.
+# same disposable stack as the M2 journeys. Work arrives on a fixed clock, however slow the answers are. Counts writes,
+# receipts and charges separately, and samples what keeps the API process busy. No hosted service.
 name: M3 quiet and busy baseline
 on:
   push:
@@ -13,6 +13,13 @@ jobs:
     if: github.repository == 'cesarbohjr/gravitre-saas-backend'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:  # The same case, script and schedule; only the API differs.
+          - { name: before, app: 44f82909a08a8afca5d9c70c3e62d1089c9cd81a }
+          - { name: after, app: '' }
+    name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,11 +49,13 @@ jobs:
           version: v28.5.1
           set-host: true
       - name: Run the journey
+        env:
+          M2_APP_FROM: ${{ matrix.app }}
         run: bash scripts/ci/m2/run.sh load 8
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m3-load-${{ github.sha }}
+          name: m3-load-${{ matrix.name }}-${{ github.sha }}
           path: m2-evidence/
           if-no-files-found: error
           retention-days: 30
