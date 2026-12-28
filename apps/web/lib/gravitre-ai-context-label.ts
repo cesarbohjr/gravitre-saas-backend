@@ -3,6 +3,8 @@
  * Built from provider state — Phase 2 chrome must not reconstruct context.
  */
 
+import { agentDisplayName } from "@/lib/agents-roster"
+
 export type GravitreAiContextLabelInput = {
   agentName?: string | null
   selectedKind?: string | null
@@ -28,7 +30,7 @@ export function formatGravitreAiContextLabel(
   const selectedKind = input.selectedKind?.trim() || null
 
   return {
-    agentLine: agentName ? `Talking with ${agentName}` : null,
+    agentLine: agentName ? `Talking with ${agentDisplayName(agentName)}` : null,
     selectionLine:
       selectedLabel && selectedKind
         ? `Using ${titleKind(selectedKind)}: ${selectedLabel}`

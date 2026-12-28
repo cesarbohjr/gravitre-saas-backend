@@ -427,7 +427,7 @@ export function AgentVoiceAssignment({
                               {v.name}
                             </span>
                           </span>
-                          <span className="mt-0.5 block line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                          <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
                             {v.personality?.descriptor ||
                               "Shared library voice"}
                           </span>

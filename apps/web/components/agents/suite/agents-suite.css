@@ -76,6 +76,7 @@
 .gv-ws .ma-live { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--gv-muted); }
 .gv-ws .ma-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--gv-accent); }
 .gv-ws .ma-objective { font-size: 14px; font-weight: 500; color: var(--gv-text); background: var(--gv-soft); border: 1px solid var(--gv-border); border-radius: 999px; padding: 6px 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 767px) { .gv-ws .ma-objective { white-space: normal; border-radius: 14px; } }
 .gv-ws .ma-stage { flex: 1; display: flex; align-items: center; justify-content: center; background: var(--gv-head); border: 1px solid var(--gv-border); border-radius: 16px; padding: 12px; }
 .gv-ws .ma-stage > div { max-width: 860px; width: 100%; }
 .gv-ws .ma-stage svg { display: block; width: 100%; height: auto; font-family: var(--font-sans), "Geist", system-ui, sans-serif; }

@@ -26,7 +26,7 @@ export function GravitreAIContextIndicator({ className }: { className?: string }
       )}
       data-gravitre-ai-context=""
     >
-      {label.agentLine ? <span className="truncate">{label.agentLine}</span> : null}
+      {label.agentLine ? <span className="[overflow-wrap:anywhere]">{label.agentLine}</span> : null}
       {label.agentLine && label.selectionLine ? (
         <span aria-hidden className="text-[color:var(--g-text-tertiary)]">
           ·

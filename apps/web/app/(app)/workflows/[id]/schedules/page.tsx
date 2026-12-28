@@ -1,15 +1,15 @@
 "use client"
 
 import { useCallback, useMemo, useState, use } from "react"
-import Link from "next/link"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { Button } from "@/components/ui/button"
-import { GravitrePageHeader, LiveStatus } from "@/components/gravitre/nodus-product"
-import { PAGE_FRAME, RADIUS } from "@/lib/design-system"
+import { HeroPill, PageHero } from "@/components/gravitre/page-hero"
+import { SchedulesArt } from "@/components/dashboard/art/dashboard-art"
+import { PAGE_FRAME } from "@/lib/design-system"
 import { cn } from "@/lib/utils"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { Illustration } from "@/components/gravitre/illustration"
-import { ArrowLeft, Plus, RefreshCw, CalendarClock } from "lucide-react"
+import { Plus, RefreshCw } from "lucide-react"
 import { describeCron, plainItem, type ScheduleKind } from "@/lib/schedules"
 import { useSchedules } from "@/lib/use-schedules"
 import { ScheduleEditorDialog } from "@/components/schedules/schedule-editor-dialog"
@@ -31,6 +31,7 @@ export default function WorkflowSchedulesPage({ params }: { params: Promise<{ id
   })
 
   const items = useMemo(() => rawItems.map(plainItem), [rawItems])
+  const cron = items.find((item) => item.cron)?.cron
 
   const handleRangeChange = useCallback((from: Date, to: Date) => {
     setRange({ from: from.toISOString(), to: to.toISOString() })
@@ -43,48 +44,26 @@ export default function WorkflowSchedulesPage({ params }: { params: Promise<{ id
   return (
     <AppShell title="Schedules">
       <div className={PAGE_FRAME} data-composition="operate">
-        <div className="shrink-0 px-4 pt-3">
-          <Link
-            href={`/workflows/${id}`}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 self-start text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Back to workflow
-          </Link>
-        </div>
-
-        <GravitrePageHeader
-          className="min-w-0"
+        <div className="space-y-5 px-[var(--np-page-pad-sm)] pt-5 sm:px-[var(--np-page-pad)]">
+        <PageHero
+          art={<SchedulesArt />}
+          eyebrow="Workflow"
+          back={{ href: `/workflows/${id}`, label: "Back to workflow" }}
           title="Workflow schedules"
-          description={
-            items.find((item) => item.cron)?.cron
-              ? describeCron(items.find((item) => item.cron)!.cron!)
-              : "When this workflow runs."
+          description={cron ? describeCron(cron) : "When this workflow runs."}
+          pills={
+            <HeroPill tone={!isLoading && items.length > 0 ? "green" : undefined}>
+              {isLoading ? "Loading schedules" : items.length > 0 ? `${items.length} in this period` : "Nothing in this period"}
+            </HeroPill>
           }
-          icon={<CalendarClock className="h-5 w-5" />}
-          status={
-            <LiveStatus tone={isLoading ? "idle" : items.length > 0 ? "live" : "idle"}>
-              {isLoading ? "Loading schedules" : items.length > 0 ? `${items.length} in this period` : "No schedules in this period"}
-            </LiveStatus>
-          }
-          actions={
+          buttons={
             <>
-              <Button
-                size="sm"
-                className={cn("shrink-0 gap-2", RADIUS.control)}
-                onClick={() => setCreateOpen(true)}
-              >
-                <Plus className="h-3.5 w-3.5" />
+              <Button className="gap-2" onClick={() => setCreateOpen(true)}>
+                <Plus className="size-4" aria-hidden />
                 New schedule
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className={cn("shrink-0 gap-2", RADIUS.control)}
-                onClick={refresh}
-                disabled={isLoading}
-              >
-                <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
+              <Button variant="outline" className="gap-2" onClick={refresh} disabled={isLoading}>
+                <RefreshCw className={cn("size-4", isLoading && "animate-spin")} aria-hidden />
                 Refresh
               </Button>
             </>
@@ -101,15 +80,19 @@ export default function WorkflowSchedulesPage({ params }: { params: Promise<{ id
           />
           </>
         ) : (
-          <SchedulesView
-            items={items}
-            loading={isLoading}
-            onRangeChange={handleRangeChange}
-            onActiveKindsChange={handleKindsChange}
-            workflowOptions={[{ id, name: "This workflow" }]}
-            onRefresh={refresh}
-          />
+          <section aria-label="Calendar" className="min-w-0 rounded-[20px] border border-divide [--background:var(--g-surface-1)] bg-[color:var(--g-surface-1)] p-3 sm:p-5">
+            <SchedulesView
+              items={items}
+              loading={isLoading}
+              onRangeChange={handleRangeChange}
+              onActiveKindsChange={handleKindsChange}
+              workflowOptions={[{ id, name: "This workflow" }]}
+              onRefresh={refresh}
+            />
+          </section>
         )}
+
+        </div>
 
         <ScheduleEditorDialog
           open={createOpen}

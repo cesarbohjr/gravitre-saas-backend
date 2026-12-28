@@ -177,7 +177,7 @@ export function CalendarView({
                         borderLeft: `2px solid ${color}`,
                       }}
                     >
-                      <span className="truncate font-medium text-foreground">
+                      <span className="line-clamp-2 min-w-0 break-words text-left font-medium text-foreground">
                         {occurrence.item.title}
                       </span>
                       <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground">

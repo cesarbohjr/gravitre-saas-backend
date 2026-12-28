@@ -123,3 +123,5 @@
   .dq-edit-field input, .dq-edit-field select, .dq-edit-field textarea { font-size: 16px; }
 }
 .dq-working { margin: 0; padding: 12px 28px 0; font-size: 14px; }
+/* Who decided and when has to fit the small picture. */
+.gv-ws.dq .dq-card-art .gv-live { white-space: normal; line-height: 1.3; padding: 5px 10px; border-radius: 12px; }

@@ -942,6 +942,7 @@ function DetailPane({
   const sla = slaLine(a, now)
   const change = changeLine(a)
   const headline = change ?? a.title
+  const planHeading = pending ? "What Gravitre will do" : a.status === "approved" ? "What was approved" : "What was asked for"
   const more = rows.filter((r) => MORE_TERMS.has(r.term))
   // What will change stays in the open. A single change that is already the headline isn't said twice.
   const shown = rows.filter((r) => !MORE_TERMS.has(r.term) && r.term !== "Run" && r.value !== headline)
@@ -1118,9 +1119,9 @@ function DetailPane({
       </div>
 
       <section className="dq-plan">
-        <h3>What Gravitre will do</h3>
+        <h3>{planHeading}</h3>
         {a.steps.length ? (
-          <ol className="dq-steps" aria-label="What Gravitre will do">
+          <ol className="dq-steps" aria-label={planHeading}>
             {a.steps.map((st, i) => (
               <li key={`${i}-${st.text}`}>
                 <span className="n">{i + 1}</span>
