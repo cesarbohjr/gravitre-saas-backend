@@ -6,11 +6,18 @@
 
 Integration gives each tester the approved test address, deployed build ID, disposable test workspace and sign-ins, approved connector fixture, and (for Desktop) both signed downloads. Use synthetic records and isolated test accounts. Keep customer traffic out. Stop and mark **Blocked** if any required input or approval is missing, or if the system points at customer records. Use a fresh workspace or fresh decisions for each pairing. Do not put credentials, customer data, or unredacted secrets in evidence.
 
+**Check the labels before handing this to a tester.** The button names below come from the signed-in browser tests and Desktop runbook, not from a production walkthrough. On the approved deployed build, Front walks through the Web instructions once, Desktop checks the installed app's controls, and Voice checks its device controls. Update any differing label or menu path in this guide before the session. If a tester sees a different screen or no matching button, stop that step, record the first mismatch and a redacted screenshot, and have the owner correct the guide or the interface. Don't guess or count it as a pass.
+
 ## 1. Can someone run and approve a Goal using a screen reader?
 
 **Open:** NVDA and Chrome on Windows 11; then VoiceOver and Safari on macOS 15 or later. Open the approved Gravitre web address. Use the keyboard only, with requester and approver in separate browser sessions.
 
-**Do:** Sign in as requester. Open a Goal, review its choices and evidence, and start it. In the approver session, reject one pending decision with a reason, approve a second and check its final result, then leave a third pending. Have the workspace owner remove the approver through Settings → Team while the third decision is still open. Try to approve it if the control remains.
+**Do, using Tab and Enter instead of a mouse:**
+
+1. Sign in as the requester. Open **Goals** → **Set a measured goal**. In **Your goal**, enter the test objective supplied by Integration. Choose **Review options**, read the evidence and select the prepared option, then choose **Save this goal**. The test workspace should already have the **SLA Rescue** Play installed in **Act with approval** mode; do not install or reconnect anything in a customer workspace.
+2. On the saved Goal, open **Choose the ticket SLA Rescue should change**. Enter the disposable **Ticket number**, select **Resolved** under **New status**, and choose **Confirm this ticket**. Choose **Start ready steps**, then **Start steps**. Wait for the page to say it’s waiting for an approver.
+3. In the separate approver session, open **Approvals** and select the first pending decision. Choose **Reject** and enter a reason on the Approvals page. For the second test decision, open its run and choose **Approve and continue**. Return to **Goals**, open the same Goal and read what finished and what is or is not verified.
+4. Leave the third pending decision open in the approver session. In the owner session go to **Settings** → **Team**, select the disposable approver and remove that test member. Back in the approver session, try **Approve and continue** if it is still offered; otherwise record what the page announced and where focus moved.
 
 **Expect:** Every control has an understandable name and state. The reader announces waiting, rejection, approval and the final result, without calling approval completion. Focus stays usable. After removal the page announces loss of access, and the third action does not execute.
 
@@ -20,7 +27,7 @@ Integration gives each tester the approved test address, deployed build ID, disp
 
 **Open:** The signed Gravitre installers on clean machines for each confirmed launch OS and processor. Obtain the older and newer signed packages from Desktop. On macOS use the signed, notarized package.
 
-**Do:** Verify the publisher signature, install the older package, open it and sign into the test workspace. Install the signed update normally, relaunch and check that the expected session is retained and the same workspace opens. Do not bypass an operating-system trust warning.
+**Do:** On Windows, open the older signed installer and follow its prompts, then open **Gravitre** from the Start menu. On Mac, open the signed, notarized disk image, copy **Gravitre** to **Applications**, then open it. Sign into the test workspace. In the app, open **Settings** → **Check for updates**, following the approved update path for the supplied versions. When Gravitre reopens, check the displayed version and confirm the same test workspace is still open without signing in again. Stop on any unexpected trust warning; don’t bypass it.
 
 **Expect:** Both packages install normally, the update shows the expected version, and the existing test session and workspace remain usable.
 
@@ -30,7 +37,7 @@ Integration gives each tester the approved test address, deployed build ID, disp
 
 **Open:** The approved Gravitre Voice surface on the in-scope phone and desktop devices, including signed Desktop for its microphone checks. Use only approved speech providers and synthetic prompts. The Voice owner confirms the device and audio route, recording method, and which scenarios apply before a session.
 
-**Do:** Test microphone permission and denied/unavailable microphone guidance. Run five consecutive multi-turn cases, interrupt a reply while it is audibly playing, and verify the new turn. Measure audible interruption as well as first meaningful audible response and plan-only response under the original measurement conditions. Run the separate long-session and phone/car-audio cases at their applicable release stage; do not substitute desktop evidence for them.
+**Do:** The Voice owner supplies the exact entry button and its label for each deployed surface before testers start; there is no assumed universal button. Open that control and allow the microphone when the browser or app asks. Say the approved sample objective, wait until you hear the reply, then speak a correction while it is still playing. Check that the old reply stops and that the next reply answers the correction. Repeat the five agreed multi-turn cases and the microphone-denied and unavailable cases. The Voice owner measures the audible timing on the recorded device, not from server logs. Run the separate long-session and phone/car-audio cases at their applicable release stage.
 
 **Expect:** Speech starts and stops at the right time; no clipped or repeated syllables, stale playback, or bleed between turns. Keep the original targets: 300 ms p95 for interruption, 500 ms p50 for first meaningful audible response, and 5 s p50 for plan-only. Report each target separately. If the approved provider, device or measurement setup is missing, mark that check Blocked.
 
