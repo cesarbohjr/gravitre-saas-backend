@@ -10,6 +10,7 @@ from supabase import create_client
 from app.auth.dependencies import get_environment_context, require_org_member
 from app.config import Settings, get_settings
 from app.core.db import shared_service_client
+from app.core.off_loop import to_the_end, turn
 from app.services.objective_execution_scope import (
     ObjectiveClaimConflict, objective_claims, objective_environment_id,
 )
@@ -26,6 +27,7 @@ class SelectedPlay(BaseModel):
 
 
 @router.post("/objectives/{objective_id}/execute-one")
+@to_the_end
 async def execute_one_objective_play(
     objective_id: str,
     body: SelectedPlay,
@@ -72,13 +74,14 @@ async def execute_one_objective_play(
         claims = objective_claims(org_id=org, actor_id=actor, environment_id=workspace,
                                   objective_id=objective_id, plan=plan, requests=vector, key=key)
         claim = replace(claims[index], single=True)
-        result = await _run_play(
-            body.play_key, RunPlayRequest(installationId=request["installationId"], objectiveId=objective_id,
-                                         capabilityVendors=request["capabilityVendors"],
-                                         planRevisionId=plan["id"], decisionId=body.decision_id),
-            member=member, environment_name=environment_name, settings=settings,
-            objective_claim=claim, reviewer=reviewer,
-        )
+        async with turn(f"goal:{objective_id}"):  # A second tap finds the first one's run linked, not half made.
+            result = await _run_play(
+                body.play_key, RunPlayRequest(installationId=request["installationId"], objectiveId=objective_id,
+                                             capabilityVendors=request["capabilityVendors"],
+                                             planRevisionId=plan["id"], decisionId=body.decision_id),
+                member=member, environment_name=environment_name, settings=settings,
+                objective_claim=claim, reviewer=reviewer,
+            )
     except ObjectiveClaimConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     replay = result.get("objectiveReplay") is True

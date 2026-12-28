@@ -11,6 +11,7 @@ from app.auth.dependencies import get_current_user, get_environment_context, get
 from app.config import Settings, get_settings
 from app.connectors.rate_limit import RateLimitError
 from app.core.logging import get_logger
+from app.core.off_loop import to_the_end, turn
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
 from app.services.pending_goal_recommendation import goal_recommendation_reviewer
 from app.services.goal_service import get_goal_service
@@ -1333,7 +1334,20 @@ async def execute_objective(
     )
 
 
+@to_the_end
 async def _execute_objective(
+    objective_id: str, member: tuple[dict, str, str], environment_name: str, settings: Settings,
+    idempotency_key: str | None, reviewer: Any, body: ObjectiveExecuteRequest | None,
+    *, initial_continuation_revision: str | None = None, ticket_trigger=None,
+) -> dict[str, Any]:
+    # One start at a time per Goal: a second tap must find the first one's run linked, not half made.
+    async with turn(f"goal:{objective_id}"):
+        return await _start_objective(
+            objective_id, member, environment_name, settings, idempotency_key, reviewer, body,
+            initial_continuation_revision=initial_continuation_revision, ticket_trigger=ticket_trigger)
+
+
+async def _start_objective(
     objective_id: str, member: tuple[dict, str, str], environment_name: str, settings: Settings,
     idempotency_key: str | None, reviewer: Any, body: ObjectiveExecuteRequest | None,
     *, initial_continuation_revision: str | None = None, ticket_trigger=None,

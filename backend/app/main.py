@@ -533,6 +533,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        from app.core.off_loop import finish_kept_work
+        await finish_kept_work()
         await stop_usage_sync_scheduler(getattr(app.state, "usage_sync_task", None))
         await stop_knowledge_sync_scheduler(getattr(app.state, "knowledge_sync_task", None))
         await stop_source_sync_scheduler(getattr(app.state, "source_sync_task", None))

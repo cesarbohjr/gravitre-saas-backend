@@ -1,10 +1,12 @@
 """BE-11: Workflow dry-run and read APIs. Auth required; org from context only.
 BE-20: Execute, approve, reject endpoints."""
+import asyncio
 import time
 import hashlib
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -46,6 +48,7 @@ from app.services.workflow_failure_prediction_service import (
 )
 from app.config import Settings, get_settings
 from app.core.logging import get_logger, request_id_ctx
+from app.core.off_loop import PerKey, off_loop, on_request_loop, to_the_end, turn
 from app.workflows.constants import (
     ERROR_CODE_RAG_UNAVAILABLE,
     RUN_STATUS_AWAITING_APPROVAL,
@@ -464,20 +467,25 @@ def _edge_out(edge: dict) -> dict:
     }
 
 
+# Runs start from requests, chat, schedules and webhooks, on any thread.
+_charging, _setting_up = PerKey(), PerKey()
+
+
 def _record_workflow_run_usage(client, org_id: str, environment_name: str, plan: dict, run_id: str) -> None:
     """One charge per run: the run's id is the key, as for ticket-started runs, so a repeat can't charge again."""
     period_start, period_end = get_current_period()
-    apply_usage_with_overage(
-        client=client,
-        org_id=org_id,
-        environment=environment_name,
-        metric_type="workflow_runs",
-        quantity=get_default_usage_quantity("workflow_runs"),
-        plan=plan,
-        period_start=period_start,
-        period_end=period_end,
-        metadata={"source": "workflow_run", "source_id": run_id},
-    )
+    with _charging(org_id):  # The extra-cost check reads the month's total, then adds to it.
+        apply_usage_with_overage(
+            client=client,
+            org_id=org_id,
+            environment=environment_name,
+            metric_type="workflow_runs",
+            quantity=get_default_usage_quantity("workflow_runs"),
+            plan=plan,
+            period_start=period_start,
+            period_end=period_end,
+            metadata={"source": "workflow_run", "source_id": run_id},
+        )
 
 
 def _generate_goal(name: str, description: str | None = None) -> str:
@@ -1855,12 +1863,20 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
         logger.warning("approval_needed notification skipped run_id=%s error=%s", run_id, exc)
 
 
-async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
-                            environment_name: str, settings: Settings, *,
-                            objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
-                            prepared_objective_scope=None, prepared_objective_digest: str | None = None, ticket_trigger=None,
-                            opportunity_environment_id: str | None = None) -> dict:
-    """Create execute run. Approval required if policy requires it; else run immediately."""
+class _OpenedRun(NamedTuple):
+    client: Any
+    run_id: str
+    definition: dict[str, Any]
+    parameters: dict[str, Any]
+    started: float
+
+
+def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | None,
+                       environment_name: str, settings: Settings, *,
+                       objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
+                       prepared_objective_scope=None, prepared_objective_digest: str | None = None, ticket_trigger=None,
+                       opportunity_environment_id: str | None = None) -> dict | _OpenedRun:
+    """Create the run and charge for it. Returns the answer if it waits for approval, else the run to carry out."""
     if org_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -2183,7 +2199,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
         if len(pending_targets) == 1:
             from app.services.pending_goal_recommendation import receive_pending_recommendation
             try:
-                await receive_pending_recommendation(client, reviewer, pending_targets[0])
+                on_request_loop(receive_pending_recommendation(client, reviewer, pending_targets[0]))
             except Exception:
                 # The run and step are already durable. Advisory failure cannot suppress approval delivery.
                 logger.warning("pending_goal_recommendation_unavailable")
@@ -2240,59 +2256,86 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
         _record_workflow_run_usage(client, org_id, environment_name, plan, run_id)
         emit_execute_created(client, org_id, current_user["user_id"], run_id, workflow_id)
         emit_execute_started(client, org_id, current_user["user_id"], run_id)
-        if await try_enqueue_workflow_run(
-            settings,
-            client,
-            org_id=org_id,
-            workflow_id=workflow_id,
-            run_id=run_id,
-        ):
-            latency_ms = int((time.perf_counter() - start) * 1000)
-            logger.info(
-                "workflow_execute_queued request_id=%s org_id=%s workflow_id=%s run_id=%s latency_ms=%s",
-                request_id_ctx.get(), org_id, workflow_id, run_id, latency_ms,
-            )
-            return {
-                "run_id": run_id,
-                "status": RUN_STATUS_RUNNING,
-                "approval_required": False,
-                "queued": True,
-                "steps": [],
-                "errors": [],
-            }
-        final_status, step_rows, errors, rate_limited = execute_workflow_steps(
-            settings=settings,
-            org_id=org_id,
-            user_id=current_user["user_id"],
-            run_id=run_id,
-            definition=definition,
-            parameters=parameters,
-            client=client,
-            environment_name=environment_name,
+        return _OpenedRun(client, run_id, definition, parameters, start)
+
+
+@to_the_end
+async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
+                            environment_name: str, settings: Settings, *,
+                            objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
+                            prepared_objective_scope=None, prepared_objective_digest: str | None = None, ticket_trigger=None,
+                            opportunity_environment_id: str | None = None) -> dict:
+    """Create execute run. Approval required if policy requires it; else run immediately."""
+    # One start at a time per workspace, and none of its runs can be decided until this is done.
+    async with turn(f"start:{org_id}"):
+        opened = await off_loop(
+            _open_workflow_run, body, current_user, org_id, environment_name, settings,
+            objective_environment_id=objective_environment_id,
+            objective_claim=objective_claim,
+            reviewer=reviewer,
+            prepared_objective_scope=prepared_objective_scope,
+            prepared_objective_digest=prepared_objective_digest,
+            ticket_trigger=ticket_trigger,
+            opportunity_environment_id=opportunity_environment_id,
         )
-        if rate_limited:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded",
-            )
-        rag_failed = any(s.get("error_code") == ERROR_CODE_RAG_UNAVAILABLE for s in step_rows)
+    if isinstance(opened, dict):
+        return opened
+    client, run_id, definition, parameters, start = opened
+    workflow_id = str(body.workflow_id)
+    if await try_enqueue_workflow_run(
+        settings,
+        client,
+        org_id=org_id,
+        workflow_id=workflow_id,
+        run_id=run_id,
+    ):
         latency_ms = int((time.perf_counter() - start) * 1000)
         logger.info(
-            "workflow_execute request_id=%s org_id=%s workflow_id=%s run_id=%s latency_ms=%s step_count=%s status=%s",
-            request_id_ctx.get(), org_id, workflow_id, run_id, latency_ms, len(step_rows), final_status,
+            "workflow_execute_queued request_id=%s org_id=%s workflow_id=%s run_id=%s latency_ms=%s",
+            request_id_ctx.get(), org_id, workflow_id, run_id, latency_ms,
         )
-        if rag_failed:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Retrieval temporarily unavailable",
-            )
         return {
             "run_id": run_id,
-            "status": final_status,
+            "status": RUN_STATUS_RUNNING,
             "approval_required": False,
-            "steps": [_step_to_out(s) for s in step_rows],
-            "errors": errors,
+            "queued": True,
+            "steps": [],
+            "errors": [],
         }
+    final_status, step_rows, errors, rate_limited = await asyncio.to_thread(
+        execute_workflow_steps,
+        settings=settings,
+        org_id=org_id,
+        user_id=current_user["user_id"],
+        run_id=run_id,
+        definition=definition,
+        parameters=parameters,
+        client=client,
+        environment_name=environment_name,
+    )
+    if rate_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded",
+        )
+    rag_failed = any(s.get("error_code") == ERROR_CODE_RAG_UNAVAILABLE for s in step_rows)
+    latency_ms = int((time.perf_counter() - start) * 1000)
+    logger.info(
+        "workflow_execute request_id=%s org_id=%s workflow_id=%s run_id=%s latency_ms=%s step_count=%s status=%s",
+        request_id_ctx.get(), org_id, workflow_id, run_id, latency_ms, len(step_rows), final_status,
+    )
+    if rag_failed:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Retrieval temporarily unavailable",
+        )
+    return {
+        "run_id": run_id,
+        "status": final_status,
+        "approval_required": False,
+        "steps": [_step_to_out(s) for s in step_rows],
+        "errors": errors,
+    }
 
 
 def _drain_unstarted_assistant_chat_run(
@@ -2393,6 +2436,51 @@ def _evaluate_run_policy(
 
 
 def _open_pending_approval_run(
+    *,
+    client,
+    plan: dict,
+    org_id: str,
+    environment_name: str,
+    workflow_id: str,
+    definition: dict,
+    parameters: dict,
+    run_hash: str,
+    actor_id: str,
+    required_approvals: int,
+    approver_roles: list[str],
+    approval_floor_applied: bool,
+    trigger_type: str,
+    workflow_version_id: str | None = None,
+    schedule_id: str | None = None,
+    rollback_of_run_id: str | None = None,
+    start: float | None = None,
+    approver_roles_source: str | None = None,
+) -> dict:
+    """Create a run that waits for approval. Nobody can decide it until it is fully set up."""
+    with _setting_up(org_id):
+        return _set_up_pending_approval_run(
+            client=client,
+            plan=plan,
+            org_id=org_id,
+            environment_name=environment_name,
+            workflow_id=workflow_id,
+            definition=definition,
+            parameters=parameters,
+            run_hash=run_hash,
+            actor_id=actor_id,
+            required_approvals=required_approvals,
+            approver_roles=approver_roles,
+            approval_floor_applied=approval_floor_applied,
+            trigger_type=trigger_type,
+            workflow_version_id=workflow_version_id,
+            schedule_id=schedule_id,
+            rollback_of_run_id=rollback_of_run_id,
+            start=start,
+            approver_roles_source=approver_roles_source,
+        )
+
+
+def _set_up_pending_approval_run(
     *,
     client,
     plan: dict,
@@ -3121,17 +3209,34 @@ async def compensate_run(
     return summary
 
 
-@router.post("/runs/{run_id}/approve")
-async def approve_run(
-    run_id: UUID,
-    body: ApproveRejectRequest,
-    current_user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
-    environment_name: Annotated[str, Depends(get_environment_context)],
-    settings: Annotated[Settings, Depends(get_settings)],
-    request: Request = None,
-) -> dict:
-    """Approve a pending execute run. Idempotent if already approved by this user."""
+@asynccontextmanager
+async def _decision_turn(org_id: str | None, run_id: UUID):
+    """One decision at a time per run, so a rejection can't close a run an approval is starting. The run can be seen
+    before its steps, charge and approval record are saved, so first let its workspace's start in progress finish."""
+    async with turn(f"start:{org_id}"):
+        pass
+
+    def set_up() -> None:
+        with _setting_up(org_id):
+            pass
+    await off_loop(set_up)
+    async with turn(f"decide:{run_id}"):
+        yield
+
+
+class _ClaimedRun(NamedTuple):
+    client: Any
+    definition: dict[str, Any]
+    parameters: dict[str, Any]
+    environment: str
+    objective_run: bool
+    required: int
+    approved_count: int
+
+
+def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dict, org_id: str | None,
+                     environment_name: str, settings: Settings) -> dict | _ClaimedRun:
+    """Record the decision and, if it is the last one needed, claim the run. Returns the answer, or the claimed run."""
     if settings.disable_execute:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Execute is disabled")
     if org_id is None:
@@ -3331,72 +3436,7 @@ async def approve_run(
         definition = run.get("definition_snapshot") or {}
         parameters = run.get("parameters") or {}
         run_environment = (run.get("environment") or "default").strip() or "default"
-        # Run sync step engine off the event loop so gateway timeouts / F6 tasks
-        # are not starved while agent/Clay steps execute (MSP asyncio hang class).
-        import asyncio
-
-        research = None
-        if objective_run and request is not None and run_environment == "staging":
-            from app.services.objective_approved_research import observe_approved_goal_research
-            from app.services.objective_public_research import qualified_reader
-
-            reader = qualified_reader(request)
-            if reader is not None or getattr(settings, "objective_source_research_qualification_enabled", False):
-                try:
-                    research = await asyncio.to_thread(
-                        observe_approved_goal_research, client, settings, org_id, run_environment,
-                        run_id_str, current_user["user_id"], reader,
-                    )
-                except Exception:
-                    logger.warning("objective_approved_research_unavailable")
-
-        _final_status, step_rows, _, rate_limited = await asyncio.to_thread(
-            execute_workflow_steps,
-            settings,
-            org_id,
-            current_user["user_id"],
-            run_id_str,
-            definition,
-            parameters,
-            client,
-            run_environment,
-            True,
-        )
-        if rate_limited:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded",
-            )
-        rag_failed = any(s.get("error_code") == ERROR_CODE_RAG_UNAVAILABLE for s in step_rows)
-        if rag_failed:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Retrieval temporarily unavailable",
-            )
-        # Approval may be revoked or the run may be cancelled while the
-        # executor owns the workflow. Return its persisted scoped settlement,
-        # not the approval that was valid only at the start of execution.
-        try:
-            settled = await asyncio.to_thread(
-                get_run_with_steps, client, org_id, run_id_str, environment_name,
-            )
-        except Exception:
-            logger.warning("workflow_approval_settlement_read_unavailable run_id=%s", run_id_str)
-            settled = None
-        if not settled or not settled.get("status") or not settled.get("approval_status"):
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Workflow settlement could not be read from the canonical run",
-            )
-        return {
-            "run_id": run_id_str,
-            "status": settled["status"],
-            "approval_status": settled["approval_status"],
-            "required_approvals": required,
-            "approvals_received": approved_count,
-            "steps": [_step_to_out(s) for s in settled.get("steps", [])],
-            **({"objectiveResearch": research} if research is not None else {}),
-        }
+        return _ClaimedRun(client, definition, parameters, run_environment, objective_run, required, approved_count)
     pending: dict[str, Any] = {
         "run_id": run_id_str,
         "status": RUN_STATUS_PENDING_APPROVAL,
@@ -3410,15 +3450,92 @@ async def approve_run(
     return pending
 
 
-@router.post("/runs/{run_id}/reject")
-async def reject_run(
+@router.post("/runs/{run_id}/approve")
+@to_the_end
+async def approve_run(
     run_id: UUID,
     body: ApproveRejectRequest,
     current_user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request = None,
 ) -> dict:
+    """Approve a pending execute run. Idempotent if already approved by this user."""
+    async with _decision_turn(org_id, run_id):
+        decided = await off_loop(_decide_approval, run_id, body, current_user, org_id, environment_name, settings)
+    if isinstance(decided, dict):
+        return decided
+    client, definition, parameters, run_environment, objective_run, required, approved_count = decided
+    run_id_str = str(run_id)
+    # Run sync step engine off the event loop so gateway timeouts / F6 tasks
+    # are not starved while agent/Clay steps execute (MSP asyncio hang class).
+    research = None
+    if objective_run and request is not None and run_environment == "staging":
+        from app.services.objective_approved_research import observe_approved_goal_research
+        from app.services.objective_public_research import qualified_reader
+
+        reader = qualified_reader(request)
+        if reader is not None or getattr(settings, "objective_source_research_qualification_enabled", False):
+            try:
+                research = await asyncio.to_thread(
+                    observe_approved_goal_research, client, settings, org_id, run_environment,
+                    run_id_str, current_user["user_id"], reader,
+                )
+            except Exception:
+                logger.warning("objective_approved_research_unavailable")
+
+    _final_status, step_rows, _, rate_limited = await asyncio.to_thread(
+        execute_workflow_steps,
+        settings,
+        org_id,
+        current_user["user_id"],
+        run_id_str,
+        definition,
+        parameters,
+        client,
+        run_environment,
+        True,
+    )
+    if rate_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded",
+        )
+    rag_failed = any(s.get("error_code") == ERROR_CODE_RAG_UNAVAILABLE for s in step_rows)
+    if rag_failed:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Retrieval temporarily unavailable",
+        )
+    # Approval may be revoked or the run may be cancelled while the
+    # executor owns the workflow. Return its persisted scoped settlement,
+    # not the approval that was valid only at the start of execution.
+    try:
+        settled = await asyncio.to_thread(
+            get_run_with_steps, client, org_id, run_id_str, environment_name,
+        )
+    except Exception:
+        logger.warning("workflow_approval_settlement_read_unavailable run_id=%s", run_id_str)
+        settled = None
+    if not settled or not settled.get("status") or not settled.get("approval_status"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Workflow settlement could not be read from the canonical run",
+        )
+    return {
+        "run_id": run_id_str,
+        "status": settled["status"],
+        "approval_status": settled["approval_status"],
+        "required_approvals": required,
+        "approvals_received": approved_count,
+        "steps": [_step_to_out(s) for s in settled.get("steps", [])],
+        **({"objectiveResearch": research} if research is not None else {}),
+    }
+
+
+def _reject_run(run_id: UUID, body: ApproveRejectRequest, current_user: dict, org_id: str | None,
+                environment_name: str, settings: Settings) -> dict:
     """Reject a pending execute run."""
     if org_id is None:
         raise HTTPException(
@@ -3526,6 +3643,21 @@ async def reject_run(
         "approval_status": "rejected",
         "message": "Run rejected",
     }
+
+
+@router.post("/runs/{run_id}/reject")
+@to_the_end
+async def reject_run(
+    run_id: UUID,
+    body: ApproveRejectRequest,
+    current_user: Annotated[dict, Depends(get_current_user)],
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict:
+    """Reject a pending execute run."""
+    async with _decision_turn(org_id, run_id):
+        return await off_loop(_reject_run, run_id, body, current_user, org_id, environment_name, settings)
 
 
 @router.post("/runs/{run_id}/resume")
@@ -4392,6 +4524,24 @@ def delegate_approval_request(
     )
 
 
+def _chat_approval_rows(client, org_id: str, approval_id: str, fields: str) -> list[dict]:
+    """The approval if it was asked for in chat; those share the workflow runs' URL. Checks the plan first."""
+    require_feature(get_plan_for_org(client, org_id), "approvals")
+    try:
+        return (
+            client.table("approvals")
+            .select(fields)
+            .eq("id", approval_id)
+            .eq("org_id", org_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+    except Exception:  # noqa: BLE001 — workflow-run mocks may not expose approvals table
+        return []
+
+
 def _decide_extension_approval_or_none(
     client,
     settings: Settings,
@@ -4465,23 +4615,9 @@ async def approve_run_alias(
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     client = get_supabase_client(settings)
-    require_feature(get_plan_for_org(client, org_id), "approvals")
-
     # Chat connector_chat approvals use the same /approve URL shape as workflow runs.
-    chat_rows: list[dict] = []
-    try:
-        chat_rows = (
-            client.table("approvals")
-            .select("id, type, status, context, requested_by, reviewed_at")
-            .eq("id", str(run_id))
-            .eq("org_id", org_id)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-    except Exception:  # noqa: BLE001 — workflow-run mocks may not expose approvals table
-        chat_rows = []
+    chat_rows = await off_loop(
+        _chat_approval_rows, client, org_id, str(run_id), "id, type, status, context, requested_by, reviewed_at")
     if chat_rows and str(chat_rows[0].get("type") or "") == "mcp_tool":
         from app.services.mcp_approval_service import decide_mcp_approval
 
@@ -4695,15 +4831,17 @@ async def approve_run_alias(
                 else "Approval recorded. The provider reported success, but independent verification is pending."
             ),
         }
-    extension = _decide_extension_approval_or_none(
-        client,
-        settings,
-        org_id=org_id,
-        approval_id=str(run_id),
-        current_user=current_user,
-        environment_name=environment_name,
-        approve=True,
-    )
+    async with turn(f"decide:{run_id}"):
+        extension = await off_loop(
+            _decide_extension_approval_or_none,
+            client,
+            settings,
+            org_id=org_id,
+            approval_id=str(run_id),
+            current_user=current_user,
+            environment_name=environment_name,
+            approve=True,
+        )
     if extension is not None:
         return extension
     return await approve_run(run_id, body, current_user, org_id, environment_name, settings, request=request)
@@ -4721,23 +4859,9 @@ async def reject_run_alias(
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     client = get_supabase_client(settings)
-    require_feature(get_plan_for_org(client, org_id), "approvals")
-
     # Chat connector writes share this URL shape; rejecting one closes it without running.
-    chat_rows: list[dict] = []
-    try:
-        chat_rows = (
-            client.table("approvals")
-            .select("id, type, status, context")
-            .eq("id", str(run_id))
-            .eq("org_id", org_id)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-    except Exception:  # noqa: BLE001 — workflow-run mocks may not expose approvals table
-        chat_rows = []
+    chat_rows = await off_loop(
+        _chat_approval_rows, client, org_id, str(run_id), "id, type, status, context")
     if chat_rows and str(chat_rows[0].get("type") or "") == "mcp_tool":
         from app.services.mcp_approval_service import decide_mcp_approval
 
@@ -4803,15 +4927,17 @@ async def reject_run_alias(
             )
         return {"success": True, "approval_id": str(run_id), "status": "rejected", "message": "Rejected. Nothing was written."}
 
-    extension = _decide_extension_approval_or_none(
-        client,
-        settings,
-        org_id=org_id,
-        approval_id=str(run_id),
-        current_user=current_user,
-        environment_name=environment_name,
-        approve=False,
-    )
+    async with turn(f"decide:{run_id}"):
+        extension = await off_loop(
+            _decide_extension_approval_or_none,
+            client,
+            settings,
+            org_id=org_id,
+            approval_id=str(run_id),
+            current_user=current_user,
+            environment_name=environment_name,
+            approve=False,
+        )
     if extension is not None:
         return extension
     return await reject_run(run_id, body, current_user, org_id, environment_name, settings)

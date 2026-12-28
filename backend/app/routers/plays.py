@@ -10,6 +10,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
+from app.core.off_loop import to_the_end
 from app.services.objective_execution_scope import (
     ObjectiveClaimConflict, ObjectivePlayClaim, active_environment_id, existing_objective_claim, reserve_objective_play,
 )
@@ -661,6 +662,7 @@ def play_start_preflight(client: Any, settings: Settings, *, org_id: str, enviro
     return bindings
 
 
+@to_the_end
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
                     objective_claim: ObjectivePlayClaim | None = None, reviewer=None,
