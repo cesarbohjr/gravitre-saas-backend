@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
-  graphApprovalMode, recoveryRunHref, runProgressPresentation, runRecoveryReceipt, runRetryPresentation,
+  graphApprovalMode, recoveryRunHref, runProgressPresentation, runRecoveryReceipt, canRunAgain,
 } from "@/lib/runs/run-outcome-display"
 
 describe("governed run detail actions", () => {
@@ -13,14 +13,14 @@ describe("governed run detail actions", () => {
     expect(graphApprovalMode("run-1", { batch: { runId: "run-2" } }, false)).toBe("unavailable")
   })
 
-  it("uses only a distinct canonical retry run, and labels a requested cancellation", () => {
+  it("uses only a distinct canonical retry run, and offers it only for a finished run", () => {
     const original = "a2508bde-640c-4ed2-9a13-c0bbb1230001"
     const retry = "b2508bde-640c-4ed2-9a13-c0bbb1230002"
     expect(recoveryRunHref(original, retry)).toBe(`/runs/${retry}`)
     expect(recoveryRunHref(original, original.toUpperCase())).toBeNull()
     expect(recoveryRunHref(original, "https://example.com")).toBeNull()
-    expect(runRetryPresentation("pending_approval")).toBe("Request cancel and retry")
-    expect(runRetryPresentation("failed")).toBe("Retry")
+    for (const status of ["running", "paused", "pending_approval", "awaiting_approval", "verifying"]) expect(canRunAgain(status)).toBe(false)
+    expect(canRunAgain("failed")).toBe(true)
   })
 
   it("does not turn an unsuccessful or inconclusive recovery into a success receipt", () => {

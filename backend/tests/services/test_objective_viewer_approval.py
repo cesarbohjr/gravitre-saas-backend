@@ -93,11 +93,12 @@ async def test_asking_again_for_a_rejected_run_says_it_was_not_approved(monkeypa
     assert result.success is success and expected in result.body and not result.outcome_verified
 
 
-@pytest.mark.parametrize("decision,refused", [("rejected", True), ("approved", False)])
-def test_a_rejected_goal_run_cannot_be_run_again(store, decision, refused):
+@pytest.mark.parametrize("decision,goal,refused", [("rejected", True, "wasn't approved"), ("approved", True, "started from a Goal"), ("approved", False, None)])
+def test_a_goal_run_cannot_be_run_again_as_a_copy(store, decision, goal, refused):
+    """The copy would lose its Goal, and with it the rule that the requester can't approve."""
     run_id = uuid4()
     store.table("workflow_runs").insert(_run("cancelled", id=str(run_id), environment="production", workflow_id="w",
-                                             approval_status=decision)).execute()
+                                             approval_status=decision, **({} if goal else {"parameters": {}}))).execute()
     with patch.object(wf, "get_supabase_client", return_value=store), \
          patch.object(wf, "_execute_workflow_with_context", return_value={"run_id": "new"}) as execute:
         def again():
@@ -105,7 +106,49 @@ def test_a_rejected_goal_run_cannot_be_run_again(store, decision, refused):
         if refused:
             with pytest.raises(HTTPException) as error:
                 again()
-            assert error.value.status_code == 409
+            assert error.value.status_code == 409 and refused in error.value.detail
             execute.assert_not_called()
         else:
             assert again() == {"run_id": "new"}
+
+
+@pytest.mark.parametrize("status,parameters,step,receipt,refused", [
+    ("completed", {"_core_opportunity_environment": "env"}, {}, {}, "started from an opportunity"),
+    ("awaiting_approval", {}, {}, {}, "hasn't finished"),
+    ("verifying", {}, {}, {}, "hasn't finished"),
+    ("running", {}, {}, {}, "hasn't finished"),
+    ("partial_success", {}, {"error_code": "outcome_uncertain"}, {}, "may already have made its change"),
+    ("flagged_for_review", {}, {"error_code": "interrupted", "is_retryable": False}, {}, "may already have made its change"),
+    ("cancelled", {}, {"status": "running"}, {}, "may already have made its change"),
+    ("failed", {}, {}, {"status": "uncertain"}, "may already have made its change"),
+    ("failed", {}, {"error_code": "interrupted", "is_retryable": True}, {"status": "completed"}, None),
+    ("flagged_for_review", {}, {}, {}, None),
+])
+def test_a_run_is_not_run_again_while_that_could_repeat_a_change(store, status, parameters, step, receipt, refused):
+    run_id = str(uuid4())
+    store.table("workflow_runs").insert(_run(status, id=run_id, environment="production", workflow_id="w", parameters=parameters)).execute()
+    store.table("workflow_steps").insert({"id": "s", "org_id": ORG, "run_id": run_id, "status": "failed", **step}).execute()
+    if receipt:
+        store.table("write_invoke_idempotency").insert({
+            "id": "r", "org_id": ORG, "authority_run_id": run_id, "dispatch_committed_at": "2026-12-28T00:00:00Z", **receipt}).execute()
+    with patch.object(wf, "get_supabase_client", return_value=store), \
+         patch.object(wf, "_execute_workflow_with_context", return_value={"run_id": "new"}) as execute:
+        def again():
+            return wf.retry_run_alias(run_id, ({"user_id": REVIEWER}, ORG), "production", SimpleNamespace(disable_execute=False))
+        if not refused:
+            assert again() == {"run_id": "new"}
+            return
+        with pytest.raises(HTTPException) as error:
+            again()
+        assert error.value.status_code == 409 and refused in error.value.detail
+        execute.assert_not_called()
+
+
+def test_a_run_is_not_run_again_when_its_sent_changes_cannot_be_read(store):
+    run_id = str(uuid4())
+    store.table("workflow_runs").insert(_run("failed", id=run_id, environment="production", workflow_id="w", parameters={})).execute()
+    with patch.object(wf, "get_supabase_client", return_value=store), \
+         patch("app.services.run_stop_reason.unsettled_writes", side_effect=RuntimeError("down")), \
+         patch.object(wf, "_execute_workflow_with_context") as execute, pytest.raises(RuntimeError):
+        wf.retry_run_alias(run_id, ({"user_id": REVIEWER}, ORG), "production", SimpleNamespace(disable_execute=False))
+    execute.assert_not_called()

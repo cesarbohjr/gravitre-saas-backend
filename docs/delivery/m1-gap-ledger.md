@@ -2637,14 +2637,23 @@ This replaces an earlier expectation. After a restart, the `recovery` journey an
 - New workspaces' sample agents no longer show activity that never happened.
 - One existing test now expects a partly done run to be disclosed. No approval, permission or recovery rule was loosened.
 
-**Review.** An independent AI reviewer started by this session reviewed four versions. It found, among other faults, that Chat could call a Goal complete because a run had finished, and that "by at least 10%" was saved as a target of 10%. All blocking faults were fixed and it accepted the code. It also accepted the unanswered-write fix. The changes made after its verdicts were not reviewed again by it: two one-line additions it suggested, one wording change in the goal dialog, and the reason now kept on the audit record of a held run.
+**Final engineering review of `5394cd1e`: sign-off WITHHELD (2026-12-28).** A new AI reviewer, started by this session, who wrote none of the changes and made none of the evidence, opened the pinned code and all 41 original CI files. Every file matched GitHub's digest. It ruled 13 rows satisfied in their stated scope, three not satisfied, three blocked, M2-13 satisfied for Freshservice only, and M2-21 not closed. So `5394cd1e` is no longer the candidate, and the passes above for M2-14, M2-15 and M2-20 are withdrawn until a new build passes.
+
+| Row | What was wrong | Fix |
+|---|---|---|
+| M2-15 | After a restart the run page said "The steps finished" when one of four had failed. The journey's check did not look for those words | The page counts the steps that finished, and the check looks for the words |
+| M2-14 | A retry checked only the retried step for a lost input, not the later steps it also runs. Found while fixing it: a finished step beside the failed one was run again, and a later step already sent was run again without a check | All steps that will run are checked. Finished work is kept. A change that was made or is unconfirmed stops the retry, with the reason |
+| M2-20 | The web check also runs backend code that had changed, so it could not be carried over | Every check runs on the new build. The web check now also starts when the run and schedule pages change |
+| Outside the rows | "Run again" was always refused by the database | It opens a new run for a finished run, with a new approval where one is needed. It refuses runs from a Goal or an opportunity, unfinished runs, and runs with an unconfirmed change |
+
+**Earlier reviews.** An independent AI reviewer started by this session reviewed four versions. It found, among other faults, that Chat could call a Goal complete because a run had finished, and that "by at least 10%" was saved as a target of 10%. All blocking faults were fixed and it accepted the code. It also accepted the unanswered-write fix. The changes made after its verdicts were not reviewed again by it: two one-line additions it suggested, one wording change in the goal dialog, and the reason now kept on the audit record of a held run.
 
 **Gaps**
 - **Other apps still credit an unanswered update from a matching record.** This was reproduced for HubSpot deals, Salesforce opportunities, Jira issues and Zendesk tickets. A HubSpot match can complete a run's receipt, which Goal credit relies on. M2's evidence covers Freshservice only. The owner decides whether any of these apps is in the launch scope; if one is, this blocks M2-13 for it.
 - A create is credited when exactly one matching record appeared after sending, so someone else's identical record could qualify.
 - A receipt settled under the old rule stays settled.
 - If the app answers but saving the receipt fails, the write is also unconfirmed.
-- "Run again" on a stopped run is a person's choice. Whether it always asks for a new approval was not checked.
+- The run page still offers "Run again" on an opportunity's run and on one with an unconfirmed change. It then gives the reason it can't.
 - Speech, the language model, Freshservice and its key window are stand-ins. The measurement uses a moved clock, so the hourly schedule itself was not exercised.
 - **Typing in the key window is not proven under a normal browser's settings.** Automated typing sometimes went to the page behind it when the window ran in its own process, as it does for customers. The test runs it in the same process. Check it once by hand (M2-01).
 - A Goal itself could not be brought to "partly done" in the journey; that is covered by unit tests. The journey uses a workflow the customer built.
@@ -2652,14 +2661,16 @@ This replaces an earlier expectation. After a restart, the `recovery` journey an
 - A prepared plan does not start if more than one Play is ready.
 - Goals for "this quarter" say a dated measurement is unavailable for a ratio such as SLA compliance.
 - With several numbers in one goal the first one wins, so "In 90 days raise SLA compliance from 80% to 95%" is read as 90. The dialog shows the target before saving.
-- A later step, or a step that receives the value without naming it, can still lose an input the result replaced. "Run again" on a finished run is still refused by the database.
+- An unconfirmed step can never be shown to be absent, so it can't be retried. When that is added, the check must match changes one to one instead of counting them.
+- A later step that only reads through a general capability also stops a retry once it has run.
+- A step that receives the value without naming it can still lose an input the result replaced.
 - After a reload the ticket panel says a ticket is chosen, but not which one. The run page shows an ID instead of who started the run.
 - Workspaces created earlier keep the old sample agent text.
 - On the development server, two announcer regions can exist for a moment while the Goal page starts on a phone. `goal-announcer-startup.spec.ts` fails intermittently because of it, before this change as well, and no CI workflow runs that test.
 
 ### M2 checklist against existing evidence (2026-12-27)
 
-Every requirement in the Master Plan M2 section, mapped to its evidence. Updated after slices 7 to 10. **M2 is OPEN.** Of 22 rows: 17 SCOPED PASS, 1 PARTIAL, 3 BLOCKED, 1 NOT STARTED.
+Every requirement in the Master Plan M2 section, mapped to its evidence. Updated after slices 7 to 10. **M2 is OPEN.** Of 22 rows: 15 SCOPED PASS, 3 PARTIAL, 3 BLOCKED, 1 OPEN. The final review withheld sign-off on `5394cd1e`; the fixes are on a new build whose checks are not recorded yet.
 
 - **SCOPED PASS** means it passed for one Play, on synthetic data, on the commit named. It does not certify the final build.
 - **PARTIAL** means some proof exists and the missing part is named.
@@ -2682,15 +2693,15 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 | M2-11 | Replay | SCOPED PASS | Slices 1 and 3: one write and one receipt after repeats. Again on the pinned build, [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251) |  |
 | M2-12 | Disconnection | SCOPED PASS | Slice 3: the Voice socket dropped and reconnected. Again on the pinned build, [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251) | A silent network loss was not tested |
 | M2-13 | Connector timeout | SCOPED PASS | Slice 10 above, [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251), `timeout`: applied, not applied, and the same change by someone else 3 seconds later are all unconfirmed. An answered control finishes | Freshservice only. Other apps still credit a matching record |
-| M2-14 | Partial completion | SCOPED PASS | Slice 7 above, [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251) | A Goal, rather than a workflow, ending partly done |
-| M2-15 | No lost work, unauthorized or duplicate effect, or false completion | SCOPED PASS | Held in all eleven journeys, [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251) | The gaps listed in each slice |
+| M2-14 | Partial completion | PARTIAL | Slice 7 above, [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251) | The retry fixes on a new build. A Goal, rather than a workflow, ending partly done |
+| M2-15 | No lost work, unauthorized or duplicate effect, or false completion | PARTIAL | Held in all eleven journeys, [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251), but the run page said "The steps finished" after a restart | The wording fix on a new build. The gaps listed in each slice |
 | M2-16a | Accessibility, automated | SCOPED PASS | [52163123829](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52163123829) on `79169c29`, whose web files are identical to the pinned build, four browser setups | Home picture between 401 and 430 px. Local fixture pages, not signed-in ones |
 | M2-16b | Accessibility, real screen reader | **BLOCKED** | None. Owner: Front | A tester runs the [signed-in Goal and approval journey](FRONT_HUMAN_VERIFICATION_CHECKLIST.md#g-m2-signed-in-goal-and-approval-journey-with-a-screen-reader). No tester or machine is named |
 | M2-17 | Signed desktop | **BLOCKED** | Unsigned Linux QA build only. Owner: Desktop | The signed installer on a clean machine for each system in the table below. No certificates, signed installer or machines are available |
 | M2-18 | Voice, synthetic | SCOPED PASS | Slices 1, 3 and 5; simulated Voice 51979601618 on `e03579a4`. Again on the pinned build, [52169663251](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52169663251) | This is not microphone or playback proof |
 | M2-19 | Voice on physical devices | **BLOCKED** | None. Owner: Voice | See the separate rows below |
 | M2-20 | Every named assertion on one pinned commit and tree, evidence retained | PARTIAL | `5394cd1e`, tree `7ade37ac`: every engineering check. Web and accessibility carried over from `79169c29`, whose web files are identical | The BLOCKED rows |
-| M2-21 | Independent engineering review of that exact build | NOT STARTED | Per-slice AI reviews only | See "Independent review" below |
+| M2-21 | Independent engineering review of that exact build | **OPEN** | Withheld on `5394cd1e` (2026-12-28), see "Final engineering review" above | A new review of the build that has the fixes |
 
 **Remaining work, grouped**
 

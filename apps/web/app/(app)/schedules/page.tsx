@@ -226,14 +226,14 @@ function SchedulesCalendar() {
       try {
         await runsApi.retry(entry.occurrence.item.id)
         started += 1
-      } catch {
-        failed.push(entry.name)
+      } catch (err) {
+        failed.push(err instanceof Error && err.message ? `${entry.name}: ${err.message}` : entry.name)
       }
     }
     setRetrying(false)
     setRetryScope(null)
     if (started) toast.success(`${started} ${started === 1 ? "workflow" : "workflows"} started again`)
-    if (failed.length) toast.error(`Could not retry ${failed.join(", ")}`)
+    if (failed.length) toast.error(`Could not retry ${failed.join("; ")}`)
     refresh()
   }
 

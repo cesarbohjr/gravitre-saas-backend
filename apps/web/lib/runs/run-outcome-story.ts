@@ -77,6 +77,9 @@ export function runExecutionLead(status: string, steps: StoryStep[]): string {
   const waitingOn = steps.find((s) => ["awaiting_approval", "pending_approval"].includes(s.status.toLowerCase()))
   const failedStep = steps.find((s) => ["failed", "error"].includes(s.status.toLowerCase()))
 
+  /** Only says the steps finished when every one of them did. */
+  const stepsDone = !total ? "" : finished === total ? `All ${plural(total, "step")} finished. ` : `${finished} of ${plural(total, "step")} finished. `
+
   switch (key) {
     case "completed":
       return total ? `All ${plural(total, "step")} finished.` : "The run finished."
@@ -104,16 +107,16 @@ export function runExecutionLead(status: string, steps: StoryStep[]): string {
     case "running":
       return total ? `Running now. ${finished} of ${plural(total, "step")} finished so far.` : "Running now."
     case "verifying":
-      return "The steps finished. Gravitre is checking the source systems for proof."
+      return `${stepsDone}Gravitre is checking the source systems for proof.`
     case "queued":
     case "pending":
       return "Queued. It starts when a worker picks it up."
     case "verification_inconclusive":
       return failedStep
         ? `“${failedStep.name}” couldn't be confirmed. ${finished} of ${plural(total, "step")} finished before that.`
-        : "The steps finished, but the proof check came back inconclusive."
+        : `${stepsDone}The proof check came back inconclusive.`
     case "flagged_for_review":
-      return "The steps finished and the run was flagged for a person to review."
+      return `${stepsDone}The run was flagged for a person to review.`
     default:
       return total ? `${finished} of ${plural(total, "step")} finished.` : "No steps recorded yet."
   }

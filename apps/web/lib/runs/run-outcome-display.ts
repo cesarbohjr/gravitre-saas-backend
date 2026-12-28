@@ -97,11 +97,9 @@ export function graphApprovalMode(
   return "checking"
 }
 
-/** Core requests a cancel before retrying an active run in these states. */
-export function runRetryPresentation(status: string): string {
-  return ["running", "paused", "pending", "pending_approval", "approved"].includes(status)
-    ? "Request cancel and retry"
-    : "Retry"
+/** Only a finished run can be run again. Core refuses any other, so the page doesn't offer it. */
+export function canRunAgain(status: string): boolean {
+  return ["completed", "failed", "cancelled", "rejected", "partial_success", "verification_inconclusive", "flagged_for_review"].includes(status)
 }
 
 export function runRecoveryReceipt(action: string, response?: { success?: boolean; status?: string }) {

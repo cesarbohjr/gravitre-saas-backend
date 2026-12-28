@@ -507,6 +507,12 @@ def recovery(stack: Stack) -> None:
     check("same_goal_run_and_approval_in_core", len(links) == 1 and links[0]["runId"] == run
           and links[0]["approvalStatus"] == "approved", links)
     says("after_restart", {"voice": final["delivered"], "web": web}, UNCONFIRMED)
+    check("the_run_page_counts_the_steps_that_finished", all(
+        "3 of 4 steps finished. The run was flagged for a person to review." in web[r]["run"] for r in ("reviewer", "requester")),
+        {r: web[r]["run"] for r in ("reviewer", "requester")})
+    copied = call("POST", f"/api/runs/{run}/retry", case["reviewer"], org=case["org"], body={}, ok=None)
+    check("a_goal_run_is_not_copied_outside_its_goal", copied.status_code == 409 and "started from a Goal" in copied.text
+          and len(runs_of(case)) == 1 and len(writes_of(case)) == 1, copied.text[:300])
 
 
 # ---------------------------------------------------------------- Voice drops while the Goal waits for approval
@@ -1155,7 +1161,7 @@ def says(label: str, seen: dict, sentence: str) -> None:
     said = pages(seen)
     check(f"every_surface_says_why_{label}", all(sentence in text for text in said.values()), said)
     wrong = {k: v for k, v in {**said, **{f"{r}_run": seen["web"][r]["run"] for r in ("reviewer", "requester")}}.items()
-             if re.search(r"has finished|run finished|All 4 steps finished|verified success|changes confirmed in the source",
+             if re.search(r"has finished|run finished|All 4 steps finished|the steps finished|verified success|changes confirmed in the source",
                           v.replace("0 of 1 changes confirmed in the source", ""), re.I)}
     check(f"no_surface_claims_success_{label}", not wrong and all(seen["web"][r]["approveButtons"] == 0 for r in ("reviewer", "requester")), wrong)
 
@@ -1312,7 +1318,7 @@ def partial(stack: Stack) -> None:
     check("a_question_does_not_ask_for_approval", "Awaiting approval" not in said["chat"], said["chat"])
     check("both_people_see_it_partly_done_in_web", all("Some work finished, some did not. 1 of 2 steps finished." in text for text in shown.values()), shown)
     check("no_surface_claims_it_finished", not [k for k, v in {**said, **shown}.items() if re.search(
-        r"has finished|run finished|status is completed|All 2 steps finished|All 2 changes", v, re.I)], [said, shown])
+        r"has finished|run finished|status is completed|All 2 steps finished|the steps finished|All 2 changes", v, re.I)], [said, shown])
 
     # The app is back. The change that was made isn't offered again, and nothing runs until a person asks.
     fault(None)
@@ -1339,6 +1345,13 @@ def partial(stack: Stack) -> None:
     same = EVIDENCE["control"] = {"run": control, **run_state(case, control, before)}
     check("the_control_makes_both_changes_once", same["status"] == "completed" and same["writes"] == [3, 4]
           and same["receipts"] == [("completed", True)] * 2, same)
+
+    made = len(writes_of(case))
+    again = EVIDENCE["run_again"] = call("POST", f"/api/runs/{control}/retry", who, org=org, body={}).json()
+    fresh = rows("SELECT status, approval_status, trigger_type FROM workflow_runs WHERE id=%s", again["run_id"])
+    check("run_again_opens_a_new_run_that_waits_for_approval", again["run_id"] not in {run, control} and len(writes_of(case)) == made
+          and [(r["status"], r["approval_status"], r["trigger_type"]) for r in fresh] == [("pending_approval", "pending_approval", "manual")],
+          [again, fresh])
 
 
 # ---------------------------------------------------------------- someone from another workspace asks for the same things

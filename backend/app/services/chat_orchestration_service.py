@@ -1527,6 +1527,7 @@ class ChatOrchestrationService:
                 step_id=step.step_id,
                 success=bool(result.success),
                 summary=result.body,
+                error_code=result.error_code,
                 result_url=_vendor_url_from_execution(result),
             )
         session_updates = self._orchestration_session_updates(
@@ -1669,6 +1670,7 @@ class ChatOrchestrationService:
                     step_id=step.step_id,
                     success=bool(result.success),
                     summary=result.body,
+                    error_code=result.error_code,
                     result_url=_vendor_url_from_execution(result),
                 )
             if not result.success:
@@ -1862,6 +1864,7 @@ class ChatOrchestrationService:
                         step_id=step.step_id,
                         success=False,
                         summary=result.body,
+                        error_code=result.error_code,
                         result_url=_vendor_url_from_execution(result),
                     )
                 finalize_orchestration_failure(

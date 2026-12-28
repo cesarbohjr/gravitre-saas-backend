@@ -15,6 +15,10 @@ on:
       - 'apps/web/app/(app)/goals/**'
       - 'apps/web/components/goals/**'
       - 'apps/web/lib/goals/**'
+      # Run and schedule pages, and the wording a stopped run shows.
+      - 'apps/web/app/(app)/runs/**'
+      - 'apps/web/app/(app)/schedules/**'
+      - 'apps/web/lib/runs/**'
       - 'apps/web/lib/api.ts'
       - 'apps/web/__tests__/goals/**'
 permissions:

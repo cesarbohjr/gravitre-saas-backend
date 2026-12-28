@@ -68,7 +68,7 @@ import {
   compensationForContext,
   graphApprovalMode,
   recoveryRunHref,
-  runRetryPresentation,
+  canRunAgain,
   runRecoveryReceipt,
   runProgressPresentation,
   refreshRunEvidence,
@@ -114,8 +114,8 @@ interface RunView {
   isChatOrchestration?: boolean
   goal?: string
   conversationId?: string
-  /** A reviewer said no to this Goal run. Core won't run it again. */
-  declined?: boolean
+  /** Started by a Goal: a new one starts from the Goal, not from a copy of this run. */
+  fromGoal?: boolean
   /** Core's answer on whether this person may approve the waiting run. Left out when it isn't known. */
   viewerCanApprove?: boolean
   /** A Goal run for which Core couldn't say whether this person may approve it. */
@@ -216,7 +216,7 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       goal,
       conversationId,
       approvalContext: parameters.approval_context,
-      declined: rawRun.approvalStatus === "rejected" && Boolean(parameters._core_objective_environment),
+      fromGoal: Boolean(parameters._core_objective_environment),
       viewerCanApprove: rawRun.viewerCanApprove ?? undefined,
       approverUnknown: rawRun.viewerCanApprove == null && Boolean(parameters._core_objective_environment),
     },
@@ -394,8 +394,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     (targetOffer.state !== "ready" || confirmedTargetKey !== targetKey)
   const writesGateClosed = canResolveGraphApproval && proposedWritesGateClosed(proposedWrites, shownWritesKey)
   const approvalBatch = approvalMode === "batch" ? approvalBatchData?.batch : null
-  const retry = runRetryPresentation(run.status)
-  const canRetry = Boolean(data && !error && isAdmin && !authLoading && run.workflowId && !run.declined)
+  const canRetry = Boolean(data && !error && isAdmin && !authLoading && run.workflowId && !run.fromGoal && canRunAgain(run.status))
   const canRetryStep = Boolean(data && !error && isAdmin && !authLoading)
   const progress = runProgressPresentation(run.status)
 
@@ -828,7 +827,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
           disabled={isRetryingStep}
         >
           {isRetryingStep ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-          {retry === "Retry" ? "Run again" : retry}
+          Run again
         </button>
       )}
       {run.conversationId ? (

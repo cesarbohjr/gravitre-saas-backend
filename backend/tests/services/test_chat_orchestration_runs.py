@@ -1,6 +1,9 @@
 """Unit tests for chat orchestration run URL resolution and failure finalize bridge."""
 
 from unittest.mock import MagicMock, patch
+
+import pytest
+
 from app.workflows import repository
 from tests.services.outcome_rpc_fake import outcome_rpc
 
@@ -257,3 +260,16 @@ def test_orchestration_finalizer_declined_persistence_never_stamps_raw_status():
                                           success=True, summary="Uncommitted result", user_id="user-1")
     raw_update.assert_not_called()
     alert.assert_called_once()
+
+
+@pytest.mark.parametrize("code,stored", [("OUTCOME_UNCERTAIN", "outcome_uncertain"), ("validation_failed", None), (None, None)])
+def test_an_unconfirmed_chat_change_is_stored_on_its_step(monkeypatch, code, stored):
+    """Without the code, a retry took it for a plain failure and could send the change again."""
+    from app.services import chat_orchestration_runs as runs
+
+    saved, client = {}, MagicMock()
+    query = client.table.return_value.select.return_value
+    query.eq.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{"id": "s-1"}]
+    monkeypatch.setattr(runs, "update_step", lambda _client, _id, **values: saved.update(values))
+    runs.sync_orchestration_step(client, org_id="o", run_id="r", step_id="a", success=False, summary="x", error_code=code)
+    assert saved["status"] == "failed" and saved["error_code"] == stored

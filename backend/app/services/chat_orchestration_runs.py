@@ -207,6 +207,7 @@ def sync_orchestration_step(
     summary: str | None = None,
     result_url: str | None = None,
     skipped: bool = False,
+    error_code: str | None = None,
 ) -> None:
     if not run_id or not step_id:
         return
@@ -240,6 +241,8 @@ def sync_orchestration_step(
             started_at=now,
             completed_at=now,
             error_message=None if (success or skipped) else (summary or "Step failed"),
+            # A retry must know the change may already have been made.
+            error_code="outcome_uncertain" if str(error_code or "").lower() == "outcome_uncertain" else None,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("chat orchestration step sync failed run=%s step=%s: %s", run_id, step_id, exc)

@@ -378,6 +378,7 @@ def test_retry_that_loses_the_claim_deletes_nothing():
     client = MagicMock()
     with patch.object(rt, "get_run_with_steps", return_value=_retry_run("failed")), \
          patch.object(rt, "try_transition_run", return_value=False) as transition, \
+         patch("app.services.run_stop_reason.unsettled_writes", return_value=0), \
          patch.object(rt, "_run_graph_batches") as batches, pytest.raises(GraphValidationError):
         rt.retry_workflow_step(MagicMock(), "org-1", "user-1", "run-1", "s-w", client=client)
     transition.assert_called_once_with(client, "run-1", "org-1", "failed", rt.RUN_STATUS_RUNNING, error_message=None)
@@ -392,6 +393,7 @@ def test_retry_claims_before_it_deletes():
     with patch.object(rt, "get_run_with_steps", return_value=_retry_run("failed")), \
          patch.object(rt, "try_transition_run", side_effect=lambda *a, **k: order.append("claim") or True), \
          patch.object(rt, "merge_run_parameters"), patch.object(rt, "update_run") as upd, \
+         patch("app.services.run_stop_reason.unsettled_writes", return_value=0), \
          patch.object(rt, "_run_graph_batches", return_value=("completed", [], False)), \
          patch.object(rt, "_finalize_run", return_value=("completed", [], [], False)):
         rt.retry_workflow_step(MagicMock(), "org-1", "user-1", "run-1", "s-w", client=client)
@@ -460,6 +462,97 @@ def test_a_retry_is_refused_when_the_result_replaced_an_input_the_step_needs():
         rt.retry_workflow_step(MagicMock(), "org-1", "user-1", "run-1", "s-w", client=client)
     claim.assert_not_called()
     client.table.assert_not_called()
+
+
+def _retry_beside(steps: list[dict], *, edges=(), parameters=None, configs=None, target="s-a", unsettled=0, branches=None):
+    """Retry step a of a graph whose nodes are the given steps; returns what was run and deleted."""
+    definition = _definition([_node(s["step_id"]) for s in steps], list(edges))
+    for edge in definition["graph"]["edges"]:
+        if label := (branches or {}).get((edge["from_node_id"], edge["to_node_id"])):
+            edge["branch"] = label
+    for node in definition["graph"]["nodes"]:
+        node["config"].update((configs or {}).get(node["id"], {}))
+    run = {"id": "run-1", "status": "partial_success", "parameters": parameters or {}, "definition_snapshot": definition,
+           "steps": [{**s, "id": f"s-{s['step_id']}"} for s in steps]}
+    client, seen = MagicMock(), {}
+    with patch.object(rt, "get_run_with_steps", return_value=run), patch.object(rt, "merge_run_parameters"), \
+         patch.object(rt, "try_transition_run", return_value=True) as claim, \
+         patch("app.services.run_stop_reason.unsettled_writes", return_value=unsettled), \
+         patch.object(rt, "_run_graph_batches", side_effect=lambda ctx, *a, **k: seen.update(
+             kept=set(ctx.node_outputs), index=ctx.step_index) or ("completed", [], False)), \
+         patch.object(rt, "_finalize_run", return_value=("completed", [], [], False)):
+        try:
+            rt.retry_workflow_step(MagicMock(), "org-1", "user-1", "run-1", target, client=client)
+        except GraphValidationError as exc:
+            claim.assert_not_called()
+            client.table.assert_not_called()
+            return str(exc)
+    seen["deleted"] = client.table.return_value.delete.return_value.eq.return_value.in_.call_args.args
+    return seen
+
+
+def test_a_retry_keeps_a_finished_step_that_ran_beside_the_failed_one():
+    steps = [_step("a", {}, "failed", 0), _step("b", {"ok": 1}, "completed", 1), _step("c", {}, "failed", 2)]
+    assert _retry_beside(steps, edges=[("a", "c"), ("b", "c")]) == {"kept": {"b"}, "index": 2, "deleted": ("id", ["s-a", "s-c"])}
+
+
+def test_a_retry_is_refused_when_a_later_step_already_made_its_change():
+    steps = [_step("a", {}, "failed", 0), {**_step("b", {"ok": 1}, "completed", 1), "step_name": "Close the ticket"}]
+    write, read = {"action": "freshservice.tickets.update_status"}, {"action": "freshservice.tickets.get"}
+    said = _retry_beside(steps, edges=[("a", "b")], configs={"b": write})
+    assert "“Close the ticket” comes after it and already ran" in said
+    assert _retry_beside(steps, edges=[("a", "b")], configs={"b": read})["deleted"] == ("id", ["s-a", "s-b"])
+
+
+@pytest.mark.parametrize("left", [{"error_code": "outcome_uncertain"}, {"status": "running"}, {"error_code": "interrupted"}])
+@pytest.mark.parametrize("state,refused", [("unknown", True), ("applied", True), ("not_applied", False)])
+def test_a_retry_checks_every_unconfirmed_change_it_would_send_again(left, state, refused):
+    from types import SimpleNamespace
+
+    steps = [_step("a", {}, "failed", 0), {**_step("b", {}, "failed", 1), **left}]
+    found = SimpleNamespace(state=state, evidence={"authoritative_absence": True, "verified": True})
+    with patch.object(rt, "_reconcile_step", return_value=found) as read:
+        result = _retry_beside(steps)
+    read.assert_called_once()
+    assert isinstance(result, str) is refused
+
+
+def test_a_retry_is_refused_while_a_sent_change_is_unsettled():
+    write = {"a": {"action": "freshservice.tickets.update_status"}}
+    assert "cannot yet confirm" in _retry_beside([_step("a", {}, "failed", 0)], configs=write, unsettled=1)
+    assert _retry_beside([_step("a", {}, "failed", 0)], configs=write)["kept"] == set()
+
+
+def test_a_step_on_a_branch_that_was_not_taken_does_not_stop_a_retry():
+    steps = [_step("c", {"branch": "yes"}, "completed", 0), _step("a", {}, "failed", 1),
+             _step("b", {"skipped": True, "reason": "branch_not_taken"}, "skipped", 2), _step("d", {}, "skipped", 3)]
+    needs = {n: {"action": "jira.issues.create", "params": {"summary": "$summary"}} for n in "bd"}
+
+    def retried(chosen: str):
+        steps[0]["output_snapshot"] = {"branch": chosen}
+        return _retry_beside(steps, edges=[("c", "a"), ("c", "b"), ("b", "d")], configs=needs,
+                             parameters={"summary": "0 of 2 done"}, branches={("c", "a"): "yes", ("c", "b"): "no"})
+
+    assert retried("yes")["kept"] == {"c"}
+    assert "replaced the value" in retried("no")
+
+
+def test_a_retry_stops_before_anything_when_sent_changes_cannot_be_read():
+    client = MagicMock()
+    with patch.object(rt, "get_run_with_steps", return_value=_retry_run("failed")), \
+         patch("app.services.run_stop_reason.unsettled_writes", side_effect=RuntimeError("down")), \
+         patch.object(rt, "try_transition_run") as claim, pytest.raises(RuntimeError):
+        rt.retry_workflow_step(MagicMock(), "org-1", "user-1", "run-1", "s-w", client=client)
+    claim.assert_not_called()
+    client.table.assert_not_called()
+
+
+def test_a_retry_is_refused_when_a_later_step_lost_its_input():
+    steps = [_step("a", {}, "failed", 0), _step("b", {}, "failed", 1)]
+    needs = {"b": {"action": "jira.issues.create", "params": {"summary": "$summary"}}}
+    said = _retry_beside(steps, edges=[("a", "b")], configs=needs, parameters={"summary": "0 of 2 done"})
+    assert "replaced the value it was given for summary" in said
+    assert _retry_beside(steps, edges=[("a", "b")], configs=needs)["kept"] == set()  # it was never given
 
 
 # ---------------------------------------------------------------- #7 runtime status writes

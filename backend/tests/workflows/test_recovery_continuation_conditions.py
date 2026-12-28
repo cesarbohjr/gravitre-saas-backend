@@ -377,7 +377,7 @@ def test_f_run_retry_opens_a_new_run_so_there_is_no_prior_progress():
     from app.routers import workflows
 
     source = inspect.getsource(workflows.retry_run_alias)
-    assert "_execute_workflow_with_context(" in source and 'trigger_type="retry"' in source
+    assert "_execute_workflow_with_context(" in source and 'trigger_type="manual"' in source
 
 
 def test_f_a_new_run_with_no_rows_starts_at_its_first_node(monkeypatch):

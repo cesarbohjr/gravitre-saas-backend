@@ -75,7 +75,7 @@ def test_auto_retry_updates_run_status(mock_client, mock_execute):
     assert body["status"] == "running"
     mock_execute.assert_called_once()
     assert mock_execute.call_args.kwargs["workflow_id"] == workflow_id
-    assert mock_execute.call_args.kwargs["trigger_type"] == "retry"
+    assert mock_execute.call_args.kwargs["trigger_type"] == "manual"  # the only value of the two the database accepts
 
 
 @patch("app.routers.workflows.get_supabase_client")

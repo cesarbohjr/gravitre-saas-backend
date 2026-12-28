@@ -52,6 +52,16 @@ describe("run outcome story", () => {
     expect(runExecutionLead("verification_inconclusive", steps("completed"))).toMatch(/proof check came back inconclusive/)
   })
 
+  it.each([
+    ["flagged_for_review", "The run was flagged for a person to review."],
+    ["verifying", "Gravitre is checking the source systems for proof."],
+    ["verification_inconclusive", "The proof check came back inconclusive."],
+  ])("counts the steps that finished when a run is %s", (status, then) => {
+    expect(runExecutionLead(status, steps("completed", "completed", "running"))).toBe(`2 of 3 steps finished. ${then}`)
+    expect(runExecutionLead(status, steps("completed", "completed"))).toBe(`All 2 steps finished. ${then}`)
+    expect(runExecutionLead(status, [])).toBe(then)
+  })
+
   it("explains a missing outcome by run state", () => {
     expect(noOutcomeDetail("awaiting_approval")).toMatch(/remaining steps/)
     expect(noOutcomeDetail("rejected")).toMatch(/stopped before finishing/)
