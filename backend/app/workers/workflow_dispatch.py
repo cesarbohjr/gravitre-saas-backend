@@ -1,6 +1,7 @@
 """Workflow run queue dispatch helpers (STA-94)."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from app.config import Settings
@@ -44,7 +45,7 @@ async def try_enqueue_workflow_run(
     """Enqueue a workflow run when the durable queue is available."""
     if not _queue_enabled(settings):
         return False
-    _org_settings, region = load_org_settings_and_region(client, org_id)
+    _org_settings, region = await asyncio.to_thread(load_org_settings_and_region, client, org_id)
     try:
         await enqueue_workflow_run(
             WorkflowRunJob(

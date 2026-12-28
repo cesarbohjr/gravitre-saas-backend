@@ -16,6 +16,7 @@ on:
       - 'apps/web/components/goals/**'
       - 'apps/web/lib/managed-oauth-dialog.tsx'
       - 'backend/app/core/errors.py'
+      - 'backend/app/core/off_loop.py'
       - 'backend/app/routers/connectors.py'
       - 'backend/app/routers/goals.py'
       - 'backend/app/routers/workflows.py'

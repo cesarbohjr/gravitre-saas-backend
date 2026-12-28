@@ -192,7 +192,7 @@ def test_execute_checks_the_stored_binding():
 
     from app.routers import workflows
 
-    source = inspect.getsource(workflows._execute_workflow)
+    source = inspect.getsource(workflows._open_workflow_run)
     assert "stored_play_binding(" in source and "play_binding_for_workflow(" not in source
 
 
