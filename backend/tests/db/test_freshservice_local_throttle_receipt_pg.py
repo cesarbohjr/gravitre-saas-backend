@@ -4,7 +4,7 @@ Disposable PostgreSQL. Real: the workflow worker, ``invoke_tool``, the
 staging/claim/dispatch-commit/finalize RPCs, the sealed pre-write verification,
 the real ``freshservice.tickets.update_status`` executor, the real
 ``enforce_rate_limit`` over the migration's ``consume_connector_token`` bucket
-(Freshservice capacity 1, refill 1/s, unchanged) and the real
+(set here to one call at a time, so the write meets an empty bucket) and the real
 ``nango_client.proxy_request``. Fixture boundary: Nango and Freshservice answer
 from the documented fixtures through an ``httpx.MockTransport`` (no network).
 
@@ -50,6 +50,12 @@ def _schema():
     return (*receipt._schema(),
             "CREATE TABLE IF NOT EXISTS connectors(id uuid PRIMARY KEY);",
             RATE_LIMITS)
+
+
+@pytest.fixture(autouse=True)
+def _one_call_at_a_time(monkeypatch):
+    for module in (rate_limit, desk):
+        monkeypatch.setattr(module, "connector_capacity", lambda _vendor: (1.0, 1.0))
 
 
 class _Bucket:
@@ -182,3 +188,22 @@ def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeyp
         assert [c for c in provider.calls if c[0] == "PUT"] == [("PUT", "/api/v2/tickets/4242")]
         assert db.execute("SELECT status, dispatch_committed_at IS NOT NULL, claim_generation, dispatch_claim_generation "
                           "FROM write_invoke_idempotency").fetchall() == [("completed", True, 2, 2)]
+
+
+def test_freshservice_takes_a_runs_calls_together_then_one_a_second():
+    from app.connectors.dispatch import connector_capacity
+
+    capacity, refill = connector_capacity("freshservice")
+    assert (capacity, refill) == (5.0, 1.0)
+    assert connector_capacity("zendesk") == (1.0, 1.0)
+    take = "SELECT public.consume_connector_token(%s::uuid,'freshservice','freshservice',%s::uuid,%s::numeric,%s::numeric)"
+    with pg_cluster(*_schema()) as pg, psycopg.connect(
+            host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
+        receipt._seed(db)
+        db.execute("INSERT INTO connectors(id) VALUES (%s) ON CONFLICT DO NOTHING", (CONNECTOR,))
+        args = (ORG, CONNECTOR, capacity, refill)
+        with db.transaction():  # One transaction, so the database's clock stands still and nothing refills.
+            assert [db.execute(take, args).fetchone()[0] for _ in range(7)] == [True] * 5 + [False] * 2
+        with db.transaction():
+            db.execute("UPDATE connector_rate_limits SET tokens = 0, last_refill = now() - interval '2 seconds'")
+            assert [db.execute(take, args).fetchone()[0] for _ in range(3)] == [True, True, False]

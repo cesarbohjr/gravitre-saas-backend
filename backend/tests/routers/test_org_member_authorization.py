@@ -102,6 +102,7 @@ class _Db:
     def rpc(self, name, params):
         assert name == "delete_workspace"
         self.deleted_by = params["p_deleted_by"]
+        self.tables["organization_members"] = [m for m in self.tables["organization_members"] if m["org_id"] != params["p_org_id"]]
         return self.table("organizations").delete().eq("id", params["p_org_id"])
 
     def role(self, user_id, org=ORG):
@@ -378,3 +379,36 @@ def test_an_unreadable_check_deletes_nothing(env, monkeypatch):
     with pytest.raises(ConnectionError):
         client.delete(f"/api/organizations/{ORG}")
     assert db.tables["organizations"]
+
+
+@pytest.mark.parametrize("answer_lost", [False, True])
+def test_everyone_in_a_deleted_workspace_loses_it_at_once(answer_lost, env, monkeypatch):
+    from app.auth import org_context_cache as remembered
+    from app.core.org_state_cache import invalidate_org_and_users
+
+    client, db, state, _ = env
+    _as(state, OWNER)
+    monkeypatch.setattr(org_router, "invalidate_org_and_users", invalidate_org_and_users)
+    remembered.clear_org_context_cache()
+    joined_late = "aaaaaaaa-0000-4000-8000-00000000000f"
+    for user in (OWNER, ADMIN, MEMBER, joined_late):
+        remembered.set_cached_org_context(user, ORG, org_id=ORG, forbidden=False)
+        remembered.set_cached_org_context(user, "", org_id=ORG, forbidden=False)
+    remembered.set_cached_org_context(OUTSIDER, OTHER_ORG, org_id=OTHER_ORG, forbidden=False)
+    if answer_lost:
+        delete = db.rpc
+
+        def lost(name, params):
+            delete(name, params).execute()
+            raise RuntimeError("the answer was lost")
+
+        monkeypatch.setattr(db, "rpc", lost)
+        with pytest.raises(RuntimeError):
+            client.delete(f"/api/organizations/{ORG}")
+    else:
+        assert client.delete(f"/api/organizations/{ORG}").status_code == 200
+    assert not db.tables["organizations"]
+    for user in (OWNER, ADMIN, MEMBER, joined_late):
+        assert remembered.get_cached_org_context(user, ORG) is None and remembered.get_cached_org_context(user, "") is None
+    assert remembered.get_cached_org_context(OUTSIDER, OTHER_ORG) == (OTHER_ORG, False)
+    remembered.clear_org_context_cache()

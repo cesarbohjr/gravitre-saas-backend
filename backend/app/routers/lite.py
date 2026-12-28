@@ -345,6 +345,9 @@ def assign_lite_work(
     if not wf_resp.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
 
+    from app.billing.entitlement_service import assert_org_can_start_work
+
+    assert_org_can_start_work(client, org_id)
     definition = wf_resp.data[0].get("definition") or {}
     now_iso = datetime.now(timezone.utc).isoformat()
     run_hash = hashlib.sha256(

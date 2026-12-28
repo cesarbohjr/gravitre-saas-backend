@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 from typing import Annotated, Any
 
 from fastapi import (
@@ -38,6 +39,7 @@ from app.services.voice_gateway_service import (
 from app.services.voice_pstn_policy import resolve_voice_pstn_policy
 from app.services.pstn_voice_bridge import PstnMediaBridge
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/voice-gateway", tags=["voice-gateway"])
 
 
@@ -285,6 +287,17 @@ async def pstn_media_stream_ws(
         return
     session = rows[0]
     org_id = str(session["org_id"])
+    from app.billing.entitlement_service import PlanRequiredError, assert_org_can_start_work
+
+    try:  # Before any speech is sent to a paid service.
+        await asyncio.to_thread(assert_org_can_start_work, client, org_id)
+    except PlanRequiredError:
+        await websocket.close(code=1008)
+        return
+    except Exception as exc:  # noqa: BLE001 - logged, not a silently dropped call
+        logger.warning("phone plan check failed org_id=%s error=%s", org_id, type(exc).__name__)
+        await websocket.close(code=1011)
+        return
     agent_id = session.get("agent_id")
     agent: dict[str, Any] | None = None
     if agent_id:

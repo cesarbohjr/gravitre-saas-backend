@@ -305,6 +305,17 @@ def enforce_budget(org_id: str | None, settings: Settings) -> None:
     """
     if not org_id:
         return
+    try:
+        from fastapi import HTTPException
+
+        from app.billing.entitlement_service import assert_org_can_start_work
+        from app.billing.service import get_supabase_client as billing_client
+
+        assert_org_can_start_work(billing_client(settings), org_id)
+    except HTTPException as exc:
+        raise AIBudgetExceededError("An active subscription is required to continue using Gravitre.") from exc
+    except Exception as exc:  # noqa: BLE001 - as below: a failed lookup doesn't take AI down
+        logger.warning("ai plan check skipped org_id=%s error=%s", org_id, str(exc))
     global_enabled = bool(getattr(settings, "ai_hard_budget_enabled", False))
     try:
         # Lazy import avoids any import cycle and keeps billing optional.

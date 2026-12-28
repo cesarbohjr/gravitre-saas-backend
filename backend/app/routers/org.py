@@ -773,11 +773,20 @@ def delete_organization(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an owner can delete the organization")
     if reason := _reason_not_to_delete(client, org_id_str):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
+    # Read first: once it is deleted, nothing says who was in it, and this process still remembers them as members.
+    members = client.table("organization_members").select("user_id").eq("org_id", org_id_str).execute().data or []
     # Keeps who did what for 90 days, without content, and removes the rest. The database refuses it under a legal hold.
-    deleted_at = client.rpc("delete_workspace", {"p_org_id": org_id_str, "p_deleted_by": current_user["user_id"]}).execute().data
+    # Said before too: if the answer is lost, workspace_deleted below is never logged, though it may have been.
+    logger.warning("workspace_deletion_asked org_id=%s asked_by=%s", org_id_str, current_user["user_id"])
+    try:
+        deleted_at = client.rpc("delete_workspace", {"p_org_id": org_id_str, "p_deleted_by": current_user["user_id"]}).execute().data
+    finally:  # Also when the answer is lost: it may have been deleted all the same.
+        from app.auth.org_context_cache import forget_org_context_of_org
+
+        forget_org_context_of_org(org_id_str)  # Also anyone who joined since the members were read.
+        invalidate_org_and_users(org_id_str, [current_user["user_id"], *(m["user_id"] for m in members)])
     # Outside the database on purpose: after a restore, this is the list of deletions to carry out again.
     logger.warning("workspace_deleted org_id=%s deleted_by=%s deleted_at=%s", org_id_str, current_user["user_id"], deleted_at)
-    invalidate_org_and_users(org_id_str, [current_user["user_id"]])
     return {"ok": True}
 
 

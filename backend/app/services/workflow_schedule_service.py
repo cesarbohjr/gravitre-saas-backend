@@ -250,6 +250,12 @@ def dispatch_single_schedule(
                 return {"schedule_id": schedule_id, "status": "skipped", "reason": "receipt_reconciled", "window": window_key}
         except Exception:
             logger.warning("workflow_schedule_receipt_unavailable schedule_id=%s", schedule_id)
+        from app.billing.entitlement_service import PlanRequiredError
+
+        if isinstance(exc, PlanRequiredError):
+            # Missed, not waiting: a later payment must not start weeks-old windows.
+            _advance_schedule(client, schedule, now=now, last_run_at=None, updated_by=actor_id)
+            return {"schedule_id": schedule_id, "status": "skipped", "reason": "plan_required", "window": window_key}
         # No established run means no advancement. Transient capacity, policy,
         # and database failures remain visible and eligible for a later poll.
         return {"schedule_id": schedule_id, "status": "deferred", "reason": "dispatch_unconfirmed", "window": window_key}

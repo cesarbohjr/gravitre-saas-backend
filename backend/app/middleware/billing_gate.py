@@ -99,7 +99,7 @@ def _check_billing_gate(user_id: str, requested_org: str) -> str | None:
 
 async def billing_access_gate_middleware(request: Request, call_next):
     path = request.url.path
-    if not should_gate_path(path):
+    if not should_gate_path(path, request.method):
         return await call_next(request)
 
     auth_header = request.headers.get("authorization") or ""

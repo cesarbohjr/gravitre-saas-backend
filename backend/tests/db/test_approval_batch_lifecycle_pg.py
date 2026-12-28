@@ -133,7 +133,7 @@ def test_the_decide_route_that_resolves_the_batch_resumes_it_instead_of_a_400(db
     body = wf.ApprovalBatchDecideRequest(decisions=[{"itemKey": "b", "decision": "approved"}])
     with patch.object(wf, "get_supabase_client", return_value=client), \
          patch.object(wf, "_require_graph_approval_admin", return_value="admin"), \
-         patch.object(wf, "_refuse_unless_run_approver"), \
+         patch.object(wf, "_refuse_unless_run_approver"), patch.object(wf, "_refuse_if_unpaid"), \
          patch.object(wf, "get_run_with_steps", return_value={**_run(), "status": "awaiting_approval"}), \
          patch.object(rt, "resume_workflow_graph", return_value=("completed", [], [], False)) as resume:
         wf.decide_run_approval_batch(UUID(RUN), body, {"user_id": REVIEWER}, ORG, "production",
