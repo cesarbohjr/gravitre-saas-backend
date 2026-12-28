@@ -2882,13 +2882,13 @@ M3 is **OPEN**. This maps the [Master Plan M3 section](GRAVITRE_MASTER_PLAN.md#m
 
 | ID | Requirement | State | Owner |
 |---|---|---|---|
-| M3-01 | Agreed customer mix, load and numeric pass marks, set before testing | OPEN. None recorded. The founder decides | Integration drafts, founder approves |
+| M3-01 | Agreed customer mix, load and numeric pass marks, set before testing | DRAFTED in the last entry of this ledger. Waiting for the founder | Integration drafts, founder approves |
 | M3-02 | Sustained and burst capacity, slowest-request times, error rates | OPEN. CH-21 covers a small set of Goal reads only. Needs M3-01 | Integration |
-| M3-03 | Queue recovery | PARTIAL. Existing Redis tests cover a dead worker, expired claims and dead letters. Not measured under load | Core |
-| M3-04 | A busy workspace does not degrade others | PARTIAL. Workflow queue ordering fixed, below. Agent jobs and knowledge ingestion still take the oldest job first; not measured under load | Core |
-| M3-05 | Onboarding and offboarding rehearsal | OPEN. Deleting a workspace has not been tested for audit history, running work or billing | Core, Front |
-| M3-06 | Access isolation | PARTIAL. M1 and M2 negatives apply to their builds. Not tested under load | Core |
-| M3-07 | Billing and entitlements | Pieces exist. Not rehearsed end to end | Core |
+| M3-03 | Queue recovery | PARTIAL. Existing Redis tests cover a dead worker, expired claims and dead letters. Queue recovery also measured beside 5,000 waiting runs; a full worker restart under load is not | Core |
+| M3-04 | A busy workspace does not degrade others | PARTIAL. Workflow runs take turns at a flat cost. One busy workspace still slows other workspaces' reads about 13 times. Agent jobs and knowledge ingestion still take the oldest first | Core |
+| M3-05 | Onboarding and offboarding rehearsal | OPEN. Deletion now refuses a legal hold, running work or a live subscription; audit history still goes with an allowed deletion. No rehearsal yet | Core, Front |
+| M3-06 | Access isolation | PARTIAL. A stranger was refused on 11 of 11 requests under a baseline load. M1 and M2 negatives apply to their builds | Core |
+| M3-07 | Billing and entitlements | PARTIAL. One usage and one extra-cost charge per run, shown through a crash, a replay and a baseline load. Entitlements not rehearsed end to end | Core |
 | M3-08 | Consent and data lifecycle | Pieces exist: retention, erasure and consent tests | Core, Nexus |
 | M3-09 | Monitoring and escalation, with named owners | OPEN. Metrics exist; no incident procedure with owners was found | Integration, founder names owners |
 | M3-10 | Backup and restore | OPEN. Single test databases are restored in CI; no full restore rehearsal was found | Integration |
@@ -2901,7 +2901,7 @@ M3 is **OPEN**. This maps the [Master Plan M3 section](GRAVITRE_MASTER_PLAN.md#m
 - **Change.** `backend/app/workers/workflow_queue.py`, inside the existing atomic claim. The next run comes from the waiting workspace with the longest time since its last turn, so each waits for at most one run from every other. Order inside a workspace is kept. Same queue, lease, single owner per run and recovery. No second queue or scheduler.
 - **Build.** `34675c020dc1397473334d434cd3d5fd20f43aac`, tree `e4f2afdf19ab3eb5a2ba0397b99228c5eb1840a6`.
 - **Tests.** [Full backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52247228916): 23,340 passed. [Static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52247229099) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52247228948) passed. The five queue tests pass.
-- **Cost.** One local measurement with a disposable Redis: a claim took about 1 ms with 100 runs waiting, 3 ms with 1,000, 24 ms with 10,000 and 168 ms with 50,000. This is not a capacity result.
+- **Cost.** One local measurement with a disposable Redis: a claim took about 1 ms with 100 runs waiting, 3 ms with 1,000, 24 ms with 10,000 and 168 ms with 50,000. This is not a capacity result. Fixed on 2026-12-28: see the last entry.
 - **Independent review.** ACCEPT from a read-only AI reviewer started by this session who did not write the change.
 - **Not proven.** A long run still occupies its worker, so waiting time also depends on how many workers there are; M3-01 and M3-02 decide that. The in-memory queue used only in development is still oldest first.
 - **Next.** Agree M3-01, then the same turn-taking check for agent jobs and knowledge ingestion.
@@ -2961,3 +2961,76 @@ Founder decisions of 2026-12-28: keep Freshservice automatic start hidden and of
 - **Walkthrough's own closing check.** It reported a failure because extra decisions were made beyond the tester's script. The Goal had one run and one receipt.
 - **Known gaps.** The failed-run artwork always shows three ticks, whatever the real step count. A rejected run is labelled Cancelled, with the reason shown below. An owner can approve their own chat or plain workflow request; that is the existing rule.
 - **NOT RUN.** Real Safari, physical phones, screen readers, signed Desktop install and update, any deployed build. The 300 ms p95 interruption check stays NOT PASSED.
+
+## M3 first batch: shared queue cost, one charge per run, and the draft load profile · 2026-12-28 UTC
+
+**Result: correct results under load, and slow neighbours found.** M3 is not qualified. M1 stays closed on `e03579a4`; M2 stays engineering-certified on `0d95fd0a` only. Nothing was deployed.
+
+- **Build.** Four pushes, in order. Each row's checks ran on that commit; none of this is one release candidate.
+
+| Commit / tree | What | Checks |
+|---|---|---|
+| `20867a4b` / `bab7b1f4` | One charge per run | Covered by the next row |
+| `63ae062b` / `d7084bc3` | Phone approvals, shared queue | [Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52380694123), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52380694069), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52380694289): PASS. [Browsers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52380694051): Chromium desktop and phone, Firefox, WebKit PASS; screenshots PENDING. [Journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52380694177): 11 of 12 PASS; `timeout` PENDING. [Backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52380694168): 7 of 10 parts and the partner setup PASS; parts 3, 4, 7 PENDING |
+| `7a6c7ef7` / `966a30d2` | Goal-path baseline | [Baseline](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52381235119): 7 of 7 correctness checks PASS |
+| `87d418d7` / `4bd6b431` (with `515d0f8f`) | Agent jobs, ingestion claim, workspace deletion | [Static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52383179225), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52383179171): PASS. [Partner browser journey](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52383179185), [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52383179155): PENDING |
+- **Phone approvals (Front).** Below 1024 px, when one line can't hold everything a request changes, the main button is **Review all 2 changes** (the real number), **Review the full change** or **Review the full request**. It opens the details, moves focus there and decides nothing; **Approve** then appears. A double tap or a held A key can't review and approve in one go. The details now name every field being cleared; before, they left those out. On wide screens, several changes are listed above **Approve**. Permission and server rules are unchanged. The saved reference pictures were not replaced.
+- **Shared queue (Core, M3-03 and M3-04).** The turn-taking claim recorded above read the whole waiting list and a record of every past workspace, and Redis serves nobody else meanwhile. Each workspace now waits in its own list and gets one run per round.
+
+| Waiting runs | Past workspaces | Claim p95 / p99 before | After | Unrelated read p99 before | After |
+|---|---|---|---|---|---|
+| 1,000 | 0 | 4.5 / 5.2 ms | 0.5 / 0.6 ms | 4.8 ms | 0.8 ms |
+| 1,000 | 10,000 | 17.9 / 21.7 ms | 0.6 / 0.7 ms | 20.3 ms | 0.7 ms |
+| 1,000 | 50,000 | 89.5 / 107.0 ms | 0.5 / 0.6 ms | 105.9 ms | 0.8 ms |
+| 10,000 | 0 | 41.5 / 56.4 ms | 0.5 / 0.6 ms | 55.3 ms | 0.7 ms |
+| 50,000 | 0 | 254.4 / 281.7 ms | 0.5 / 0.6 ms | 282.0 ms | 0.7 ms |
+
+  50 workspaces waiting, 200 claims each before and 500 after, one disposable local Redis 7.0. Kept: order inside a workspace, one owner per run, crash recovery, delivery limits. Runs left by the older build are picked up; going back to it needs one step, in the [recovery runbook](../integration/workflow-dr-runbook.md).
+- **Quiet workspace beside a busy one, queue only.** Real queue functions, two workers, pretend 100 ms runs, 24 quiet runs per case. **A baseline, not a capacity pass:** no API, database, connected app or real run.
+
+| Case | Quiet wait p50 / p95 / max | Quiet runs finished | All runs per second | Run twice |
+|---|---|---|---|---|
+| Alone | 12 / 24 / 25 ms | 24 of 24 | 2.0 | 0 |
+| Beside 5,000 queued runs | 44 / 89 / 90 ms | 24 of 24 | 19.2 | 0 |
+| Beside 5,000 and five other workspaces | 164 / 302 / 315 ms | 24 of 24 | 19.2 | 0 |
+| Beside 5,000, one worker stops while holding a quiet run | 29 / 56 / 3,126 ms | 24 of 24 | 19.2 | 0 |
+
+- **One charge per run (Core, M3-07).** Ordinary runs were charged with a random key, so nothing could stop or show a repeat. The run's own id is now the key, as it already was for ticket-started runs. The crash journey now uses a workspace over its allowance and counts the usage row and the extra-cost row on their own, after the start, after the crash and restart, and after a replay. PASS in the [recovery journey](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52380694177): one write, one usage charge and one extra-cost charge, unchanged by the restart and the replay. The crash comes after charging; a crash during charging is not covered. With `usage_atomic_enabled` off, a repeat after a half-finished charge could leave out the extra cost, so atomic metering is a release requirement.
+- **Quiet workspace beside a busy one, whole Goal path (M3-03, M3-04).** Goal, approval by someone else, action, stored result, on one CI machine that also runs the database. Eight quiet workspaces on their own, then eight beside one busy workspace: 9 callers, 26.7 requests a second, 739 runs started and rejected. **A baseline, not a capacity pass.**
+
+| Quiet workspace | Alone p50 / p95 | Beside the busy one p50 / p95 |
+|---|---|---|
+| Reading a page's data (72 reads each) | 25 / 42 ms | 416 / 534 ms |
+| Starting the Goal (8) | 0.19 / 0.31 s | 0.54 / 1.01 s |
+| Approval to first step (8) | 0.06 / 0.08 s | 0.42 / 1.10 s |
+| Approval to result (8) | 8.7 / 10.6 s | 9.3 / 9.8 s |
+
+  Correct throughout: 16 of 16 quiet Goals finished with one write, one receipt, one usage charge and one extra-cost charge; 739 busy runs, 739 of each charge; no errors in 3,134 busy requests. During the load a stranger got 403 on all 11 requests, and a cancelled Goal run sent nothing when approved late. **Not acceptable yet: reads were about 13 times slower at p95.** The cause has not been found. The API is one process here and in the production start command.
+- **Agent jobs (Core, M3-04).** A job whose worker stopped stayed "running" for good. It is now failed once it is two minutes past its own time limit, and its owner is told. It is never run again by itself, because it may already have changed something. A late result from the lost worker is refused, even after a retry. Limits: a server stop between closing a job and telling its owner loses that notice, and a parent multi-agent task then stays "running" until someone completes it.
+- **Knowledge ingestion (Core).** `claim_rag_ingest_job` failed with "column reference is ambiguous" whenever a job was waiting, shown on a disposable Postgres. Migration `20261229090000` fixes it; **not applied to any managed database**. No deployed worker using this claim was found in the repository.
+- **Deleting a workspace (Core, M3-05).** Refused while there is a legal hold, work that moved in the last day, or a live subscription; a check that can't be read deletes nothing. Still open: an allowed deletion removes the audit history too (how long to keep it is a founder decision); marketplace purchases and a partner's wholesale plan are not checked; a run over a day old can be missed between steps.
+- **Not started.** Alerts on queue length and given-up runs, named incident owners (M3-09), a full restore rehearsal (M3-10), release rollback as one exercise (M3-11).
+- **Turn-taking for agent jobs, tradeoff measured on a disposable Postgres, draft not in the product.** Claim p95 / p99 with 10,000 waiting: oldest first 0.1 / 0.2 ms; turns 0.8 / 1.2 ms with 50 workspaces waiting and 12.7 / 13.7 ms with 1,000. 300,000 past jobs did not slow it. The effect on other database users has not been measured.
+- **Independent review.** Two read-only AI reviewers started by this session, neither an author. The first rejected the phone and queue changes for two defects (a double tap could approve; a new run could overtake an older one), then accepted them with the billing change. The second rejected the agent-job fix (an error could leave closed jobs unreported) and the deletion check (it missed work approved days later), then accepted both and the migration. The two small edits the first reviewer asked for with its acceptance, and the baseline script, were not re-reviewed. This is engineering review, not customer acceptance.
+
+### M3-01 draft for the founder. Not approved
+
+Already recorded and reused as they are: Voice interruption 300 ms p95 (founder gate, NOT PASSED); recovery point 15 minutes and recovery time 60 minutes ([runbook](../integration/workflow-dr-runbook.md) targets; no founder approval of them was found); chat first words 1.5 s p50 and 5 s p99 (alert defaults, not approved marks).
+
+| Item | Draft |
+|---|---|
+| Workspaces | 25 active, plus 200 inactive with history |
+| People at once | 50 signed in; burst of 100 |
+| What they do | 60% reading Goals, Runs and Approvals; 25% Ask; 10% starting runs; 5% deciding approvals |
+| Connected apps | Freshservice for writes, within its own rate limit; the rest read only; all simulated |
+| Sustained | 10 runs a minute for 60 minutes |
+| Burst | One workspace queues 200 runs in a minute while the others carry on |
+| Reading a page's data | p95 500 ms, p99 1.5 s |
+| Approval to first step | p95 2 s with no queue |
+| Quiet workspace beside a busy one | Its reads at most 1.5 times slower at p95 (today about 13 times); its runs wait for at most one run from each other waiting workspace |
+| Errors | 0.1% sustained, 1% in the burst |
+| Never | A lost run, a second write, receipt or charge, or anything from another workspace |
+| Worker stops mid-run | Finished, or flagged for a person, within 10 minutes |
+| Full restore | Loses at most 15 minutes; back within 60 minutes |
+
+- **Next.** Core: find why one busy workspace slows everyone's reads, fix it, and repeat the same baseline before turn-taking is extended to agent jobs. Founder: decide the draft above and how long audit history is kept after a workspace is deleted.
