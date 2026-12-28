@@ -1,4 +1,4 @@
-"""Phase 2D claim_rag_ingest_job_for_orgs against a real, throwaway PostgreSQL cluster."""
+"""Phase 2D claim_rag_ingest_job_for_orgs, and the all-workspace claim, against a real, throwaway PostgreSQL cluster."""
 from __future__ import annotations
 
 import pytest
@@ -10,6 +10,8 @@ pytestmark = requires_pg
 MIGRATION = MIGRATIONS / "20261012024300_rag_ingest_pilot_claim.sql"
 PILOT = "11111111-1111-4111-8111-111111111111"
 OTHER = "33333333-3333-4333-8333-333333333333"
+
+ALL_ORGS = MIGRATIONS / "20261229090000_fix_rag_ingest_claim.sql"
 
 BOOTSTRAP_SQL = """
 CREATE ROLE anon NOLOGIN;
@@ -37,7 +39,7 @@ GRANT ALL ON public.rag_ingest_jobs TO service_role;
 
 @pytest.fixture(scope="module")
 def pg():
-    with pg_cluster(BOOTSTRAP_SQL, MIGRATION.read_text()) as server:
+    with pg_cluster(BOOTSTRAP_SQL, MIGRATION.read_text(), ALL_ORGS.read_text()) as server:
         yield server
 
 
@@ -82,3 +84,8 @@ def test_only_service_role_may_execute(pg):
             check=False,
         )
         assert res.returncode != 0 and "permission denied" in res.stderr
+
+
+def test_the_all_workspace_claim_takes_each_job_once_oldest_first(pg):
+    claim = "SELECT external_id || ':' || worker_id FROM public.claim_rag_ingest_job('w1', 300);"
+    assert [pg.value(claim) for _ in range(4)] == ["other-oldest:w1", "pilot-1:w1", "pilot-stale:w1", ""]
