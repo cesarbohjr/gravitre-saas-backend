@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useSWRConfig } from "swr"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -66,6 +66,8 @@ import {
   changeSummary,
   exactRequest,
   whatWillHappen,
+  reviewKey,
+  reviewLabel,
   whoDecides,
   type Approval,
   type QueueTab,
@@ -286,7 +288,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   // A long change is cut to a few lines beside the buttons: say so, next to the way to the rest.
   const dockTextRef = useRef<HTMLParagraphElement | null>(null)
   const [dockCut, setDockCut] = useState(false)
-  useEffect(() => {
+  // Before the first paint, so Approve is never offered for a moment beside text that turns out to be cut.
+  useLayoutEffect(() => {
     const measure = () => {
       const text = dockTextRef.current
       setDockCut(Boolean(text && text.scrollHeight > text.clientHeight + 1))
@@ -295,6 +298,24 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
     window.addEventListener("resize", measure)
     return () => window.removeEventListener("resize", measure)
   })
+
+  // The phone bar has room for one change. When there is more to read, reading it comes before Approve. Opening the
+  // details decides nothing and is only remembered on this page; a request that changes has to be read again.
+  const [reviewed, setReviewed] = useState<string | null>(null)
+  const toReview = selected ? reviewLabel(selected, dockCut) : null
+  const reviewFirst = Boolean(selected && toReview && reviewed !== reviewKey(selected))
+  // Approve takes the place of the button just pressed. It waits a moment, so a double tap can't decide.
+  const [justReviewed, setJustReviewed] = useState(0)
+  useEffect(() => {
+    if (!justReviewed) return
+    const timer = setTimeout(() => setJustReviewed(0), 800)
+    return () => clearTimeout(timer)
+  }, [justReviewed])
+  const review = () => {
+    if (selected) setReviewed(reviewKey(selected))
+    if (reviewFirst) setJustReviewed(Date.now())
+    showDetails()
+  }
 
   const rejectedNext = useRef<{ id: string | null } | null>(null)
 
@@ -471,7 +492,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   // Keyboard: J / K move through the list, A approves, R rejects with a reason.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.defaultPrevented || event.repeat && /^[ar]$/i.test(event.key) || event.metaKey || event.ctrlKey || event.altKey) return
       if (rejectTarget || editTarget || delegateTarget || isTypingTarget(event.target)) return
       if (document.querySelector('[role="dialog"][data-state="open"],[role="alertdialog"],[role="menu"]')) return
       const key = event.key.toLowerCase()
@@ -486,7 +507,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       if (!selected || selected.status !== "pending" || !canDecide(selected)) return
       if (key === "a") {
         event.preventDefault()
-        void approve(selected)
+        if (reviewFirst && window.innerWidth < 1024) review()
+        else if (!justReviewed) void approve(selected)
       } else if (key === "r") {
         event.preventDefault()
         openReject(selected)
@@ -723,6 +745,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
             <DetailPane
               key={selected.id}
               approval={selected}
+              reviewFirst={reviewFirst}
+              onReview={review}
               now={now}
               busy={busyId === selected.id}
               canDecide={canDecide(selected)}
@@ -773,19 +797,28 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
               {dockChange?.lines.length === 1 && dockChange.note ? `. ${dockChange.note}` : ""}
             </p>
             <span className="more">
-              <button type="button" className="ov-linkbtn" onClick={showDetails}>
-                Full details
-              </button>
+              {canApprove(selected) && reviewFirst ? null : (
+                <button type="button" className="ov-linkbtn" onClick={review}>
+                  Full details
+                </button>
+              )}
               {dockCut ? <small>Shortened here</small> : null}
             </span>
           </div>
-          {canApprove(selected) ? (
+          {canApprove(selected) && reviewFirst ? (
+            <button type="button" className="ov-btn dark" data-review-cta="review" disabled={Boolean(busyId)} onClick={review}>
+              {toReview}
+            </button>
+          ) : canApprove(selected) ? (
             <button
               type="button"
               className="ov-btn dark"
               data-review-cta="approve"
               disabled={Boolean(busyId)}
-              onClick={() => void approve(selected)}
+              aria-disabled={justReviewed ? true : undefined}
+              // The second tap of a double tap must not take focus from the details either.
+              onMouseDown={(event) => { if (justReviewed) event.preventDefault() }}
+              onClick={() => { if (!justReviewed) void approve(selected) }}
             >
               Approve
             </button>
@@ -946,6 +979,8 @@ function DetailPane({
   unconfirmed,
   onApprove,
   onReject,
+  reviewFirst,
+  onReview,
   onEditApprove,
   onSnooze,
   onDelegate,
@@ -962,6 +997,9 @@ function DetailPane({
   unconfirmed: boolean
   onApprove: () => void
   onReject: () => void
+  /** The phone bar asks for the full change to be read before Approve. */
+  reviewFirst: boolean
+  onReview: () => void
   onEditApprove: () => void
   onSnooze: (until: string | null) => void
   onDelegate: () => void
@@ -1070,25 +1108,24 @@ function DetailPane({
       ) : null}
       {busy ? <p role="status" className="dq-working">Saving your decision…</p> : null}
       {pending ? (
-        <section className="dq-change" data-change-summary="" aria-label="What will change">
+        <section className={cn("dq-change", (changes.lines.length > 1 || changes.partial) && "wide")} data-change-summary="" aria-label="What will change">
           <h3>What will change</h3>
           {changes.lines.length ? (
             <ul>
-              {changes.lines.slice(0, 3).map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
-              {changes.lines.length > 3 ? <li>And {changes.partial ? "at least " : ""}{changes.lines.length - 3} more</li> : null}
+              {changes.lines.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
             </ul>
           ) : null}
           {changes.note ? <p>{changes.note}</p> : null}
-          <button type="button" className="ov-linkbtn" onClick={showDetails}>See full details</button>
+          <button type="button" className="ov-linkbtn" onClick={onReview}>See full details</button>
         </section>
       ) : null}
-      <div className="dq-actions">
+      <div className={cn("dq-actions", reviewFirst && "review-first")}>
         {pending ? (
           <>
             {!approveOffered(a) ? null : (
               <button
                 type="button"
-                className="gv-btn primary"
+                className="gv-btn primary dq-approve"
                 data-review-cta="approve"
                 // Stays focusable while it works: a disabled button would drop the keyboard's place.
                 disabled={!canApprove && !busy}
@@ -1099,7 +1136,7 @@ function DetailPane({
               </button>
             )}
             {a.editableParameters && approveOffered(a) ? (
-              <button type="button" className="gv-btn outline" disabled={busy || !canDecide} onClick={onEditApprove}>
+              <button type="button" className="gv-btn outline dq-approve" disabled={busy || !canDecide} onClick={onEditApprove}>
                 <PenLine size={16} aria-hidden />
                 Edit, then approve
               </button>
@@ -1206,6 +1243,7 @@ function DetailPane({
             ))}
           </dl>
         ) : null}
+        {pending && changes.partial && changes.note ? <p className="dq-muted">{changes.note}</p> : null}
         {!a.steps.length && !shown.length ? (
           <p className="dq-muted">This request doesn&rsquo;t say what it will change. Ask the person who sent it before you approve.</p>
         ) : null}

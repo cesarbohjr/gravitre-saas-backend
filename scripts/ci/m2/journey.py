@@ -364,6 +364,21 @@ def receipts_of(case: dict) -> list[dict]:
                    dispatch_committed_at IS NOT NULL AS committed FROM write_invoke_idempotency WHERE org_id=%s""", case["org"])
 
 
+def use_up_the_allowance(case: dict) -> None:
+    """Earlier runs this month, so the run under test costs extra and both kinds of charge can be counted."""
+    with psycopg.connect(CONFIG["DB_URL"]) as db:
+        db.execute("""INSERT INTO usage_tracking (org_id, environment, metric_type, quantity, period_start, period_end, idempotency_key)
+                      SELECT %s, 'production', 'workflow_runs', 1000000, d, (d + interval '1 month - 1 day')::date, 'm3-earlier-runs'
+                      FROM (SELECT date_trunc('month', now() AT TIME ZONE 'UTC')::date AS d) m""", (case["org"],))
+
+
+def charges_of(case: dict) -> dict:
+    """What this workspace was charged for runs, apart from the earlier ones: each table counted on its own."""
+    return {table: rows(f"""SELECT quantity, idempotency_key AS key FROM {table} WHERE org_id=%s
+                            AND metric_type='workflow_runs' AND idempotency_key IS DISTINCT FROM 'm3-earlier-runs'""", case["org"])
+            for table in ("usage_tracking", "overage_usage")}
+
+
 def approvals_of(case: dict) -> list[dict]:
     return rows("SELECT to_jsonb(a.*) AS row FROM run_approvals a JOIN workflow_runs r ON r.id=a.run_id WHERE r.org_id=%s",
                 case["org"])
@@ -429,6 +444,7 @@ def browser(case: dict, phase: str, run: str, *, background: bool = False):
 # ---------------------------------------------------------------- the integrated journey
 def recovery(stack: Stack) -> None:
     case = saved_goal()
+    use_up_the_allowance(case)
     reset_ticket()
     EVIDENCE["ids"] = {k: case[k] for k in ("goal", "revision", "org")}
     voice = start_from_voice(case)
@@ -439,6 +455,11 @@ def recovery(stack: Stack) -> None:
     run = voice["runs"][0]["run_id"]
     EVIDENCE["ids"]["run"], EVIDENCE["ids"]["playRun"] = run, voice["runs"][0]["play_run_id"]
     check("no_write_before_approval", not writes_of(case) and not receipts_of(case), [writes_of(case), receipts_of(case)])
+    # A refused request proves nothing about double charging, so this run is over its allowance and both charges are counted.
+    charged = charges_of(case)
+    EVIDENCE["charges"] = charged
+    check("the_run_was_charged_once_and_once_over_the_allowance", all(
+        len(c) == 1 and c[0]["quantity"] == 1 and run in (c[0]["key"] or "") for c in charged.values()), charged)
     own = call("POST", f"/api/approvals/{run}/approve", case["requester"], org=case["org"], body={}, ok=None)
     EVIDENCE["requester_refusal"] = own.json().get("detail")
     check("requester_cannot_approve", own.status_code == 403
@@ -472,6 +493,7 @@ def recovery(stack: Stack) -> None:
     check("one_effect_one_unconfirmed_receipt_after_recovery", len(writes_of(case)) == 1 and len(receipts) == 1
           and receipts[0]["status"] == "uncertain" and receipts[0]["committed"] and receipts[0]["run_id"] == run
           and receipts[0]["settlement"] is None, [writes_of(case), receipts])
+    check("the_restart_charged_nothing_more", charges_of(case) == charged, [charged, charges_of(case)])
 
     held = until("the audit record", 30, lambda: [r["details"] for r in rows(  # Gravitre's own actions are kept here.
         "SELECT details FROM audit_logs WHERE org_id=%s AND action='workflow.run.recovered'", case["org"])])
@@ -497,6 +519,7 @@ def recovery(stack: Stack) -> None:
           and second.status_code == 400 and "Run is not pending approval" in second.text, [EVIDENCE["replay"], second.text[:300]])
     check("replay_changes_nothing", len(writes_of(case)) == 1 and receipts_of(case) == receipts
           and [r["run_id"] for r in runs_of(case)] == [run], [writes_of(case), receipts_of(case), runs_of(case), second.text[:300]])
+    check("the_replay_charged_nothing_more", charges_of(case) == charged, [charged, charges_of(case)])
 
     provider = fixture()
     write, = writes_of(case)

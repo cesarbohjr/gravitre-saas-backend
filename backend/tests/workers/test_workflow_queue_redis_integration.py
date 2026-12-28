@@ -51,8 +51,8 @@ async def _flush_redis():
     from redis.asyncio import from_url
 
     client = from_url(REDIS_URL, decode_responses=True)
-    await client.delete(wq.WORKFLOW_RUN_QUEUE, wq.WORKFLOW_RUN_PROCESSING, wq.WORKFLOW_RUN_DEAD, wq.WORKFLOW_RUN_CLAIMS, wq.WORKFLOW_RUN_LEASES, wq.WORKFLOW_RUN_OWNERS,
-                        wq.WORKFLOW_RUN_SERVED)
+    waiting = await client.keys(wq.WORKFLOW_RUN_WAITING + "*")
+    await client.delete(*waiting, *wq._TURN_KEYS, wq.WORKFLOW_RUN_QUEUE, wq.WORKFLOW_RUN_PROCESSING, wq.WORKFLOW_RUN_DEAD, wq.WORKFLOW_RUN_CLAIMS, wq.WORKFLOW_RUN_LEASES, wq.WORKFLOW_RUN_OWNERS)
     await client.aclose()
     yield
 
@@ -311,3 +311,81 @@ async def test_an_unreadable_job_is_still_handed_out_so_it_can_be_discarded():
     await wq.enqueue_workflow_run(_job("quiet-0", org=QUIET))
     receipts = [await wq.dequeue_workflow_run(timeout_seconds=0) for _ in range(2)]
     assert sorted(wq._unpack_receipt(r)[1] == "not json" for r in receipts) == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_sending_one_run_at_a_time_cannot_keep_going_first():
+    for n in range(10):
+        await wq.enqueue_workflow_run(_job(f"busy-{n}", org=BUSY))
+    order = []
+    for n in range(8):
+        await wq.enqueue_workflow_run(_job(f"quiet-{n}", org=QUIET))
+        order += await _take(1)
+    assert 3 <= sum(org == BUSY for org, _ in order) <= 5
+
+
+@pytest.mark.asyncio
+async def test_a_claim_reads_neither_the_whole_queue_nor_past_workspaces():
+    """Redis serves one script at a time, so a claim that reads everything holds up every other user of it."""
+    from redis.asyncio import from_url
+
+    async def commands_per_claim(client) -> int:
+        before = (await client.info("commandstats"))
+        await _take(1)
+        after = await client.info("commandstats")
+        assert "cmdstat_lrange" not in after or after["cmdstat_lrange"] == before.get("cmdstat_lrange")
+        assert "cmdstat_hgetall" not in after or after["cmdstat_hgetall"] == before.get("cmdstat_hgetall")
+        return sum(v["calls"] - before.get(k, {"calls": 0})["calls"] for k, v in after.items())
+
+    async with from_url(REDIS_URL, decode_responses=True) as client:
+        for n in range(3):
+            await wq.enqueue_workflow_run(_job(f"busy-{n}", org=BUSY))
+        await _take(1)
+        small = await commands_per_claim(client)
+        # 300 workspaces that ran something and left, then a long queue.
+        for n in range(300):
+            await wq.enqueue_workflow_run(_job("only", org=f"past-{n}"))
+        for n in range(500):
+            await wq.enqueue_workflow_run(_job(f"more-{n}", org=BUSY))
+        await _take(302)
+        large = await commands_per_claim(client)
+        assert large <= small + 10
+        # Nothing is remembered about workspaces once their round is over.
+        assert await client.scard(wq.WORKFLOW_RUN_ROUND_DONE) == 0
+        assert await client.keys(wq.WORKFLOW_RUN_WAITING + "past-*") == []
+
+
+@pytest.mark.asyncio
+async def test_runs_left_by_the_one_list_build_are_picked_up_and_can_be_handed_back():
+    from redis.asyncio import from_url
+    async with from_url(REDIS_URL, decode_responses=True) as client:
+        old = [_job(f"busy-{n}", org=BUSY) for n in range(450)] + [_job("quiet-0", org=QUIET), "not json"]
+        await client.rpush(wq.WORKFLOW_RUN_QUEUE, *old)
+        # They move over a bounded number at a time; once the quiet one is reached it gets the next turn.
+        assert await _take(3) == [(BUSY, "busy-0"), (BUSY, "busy-1"), (QUIET, "quiet-0")]
+        assert await client.llen(wq.WORKFLOW_RUN_QUEUE) == 0
+        # Going back to that build: everything is in its list again, once, in order inside each workspace.
+        assert await wq.return_waiting_runs_to_one_list() == 449
+        back = await client.lrange(wq.WORKFLOW_RUN_QUEUE, 0, -1)
+        assert sorted(back) == sorted(old[2:450] + ["not json"])
+        assert [r for r in back if BUSY in r] == old[2:450]
+        assert not await client.exists(wq.WORKFLOW_RUN_ROUND, wq.WORKFLOW_RUN_NEXT_ROUND, wq.WORKFLOW_RUN_WAITING + BUSY)
+
+
+@pytest.mark.asyncio
+async def test_a_new_run_never_overtakes_an_older_one_of_its_workspace():
+    from redis.asyncio import from_url
+    async with from_url(REDIS_URL, decode_responses=True) as client:
+        # The older build is still adding to the one list while this one runs.
+        await client.rpush(wq.WORKFLOW_RUN_QUEUE, *[_job(f"busy-{n}", org=BUSY) for n in range(500)])
+        await wq.enqueue_workflow_run(_job("busy-500", org=BUSY))
+        assert await _take(1) == [(BUSY, "busy-0")]
+        # Handed back with only part of the list moved over.
+        assert await wq.return_waiting_runs_to_one_list() == 199
+        await wq.enqueue_workflow_run(_job("busy-501", org=BUSY))
+        assert await _take(501) == [(BUSY, f"busy-{n}") for n in range(1, 502)]
+    # A run put back after a crash goes ahead of runs that arrive later.
+    await wq.enqueue_workflow_run(_job("first", org=QUIET))
+    await wq.requeue_workflow_run(await wq.dequeue_workflow_run(timeout_seconds=0))
+    await wq.enqueue_workflow_run(_job("second", org=QUIET))
+    assert await _take(2) == [(QUIET, "first"), (QUIET, "second")]

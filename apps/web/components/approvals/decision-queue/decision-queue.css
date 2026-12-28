@@ -44,15 +44,19 @@
 .gv-ws.dq .dq-card-art { flex: 0 0 200px; width: 200px; aspect-ratio: 320 / 230; }
 
 /* Phones and tablets: the change is said before the buttons that approve it. Wide screens show the plan beside them. */
-.gv-ws.dq .dq-change { display: none; }
+.gv-ws.dq .dq-change { display: none; padding: 18px 28px; border-bottom: 1px solid var(--gv-subtle); }
+/* On a wide screen one change is already the heading. Several are listed before the buttons. */
+.gv-ws.dq .dq-change.wide { display: block; }
+.gv-ws.dq .dq-change h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.gv-ws.dq .dq-change ul { margin: 0; padding-left: 18px; list-style: disc; }
+.gv-ws.dq .dq-change li, .gv-ws.dq .dq-change p { margin: 0 0 4px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.gv-ws.dq .dq-change button { min-height: 44px; }
 @media (max-width: 1023px) {
-  .gv-ws.dq .dq-change { display: block; padding: 18px 16px; border-bottom: 1px solid var(--gv-subtle); }
-  .gv-ws.dq .dq-change h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
-  .gv-ws.dq .dq-change ul { margin: 0; padding-left: 18px; list-style: disc; }
-  .gv-ws.dq .dq-change li, .gv-ws.dq .dq-change p { margin: 0 0 4px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
-  .gv-ws.dq .dq-change button { min-height: 44px; }
+  .gv-ws.dq .dq-change { display: block; padding-left: 16px; padding-right: 16px; }
 }
 .gv-ws.dq .dq-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 18px 28px; border-bottom: 1px solid var(--gv-subtle); background: var(--gv-card); }
+/* While the phone bar asks for the full change to be read first, this copy of Approve waits too. */
+@media (max-width: 1023px) { .gv-ws.dq .dq-actions.review-first .dq-approve { display: none; } }
 .gv-ws.dq .dq-actions .dq-more { margin-left: auto; }
 .gv-ws.dq .dq-lock { flex: 1 1 100%; margin: 0; font-size: 13px; color: var(--gv-muted); display: flex; align-items: center; gap: 8px; }
 .gv-ws.dq .dq-lock svg { flex: 0 0 auto; }

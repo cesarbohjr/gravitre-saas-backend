@@ -122,6 +122,65 @@ test.describe("Approvals: an unconfirmed Approve", () => {
     expect(errors).toEqual([])
   })
 
+  test("on a phone, a request with more to read asks for that before Approve, and reading it decides nothing", async ({ page }, info) => {
+    await open(page, { ...persona.smbOwner })
+    const base = await page.evaluate(async () => (await (await fetch("/api/approvals")).json()).approvals[0])
+    const write = (id: number, args = {}) => ({ text: `Update ticket ${id}`, app: "freshservice", access: "write", action: "freshservice.tickets.update", arguments: { ticket_id: id, ...args } })
+    const request = { ...base, gate_type: "execute", viewer_can_approve: true, viewerCanApprove: true, steps: [write(4242, { priority: "High" }), write(4243, { responder: null })] }
+    const list = (r: unknown) => ({ "GET /api/approvals": { status: 200, body: { approvals: [r] } } })
+    const errors = await open(page, { ...persona.smbOwner, ...list(request) })
+    const heading = page.locator("#approval-details")
+    const review = page.locator('[data-review-cta="review"]:visible')
+    const plan = page.locator(".dq-plan")
+    if (!info.project.name.startsWith("mobile")) {
+      await expect(approveButtons(page)).toHaveCount(1)
+      await expect(review).toHaveCount(0)
+      // Every change is listed above Approve, not only below it.
+      const summary = page.locator("[data-change-summary]")
+      for (const text of ["4242", "Priority: High", "4243", "Responder: (empty)"]) await expect(summary).toContainText(text)
+      expect((await summary.boundingBox())!.y).toBeLessThan((await approveButtons(page).boundingBox())!.y)
+      await expect(plan).toContainText("4243")
+      await expect(plan).toContainText("Responder: (empty)")
+      expect(errors).toEqual([])
+      return
+    }
+    for (const width of [412, 360, 320]) {
+      await page.setViewportSize({ width, height: 700 })
+      await expect(review).toHaveText("Review all 2 changes")
+      await expect(approveButtons(page)).toHaveCount(0)
+      await expect(page.getByRole("button", { name: "Reject" }).locator("visible=true").last()).toBeInViewport({ ratio: 1 })
+      await expect(review).toBeInViewport({ ratio: 1 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      // The A key follows the same rule; the next pass uses the button.
+      if (width === 412) {
+        // Held down: the repeats must not go on to approve.
+        for (let i = 0; i < 4; i++) await page.keyboard.down("a")
+        await page.keyboard.up("a")
+      } else {
+        // A double tap: the second lands where Approve appears.
+        const { x, y, width: w, height: h } = (await review.boundingBox())!
+        await page.mouse.dblclick(x + w / 2, y + h / 2)
+      }
+      await expect(heading).toBeFocused()
+      await expect(heading).toBeInViewport()
+      for (const text of ["4242", "Priority: High", "4243", "Responder: (empty)"]) await expect(plan).toContainText(text)
+      expect(await calls(page, APPROVE)).toBe(0)
+      await expect(approveButtons(page).last()).toBeInViewport({ ratio: 1 })
+      await expect(approveButtons(page).last()).toBeEnabled()
+      expect(await calls(page, APPROVE)).toBe(0)
+      // Coming back shows the same waiting request, to be read again.
+      await page.reload()
+      await expect(page.getByText("You can decide this").locator("visible=true").first()).toBeVisible()
+    }
+    await review.click()
+    // An edited request is read again.
+    await setReplies(page, list({ ...request, steps: [write(4242, { priority: "Low" }), write(4243, { responder: null })] }))
+    await page.getByRole("button", { name: /refresh/i }).first().click()
+    await expect(review).toHaveText("Review all 2 changes")
+    await expect(approveButtons(page)).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
   test("after rejecting one request, another person deciding the next isn't told as 'nothing was decided'", async ({ page }) => {
     const REJECT = `POST /api/approvals/${ID}/reject`
     const errors = await open(page, { ...persona.smbOwner, [REJECT]: { status: 200, body: { status: "rejected" } } })

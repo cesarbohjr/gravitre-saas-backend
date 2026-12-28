@@ -613,6 +613,20 @@ export function changeSummary(a: Approval): { lines: string[]; note: string | nu
   return { lines: [[inApp(what, app ? plainLabel(app) : null), values].filter(Boolean).join(". "), ...mayChange], note: null, partial: false }
 }
 
+/**
+ * What to call reading the rest, when one line can't hold everything this request changes. Null when it can.
+ * `cut` is whether the line itself is shortened on screen.
+ */
+export function reviewLabel(a: Approval, cut: boolean): string | null {
+  const { lines, note, partial } = changeSummary(a)
+  if (partial || note === NO_CHANGE_STATED) return "Review the full request"
+  if (lines.length > 1) return `Review all ${lines.length} changes`
+  return cut || lines.some((line) => line.includes("…")) ? "Review the full change" : null
+}
+
+/** Changes whenever the request would do something else, so an edited one is read again. */
+export const reviewKey = (a: Approval) => JSON.stringify([a.id, a.steps, a.context.args ?? null])
+
 const NO_CHANGE_STATED = "This request doesn't say what it will change."
 
 /** Whose decision this is, in words. Only Core's own answer makes it personal. */
@@ -646,7 +660,7 @@ export function whatWillHappen(a: Approval): DetailRow[] {
     for (const write of plannedWrites(a)) {
       if (write.sentence) rows.push({ term: "Change", value: write.sentence })
       else {
-        const shown = write.inputs.map(({ key, value }) => [humanize(key), displayValue(value)]).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`)
+        const shown = write.inputs.map(({ key, value }) => `${humanize(key)}: ${wholeValue(value)}`)
         const later = write.fromSteps.map(humanize)
         rows.push({
           term: "Change",
@@ -680,8 +694,7 @@ export function whatWillHappen(a: Approval): DetailRow[] {
     const args = ctx.args ?? {}
     for (const [key, value] of Object.entries(args)) {
       if (HIDDEN_ARG_KEYS.has(key)) continue
-      const shown = displayValue(value)
-      if (shown) rows.push({ term: humanize(key), value: shown })
+      rows.push({ term: humanize(key), value: wholeValue(value) })
     }
     if (ctx.pageUrl) {
       let host = ctx.pageUrl

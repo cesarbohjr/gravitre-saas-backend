@@ -8,7 +8,7 @@
 
 | Piece | Location |
 |-------|----------|
-| Enqueue | `backend/app/workers/workflow_dispatch.py` → `workflow_queue.enqueue_workflow_run` (`RPUSH gravitre:workflow-runs`) |
+| Enqueue | `backend/app/workers/workflow_dispatch.py` → `workflow_queue.enqueue_workflow_run` (one waiting list per workspace, `gravitre:workflow-runs:org:<workspace>`) |
 | Consumer | `backend/app/workers/workflow_worker.py` started from `main.py` lifespan |
 | Execute | Same `execute_workflow_steps` / graph `_finalize_run` as sync path |
 

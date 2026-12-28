@@ -22,7 +22,13 @@ WORKFLOW_RUN_PROCESSING = "gravitre:workflow-runs:processing"
 WORKFLOW_RUN_CLAIMS = "gravitre:workflow-runs:claims"
 WORKFLOW_RUN_LEASES = "gravitre:workflow-runs:leases"
 WORKFLOW_RUN_OWNERS = "gravitre:workflow-runs:owners"
-WORKFLOW_RUN_SERVED = "gravitre:workflow-runs:served"  # workspace -> its last turn
+# Each workspace waits in its own list and takes one turn per round.
+WORKFLOW_RUN_WAITING = "gravitre:workflow-runs:org:"  # + workspace id
+WORKFLOW_RUN_ROUND = "gravitre:workflow-runs:round"  # workspaces still to be served this round
+WORKFLOW_RUN_NEXT_ROUND = "gravitre:workflow-runs:next-round"
+WORKFLOW_RUN_ROUND_DONE = "gravitre:workflow-runs:round-done"  # served this round, nothing waiting
+WORKFLOW_RUN_TURNS = "gravitre:workflow-runs:turns"
+_TURN_KEYS = (WORKFLOW_RUN_WAITING, WORKFLOW_RUN_ROUND, WORKFLOW_RUN_NEXT_ROUND, WORKFLOW_RUN_ROUND_DONE, WORKFLOW_RUN_TURNS)
 _current_claim: contextvars.ContextVar[str | None] = contextvars.ContextVar("workflow_queue_claim", default=None)
 WORKFLOW_RUN_DEAD = "gravitre:workflow-runs:dead"
 _local_queue: asyncio.Queue[str] = asyncio.Queue()
@@ -52,7 +58,7 @@ async def enqueue_workflow_run(job: WorkflowRunJob | str) -> None:
             from redis.asyncio import from_url
 
             client = from_url(redis_url, decode_responses=True)
-            await client.rpush(WORKFLOW_RUN_QUEUE, payload)
+            await client.eval(_ENQUEUE, 6, *_TURN_KEYS, WORKFLOW_RUN_QUEUE, payload)
             await client.aclose()
             return
         except Exception as exc:  # noqa: BLE001
@@ -65,43 +71,77 @@ async def enqueue_workflow_run(job: WorkflowRunJob | str) -> None:
 
 
 # Atomic movement is essential: separate pop/push loses work on process death.
-# Workspaces take turns, so one with a long queue can't hold up the others: the next job comes from the
-# waiting workspace served longest ago (never served first), so each waits for at most one job from every
-# other. Runs in progress deliberately don't count: preferring idle workspaces could starve one whose run
-# is long. Order inside a workspace is kept. A job whose run already has an owner stays where it is.
+# Workspaces take turns, so one with a long queue can't hold up the others: each gets one job per round, and one
+# that starts waiting joins the round in progress unless it already had its turn. So each waits for at most one
+# job from every other. Runs in progress deliberately don't count: preferring idle workspaces could starve one
+# whose run is long. Order inside a workspace is kept. A job whose run already has an owner stays where it is.
 # Long runs in one workspace can still occupy every worker; that is a question of worker count.
-# This reads the whole waiting list: about 25-50 ms at 10,000 jobs.
-_CLAIM = """
-local served, seen, turn = {}, {}, 0
-local entries = redis.call('HGETALL', KEYS[5])
-for i = 1, #entries, 2 do
-  served[entries[i]] = tonumber(entries[i + 1])
-  turn = math.max(turn, served[entries[i]])
+# Redis runs one script at a time for every client, so a claim must not read the whole queue or remember
+# workspaces that aren't waiting. It touches one job, plus any that have to wait for their run's owner.
+_PLACE = """
+local function place(payload)
+  local ok, job = pcall(cjson.decode, payload)
+  local org = ok and type(job) == 'table' and type(job.org_id) == 'string' and job.org_id or ''
+  redis.call('RPUSH', KEYS[1] .. org, payload)
+  if redis.call('ZSCORE', KEYS[2], org) or redis.call('ZSCORE', KEYS[3], org) then return end
+  local round = redis.call('SISMEMBER', KEYS[4], org) == 1 and KEYS[3] or KEYS[2]
+  redis.call('ZADD', round, redis.call('INCR', KEYS[5]), org)
 end
-local payload, runkey, chosen, last
-for _, candidate in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
-  local ok, job = pcall(cjson.decode, candidate)
-  local org = ok and type(job) == 'table' and type(job.org_id) == 'string' and job.org_id or nil
-  local key = org and type(job.run_id) == 'string' and (org .. ':' .. job.run_id) or nil
-  org = org or ''
-  if not seen[org] and not (key and redis.call('HGET', KEYS[4], key)) then
-    seen[org] = true
-    if not payload or (served[org] or 0) < last then
-      payload, runkey, chosen, last = candidate, key, org, served[org] or 0
-      if last == 0 then break end
+"""
+# KEYS[6] takes requeued jobs, and any from a build that keeps every workspace in that one list. While it holds
+# anything, new jobs join it, so they can't overtake their own workspace. A claim moves over up to 200 at a time,
+# so after such a build turns start once its backlog has moved.
+_ENQUEUE = _PLACE + "if redis.call('EXISTS', KEYS[6]) == 1 then redis.call('RPUSH', KEYS[6], ARGV[1]) else place(ARGV[1]) end"
+_CLAIM = _PLACE + """
+for _ = 1, 200 do
+  local payload = redis.call('LPOP', KEYS[6])
+  if not payload then break end
+  place(payload)
+end
+if redis.call('ZCARD', KEYS[2]) == 0 then
+  redis.call('UNLINK', KEYS[4])
+  if redis.call('EXISTS', KEYS[3]) == 1 then redis.call('RENAME', KEYS[3], KEYS[2]) end
+end
+local function pick(round)
+  for turn = 0, redis.call('ZCARD', round) - 1 do
+    local org = redis.call('ZRANGE', round, turn, turn)[1]
+    for place_in_line = 0, redis.call('LLEN', KEYS[1] .. org) - 1 do
+      local candidate = redis.call('LINDEX', KEYS[1] .. org, place_in_line)
+      local ok, job = pcall(cjson.decode, candidate)
+      local key = ok and type(job) == 'table' and type(job.org_id) == 'string' and type(job.run_id) == 'string' and (job.org_id .. ':' .. job.run_id) or nil
+      if not (key and redis.call('HGET', KEYS[9], key)) then return candidate, key, org, round end
     end
   end
 end
+local payload, runkey, org, round = pick(KEYS[2])
+if not payload then payload, runkey, org, round = pick(KEYS[3]) end
 if not payload then return false end
-redis.call('LREM', KEYS[1], 1, payload)
-redis.call('HSET', KEYS[5], chosen, turn + 1)
-redis.call('EXPIRE', KEYS[5], 86400)
-if runkey then redis.call('HSET', KEYS[4], runkey, ARGV[1]) end
-redis.call('HSET', KEYS[2], ARGV[1], payload)
+redis.call('LREM', KEYS[1] .. org, 1, payload)
+redis.call('ZREM', round, org)
+if redis.call('EXISTS', KEYS[1] .. org) == 1 then
+  redis.call('ZADD', KEYS[3], redis.call('INCR', KEYS[5]), org)
+else
+  redis.call('SADD', KEYS[4], org)
+end
+if runkey then redis.call('HSET', KEYS[9], runkey, ARGV[1]) end
+redis.call('HSET', KEYS[7], ARGV[1], payload)
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
-redis.call('ZADD', KEYS[3], now + tonumber(ARGV[2]), ARGV[1])
+redis.call('ZADD', KEYS[8], now + tonumber(ARGV[2]), ARGV[1])
 return payload
+"""
+# Before going back to a build that reads only the one list. Taken from the back and put in front of what is
+# already there, so order inside each workspace is kept.
+_TO_ONE_LIST = """
+for moved = 0, 499 do
+  local round = redis.call('ZCARD', KEYS[2]) > 0 and KEYS[2] or KEYS[3]
+  local org = redis.call('ZRANGE', round, 0, 0)[1]
+  if not org then return moved end
+  redis.call('LPUSH', KEYS[6], redis.call('RPOP', KEYS[1] .. org))
+  redis.call('ZREM', round, org)
+  if redis.call('EXISTS', KEYS[1] .. org) == 1 then redis.call('ZADD', KEYS[3], redis.call('INCR', KEYS[5]), org) end
+end
+return 500
 """
 _ACK = """
 if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
@@ -165,8 +205,8 @@ async def dequeue_workflow_run(timeout_seconds: int = 5) -> str | None:
                 while True:
                     await _recover_expired_claims(client)
                     token = uuid.uuid4().hex
-                    payload = await client.eval(_CLAIM, 5, WORKFLOW_RUN_QUEUE, WORKFLOW_RUN_CLAIMS,
-                                                WORKFLOW_RUN_LEASES, WORKFLOW_RUN_OWNERS, WORKFLOW_RUN_SERVED,
+                    payload = await client.eval(_CLAIM, 9, *_TURN_KEYS, WORKFLOW_RUN_QUEUE, WORKFLOW_RUN_CLAIMS,
+                                                WORKFLOW_RUN_LEASES, WORKFLOW_RUN_OWNERS,
                                                 token, workflow_queue_lease_seconds())
                     if payload is not None:
                         return _receipt(token, str(payload))
@@ -183,6 +223,17 @@ async def dequeue_workflow_run(timeout_seconds: int = 5) -> str | None:
         return await asyncio.wait_for(_local_queue.get(), timeout=max(0.01, timeout_seconds))
     except TimeoutError:
         return None
+
+
+async def return_waiting_runs_to_one_list() -> int:
+    """Release rollback step: run once, after every process of this build has stopped and before the older one starts."""
+    from redis.asyncio import from_url
+    moved = 0
+    async with from_url(get_settings().redis_url, decode_responses=True) as client:
+        while batch := int(await client.eval(_TO_ONE_LIST, 6, *_TURN_KEYS, WORKFLOW_RUN_QUEUE)):
+            moved += batch
+        await client.delete(WORKFLOW_RUN_ROUND_DONE)
+    return moved
 
 
 async def acknowledge_workflow_run(raw: str) -> None:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { approveOffered, cannotApproveNote, changeLine, changeSummary, normalizeApproval, policyCopy, slaLine, summarySentence, whatWillHappen, whoDecides } from "@/components/approvals/decision-queue/model"
+import { approveOffered, cannotApproveNote, changeLine, changeSummary, normalizeApproval, policyCopy, reviewKey, reviewLabel, slaLine, summarySentence, whatWillHappen, whoDecides } from "@/components/approvals/decision-queue/model"
 
 const item = (over: Record<string, unknown> = {}) => normalizeApproval({ id: "run-1", status: "pending", title: "SLA Rescue", requested_by: "asker", ...over })
 
@@ -46,6 +46,26 @@ describe("whose decision a listed request is", () => {
     const connector = (context: Record<string, unknown>, title = "Request") =>
       changeSummary(item({ type: "connector", title, gate_type: context.gate_type, context, steps: [{ text: context.label ?? title, action: context.invoke_action, app: "hubspot", access: "write" }] }))
 
+    it("asks for the rest to be read first exactly when one line can't hold it", () => {
+      const of = (steps: unknown[], over = {}) => item({ gate_type: "execute", steps, ...over })
+      const label = (steps: unknown[], cut = false) => reviewLabel(of(steps), cut)
+      expect(label([status])).toBeNull()
+      expect(label([status], true)).toBe("Review the full change")
+      expect(label([status, { ...status, arguments: { ticket_id: 4243, status: 4 } }])).toBe("Review all 2 changes")
+      expect(label([status, agent, agent])).toBe("Review all 3 changes")
+      expect(label(Array.from({ length: 20 }, () => status))).toBe("Review the full request")
+      expect(label([])).toBe("Review the full request")
+      expect(label([{ text: "Look it up", access: "read" }])).toBeNull()
+      expect(label([{ text: "Note", access: "write", arguments: { note: "x".repeat(200) } }])).toBe("Review the full change")
+      // An edited request has to be read again.
+      expect(reviewKey(of([status]))).not.toBe(reviewKey(of([{ ...status, arguments: { ticket_id: 4242, status: 5 } }])))
+    })
+    it("the full details name every field being cleared, for workflow and connector requests", () => {
+      const run = whatWillHappen(item({ gate_type: "execute", steps: [{ text: "Update deal", access: "write", action: "hubspot.deals.update", arguments: { owner: null, note: "" } }] }))
+      expect(run.find((r) => r.term === "Change")?.value).toBe("Update deal. Owner: (empty) · Note: (empty)")
+      const chat = whatWillHappen(item({ type: "connector", context: { label: "Update ticket", args: { ticket_id: 4242, tags: [], owner: null } } }))
+      expect(chat.filter((r) => ["Tags", "Owner"].includes(r.term)).map((r) => r.value)).toEqual(["(empty)", "(empty)"])
+    })
     it("lists each planned change, and what an agent may change", () => {
       const { lines, note } = run([status, agent])
       expect(lines).toEqual([expect.stringContaining("4242"), expect.stringMatching(/^May change: Decide/)])
