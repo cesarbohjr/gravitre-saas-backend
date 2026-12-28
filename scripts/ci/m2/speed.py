@@ -69,7 +69,7 @@ def waited_for(began: float, ended: float, *, request: str | None = None) -> dic
     return out
 
 
-def text(case: dict, kind: str) -> dict:
+def text(case: dict, kind: str, trace: bool = True) -> dict:
     request, began = f"speed-{uuid4().hex}", time.time()
     out: dict = {"useful_s": None, "complete_s": None, "first_text_s": None, "first_byte_s": None}
     said, finished = "", False
@@ -103,6 +103,8 @@ def text(case: dict, kind: str) -> dict:
     out["complete_s"] = round(ended - began, 3) if finished else None
     out["said"] = said[:400]
     out["good"] = out["status"] == 200 and finished and out["useful_s"] is not None and "error" not in out
+    if not trace:
+        return out
     time.sleep(0.2)  # The API writes its last line just after the last byte.
     return {**out, "waited_for": waited_for(began, ended, request=request)}
 

@@ -165,7 +165,9 @@ class Stack:
                "PUBLIC_APP_URL": "http://localhost:3000", "STRIPE_SECRET_KEY": "", "BILLING_RECONCILIATION_ENABLED": "false",
                "USAGE_SYNC_INTERVAL_SECONDS": "0",
                # Off unless set, and still to be turned on for a release: a run's usage and extra cost are saved together or not at all.
-               **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] == "restart" else {}),
+               **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] in ("restart", "launch") else {}),
+               # The durable queue a release needs, on this machine; without it a run is worked where it was asked for.
+               **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] == "launch" else {}),
                **({"LOG_FORMAT": "json"} if sys.argv[1] == "speed" else {}),  # Each line then names its request.
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
                "OPENAI_API_KEY": "sk-placeholder-not-a-key", "OPENAI_BASE_URL": f"{STUB}/v1",
@@ -2176,6 +2178,10 @@ def main() -> None:
             import speed
 
             speed.speed(stack, int(sys.argv[2]))
+        elif sys.argv[1] == "launch":
+            import launch
+
+            launch.launch(stack, float(sys.argv[2]))
         elif sys.argv[1] == "offboarding":
             import offboarding
 

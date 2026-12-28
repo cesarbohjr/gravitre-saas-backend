@@ -5,7 +5,7 @@
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
 # its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding
+# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -31,6 +31,10 @@ if [[ -n ${M2_APP_FROM:-} ]]; then  # The same case against an earlier build of 
   git fetch -q --depth 1 origin "$M2_APP_FROM"
   rm -rf "$j/src/backend/app"
   git archive "$M2_APP_FROM" backend/app | tar xf - -C "$j/src"
+fi
+if [[ $1 == launch ]]; then
+  sudo apt-get install -y -qq redis-server >/dev/null
+  redis-server --port 6399 --bind 127.0.0.1 --save '' --appendonly no --daemonize yes >/dev/null
 fi
 npm install -g --silent pnpm@10.28.0
 export PLAYWRIGHT_BROWSERS_PATH="$j/browsers"

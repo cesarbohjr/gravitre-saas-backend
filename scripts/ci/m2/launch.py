@@ -1,0 +1,357 @@
+"""journey.py launch MINUTES: the launch load the founder approved as an engineering target (gap ledger, M3-01).
+
+25 active workspaces and 200 inactive ones with history. 50 people signed in, 100 in the burst. Of what they do, 60% is
+reading, 25% asking, 10% starting runs and 5% deciding, so half the runs need an approval. 10 runs start a minute for
+MINUTES; the target is 60, and anything shorter only tries the script. Then one workspace queues 200 runs in a minute
+while twice as many people carry on, and a quiet workspace's reads are compared with the same reads taken alone.
+
+Work is due on a fixed clock. Late, failed and timed-out requests are counted, never dropped. The model and the connected
+app are stand-ins with a fixed pace. One CI machine carries the database, the queue, the API, the stand-ins and the people,
+so this can miss a mark that separate machines would meet, and it promises no capacity. No browser and no Voice here.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from uuid import uuid4
+
+import psycopg
+import speed
+from offboarding import sql
+from psycopg.types.json import Jsonb
+
+import __main__ as j
+
+ACTIVE, INACTIVE, BURST_RUNS, QUIET = 25, 200, 200, 4
+READS_PER_MINUTE, ASKS_PER_MINUTE, STARTS_PER_MINUTE = 60, 25, 10  # And 5 decisions: every other run needs one.
+QUIET_READS_PER_SECOND, COMPARE_S, HUMAN_WAIT_S, DRAIN_S, SIGN_IN_AGAIN_S = 8, 120, 5, 600, 1800
+LIMITS = {"read_p95_s": 0.5, "read_p99_s": 1.5, "approval_to_first_step_p95_s": 2.0, "quiet_beside_busy_p95_ratio": 1.5,
+          "sustained_error_rate": 0.001, "burst_error_rate": 0.01, "own_runs_ahead_per_other_workspace": 1}
+FINE = (200, 201, 202)
+
+
+class Requests(j.Arrivals):
+    """The same fixed clock, for a hundred people."""
+
+    def __init__(self) -> None:
+        super().__init__(senders=128, timeout=30)
+
+
+def copied(db, table: str, where: str, value: str, **changed) -> None:
+    """Another row like this one, with these columns changed."""
+    db.execute(f"INSERT INTO {table} SELECT (jsonb_populate_record(NULL::{table}, to_jsonb(t) || %s)).* FROM {table} t WHERE {where} = %s",
+               (Jsonb(changed), value))
+
+
+def workflows(case: dict) -> None:
+    """One that changes the ticket and needs an approval, and one with no outside effect that needs none."""
+    who, org = case["requester"], case["org"]
+    nodes = {"approved": {"id": "close", "type": "connector", "name": "Mark the ticket resolved", "config": {
+                 "action": j.WRITE, "connector_id": case["connector"], "params": {"ticket_id": 4242, "status": 4}}},
+             "queued": {"id": "note", "type": "tool", "name": "Note", "config": {"step_type": "noop"}}}
+    for kind, node in nodes.items():
+        made = case[kind] = j.call("POST", "/api/workflows", who, org=org, body={"name": f"Launch {kind}", "description": "Synthetic"}).json()["id"]
+        j.call("PUT", f"/api/workflows/{made}/builder", who, org=org, body={"edges": [], "nodes": [node]})
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:  # In this throwaway database only: a workspace rule that this one runs unasked.
+        db.execute("INSERT INTO approval_policies (org_id, workflow_id, required_approvals, run_types) VALUES (%s, %s, 0, '{execute}')", (org, case["queued"]))
+
+
+def many_workflows(case: dict) -> list[str]:
+    """200 like the queued one. A workflow holds one run at a time, and the plan lets a person make ten, so these are copied."""
+    made = []
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:
+        for n in range(BURST_RUNS):
+            made.append(new := str(uuid4()))
+            copied(db, "workflow_defs", "id", case["queued"], id=new, name=f"Launch queued {n}")
+            copied(db, "approval_policies", "workflow_id", case["queued"], id=str(uuid4()), workflow_id=new)
+    return made
+
+
+def more_people(case: dict) -> list[dict]:
+    """Two more members who read and ask, for the burst."""
+    people = [j.person("member") for _ in range(2)]
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:
+        for who in people:
+            db.execute("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, 'member')", (case["org"], who["id"]))
+    return people
+
+
+def history(case: dict) -> dict:
+    """200 workspaces nobody uses now, each with 50 finished runs copied from a real one, their steps and 40 audit entries."""
+    run, org = case["warm"], case["org"]
+    sql(f"""SET session_replication_role = replica;
+        CREATE TEMP TABLE o AS SELECT gen_random_uuid() AS id, n FROM generate_series(1, {INACTIVE}) n;
+        INSERT INTO organizations SELECT (jsonb_populate_record(NULL::organizations, to_jsonb(t)
+            || jsonb_build_object('id', o.id, 'name', 'Inactive ' || o.n, 'slug', 'inactive-' || o.n || '-' || left(o.id::text, 8)))).* FROM organizations t, o WHERE t.id = '{org}';
+        CREATE TEMP TABLE r AS SELECT gen_random_uuid() AS id, o.id AS org, d FROM o, generate_series(1, 50) d;
+        INSERT INTO workflow_runs SELECT (jsonb_populate_record(NULL::workflow_runs, to_jsonb(t) || jsonb_build_object('id', r.id, 'org_id', r.org,
+            'workflow_id', NULL, 'workflow_version_id', NULL, 'created_at', now() - r.d * interval '1 day'))).* FROM workflow_runs t, r WHERE t.id = '{run}';
+        INSERT INTO workflow_steps SELECT (jsonb_populate_record(NULL::workflow_steps, to_jsonb(t)
+            || jsonb_build_object('id', gen_random_uuid(), 'org_id', r.org, 'run_id', r.id))).* FROM workflow_steps t, r WHERE t.run_id = '{run}';
+        INSERT INTO audit_events SELECT (jsonb_populate_record(NULL::audit_events, to_jsonb(t) || jsonb_build_object('id', gen_random_uuid(), 'org_id', o.id))).*
+            FROM (SELECT * FROM audit_events WHERE org_id = '{org}' LIMIT 40) t, o;
+        ANALYZE;""")
+    return {t: j.rows(f"SELECT count(*)::int AS n FROM {t}")[0]["n"] for t in ("organizations", "workflow_runs", "workflow_steps", "audit_events")}
+
+
+class People:
+    """What everybody does on the fixed clock, and what came of it."""
+
+    def __init__(self, cases: list[dict]) -> None:
+        self.cases, self.asked, self.started, self.leaks, self.lock = cases, [], [], [], threading.Lock()
+        self.reviewers = ThreadPoolExecutor(64)
+
+    def seen(self, case: dict, answer) -> None:
+        for other in self.cases:  # Every page read here is also checked for anyone else's Goal or workspace.
+            if other is not case and (other["goal"] in answer.text or other["org"] in answer.text):
+                with self.lock:
+                    self.leaks.append([case["org"], other["org"], str(answer.url)])
+
+    def reader(self, case: dict, n: int, to: j.Arrivals, people: int = 4):
+        path = (f"/api/goals/objectives/{case['goal']}/progress", "/api/runs", "/api/approvals", "/api/goals")[n // len(self.cases) % 4]
+        members = case["people"][:people]
+        answer = to.ask("GET", path, members[n // (4 * len(self.cases)) % len(members)], case["org"])
+        self.seen(case, answer)
+        return answer
+
+    def ask(self, _to, n: int):
+        case = self.cases[n * 7 % len(self.cases)]
+        who = case["people"][n % len(case["people"])]
+        out = speed.text({**case, "requester": who}, ("simple", "evidence")[n % 2], trace=False)
+        with self.lock:
+            self.asked.append({"kind": ("simple", "evidence")[n % 2], **out})
+        return SimpleNamespace(status_code=200 if out["good"] else f"no good answer: {out['status']}")
+
+    def start(self, to, n: int):
+        case, kind = self.cases[(n // 2) % len(self.cases)], ("approved", "queued")[n % 2]
+        return self.begin(to, case, kind, case[kind])
+
+    def begin(self, to, case: dict, kind: str, workflow: str):
+        """Counted even if its answer never comes. One that needs an approval gets it from someone else after a fixed wait."""
+        entry = {"kind": kind, "org": case["org"], "at": time.time(), "run": None}
+        with self.lock:
+            self.started.append(entry)
+        answer = to.ask("POST", "/api/workflows/execute", case["requester"], case["org"], {"workflow_id": workflow, "parameters": {}})
+        entry["status"] = answer.status_code
+        if answer.status_code in FINE:
+            entry["run"] = answer.json()["run_id"]
+            if kind == "approved":
+                entry["decision"] = self.reviewers.submit(self.decide, case, entry, time.time() + HUMAN_WAIT_S)
+        return answer
+
+    def decide(self, case: dict, entry: dict, due: float) -> None:
+        time.sleep(max(0, due - time.time()))
+        entry["approved_at"] = time.time()
+        try:
+            entry["approval"] = j.call("POST", f"/api/approvals/{entry['run']}/approve", case["reviewer"], org=case["org"], body={}, ok=None).status_code
+        except Exception as lost:  # noqa: BLE001 - an unanswered approval is an error to count
+            entry["approval"] = type(lost).__name__
+
+    def day(self, times: float, seconds: float) -> Requests:
+        lane = Requests()
+        lane.every("read", times * READS_PER_MINUTE / 60, seconds, lambda to, n: self.reader(self.cases[n % len(self.cases)], n, to))
+        lane.every("ask", times * ASKS_PER_MINUTE / 60, seconds, self.ask)
+        lane.every("start", times * STARTS_PER_MINUTE / 60, seconds, self.start)
+        return lane
+
+    def quiet(self, cases: list[dict]) -> Requests:
+        lane = Requests()
+        lane.every("read", QUIET_READS_PER_SECOND, COMPARE_S, lambda to, n: self.reader(cases[n % len(cases)], n, to, 2))  # The same two people both times.
+        return lane
+
+    def sign_in_again(self, stop: threading.Event) -> None:
+        """Sessions last an hour, so everybody gets a new one every half hour, a few a second."""
+        while not stop.wait(SIGN_IN_AGAIN_S):
+            for case in self.cases:
+                for who in (*case["people"], case["reviewer"]):
+                    who["token"] = j.signed_in_again(who)["token"]
+                    if stop.wait(0.5):
+                        return
+
+
+def ended(orgs: list[str]) -> bool:
+    return not j.rows("""SELECT 1 FROM workflow_runs WHERE org_id = ANY(%s::uuid[]) AND status NOT IN
+        ('completed','failed','cancelled','partial_success','verification_inconclusive') AND NOT id = ANY(%s::uuid[]) LIMIT 1""", orgs, WAITING)
+
+
+WAITING: list[str] = []  # Each workspace's Goal waits for its approval throughout: something to read and ask about.
+
+
+def errors(told: dict, started: list[dict]) -> dict:
+    """Every request that wasn't answered properly, an Ask with no usable answer included, over every request."""
+    decided = [s for s in started if "approval" in s]
+    bad = Counter(f"{name} {code}" for name, lane in told.items() for code, n in lane["answers"].items() for _ in range(n) if code not in ("200", "201", "202"))
+    bad.update(f"decide {s['approval']}" for s in decided if s["approval"] not in FINE)
+    sent = sum(lane["scheduled"] for lane in told.values()) + len(decided)
+    return {"requests": sent, "failed": sum(bad.values()), "rate": round(sum(bad.values()) / sent, 5), "which": dict(bad)}
+
+
+def ahead(started: list[dict], state: dict) -> list[dict]:
+    """For each queued run outside the busy workspace: how many runs of each other workspace began while it waited."""
+    began = sorted((state[s["run"]]["began"], s["org"]) for s in started if s["kind"] == "queued" and s["run"] and state[s["run"]]["began"])
+    out = []
+    for s in started:
+        mine = state.get(s["run"]) if s["kind"] == "queued" else None
+        if mine and mine["began"]:
+            passed = Counter(org for at, org in began if mine["created"] < at < mine["began"] and org != s["org"])
+            out.append({"org": s["org"], "waited_s": round(mine["began"] - mine["created"], 3), "most_from_one": max(passed.values(), default=0)})
+    return out
+
+
+def launch(stack, minutes: float) -> None:
+    began = time.time()
+    with ThreadPoolExecutor(4) as pool:
+        cases = list(pool.map(lambda _: j.saved_goal(), range(ACTIVE)))
+        extra = list(pool.map(more_people, cases))
+    stranger = j.person("outsider")
+    j.call("POST", "/api/onboarding/skip", stranger, org=j.workspace(stranger)["id"], ok=None)
+    j.reset_ticket()
+    for case in cases:
+        j.use_up_the_allowance(case)
+        workflows(case)
+        case["people"] = [case["requester"], case["reviewer"]]
+        j.call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"], body={"revisionId": case["revision"]})
+        case["waiting"] = j.runs_of(case)[0]["run_id"]
+        WAITING.append(case["waiting"])
+    j.http.post(f"{j.STUB}/_m2/pace", json=speed.PACE)
+    people = People(cases)
+    warm = Requests()  # One of everything first, so no phase pays for a cold start.
+    warm.due = [(0, "warm", lambda to, _n: people.begin(to, cases[0], "approved", cases[0]["approved"]), 0),
+                (0, "warm", lambda to, _n: people.begin(to, cases[0], "queued", cases[0]["queued"]), 0)]
+    with warm:
+        pass
+    for kind in ("simple", "evidence"):
+        speed.text(cases[0], kind, trace=False)
+    people.started[0]["decision"].result(120)
+    orgs = [c["org"] for c in cases]
+    j.until("the first runs", 120, lambda: ended(orgs))
+    cases[0]["warm"] = people.started[0]["run"]
+    result = j.EVIDENCE["launch"] = {
+        "label": "Synthetic, everything on one CI machine. An engineering test against an approved target, not a promise of capacity.",
+        "minutes": minutes, "full_length": minutes >= 60, "limits": LIMITS, "stand_in_pace_s": speed.PACE,
+        "machine": {"cores": os.cpu_count()}, "rows_after_history": history(cases[0]), "setup_s": round(time.time() - began),
+        "not_measured_here": ["browser", "Voice", "real model and app time", "a worker stopping (its own test)", "a full restore (its own test)"]}
+    loud, quiet, burst = cases[-1], cases[:QUIET], many_workflows(cases[-1])
+    j.save()
+    print("ready", result["setup_s"], result["rows_after_history"], flush=True)
+
+    result["alone"] = lane_alone(people, quiet)
+    stop = threading.Event()
+    threading.Thread(target=people.sign_in_again, args=(stop,), daemon=True).start()
+    first = len(people.started)
+    day = people.day(1, minutes * 60)
+    with j.Cores(stack.api.pid) as cores, day:
+        while day.clock.is_alive():
+            time.sleep(min(60, minutes * 6))
+            print(f"{(time.time() - day.began) / 60:.0f} min, {len(day.done)} answered", flush=True)
+    sustained = people.started[first:]
+    result["sustained"] = {**day.told(), "api_cores": cores.cores}
+    settle(people, sustained)
+    j.until("the sustained runs", DRAIN_S, lambda: ended(orgs), 2)
+    asked = len(people.asked)
+    j.save()
+
+    for case, more in zip(cases, extra):  # A hundred people from here.
+        case["people"] += more
+    first = len(people.started)
+    crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
+    flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
+    with j.Cores(stack.api.pid) as cores, crowd, watch:
+        time.sleep(15)
+        with flood:
+            time.sleep(20)
+            tried = j.attempts(cases[1], stranger, cases[1]["waiting"])
+    began = time.time()
+    crowded = people.started[first:]
+    result["burst"] = {**crowd.told(), "flood": flood.told()["start"], "quiet": watch.told()["read"], "api_cores": cores.cores}
+    settle(people, crowded)
+    j.until("the burst's runs", DRAIN_S, lambda: ended(orgs), 1)
+    result["burst"]["drained_after_s"] = round(time.time() - began, 1)
+    stop.set()
+    report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
+
+
+def lane_alone(people: People, quiet: list[dict]) -> dict:
+    with people.quiet(quiet) as lane:
+        pass
+    return lane.told()["read"]
+
+
+def settle(people: People, started: list[dict]) -> None:
+    for entry in started:
+        if "decision" in entry:
+            entry.pop("decision").result(180)
+
+
+def report(result, people, cases, sustained, crowded, asked, loud, stranger, tried) -> None:
+    orgs = [c["org"] for c in cases]
+    everything = [r for r in j.rows("""SELECT r.id::text AS run_id, r.org_id::text AS org, r.status, extract(epoch FROM r.created_at)::float AS created,
+        extract(epoch FROM r.completed_at)::float AS completed, (SELECT extract(epoch FROM min(s.started_at))::float FROM workflow_steps s WHERE s.run_id = r.id) AS began
+        FROM workflow_runs r WHERE r.org_id = ANY(%s::uuid[])""", orgs) if r["run_id"] not in WAITING]
+    state = {r["run_id"]: r for r in everything}
+    known = {s["run"] for s in people.started if s["run"]}
+    after = {"sustained": sustained, "burst": crowded}
+    for name, started in after.items():
+        decided = [s for s in started if s.get("approval") in FINE and state[s["run"]]["began"]]
+        done = [s for s in decided if state[s["run"]]["completed"]]
+        told = {k: v for k, v in result[name].items() if isinstance(v, dict) and "answers" in v}
+        waits = ahead(started, state)
+        result[name].update(
+            errors=errors(told, started),
+            approval_to_first_step=j.spread([state[s["run"]]["began"] - s["approved_at"] for s in decided]),
+            approval_to_result=j.spread([state[s["run"]]["completed"] - s["approved_at"] for s in done]),
+            queued_wait=j.spread([w["waited_s"] for w in waits if w["org"] != loud["org"]]),
+            busy_workspace_wait=j.spread([w["waited_s"] for w in waits if w["org"] == loud["org"]]),
+            most_runs_of_one_workspace_ahead=max((w["most_from_one"] for w in waits if w["org"] != loud["org"]), default=0))
+    for name, asks in (("sustained", people.asked[:asked]), ("burst", people.asked[asked:])):
+        result[name]["ask_times"] = {kind: {leg: j.spread([a[leg] for a in asks if a["kind"] == kind and a["good"]]) for leg in ("useful_s", "complete_s")}
+                                     for kind in ("simple", "evidence")}
+    result["asks_without_a_good_answer"] = [{k: a.get(k) for k in ("kind", "status", "error", "said")} for a in people.asked if not a["good"]][:20]
+    ratio = result["quiet_beside_busy_p95_ratio"] = round(result["burst"]["quiet"]["from_due"]["p95_s"] / result["alone"]["from_due"]["p95_s"], 2)
+
+    sent = Counter(w["connection_id"] for w in j.fixture()["writes"])
+    receipts, wrong = defaultdict(list), []
+    for r in j.rows("SELECT org_id::text AS org, authority_run_id::text AS run, status, dispatch_committed_at IS NOT NULL AS committed FROM write_invoke_idempotency WHERE org_id = ANY(%s::uuid[])", orgs):
+        receipts[r["run"]].append([r["org"], r["status"], r["committed"]])
+    approved = {s["run"]: s["org"] for s in people.started if s["kind"] == "approved" and s["run"]}
+    for run, org in approved.items():
+        if receipts.get(run) != [[org, "completed", True]]:
+            wrong.append([run, state[run]["status"], receipts.get(run)])
+    extra = [run for run in receipts if run not in approved]
+    per_case = {c["org"]: [sent.get(c["connection"], 0), sum(org == c["org"] for org in approved.values())] for c in cases}
+    faults = {c["org"]: found for c in cases if (found := j.charge_faults(
+        [r for r in j.all_runs(c)], j.charges_of(c)))}
+    result["counted"] = {"runs_started": len(people.started), "runs_kept": len(everything), "by_status": dict(Counter(r["status"] for r in everything)),
+                         "never_told_to_anyone": [r["run_id"] for r in everything if r["run_id"] not in known], "answered_but_missing": sorted(known - set(state)),
+                         "changes_sent": sum(sent.values()), "approved_runs": len(approved), "receipts_not_exactly_one": wrong, "receipts_of_no_approved_run": extra,
+                         "charge_faults": faults, "seen_from_another_workspace": people.leaks[:10]}
+    j.save()
+    print(json.dumps({k: v for k, v in result.items() if k != "limits"}, indent=1), flush=True)
+
+    everyone = [result["alone"], result["sustained"]["read"], result["burst"]["read"], result["burst"]["quiet"]]
+    j.EVIDENCE["checks_kept_going"] = missed = []
+
+    def mark(name: str, passed: bool, detail=None) -> None:  # Every mark is judged, also after one is missed.
+        try:
+            j.check(name, passed, detail)
+        except BaseException:  # noqa: BLE001 - raised again below
+            missed.append(name)
+    lanes = [lane for part in ("sustained", "burst") for lane in result[part].values() if isinstance(lane, dict) and "sent_late" in lane] + [result["alone"]]
+    mark("the_schedule_was_kept", all(x["sent"] == x["scheduled"] and x["sent_late"] <= 0.01 * x["scheduled"] for x in lanes), [[x["scheduled"], x["sent"], x["sent_late"]] for x in lanes])
+    mark("pages_were_read_in_time", all(r["from_due"]["p95_s"] <= LIMITS["read_p95_s"] and r["from_due"]["p99_s"] <= LIMITS["read_p99_s"] for r in everyone), [r["from_due"] for r in everyone])
+    mark("an_approved_run_began_in_time", result["sustained"]["approval_to_first_step"].get("p95_s", 99) <= LIMITS["approval_to_first_step_p95_s"], result["sustained"]["approval_to_first_step"])
+    mark("a_quiet_workspace_stayed_quick_beside_the_busy_one", ratio <= LIMITS["quiet_beside_busy_p95_ratio"], [ratio, result["alone"]["from_due"], result["burst"]["quiet"]["from_due"]])
+    mark("no_queued_run_waited_for_two_from_one_other_workspace", all(result[p]["most_runs_of_one_workspace_ahead"] <= LIMITS["own_runs_ahead_per_other_workspace"] for p in after), {p: result[p]["queued_wait"] for p in after})
+    mark("few_enough_errors_all_through", result["sustained"]["errors"]["rate"] <= LIMITS["sustained_error_rate"], result["sustained"]["errors"])
+    mark("few_enough_errors_in_the_burst", result["burst"]["errors"]["rate"] <= LIMITS["burst_error_rate"], result["burst"]["errors"])
+    counted = result["counted"]
+    mark("no_run_was_lost_and_every_one_finished", not counted["answered_but_missing"] and set(counted["by_status"]) == {"completed"}, counted["by_status"])
+    mark("each_approved_run_made_one_change_with_one_receipt", not wrong and not extra and all(a == b for a, b in per_case.values()), [wrong[:5], extra[:5], per_case])
+    mark("each_run_was_charged_once", not faults, faults)
+    mark("nobody_saw_another_workspace", not people.leaks and j.told(tried) and j.runs_of(cases[1])[0]["status"] == "pending_approval", [people.leaks[:5], {k: v["status"] for k, v in tried.items()}])
+    assert not missed, missed
