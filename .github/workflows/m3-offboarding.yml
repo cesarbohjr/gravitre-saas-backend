@@ -1,7 +1,7 @@
 # M3: an owner deletes a workspace that did real work. Only who did what may be left, for 90 days (a proposed default,
 # not a production policy). A backup from before is restored beside it and must not bring the workspace back.
 # Disposable stack, no hosted service.
-# Run again: the first try stopped in its own set-up, before any check.
+# Run again: the second try found the partner's own two audit entries, which the test now checks row by row.
 name: M3 workspace deletion and restore
 on:
   push:
