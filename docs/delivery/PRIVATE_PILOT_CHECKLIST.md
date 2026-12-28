@@ -91,3 +91,7 @@ A desktop pass is not a phone pass, and a Chrome pass is not a Firefox pass. Do 
    > If an app doesn't confirm a change, it may or may not have gone through. Check the record in that app before you run it again. How well Gravitre can confirm a change depends on the app.
 
 The draft does not mention the private pilot, remove any app, or change what is said about reading. It does not add a Freshservice page.
+
+## Mandatory hands-on checkpoint before the pilot
+
+The pilot remains **NOT OPEN**. M2 is certified only for the independently accepted synthetic engineering scope. After separately authorized deployment and before any pilot access, Front must pass both desktop screen-reader pairings, Desktop must pass signed install and update with session retention, and Voice must complete the applicable device checks under their original criteria (including 300 ms p95 for interruption). Keep all deferred outcomes unpassed until verified. Integration records exact-build results and obtains independent review before pilot opening. No production change, paid use, or live data is authorized by this record. See [the M2 decision](m1-gap-ledger.md#m2-certified-for-the-engineering-scope-only--2026-12-28-utc).

@@ -2855,3 +2855,15 @@ Every requirement in the Master Plan M2 section, mapped to its evidence. Updated
 - This counts as independent engineering review. It does not replace hands-on results or customer acceptance.
 
 Live-provider checks stay DEFERRED until an authorized deployment and are not counted here. This does not reopen M1 or authorize a release.
+
+## M2 certified for the engineering scope only · 2026-12-28 UTC
+
+Cesar approved moving the three hands-on categories to a mandatory post-deployment, pre-private-pilot checkpoint and requested M2 certification based on engineering. **M2 engineering is certified for the independently accepted synthetic scope only** on commit `0d95fd0a9d2b8c1859db04ab740bab5c32cb9f27`, tree `ab7302339a73c1f9b91c2e01c7b576ab3b36db23`. The independent engineering acceptance, all 12 joined journeys and the 42 verified original artifacts are recorded above. The review's earlier withholding of full M2 sign-off remains accurate for the prior scope. This entry does not mark hands-on checks passed, certify customer readiness, authorize deployment, or open the pilot.
+
+| Required after separately authorized deployment and before opening the pilot | Owner | Status |
+|---|---|---|
+| M2-16b: G1–G7 with NVDA + Chrome on Windows and VoiceOver + Safari on macOS | Front | DEFERRED, NOT RUN |
+| M2-17: signed Desktop install and update on in-scope clean machines, with session retention | Desktop | DEFERRED, NOT RUN |
+| M2-19: all applicable real-device Voice checks, retaining original criteria and including the existing 300 ms p95 interruption threshold | Voice | DEFERRED; no new pass |
+
+Integration must link results to the exact deployed build and obtain independent readback before the private pilot opens. Use isolated tests with synthetic data unless separately authorized. Paid provider tests and production changes still need separate approval. The broader-launch accessibility pairings remain NOT RUN. See [the private pilot checklist](PRIVATE_PILOT_CHECKLIST.md#mandatory-hands-on-checkpoint-before-the-pilot).
