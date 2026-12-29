@@ -1,10 +1,9 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Twenty-fifth trial, one build. Pages on a server of their own removed about half the slowdown (trial 24); the rest is mostly waiting
-# for database answers. Which layer slows: Postgres, its REST server, the gateway before it, or the disk? (stages.py, layers)
-# Each machine runs the scored profile first, with one server, as always. After the marks, it repeats the idle part and the burst
-# four times: pages apart, together, together, apart (M2_PAGES_APART). So both ways are compared on one machine. That part is
-# reported and never scored. The 1.50x limit and every other mark are unchanged.
+# Twenty-sixth trial, one build: the process that only answers page reads (GRAVITRE_SERVES=pages) against one server.
+# Each machine runs the scored profile first, with that process beside the main one. Then it repeats the idle part and the burst four
+# times: page server, one server, one server, page server. The rule was set before the run, in docs/delivery/m1-gap-ledger.md, and
+# scripts/ci/m2/page_server_verdict.py applies it to the four machines' evidence. The 1.50x limit and every other mark are unchanged.
 # The scheduled source check is timed to fall in the steady part, not in either part whose p95 are compared.
 name: M3 launch load
 on:
@@ -54,6 +53,7 @@ jobs:
       - name: Run the journey
         env:
           M2_CHAT: live
+          M2_PAGES_SERVER: '1'
           M2_PAGES_APART: '1'
         run: bash scripts/ci/m2/run.sh launch 3
       - if: always()
