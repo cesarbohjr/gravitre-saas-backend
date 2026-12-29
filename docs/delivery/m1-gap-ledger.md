@@ -3686,8 +3686,51 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 
 **Change, accepted by the independent AI reviewer (reviews 53 and 54); its CI is open.** In the search that was failing, a chat without a chosen agent is limited to documents assigned to no agent and no department. Other searches in a workspace don't all follow this rule yet; see the decision below. Leaving the limit out would have shown documents kept to one agent or department. A failed lookup is now logged as a warning. The rarely used word search that stands in when embeddings don't fit is limited the same way, for real agents too, and skips deleted sources. The scorecard now plants one shared document and one kept to an agent: the first must reach the model at least once in each half and the second never. That doesn't show every answer got it. Paths: `backend/app/rag/department.py`, `backend/app/rag/retrieval.py`, `backend/app/services/rag_service.py`, `backend/app/services/unified_retrieval_service.py`, `scripts/ci/m2/speed.py`, `scripts/ci/m2/stubs.py`.
 
-**Decision needed (founder):** whether assigning a document to an agent or department only steers which answers use it, or also limits which people may read it. Search inside a workspace treats it as the first in some places and closer to the second in others; the rule should be one.
+**Decided (founder, 2026-12-29, confirmed in answer to the question this entry asked):** assigning a document to an agent or department is an access restriction, not a hint. A document for everyone gets an explicit *Workspace shared* setting. Choosing an agent in Chat never gives a person access they didn't have. One rule, enforced on the server in every place documents can be found or read; two clear choices in the product; owners see what would change before rollout; no production permission changes. **OPEN.** First the normal and the fallback search, with a test in which an authorized person does get the restricted document. A product-wide rollout waits until the effect on existing assignments is documented.
 
 **Effect on the load gate:** a working search adds work to each chat. The next matched trial has to include it, and no earlier trial covers it.
 
-**Next:** read the processor profile ([52477363959](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52477363959)); choose one speed change; rerun the scorecard and a matched trial.
+**Next:** see the profile below.
+
+### Speed scorecard on `e69acb0f`, with working document search: PASS (2026-12-29)
+
+[Run 52480188290](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52480188290), artifact `18129286229`, tree `319bbf90`: all 7 checks passed. Synthetic, on one CI machine, with stand-in models and apps; not a device, provider, capacity or acceptance result.
+
+| Seconds from the moment due, p50 / p95 | Quiet | Beside a busy workspace | Good |
+|---|---|---|---|
+| Simple text: useful | 1.47 / 1.72 | 1.47 / 1.81 | 20 of 20, 20 of 20 |
+| Simple text: complete | 2.12 / 2.57 | 2.22 / 2.60 | same |
+| Evidence text: useful | 2.97 / 3.41 | 3.16 / 3.85 | 20 of 20, 20 of 20 |
+| Evidence text: complete | 3.47 / 3.91 | 3.80 / 4.44 | same |
+| Voice evidence: useful audio (server time only) | 1.62 / 1.84 | 1.75 / 2.23 | 20 of 20, 20 of 20 |
+| Approval → first action (p50, largest) | 0.07, 0.21 | 0.10, 0.44 | 6 of 6, 6 of 6 |
+| First action → verified result (p50, largest) | 2.83, 3.41 | 2.82, 3.81 | same |
+
+- Nothing timed out and nothing was sent late. The five seconds of simulated human wait are kept apart.
+- Documents: the shared one was in 100 model requests in the quiet phase and 98 beside the busy workspace, with no failed search. The one kept to an agent was in none. The run keeps totals, not a split between Chat and Voice. It covers answers without a chosen agent, not every way into a document, and it doesn't show an authorized person getting the restricted one.
+- The administrators' question endpoint (ECO-002, ECO-003) answered 10 of 10, about 1.1 s each; every step of routing and context assembly was timed. Two steps, `knowledge_route` and `unified_retrieval`, take a steady 0.5 s each and make up nearly all of it. They deserve a look.
+
+**A chat's startup, ranked** (354 chats in the profiled runs; median 137 database calls, 52 of them exact repeats, 89 in the first second):
+
+| Group | Calls in the first second | Needed before the first useful text? |
+|---|---|---|
+| Sign-in, membership, billing gate | about 5 | Yes. Unchanged. |
+| The conversation's saved state, read and written again | about 20 | Partly. It also holds pending confirmations, so a shared copy isn't safe as it stands. |
+| Workspace settings and model policy | about 13 | Once. The repeats are avoidable but small: trial 13's estimate was 17 of 178 calls safe to share, some 4% of the processor. Not tried in a trial. |
+| Tools, connectors, documents, memory, knowledge | about 25 | Mostly. Already side by side. |
+| Learned hints, past outcomes, suggestions | about 17 | No, optional. |
+| Audit records | about 6 | No, but they must be kept. |
+
+### M3A load: what the processor profile shows, and the next change (2026-12-29) · diagnostic, not a score
+
+[Run 52477363959](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52477363959) on `f1bbd9e2`: two runs with a profiler, which slows the API. Quiet-read p95 went from 42 to 79 ms (1.88×) and from 33 to 42 ms (1.27×); neither counts as a result.
+
+- No single piece of code dominates. Of 9,722 samples, about 38% are the many small database calls themselves, spread over chats, pages and run starts; a chat's own Python is about 19%.
+- Most of a slow read's extra time is inside its own database calls, on our side. One process runs one thread's Python at a time, and a page asks 1 to 21 short questions in a row (the Goal page 17 to 21, approvals 15, the run list 3 to 6). After each, it queues behind chats that ask 121 to 201 each, usually up to 8 and at most 12 at once in their first second.
+- Tried in the same local replay and dropped: fewer lock hand-offs per call (about 5% better), a cap on one chat's parallel calls (about 20%). Considered and dropped without a trial: one shared copy of settings within a turn (few calls, and it widens a read-then-save race).
+
+**Change (one):** while a page is being waited for, a typed chat holds its next piece of background work back before it takes a thread, for at most 50 ms a piece and 150 ms a turn. Voice doesn't take part. Permission, approval and billing checks are unchanged by this. In the replay, whose chats ask up to 38 things at once and so are harsher than the measured ones, a page's p95 went from about 56 to 44 ms beside one opening chat and from about 195 to 70 ms beside four; the openings changed by a few milliseconds. The first version held threads that pages need; the independent AI reviewer found that (review 55) and it was redesigned. Paths: `backend/app/core/page_first.py`, `io_pool.py`, `backend/app/main.py`, `backend/app/routers/assistant.py`.
+
+**A difference between the tests and production, found while reading the profile:** the CI stack runs with `UNIFIED_TURN_LIVE_ENABLED` unset (off), while `GRAVITRE_3_0_RELEASE_BASELINE.md` records it on in production. So the load and speed trials so far exercise a different Chat path from the documented one. They stay valid as comparisons with each other. Before the 60-minute run, the setting must be chosen for the candidate and the short runs must pass with it.
+
+**Next:** trial 19, a matched comparison of `e69acb0f` and this change, three runs each, now with a shared and a restricted document in every workspace of both, reporting quiet reads and the time a chat's answer takes.

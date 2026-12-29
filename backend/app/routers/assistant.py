@@ -32,6 +32,7 @@ from app.billing.service import (
 from app.config import Settings, get_settings
 from app.core.io_pool import run_io
 from app.core.logging import get_logger
+from app.core.page_first import gave_way_ms, this_is_a_typed_chat
 from app.services.ai_guardrails import (
     AIBudgetExceededError,
     AIContentFlaggedError,
@@ -893,7 +894,7 @@ def _build_stream(
             elapsed_ms = int((time.monotonic() - start_ms) * 1000)
             perf.stop("total_response")
             perf.mark("final_response", elapsed_ms)
-            perf.log_summary(org_id=org_id, conversation_id=conversation_id, mode=mode)
+            perf.log_summary(org_id=org_id, conversation_id=conversation_id, mode=mode, gave_way_ms=gave_way_ms())
             # This response is assembled from the existing roster without an
             # LLM call. There are no provider tokens to bill or estimate.
             asyncio.create_task(
@@ -1208,7 +1209,7 @@ def _build_stream(
         elapsed_ms = int((time.monotonic() - start_ms) * 1000)
         perf.stop("total_response")
         perf.mark("final_response", elapsed_ms)
-        perf.log_summary(org_id=org_id, conversation_id=conversation_id, mode=mode)
+        perf.log_summary(org_id=org_id, conversation_id=conversation_id, mode=mode, gave_way_ms=gave_way_ms())
         await _bill_measured_calls(measured_calls, complete.message_id if complete else None)
         if not measured_calls.calls and complete is not None:
             logger.warning("assistant_model_usage_unmetered org_id=%s message_id=%s", org_id, complete.message_id)
@@ -1354,6 +1355,8 @@ async def assistant_chat(
 
     if not body.messages:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="messages is required")
+    if not body.spoken_mode:
+        this_is_a_typed_chat()
 
     # Latest user message drives tool retrieval + the completion prompt.
     last_user = ""

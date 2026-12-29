@@ -31,6 +31,7 @@ from functools import partial
 from typing import Any, Callable, TypeVar
 
 from app.core.logging import get_logger
+from app.core.page_first import PagesFirstPool
 
 logger = get_logger(__name__)
 
@@ -51,7 +52,7 @@ def get_io_pool() -> ThreadPoolExecutor:
     global _POOL
     if _POOL is None:
         size = _resolve_size()
-        _POOL = ThreadPoolExecutor(max_workers=size, thread_name_prefix="gravitre-io")
+        _POOL = PagesFirstPool(max_workers=size, thread_name_prefix="gravitre-io")
         cpus = os.cpu_count() or 1
         # Kept because this log is what disproved the sizing rationale above:
         # it reported cpu_count=48 / default_executor_would_be=32 in production.
