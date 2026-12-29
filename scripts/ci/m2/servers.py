@@ -254,6 +254,50 @@ def a_source_stops_working(owner: dict, org: str, first: str, second: str, other
         device.close()
 
 
+def only_an_operator_can_settle(owner: dict, org: str, first: str, second: str, other: tuple[dict, str]) -> None:
+    """A problem in another workspace that only the platform's own people can settle: both servers look for it by themselves."""
+    out = j.EVIDENCE["servers"]["an_operators_problem"] = {}
+    kind, admin = "synthetic_drill_" + j.uuid4().hex[:8], joined(org, "opsadmin")
+    write("UPDATE organization_members SET role = 'admin' WHERE org_id = %s AND user_id = %s", org, admin["id"])
+    write("INSERT INTO platform_admins (user_id, email) VALUES (%s, %s)", owner["id"], owner["email"])
+    laptop, phone = Device(first, owner, org), Device(second, owner, org)
+    colleague, customer = Device(second, admin, org), Device(first, other[0], other[1])
+
+    def saved() -> list[dict]:
+        return j.rows("SELECT id::text, user_id::text, org_id::text, entity_type, is_read FROM notifications WHERE body LIKE %s ORDER BY created_at", f"%{kind.replace('_', ' ')}%")
+
+    def shown(where: str, who: dict = owner, home: str = org) -> list[list]:
+        ours = {row["id"] for row in saved()}
+        return [[n["id"], n["is_read"]] for n in inbox(where, who, home)["notifications"] if n["id"] in ours]
+
+    write("INSERT INTO billing_safety_alerts (dedupe_key, org_id, kind) VALUES (%s, %s, %s)", kind, other[1], kind)
+    j.until("the operator's two devices to hear", 30, lambda: saved() and all(d.told("new", saved()[0]["id"]) for d in (laptop, phone)))
+    time.sleep(12)  # Each server looks at least twice more.
+    one = saved()[0]["id"]
+    out["opened"] = {"saved": saved(), "laptop": laptop.told("new", one), "phone": phone.told("new", one), "shown": [shown(first), shown(second)]}
+    j.check("an_operators_problem_is_told_once_on_each_of_their_devices", [(r["user_id"], r["org_id"], r["entity_type"], r["is_read"]) for r in saved()] == [(owner["id"], org, "operator_problem", False)]
+            and [laptop.told("new", one), phone.told("new", one)] == [1, 1] and out["opened"]["shown"] == [[[one, False]]] * 2, out["opened"])
+    out["others"] = {"another_admin_there": [list(colleague.heard), shown(second, admin)], "the_workspace_it_is_about": [list(customer.heard), shown(first, *other)]}
+    j.check("no_customer_or_workspace_admin_hears_of_it", all(x == [[], []] for x in out["others"].values()), out["others"])
+
+    time.sleep(50)  # A notice under a minute old isn't taken for settled: another server may have seen what this one hasn't yet.
+    write("UPDATE billing_safety_alerts SET resolved_at = now() WHERE dedupe_key = %s", kind)
+    j.until("both devices to hear it is settled", 40, lambda: laptop.told("read", one) and phone.told("read", one))
+    out["settled"] = [saved(), shown(first), shown(second)]
+    j.check("once_settled_it_asks_for_nothing", [r["is_read"] for r in saved()] == [True] and shown(first) == shown(second) == [[one, True]], out["settled"])
+
+    write("UPDATE billing_safety_alerts SET resolved_at = NULL WHERE dedupe_key = %s", kind)
+    j.until("both devices to hear it opened again", 30, lambda: len(saved()) == 2 and all(d.told("new", saved()[1]["id"]) for d in (laptop, phone)))
+    again = saved()
+    write("DELETE FROM platform_admins WHERE user_id = %s", owner["id"])
+    j.until("both devices to hear they are gone", 30, lambda: all(d.told("deleted", again[1]["id"]) for d in (laptop, phone)))
+    out["again_then_no_longer_an_operator"] = [again, saved(), shown(first), shown(second)]
+    j.check("opened_again_it_is_news_and_goes_with_the_role", [r["is_read"] for r in again] == [True, False] and saved() == shown(first) == shown(second) == [], out["again_then_no_longer_an_operator"])
+    write("UPDATE billing_safety_alerts SET resolved_at = now() WHERE dedupe_key = %s", kind)
+    for device in (laptop, phone, colleague, customer):
+        device.close()
+
+
 def values(said, at: str = "") -> dict:
     """Every single value of an answer, by where it is."""
     if isinstance(said, (dict, list)):
@@ -389,6 +433,7 @@ def servers(stack) -> None:
 
     bell(owner, org, first, second)
     a_source_stops_working(owner, org, first, second, (others, other))
+    only_an_operator_can_settle(owner, org, first, second, (others, other))
 
     # The messenger is gone. Nothing remembered may be used, so even a removal nobody is told about counts at once.
     away = joined(org, "away")

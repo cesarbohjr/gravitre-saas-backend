@@ -208,7 +208,7 @@ def phase(answering: dict, goals: list[dict], counts: dict) -> dict:
     return out
 
 
-ROUTED = 10
+ROUTED = 25  # Enough for a p95 (MIN_SAMPLES).
 LEGS = ("first_byte_s", "first_text_s", "useful_s", "complete_s", "first_audio_s", "useful_audio_s", "last_audio_s", "plan_ready_s", "start_s",
         "human_wait_s", "approval_to_first_action_s", "first_action_to_result_s", "machine_s")
 
@@ -343,14 +343,19 @@ def speed(stack, goals: int) -> None:
     result["ask_intelligence"] = [asked(answering) for _ in range(ROUTED)]
     result["steps"]["ask_intelligence"], seen = steps(logged()[seen:]), len(logged())
     j.EVIDENCE["speed_phases"] = ["alone"]
-    seconds = 4 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 20 * goals + 30
+    seconds = 4 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 20 * goals + 3 * ROUTED + 30
     reads, runs = j.busy_work(loud, seconds)
     with reads, runs:
         time.sleep(3)
         began = time.time()
         result["beside_busy"] = {name: card(got) for name, got in phase(answering, beside, counts).items()}
-    result["steps"]["beside_busy"] = steps(logged()[seen:])
-    result["searches"]["beside_busy"] = {**searches(logged()[seen:]), **papers(began)}
+        read = papers(began)
+        # The same questions while the other workspace is busy. Its own work never takes the long router.
+        asks, result["ask_intelligence_beside_busy"] = len(logged()), [asked(answering) for _ in range(ROUTED)]
+        result["steps"]["ask_intelligence_beside_busy"] = steps(logged()[asks:])
+        result["still_busy_after_asks"] = time.time() < began + seconds - 3
+    result["steps"]["beside_busy"] = steps(logged()[seen:asks])
+    result["searches"]["beside_busy"] = {**searches(logged()[seen:asks]), **read}
     result["busy"] = {**reads.told(), **runs.told()}
     result["who_reads"] = who_reads(answering)  # Last, because it takes the embeddings away.
     j.save()
@@ -358,10 +363,10 @@ def speed(stack, goals: int) -> None:
     both = [result[p] for p in ("alone", "beside_busy")]
     j.check("every_attempt_was_counted", all(p[k]["attempts"] == n for p in both for k, n in (
         ("text_simple", counts["text"]), ("text_evidence", counts["text"]), ("voice_evidence", counts["voice"]), ("approved_work", goals))), both)
-    routed = result["steps"]["ask_intelligence"]
-    j.check("the_router_and_its_context_were_timed", all(a["status"] == 200 for a in result["ask_intelligence"]) and all(
-        routed.get(k, {}).get(t, {}).get("n") == ROUTED for k, t in (("routing", "route_total"), ("context", "context_assembly_total"))),
-        [result["ask_intelligence"], routed])
+    names = ("ask_intelligence", "ask_intelligence_beside_busy")
+    j.check("the_router_and_its_context_were_timed", result["still_busy_after_asks"] and all(a["status"] == 200 for n in names for a in result[n]) and all(
+        result["steps"][n].get(k, {}).get(t, {}).get("n") == ROUTED for n in names for k, t in (("routing", "route_total"), ("context", "context_assembly_total"))),
+        [[result[n], result["steps"][n]] for n in names])
     # A search that fails leaves the answer without documents, and nothing else in it says so.
     j.check("answers_searched_the_documents", all(p["PAPER-SHARED"] and not any(n for k, n in p.items() if not k.startswith("PAPER")) for p in result["searches"].values()),
             result["searches"])
