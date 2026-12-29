@@ -1,8 +1,7 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Eighteenth try, a matched comparison: the same case, script, clock, Redis and settings, three times each, one API process;
-# only backend/app differs. "before" is trial 17's "after". "after" also moves eight reads a chat makes, and the memory
-# expiry check, off the API's event loop. Both now also record what the database worked on, and what it waited for if it freezes.
+# Not a trial: two runs of this commit with a processor profile of the burst, to find what a quiet read waits behind. The
+# profiler slows the API, so the ratio of these runs is not a result. Trial 18 was run 52473970764.
 name: M3 launch load
 on:
   push:
@@ -18,8 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [before, after]
-        turn: [1, 2, 3]
+        app: [look]
+        turn: [1, 2]
     name: ${{ matrix.app }} ${{ matrix.turn }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -51,7 +50,7 @@ jobs:
           set-host: true
       - name: Run the journey
         env:
-          M2_APP_FROM: ${{ matrix.app == 'before' && '1c76b7f998576f2af9311fd4230bb669f623b5fe' || '' }}
+          M2_LOOK: '1'
         run: bash scripts/ci/m2/run.sh launch 3
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
