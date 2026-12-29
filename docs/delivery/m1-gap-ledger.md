@@ -4104,3 +4104,15 @@ Within the limit: scored 4 of 4, page server repeats 4 of 8, one server 0 of 8. 
 Recommended: A. Prices are from search results on 2026-12-29 (AWS from a third-party list), not from a bill, and are confirmed before anything is rented.
 
 Review 80 (independent AI reviewer): trial 26's numbers recomputed from the raw evidence and accepted, one sentence corrected; the first version of this plan rejected, and the control, the added ms, the single arm, the rule and the spending limit come from that.
+
+### M3A step 5: a source that stops working, one notice for its admins (2026-12-29) · OPEN until the two-server run
+
+**Found while tracing it.** The "Source needs attention" notice in Chat's guidance could never be made: it needed a signal of a kind nothing produces. It is removed; the suggestion in Chat stays. The one that does run is `notify_source_attention`, told by the source check to owners and admins. It is now the only one.
+
+**What changed.** One ID per source, person and time it fails, so two servers or a check cut short tell nobody twice. Told at the second failed check in a row, before the state is saved, and tried again if nobody could be told. Marked read on every good check and when the source is deleted. Sources already failing when this is released aren't told again.
+
+**Two faults in the check itself.** A source where nothing answers stayed on "syncing" with no notice, and one that answered with an error (HTTP 5xx, a refused key) was saved as connected. Both are now failing. A fault in our own database while looking up a linked connector leaves the source as it was. After release, sources that were wrongly shown as connected will show as failing at their next check; no stored state is changed by a migration.
+
+**Limits.** If a good check lands between two overlapping failed ones, an admin can hear twice. If a slow failed check saves after another server's good one, a failure that then goes on isn't told until a good check; the Sources page still shows it. If one admin's notice can't be saved and another's can, the first isn't tried again. A source checked rarely is told about one interval later. A person who switched the bell off for this gets no live message, but the notice is still saved in their list.
+
+Reviews 81 and 82 (independent AI reviewer): rejected with three faults, all fixed, then accepted.

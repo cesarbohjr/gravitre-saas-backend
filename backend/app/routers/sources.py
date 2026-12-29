@@ -15,6 +15,7 @@ from app.auth.dependencies import get_current_user, get_environment_context, get
 from app.config import Settings, get_settings
 from app.core.crypto import decrypt_value, encrypt_value, mask_value
 from app.core.errors import error_detail
+from app.core.logging import get_logger
 from app.data.connection_service import ConnectionTestError, config_from_encrypted_blob, discover_schema, run_connection_test
 from app.data.query_layer import natural_language_query, suggest_exploration_questions
 from app.data.source_registry import (
@@ -35,6 +36,7 @@ from app.services.source_sync_service import (
 from app.workflows.audit import write_audit_event
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])
+logger = get_logger(__name__)
 
 
 class SourceCreateRequest(BaseModel):
@@ -536,6 +538,12 @@ def delete_source_route(
     from app.services.memory_source_liveness import invalidate_org_retrieval_cache
 
     invalidate_org_retrieval_cache(org_id, reason="source.deleted")
+    from app.services.ops_notifications import settle_source_attention
+
+    try:
+        settle_source_attention(client, org_id=org_id, source_id=str(source_id))
+    except Exception as exc:  # noqa: BLE001 - it is deleted either way
+        logger.warning("source_attention_settle_failed source_id=%s error=%s", source_id, type(exc).__name__)
     write_audit_event(
         client,
         org_id=org_id,
@@ -560,7 +568,7 @@ async def sync_source_route(
     client = shared_service_client(settings, create_client)
     source = (
         client.table("rag_sources")
-        .select("id, org_id, status, metadata, type, connection_string_encrypted, tables_count, last_sync_at, environment")
+        .select("id, org_id, name, status, metadata, type, connection_string_encrypted, tables_count, last_sync_at, environment")
         .eq("org_id", org_id)
         .eq("environment", environment_name)
         .eq("id", str(source_id))

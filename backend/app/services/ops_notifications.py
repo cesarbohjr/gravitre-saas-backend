@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
 from app.core.logging import get_logger
@@ -71,7 +72,9 @@ def _notify(
     entity_type: str | None = None,
     entity_id: str | None = None,
     cta_label: str = "Open in Gravitre",
+    once: str | None = None,
 ) -> int:
+    """``once`` names what this is about: saying it again, from here or another server, reaches nobody twice."""
     sent = 0
     for uid in user_ids:
         try:
@@ -85,6 +88,7 @@ def _notify(
                 entity_ref={"entity_type": entity_type, "entity_id": entity_id, "result_url": url},
                 channel_hints={"bell": True, "email": True, "slack": True},
                 email_context={"kind": "notice", "cta_label": cta_label},
+                delivery_id=str(uuid5(NAMESPACE_URL, f"gravitre:{once}:{uid}")) if once else None,
             ):
                 sent += 1
         except Exception as exc:  # noqa: BLE001
@@ -97,12 +101,10 @@ def notify_source_attention(
     *,
     org_id: str,
     source: dict[str, Any],
-    previous_status: str | None,
     error: str | None,
+    failing_since: str,
 ) -> int:
-    """Tell admins once when a source goes from working to failing."""
-    if str(previous_status or "").lower() == "error":
-        return 0
+    """Tell admins that a source stopped working, once each time it does. ``failing_since`` is the last check that found it working."""
     name = str(source.get("name") or "A source").strip() or "A source"
     detail = (error or "The last sync could not finish.").strip()
     return _notify(
@@ -116,7 +118,19 @@ def notify_source_attention(
         entity_type="source",
         entity_id=str(source.get("id") or "") or None,
         cta_label="Open Sources",
+        once=f"source:{org_id}:{source.get('id')}:{failing_since}",
     )
+
+
+def settle_source_attention(client: Any, *, org_id: str, source_id: str) -> int:
+    """The source works again or was deleted: nobody needs to look at it any more."""
+    from app.services.notification_live_bus import tell
+
+    rows = (client.table("notifications").update({"is_read": True}).eq("org_id", org_id).eq("entity_type", "source")
+            .eq("entity_id", source_id).eq("is_read", False).execute().data or [])
+    for row in rows:
+        tell(org_id, str(row["user_id"]), str(row["id"]), "read")
+    return len(rows)
 
 
 def notify_schedule_turned_off(client: Any, *, org_id: str, schedule_id: str, workflow_id: str, reason: str) -> int:

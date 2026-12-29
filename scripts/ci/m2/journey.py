@@ -200,7 +200,7 @@ class Stack:
                    "UNIFIED_TURN_EMBED_MIN_CATALOG_TOOLS": "40", "UNIFIED_TURN_TASK_MODEL_TIER": "low",
                    "CONVERGENCE_P1_SINGLE_SELECTION_V1": "true"} if os.environ.get("M2_CHAT") == "live" else {}),
                # So a source with connection details can be saved; a key of this run's own.
-               **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] == "launch" else {}),
+               **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("launch", "servers") else {}),
                "TIKTOKEN_CACHE_DIR": os.environ.get("TIKTOKEN_CACHE_DIR", ""),
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
                "OPENAI_API_KEY": "sk-placeholder-not-a-key", "OPENAI_BASE_URL": f"{STUB}/v1",

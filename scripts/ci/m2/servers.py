@@ -182,6 +182,78 @@ def bell(owner: dict, org: str, first: str, second: str) -> None:
         device.close()
 
 
+def a_source_stops_working(owner: dict, org: str, first: str, second: str, other: tuple[dict, str]) -> None:
+    """Nobody asked for this one: both servers find the same source failing, and its admins hear of it once, only while it is so."""
+    out = j.EVIDENCE["servers"]["a_failing_source"] = {}
+    link = str(j.uuid4())
+    write("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, 'Synthetic', 'notion', 'active', 'production', '{}')", link, org)
+    source = j.call("POST", "/api/sources", owner, org=org, body={"name": "Team notes", "type": "notion", "config": {"connector_id": link}}).json()["id"]
+    admin, mate = joined(org, "admin"), joined(org, "reader")
+    write("UPDATE organization_members SET role = 'admin' WHERE org_id = %s AND user_id = %s", org, admin["id"])
+    off = j.http.patch(first + "/api/notifications/preferences", headers={"Authorization": "Bearer " + admin["token"], "x-org-id": org},
+                       json={"source_attention": {"bell_enabled": False}})
+    laptop, phone = Device(first, owner, org), Device(second, owner, org)
+    muted, mates, outside = Device(second, admin, org), Device(second, mate, org), Device(second, other[0], other[1])
+
+    def checked(*through: str) -> list:
+        """At the same moment through each of these servers."""
+        said: list = []
+        asked = [threading.Thread(target=lambda x=x: said.append(j.http.post(f"{x}/api/sources/{source}/sync", json={}, timeout=60, headers={
+            "Authorization": "Bearer " + owner["token"], "x-org-id": org}).json().get("status"))) for x in through]
+        for one in asked:
+            one.start()
+        for one in asked:
+            one.join()
+        return said
+
+    def saved() -> list[dict]:
+        return j.rows("SELECT id::text, user_id::text, title, is_read FROM notifications WHERE org_id = %s AND entity_type = 'source' AND entity_id = %s ORDER BY created_at", org, source)
+
+    def mine() -> list[dict]:
+        return [row for row in saved() if row["user_id"] == owner["id"]]
+
+    def shown(who: dict, where: str) -> list[dict]:
+        return [n for n in inbox(second, who, where)["notifications"] if n["entity_id"] == source]
+
+    out["working"] = [checked(first, second), saved()]
+    j.check("a_working_source_says_nothing", out["working"] == [["connected", "connected"], []], out["working"])
+
+    write("UPDATE connectors SET status = 'disconnected' WHERE id = %s", link)
+    failing = checked(first), checked(second), checked(first)
+    j.until("both devices to hear", 10, lambda: laptop.told("new") and phone.told("new"))
+    # As if a server had stopped after telling them and before saving that: now both would tell, at the same moment.
+    write("UPDATE rag_sources SET status = 'syncing', metadata = metadata - 'attentionTold' WHERE id = %s", source)
+    failing += (checked(first, second),)
+    out["told_again_after_a_stop"] = j.rows("SELECT metadata->>'attentionTold' AS told FROM rag_sources WHERE id = %s", source)[0]["told"]
+    time.sleep(1)
+    out["failing"] = {"checks": failing, "saved": saved(), "laptop": list(laptop.heard), "phone": list(phone.heard), "switched_off": off.status_code}
+    one = mine()[0]["id"]
+    j.check("one_that_stops_is_told_once_to_its_admins", all(set(x) == {"error"} for x in failing) and out["told_again_after_a_stop"] == "true" and sorted(r["user_id"] for r in saved()) == sorted([owner["id"], admin["id"]])
+            and {r["title"] for r in saved()} == {"Team notes needs attention"} and [d.told("new") for d in (laptop, phone)] == [1, 1]
+            and [n["id"] for n in shown(owner, org)] == [one], out["failing"])
+    out["others"] = {"member": [list(mates.heard), shown(mate, org)], "another_workspace": [list(outside.heard), shown(*other)], "the_admin_who_switched_it_off": list(muted.heard)}
+    j.check("nobody_else_hears_and_a_switched_off_bell_stays_quiet", off.status_code == 200 and not muted.heard
+            and out["others"]["member"] == [[], []] and out["others"]["another_workspace"] == [[], []], out["others"])
+
+    write("UPDATE connectors SET status = 'active' WHERE id = %s", link)
+    works = checked(second)
+    j.until("both devices to hear it is settled", 10, lambda: laptop.told("read", one) and phone.told("read", one))
+    out["works_again"] = [works, saved()]
+    j.check("once_it_works_again_nobody_is_asked_to_look", works == ["connected"] and all(r["is_read"] for r in saved()), out["works_again"])
+
+    write("UPDATE connectors SET status = 'disconnected' WHERE id = %s", link)
+    checked(first), checked(second)
+    j.until("both devices to hear of the second time", 10, lambda: laptop.told("new") == phone.told("new") == 2)
+    again = mine()
+    gone = j.http.delete(f"{first}/api/sources/{source}", headers={"Authorization": "Bearer " + owner["token"], "x-org-id": org}).status_code
+    j.until("both devices to hear it is settled", 10, lambda: all(d.told("read", again[-1]["id"]) for d in (laptop, phone)))
+    out["a_second_time_then_deleted"] = [again, gone, saved()]
+    j.check("a_second_time_is_told_again_and_a_deleted_one_is_settled", [r["is_read"] for r in again] == [True, False] and gone == 200 and all(r["is_read"] for r in saved()),
+            out["a_second_time_then_deleted"])
+    for device in (laptop, phone, muted, mates, outside):
+        device.close()
+
+
 def values(said, at: str = "") -> dict:
     """Every single value of an answer, by where it is."""
     if isinstance(said, (dict, list)):
@@ -316,6 +388,7 @@ def servers(stack) -> None:
     j.check("another_workspace_goes_on_in_both", all(max(x) < 300 for x in result["others"]), result["others"])
 
     bell(owner, org, first, second)
+    a_source_stops_working(owner, org, first, second, (others, other))
 
     # The messenger is gone. Nothing remembered may be used, so even a removal nobody is told about counts at once.
     away = joined(org, "away")

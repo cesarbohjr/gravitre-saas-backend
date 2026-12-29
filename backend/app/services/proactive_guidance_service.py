@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
@@ -183,24 +181,6 @@ class ProactiveGuidanceService:
                     **label_confidence(0.7, source=CONFIDENCE_SOURCE_SIGNAL_HEURISTIC, is_estimate=True),
                 }
             )
-            if rec.notify and rec.significance == "high" and user_id:
-                try:
-                    from app.services.notification_emitter import create_user_notification
-
-                    create_user_notification(
-                        get_supabase_client(self.settings),
-                        org_id=org_id,
-                        user_id=user_id,
-                        notification_type="system",
-                        title="Source needs attention",
-                        body=rec.recommendation[:500],
-                        url="/connectors",
-                        entity_type="connector",
-                        # Every chat turn finds the same signal again; a person hears of it once a day.
-                        delivery_id=str(uuid5(NAMESPACE_URL, f"gravitre:signal:{org_id}:{user_id}:{rec.signal_id}:{rec.recommendation}:{datetime.now(timezone.utc).date()}")),
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.debug("proactive_operator_notify_skipped error=%s", exc)
 
         if candidates:
             from app.services.recommendation_quality_engine import get_recommendation_quality_engine
