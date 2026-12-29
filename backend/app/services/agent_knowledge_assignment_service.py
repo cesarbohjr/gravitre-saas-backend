@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.rag.access import ASSIGNED_SOURCE, document_source_id
 from app.services.agent_memory_service import ensure_agent_in_org
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
 from app.services.knowledge_source_types import build_sync_rules, normalize_source_type, validate_source_type, validate_sync_frequency
@@ -138,6 +139,8 @@ class AgentKnowledgeAssignmentService:
         rules = build_sync_rules(payload)
         source_type = validate_source_type(payload["source_type"])
         sync_frequency = validate_sync_frequency(rules.get("sync_frequency"))
+        if source_type == ASSIGNED_SOURCE:
+            payload = {**payload, "source_id": document_source_id(client, org_id, payload["source_id"])}
         row = {
             "org_id": org_id,
             "agent_id": agent_id,
@@ -406,6 +409,7 @@ class AgentKnowledgeAssignmentService:
         query: str,
         *,
         environment_name: str = "default",
+        user_id: str | None = None,
     ) -> dict[str, Any]:
         from app.services.unified_retrieval_service import get_unified_retrieval_service
         from app.operators.agent_intelligence import resolve_agent_record
@@ -421,6 +425,7 @@ class AgentKnowledgeAssignmentService:
             agent=agent,
             parameters={"rag_top_k": 6, "knowledge_assignments": assignments},
             environment_name=environment_name,
+            user_id=user_id,
         )
         filtered, missing = self.filter_rag_sources(bundle.rag_sources, assignments)
         return {

@@ -6,6 +6,7 @@ from supabase import Client
 
 from app.config import Settings
 from app.connectors.repository import get_connector
+from app.rag.access import WORKSPACE, can_read
 from app.rag.ingest import get_source
 from app.workflows.policy import PolicyResolutionError, resolve_policy
 from app.workflows.repository import get_run_with_steps, get_workflow_def
@@ -63,7 +64,11 @@ def build_action_plan(
     primary_context: dict,
     related_contexts: list[dict] | None,
     operator_goal: str | None,
+    user_id: str | None = None,
+    kept: bool = False,
 ) -> dict:
+    """user_id is the person asking; they get no plan for a source they may not read. kept: the plan is stored where others in
+    the workspace can open it, so a restricted source is not named in it."""
     context_type = primary_context.get("type")
     context_id = primary_context.get("id")
     steps: list[dict] = []
@@ -222,9 +227,11 @@ def build_action_plan(
 
     elif context_type == "source":
         source = get_source(client, org_id, context_id, environment_name=environment)
-        if not source:
+        if not source or not can_read(client, org_id, user_id, source):
             raise ValueError("Source not found")
-        source_title = (source or {}).get("title") or "source"
+        source_title = source.get("title") or "source"
+        if kept and source.get("access") != WORKSPACE:
+            source_title = "this source"
         steps = [
             _step(
                 "step-1",

@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_org_context, require_admin
+from app.auth.dependencies import get_current_user, get_org_context, require_admin
 from app.db import get_supabase
 from app.services.agent_capability_profile_service import get_agent_capability_profile_service
 from app.services.agent_knowledge_assignment_service import get_agent_knowledge_assignment_service
@@ -211,8 +211,9 @@ async def test_knowledge_retrieval(
     agent_id: str,
     body: TestRetrievalRequest,
     org_id: Annotated[str, Depends(get_org_context)],
+    user: Annotated[dict, Depends(get_current_user)],
     client=Depends(get_supabase),
 ):
     return await _assignment_service().test_retrieval(
-        client, org_id, agent_id, body.query
+        client, org_id, agent_id, body.query, user_id=user["user_id"]
     )

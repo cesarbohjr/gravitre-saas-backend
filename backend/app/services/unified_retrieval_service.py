@@ -63,7 +63,12 @@ class UnifiedRetrievalService:
         user_id: str | None = None,
         message_id: str | None = None,
         reranking_enabled: bool | None = None,
+        shared_documents_only: bool = False,
     ) -> UnifiedRetrievalBundle:
+        """user_id is the person who will see the result; it decides which documents are searched (app.rag.access).
+
+        shared_documents_only is for work whose result the whole workspace can open, whoever started it."""
+        documents_for = None if shared_documents_only else user_id
         active_scopes = scopes or RetrievalScopes()
         params = parameters or {}
         agent = agent or {}
@@ -133,6 +138,7 @@ class UnifiedRetrievalService:
                 agent=agent,
                 task=query,
                 parameters=params,
+                user_id=documents_for,
             ))
             memory_section = format_retrieval_prompt_section(memory_context)
 
@@ -166,6 +172,7 @@ class UnifiedRetrievalService:
                     agent_id=agent_id or None,
                     message_id=message_id,
                     filters=filters,
+                    user_id=documents_for,
                 ))
                 rag_sources = [
                     {
@@ -579,6 +586,7 @@ class UnifiedRetrievalService:
         document_id: str | None = None,
         min_score: float | None = None,
         scope: str = "organization",
+        user_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Knowledge-only hybrid retrieval with BE-10 row shape for HTTP/workflow callers."""
         filters: dict[str, Any] = {"environment": environment_name}
@@ -598,6 +606,7 @@ class UnifiedRetrievalService:
             top_k=top_k,
             filters=filters,
             agent_id=agent_id,
+            user_id=user_id,
         )
         mapped = [hybrid_row_to_be10_row(row) for row in rows]
         if min_score is not None:
@@ -614,6 +623,7 @@ class UnifiedRetrievalService:
         filters: dict[str, Any] | None = None,
         include_sources: bool = True,
         agent_id: str | None = None,
+        user_id: str | None = None,
     ) -> RAGResponse:
         """RAG-enhanced query (retrieval + answer synthesis) via canonical service path."""
         return await self.rag_service.query(
@@ -624,6 +634,7 @@ class UnifiedRetrievalService:
             filters=filters,
             include_sources=include_sources,
             agent_id=agent_id,
+            user_id=user_id,
         )
 
 

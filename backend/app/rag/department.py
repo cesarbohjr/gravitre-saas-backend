@@ -6,20 +6,14 @@ from typing import Any
 from app.services.agent_tool_permissions import is_persisted_agent_id
 
 
-# Matches no agent and no department, so a search limited to it finds only what is assigned to nobody.
-NOBODY = "00000000-0000-0000-0000-000000000000"
-
-
 def search_limits(department_id: str | None, agent_id: str | None) -> tuple[str | None, str | None]:
     """The department and agent a document search is limited to.
 
     Chat without a chosen agent works as a stand-in ("synthetic-default") that is in no table. Its name in a uuid column is
-    an error, which left those answers without any document. No limit at all would be worse: the search takes a missing
-    agent or department as "everything", documents kept to one agent or department included.
+    an error, which left those answers without any document. These limits only narrow a search. Who may read a document is
+    app.rag.access, so without a chosen agent the search has the shared documents and what this person may read.
     """
-    if not agent_id or is_persisted_agent_id(agent_id):
-        return department_id, agent_id
-    return department_id or NOBODY, NOBODY
+    return department_id, agent_id if is_persisted_agent_id(agent_id) else None
 
 
 def resolve_department_id_for_agent(

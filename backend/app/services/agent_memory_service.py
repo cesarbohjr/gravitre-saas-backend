@@ -9,6 +9,7 @@ from fastapi import HTTPException, status
 from postgrest.exceptions import APIError
 
 from app.config import Settings
+from app.rag.access import document_reader
 from app.rag.department import resolve_department_id_for_agent
 from app.rag.embedding import get_embedding
 from app.rag.retrieval import search_chunks
@@ -577,8 +578,11 @@ def build_task_retrieval_context(
     task: str,
     parameters: dict[str, Any] | None = None,
     top_k: int = 5,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Retrieve agent memories and optional department RAG for task execution."""
+    """Retrieve agent memories and optional department RAG for task execution.
+
+    user_id is the person who will see the result. Without one, shared documents only."""
     context: dict[str, Any] = {"memories": [], "rag_chunks": []}
     agent_id = str(agent.get("id") or "")
     if not agent_id:
@@ -613,6 +617,7 @@ def build_task_retrieval_context(
                 top_k=top_k,
                 department_id=department_id,
                 agent_id=rag_agent_id,
+                reader=document_reader(client, org_id, user_id),
             )
             context["rag_chunks"] = [
                 {

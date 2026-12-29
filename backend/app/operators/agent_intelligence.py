@@ -1562,6 +1562,8 @@ class AgentIntelligence:
             parameters=retrieval_params,
             environment_name=environment_name,
             user_id=actor_id,
+            # The result of a task is kept where the whole workspace can open it.
+            shared_documents_only=True,
         )
         fabric_section = await self._knowledge_fabric_section(
             client, task_text, agent, knowledge_assignments, active_settings
@@ -1877,6 +1879,7 @@ class AgentIntelligence:
                 client=client,
                 focus=parsed_focus,
                 environment_name=environment_name,
+                user_id=user_id,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("workspace_focus_parse_or_resolve_failed org_id=%s error=%s", org_id, exc)
@@ -2953,12 +2956,14 @@ class AgentIntelligence:
 
             # Capture before recall/generation, not after the streamed answer.
             # An intervening memory mutation must fence a late fill.
-            tier0_source_epoch = await capture_tier0_epoch(active_settings, org_id, client=client)
-            tier0_hit = await get_tier0_answer(
+            tier0_source_epoch = await capture_tier0_epoch(active_settings, org_id, client=client, user_id=user_id)
+            tier0_hit = None if tier0_source_epoch is None else await get_tier0_answer(
                 active_settings,
                 org_id=org_id,
                 query=task_text,
                 client=client,
+                user_id=user_id,
+                source_epoch=tier0_source_epoch,
             )
             if tier0_hit:
                 tier0_ms = int((time.monotonic() - tier0_started) * 1000)
@@ -6906,6 +6911,7 @@ class AgentIntelligence:
                 ttl_seconds=tier0_ttl_seconds(engine_settings),
                 source_epoch=tier0_source_epoch,
                 client=client,
+                user_id=user_id,
             )
 
         from app.services.outcome_tracker import get_outcome_tracker

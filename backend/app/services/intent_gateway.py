@@ -107,10 +107,11 @@ class GatewayDecision:
     extras: dict[str, Any] = field(default_factory=dict)
 
 
-def _cache_key(org_id: str, conversation_id: str | None, question: str) -> str:
+def _cache_key(org_id: str, conversation_id: str | None, question: str, user_id: str | None) -> str:
+    # Per person: an answer can come from a document that others may not read.
     digest = hashlib.sha256(question.strip().lower().encode("utf-8")).hexdigest()[:16]
     conv = (conversation_id or "").strip() or "none"
-    return f"{org_id}:{conv}:{digest}"
+    return f"{org_id}:{conv}:{user_id or 'none'}:{digest}"
 
 
 def response_cache_eligible(question: str) -> bool:
@@ -148,10 +149,12 @@ def response_cache_put(
     question: str,
     answer: str,
     suggestions: list[str] | None = None,
+    *,
+    user_id: str | None = None,
 ) -> None:
     if not response_cache_eligible(question):
         return
-    _RESPONSE_CACHE[_cache_key(org_id, conversation_id, question)] = (
+    _RESPONSE_CACHE[_cache_key(org_id, conversation_id, question, user_id)] = (
         time.time(),
         answer,
         list(suggestions or []),
@@ -162,10 +165,12 @@ def response_cache_get(
     org_id: str,
     conversation_id: str | None,
     question: str,
+    *,
+    user_id: str | None = None,
 ) -> tuple[str, list[str]] | None:
     if not response_cache_eligible(question):
         return None
-    hit = _RESPONSE_CACHE.get(_cache_key(org_id, conversation_id, question))
+    hit = _RESPONSE_CACHE.get(_cache_key(org_id, conversation_id, question, user_id))
     if not hit:
         return None
     ts, content, suggestions = hit
@@ -214,7 +219,7 @@ def _is_immediate_resend(history: list[dict[str, Any]] | None, message: str, rep
 def _propose_response_cache(ctx: GatewayContext) -> CandidateVerdict | None:
     if not ctx.org_id:
         return None
-    hit = response_cache_get(ctx.org_id, ctx.conversation_id, ctx.message)
+    hit = response_cache_get(ctx.org_id, ctx.conversation_id, ctx.message, user_id=ctx.user_id)
     if not hit:
         return None
     content, suggestions = hit

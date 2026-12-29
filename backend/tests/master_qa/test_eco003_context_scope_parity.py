@@ -92,7 +92,7 @@ async def test_research_only_for_classification_request_and_same_tenant(monkeypa
         client=object(), environment_name="qa",
     )
     assert result["external_context"] == {"findings": ["non-sensitive"]}
-    research.research.assert_awaited_once_with("tenant-A", "search allowed", depth="standard")
+    research.research.assert_awaited_once_with("tenant-A", "search allowed", depth="standard", user_id="user-A")
 
 
 @pytest.mark.asyncio

@@ -23,13 +23,15 @@ class AutonomousResearchService:
         org_id: str,
         topic: str,
         depth: str = "standard",
+        *,
+        user_id: str | None = None,
     ) -> dict[str, Any]:
         findings: list[dict[str, Any]] = []
         sources: list[dict[str, Any]] = []
         gaps: list[str] = []
 
         rag = get_rag_service()
-        rag_result = await rag.query(org_id=org_id, query=topic, top_k=8 if depth == "deep" else 5)
+        rag_result = await rag.query(org_id=org_id, query=topic, top_k=8 if depth == "deep" else 5, user_id=user_id)
         for chunk in rag_result.chunks or []:
             findings.append(
                 {

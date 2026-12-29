@@ -386,6 +386,7 @@ async def _retrieve_org_rag(
     agent: dict[str, Any] | None,
     settings: Settings,
     client: Any = None,
+    user_id: str | None = None,
 ) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
     from app.services.rag_service import get_rag_service
 
@@ -399,6 +400,7 @@ async def _retrieve_org_rag(
             query,
             top_k=4,
             agent_id=str((agent or {}).get("id") or "") or None,
+            user_id=user_id,
         )
         live_rows, live_meta = await asyncio.to_thread(
             keep_live_document_rows, client, org_id, list(hybrid_rows or [])
@@ -411,6 +413,7 @@ async def _retrieve_org_rag(
             query,
             top_k=4,
             agent_id=str((agent or {}).get("id") or "") or None,
+            user_id=user_id,
         )
     from app.services.ingested_content_guard import (
         RETRIEVED_DATA_NOTICE,
@@ -827,7 +830,7 @@ async def build_unified_turn_knowledge_context(
     tried.append(SOURCE_ORG_RAG)
     try:
         section, rag_meta, rows = await _retrieve_org_rag(
-            org_id=org_id, query=query, agent=agent, settings=settings, client=client
+            org_id=org_id, query=query, agent=agent, settings=settings, client=client, user_id=actor_id
         )
         meta.update(rag_meta)
         rag_source_rows.extend(

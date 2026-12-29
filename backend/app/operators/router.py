@@ -1104,16 +1104,20 @@ async def create_operator_action_plan_route(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if role != "admin" and session.get("created_by") != current_user["user_id"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not permitted to update session")
-    plan = build_operator_action_plan(
-        client=client,
-        settings=settings,
-        operator=operator,
-        org_id=org_id,
-        environment=environment,
-        primary_context=body.primary_context.model_dump(),
-        related_contexts=[c.model_dump() for c in body.related_contexts],
-        operator_goal=body.operator_goal,
-    )
+    try:
+        plan = build_operator_action_plan(
+            client=client,
+            settings=settings,
+            operator=operator,
+            org_id=org_id,
+            environment=environment,
+            primary_context=body.primary_context.model_dump(),
+            related_contexts=[c.model_dump() for c in body.related_contexts],
+            operator_goal=body.operator_goal,
+            user_id=current_user["user_id"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     stored = create_operator_action_plan(
         client,
         org_id=org_id,

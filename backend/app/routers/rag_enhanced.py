@@ -85,4 +85,5 @@ async def query_rag(
         top_k=body.top_k,
         filters=filters,
         include_sources=body.include_sources,
+        user_id=_user["user_id"],
     )

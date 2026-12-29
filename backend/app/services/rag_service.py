@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.core.logging import get_logger
 from app.rag.embedding import EmbeddingDimensionMismatchError, embed_with_failover
 from app.rag.ingest import chunk_document_text, get_source, replace_chunks_and_embeddings, upsert_document
+from app.rag.access import SHARED_ONLY, DocumentReader, document_reader, embedded_readable, for_an_address, only_readable
 from app.rag.department import resolve_department_id_for_agent, search_limits
 from app.rag.hybrid_rerank import (
     bm25_rank_rows,
@@ -24,7 +25,7 @@ from app.rag.hybrid_rerank import (
 from app.ml.learning_to_rank import get_weight_for_org
 from app.ml.source_reliability import RELIABILITY_WEIGHT, apply_reliability_adjustment, fetch_source_reliability_scores
 from app.rag.contextual_enrichment import build_document_synopsis
-from app.rag.retrieval import _resolve_source_ids_for_scope, fetch_bm25_corpus, search_chunks
+from app.rag.retrieval import REACH_EMPTY, REACH_FTS, REACH_FTS_NO_MATCH, REACH_NO_TERMS, REACH_PARTIAL, _resolve_source_ids_for_scope, fetch_bm25_corpus, search_chunks
 from app.services.model_router import TaskType, get_model_router
 from app.services.rag_outcome_tracking import record_retrieval_outcomes
 from app.services.cache_service import get_cache_service
@@ -140,8 +141,11 @@ class RAGService:
         filters: dict | None = None,
         agent_id: str | None = None,
         message_id: str | None = None,
+        user_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """Hybrid retrieval rows with BE-10 metadata preserved for API/workflow callers."""
+        """Hybrid retrieval rows with BE-10 metadata preserved for API/workflow callers.
+
+        user_id is the person who will see the result. Without one, shared documents only."""
         retrieval_started = time.monotonic()
         filters = dict(filters or {})
         if agent_id and not filters.get("agent_id"):
@@ -149,13 +153,14 @@ class RAGService:
         environment = str(filters.get("environment") or "default")
         top_k = top_k or self.settings.rag_top_k or 8
         client = get_supabase_client(self.settings)
+        reader = await run_io(document_reader, client, org_id, user_id)
         cache = get_cache_service(self.settings)
         from app.services.memory_source_liveness import epoch_parts
 
         # epoch_parts is empty unless a source of the org was revoked (lineage on).
         cache_parts = retrieval_cache_parts(org_id, query, scope, top_k, filters) + epoch_parts(
             org_id, self.settings
-        )
+        ) + reader.cache_parts
         # A permission or artifact change can change the final ordering before TTL expiry.
         profile = get_org_learning_profile_service(self.settings)
         stamp = await profile.current_private_outcome_opt_in(org_id)
@@ -165,7 +170,7 @@ class RAGService:
             cache_parts + ("private_outcomes", stamp, "reliability_weight", str(learned_weight))
             if stamp else neutral_parts
         )
-        cached_payload = cache.get_sync("retrieval", *cache_parts)
+        cached_payload = cache.get_sync("retrieval", *cache_parts) if reader.version else None
         if isinstance(cached_payload, dict) and cached_payload.get("rows") is not None:
             await cache.record_hit("retrieval")
             # Hit accounting yields. Never deliver an earlier enrollment's ordering.
@@ -228,17 +233,20 @@ class RAGService:
             logger.info("rag embedding org_id=%s method=%s", org_id, embedding_method)
         except EmbeddingDimensionMismatchError as exc:
             logger.warning("rag dimension mismatch org_id=%s error=%s", org_id, str(exc))
-            keyword_rows = await run_io(
+            keyword_rows, keyword_reach = await run_io(
                 self._keyword_search, org_id, query, top_k=top_k, environment=environment,
                 source_id=filters.get("source_id"), document_id=filters.get("document_id"),
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
+                reader=reader,
             )
             rows = [normalize_chunk_row(row) for row in keyword_rows[:top_k]]
             return rows, {
                 "top_k": top_k,
                 "semantic_candidates": 0,
                 "keyword_candidates": len(keyword_rows),
+                "keyword_reach": keyword_reach,
+                "partial": keyword_reach == REACH_PARTIAL,
                 "reranked": len(rows),
                 "embedding_method": "keyword_fallback_dimension_mismatch",
                 "fallback": "voyage_dimension_mismatch",
@@ -270,6 +278,7 @@ class RAGService:
                 environment_name=environment,
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
+                reader=reader,
             ),
             run_io(
                 fetch_bm25_corpus,
@@ -285,6 +294,7 @@ class RAGService:
                 document_id=(filters or {}).get("document_id"),
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
+                reader=reader,
             ),
         )
         semantic_rows = [normalize_chunk_row(row) for row in semantic_rows]
@@ -376,6 +386,8 @@ class RAGService:
             # different enough that reporting them identically is the mistake
             # this field exists to stop.
             "keyword_reach": keyword_reach,
+            # Some documents this person may read were not searched by their words.
+            "partial": keyword_reach == REACH_PARTIAL,
             "reranked": len(reranked),
             "embedding_method": embedding_method,
             "hybrid_candidate_k": candidate_k,
@@ -386,12 +398,13 @@ class RAGService:
             "reliability_weight": learned_weight,
             "retrieval_latency_ms": retrieval_latency_ms,
         }
-        cache.set_sync(
-            "retrieval",
-            {"rows": reranked, "metrics": metrics},
-            RETRIEVAL_TTL_SECONDS,
-            *cache_parts,
-        )
+        if reader.version:
+            cache.set_sync(
+                "retrieval",
+                {"rows": reranked, "metrics": metrics},
+                RETRIEVAL_TTL_SECONDS,
+                *cache_parts,
+            )
         return reranked, metrics
 
     async def retrieve_chunks(
@@ -404,6 +417,7 @@ class RAGService:
         include_sources: bool = True,
         agent_id: str | None = None,
         message_id: str | None = None,
+        user_id: str | None = None,
     ) -> tuple[list[Chunk], dict[str, Any]]:
         """Hybrid retrieval without LLM answer synthesis (for agent/orchestrator context)."""
         from app.services.pipecat_voice.voice_turn_usage import note_retrieval_call
@@ -417,6 +431,7 @@ class RAGService:
             filters=filters,
             agent_id=agent_id,
             message_id=message_id,
+            user_id=user_id,
         )
         chunks = [
             Chunk(
@@ -441,6 +456,7 @@ class RAGService:
         include_sources: bool = True,
         agent_id: str | None = None,
         message_id: str | None = None,
+        user_id: str | None = None,
     ) -> RAGResponse:
         chunks, metrics = await self.retrieve_chunks(
             org_id,
@@ -451,6 +467,7 @@ class RAGService:
             include_sources=include_sources,
             agent_id=agent_id,
             message_id=message_id,
+            user_id=user_id,
         )
         if metrics.get("fallback") == "voyage_dimension_mismatch":
             return RAGResponse(
@@ -500,22 +517,24 @@ class RAGService:
     def _keyword_search(
         self, org_id: str, query: str, top_k: int, environment: str, *, source_id: str | None = None,
         document_id: str | None = None, department_id: str | None = None, agent_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Legacy ilike keyword fallback when embeddings are unavailable, limited like the other two searches."""
+        reader: DocumentReader = SHARED_ONLY,
+    ) -> tuple[list[dict[str, Any]], str]:
+        """Legacy ilike keyword fallback when embeddings are unavailable, limited like the other two searches. With its REACH_* state."""
         client = get_supabase_client(self.settings)
         terms = [t for t in query.split() if len(t) > 2][:5]
         if not terms:
-            return []
+            return [], REACH_NO_TERMS
         department_id, agent_id = search_limits(department_id, agent_id)
         allowed = _resolve_source_ids_for_scope(client, org_id, environment, department_id=department_id, agent_id=agent_id)
         if allowed is not None and not allowed:
-            return []
+            return [], REACH_EMPTY
+        named, partial = for_an_address(client, org_id, reader, source_id=source_id, document_id=document_id, among=allowed)
         or_filters = ",".join(f"content.ilike.%{term}%" for term in terms)
         search = (
             client.table("rag_chunks")
             # Inner join so chunks of archived document versions are excluded, as
             # rag_search does with d.is_active IS TRUE.
-            .select("id,content,document_id,chunk_index,created_at,rag_documents!inner(is_active),rag_sources!inner(deleted_at)")
+            .select("id,content,document_id,source_id,chunk_index,created_at,rag_documents!inner(is_active),rag_sources!inner(deleted_at,access)")
             .eq("org_id", org_id)
             .eq("environment", environment)
             .eq("rag_documents.is_active", True)
@@ -528,8 +547,8 @@ class RAGService:
             search = search.eq("document_id", document_id)
         if allowed is not None:
             search = search.in_("source_id", allowed)
-        resp = search.limit(top_k).execute()
-        doc_ids = sorted({str(row.get("document_id")) for row in (resp.data or []) if row.get("document_id")})
+        found = embedded_readable(only_readable(search, named, embedded=True).limit(top_k).execute().data or [], reader)
+        doc_ids = sorted({str(row.get("document_id")) for row in found if row.get("document_id")})
         title_map: dict[str, str] = {}
         if doc_ids:
             doc_resp = (
@@ -542,7 +561,7 @@ class RAGService:
             )
             title_map = {str(doc["id"]): str(doc.get("title") or "") for doc in (doc_resp.data or [])}
         rows = []
-        for row in resp.data or []:
+        for row in found:
             document_id = row.get("document_id")
             rows.append(
                 {
@@ -552,11 +571,12 @@ class RAGService:
                     "score": 0.4,
                     "title": title_map.get(str(document_id), ""),
                     "document_id": document_id,
+                    "source_id": row.get("source_id"),
                     "document_title": title_map.get(str(document_id), ""),
                     "chunk_index": row.get("chunk_index") or 0,
                 }
             )
-        return rows
+        return rows, REACH_PARTIAL if partial else REACH_FTS if rows else REACH_FTS_NO_MATCH
 
     def _rrf_merge(self, semantic_rows: list[dict], keyword_rows: list[dict], top_k: int) -> list[dict]:
         return rrf_merge(semantic_rows, keyword_rows, top_k=top_k)

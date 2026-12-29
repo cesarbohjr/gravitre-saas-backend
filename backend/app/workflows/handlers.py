@@ -69,7 +69,10 @@ def _rag_retrieve(
     environment_name: str = "default",
     client: Any | None = None,
 ) -> dict[str, Any]:
-    """Call unified retrieval (read-only). Returns output for output_snapshot; raises on failure."""
+    """Call unified retrieval (read-only). Returns output for output_snapshot; raises on failure.
+
+    No person is named, so it finds Workspace shared documents only, whoever started the run and whatever agent, department
+    or source the step names: the output is kept in the run, which the whole workspace can open."""
     query_key = config.get("query_input_key", "query")
     query = parameters.get(query_key)
     if not isinstance(query, str) or not query.strip():

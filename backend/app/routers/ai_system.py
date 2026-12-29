@@ -77,7 +77,7 @@ async def test_rag_route(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     rag_service = get_rag_service()
     try:
-        result = await rag_service.query(org_id=org_id, query=body.query, top_k=5)
+        result = await rag_service.query(org_id=org_id, query=body.query, top_k=5, user_id=_user["user_id"])
     except Exception as exc:  # noqa: BLE001
         logger.warning("test-rag fallback org_id=%s error=%s", org_id, str(exc))
         return {

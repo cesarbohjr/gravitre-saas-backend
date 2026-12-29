@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from app.core.logging import get_logger
+from app.rag.access import can_read
 from app.schemas.workspace_focus import (
     ALLOWED_OBJECT_TYPES,
     ENTITY_STORE_TYPES,
@@ -39,6 +40,7 @@ def resolve_workspace_focus(
     client: Any,
     focus: WorkspaceFocus | None,
     environment_name: str = "production",
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     """Resolve client identity against this org only. Never use another org's rows."""
     t0 = time.perf_counter()
@@ -92,6 +94,7 @@ def resolve_workspace_focus(
             object_type=object_type,
             object_id=object_id,
             environment_name=environment_name,
+            user_id=user_id,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -129,11 +132,12 @@ def _resolve_in_org(
     object_type: str,
     object_id: str,
     environment_name: str,
+    user_id: str | None = None,
 ) -> dict[str, Any] | None:
     # Resolve only identity/state from existing stores, never credentials or content.
     scoped_stores = {
         "goal": ("goals", "id,objective,status", "objective"),
-        "source": ("rag_sources", "id,name,type,status", "name"),
+        "source": ("rag_sources", "id,name,type,status,access", "name"),
         "assignment": ("agent_jobs", "id,kind,status", "kind"),
         "training-dataset": ("training_datasets", "id,name,type,status", "name"),
         "training-job": ("training_jobs", "id,model_base,status", "model_base"),
@@ -145,7 +149,7 @@ def _resolve_in_org(
         if object_type == "source":
             query = query.eq("environment", environment_name).is_("deleted_at", "null")
         rows = query.limit(1).execute().data or []
-        if not rows:
+        if not rows or (object_type == "source" and not can_read(client, org_id, user_id, rows[0])):
             return None
         row = rows[0]
         return {

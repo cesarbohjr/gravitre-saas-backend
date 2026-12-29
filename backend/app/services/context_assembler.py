@@ -98,6 +98,7 @@ class ContextAssembler:
                 org_id,
                 request,
                 depth="standard",
+                user_id=user_id,
             ))
 
         return {

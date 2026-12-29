@@ -69,12 +69,12 @@ logger = get_logger(__name__)
 PREFETCH_DEBOUNCE_S = 0.15
 
 
-def _warm_knowledge_blocking(settings: Any, org_id: str, query: str, agent_id: str | None) -> None:
+def _warm_knowledge_blocking(settings: Any, org_id: str, query: str, agent_id: str | None, user_id: str | None) -> None:
     """Worker-thread knowledge warm: its own event loop, so blocking I/O stays off the voice loop."""
     from app.services.unified_retrieval_service import UnifiedRetrievalService
 
     svc = UnifiedRetrievalService(settings)
-    asyncio.run(svc.retrieve_knowledge_rows(org_id=org_id, query=query, top_k=4, agent_id=agent_id))
+    asyncio.run(svc.retrieve_knowledge_rows(org_id=org_id, query=query, top_k=4, agent_id=agent_id, user_id=user_id))
 
 
 def _load_dialogue_settings_blocking(org_id: str, settings: Any, client: Any) -> Any:
@@ -462,6 +462,7 @@ class SpeculativePrefetchProcessor(FrameProcessor):
                         self._org_id,
                         query,
                         str(self._agent.get("id") or "") or None,
+                        self._user_id,
                     )
                     knowledge_warmed = True
                 except Exception as exc:  # noqa: BLE001

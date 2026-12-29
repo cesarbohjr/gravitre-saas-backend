@@ -235,6 +235,7 @@ async def create_action_plan(
             primary_context=body.primary_context.model_dump(),
             related_contexts=[c.model_dump() for c in body.related_contexts],
             operator_goal=body.operator_goal,
+            user_id=_user["user_id"],
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

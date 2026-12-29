@@ -60,6 +60,7 @@ class RetrieveResponse(BaseModel):
     query_id: str
     chunks: list[ChunkOut]
     total: int
+    partial: bool = False  # Some documents this person may read were not searched by their words.
 
 
 @router.post("/retrieve", response_model=RetrieveResponse)
@@ -82,7 +83,7 @@ async def retrieve(
 
     retrieval = get_unified_retrieval_service()
     try:
-        rows, _metrics = await retrieval.retrieve_knowledge_rows(
+        rows, metrics = await retrieval.retrieve_knowledge_rows(
             org_id=org_id,
             query=body.query,
             top_k=body.top_k,
@@ -93,6 +94,7 @@ async def retrieve(
             document_id=str(body.document_id) if body.document_id else None,
             min_score=body.min_score,
             scope="agent" if body.agent_id else "organization",
+            user_id=_user["user_id"],
         )
     except Exception as e:
         logger.warning("rag_search_failure request_id=%s", request_id_ctx.get(), exc_info=True)
@@ -189,6 +191,7 @@ async def retrieve(
         query_id=query_id,
         chunks=chunks_out,
         total=len(chunks_out),
+        partial=bool(metrics.get("partial")),
     )
 
 
@@ -199,7 +202,7 @@ async def query_alias(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> RetrieveResponse:
+) -> dict:
     """Alias for /api/rag/retrieve with spec response shape."""
     req = RetrieveRequest(
         query=body.query,

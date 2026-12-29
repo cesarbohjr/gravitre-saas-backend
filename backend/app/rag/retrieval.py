@@ -8,6 +8,7 @@ from supabase import create_client
 from app.config import Settings
 from app.core.logging import get_logger
 from app.knowledge_fabric.retrieval import FTS_OPTIONS, build_fts_query
+from app.rag.access import SHARED_ONLY, DocumentReader, embedded_readable, for_an_address, only_readable
 from app.rag.department import search_limits
 
 logger = get_logger(__name__)
@@ -25,6 +26,7 @@ REACH_FTS = "fts_filtered"  # Postgres pre-selected on keywords, then BM25 ranke
 REACH_FTS_NO_MATCH = "fts_no_match"  # filter ran, nothing matched. A real answer.
 REACH_TRUNCATED = "truncated"  # hit the cap with no keyword filter: a SAMPLE
 REACH_NO_TERMS = "no_terms"  # query had no usable keywords; not applicable
+REACH_PARTIAL = "partial"  # more restricted sources than one search can name; some were not searched
 REACH_EMPTY = "empty"  # the scope resolved to no sources at all
 
 
@@ -38,8 +40,11 @@ def search_chunks(
     environment_name: str = "default",
     department_id: str | None = None,
     agent_id: str | None = None,
+    reader: DocumentReader = SHARED_ONLY,
 ) -> list[dict]:
-    """Run vector search for org; return list of chunk dicts with score and titles."""
+    """Run vector search for org; return list of chunk dicts with score and titles.
+
+    reader is what the person who will see the result may read. Without one, shared documents only."""
     department_id, agent_id = search_limits(department_id, agent_id)
     client = create_client(
         settings.supabase_url,
@@ -56,6 +61,7 @@ def search_chunks(
         "p_environment": environment_name,
         "p_department_id": department_id,
         "p_agent_id": agent_id,
+        "p_readable_source_ids": list(reader.readable),
     }
     r = client.rpc("rag_search", payload).execute()
     return list(r.data) if r.data else []
@@ -107,6 +113,7 @@ def fetch_bm25_corpus(
     document_id: str | None = None,
     department_id: str | None = None,
     agent_id: str | None = None,
+    reader: DocumentReader = SHARED_ONLY,
     limit: int = 500,
 ) -> tuple[list[dict[str, Any]], str]:
     """Load org-scoped chunk text for BM25 ranking, plus how much of it we got.
@@ -143,6 +150,7 @@ def fetch_bm25_corpus(
         return [], REACH_EMPTY
 
     capped = max(limit, 50)
+    named, partial = for_an_address(client, org_id, reader, source_id=source_id, document_id=document_id, among=scoped_source_ids)
 
     def _base() -> Any:
         # `.limit()` must precede `.text_search()`. postgrest's text_search
@@ -161,7 +169,7 @@ def fetch_bm25_corpus(
             client.table("rag_chunks")
             .select(
                 "id,content,document_id,source_id,"
-                "rag_documents!inner(is_active),rag_sources!inner(deleted_at)"
+                "rag_documents!inner(is_active),rag_sources!inner(deleted_at,access)"
             )
             .eq("org_id", org_id)
             .eq("environment", environment_name)
@@ -175,7 +183,7 @@ def fetch_bm25_corpus(
             builder = builder.eq("document_id", document_id)
         if scoped_source_ids is not None:
             builder = builder.in_("source_id", scoped_source_ids)
-        return builder
+        return only_readable(builder, named, embedded=True)
 
     fts_query = build_fts_query(query_text or "")
     rows: list[dict[str, Any]] = []
@@ -216,15 +224,20 @@ def fetch_bm25_corpus(
             )
 
     # Belt and braces: drop any row whose embedded document says it is inactive,
-    # or whose embedded source says it was deleted.
+    # or whose embedded source says it was deleted or is not this person's to read.
     rows = [
         row
         for row in rows
         if (not isinstance(row.get("rag_documents"), dict) or row["rag_documents"].get("is_active") is True)
         and (not isinstance(row.get("rag_sources"), dict) or not row["rag_sources"].get("deleted_at"))
     ]
+    rows = embedded_readable(rows, reader)
 
+    if partial:  # Says more than any other reach: also "nothing matched" may be untrue.
+        reach = REACH_PARTIAL
     if not rows:
+        if partial:
+            return [], REACH_PARTIAL
         # Three different reasons to have nothing, kept apart. A keyword filter
         # that ran and matched nothing is a real, informative answer; folding it
         # into "empty" would say the corpus has no content when it may be large

@@ -30,9 +30,10 @@ class RetrievalAugmentedDecisionService:
         org_id: str,
         question: str,
         context: dict[str, Any] | None = None,
+        user_id: str | None = None,
     ) -> dict[str, Any]:
         rag = get_rag_service()
-        rag_result = await rag.query(org_id=org_id, query=question, top_k=8)
+        rag_result = await rag.query(org_id=org_id, query=question, top_k=8, user_id=user_id)
         evidence = [
             {
                 "type": "rag",

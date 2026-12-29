@@ -57,6 +57,7 @@ def build_operator_action_plan(
     primary_context: dict,
     related_contexts: list[dict],
     operator_goal: str | None,
+    user_id: str | None = None,
 ) -> dict:
     plan = build_action_plan(
         client=client,
@@ -66,5 +67,7 @@ def build_operator_action_plan(
         primary_context=primary_context,
         related_contexts=related_contexts,
         operator_goal=operator_goal,
+        user_id=user_id,
+        kept=True,
     )
     return apply_operator_guardrails(plan, operator)

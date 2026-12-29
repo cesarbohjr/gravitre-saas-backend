@@ -130,6 +130,8 @@ def knowledge_base_output_from_retrieval(
         "method": str((metrics or {}).get("embedding_method") or "unified_retrieval"),
         "scope": scope,
     }
+    if (metrics or {}).get("partial"):
+        payload["partial"] = True  # Some documents this person may read were not searched by their words.
     if memory_hits:
         payload["memoryHits"] = memory_hits
         payload["memoryHitCount"] = len(memory_hits)
@@ -144,6 +146,7 @@ async def tool_knowledge_base(
     settings: Settings,
     *,
     agent_id: str | None = None,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     try:
         from app.services.unified_retrieval_service import (
@@ -176,6 +179,7 @@ async def tool_knowledge_base(
                 org_context=False,
                 agent_memory=use_agent_memory,
             ),
+            user_id=user_id,
         )
         return knowledge_base_output_from_retrieval(
             bundle.rag_sources,
@@ -1010,7 +1014,7 @@ async def run_assistant_tools(
             continue
         tool_input: dict[str, Any] = {}
         if name == "knowledge_base":
-            output = await tool_knowledge_base(org_id, query, settings, agent_id=agent_id)
+            output = await tool_knowledge_base(org_id, query, settings, agent_id=agent_id, user_id=user_id)
             tool_input = {"query": query, "limit": 5}
             if agent_id:
                 tool_input["agentId"] = agent_id

@@ -649,6 +649,7 @@ def _build_assistant_system_prompt(
                     agent=agent,
                     task=query.strip(),
                     parameters={},
+                    user_id=user_id,
                 )
                 memory_block = format_retrieval_prompt_section(memory_context)
             except Exception as exc:  # noqa: BLE001
@@ -1204,7 +1205,7 @@ def _build_stream(
         if not spoken_mode and may_be_said_again(complete.tool_results if complete else None):
             from app.services.intent_gateway import response_cache_put
 
-            response_cache_put(org_id, conversation_id, user_text, assistant_text, suggestions)
+            response_cache_put(org_id, conversation_id, user_text, assistant_text, suggestions, user_id=user_id)
 
         elapsed_ms = int((time.monotonic() - start_ms) * 1000)
         perf.stop("total_response")

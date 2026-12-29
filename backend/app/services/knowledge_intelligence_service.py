@@ -281,9 +281,11 @@ async def run_glossary_extraction(
     try:
         chunks = (
             db.table("rag_chunks")
-            .select("content,rag_documents!inner(is_active)")
+            # The glossary is the whole workspace's, so only shared documents feed it.
+            .select("content,rag_documents!inner(is_active),rag_sources!inner(access)")
             .eq("org_id", org_id)
             .eq("rag_documents.is_active", True)
+            .eq("rag_sources.access", "workspace")
             .limit(200)
             .execute()
             .data

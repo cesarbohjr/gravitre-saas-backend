@@ -686,7 +686,7 @@ async def test_immediate_resend_hits_response_cache_through_router_history(async
     assert resend.status_code == 200
     history = intelligence._captured["conversation_history"]
     decision = await evaluate_intent_gateway(
-        GatewayContext(message=question, org_id="org-1", conversation_id=conversation_id, conversation_history=history)
+        GatewayContext(message=question, org_id="org-1", conversation_id=conversation_id, conversation_history=history, user_id="user-1")
     )
     assert decision.candidate_id == "response_cache"
     assert decision.answer == "Lobby machine is fine."
