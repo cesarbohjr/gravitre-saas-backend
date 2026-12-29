@@ -3236,6 +3236,7 @@ Local tests: 164 database and master QA files. 1299 passed and 10 were skipped; 
 **Written, not yet run in CI.** `scripts/ci/m2/rollback.py`: this build is stopped with one change sent but not recorded and six runs waiting. The previous build and its website take over on the same database and queue, then this build comes back. It checks waiting runs, the sent change, charges, the audit trail, a removed member and teammates' email addresses, and shows that the older build sees none of the waiting runs without the queue step (`return_waiting_runs_to_one_list`).
 
 - **Where a rollback can go:** the older build is `20867a4b`, which has the privacy rule for teammates' emails (`27a86132`). Builds before that rule, which includes what runs in production today, aren't covered by this drill.
+- **First run: FAIL, before any rollback.** [52435404367](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404367) on `05aa381a`. The drill was at fault, not the product: an approval waits for the app's answer, the drill held that answer back and waited for the approval first, so neither moved. The drill also assumed that a held approval keeps the queue waiting, which it doesn't. Now the approval waits in the background and another run keeps the worker busy while six wait. Nothing about rollback is proved yet.
 
 ### M3-04: speed after the first improvement · 2026-12-29
 
@@ -3278,3 +3279,56 @@ The founder's target of 2026-12-28, at 3 minutes instead of an hour.
 ### CI on `43c7a7aa` · 2026-12-29
 
 [Full backend regression 52411961178](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52411961178): **PASS**, all ten parts and the MSP stack. The provider sandbox stayed skipped, as recorded in the release order. It doesn't cover the changes above.
+
+### CI on `05aa381a` · 2026-12-29
+
+[Full backend regression 52435404457](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404457): **PASS**, all ten parts and the MSP stack; provider sandbox skipped as before. [Static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404270) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404256): **PASS**. [Load trial 9](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404364) was still running when this was written.
+
+### M3-09: alerts that reach a person · 2026-12-29
+
+- **Owner.** The founder is the interim owner of held charges and refunds. That names who decides. It moves no money and authorizes no automatic refund.
+- **Built.** Every five minutes one server mails the owner about: open billing alerts, runs charged but held or due back, runs waiting over 15 minutes, runs given up after repeated failures, and anything it couldn't check. A problem is told once, and again a day later while it stays open (a slow queue hourly, given-up runs once). An alert that comes back after being closed is told at once.
+- **Closing.** The billing page shows open alerts. A platform admin closes one by writing what they found; every closing is kept on the alert. An alert closes by itself once the system can see it was put right.
+- **Reviewed** by a separate AI reviewer started by this session: rejected twice (a silent queue server stopped all mail; closing history could be overwritten), then accepted. **Tested** on real PostgreSQL and PostgREST with a stand-in mail server. CI on the pushed commit is still to come.
+- **Nobody is mailed until `OPERATOR_ALERT_EMAIL` and mail sending are set at release.**
+- **Limits.** A database outage can't be mailed from here; that needs a monitor outside. If one of several addresses accepts the mail, it counts as told. A mail server that drops before confirming can cause a second copy. At most 50 problems are named in one mail. Closing a partner-transfer alert ends its reminders. Deleting a workspace deletes its alerts and their closings.
+
+### M3-07: payment events and partner transfers happen once · 2026-12-29
+
+- **Payment events.** Each Stripe event is claimed by one server and marked done only after its work is saved, so an interrupted one can be finished when Stripe sends it again.
+- **Partner transfers.** One transfer per purchase, found again by the purchase itself. An unclear answer goes to a person instead of being sent again. A bank payment gives access once it has been paid.
+- **Reviewed** by the same kind of reviewer: rejected twice, then accepted. No real money and no call to Stripe.
+- **Limits.** An interrupted event waits at least ten minutes and for Stripe's next try. Older transfers left pending need a person, and there is no page yet to settle one. **Before release:** the Stripe endpoint must also send `checkout.session.async_payment_succeeded` and `checkout.session.async_payment_failed`.
+- **Migrations** `20261230120000` and `20261230130000` must be applied before the backend that uses them. Not applied to any managed database.
+
+### The 43 findings against evidence we have · 2026-12-29
+
+Matched at `05aa381a` by a separate read-only AI agent of this session. **None can close before a release**, because every one asks for release evidence. The register itself is unchanged, and M1 and M2 were not used as proof of closure.
+
+| State | Count |
+|---|---|
+| Everything it asks for before a release has evidence, on synthetic data | 13: ECO-001, 005, 010, 013, 015; P27-02, 03, 04, 05; DEC-004, 005, 006, 012 |
+| No engineering left; what remains needs a deployment, a device or a real provider | 7: ECO-004, 008, 009; DEC-010, 013, 014, 017 |
+| A real gap or an open decision | 23, in the 15 pieces of work below |
+
+| Priority | Findings | What is missing |
+|---|---|---|
+| P0 | P27-01 | A passed rollback drill |
+| P0 | ECO-011, DEC-001, DEC-018 | Wording of a message can still choose the older path. Use a typed reason and prove both paths agree |
+| P0 | ECO-012, DEC-003 | Every hand-off reason through the full caller, with its saved audit row read back |
+| P0 | P27-06 | A search of a journey's logs and traces for private text |
+| P0 | ECO-002, ECO-003 | Times per routing and context step, from the timers that exist |
+| P0 | P27-08 | The separate worker killed for real, or a record that it stays off |
+| P0 | DEC-015, DEC-016 | The browser's Voice connection against the real test API |
+| P0 | P27-07 | First useful audio is 1.68 s p50 with stand-ins; the goal is 500 ms |
+| P0 | DEC-002 | A decision to keep or retire the older tool engine, which is in use |
+| P1 | ECO-014, DEC-007, DEC-019 | A fresh list of readers of the two run tables, and a comparison |
+| P1 | DEC-008 | The same for the two audit stores |
+| P1 | DEC-011 | A complete list of memory stores |
+| P1 | ECO-006, DEC-020 | Callers beyond the 22 fixed targets |
+| P1 | ECO-007 | A current list of the workflow files; CH-68 is the owner's decision |
+| P1 | DEC-009 | A privacy decision on message IDs, then a real readback |
+
+### M3A, M3B and M3C added to the Master Plan
+
+The founder's directions of 2026-12-29 (`56737d91` to `5190efd7`) are **OPEN / NOT PASSED**. The speed work and load trials above count toward M3A only on their own commits. M3B and M3C build on M3A, and none of them has been scored.

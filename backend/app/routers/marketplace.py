@@ -232,7 +232,7 @@ def _entitlement_http_error(exc: MarketplaceEntitlementError) -> HTTPException:
     status_code = status.HTTP_400_BAD_REQUEST
     if exc.code == "NOT_PUBLISHED":
         status_code = status.HTTP_404_NOT_FOUND
-    elif exc.code == "ALREADY_ENTITLED":
+    elif exc.code in ("ALREADY_ENTITLED", "PAYMENT_UNDER_WAY"):
         status_code = status.HTTP_409_CONFLICT
     return HTTPException(status_code=status_code, detail={"message": str(exc), "code": exc.code})
 

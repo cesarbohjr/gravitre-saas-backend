@@ -225,6 +225,29 @@ async def dequeue_workflow_run(timeout_seconds: int = 5) -> str | None:
         return None
 
 
+async def waiting_runs() -> dict[str, Any] | None:
+    """How many runs wait, how long the first of any workspace has, how many were given up and the last of those. None without
+    Redis. It fails rather than wait for a Redis that doesn't answer."""
+    redis_url = (getattr(get_settings(), "redis_url", "") or "").strip()
+    if not redis_url:
+        return None
+    from redis.asyncio import from_url
+    async with asyncio.timeout(20), from_url(redis_url, decode_responses=True, socket_connect_timeout=5, socket_timeout=5) as client:
+        lists = [WORKFLOW_RUN_QUEUE] + [WORKFLOW_RUN_WAITING + org for round_ in (WORKFLOW_RUN_ROUND, WORKFLOW_RUN_NEXT_ROUND)
+                                        for org in await client.zrange(round_, 0, -1)]
+        async with client.pipeline(transaction=False) as pipe:
+            pipe.llen(WORKFLOW_RUN_DEAD).lindex(WORKFLOW_RUN_DEAD, -1)
+            for name in lists:
+                pipe.llen(name).lindex(name, 0)
+            given_up, last_given_up, *found = await pipe.execute()
+    now, oldest = datetime.now(timezone.utc), 0.0
+    for first in found[1::2]:
+        job = parse_workflow_run_job(first) if first else None
+        if job:
+            oldest = max(oldest, (now - datetime.fromisoformat(job.enqueued_at)).total_seconds())
+    return {"waiting": sum(found[::2]), "oldest_seconds": int(oldest), "given_up": given_up, "last_given_up": last_given_up}
+
+
 async def return_waiting_runs_to_one_list() -> int:
     """Release rollback step: run once, after every process of this build has stopped and before the older one starts."""
     from redis.asyncio import from_url

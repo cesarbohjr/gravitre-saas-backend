@@ -91,11 +91,13 @@ def test_maybe_transfer_payout_stays_pending_without_connect():
 def test_sync_pending_payouts_counts_transfers(mock_transfer):
     from app.marketplace.payouts import sync_pending_payouts
 
-    pending_row = {"id": "payout-1", "status": "pending", "partner_org_id": "partner-org", "partner_earnings_cents": 100}
+    pending_row = {"id": "00000000-0000-5000-8000-000000000001", "status": "pending", "partner_org_id": "partner-org", "partner_earnings_cents": 100}
     payouts = MagicMock()
     payouts.select.return_value = payouts
     payouts.eq.return_value = payouts
+    payouts.is_.return_value = payouts
     payouts.execute.side_effect = [
+        MagicMock(data=[]),  # None stopped halfway.
         MagicMock(data=[pending_row]),
         MagicMock(data=[{"status": "transferred"}]),
     ]
@@ -173,6 +175,7 @@ def test_list_recent_asset_payouts():
 def test_record_asset_purchase_payout(mock_publisher, mock_transfer, _mock_audit):
     inserted = MagicMock()
     inserted.insert.return_value = inserted
+    inserted.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
     inserted.execute.return_value = MagicMock(
         data=[
             {
@@ -194,6 +197,7 @@ def test_record_asset_purchase_payout(mock_publisher, mock_transfer, _mock_audit
         entitlement_id="ent-1",
         gross_cents=1000,
         currency="usd",
+        checkout_session_id="cs_1",
     )
     assert row["id"] == "payout-1"
     mock_transfer.assert_called_once()

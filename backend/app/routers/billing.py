@@ -1256,6 +1256,10 @@ class RunChargeSettledRequest(BaseModel):
     note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=300)]
 
 
+class BillingAlertClosedRequest(RunChargeSettledRequest):
+    occurrences: int  # As the person saw it: what happened after that isn't closed with it.
+
+
 def _run_charges_for_a_person(client: Any) -> list[dict[str, Any]] | None:
     """Ended runs whose charge a person must decide on, oldest first. None if they can't be read, never an empty list."""
     try:
@@ -1264,6 +1268,13 @@ def _run_charges_for_a_person(client: Any) -> list[dict[str, Any]] | None:
     except Exception:
         logger.exception("run_charges_for_a_person_unreadable")
         return None
+
+
+def _alerts_are_emailed(settings: Settings) -> bool:
+    from app.services.notification_email_service import _platform_smtp_configured
+    from app.services.operator_alerts import operator_addresses
+
+    return bool(operator_addresses(settings) and settings.operator_alert_interval_seconds > 0 and _platform_smtp_configured(settings))
 
 
 @router.post("/admin/run-charges/{run_id}/settle")
@@ -1287,6 +1298,26 @@ def settle_run_charge(
     return {"settled": True}
 
 
+@router.post("/admin/billing-alerts/{alert_id}/resolve")
+def resolve_billing_alert(
+    alert_id: UUID,
+    body: BillingAlertClosedRequest,
+    founder: Annotated[dict, Depends(require_platform_admin)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict:
+    """Close an alert someone has looked into. It changes nothing it is about, and opens again if the same thing is seen again."""
+    client = shared_service_client(settings, create_client)
+    closed = (client.table("billing_safety_alerts")
+              .update({"resolved_at": datetime.now(timezone.utc).isoformat(), "resolved_by": founder["user_id"], "resolved_note": body.note})
+              .eq("id", str(alert_id)).eq("occurrences", body.occurrences).is_("resolved_at", "null").execute().data)
+    if not closed:
+        raise HTTPException(status_code=404, detail="This alert is closed, or it happened again since you opened the page. Refresh to see it.")
+    if closed[0].get("org_id"):  # The customer can read this, so the note stays on the alert, where every closing is kept.
+        write_audit_event(client, org_id=str(closed[0]["org_id"]), actor_id=founder["user_id"], action="billing.alert.resolved",
+                          resource_type="billing_safety_alert", resource_id=str(alert_id), metadata={"kind": closed[0]["kind"]})
+    return {"resolved": True}
+
+
 @router.get("/admin/billing-safety")
 def billing_safety_status(
     _founder: Annotated[dict, Depends(require_platform_admin)],
@@ -1303,6 +1334,7 @@ def billing_safety_status(
         .data
         or [],
         "run_charges": _run_charges_for_a_person(client),
+        "alerts_are_emailed": _alerts_are_emailed(settings),
         "reconciliation": client.table("billing_reconciliation_runs")
         .select("*")
         .order("started_at", desc=True)

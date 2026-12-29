@@ -1,15 +1,12 @@
 """Tests for Stripe webhook event idempotency."""
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock
 
 import pytest
 
-from app.billing.webhook_idempotency import (
-    claim_webhook_event,
-    is_webhook_event_processed,
-    release_webhook_event_claim,
-)
+from app.billing.webhook_idempotency import claim_webhook_event, finish_webhook_event, release_webhook_event_claim
 
 
 class FakeClient:
@@ -25,7 +22,12 @@ class _FakeTable:
         self._store = store
         self._filters: dict[str, str] = {}
         self._pending_insert: dict | None = None
+        self._pending_update: dict | None = None
         self._delete = False
+
+    def update(self, row: dict):
+        self._pending_update = row
+        return self
 
     def select(self, *_cols):
         return self
@@ -55,49 +57,134 @@ class _FakeTable:
             self._pending_insert = None
             return MagicMock(data=[row])
 
+        matches = [row for row in self._store.values() if all(row.get(k) == v for k, v in self._filters.items())]
+        if self._pending_update is not None:
+            for row in matches:
+                row.update(self._pending_update)
         if self._delete:
-            key = self._filters.get("stripe_event_id")
-            removed = self._store.pop(key, None) if key else None
-            self._delete = False
-            self._filters = {}
-            return MagicMock(data=[removed] if removed else [])
-
-        matches = [
-            row
-            for row in self._store.values()
-            if all(row.get(k) == v for k, v in self._filters.items())
-        ]
-        self._filters = {}
-        return MagicMock(data=matches[:1])
+            for row in matches:
+                del self._store[row["stripe_event_id"]]
+        return MagicMock(data=[dict(row) for row in matches])
 
 
-def test_duplicate_webhook_event_skipped():
+def _left_unfinished(client: FakeClient, event: str, minutes: float) -> None:
+    client._store[event]["processed_at"] = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+
+
+def test_an_event_is_done_only_after_it_was_processed():
     client = FakeClient()
-    assert claim_webhook_event(client, "evt_1", "customer.subscription.updated", "org-1") is True
-    assert is_webhook_event_processed(client, "evt_1") is True
-    assert claim_webhook_event(client, "evt_1", "customer.subscription.updated", "org-1") is False
+    standing, claim = claim_webhook_event(client, "evt_1", "customer.subscription.updated", "org-1")
+    assert standing == "mine"
+    assert claim_webhook_event(client, "evt_1", "customer.subscription.updated", "org-1") == ("busy", None)
+    finish_webhook_event(client, "evt_1", claim)
+    assert claim_webhook_event(client, "evt_1", "customer.subscription.updated", "org-1") == ("done", None)
+    _left_unfinished(client, "evt_1", 60 * 24 * 30)
+    assert claim_webhook_event(client, "evt_1", "customer.subscription.updated", "org-1") == ("done", None)
 
 
-def test_first_occurrence_processes_normally():
+def test_a_failed_event_can_be_tried_again_at_once():
     client = FakeClient()
-    assert is_webhook_event_processed(client, "evt_new") is False
-    assert claim_webhook_event(client, "evt_new", "invoice.payment_succeeded", "org-2") is True
+    _, claim = claim_webhook_event(client, "evt_fail", "checkout.session.completed", "org-3")
+    release_webhook_event_claim(client, "evt_fail", claim)
+    assert claim_webhook_event(client, "evt_fail", "checkout.session.completed", "org-3")[0] == "mine"
 
 
-def test_failed_processing_does_not_record_as_processed():
+def test_an_event_left_by_a_stopped_server_is_taken_over_once():
     client = FakeClient()
-    assert claim_webhook_event(client, "evt_fail", "checkout.session.completed", "org-3") is True
-    release_webhook_event_claim(client, "evt_fail")
-    assert is_webhook_event_processed(client, "evt_fail") is False
-    assert claim_webhook_event(client, "evt_fail", "checkout.session.completed", "org-3") is True
+    _, first = claim_webhook_event(client, "evt_stop", "customer.subscription.deleted", "org-1")
+    _left_unfinished(client, "evt_stop", 9)
+    assert claim_webhook_event(client, "evt_stop", "customer.subscription.deleted", "org-1") == ("busy", None)
+    _left_unfinished(client, "evt_stop", 11)
+    standing, second = claim_webhook_event(client, "evt_stop", "customer.subscription.deleted", "org-1")
+    assert standing == "mine" and second != first
+    assert claim_webhook_event(client, "evt_stop", "customer.subscription.deleted", "org-1") == ("busy", None)
+    # The first server was only slow. It can neither finish nor give back what is no longer its own.
+    finish_webhook_event(client, "evt_stop", first)
+    release_webhook_event_claim(client, "evt_stop", first)
+    assert client._store["evt_stop"]["claim_id"] == second
 
 
-def test_concurrent_duplicate_webhooks_only_process_once():
+def test_a_row_from_before_the_column_counts_as_done():
     client = FakeClient()
-    first = claim_webhook_event(client, "evt_race", "customer.subscription.updated", "org-4")
-    second = claim_webhook_event(client, "evt_race", "customer.subscription.updated", "org-4")
-    assert first is True
-    assert second is False
+    client._store["evt_old"] = {"stripe_event_id": "evt_old", "event_type": "x", "org_id": None, "processed_at": "2026-01-01T00:00:00+00:00"}
+    assert claim_webhook_event(client, "evt_old", "x", None) == ("done", None)
+
+
+def test_a_claim_whose_start_is_unknown_is_not_taken_over():
+    client = FakeClient()
+    claim_webhook_event(client, "evt_odd", "x", None)
+    client._store["evt_odd"]["processed_at"] = None
+    assert claim_webhook_event(client, "evt_odd", "x", None) == ("busy", None)
+
+
+def _route(monkeypatch, client, process, event_id="evt_route"):
+    from app.routers.webhooks import stripe as router
+
+    event = {"id": event_id, "type": "invoice.payment_succeeded", "data": {"object": {"metadata": {"org_id": "org-1"}}}}
+    settings, request = MagicMock(stripe_webhook_secret="whsec_test"), MagicMock(headers={"stripe-signature": "sig"})
+
+    async def body():
+        return b"{}"
+
+    request.body = body
+    monkeypatch.setattr(router, "verify_webhook", lambda *_a, **_k: event)
+    monkeypatch.setattr(router, "shared_service_client", lambda *_a, **_k: client)
+    monkeypatch.setattr(router, "_process_stripe_event", process)
+    return lambda: router.stripe_webhook(request, settings)
+
+
+@pytest.mark.asyncio
+async def test_a_server_stopped_mid_event_loses_nothing(monkeypatch):
+    from fastapi import HTTPException
+
+    class Stopped(BaseException):
+        """The process ends here: no code of ours runs after it."""
+
+    client, tries = FakeClient(), []
+
+    def process(*_a, **_k):
+        tries.append(1)
+        if len(tries) == 1:
+            raise Stopped
+
+    deliver = _route(monkeypatch, client, process)
+    with pytest.raises(Stopped):
+        await deliver()
+    with pytest.raises(HTTPException) as early:  # Stripe is told to come back, not that it was received.
+        await deliver()
+    assert early.value.status_code == 409 and len(tries) == 1
+    _left_unfinished(client, "evt_route", 11)
+    assert await deliver() == {"received": True}
+    assert await deliver() == {"status": "already_processed", "received": True}
+    assert len(tries) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken", ["finish_webhook_event", "release_webhook_event_claim"])
+async def test_a_database_that_goes_away_mid_event_never_makes_it_look_done(monkeypatch, broken):
+    from app.routers.webhooks import stripe as router
+
+    client, tries, away = FakeClient(), [], [True]
+    real = getattr(router, broken)
+
+    def sometimes(*args):
+        if away[0]:
+            raise RuntimeError("database away")
+        return real(*args)
+
+    def process(*_a, **_k):
+        tries.append(1)
+        if broken.startswith("release") and away[0]:
+            raise RuntimeError("database away")
+
+    monkeypatch.setattr(router, broken, sometimes)
+    deliver = _route(monkeypatch, client, process)
+    with pytest.raises(RuntimeError, match="database away"):
+        await deliver()
+    away[0] = False
+    if "evt_route" in client._store:
+        _left_unfinished(client, "evt_route", 11)
+    assert await deliver() == {"received": True} and len(tries) == 2
 
 
 @pytest.mark.asyncio
@@ -105,7 +192,7 @@ async def test_stripe_webhook_handler_skips_duplicate(monkeypatch):
     from app.routers.webhooks import stripe as stripe_webhook_router
 
     client = FakeClient()
-    claim_webhook_event(client, "evt_dup", "customer.subscription.updated", "org-5")
+    finish_webhook_event(client, "evt_dup", claim_webhook_event(client, "evt_dup", "customer.subscription.updated", "org-5")[1])
 
     settings = MagicMock()
     settings.stripe_webhook_secret = "whsec_test"
@@ -161,12 +248,6 @@ class _MissingIdempotencyTableClient:
         raise Exception(
             'Could not find the table "public.stripe_webhook_events" in the schema cache'
         )
-
-
-def test_missing_idempotency_table_fails_closed_before_lookup():
-    client = _MissingIdempotencyTableClient()
-    with pytest.raises(RuntimeError, match="idempotency storage unavailable"):
-        is_webhook_event_processed(client, "evt_missing")
 
 
 def test_missing_idempotency_table_fails_closed_before_claim():

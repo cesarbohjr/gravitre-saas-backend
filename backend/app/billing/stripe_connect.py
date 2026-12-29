@@ -56,6 +56,7 @@ def create_connect_transfer(
     amount_cents: int,
     currency: str,
     destination_account_id: str,
+    idempotency_key: str,
     metadata: dict[str, Any] | None = None,
 ) -> stripe.Transfer:
     """Transfer partner earnings to a connected account."""
@@ -65,4 +66,5 @@ def create_connect_transfer(
         currency=currency,
         destination=destination_account_id,
         metadata=metadata or {},
+        idempotency_key=idempotency_key,
     )

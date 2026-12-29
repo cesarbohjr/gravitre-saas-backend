@@ -74,5 +74,24 @@ def test_a_list_that_cannot_be_read_is_not_an_empty_one():
 
 def test_only_a_platform_admin_sees_or_settles_them():
     routes = {r.path: r for r in billing.router.routes}
-    for path in ("/api/billing/admin/billing-safety", "/api/billing/admin/run-charges/{run_id}/settle"):
+    for path in ("/api/billing/admin/billing-safety", "/api/billing/admin/run-charges/{run_id}/settle", "/api/billing/admin/billing-alerts/{alert_id}/resolve"):
         assert require_platform_admin in [d.call for d in routes[path].dependant.dependencies], path
+
+
+def test_an_alert_is_closed_once_with_what_was_found(db):
+    alert = str(uuid4())
+    db.tables["billing_safety_alerts"] = [{"id": alert, "org_id": "org", "kind": "stripe_webhook_failed", "occurrences": 2, "resolved_at": None}]
+
+    def close(seen=2):
+        return billing.resolve_billing_alert(UUID(alert), billing.BillingAlertClosedRequest(note="Sent again and fine", occurrences=seen), FOUNDER, SimpleNamespace())
+
+    with pytest.raises(HTTPException):
+        close(seen=1)  # It happened again after the page was opened.
+    assert db.tables["billing_safety_alerts"][0]["resolved_at"] is None
+    assert close() == {"resolved": True}
+    row = db.tables["billing_safety_alerts"][0]
+    assert row["resolved_at"] and (row["resolved_by"], row["resolved_note"]) == (FOUNDER["user_id"], "Sent again and fine")
+    assert [(said["action"], said["org_id"], said["metadata"]) for said in db.said] == [("billing.alert.resolved", "org", {"kind": "stripe_webhook_failed"})]
+    with pytest.raises(HTTPException) as again:
+        close()
+    assert again.value.status_code == 404

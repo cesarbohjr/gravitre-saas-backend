@@ -2,7 +2,8 @@
 queue, and then this one comes back.
 
 Database changes stay in place; only the programs change. When this build stops, one Goal has finished, one member has been
-removed, one Goal waits for its approval, one approved change has been sent but not recorded, and six runs wait in the queue.
+removed, one Goal waits for its approval, one approved change has been sent but not recorded, one run is being worked on, and
+six more wait in the queue behind it.
 The older build is first started without the queue step of the release instructions, to show that the step is needed.
 """
 from __future__ import annotations
@@ -14,7 +15,9 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import UUID
 
 import __main__ as j
 import httpx
@@ -25,6 +28,7 @@ from offboarding import finish
 OLD = Path(os.environ["M2_PREVIOUS"])
 EACH = 3
 LIST, PER_WORKSPACE = "gravitre:workflow-runs", "gravitre:workflow-runs:org:"
+background = ThreadPoolExecutor(8)
 queue = redis.Redis(host="127.0.0.1", port=6399, decode_responses=True)
 
 
@@ -92,10 +96,33 @@ def convert(stack) -> int:
 
 
 def send_and_hold(case: dict) -> None:
-    """Approve the waiting change. The app applies it and its answer is held back, so nobody records it."""
+    """Approve the waiting change. The app applies it and its answer is held back, so nobody records it. The approval waits for
+    that answer too, and ends unanswered when the build stops."""
     j.http.post(f"{j.STUB}/_m2/hold", json={"armed": True})
-    j.call("POST", f"/api/approvals/{case['run']}/approve", case["reviewer"], org=case["org"], body={})
+    background.submit(j.call, "POST", f"/api/approvals/{case['run']}/approve", case["reviewer"], org=case["org"], body={}, ok=None)
     j.until("the app to apply the change", 120, lambda: j.http.get(f"{j.STUB}/_m2/state").json()["held"])
+
+
+@contextmanager
+def worker_busy(case: dict, flow: str):
+    """The build does one queued run at a time. This one's step waits on a database lock the test holds, so whatever is started
+    meanwhile stays in the queue. The database gives up on a waiting statement after about 8 seconds: be quick."""
+    with psycopg.connect(j.CONFIG["DB_URL"], autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(774)")
+        run = begin(case, flow)
+        j.until("the worker to be busy", 7, lambda: j.waiting_on(774), 0.05)
+        yield run
+
+
+def hold_steps(case: dict, flows: list[str]) -> None:
+    """In this throwaway database only: a step of these workflows starts once nobody holds lock 774."""
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:
+        db.execute("""CREATE FUNCTION public.m3_hold_step() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
+            IF EXISTS (SELECT 1 FROM public.workflow_runs WHERE id = NEW.run_id AND workflow_id::text = ANY (string_to_array(TG_ARGV[0], ',')))
+            THEN PERFORM pg_advisory_xact_lock_shared(774); END IF; RETURN NEW; END $f$""")
+        db.execute(f"""CREATE TRIGGER m3_hold_774 BEFORE INSERT OR UPDATE ON public.workflow_steps FOR EACH ROW
+            WHEN (NEW.org_id = '{UUID(case["org"])}' AND NEW.status = 'running')
+            EXECUTE FUNCTION public.m3_hold_step('{",".join(str(UUID(f)) for f in flows)}')""")
 
 
 def stop(stack) -> int:
@@ -127,6 +154,8 @@ def rollback(stack) -> None:
     for case in cases:
         j.use_up_the_allowance(case)
     flows = {id(case): notes(case, EACH + 1) for case in (waiting, other)}
+    busy = notes(writing, 2)
+    hold_steps(writing, busy)
     finished["run"] = finish(finished)
     j.reset_ticket()
     for case in (writing, waiting):
@@ -137,12 +166,13 @@ def rollback(stack) -> None:
     check("the_removed_reviewer_is_refused_before_the_rollback", j.told(removed_before), removed_before)
 
     send_and_hold(writing)
-    behind = [begin(case, flow) for case in (waiting, other) for flow in flows[id(case)][:EACH]]
-    j.until("six runs to wait in the queue", 30, lambda: sum(queued().values()) == 2 * EACH)
-    result["queue_at_the_stop"] = queued()
-    killed = stop(stack)
+    with worker_busy(writing, busy[0]) as first:
+        behind = list(background.map(lambda of: begin(*of), [(case, flow) for case in (waiting, other) for flow in flows[id(case)][:EACH]]))
+        j.until("six runs to wait in the queue", 5, lambda: sum(queued().values()) == 2 * EACH, 0.05)
+        result["queue_at_the_stop"], at_work = queued(), j.waiting_on(774)
+        killed = stop(stack)
     before, seen = audit(orgs), {n: kept(c) for n, c in enumerate(cases)}
-    check("it_stopped_with_a_sent_change_and_six_waiting_runs", killed == -9 and len(j.writes_of(writing)) == 1
+    check("it_stopped_with_a_sent_change_and_six_waiting_runs", killed == -9 and at_work and len(j.writes_of(writing)) == 1
           and [r["status"] for r in j.receipts_of(writing)] != ["completed"] and result["queue_at_the_stop"]["one_list"] == 0
           and not any(s == "completed" for s in statuses(behind).values()), [killed, result["queue_at_the_stop"], statuses(behind), j.receipts_of(writing)])
 
@@ -179,12 +209,15 @@ def rollback(stack) -> None:
     # Forward again, in the same situation: a change sent but not recorded, and work waiting behind it.
     j.reset_ticket()
     send_and_hold(waiting)
-    later = [begin(case, flows[id(case)][EACH]) for case in (waiting, other)]
-    j.until("two runs to wait in the older queue", 30, lambda: queued()["one_list"] == 2)
-    stop(stack)
+    with worker_busy(writing, busy[1]) as second:
+        later = [begin(case, flows[id(case)][EACH]) for case in (waiting, other)]
+        j.until("two runs to wait in the older queue", 5, lambda: queued()["one_list"] == 2, 0.05)
+        stop(stack)
     stack.start()
     j.until("this build to finish what the older one left", 300, lambda: set(statuses(later).values()) == {"completed"}, 1)
     ended = settled(waiting, "this build to settle the older one's change")
+    j.until("both runs that were being worked on to settle", 600, lambda: not {"pending", "queued", "running"} & set(statuses([first, second]).values()), 1)
+    result["being_worked_on"] = statuses([first, second])
     again = j.call("POST", f"/api/approvals/{waiting['run']}/approve", waiting["reviewer"], org=waiting["org"], body={}, ok=None)
     time.sleep(j.RECOVERY_INTERVAL_S + 15)  # A later sweep repeats nothing either.
     result["forward_again"] = {"status": ended["status"], "writes": len(j.writes_of(waiting)), "receipts": j.receipts_of(waiting),

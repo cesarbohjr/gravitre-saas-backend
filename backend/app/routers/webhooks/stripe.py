@@ -18,7 +18,7 @@ from app.billing.current_plan import END, settle_plan, with_period
 from app.billing.stripe import plan_code_for_price, verify_webhook
 from app.billing.webhook_idempotency import (
     claim_webhook_event,
-    is_webhook_event_processed,
+    finish_webhook_event,
     release_webhook_event_claim,
 )
 from app.config import Settings, get_settings
@@ -378,6 +378,11 @@ def _apply_stripe_event(
         apply_wholesale_event(client, settings, event_type, data, metadata)
         return
 
+    if event_type == "checkout.session.async_payment_failed":
+        from app.marketplace.entitlements import drop_unpaid_entitlement
+
+        drop_unpaid_entitlement(client, session=data)
+
     if event_type in {
         "checkout.session.completed",
         "checkout.session.async_payment_succeeded",
@@ -563,31 +568,32 @@ async def stripe_webhook(
     if not stripe_event_id:
         raise HTTPException(status_code=400, detail="Stripe event id missing")
 
+    from app.billing.safety import close_billing_alert
+
     client = shared_service_client(settings, create_client)
 
     try:
-        if is_webhook_event_processed(client, stripe_event_id):
-            logger.info("Skipping duplicate Stripe webhook event %s", stripe_event_id)
-            return {"status": "already_processed", "received": True}
-
-        if not claim_webhook_event(client, stripe_event_id, event_type, org_id):
-            logger.info(
-                "Skipping duplicate Stripe webhook event %s (concurrent claim)",
-                stripe_event_id,
-            )
-            return {"status": "already_processed", "received": True}
+        standing, claim = claim_webhook_event(client, stripe_event_id, event_type, org_id)
     except Exception as exc:
         logger.exception("Stripe webhook idempotency storage unavailable for %s", stripe_event_id)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Stripe webhook processing temporarily unavailable",
         ) from exc
+    if standing == "done":
+        logger.info("Skipping duplicate Stripe webhook event %s", stripe_event_id)
+        return {"status": "already_processed", "received": True}
+    if claim is None:
+        # Not "received": if the server working on it stops, Stripe has to send it again.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This event is being processed")
 
     try:
         # It asks Stripe several times. In a thread, so nobody else's request waits for that.
         await asyncio.to_thread(
             _process_stripe_event, client, settings, event_type, data, metadata, org_id, event
         )
+        finish_webhook_event(client, stripe_event_id, claim)
+        close_billing_alert(client, f"webhook:{stripe_event_id}")  # From a try that failed.
     except Exception as exc:
         from app.billing.safety import record_billing_alert
 
@@ -602,7 +608,10 @@ async def stripe_webhook(
                 "error_class": type(exc).__name__,
             },
         )
-        release_webhook_event_claim(client, stripe_event_id)
+        try:
+            release_webhook_event_claim(client, stripe_event_id, claim)
+        except Exception:  # noqa: BLE001 - the claim runs out by itself and Stripe's next try takes it over
+            logger.exception("Stripe event %s could not be given back", stripe_event_id)
         logger.exception(
             "Stripe webhook processing failed for event %s (%s)",
             stripe_event_id,

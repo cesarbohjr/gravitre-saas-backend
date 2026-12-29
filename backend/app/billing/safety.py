@@ -41,6 +41,16 @@ def record_billing_alert(
         )
 
 
+def close_billing_alert(client: Any, key: str) -> None:
+    """What the alert was about has since been seen to be right. Never fails: an alert left open only asks a person to look."""
+    try:
+        client.table("billing_safety_alerts").update(
+            {"resolved_at": datetime.now(timezone.utc).isoformat(), "resolved_by": None, "resolved_note": "Put right without a person"}
+        ).eq("dedupe_key", key).is_("resolved_at", "null").execute()
+    except Exception:
+        logger.exception("billing_safety_alert_not_closed key=%s", key)
+
+
 def reserve_trial_units(
     client: Any, settings: Any, org_id: str, metric: str, units: int
 ) -> bool:
@@ -207,6 +217,8 @@ def run_billing_reconciliation(
                                     "subscription_id": subscription_id,
                                 },
                             )
+                        else:
+                            close_billing_alert(client, f"stripe-drift:{org_id}")
                     paid = {}
                     for invoice in remote.v1.invoices.list(
                         {"customer": customer_id, "status": "paid", "limit": 100}
@@ -217,6 +229,7 @@ def run_billing_reconciliation(
                         )
                     summary["paid_invoice_amounts"][org_id] = paid
                     summary["checked"] += 1
+                    close_billing_alert(client, f"stripe-reconcile:{org_id}")
                 except Exception as exc:
                     summary["errors"] += 1
                     record_billing_alert(

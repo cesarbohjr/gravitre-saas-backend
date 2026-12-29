@@ -653,6 +653,9 @@ class Settings(BaseSettings):
     notification_smtp_password: str = ""
     notification_smtp_from: str = ""
     notification_smtp_use_tls: bool = True
+    # Who is emailed about held charges, refunds due, billing alerts and a stuck queue. Several can be separated by commas.
+    operator_alert_email: str = ""
+    operator_alert_interval_seconds: int = 300
     # Platform email branding defaults (org white-label overrides per send).
     notification_email_brand_name: str = "Gravitre"
     notification_email_logo_url: str = ""
