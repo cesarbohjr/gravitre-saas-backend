@@ -3486,6 +3486,28 @@ The machine used at most 2.1 of its 4 cores, and a single question asked from ou
 
 **Next, trial 15:** within one Goal page read, the same question is asked once (`core/asked_once.py`); its three later looks, which notice a goal, plan or workspace that changed meanwhile, still ask anew. The reviewer found two of the three missing before anything was pushed; tests now change each one in the middle of a read. Matched before and after, three times each.
 
+### M3A load, trial 15: a Goal page asks each question once · 2026-12-29 · STILL OVER THE LIMIT
+
+[Run 52459324746](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324746), commit `5c91bdda`, tree `f3605183`; "before" is the app of `e55d3f35`. One API process, Redis, queue fail-closed, separate worker; 960 quiet reads per condition, three minutes each.
+
+| Run | Alone p95 / p99 | Beside the busy one p95 / p99 | Ratio (limit 1.50) |
+|---|---|---|---|
+| Before 1 | 42 / 45 ms | 83 / 589 ms | **1.98** |
+| Before 2 | 38 / 40 ms | 53 / 75 ms | 1.39 |
+| Before 3 | 39 / 42 ms | 65 / 96 ms | **1.67** |
+| After 1 | 34 / 37 ms | 47 / 63 ms | 1.38 |
+| After 2 | 48 / 52 ms | 93 / 124 ms | **1.94** |
+| After 3 | 32 / 36 ms | 54 / 125 ms | **1.69** |
+
+**One of three passed on each side; mean 1.68 before, 1.67 after. So the 60-minute run was not started.** The other 12 marks passed in all six runs, including that the worker did every queued job. The change did what it was meant to: a Goal page makes 18 database calls instead of 24, and takes about 31 ms instead of 37 alone. The ratio didn't move, because both conditions got faster.
+
+**What the slow reads have in common.** The middle read barely changes in the burst; only the slow tail does.
+- Of the slowest 15% of Goal reads, 66 to 74% overlap the first 0.4 s of somebody's chat, against about 26% of ordinary ones. A Goal read in a chat's first 0.1 s has a median of 47 to 53 ms, against 32 to 34 ms later (after 1 and 3).
+- The database itself isn't slower then: one question asked from outside the API stays at about 2 ms.
+- The API's event loop was also held now and then: 22 times in before 1 (1.7 s in all, 0.34 s the longest), 1 to 7 times in the after runs. Most of that time is a database call made directly on the loop; the rest is mostly Python's full memory cleanup. The recorder hid who made the call; it now names them.
+
+**Next, trial 16:** two runs to find a cause, not to score: what a chat does in its first moments, and who holds the loop.
+
 ### M3A: safe with two API processes · 2026-12-29 · engineering only, not a release setting
 
 Fixed before anyone relies on a second process, each reviewed by a separate AI reviewer started by this session:
@@ -3503,5 +3525,8 @@ Fixed before anyone relies on a second process, each reviewed by a separate AI r
 - Full backend regression **PASS** on `8df29d46` ([52450774659](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52450774659)) and on `1f327ee5` with the notification change ([52452712087](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452712087)); provider sandbox skipped as before.
 - Static and startup **PASS** on `1f327ee5` ([static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452711981), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452711956)) and `7056ca36` ([52454350063](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52454350063), [52454349895](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52454349895)). Accessibility **PASS** on `1f327ee5` ([52452711963](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452711963)).
 - [Voice to Web journeys 52452882390](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452882390) on `bb90ed52`: **FAIL, 9 of 12.** Denial and reconnect waited for the page to go silent, which it no longer does now that it listens for notifications. Revoked expected Chat to repeat an old "waiting for approval" after the approval; Chat now says "approved", which is right. All three checks are corrected and the Chat check is stricter. **Unproved until the rerun passes.**
+
+- `7056ca36`: full backend regression **PASS** ([52454349851](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52454349851)).
+- `5c91bdda`: static ([52459324722](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324722)), startup ([52459324608](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324608)) and the restart drill ([52459324628](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324628)) **PASS**. Full backend ([52459324743](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743)) and Voice to Web ([52459324633](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633)) were still running when this was written.
 
 **Notification limits:** a person in more than 100 workspaces gets notices only for the first 100; if membership can't be read, that email or Slack message isn't sent later; a removed person's open page still learns record IDs and event types, not content, until its connection ends; the same signal on one day is shown once, and twice across UTC midnight.

@@ -17,6 +17,7 @@ from collections import Counter
 
 READ = contextvars.ContextVar("m2_read", default=None)
 ASKED = contextvars.ContextVar("m2_asked", default=None)  # The database calls of the chat this code works for.
+BEGIN = contextvars.ContextVar("m2_begin", default=None)  # When that chat began, and its calls of the first second.
 NAP, EVERY = 0.005, 0.1
 now = time.perf_counter
 
@@ -44,6 +45,33 @@ def naps(write, who: str) -> None:
         began = now()
         time.sleep(NAP)
         write({"at": time.time(), "nap": who, "late_s": round(now() - began - NAP, 5)})
+
+
+def look(write, recent: list) -> None:
+    """What every thread is at while a chat is younger than 0.4 s, every 10 ms. It slows the API a little: to find a cause, not to score."""
+    waiting = {"wait", "acquire", "recv", "recv_into", "poll", "select", "epoll", "_ask", "_worker", "worker", "_has_something", "look", "naps", "watch", "note_others", "result"}
+    seen, rounds, written = Counter(), Counter(), now()
+    me = threading.get_ident()
+    while True:
+        time.sleep(0.01)
+        age = now() - recent[-1] if recent else 9
+        if age < 0.4:
+            part = f"{int(age * 10)}00 ms"
+            rounds[part] += 1
+            names = {t.ident: t.name.rstrip("0123456789").rstrip("-_") for t in threading.enumerate()}
+            for ident, frame in sys._current_frames().items():
+                if ident == me or frame.f_code.co_name in waiting:
+                    continue
+                inner, mine = f"{frame.f_code.co_filename.rsplit('/', 1)[-1]}:{frame.f_code.co_name}", []
+                while frame is not None and len(mine) < 3:
+                    name = frame.f_code.co_filename
+                    if "/backend/app/" in name and "/app/core/" not in name:
+                        mine.append(f"{name.split('/backend/app/')[1]}:{frame.f_code.co_name}")
+                    frame = frame.f_back
+                seen[(part, names.get(ident, "?"), inner, " < ".join(mine))] += 1
+        elif now() - written > 20 and seen:
+            write({"at": time.time(), "looked": dict(rounds), "seen": [[n, *what] for what, n in seen.most_common(400)]})
+            seen, rounds, written = Counter(), Counter(), now()
 
 
 def install(path: str):
@@ -109,12 +137,16 @@ def install(path: str):
             return ask(self, *args, **kwargs)
         finally:
             spent = time.thread_time() - cpu
+            if (chat := BEGIN.get()) and began - chat[0] < 1:
+                chat[1].append([round(1e3 * (began - chat[0]), 1), round(1e3 * (now() - began), 1), threading.current_thread().name, *what[1:]])
             add("database_calls", 1)
             add("database_cpu_s", spent)
             add("database_wait_s", now() - began - spent)  # Its answer, and the interpreter again once it came.
     db_transport.LeanTransport.__init__, db_transport.LeanTransport._ask = timed_init, timed_ask
 
-    open_now, others = {"chat": 0, "other": 0}, []
+    open_now, others, recent = {"chat": 0, "other": 0}, [], []
+    if os.environ.get("M2_LOOK"):
+        threading.Thread(target=look, args=(write, recent), daemon=True).start()
 
     def note_others() -> None:
         """Calls made for something else than a chat: other pages, schedulers, and work a chat left to other threads."""
@@ -137,6 +169,10 @@ def install(path: str):
                 rec = {"at": time.time(), "path": scope["path"], "lane": head.get(b"x-m2-lane", b"").decode(), "beside": dict(open_now)}
             mine, calls = READ.set(rec), [] if kind == "chat" else None
             asked = ASKED.set(calls)
+            began_at = (began, []) if kind == "chat" else None
+            opened = BEGIN.set(began_at)
+            if began_at:
+                recent.append(began)
             open_now[kind] += 1
             try:
                 await app(scope, receive, send)
@@ -144,12 +180,14 @@ def install(path: str):
                 open_now[kind] -= 1
                 READ.reset(mine)
                 ASKED.reset(asked)
+                BEGIN.reset(opened)
                 if calls is not None:
                     with lock:
                         done = list(calls)
                     same = Counter((m, path) for m, path, _ in done)
                     write({"at": time.time(), "chat_calls": len(done), "chat_s": round(now() - began, 3),
                            "exact_repeats": sum(n - 1 for (m, _), n in same.items() if m == "GET" and n > 1),
+                           "first_second": [[at, ms, thread, path.split("?")[0], who] for at, ms, thread, path, who in list(began_at[1])],
                            "calls": [[n, m, path[:300], who] for (m, path, who), n in Counter(done).most_common()]})
                 if rec is not None:
                     rec["total_s"] = now() - began

@@ -20,7 +20,7 @@ def app_frames(frame) -> str:
     seen = []
     while frame is not None:
         name = frame.f_code.co_filename
-        if "/backend/app/" in name:
+        if "/backend/app/" in name and "/app/core/" not in name:
             seen.append(f"{name.split('/backend/app/')[1]}:{frame.f_lineno} {frame.f_code.co_name}")
         frame = frame.f_back
     return " < ".join(seen[:4])
