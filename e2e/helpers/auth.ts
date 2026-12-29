@@ -53,7 +53,7 @@ export async function loginWithPassword(page: Page, email: string, password: str
   const appDocumentReady = page.waitForEvent("domcontentloaded", { timeout: 90_000 })
     .then(() => true, () => false)
   const authenticated = page.waitForResponse(response => new URL(response.url()).pathname === "/auth/v1/token" && response.request().method() === "POST", { timeout: 30_000 })
-  await loginForm.getByRole("button", { name: "Sign in" }).click()
+  await loginForm.getByRole("button", { name: "Sign in", exact: true }).click()
   const response = await authenticated.catch(async () => {
     throw new Error(`Supabase sign-in sent no completed token response: ${(await page.locator("body").innerText()).slice(-6000)}`)
   })

@@ -3425,6 +3425,12 @@ One API process answers requests; queued runs go to a separate worker process (`
 - **Tests** (reviewed three times by a separate AI reviewer started by this session; six defects it found are fixed)**:** real Redis and a second process, a real server stopped with a bell open, and 12,000 bells beside one access removal. The two-server journey now also runs a queued run on the separate worker with two devices, a teammate, a removed member and a stranger; **not yet run in CI.**
 - **Still open:** a signal shown end to end in the two-server journey; operators' alerts still go by mail only; approval notices have no stable identity of their own, so a repeated request could show twice; spoken notices (M3C). Push, real devices and in-car are not claimed.
 
+### CI on `06a789e3` and `8df29d46` · 2026-12-29
+
+[Full backend regression 52447272068](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52447272068) on `06a789e3`: **PASS**; provider sandbox skipped as before. On `8df29d46`: [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52450774583) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52450774614) **PASS**.
+
+[Voice to Web journeys 52450774759](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52450774759) on `8df29d46`: **FAIL, 10 of 12.** The test was at fault: since `bc615513` the login page also has "Sign in with your company", so the test's search for "Sign in" found two buttons and no browser got in. It now asks for the exact name, and a change to the login page runs these journeys. **The journeys are unproved on this build until the rerun passes.** The M2 certification stays on `0d95fd0a`.
+
 ### M3A, M3B and M3C added to the Master Plan
 
 The founder's directions of 2026-12-29 (`56737d91` to `5190efd7`) are **OPEN / NOT PASSED**. The speed work and load trials above count toward M3A only on their own commits. M3B and M3C build on M3A, and none of them has been scored. The platform-wide audit added in `34723308` (coverage, function and usability, with two passes on one build) is **OPEN, not started**; it will reuse the Playwright suite and the 12 M2 journeys, starting with one Goal journey and one Intelligence journey on the pinned M3A build.

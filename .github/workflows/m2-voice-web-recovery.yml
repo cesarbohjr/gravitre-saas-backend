@@ -10,6 +10,8 @@ on:
       - '.github/workflows/m2-voice-web-recovery.yml'
       - 'scripts/ci/m2/**'
       - 'e2e/m2-local/**'
+      - 'e2e/helpers/auth.ts'
+      - 'apps/web/app/(marketing)/login/**'
       - 'playwright.m2-local.config.ts'
       - 'apps/web/app/api/goals/**'
       - 'apps/web/components/connectors/redesign/connector-dialogs.tsx'
