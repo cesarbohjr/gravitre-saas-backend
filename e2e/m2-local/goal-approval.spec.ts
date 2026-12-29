@@ -127,7 +127,7 @@ test("run and Goal pages show the run waiting", async ({ browser }) => {
     await page.goto(`/goals/${input.goal}`)
     await expect(page.getByRole("heading", { level: 1, name: input.statement })).toBeVisible({ timeout: 180_000 })
     await expect(page.getByRole("list", { name: "What happened with this run" })).toHaveCount(1, { timeout: 60_000 })
-    await page.waitForLoadState("networkidle").catch(() => undefined)
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     const goal = await page.locator("main").innerText()
     const goalLinksRun = (await page.locator(`a[href*="${input.run}"]`).count()) > 0
     seen[role] = { run: run.slice(0, 3000), goal: goal.slice(0, 6000), goalLinksRun }
@@ -153,7 +153,7 @@ test("run and Goal pages show the final state", async ({ browser }) => {
     await page.goto(`/goals/${input.goal}`)
     await expect(page.getByRole("heading", { level: 1, name: input.statement })).toBeVisible({ timeout: 180_000 })
     await expect(page.getByRole("list", { name: "What happened with this run" })).toHaveCount(1, { timeout: 60_000 })
-    await page.waitForLoadState("networkidle").catch(() => undefined)
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     const goal = await page.locator("main").innerText()
     const goalLinksRun = (await page.locator(`a[href*="${input.run}"]`).count()) > 0
     seen[role] = { run: run.slice(0, 5000), goal: goal.slice(0, 6000), approveButtons, goalLinksRun }

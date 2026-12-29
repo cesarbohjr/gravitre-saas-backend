@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from app.core.asked_once import answers
+
 
 class _Address:
     __slots__ = ("scheme", "host", "raw_host", "port", "raw_path")
@@ -58,7 +60,22 @@ LONGEST = 60_000  # httpx refuses an address or query over 65,536 characters bef
 class DatabaseHttp(httpx.Client):
     """Only for the shared database client: the short way knows no event hooks, mounts, cookies or client-level sign-in."""
 
-    def request(self, method: str, url: Any, *, content: Any = None, params: Any = None, headers: Any = None, auth: Any = None, **other: Any) -> httpx.Response:
+    def request(self, method: str, url: Any, *, headers: Any = None, params: Any = None, **other: Any) -> httpx.Response:
+        known = answers()
+        if known is None:
+            return self._request(method, url, headers=headers, params=params, **other)
+        if method.upper() != "GET" or "/rpc/" in str(url) or type(headers) is not httpx.Headers or any(v is not None for v in other.values()):
+            known.clear()  # It may change something: what was read before it no longer counts.
+            return self._request(method, url, headers=headers, params=params, **other)
+        question = (str(url), str(params or ""), tuple(headers.raw))
+        answer = known.get(question)
+        if answer is None:
+            answer = self._request(method, url, headers=headers, params=params, **other)
+            if answer.status_code == 200:
+                known[question] = answer
+        return answer
+
+    def _request(self, method: str, url: Any, *, content: Any = None, params: Any = None, headers: Any = None, auth: Any = None, **other: Any) -> httpx.Response:
         def in_full() -> httpx.Request:
             return self.build_request(method, url, content=content, params=params, headers=headers)
 

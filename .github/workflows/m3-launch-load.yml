@@ -1,8 +1,8 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Fourteenth try, a matched comparison on one commit: the same case, script, clock, Redis and settings, three times each; only
-# the number of API processes differs. The second one answers requests only, and requests go to each in turn. Three times,
-# because the same code measured 1.38x to 1.75x from one machine to the next.
+# Fifteenth try, a matched comparison: the same case, script, clock, Redis and settings, three times each, one API process;
+# only backend/app differs. "before" is the commit just before a Goal page began to ask each question once. Three times,
+# because the same code measured 1.37x to 1.94x from one machine to the next.
 name: M3 launch load
 on:
   push:
@@ -18,9 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        processes: [1, 2]
+        app: [before, after]
         turn: [1, 2, 3]
-    name: ${{ matrix.processes }} API, ${{ matrix.turn }}
+    name: ${{ matrix.app }} ${{ matrix.turn }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -51,12 +51,12 @@ jobs:
           set-host: true
       - name: Run the journey
         env:
-          M2_API_PROCESSES: ${{ matrix.processes }}
+          M2_APP_FROM: ${{ matrix.app == 'before' && 'e55d3f354f8b6bfb9a6a1559490375ac30cd540f' || '' }}
         run: bash scripts/ci/m2/run.sh launch 3
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: launch-${{ matrix.processes }}-api-${{ matrix.turn }}-${{ github.sha }}
+          name: launch-${{ matrix.app }}-${{ matrix.turn }}-${{ github.sha }}
           path: m2-evidence/
           if-no-files-found: error
           retention-days: 30

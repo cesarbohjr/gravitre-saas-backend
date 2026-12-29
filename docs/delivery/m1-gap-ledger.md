@@ -3381,8 +3381,8 @@ Matched at `05aa381a` by a separate read-only AI agent of this session. **None c
 | Priority | Findings | What is missing |
 |---|---|---|
 | P0 | P27-01 | A passed rollback drill |
-| P0 | ECO-011, DEC-001, DEC-018 | **Done 2026-12-29**, see above; CI to come |
-| P0 | ECO-012, DEC-003 | **Done 2026-12-29**, see above; CI to come |
+| P0 | ECO-011, DEC-001, DEC-018 | **Done 2026-12-29**, see above; full regression passes on `8df29d46`. Closes only with the release checks |
+| P0 | ECO-012, DEC-003 | **Done 2026-12-29**, see above; full regression passes on `8df29d46`. Closes only with the release checks |
 | P0 | P27-06 | **Done 2026-12-29:** logs fixed, and the logs of two real servers searched, see above |
 | P0 | ECO-002, ECO-003 | Times per routing and context step, from the timers that exist |
 | P0 | P27-08 | The separate worker killed for real, or a record that it stays off |
@@ -3455,3 +3455,53 @@ Mean 1.79 before, 1.56 after. The idle side got quicker too (50 to 43 ms), so th
 ### M3A, M3B and M3C added to the Master Plan
 
 The founder's directions of 2026-12-29 (`56737d91` to `5190efd7`) are **OPEN / NOT PASSED**. The speed work and load trials above count toward M3A only on their own commits. M3B and M3C build on M3A, and none of them has been scored. The platform-wide audit added in `34723308` (coverage, function and usability, with two passes on one build) is **OPEN, not started**; it will reuse the Playwright suite and the 12 M2 journeys, starting with one Goal journey and one Intelligence journey on the pinned M3A build.
+
+### M3A load, trial 14: a second API process doesn't help · 2026-12-29 · STILL OVER THE LIMIT
+
+[Run 52454349871](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52454349871), commit `7056ca36`, tree `ea33b3a1`. One commit; only the number of API processes differs. Same script, clock, fixtures, Redis, queue fail-closed and separate worker; 960 quiet reads per condition, three minutes each.
+
+| Run | Alone p95 / p99 | Beside the busy one p95 / p99 | Ratio (limit 1.50) | API cores in the burst |
+|---|---|---|---|---|
+| One process, 1 | 39 / 41 ms | 54 / 77 ms | 1.38 | 0.32 |
+| One process, 2 | 51 / 57 ms | 99 / 150 ms | **1.94** | 0.44 |
+| One process, 3 | 46 / 50 ms | 63 / 83 ms | 1.37 | 0.34 |
+| Two processes, 1 | 50 / 54 ms | 80 / 111 ms | **1.60** | 0.50 |
+| Two processes, 2 | not run: setup met the product's own pace limit for one service desk (429) | | | |
+| Two processes, 3 | 46 / 52 ms | 71 / 95 ms | **1.54** | 0.45 |
+
+Mean 1.56 with one, 1.57 with two. Every other mark passed in the five that ran. **So a second process isn't a speed fix, and trial 13's explanation (waiting for the one Python process) was at most part of it.** In this trial a quiet workspace happened to stay on one server; requests now go to either by chance.
+
+**Where a quiet read waits**, mean of the slowest page (a Goal's progress), alone → beside the burst, in the worst one-process run and the best:
+
+| Part | Worst (1.94) | Best (1.38) |
+|---|---|---|
+| Waiting for database answers, 24 calls one after another | 30.9 → 48.1 ms | 23.8 → 29.1 ms |
+| Processor work in the thread | 11.5 → 14.0 ms | 9.7 → 10.3 ms |
+| On the event loop | 3.9 → 9.1 ms | 2.9 → 3.8 ms |
+| Waiting for a thread, and back | 0.5 → 4.4 ms | 0.5 → 1.7 ms |
+| Waiting for a free connection | 0.1 → 0.1 ms | 0.1 → 0.1 ms |
+| **All** | **46.1 → 75.5 ms** | **36.4 → 44.6 ms** |
+
+The machine used at most 2.1 of its 4 cores, and a single question asked from outside the API took 2.6 → 2.8 ms. So the largest part is a small delay on each database call, paid 24 times in a row. The same page asked for its goal and plan four times and for its environment five times.
+
+**Next, trial 15:** within one Goal page read, the same question is asked once (`core/asked_once.py`); its three later looks, which notice a goal, plan or workspace that changed meanwhile, still ask anew. The reviewer found two of the three missing before anything was pushed; tests now change each one in the middle of a read. Matched before and after, three times each.
+
+### M3A: safe with two API processes · 2026-12-29 · engineering only, not a release setting
+
+Fixed before anyone relies on a second process, each reviewed by a separate AI reviewer started by this session:
+
+- **Approve and reject at the same moment.** Each now claims the run in the database first; the one that loses is told the run was already decided. A rejection whose server stopped halfway is finished by the recovery sweep, with an audit entry even when who rejected it was never saved.
+- **The queue's record** says "approved" only once the run is approved, for every kind of run. If a server stops between the two, the sweep corrects the record, approved or rejected.
+- **Connection sign-ins and canvas edits** started on one process can be finished on the other (Redis; canvas proposals are kept two hours).
+- **A process that lost Redis** finds it again within about five seconds; before, it could stay without it until restarted.
+- **A process with background jobs off** refuses to start without Redis or without `USAGE_ATOMIC_ENABLED`, and the queue then fails closed. Only that process is checked: set `USAGE_ATOMIC_ENABLED` on both.
+
+**Limits:** a voice call that reconnects to the other process may lose a paused write, though an approved one still finishes; deciding while the other process is still setting a run up gives a short wrong "already decided"; if the process with the jobs stops, queued work and recovery wait for it; file ingestion readiness is per process; a source disconnected while Redis is down is known only to that process until it returns.
+
+### CI on `8df29d46` to `7056ca36` · 2026-12-29
+
+- Full backend regression **PASS** on `8df29d46` ([52450774659](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52450774659)) and on `1f327ee5` with the notification change ([52452712087](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452712087)); provider sandbox skipped as before.
+- Static and startup **PASS** on `1f327ee5` ([static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452711981), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452711956)) and `7056ca36` ([52454350063](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52454350063), [52454349895](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52454349895)). Accessibility **PASS** on `1f327ee5` ([52452711963](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452711963)).
+- [Voice to Web journeys 52452882390](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452882390) on `bb90ed52`: **FAIL, 9 of 12.** Denial and reconnect waited for the page to go silent, which it no longer does now that it listens for notifications. Revoked expected Chat to repeat an old "waiting for approval" after the approval; Chat now says "approved", which is right. All three checks are corrected and the Chat check is stricter. **Unproved until the rerun passes.**
+
+**Notification limits:** a person in more than 100 workspaces gets notices only for the first 100; if membership can't be read, that email or Slack message isn't sent later; a removed person's open page still learns record IDs and event types, not content, until its connection ends; the same signal on one day is shown once, and twice across UTC midnight.

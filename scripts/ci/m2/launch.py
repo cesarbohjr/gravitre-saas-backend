@@ -307,6 +307,11 @@ def launch(stack, minutes: float) -> None:
     result["burst"]["drained_after_s"] = round(time.time() - began, 1)
     stop.set()
     result["api_memory_mb"] = [round(int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{pid}/status").read_text())[1]) / 1024) for pid in pids]
+    if stack.second:  # It answered people the whole time, and did nothing else.
+        children = [Path(f"/proc/{c}/cmdline").read_text().replace("\0", " ")[:200] for t in Path(f"/proc/{stack.second.pid}/task").iterdir()
+                    for c in (t / "children").read_text().split()]
+        result["second_server"] = {"running": stack.second.poll() is None, "programs_it_started": children, "requests_sent_to_each": list(j.SENT_TO.values()),
+                                   "said_jobs_are_off": "background jobs are off in this process" in (j.OUT / "api2.log").read_text()}
     if minutes < 60:
         probe.terminate()
         result["loop_held"] = loop_held(at, time.time())
@@ -452,6 +457,9 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
             missed.append(name)
     lanes = [lane for part in ("sustained", "burst") for lane in result[part].values() if isinstance(lane, dict) and "sent_late" in lane] + [result["alone"]]
     mark("the_schedule_was_kept", all(x["sent"] == x["scheduled"] and x["sent_late"] <= 0.01 * x["scheduled"] for x in lanes), [[x["scheduled"], x["sent"], x["sent_late"]] for x in lanes])
+    if second := result.get("second_server"):
+        mark("the_second_server_only_answered_people", second["running"] and second["said_jobs_are_off"] and len(second["requests_sent_to_each"]) == 2 and not any("resource_tracker" not in c for c in second["programs_it_started"])
+             and min(second["requests_sent_to_each"]) > 0.4 * sum(second["requests_sent_to_each"]), second)
     mark("pages_were_read_in_time", all(r["from_due"]["p95_s"] <= LIMITS["read_p95_s"] and r["from_due"]["p99_s"] <= LIMITS["read_p99_s"] for r in everyone), [r["from_due"] for r in everyone])
     mark("an_approved_run_began_in_time", result["sustained"]["approval_to_first_step"].get("p95_s", 99) <= LIMITS["approval_to_first_step_p95_s"], result["sustained"]["approval_to_first_step"])
     mark("a_quiet_workspace_stayed_quick_beside_the_busy_one", ratio <= LIMITS["quiet_beside_busy_p95_ratio"], [ratio, result["alone"]["from_due"], result["burst"]["quiet"]["from_due"]])

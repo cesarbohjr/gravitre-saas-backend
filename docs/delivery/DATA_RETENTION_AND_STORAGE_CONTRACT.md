@@ -17,6 +17,7 @@ Minimum categories: customer documents/PDFs and attachments; connector response 
 - **Voice:** separately govern audio, transcript and conversation context; default no retained raw audio absent documented requirement and permission. Define provider-side retention independently.
 - **Nexus:** enforce source eligibility, tenant/environment boundaries and deletion lineage through embeddings, indexes, caches, summaries and learning artifacts. Derived artifacts are not automatically anonymous.
 - **Security/audit records:** retain minimum tamper-evident metadata needed for security, accountability and lawful retention; redact sensitive content. Legal holds must be explicit, scoped, access-controlled and expiring/reviewable.
+- **Known short-lived copy (2026-12-29):** a proposed canvas edit, which contains the workflow's draft, waits in the shared cache (Redis) for up to two hours so that any server process can apply it. It expires by itself; deleting the workspace doesn't remove it sooner.
 - **Backups:** bounded lifecycle, restore-time deletion replay/quarantine, and evidence that expired/deleted records are not reintroduced.
 
 ## Enforcement and acceptance

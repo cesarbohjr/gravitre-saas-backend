@@ -40,11 +40,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import itertools
 import json
 import math
 import os
 import pwd
+import random
 import re
 import shutil
 import signal
@@ -71,8 +71,9 @@ OUT = Path(os.environ["M2_OUT"]).resolve()
 API_PORT = int(os.environ.get("M2_API_PORT", "8000"))
 MODEL_PORT, NANGO_PORT = 18557, 18555
 API = f"http://127.0.0.1:{API_PORT}"
-SERVERS = [API]  # launch.py adds a second; requests then go to each in turn.
-TURN = itertools.count()
+SERVERS = [API]  # launch.py adds a second; each request then goes to one of them by chance (the same chance every run).
+CHANCE = random.Random(14)
+SENT_TO: dict[str, int] = {}
 STUB, NANGO = f"http://127.0.0.1:{MODEL_PORT}", f"http://127.0.0.1:{NANGO_PORT}"
 SPEECH, CLOCK = OUT / "speech.jsonl", OUT / "clock"
 STATEMENT = "Reduce SLA breaches by 20% this quarter"
@@ -129,8 +130,10 @@ def call(method: str, path: str, who: dict, *, org: str | None = None, body=None
 
 
 def server() -> str:
-    """Whose turn it is to answer."""
-    return SERVERS[next(TURN) % len(SERVERS)]
+    """Who answers this one. Not in strict turn: with four quiet workspaces, each would always meet the same server."""
+    to = CHANCE.choice(SERVERS)
+    SENT_TO[to] = SENT_TO.get(to, 0) + 1
+    return to
 
 
 # ---------------------------------------------------------------- processes
@@ -270,9 +273,14 @@ def prepare_plan(goal: str, oid: str, connector: str, requester: dict) -> str:
     """What "Re-check plan" and confirming the ticket do on the Goal's page. Returns the plan revision that can be started."""
     call("POST", f"/api/goals/objectives/{goal}/replan", requester, org=oid, body={})
     revision = call("GET", f"/api/goals/objectives/{goal}/progress", requester, org=oid).json()["revisionId"]
-    prepared = call("POST", f"/api/goals/objectives/{goal}/inputs/confirm", requester, org=oid, body={
-        "revisionId": revision, "playKey": PLAY, "action": WRITE, "connectorId": connector, "ticketId": 4242,
-        "targetStatus": 4, "confirmed": True}).json()
+    for _ in range(6):  # Many workspaces set up at once share the service desk's pace limit: wait as long as it says.
+        answer = call("POST", f"/api/goals/objectives/{goal}/inputs/confirm", requester, org=oid, ok=(200, 201, 429), body={
+            "revisionId": revision, "playKey": PLAY, "action": WRITE, "connectorId": connector, "ticketId": 4242,
+            "targetStatus": 4, "confirmed": True})
+        if answer.status_code != 429:
+            break
+        time.sleep(float(answer.headers["Retry-After"]))
+    prepared = answer.json()
     assert prepared.get("revisionId") and prepared.get("status") != "clarification_required", prepared
     return prepared["revisionId"]
 
@@ -885,6 +893,7 @@ RUN_NAME = "SLA Rescue"
 CANNOT_START = "who can run work"
 WAITING = "latest run is waiting for approval"
 CHAT_WAITING = "approval status is pending_approval"  # The stand-in model, from the same progress read.
+CHAT_APPROVED = "approval status is approved"
 FINAL = {"completed", "failed", "cancelled", "verification_inconclusive"}
 
 
@@ -1139,7 +1148,9 @@ def revoked(stack: Stack) -> None:
           and len(receipts) == 1 and receipts[0]["status"] == "completed" and receipts[0]["committed"] and receipts[0]["run_id"] == run
           and len(approvals) == 1 and approvals[0]["row"]["approver_id"] == control["reviewer"]["id"], [done, writes, receipts, approvals])
     check("control_surfaces_answer", [p["status"] for p in web["approve"]["posts"]] == [200] and web["chat"]["status"] == 200
-          and web["chat"]["shown"].count(CHAT_WAITING) > web["chatBefore"]["shown"].count(CHAT_WAITING)
+          # Asked again after the approval, Chat reads the run again instead of repeating what it said before.
+          and web["chat"]["shown"].count(CHAT_WAITING) == web["chatBefore"]["shown"].count(CHAT_WAITING)
+          and CHAT_APPROVED in web["chat"]["shown"] and CHAT_APPROVED not in web["chatBefore"]["shown"]
           and WAITING in seen["voice_after"]["delivered"] and OUTCOME in seen["voice_final"]["delivered"]
           and STATEMENT in web["goalReloaded"]["main"] and REMOVED not in json.dumps(seen), seen)
 
