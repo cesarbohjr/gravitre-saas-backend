@@ -219,3 +219,14 @@ def test_a_decided_run_whose_queue_record_still_waits_is_corrected(db):
                            (("approved", "approved"), ("rejected", "rejected"), ("waiting", "approved"))]
     assert sweep(db) == {"approval_record_finished": 2} and sweep(db) == {}
     assert [(a["status"], a.get("reviewed_by")) for a in db["approvals"]] == [("approved", "boss"), ("rejected", "boss"), ("pending", None), ("pending", None)]
+
+
+def test_one_unreadable_approval_record_does_not_keep_the_others_waiting(db):
+    for name in ("broken", "fine"):
+        run(db, name, status="running", approval_status="approved")
+        db["approvals"].append({"id": name, "run_id": name, "org_id": "o", "status": "pending", "type": "workflow", "requested_at": OLD})
+    db["approvals"].append({"id": "chat", "run_id": "fine", "org_id": "o", "status": "pending", "type": "connector_chat", "requested_at": OLD})
+    db["run_approvals"] = [{"run_id": "broken", "status": "approved", "created_at": OLD},  # Who approved is missing.
+                           {"run_id": "fine", "status": "approved", "approver_id": "boss", "created_at": OLD}]
+    assert sweep(db) == {"approval_record_finished": 1}
+    assert {a["id"]: a["status"] for a in db["approvals"]} == {"broken": "pending", "fine": "approved", "chat": "pending"}

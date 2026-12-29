@@ -117,7 +117,7 @@ journey "$@" || rc=$?
 sudo cp "$j/out/evidence.json" "$evidence/evidence.json" || rc=1
 for extra in profile.txt py-spy.log stages.jsonl stages2.jsonl probe.jsonl; do if sudo test -f "$j/out/$extra"; then sudo cp "$j/out/$extra" "$evidence/"; fi; done
 sudo chown "$(id -u)" "$evidence"/*
-{ git rev-parse HEAD 'HEAD^{tree}'; echo "API from ${M2_APP_FROM:-this commit}: $(git rev-parse "${M2_APP_FROM:-HEAD}:backend/app")"; } >"$evidence/source.txt"
+{ git rev-parse HEAD 'HEAD^{tree}'; echo "API from ${M2_APP_FROM:-this commit}: $(git rev-parse "${M2_APP_FROM:-HEAD}:backend/app")"; [ -z "${M2_LOOK:-}" ] || echo "Looked at every thread while chats began: its ratio can't be compared"; } >"$evidence/source.txt"
 for user in "${users[@]}"; do
   chain=${user^^}
   total=0

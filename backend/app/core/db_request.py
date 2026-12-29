@@ -3,10 +3,12 @@
 httpx reads the address twice, copies the headers four times and wraps the answer in three streams for every call. That was
 about 15% of the API's processor time while a hundred people used it, and everybody's Python shares one core. This does what
 the database client (postgrest) needs of it. Anything else it is asked for still goes through httpx, and so does everything
-while something listens to httpx's calls, as Sentry does.
+while something listens to httpx's calls. Sentry listens too, but is told of these calls directly (``listened_by``).
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from functools import lru_cache
 from typing import Any
 
@@ -54,6 +56,18 @@ def _all_headers(usual: httpx.Headers, given: httpx.Headers, host: bytes, body: 
     return httpx.Headers(out)
 
 
+_listener: tuple[Any, Callable[[str, str], AbstractContextManager[Callable[[int], None]]]] | None = None
+
+
+def listened_by(send: Any, record: Callable[[str, str], AbstractContextManager[Callable[[int], None]]]) -> None:
+    """``send`` is httpx.Client.send as a monitoring tool has wrapped it. ``record`` tells that tool of a call that skips it.
+
+    Entered with the method and path of each call, it gives a function to call with the answer's status.
+    """
+    global _listener
+    _listener = (send, record)
+
+
 LONGEST = 60_000  # httpx refuses an address or query over 65,536 characters before sending it. Near that, it decides.
 
 
@@ -79,10 +93,11 @@ class DatabaseHttp(httpx.Client):
         def in_full() -> httpx.Request:
             return self.build_request(method, url, content=content, params=params, headers=headers)
 
-        send, where, query = httpx.Client.send, None, ""
+        send, where, query, listener = httpx.Client.send, None, "", _listener
+        known_listener = listener is not None and send is listener[0]
         if (not other and auth is None and self.auth is None and not self.is_closed and type(url) is str and type(headers) is httpx.Headers
                 and (params is None or type(params) is httpx.QueryParams) and (content is None or type(content) is bytes)
-                and not self.params and send.__module__ == "httpx._client" and not hasattr(send, "__wrapped__")):
+                and not self.params and (known_listener or (send.__module__ == "httpx._client" and not hasattr(send, "__wrapped__")))):
             query = str(params) if params else ""
             where = _address(url) if len(url) + len(query) < LONGEST else None
         if where is None:
@@ -90,7 +105,12 @@ class DatabaseHttp(httpx.Client):
         method, body = method.upper(), content or b""
         ask = _Ask(method, _Address(where[0], query), _all_headers(self.headers, headers, where[1], body, method), body, self.timeout.as_dict())
         try:
-            answer = self._transport.handle_request(ask)
+            if known_listener:
+                with listener[1](method, where[0].path) as answered:
+                    answer = self._transport.handle_request(ask)
+                    answered(answer.status_code)
+            else:
+                answer = self._transport.handle_request(ask)
         except httpx.RequestError as exc:
             exc.request = in_full()
             raise

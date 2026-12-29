@@ -17,13 +17,14 @@ BEAT, HELD = 0.01, 0.03
 
 
 def app_frames(frame) -> str:
-    seen = []
+    """The app's code that asked for it; its core parts, which every call goes through, only if nothing else is there."""
+    seen, core = [], []
     while frame is not None:
         name = frame.f_code.co_filename
-        if "/backend/app/" in name and "/app/core/" not in name:
-            seen.append(f"{name.split('/backend/app/')[1]}:{frame.f_lineno} {frame.f_code.co_name}")
+        if "/backend/app/" in name:
+            (core if "/app/core/" in name else seen).append(f"{name.split('/backend/app/')[1]}:{frame.f_lineno} {frame.f_code.co_name}")
         frame = frame.f_back
-    return " < ".join(seen[:4])
+    return " < ".join((seen or core)[:4])
 
 
 def install(server_class):

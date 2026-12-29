@@ -69,7 +69,7 @@ def look(write, recent: list) -> None:
                         mine.append(f"{name.split('/backend/app/')[1]}:{frame.f_code.co_name}")
                     frame = frame.f_back
                 seen[(part, names.get(ident, "?"), inner, " < ".join(mine))] += 1
-        elif now() - written > 20 and seen:
+        if now() - written > 20 and seen:
             write({"at": time.time(), "looked": dict(rounds), "seen": [[n, *what] for what, n in seen.most_common(400)]})
             seen, rounds, written = Counter(), Counter(), now()
 

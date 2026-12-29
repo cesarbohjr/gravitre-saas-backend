@@ -168,7 +168,7 @@ class OutcomeAttributionService:
         """Scheduled job: populate metric_value_after after attribution window elapses."""
         client = self._client()
         now = self._now()
-        rows = (
+        rows = await run_io(lambda: (
             client.table("agent_action_outcomes")
             .select("*")
             .eq("org_id", org_id)
@@ -177,7 +177,7 @@ class OutcomeAttributionService:
             .execute()
             .data
             or []
-        )
+        ))
         measured = 0
         for row in rows:
             action_at_raw = row.get("action_taken_at")
@@ -197,7 +197,7 @@ class OutcomeAttributionService:
                 continue
             # Write-once: a concurrent or replayed tick that loses the race leaves
             # the first measurement (value and time) untouched.
-            won = (
+            won = await run_io(lambda row=row, after_value=after_value: (
                 client.table("agent_action_outcomes").update(
                     {
                         "metric_value_after": float(after_value),
@@ -205,11 +205,11 @@ class OutcomeAttributionService:
                         "confidence_note": CONFIDENCE_NOTE,
                     }
                 ).eq("id", row["id"]).is_("measured_at", "null").execute().data
-            )
+            ))
             if not won:
                 continue
             updated = {**row, "metric_value_after": float(after_value), "measured_at": now.isoformat()}
-            self._mirror_outcome_to_clickhouse(updated, after=True)
+            await run_io(self._mirror_outcome_to_clickhouse, updated, after=True)
             measured += 1
         measured += await self._measure_play_results_due(client, org_id)
         return measured
@@ -294,11 +294,11 @@ class OutcomeAttributionService:
     ) -> float | None:
         if target_entity_type == ENTITY_DEAL and metric_name == METRIC_DEAL_AMOUNT:
             client = self._client()
-            token = _hubspot_token_for_org(client, org_id, None, self.settings)
+            token = await run_io(_hubspot_token_for_org, client, org_id, None, self.settings)
             if not token:
                 return None
             try:
-                deal = get_deal(token, target_entity_id, properties=["amount"])
+                deal = await run_io(get_deal, token, target_entity_id, properties=["amount"])
             except HubSpotAPIError as exc:
                 logger.warning(
                     "outcome_metric_fetch_failed org=%s deal=%s error=%s",
@@ -313,7 +313,8 @@ class OutcomeAttributionService:
 
             client = self._client()
             try:
-                state = fetch_subscription_state(
+                state = await run_io(
+                    fetch_subscription_state,
                     client,
                     org_id,
                     target_entity_id,

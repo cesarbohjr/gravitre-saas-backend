@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from app.core.logging import get_logger
@@ -36,7 +38,38 @@ def init_sentry(app_env: str) -> None:
         traces_sample_rate=max(0.0, min(traces_rate, 1.0)),
         send_default_pii=False,
     )
+    _tell_sentry_of_database_calls()
     logger.info("Sentry initialized environment=%s", app_env)
+
+
+def _tell_sentry_of_database_calls() -> None:
+    """Sentry listens by wrapping httpx, which would send every database call the slow way round. This tells it the same,
+    a breadcrumb for each call and a span in a sampled request, without the filters of the query: those can hold a
+    person's address, and Sentry doesn't need them."""
+    import httpx
+    import sentry_sdk
+
+    from app.core.db_request import listened_by
+
+    @contextmanager
+    def record(method: str, path: str) -> Iterator[Callable[[int], None]]:
+        status: list[int] = []
+        parent = sentry_sdk.get_current_span()
+        if getattr(parent, "sampled", False):
+            with sentry_sdk.start_span(op="http.client", name=f"{method} {path}", origin="auto.http.httpx") as span:
+                span.set_data("http.method", method)
+                yield status.append
+                span.set_http_status(status[0])
+        else:
+            yield status.append
+        level = "error" if status[0] >= 500 else "warning" if status[0] >= 400 else "info"
+        sentry_sdk.add_breadcrumb(type="http", category="httplib", level=level,
+                                  data={"http.method": method, "url": path, "http.response.status_code": status[0]})
+
+    # Only Sentry's own wrapper around the real thing: another tool in between must go on hearing every call.
+    inner = getattr(httpx.Client.send, "__wrapped__", None)
+    if inner is not None and inner.__module__ == "httpx._client" and not hasattr(inner, "__wrapped__"):
+        listened_by(httpx.Client.send, record)
 
 
 def _prometheus_enabled() -> bool:

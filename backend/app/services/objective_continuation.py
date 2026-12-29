@@ -11,6 +11,7 @@ the schedule also needs ``objective_scheduled_continuation_enabled``).
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -477,8 +478,9 @@ async def continue_due_objectives(client: Any, settings: Any, org_id: str, *, li
     if not continuation_enabled(settings, "schedule"):
         return {"scanned": 0, "started": 0}
     try:
-        goals = (client.table("goals").select("id,success_metrics").eq("org_id", org_id)
-                 .eq("category", GOAL_CATEGORY).eq("status", "active").limit(limit).execute().data or [])
+        goals = await asyncio.to_thread(lambda: (
+            client.table("goals").select("id,success_metrics").eq("org_id", org_id)
+            .eq("category", GOAL_CATEGORY).eq("status", "active").limit(limit).execute().data or []))
     except Exception as exc:  # noqa: BLE001
         logger.warning("objective_continuation_scan_failed org_id=%s err=%s", org_id, type(exc).__name__)
         return {"scanned": 0, "started": 0}

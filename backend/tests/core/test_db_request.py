@@ -151,3 +151,70 @@ def test_a_closed_client_says_so(world):
     client.postgrest.session.close()
     with pytest.raises(RuntimeError, match="closed"):
         CALLS["read"](client)
+
+
+WITH_SENTRY = '''
+import json, os, sys, time
+sys.path.insert(0, os.getcwd())
+import httpx, sentry_sdk
+from sentry_sdk.transport import Transport
+from supabase import create_client
+from app.core import db_request
+from app.core.db import shared_http_options
+from app.observability import apm
+from tests.core.test_db_request import CALLS, KEY, ROWS
+from tests.core.test_db_transport import Server
+
+sent = []
+class Kept(Transport):
+    def capture_envelope(self, envelope):
+        sent.extend(i.payload.json for i in envelope.items if i.type in ("event", "transaction"))
+
+real_init = sentry_sdk.init
+sentry_sdk.init = lambda **given: real_init(transport=Kept, **given)
+os.environ.update(SENTRY_DSN="http://public@127.0.0.1:9/1", SENTRY_TRACES_SAMPLE_RATE="1")
+apm.init_sentry("test")
+short = []
+whole = db_request._Ask
+db_request._Ask = lambda *a: short.append(a[0]) or whole(*a)
+refused = b"HTTP/1.1 400 Bad Request\\r\\nContent-Length: 2\\r\\n\\r\\n{}"
+client = create_client(Server(ROWS, ROWS, refused).url, KEY, options=shared_http_options())
+with sentry_sdk.start_transaction(name="page"):
+    CALLS["read odd text"](client)
+    CALLS["insert"](client)
+    try:
+        CALLS["read"](client)
+    except Exception:
+        pass
+sentry_sdk.capture_message("something went wrong")
+gone = create_client("http://127.0.0.1:9", KEY, options=shared_http_options())
+with sentry_sdk.start_transaction(name="page without a database"):
+    try:
+        CALLS["read"](gone)
+        failed = None
+    except httpx.ConnectError as exc:
+        failed = exc.request.method
+sentry_sdk.flush()
+print(json.dumps({"short": short, "failed": failed, "sent": sent}))
+'''
+
+
+def test_sentry_hears_every_call_the_short_way_too():
+    """In a process of its own: once Sentry has wrapped httpx, it stays wrapped."""
+    import json
+    import subprocess
+    import sys
+
+    done = subprocess.run([sys.executable, "-c", WITH_SENTRY], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+    out = json.loads(done.stdout.splitlines()[-1])
+    assert out["short"][:3] == ["GET", "POST", "GET"] and out["failed"] == "GET"
+    tries = len(out["short"]) - 3  # The database client asks again by itself when it can't connect.
+    pages = {x["transaction"]: [(s["op"], s["description"], s.get("status")) for s in x["spans"]] for x in out["sent"] if x.get("type") == "transaction"}
+    assert pages["page"] == [("http.client", "GET /rest/v1/runs", "ok"), ("http.client", "POST /rest/v1/runs", "ok"),
+                             ("http.client", "GET /rest/v1/runs", "invalid_argument")]
+    assert pages["page without a database"] == [("http.client", "GET /rest/v1/runs", "internal_error")] * tries
+    event = next(x for x in out["sent"] if x.get("message") == "something went wrong")
+    crumbs = [(c["data"]["http.method"], c["data"]["http.response.status_code"], c["level"]) for c in event["breadcrumbs"]["values"] if c["category"] == "httplib"]
+    assert crumbs == [("GET", 200, "info"), ("POST", 200, "info"), ("GET", 400, "warning")]
+    assert "eq." not in json.dumps(out["sent"]), "a query's filters can hold a person's address"

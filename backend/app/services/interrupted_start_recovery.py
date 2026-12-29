@@ -145,11 +145,14 @@ def _finish_approval_records(client: Any, before: str) -> int:
     for start in range(0, len(asked), 100):
         for run in (client.table("workflow_runs").select("id,org_id,approval_status").in_("id", asked[start:start + 100])
                     .in_("approval_status", ["approved", "rejected"]).execute().data or []):
-            votes = (client.table("run_approvals").select("approver_id,created_at").eq("run_id", run["id"]).eq("status", run["approval_status"])
-                     .order("created_at", desc=True).limit(1).execute().data or [])
-            change = {"status": run["approval_status"], **({"reviewed_by": str(votes[0]["approver_id"]), "reviewed_at": votes[0]["created_at"]} if votes else {})}
-            done += len(client.table("approvals").update(change).eq("run_id", run["id"]).eq("org_id", run["org_id"])
-                        .eq("status", "pending").execute().data or [])
+            try:
+                votes = (client.table("run_approvals").select("approver_id,created_at").eq("run_id", run["id"]).eq("status", run["approval_status"])
+                         .order("created_at", desc=True).limit(1).execute().data or [])
+                change = {"status": run["approval_status"], **({"reviewed_by": str(votes[0]["approver_id"]), "reviewed_at": votes[0]["created_at"]} if votes else {})}
+                done += len(client.table("approvals").update(change).eq("run_id", run["id"]).eq("org_id", run["org_id"])
+                            .eq("type", "workflow").eq("status", "pending").execute().data or [])
+            except Exception as exc:  # noqa: BLE001  (one record must not keep the others waiting)
+                logger.warning("approval_record_recovery_failed run_id=%s error=%s", run["id"], type(exc).__name__)
     return done
 
 

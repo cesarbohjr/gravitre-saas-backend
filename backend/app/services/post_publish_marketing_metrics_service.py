@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.services.outcome_attribution_service import CONFIDENCE_NOTE, get_attribution_window
 from app.services.tool_types import NormalizedResult, ToolContext
@@ -312,6 +313,21 @@ def _ga4_token_and_property(
 
 
 async def fetch_marketing_metric_value(
+    org_id: str,
+    *,
+    target_entity_type: str,
+    target_entity_id: str,
+    metric_name: str,
+    settings: Settings | None = None,
+) -> float | None:
+    """In a thread: the providers' and database's answers would otherwise keep every other request waiting."""
+    return await run_io(
+        _fetch_marketing_metric_value, org_id, target_entity_type=target_entity_type, target_entity_id=target_entity_id,
+        metric_name=metric_name, settings=settings,
+    )
+
+
+def _fetch_marketing_metric_value(
     org_id: str,
     *,
     target_entity_type: str,
