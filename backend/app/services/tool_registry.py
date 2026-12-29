@@ -1468,7 +1468,7 @@ class ToolRegistry:
             return {"success": False, "error": f"Unknown tool: {tool_name}", "tool": tool_name}
 
         if spec.always_available and tool_name == "browser_agent_read":
-            from app.services.browser_agent_service import BrowserAgentError, browser_agent_read
+            from app.services.browser_agent_service import BrowserAgentError, browser_agent_read, host_of
 
             url = str((args or {}).get("url") or "").strip()
             if not url:
@@ -1488,12 +1488,12 @@ class ToolRegistry:
             except BrowserAgentError as exc:
                 return {"success": False, "tool": tool_name, "error": str(exc), "error_code": exc.code}
             except Exception as exc:  # noqa: BLE001
-                logger.exception("browser_agent_read_failed url=%s", url[:120])
+                logger.exception("browser_agent_read_failed host=%s", host_of(url))
                 return {"success": False, "tool": tool_name, "error": str(exc)}
             return {"success": True, "tool": tool_name, "result": payload}
 
         if spec.always_available and tool_name == "browser_agent_interact":
-            from app.services.browser_agent_service import BrowserAgentError, browser_agent_interact
+            from app.services.browser_agent_service import BrowserAgentError, browser_agent_interact, host_of
 
             url = str((args or {}).get("url") or "").strip()
             actions = (args or {}).get("actions")
@@ -1521,7 +1521,7 @@ class ToolRegistry:
             except BrowserAgentError as exc:
                 return {"success": False, "tool": tool_name, "error": str(exc), "error_code": exc.code}
             except Exception as exc:  # noqa: BLE001
-                logger.exception("browser_agent_interact_failed url=%s", url[:120])
+                logger.exception("browser_agent_interact_failed host=%s", host_of(url))
                 return {"success": False, "tool": tool_name, "error": str(exc)}
             if payload.get("pending_approval"):
                 return {
@@ -1578,7 +1578,7 @@ class ToolRegistry:
                     "query": query,
                 }
             except Exception as exc:  # noqa: BLE001
-                logger.exception("web_search_failed tool=%s query=%s", tool_name, query[:120])
+                logger.exception("web_search_failed tool=%s query_chars=%s", tool_name, len(query))
                 return {
                     "success": False,
                     "tool": tool_name,

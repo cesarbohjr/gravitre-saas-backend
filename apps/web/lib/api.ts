@@ -94,6 +94,7 @@ import type {
   SSOConfiguration,
   SSOConfigurationCreate,
   SSOInitResponse,
+  SignInDomain,
   MetricsOverview,
   MetricInsight,
   MarketplaceRegistryConnector,
@@ -4375,7 +4376,12 @@ export const ssoApi = {
   deleteConfig: () =>
     deleteRequest(apiUrl("/api/auth/sso/config")),
   initLogin: () =>
-    postJson<SSOInitResponse>(apiUrl("/api/auth/sso/init"), {}),
+    // This site's own address, so the cookie it sets comes back with the provider's answer.
+    postJson<SSOInitResponse>("/api/auth/sso/init", {}),
+  domains: () => fetcher<{ domains: SignInDomain[] }>(apiUrl("/api/auth/sso/domains")),
+  addDomain: (domain: string) => postJson<SignInDomain>(apiUrl("/api/auth/sso/domains"), { domain }),
+  checkDomain: (id: string) => postJson<SignInDomain>(apiUrl(`/api/auth/sso/domains/${id}/verify`), {}),
+  removeDomain: (id: string) => deleteRequest(apiUrl(`/api/auth/sso/domains/${id}`)),
 }
 
 // Convenience export for all APIs

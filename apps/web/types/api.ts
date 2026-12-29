@@ -914,7 +914,15 @@ export interface SSOConfigurationCreate {
 
 export interface SSOInitResponse {
   redirect_url: string
-  state: string
+}
+
+/** An email domain whose people sign in through this workspace's provider, once its DNS record is found. */
+export interface SignInDomain {
+  id: string
+  domain: string
+  verified_at: string | null
+  record_host: string
+  record_value: string
 }
 
 // ============ Metrics ============

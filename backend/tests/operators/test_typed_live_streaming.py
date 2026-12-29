@@ -341,6 +341,11 @@ class TestGate:
             spoken_mode=False, message="Explain what a churn rate means."
         )
 
+    def test_a_turn_classed_as_an_action_keeps_the_whole_reply(self) -> None:
+        assert not typed_should_stream_live_deltas(
+            spoken_mode=False, message="Run me through our refund policy", classification={"requires_action": True}
+        )
+
     def test_spoken_turns_use_the_voice_gate(self) -> None:
         assert not typed_should_stream_live_deltas(
             spoken_mode=True, message="Explain what a churn rate means."

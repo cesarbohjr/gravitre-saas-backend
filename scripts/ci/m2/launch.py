@@ -26,6 +26,7 @@ from uuid import uuid4
 
 import psycopg
 import speed
+import stages
 from offboarding import sql
 from psycopg.types.json import Jsonb
 
@@ -171,6 +172,7 @@ class People:
 
     def quiet(self, cases: list[dict]) -> Requests:
         lane = Requests()
+        lane.mark = {"x-m2-lane": "quiet"}
         lane.every("read", QUIET_READS_PER_SECOND, COMPARE_S, lambda to, n: self.reader(cases[n % len(cases)], n, to, 2))  # The same two people both times.
         return lane
 
@@ -256,6 +258,10 @@ def launch(stack, minutes: float) -> None:
     j.save()
     print("ready", result["setup_s"], result["rows_after_history"], flush=True)
 
+    if minutes < 60:  # From outside the API: is the database, or the machine, slower in the burst?
+        probe = subprocess.Popen([sys.executable, str(Path(__file__).with_name("stages.py")), "probe", j.CONFIG["API_URL"],
+                                  f"goals?select=*&id=eq.{quiet[0]['goal']}", str(j.OUT / "probe.jsonl")], env={**os.environ, "M2_PROBE_KEY": j.CONFIG["SERVICE_ROLE_KEY"]})
+        time.sleep(1)
     at = {"alone": time.time()}
     result["alone"] = lane_alone(people, quiet)
     at["sustained"] = time.time()
@@ -280,9 +286,7 @@ def launch(stack, minutes: float) -> None:
     at["burst"] = time.time()
     crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
     flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
-    if minutes < 60:  # What the interpreter spends the burst on. Looking costs a little, so not in a scored run.
-        spy = subprocess.Popen([str(Path(sys.executable).with_name("py-spy")), "record", "--gil", "--nonblocking", "-r", "50", "-d", str(COMPARE_S), "-f", "raw",
-                          "-o", str(j.OUT / "profile.txt"), "--pid", str(stack.api.pid)], stdout=subprocess.DEVNULL, stderr=(j.OUT / "py-spy.log").open("w"))
+    if minutes < 60:
         threading.Thread(target=how_busy, args=(stack.api.pid, result.setdefault("busy_every_5_s", [])), daemon=True).start()
     with j.Cores(stack.api.pid) as cores, crowd, watch:
         time.sleep(15)
@@ -297,8 +301,10 @@ def launch(stack, minutes: float) -> None:
     result["burst"]["drained_after_s"] = round(time.time() - began, 1)
     stop.set()
     if minutes < 60:
-        result["profile_exit"] = spy.wait(120)
+        probe.terminate()
         result["loop_held"] = loop_held(at, time.time())
+        result["where_quiet_reads_waited"] = stages.told([j.OUT / "stages.jsonl", j.OUT / "probe.jsonl"], {
+            "alone": (at["alone"], at["alone"] + COMPARE_S), "burst": (at["burst"], at["burst"] + COMPARE_S)})
     report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
 
 

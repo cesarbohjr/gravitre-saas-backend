@@ -130,6 +130,7 @@ class Stack:
     def __init__(self) -> None:
         self.secret, self.signing = "disposable-" + uuid4().hex, "disposable-" + uuid4().hex
         self.api: subprocess.Popen | None = None
+        self.second: subprocess.Popen | None = None
         config = OUT / "stubs.json"
         config.write_text(json.dumps({"secret": self.secret, "signing": self.signing, "nango_port": NANGO_PORT,
                                       "model_port": MODEL_PORT,
@@ -170,10 +171,10 @@ class Stack:
                # Off unless set, and still to be turned on for a release: a run's usage and extra cost are saved together or not at all.
                **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] in ("restart", "launch", "rollback") else {}),
                # The durable queue a release needs, on this machine; without it a run is worked where it was asked for.
-               **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] in ("launch", "rollback") else {}),
+               **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] in ("launch", "rollback", "servers") else {}),
                # Queued runs in a process of their own, so they don't share one core with people's pages.
                **({"WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED": "true"} if sys.argv[1] == "launch" else {}),
-               **({"M2_WATCH_LOOP": "1"} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
+               **({"M2_WATCH_LOOP": "1", "M2_STAGES": str(OUT / "stages.jsonl")} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
                **({"LOG_FORMAT": "json"} if sys.argv[1] == "speed" else {}),  # Each line then names its request.
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
                "OPENAI_API_KEY": "sk-placeholder-not-a-key", "OPENAI_BASE_URL": f"{STUB}/v1",
@@ -197,6 +198,14 @@ class Stack:
                 me = line.client_id()
                 until("the server to use the queue", 60, lambda: [c for c in line.client_list() if int(c["id"]) != me and c["cmd"].split("|")[0] in ("eval", "time", "zrangebyscore")])
 
+    def start_second(self) -> str:
+        """Another server of the same build beside the first, on the same database and queue. Returns its address."""
+        port = API_PORT + 1
+        self.second = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(port)], cwd=ROOT / "backend", env=self.env,
+                                       stdout=(OUT / "api2.log").open("a"), stderr=subprocess.STDOUT, **as_user("M2_API_USER"))
+        self.wait(f"http://127.0.0.1:{port}/health", self.second)
+        return f"http://127.0.0.1:{port}"
+
     def measure(self, org: str, minutes: int) -> dict:
         """The product's own delayed re-read of the changed ticket, with only the clock moved."""
         ran = subprocess.run([sys.executable, str(HERE / "measure_later.py"), org, str(minutes)], cwd=ROOT / "backend",
@@ -214,7 +223,7 @@ class Stack:
         return self.api.wait(30)
 
     def close(self) -> None:
-        for proc in (self.api, self.stubs):
+        for proc in (self.second, self.api, self.stubs):
             if proc and proc.poll() is None:
                 proc.terminate()
                 try:
@@ -1760,14 +1769,14 @@ class Arrivals:
 
     def __init__(self, senders: int, timeout: float) -> None:
         self.due, self.done, self.lock = [], [], threading.Lock()
-        self.senders = senders
+        self.senders, self.mark = senders, {}
         self.client = httpx.Client(trust_env=False, timeout=timeout, limits=httpx.Limits(max_connections=senders))
 
     def every(self, name: str, per_second: float, seconds: float, work) -> None:
         self.due += [(n / per_second, name, work, n) for n in range(int(per_second * seconds))]
 
     def ask(self, method: str, path: str, who: dict, org: str, body=None):
-        head = {"Authorization": "Bearer " + who["token"], "x-org-id": org}
+        head = {"Authorization": "Bearer " + who["token"], "x-org-id": org, **self.mark}
         return self.client.request(method, API + path, headers=head, json=body)
 
     def one(self, due: float, name: str, work, n: int) -> None:
@@ -2202,6 +2211,10 @@ def main() -> None:
             import rollback
 
             rollback.rollback(stack)
+        elif sys.argv[1] == "servers":
+            import servers
+
+            servers.servers(stack)
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:

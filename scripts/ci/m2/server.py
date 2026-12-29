@@ -28,6 +28,12 @@ if os.environ.get("M2_TWO_STEP_PLAY"):  # Before anything has read the catalog.
     two_step_play.install()
 from tests.e2e import pipecat_voice_harness_server as audio  # noqa: E402  (overwrites its own env values)
 
+timed = lambda app: app  # noqa: E731
+if os.environ.get("M2_STAGES"):  # Before the app has taken hold of what it times.
+    import stages
+
+    timed = stages.install(os.environ["M2_STAGES"])
+
 for key, value in KEEP.items():
     os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
 
@@ -120,7 +126,8 @@ if __name__ == "__main__":
 
     if os.environ.get("M2_WATCH_LOOP"):
         import watch_loop
+        from app.main import app
 
-        watch_loop.install(uvicorn.Server)(uvicorn.Config("app.main:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="info")).run()
+        watch_loop.install(uvicorn.Server)(uvicorn.Config(timed(app), host="127.0.0.1", port=int(sys.argv[1]), log_level="info")).run()
     else:
         uvicorn.run("app.main:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="info")

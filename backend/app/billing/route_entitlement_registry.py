@@ -50,6 +50,7 @@ TIER_AGNOSTIC_EXACT: frozenset[str] = frozenset(
         "/api/auth/sso/callback",
         "/api/auth/sso/init",
         "/api/auth/sso/metadata",
+        "/api/auth/sso/start",
     }
 )
 

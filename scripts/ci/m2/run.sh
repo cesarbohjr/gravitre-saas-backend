@@ -5,7 +5,7 @@
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
 # its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback
+# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -39,7 +39,7 @@ if [[ $1 == rollback ]]; then  # The API and website to go back to: files only, 
   rm -rf "$j/src/apps/web"
   git archive "$M2_PREVIOUS_SHA" package.json pnpm-lock.yaml apps/web | tar xf - -C "$j/src"
 fi
-if [[ $1 == launch || $1 == rollback ]]; then
+if [[ $1 == launch || $1 == rollback || $1 == servers ]]; then
   sudo apt-get update -qq  # The runner's own list names packages that are gone.
   sudo apt-get install -y -qq redis-server >/dev/null
   redis-server --port 6399 --bind 127.0.0.1 --save '' --appendonly no --daemonize yes >/dev/null
@@ -115,7 +115,7 @@ rc=0
 journey seed "$1"
 journey "$@" || rc=$?
 sudo cp "$j/out/evidence.json" "$evidence/evidence.json" || rc=1
-for extra in profile.txt py-spy.log; do if sudo test -f "$j/out/$extra"; then sudo cp "$j/out/$extra" "$evidence/"; fi; done
+for extra in profile.txt py-spy.log stages.jsonl probe.jsonl; do if sudo test -f "$j/out/$extra"; then sudo cp "$j/out/$extra" "$evidence/"; fi; done
 sudo chown "$(id -u)" "$evidence"/*
 { git rev-parse HEAD 'HEAD^{tree}'; echo "API from ${M2_APP_FROM:-this commit}: $(git rev-parse "${M2_APP_FROM:-HEAD}:backend/app")"; } >"$evidence/source.txt"
 for user in "${users[@]}"; do
@@ -130,6 +130,7 @@ for user in "${users[@]}"; do
 done | tee "$evidence/egress.txt"
 if (( rc != 0 )); then
   sudo tail -n 60 "$j/out/api.log"
+  if sudo test -f "$j/out/api2.log"; then echo '--- second server'; sudo tail -n 60 "$j/out/api2.log"; fi
   echo "M2 journey failed (exit $rc)"
   exit "$rc"
 fi

@@ -1115,6 +1115,26 @@
     "name": "enable_sso"
   },
   {
+    "method": "GET",
+    "path": "/api/auth/sso/domains",
+    "name": "list_sign_in_domains"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/sso/domains",
+    "name": "add_sign_in_domain"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/auth/sso/domains/{domain_id}",
+    "name": "delete_sign_in_domain"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/sso/domains/{domain_id}/verify",
+    "name": "verify_sign_in_domain"
+  },
+  {
     "method": "POST",
     "path": "/api/auth/sso/init",
     "name": "init_sso"
@@ -1128,6 +1148,11 @@
     "method": "GET",
     "path": "/api/auth/sso/service-provider",
     "name": "sso_service_provider"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/sso/start",
+    "name": "start_company_sign_in"
   },
   {
     "method": "GET",

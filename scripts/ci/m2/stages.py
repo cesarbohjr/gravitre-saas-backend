@@ -1,0 +1,182 @@
+"""Where a page read spends its time. For trials only: it isn't on in a scored run, and nothing in the product knows of it.
+
+In the API (install): each GET is split into the parts below. Its wait for the interpreter can't be read directly, so a thread
+in the API also asks for 5 ms of sleep over and over and notes how late it wakes.
+Beside the API (python stages.py probe ...): a process of its own that sleeps the same way and asks the database's REST server
+for one row, so a slower machine or a slower database shows there without the API's Python in between.
+"""
+from __future__ import annotations
+
+import contextvars
+import json
+import os
+import sys
+import threading
+import time
+
+READ = contextvars.ContextVar("m2_read", default=None)
+NAP, EVERY = 0.005, 0.1
+now = time.perf_counter
+
+
+def add(name: str, seconds: float) -> None:
+    rec = READ.get()
+    if rec is not None:
+        rec[name] = rec.get(name, 0.0) + seconds
+
+
+def naps(write, who: str) -> None:
+    while True:
+        time.sleep(EVERY)
+        began = now()
+        time.sleep(NAP)
+        write({"at": time.time(), "nap": who, "late_s": round(now() - began - NAP, 5)})
+
+
+def install(path: str):
+    """Before the app is imported. Returns what to wrap the app in."""
+    import anyio.to_thread
+
+    out, lock = open(path, "a", buffering=1), threading.Lock()  # noqa: SIM115
+
+    def write(row: dict) -> None:
+        with lock:
+            out.write(json.dumps(row) + "\n")
+
+    run_sync = anyio.to_thread.run_sync
+
+    async def timed_run_sync(func, *args, **kwargs):
+        if READ.get() is None:
+            return await run_sync(func, *args, **kwargs)
+        asked, ended = now(), [0.0]
+
+        def inside(*a):
+            add("thread_wait_s", now() - asked)
+            began, cpu = now(), time.thread_time()
+            try:
+                return func(*a)
+            finally:
+                add("thread_cpu_s", time.thread_time() - cpu)
+                add("in_thread_s", now() - began)
+                ended[0] = now()
+        try:
+            return await run_sync(inside, *args, **kwargs)
+        finally:
+            if ended[0]:
+                add("back_on_loop_s", now() - ended[0])
+            add("off_loop_s", now() - asked)
+    anyio.to_thread.run_sync = timed_run_sync
+
+    from app.core import db_transport
+
+    class Room:
+        def __init__(self, room) -> None:
+            self.room, self.release = room, room.release
+
+        def acquire(self, *args, **kwargs):
+            began = now()
+            try:
+                return self.room.acquire(*args, **kwargs)
+            finally:
+                add("connection_wait_s", now() - began)
+
+    made, ask = db_transport.LeanTransport.__init__, db_transport.LeanTransport._ask
+
+    def timed_init(self, *args, **kwargs) -> None:
+        made(self, *args, **kwargs)
+        self._room = Room(self._room)
+
+    def timed_ask(self, *args, **kwargs):
+        began, cpu = now(), time.thread_time()
+        try:
+            return ask(self, *args, **kwargs)
+        finally:
+            spent = time.thread_time() - cpu
+            add("database_calls", 1)
+            add("database_cpu_s", spent)
+            add("database_wait_s", now() - began - spent)  # Its answer, and the interpreter again once it came.
+    db_transport.LeanTransport.__init__, db_transport.LeanTransport._ask = timed_init, timed_ask
+
+    open_now = {"chat": 0, "other": 0}
+
+    def wrap(app):
+        async def timed(scope, receive, send):
+            if scope["type"] != "http":
+                return await app(scope, receive, send)
+            began, kind = now(), "chat" if scope["path"].endswith("/assistant/chat") else "other"
+            head = dict(scope["headers"])
+            rec = None
+            if scope["method"] == "GET" and scope["path"].startswith("/api/"):
+                rec = {"at": time.time(), "path": scope["path"], "lane": head.get(b"x-m2-lane", b"").decode(), "beside": dict(open_now)}
+            mine = READ.set(rec)
+            open_now[kind] += 1
+            try:
+                await app(scope, receive, send)
+            finally:
+                open_now[kind] -= 1
+                READ.reset(mine)
+                if rec is not None:
+                    rec["total_s"] = now() - began
+                    write({k: round(v, 5) if isinstance(v, float) else v for k, v in rec.items()})
+        return timed
+
+    threading.Thread(target=naps, args=(write, "api"), daemon=True).start()
+    return wrap
+
+
+def probe(url: str, table_and_row: str, path: str) -> None:
+    import httpx
+
+    out, lock = open(path, "a", buffering=1), threading.Lock()  # noqa: SIM115
+
+    def write(row: dict) -> None:
+        with lock:
+            out.write(json.dumps(row) + "\n")
+
+    threading.Thread(target=naps, args=(write, "outside"), daemon=True).start()
+    key = os.environ["M2_PROBE_KEY"]
+    with httpx.Client(trust_env=False, headers={"apikey": key, "Authorization": f"Bearer {key}"}, timeout=10) as client:
+        while True:
+            time.sleep(EVERY)
+            began = now()
+            answer = client.get(f"{url}/rest/v1/{table_and_row}")
+            write({"at": time.time(), "database_probe_s": round(now() - began, 5), "status": answer.status_code})
+
+
+PARTS = ("thread_wait_s", "back_on_loop_s", "connection_wait_s", "database_wait_s", "database_cpu_s", "thread_cpu_s", "in_thread_s", "off_loop_s", "database_calls")
+
+
+def middle(values: list[float], at: float = 0.5):
+    values = sorted(values)
+    return round(values[min(len(values) - 1, int(len(values) * at))], 5) if values else None
+
+
+def told(paths: list, phases: dict[str, tuple[float, float]]) -> dict:
+    """For each phase and page of the quiet lane: how long, and the parts, for every read and for the slowest tenth."""
+    lines = [json.loads(line) for path in paths for line in path.read_text().splitlines()]
+    out = {}
+    for name, (start, end) in phases.items():
+        here = [x for x in lines if start <= x["at"] < end]
+        reads = [x for x in here if x.get("lane") == "quiet"]
+        slow = middle([x["total_s"] for x in reads], 0.9) or 0
+        pages = {}
+        for x in reads:
+            pages.setdefault("goal" if x["path"].endswith("/progress") else x["path"].removeprefix("/api/"), []).append(x)
+
+        def parts(group: list[dict]) -> dict:
+            mean = {p: sum(x.get(p, 0) for x in group) / len(group) for p in (*PARTS, "total_s")}
+            mean["python_waiting_in_thread_s"] = mean["in_thread_s"] - mean["thread_cpu_s"] - mean["database_wait_s"] - mean["connection_wait_s"]
+            mean["on_loop_s"] = mean["total_s"] - mean["off_loop_s"]
+            return {"n": len(group), "p50_s": middle([x["total_s"] for x in group]), "p95_s": middle([x["total_s"] for x in group], 0.95),
+                    "mean": {k: round(v, 5) for k, v in mean.items()}, "chats_open": round(sum(x["beside"]["chat"] for x in group) / len(group), 2)}
+        naps_ = {who: [x["late_s"] for x in here if x.get("nap") == who] for who in ("api", "outside")}
+        asked = [x["database_probe_s"] for x in here if "database_probe_s" in x]
+        out[name] = {"all": parts(reads) if reads else None, "slowest_tenth": parts([x for x in reads if x["total_s"] >= slow]) if reads else None,
+                     "pages": {k: parts(v) for k, v in pages.items()},
+                     "late_waking": {who: {"n": len(v), "mean_s": round(sum(v) / len(v), 5), "p95_s": middle(v, 0.95)} for who, v in naps_.items() if v},
+                     "database_probe": {"n": len(asked), "p50_s": middle(asked), "p95_s": middle(asked, 0.95), "refused": sum(1 for x in here if x.get("status", 200) != 200)}}
+    return out
+
+
+if __name__ == "__main__" and sys.argv[1] == "probe":
+    probe(*sys.argv[2:])
