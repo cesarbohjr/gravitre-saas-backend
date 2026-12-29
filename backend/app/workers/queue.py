@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -19,6 +20,10 @@ AGENT_EXECUTION_QUEUE = "gravitre:agent-execution"
 _local_training_queue: asyncio.Queue[str] = asyncio.Queue()
 _local_agent_queue: asyncio.Queue[str] = asyncio.Queue()
 _queue_available: bool | None = None
+# A "no" is believed only this long. The API and a separate worker process each find out for themselves, so a "no" kept for
+# good would leave the worker ignoring runs the API goes on queueing after Redis is back.
+_NO_FOR_SECONDS = 5.0
+_no_until = 0.0
 
 
 @dataclass
@@ -42,14 +47,14 @@ class AgentExecutionJob:
 
 def is_queue_available() -> bool:
     """Return True when Redis queue is configured and reachable."""
-    global _queue_available  # noqa: PLW0603
+    global _queue_available, _no_until  # noqa: PLW0603
     settings = get_settings()
     redis_url = (getattr(settings, "redis_url", "") or "").strip()
     if not redis_url:
         _queue_available = False
         return False
-    if _queue_available is not None:
-        return _queue_available
+    if _queue_available or time.monotonic() < _no_until:
+        return bool(_queue_available)
     try:
         import redis
 
@@ -60,7 +65,7 @@ def is_queue_available() -> bool:
         return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("agent execution queue unavailable: %s", str(exc))
-        _queue_available = False
+        _queue_available, _no_until = False, time.monotonic() + _NO_FOR_SECONDS
         return False
 
 

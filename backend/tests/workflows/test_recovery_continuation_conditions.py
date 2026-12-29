@@ -416,6 +416,25 @@ def test_g_inline_continuation_runs_the_queue_handler_and_a_crash_is_flagged_not
     assert RECOVERY_CONTINUATION.get() is False  # reset after the job
 
 
+def test_g_a_continuation_whose_queue_answer_was_lost_is_not_also_done_here(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services import stale_run_recovery as srr
+    from app.workers import workflow_worker
+
+    def lost(*_a, **_k):
+        raise RuntimeError("kept, but the answer was lost")
+
+    done: list = []
+    monkeypatch.setattr("app.workers.workflow_dispatch.try_enqueue_workflow_run_sync", lost)
+    monkeypatch.setattr(workflow_worker, "process_workflow_run_job", lambda *a, **k: done.append(a) or True)
+    run = {"org_id": "org-1", "id": "run-1", "workflow_id": "wf"}
+    assert srr._continue_run(MagicMock(), run, SimpleNamespace(workflow_worker_process_isolation_enabled=True)) == "queued_unconfirmed"
+    assert srr._continue_run(MagicMock(), run, SimpleNamespace(workflow_queue_fail_closed=True)) == "queued_unconfirmed"
+    assert done == []
+    assert srr._continue_run(MagicMock(), run, SimpleNamespace()) == "inline" and len(done) == 1
+
+
 def test_g_a_queued_job_crash_is_still_finalized_as_before(monkeypatch):
     from app.workers import workflow_worker
 

@@ -9,6 +9,7 @@ The existing Redis claim and SQL orphan lease retain durable ownership.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 
 from app.config import get_settings
@@ -17,6 +18,7 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 # Fixed module command, no shell or untrusted arguments.
+PARENT = "GRAVITRE_WORKER_PARENT_PID"
 WORKER_COMMAND = (sys.executable, "-m", "app.workers.workflow_worker_process")
 
 
@@ -28,7 +30,7 @@ async def _stop_child(child: asyncio.subprocess.Process) -> None:
     except ProcessLookupError:
         return
     try:
-        await asyncio.wait_for(child.wait(), timeout=5)
+        await asyncio.wait_for(child.wait(), timeout=10)
     except asyncio.TimeoutError:
         logger.warning("isolated_workflow_worker_graceful_stop_timed_out")
         if child.returncode is None:
@@ -51,7 +53,8 @@ async def supervise_workflow_worker(*, command: tuple[str, ...] = WORKER_COMMAND
     try:
         while True:
             try:
-                child = await asyncio.create_subprocess_exec(*command)
+                child = await asyncio.create_subprocess_exec(
+                    *command, env={**os.environ, PARENT: str(os.getpid())})
                 logger.info("isolated_workflow_worker_started pid=%s", child.pid)
                 if on_started is not None:
                     on_started(child)

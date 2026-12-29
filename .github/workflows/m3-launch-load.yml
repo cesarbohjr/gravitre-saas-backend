@@ -1,6 +1,6 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Ninth try: no thread per audit record without an export, no cookie search per database call (trial 8: quiet workspace 1.51x).
+# Tenth try: the first with a real queue, and with queued runs in a process of their own (trial 9: quiet workspace 1.79x).
 name: M3 launch load
 on:
   push:
