@@ -39,8 +39,8 @@ class _Client:
 @pytest.mark.parametrize("query_text", ["payroll policy", ""])
 def test_keyword_arm_filters_to_active_documents(monkeypatch, query_text):
     rows = [
-        {"id": "c1", "content": "payroll policy v2", "document_id": "d-active", "rag_documents": {"is_active": True}},
-        {"id": "c0", "content": "payroll policy v1", "document_id": "d-old", "rag_documents": {"is_active": False}},
+        {"id": "c1", "content": "payroll policy v2", "document_id": "d-active", "rag_documents": {"is_active": True}, "rag_sources": {"deleted_at": None, "access": "workspace"}},
+        {"id": "c0", "content": "payroll policy v1", "document_id": "d-old", "rag_documents": {"is_active": False}, "rag_sources": {"deleted_at": None, "access": "workspace"}},
     ]
     client = _Client(rows)
     monkeypatch.setattr(rag_retrieval, "create_client", lambda *a, **k: client)
@@ -98,14 +98,14 @@ def test_keyword_arm_excludes_deleted_sources(monkeypatch, query_text):
             "content": "payroll policy live",
             "document_id": "d-active",
             "rag_documents": {"is_active": True},
-            "rag_sources": {"deleted_at": None},
+            "rag_sources": {"deleted_at": None, "access": "workspace"},
         },
         {
             "id": "c2",
             "content": "payroll policy deleted source",
             "document_id": "d-active",
             "rag_documents": {"is_active": True},
-            "rag_sources": {"deleted_at": "2026-10-13T00:00:00Z"},
+            "rag_sources": {"deleted_at": "2026-10-13T00:00:00Z", "access": "workspace"},
         },
     ]
     client = _Client(rows)
@@ -117,6 +117,6 @@ def test_keyword_arm_excludes_deleted_sources(monkeypatch, query_text):
     )
 
     select = next(a for name, a in client.chunk_calls if name == "select")
-    assert "rag_sources!inner(deleted_at)" in select[0]
+    assert "rag_sources!inner(deleted_at,access)" in select[0]
     assert ("is_", ("rag_sources.deleted_at", "null")) in client.chunk_calls
     assert [r["id"] for r in out] == ["c1"]

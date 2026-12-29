@@ -185,6 +185,9 @@ class Model(BaseHTTPRequestHandler):
         if self.path.endswith("/moderations"):
             return self.reply(200, {"id": "m2", "model": "stand-in", "results": [
                 {"flagged": False, "categories": {}, "category_scores": {}}]})
+        if self.path.endswith("/embeddings") and FAULT["mode"] == "no_embeddings":  # Search by meaning is down. See VOYAGE_EMBEDDING_ENABLED in journey.py.
+            FAULT["seen"].append({"at": time.time(), "method": "POST", "path": "embeddings"})
+            return self.reply(503, {"error": {"message": "embeddings are down"}})
         if self.path.endswith("/embeddings") and PACE.get("embed"):  # Only where time is measured: a refusal makes the product retry.
             began, texts = time.time(), body["input"] if isinstance(body["input"], list) else [body["input"]]
             time.sleep(PACE["embed"])
@@ -205,6 +208,7 @@ class Model(BaseHTTPRequestHandler):
         text, call = decide(body)
         MODEL.append(entry := {"at": began, "about": text_of((body.get("messages") or [{}])[0])[:90], "tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
                       "format": bool(body.get("response_format")), "stream": bool(body.get("stream")),
+                      "askers": sorted(set(re.findall(r"\(asked by the (\w+)\)", json.dumps(body.get("messages"))))),  # More than one when the request also carries an earlier question.
                       "papers": sorted(set(re.findall(r"PAPER-(?:SHARED|KEPT)", json.dumps(body.get("messages")))))})
         if text is None and call is None:
             MODEL[-1]["unanswered"] = {

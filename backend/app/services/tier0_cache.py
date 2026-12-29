@@ -14,15 +14,30 @@ logger = get_logger(__name__)
 TIER0_TTL_SECONDS = 3600
 
 
-async def capture_tier0_epoch(settings: Any, org_id: str, *, client: Any | None = None) -> tuple[str, ...] | None:
-    """Combine durable memory authority with existing source invalidation epochs."""
+async def capture_tier0_epoch(
+    settings: Any, org_id: str, *, client: Any | None = None, user_id: str | None = None, access: str | None = None
+) -> tuple[str, ...] | None:
+    """Combine durable memory authority with existing source invalidation epochs.
+
+    An instant answer is shared by the workspace. Somebody who may read a restricted document is neither given one nor
+    leaves one: what they are told can come from that document. The key also changes with any source's access.
+
+    access is that part of an epoch already captured for the same person in this turn, to look an answer up without asking
+    again. Never pass it when keeping an answer: the person's access may have changed while the answer was written."""
     import asyncio
     from uuid import UUID
+    from app.rag.access import document_reader
     from app.services.memory_source_liveness import epoch_parts
 
     def read():
         try:
             db = client if client is not None else get_supabase_client(settings)
+            kept_access = access
+            if kept_access is None:
+                reader = document_reader(db, org_id, user_id)
+                if reader.version is None or reader.readable:
+                    return None
+                kept_access = f"access:{reader.version}"
             token = db.rpc("read_memory_cache_generation", {"p_org_id": org_id}).execute().data
             if token != "initial-v1":
                 if not isinstance(token, str):
@@ -44,7 +59,7 @@ async def capture_tier0_epoch(settings: Any, org_id: str, *, client: Any | None 
                 ) if p)
             else:
                 parts = epoch_parts(org_id, settings)
-            return (*parts, f"memory-db-v1:{token}")
+            return (*parts, kept_access, f"memory-db-v1:{token}")
         except Exception:
             logger.warning("tier0 durable memory authority unavailable org_id=%s", org_id)
             return None
@@ -101,14 +116,18 @@ async def get_tier0_answer(
     org_id: str,
     query: str,
     client: Any | None = None,
+    user_id: str | None = None,
+    source_epoch: tuple[str, ...] | None = None,
 ) -> dict[str, Any] | None:
+    """source_epoch is the one this turn captured for the same person: its access is used, the rest is read again."""
     if is_tier0_ineligible_query(query):
         return None
     normalized = normalize_query(query)
     if not normalized:
         return None
     cache = get_cache_service(settings)
-    read_epoch = await capture_tier0_epoch(settings, org_id, client=client)
+    access = next((p for p in source_epoch or () if p.startswith("access:")), None)
+    read_epoch = await capture_tier0_epoch(settings, org_id, client=client, user_id=user_id, access=access)
     if read_epoch is None:
         return None
     cached = await cache.get("tier0_answer", org_id, normalized, *read_epoch)
@@ -117,7 +136,8 @@ async def get_tier0_answer(
     if await is_cache_entry_stale(settings, cached, org_id, client=client):
         return None
     await cache.record_hit("tier0_answer")
-    if read_epoch != await capture_tier0_epoch(settings, org_id, client=client):
+    access = access or next((p for p in read_epoch if p.startswith("access:")), None)
+    if read_epoch != await capture_tier0_epoch(settings, org_id, client=client, user_id=user_id, access=access):
         return None
     return cached
 
@@ -140,20 +160,21 @@ async def set_tier0_answer(
     ttl_seconds: int = TIER0_TTL_SECONDS,
     source_epoch: tuple[str, ...] | None = None,
     client: Any | None = None,
+    user_id: str | None = None,
 ) -> None:
     if is_tier0_ineligible_query(query):
         return
     normalized = normalize_query(query)
     if not normalized or not (answer or "").strip():
         return
-    write_epoch = source_epoch if source_epoch is not None else await capture_tier0_epoch(settings, org_id, client=client)
+    write_epoch = source_epoch if source_epoch is not None else await capture_tier0_epoch(settings, org_id, client=client, user_id=user_id)
     if write_epoch is None:
         return
     cache = get_cache_service(settings)
     fingerprint = await _source_fingerprint(settings, org_id, source_document_ids)
     if source_document_ids and not fingerprint:
         return
-    if write_epoch != await capture_tier0_epoch(settings, org_id, client=client):
+    if write_epoch != await capture_tier0_epoch(settings, org_id, client=client, user_id=user_id):
         return
     payload = {
         "answer": answer.strip(),

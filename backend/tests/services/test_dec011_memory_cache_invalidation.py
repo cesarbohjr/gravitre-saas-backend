@@ -231,12 +231,13 @@ async def test_durable_generation_lookup_is_fail_closed_when_unavailable(mock_se
     token = str(uuid4())
     class Authority:
         def rpc(self, name, params):
-            assert name == "read_memory_cache_generation"
-            return SimpleNamespace(execute=lambda: SimpleNamespace(data=token))
+            assert name in ("read_memory_cache_generation", "rag_reader")
+            answer = token if name == "read_memory_cache_generation" else {"readable": [], "everything": False, "version": "none"}
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data=answer))
 
     monkeypatch.setattr(liveness, "epoch_parts", lambda *_: ())
     mock_settings.redis_url = ""
-    assert await tier0_cache.capture_tier0_epoch(mock_settings, ORG, client=Authority()) == (f"memory-db-v1:{token}",)
+    assert await tier0_cache.capture_tier0_epoch(mock_settings, ORG, client=Authority()) == ("access:none", f"memory-db-v1:{token}")
     class Denied:
         def rpc(self, *_):
             raise PermissionError("unavailable")

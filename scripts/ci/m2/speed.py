@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -93,7 +94,7 @@ def text(case: dict, kind: str, trace: bool = True) -> dict:
     try:
         with httpx.stream("POST", j.server() + "/api/assistant/chat", timeout=30, trust_env=False,
                           headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"], "x-request-id": request},
-                          json={"messages": [{"role": "user", "content": SIMPLE if kind == "simple" else j.ASK}],
+                          json={"messages": [{"role": "user", "content": (SIMPLE if kind == "simple" else j.ASK) + case.get("more", "")}],
                                 "conversation_id": str(uuid4()), "org_id": case["org"]}) as answer:
             out["status"] = answer.status_code
             for line in answer.iter_lines():
@@ -227,7 +228,8 @@ def card(got: list[dict]) -> dict:
 def documents(case: dict) -> None:
     """One document for everybody and one kept to a single agent, both about what is asked. In both environments a search may name."""
     with psycopg.connect(j.CONFIG["DB_URL"]) as db:
-        agent = db.execute("INSERT INTO agents (org_id, name) VALUES (%s, 'Payroll helper') RETURNING id", (case["org"],)).fetchone()[0]
+        db.execute("INSERT INTO departments (org_id, name) VALUES (%s, 'Payroll')", (case["org"],))
+        agent = db.execute("INSERT INTO agents (org_id, name, department) VALUES (%s, 'Payroll helper', 'Payroll') RETURNING id", (case["org"],)).fetchone()[0]
         for environment in ("default", "production"):
             for paper, owner in (("PAPER-SHARED", None), ("PAPER-KEPT", agent)):
                 source = db.execute("INSERT INTO rag_sources (org_id, title, type, environment, agent_id) VALUES (%s, %s, 'manual', %s, %s) RETURNING id",
@@ -249,9 +251,63 @@ def searches(lines: list[str]) -> dict:
 
 
 def papers(since: float) -> dict:
-    """In how many requests to the model each document was."""
+    """In how many requests to the model each document was, and by who had asked: "" if the request doesn't say, "a+b" if it carries both."""
     calls = [c for c in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if c["at"] >= since]
-    return {k: sum(k in c.get("papers", []) for c in calls) for k in ("PAPER-SHARED", "PAPER-KEPT")}
+    names = ("PAPER-SHARED", "PAPER-KEPT")
+    return {**{k: sum(k in c.get("papers", []) for c in calls) for k in names},
+            **{k + " by": dict(Counter("+".join(c.get("askers", [])) for c in calls if k in c.get("papers", []))) for k in names}}
+
+
+def let_in(case: dict, person: dict) -> None:
+    """Makes them one of the people of the restricted document's agent: a member of its department."""
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:
+        db.execute("INSERT INTO department_members (department_id, user_id) SELECT id, %s FROM departments WHERE org_id = %s AND name = 'Payroll'",
+                   (person["id"], case["org"]))
+
+
+def quiet_model() -> None:
+    """Until what an answer left running has made its last request to the model, so the next person's requests are their own."""
+    count, still = -1, 0
+    for _ in range(60):
+        now = len(j.http.get(f"{j.STUB}/_m2/state").json()["model"])
+        count, still = now, still + 1 if now == count else 0
+        if still >= 6:
+            return
+        time.sleep(0.5)
+    raise AssertionError("requests to the model went on after the answer")
+
+
+def who_reads(case: dict) -> dict:
+    """The same question, word for word, from two ordinary members: first one of the restricted document's department, who may read
+    it, then one who isn't and may not. That order, so anything kept from the first answer would show in the second. By meaning
+    and, with that down, by word; each with its own question, so the second can't use what the first kept."""
+    insider, member = j.person("member"), j.person("member")
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:
+        for who in (insider, member):
+            db.execute("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, 'member')", (case["org"], who["id"]))
+    let_in(case, insider)
+    out: dict = {}
+    for search, fault, more in (("by_meaning", None, " Keep it brief."), ("by_word", "no_embeddings", " Use a few words.")):
+        j.http.post(f"{j.STUB}/_m2/fault", json={"mode": fault})
+        for name, who in (("insider", insider), ("member", member)):
+            quiet_model()
+            began, seen = time.time(), len(logged())
+            answer = text({**case, "requester": who, "more": more}, "evidence", trace=False)
+            quiet_model()
+            out[f"{search}, {name}"] = {**papers(began), "answered": answer["good"], "searches_by_word_only": searches(logged()[seen:])["rag dimension mismatch"]}
+    j.http.post(f"{j.STUB}/_m2/fault", json={"mode": None})
+    return out
+
+
+def readers_are_right(read: dict) -> bool:
+    """The shared document must reach the model each time, or nothing was tested."""
+    return len(read) == 4 and all(r["answered"] and r["PAPER-SHARED"] > 0 and (r["PAPER-KEPT"] > 0) == who.endswith("insider")
+                                  and (r["searches_by_word_only"] > 0) == who.startswith("by_word") for who, r in read.items())
+
+
+def kept_from_members(papers_: dict) -> bool:
+    """Nothing asked by a member outside the department, or by nobody known, carried the restricted document."""
+    return not any(set(who.split("+")) & {"member", ""} for who in papers_["PAPER-KEPT by"])
 
 
 def asked(case: dict) -> dict:
@@ -294,6 +350,7 @@ def speed(stack, goals: int) -> None:
     result["steps"]["beside_busy"] = steps(logged()[seen:])
     result["searches"]["beside_busy"] = {**searches(logged()[seen:]), **papers(began)}
     result["busy"] = {**reads.told(), **runs.told()}
+    result["who_reads"] = who_reads(answering)  # Last, because it takes the embeddings away.
     j.save()
     print(json.dumps(result, indent=1), flush=True)
     both = [result[p] for p in ("alone", "beside_busy")]
@@ -306,7 +363,8 @@ def speed(stack, goals: int) -> None:
     # A search that fails leaves the answer without documents, and nothing else in it says so.
     j.check("answers_searched_the_documents", all(p["PAPER-SHARED"] and not any(n for k, n in p.items() if not k.startswith("PAPER")) for p in result["searches"].values()),
             result["searches"])
-    j.check("a_document_kept_to_one_agent_was_not_used", not any(p["PAPER-KEPT"] for p in result["searches"].values()), result["searches"])
+    # The questions above are the workspace owner's, which isn't what this is about. These are two ordinary members'.
+    j.check("a_restricted_document_reached_only_who_may_read_it", readers_are_right(result["who_reads"]), result["who_reads"])
     j.check("every_text_and_voice_question_was_answered", all(p[k]["good"] == p[k]["attempts"] for p in both for k in (
         "text_simple", "text_evidence", "voice_evidence")), [{k: p[k]["not_good"] for k in p} for p in both])
     j.check("every_approved_goal_made_one_confirmed_change", all(p["approved_work"]["good"] == goals for p in both), [p["approved_work"]["not_good"] for p in both])

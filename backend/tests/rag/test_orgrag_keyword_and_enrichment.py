@@ -143,7 +143,7 @@ def _install(monkeypatch, client) -> None:
 
 def _rows(n: int) -> list[dict]:
     return [
-        {"id": f"c{i}", "content": f"chunk {i} text", "document_id": "doc-1", "source_id": "s1"}
+        {"id": f"c{i}", "content": f"chunk {i} text", "document_id": "doc-1", "source_id": "s1", "rag_sources": {"deleted_at": None, "access": "workspace"}}
         for i in range(n)
     ]
 

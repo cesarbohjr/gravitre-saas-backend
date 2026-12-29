@@ -336,7 +336,8 @@ def test_keyword_arm_drops_chunks_of_an_excluded_document(monkeypatch):
 
         def execute(self):
             rows = [
-                {"id": f"c-{d}", "content": f"text {d}", "document_id": d, "rag_documents": {"is_active": active[d]}}
+                {"id": f"c-{d}", "content": f"text {d}", "document_id": d, "rag_documents": {"is_active": active[d]},
+                 "rag_sources": {"deleted_at": None, "access": "workspace"}}
                 for d in ("d1", "d2")
             ]
             if ("eq", ("rag_documents.is_active", True)) in self.filters:

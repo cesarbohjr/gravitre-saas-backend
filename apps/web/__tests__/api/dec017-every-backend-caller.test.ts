@@ -141,34 +141,20 @@ describe("DEC-017: no server-side caller reaches localhost in a deployed build",
     expect(calls).toHaveLength(1)
   })
 
-  for (const mode of ["deployed", "demo"]) {
-    it(`RAG search (${mode}): the caller's query reaches the local search when the backend has no answer`, async () => {
-      vi.stubEnv("NODE_ENV", "production")
-      vi.stubEnv("FASTAPI_BASE_URL", "")
-      vi.stubEnv("VERCEL_ENV", "")
-      vi.stubEnv("ALLOW_DEMO_RUNTIME_FALLBACK", mode === "demo" ? "1" : "")
-      const table = (rows: unknown[]) => {
-        const query: Record<string, unknown> = {}
-        for (const step of ["select", "eq", "ilike", "limit", "in"]) query[step] = () => query
-        query.then = (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null })
-        return query
+  it("documents are searched only by the backend, which checks who may read them", () => {
+    const root = path.resolve(__dirname, "../..")
+    const found: string[] = []
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        if (["node_modules", ".next", "__tests__"].includes(name) || name.startsWith(".")) continue
+        const full = path.join(dir, name)
+        if (statSync(full).isDirectory()) walk(full)
+        else if (/\.(ts|tsx)$/.test(name) && /from\(\s*["']rag_(chunks|embeddings)["']/.test(readFileSync(full, "utf8"))) found.push(path.relative(root, full))
       }
-      vi.doMock("@/lib/supabase/server", () => ({
-        resolveOrgId: async () => "org",
-        createSupabaseRouteClient: () => ({
-          from: (name: string) => table(name === "rag_chunks" ? [{ content: "refund policy text", source_id: "s1" }] : [{ id: "s1", title: "Doc" }]),
-        }),
-      }))
-      try {
-        const calls = captureCalls(404)
-        const response = await (await import("@/app/api/rag/route")).POST(send("/api/rag", JSON.stringify({ query: "refund" })))
-        expect((await response.json()).results).toMatchObject([{ content: "refund policy text", source: "Doc" }])
-        expect(calls).toHaveLength(mode === "demo" ? 0 : 1)
-      } finally {
-        vi.doUnmock("@/lib/supabase/server")
-      }
-    })
-  }
+    }
+    walk(root)
+    expect(found).toEqual([])
+  })
 
   it("only the shared modules read the backend origin from the environment", () => {
     const root = path.resolve(__dirname, "../..")

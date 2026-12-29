@@ -403,6 +403,8 @@ def test_tier0_answer_cached_before_a_revoke_is_not_served(_fresh_cache, monkeyp
     monkeypatch.setattr(tier0_cache, "get_cache_service", lambda settings=None: _fresh_cache._cache)
     # Explicit durable authority for isolated source-lineage tests.
     def generation_rpc(name, params):
+        if name == "rag_reader":
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"readable": [], "everything": False, "version": "none"}))
         assert name == "read_memory_cache_generation" and params == {"p_org_id": ORG}
         return SimpleNamespace(execute=lambda: SimpleNamespace(data="initial-v1"))
     monkeypatch.setattr(tier0_cache, "get_supabase_client",
@@ -421,6 +423,8 @@ def test_tier0_flag_off_keeps_serving(_fresh_cache, monkeypatch):
     monkeypatch.setattr(tier0_cache, "get_cache_service", lambda settings=None: _fresh_cache._cache)
     # Explicit durable authority for isolated source-lineage tests.
     def generation_rpc(name, params):
+        if name == "rag_reader":
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"readable": [], "everything": False, "version": "none"}))
         assert name == "read_memory_cache_generation" and params == {"p_org_id": ORG}
         return SimpleNamespace(execute=lambda: SimpleNamespace(data="initial-v1"))
     monkeypatch.setattr(tier0_cache, "get_supabase_client",

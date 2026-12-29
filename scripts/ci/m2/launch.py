@@ -138,7 +138,7 @@ class People:
     def ask(self, _to, n: int):
         case = self.cases[n * 7 % len(self.cases)]
         who = case["people"][n % len(case["people"])]
-        out = speed.text({**case, "requester": who}, ("simple", "evidence")[n % 2], trace=False)
+        out = speed.text({**case, "requester": who, "more": f" (asked by the {('owner', 'reviewer', 'insider', 'member')[n % len(case['people'])]})"}, ("simple", "evidence")[n % 2], trace=False)
         with self.lock:
             self.asked.append({"kind": ("simple", "evidence")[n % 2], **out})
         return SimpleNamespace(status_code=200 if out["good"] else f"no good answer: {out['status']}")
@@ -276,10 +276,11 @@ def launch(stack, minutes: float) -> None:
     stranger = j.person("outsider")
     j.call("POST", "/api/onboarding/skip", stranger, org=j.workspace(stranger)["id"], ok=None)
     j.reset_ticket()
-    for case in cases:
+    for case, more in zip(cases, extra):
         j.use_up_the_allowance(case)
         workflows(case)
         speed.documents(case)  # So a chat's document search finds something, as it would in use.
+        speed.let_in(case, more[0])  # The third to ask, "insider".
         case["people"] = [case["requester"], case["reviewer"]]
         j.call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"], body={"revisionId": case["revision"]})
         case["waiting"] = j.runs_of(case)[0]["run_id"]
@@ -544,7 +545,11 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
     mark("pages_were_read_in_time", all(r["from_due"]["p95_s"] <= LIMITS["read_p95_s"] and r["from_due"]["p99_s"] <= LIMITS["read_p99_s"] for r in everyone), [r["from_due"] for r in everyone])
     mark("an_approved_run_began_in_time", result["sustained"]["approval_to_first_step"].get("p95_s", 99) <= LIMITS["approval_to_first_step_p95_s"], result["sustained"]["approval_to_first_step"])
     mark("answers_searched_the_documents", all(2 * d["PAPER-SHARED"] >= d["chats"] > 0 and not any(d[k] for k in speed.SEARCH_FAILED) for d in result["documents"].values()), result["documents"])
-    mark("a_document_kept_to_one_agent_was_not_used", not any(d["PAPER-KEPT"] for d in result["documents"].values()), result["documents"])
+    # In the burst an ordinary member of its department and one outside it both ask, so each must be seen to be answered from the right
+    # documents. Their questions differ, so this can't show an answer kept for one being given to the other: the scorecard asks that.
+    crowd = result["documents"]["burst"]
+    mark("a_restricted_document_reached_no_member_outside_its_department", all(speed.kept_from_members(d) for d in result["documents"].values())
+         and crowd["PAPER-SHARED by"].get("member", 0) > 0 and crowd["PAPER-KEPT by"].get("insider", 0) > 0, result["documents"])
     check = result["source_check"]
     mark("the_scheduled_source_check_ran_while_pages_were_timed", check["checks_while_timed"] >= 2 * len(cases) and check["good_and_broken_checked"] == [len(cases)] * 2, check)
     mark("it_called_only_the_broken_source_broken", check["other_sources_checked"] == 0 and check["admins_told_of_the_broken"] == len(cases) and not check["admins_told_of_any_other"]

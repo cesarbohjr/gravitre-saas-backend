@@ -22,6 +22,7 @@ from app.services.agent_improvement_service import (
 )
 from app.services.training_service import load_active_instruction_texts
 
+SOURCE = "d0000000-0000-4000-8000-000000000001"
 ORG = "org-1"
 OTHER_ORG = "org-2"
 ACTOR = "11111111-1111-1111-1111-111111111111"
@@ -125,7 +126,7 @@ def _db(**extra: list[dict[str, Any]]) -> FakeDb:
         "custom_instructions": [],
         "agent_knowledge_assignments": [],
         "rag_sources": [
-            {"id": "src-1", "org_id": ORG, "name": "Pricing docs", "deleted_at": None},
+            {"id": SOURCE, "org_id": ORG, "name": "Pricing docs", "deleted_at": None},
             {"id": "src-other", "org_id": OTHER_ORG, "name": "Not ours", "deleted_at": None},
         ],
     }
@@ -156,7 +157,7 @@ def test_applies_all_improvements_to_agents_row_and_verifies(_no_audit):
             instruction_content="Always quote list price in USD.",
             model="claude-sonnet-4-6",
             trained_model_id="ft-1",
-            knowledge_source_ids=["src-1"],
+            knowledge_source_ids=[SOURCE],
         ),
     )
     assert result["failedCount"] == 0
@@ -173,7 +174,7 @@ def test_applies_all_improvements_to_agents_row_and_verifies(_no_audit):
     record = resolve_agent_record(db, ORG, "agent-1")
     assert resolve_agent_inference_model(db, ORG, record).fine_tuned_openai_id == "ft:gpt-4.1:org:tone"
     assignment = db.tables["agent_knowledge_assignments"][0]
-    assert (assignment["agent_id"], assignment["source_type"], assignment["source_id"]) == ("agent-1", "rag_source", "src-1")
+    assert (assignment["agent_id"], assignment["source_type"], assignment["source_id"]) == ("agent-1", "rag_source", SOURCE)
 
     _no_audit.assert_called_once()
     assert _no_audit.call_args.kwargs["action"] == "agent.improvements.applied"
@@ -181,7 +182,7 @@ def test_applies_all_improvements_to_agents_row_and_verifies(_no_audit):
 
 def test_reapplying_same_improvements_is_unchanged_not_duplicated():
     db = _db()
-    req = ImprovementRequest(instruction_content="Be brief.", model="gpt-5.5", knowledge_source_ids=["src-1"])
+    req = ImprovementRequest(instruction_content="Be brief.", model="gpt-5.5", knowledge_source_ids=[SOURCE])
     apply_agent_improvements(db, org_id=ORG, agent_id="agent-1", actor_id=ACTOR, request=req)
     again = apply_agent_improvements(db, org_id=ORG, agent_id="agent-1", actor_id=ACTOR, request=req)
     assert {s["status"] for s in again["steps"]} == {"unchanged"}
@@ -229,14 +230,14 @@ def test_operator_only_agent_gets_model_instruction_and_fine_tune_in_config():
             instruction_content="Escalate refunds over $500.",
             model="gpt-5.5",
             trained_model_id="ft-1",
-            knowledge_source_ids=["src-1"],
+            knowledge_source_ids=[SOURCE],
         ),
     )
     steps = _steps(result)
     assert steps["model:gpt-5.5"]["verified"]
     assert steps["fine_tune:ft-1"]["verified"]
     assert steps["instruction:Model Studio note"]["verified"]
-    assert steps["knowledge:src-1"]["status"] == "failed"
+    assert steps[f"knowledge:{SOURCE}"]["status"] == "failed"
     assert result["state"]["supportsKnowledge"] is False
 
     record = resolve_agent_record(db, ORG, "op-1")

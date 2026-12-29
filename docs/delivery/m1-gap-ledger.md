@@ -3774,8 +3774,43 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 
 **Fixed in the harness:** both rules, a third found locally (when the live path loads a tool's details and says to call it again, the stand-in now does), and the word-count file is fetched before the firewall goes up. No product code and no limit changed. Checked locally with the product's own live turn: simple and Goal questions, typed and spoken, none refused.
 
-**The restricted document: open, and it blocks the candidate.** It was in model requests on this path. This scorecard asks as the workspace's owner, who may read it under the agreed rule. Trial 20 also asks as ordinary members, so there the owner doesn't explain it, and its evidence counts by phase, not by person. The mark stays unchanged. The next run records it by who asked. No candidate qualifies until an ordinary member is shown not to get it, and an authorized person is shown to get it, on the normal and the fallback path.
+**The restricted document: open, and it blocks the candidate.** It was in model requests on this path. This scorecard asks as the workspace's owner, and whether owners may read every restricted document isn't recorded as decided (corrected 2026-12-29: this entry had called it agreed). Trial 20 also asks as ordinary members, so there the owner doesn't explain it, and its evidence counts by phase, not by person. The mark stays unchanged. The next run records it by who asked. No candidate qualifies until an ordinary member is shown not to get it, and an authorized person is shown to get it, on the normal and the fallback path.
 
 **Seen, not fixed:** where that file can't be downloaded, each live chat retries it on the API's event loop.
 
 **Trial 20's harness** (independent AI reviews 60, rejected with five must-fixes, and 61, accepted; review 62 accepted the stand-in changes above and corrected this entry): production's Chat settings in both builds; the source fixes of `418b4115` in both; two sources with connection details in every workspace, one that works and one that can't, so the scheduled check has work and an alert to send. It is timed to fall in the steady part, where pages are timed. The run fails unless the check ran then, held the API for no more than 500 ms, and called only the broken source broken; unless chats took the live path; and unless page priority applied in the new build and not in the old. The 1.50× ratio therefore doesn't measure what the check does to a quiet workspace, and can't be set beside trial 19's.
+
+### Trial 20 (2026-12-29) · NOT PASSED: page priority helps every time and isn't enough
+
+[Run 52496348331](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52496348331) on `d4488b7f` / `5d699cd9`, three matched runs each, three-minute profile. Every sample kept. Reading checked by an independent AI reviewer (review 64).
+
+| Run | Slowdown (≤1.50×) | Quiet reads in the burst p95 / p99 ms | All reads in the burst p99 ms | Simple text useful / complete p95 s | Evidence useful / complete p95 s | Approval → verified result p95 s |
+|---|---|---|---|---|---|---|
+| before 1 | 1.88 | 77 / 97 | 112 | 1.77 / 2.32 | 4.52 / 5.09 | 0.59 |
+| before 2 | 2.00 | 82 / 116 | 137 | 1.78 / 2.35 | 4.57 / 5.15 | 0.59 |
+| before 3 | 1.75 | 49 / 82 | 108 | 1.66 / 2.19 | 4.13 / 4.62 | 0.50 |
+| after 1 | 1.53 | 52 / 107 | 121 | 2.23 / 2.94 | 4.98 / 5.67 | 0.75 |
+| after 2 | 1.32 | 37 / 57 | 67 | 1.66 / 2.20 | 4.18 / 4.66 | 0.50 |
+| after 3 | 1.60 | 67 / 87 | 114 | 1.88 / 2.48 | 4.62 / 5.20 | 0.59 |
+
+Chat times are from the burst. In every run: no failed request of 1,860, page p99 at most 0.2 s in any part (limit 1.5 s), 313 runs started, kept and completed, 36 approved and 36 changes made.
+
+- **Two of three "after" runs miss 1.50×.** Compared on machines of like speed, priority lowers it: 1.75 → 1.32 and 1.88, 2.00 → 1.60.
+- **It costs Chat something in the burst:** roughly 10 to 110 ms, least for simple questions on a fast machine, with no clear cost in the steady part. An estimate from one or two runs a group. A chat gave way for up to 232 ms, so 150 ms is a target, not a strict limit.
+- **"After 1" is slow for another reason:** database writes held the API's event loop 3.5 s in the steady part and 2.0 s in the burst, one for 317 ms. It stays in the results.
+- **The scheduled source check:** ran in the steady part of all six, 50 checks of 1.5 to 3.4 s. The longest hold while it ran was 74 ms and named other code. Only the broken sources were called broken; all 100 documents stayed connected. The 1.50× comparison leaves the check's own effect out by design.
+- **Chat path:** 88 chats completed live and 87 went from there to the older path for a read tool, in every run. Priority applied only in "after".
+- **The restricted document was used in all six runs.** The evidence doesn't say for whom. Still open, still blocks the candidate.
+- Evidence times are a best case: the stand-in always says the documents found are enough.
+
+**Next, one piece:** a live chat records eight to ten stage timings, each written on the event loop. The write moves to a worker thread (`latency_tracking.py`); the same rows are kept. It isn't promised to be enough: in "after 3" none of these writes held the loop for 30 ms, and nearly half of the extra time in its slowest reads was waiting for the database.
+
+**Test of the restricted document, replaced.** The old mark said nobody may get it, which contradicts the decision: assigned to a department means its people may. Two ordinary members now ask the same question word for word, first one of the document's department and then one outside it, by meaning and, with that made to fail, by word. The first must get it, the second never, and both must get the shared one. **Unconfirmed, for the founder:** whether owners and admins may read every restricted document. The change below assumes yes; no mark relies on it.
+
+The word search needs a setting production doesn't report (`VOYAGE_EMBEDDING_ENABLED`), which the scorecard now turns on; no such provider is called. **Found by review 66, a product gap, not fixed:** without that setting, when embeddings can't be made, Chat gets no documents at all and doesn't say so.
+
+### Document access, part 1: search follows the restriction (2026-12-29) · IMPLEMENTED, search only, not enforced
+
+Chat, Voice and their fallback search, plans, and an agent's Knowledge panel now follow one rule in the database (migration `20261230150000`, on no managed database). Independent AI reviews 59 (rejected), 63 and 65 (accepted). Agent tasks, workflow steps and `/api/search` passages use Workspace shared documents only. `scripts/document_access_preview.sql` shows an owner who gains and loses what, and changes nothing.
+
+**Not done:** global search titles, previews, downloads, direct links, the two choices in the UI, and the owner's preview in the app. The rule can't be relied on, or released, until part 2 is in the same window. Vector search on a real database, the scorecard's two-member test and the full regression are **not run yet**.

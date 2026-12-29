@@ -188,7 +188,10 @@ class Stack:
                **({"WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED": "true"} if sys.argv[1] in ("launch", "servers") else {}),
                **({"M2_WATCH_LOOP": "1", "M2_STAGES": str(OUT / "stages.jsonl"), "M2_LOOK": os.environ.get("M2_LOOK", "")} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
                **({"LOG_FORMAT": "json",  # Each line then names its request.
-                   "ECO002_ROUTING_LATENCY_TRACE": "1", "ECO003_CONTEXT_LATENCY_TRACE": "1"} if sys.argv[1] == "speed" else {}),
+                   "ECO002_ROUTING_LATENCY_TRACE": "1", "ECO003_CONTEXT_LATENCY_TRACE": "1",
+                   # Not a setting production reports. With it, and only once an embedding request has failed, documents are searched by
+                   # word; without it they aren't searched at all. The documents' vectors don't fit this provider, so it's never called.
+                   "VOYAGE_EMBEDDING_ENABLED": "true", "VOYAGE_API_KEY": "placeholder-never-sent"} if sys.argv[1] == "speed" else {}),
                # The Chat settings production's own health page reported on 2026-12-29, except those that need an outside service.
                **({"UNIFIED_TURN_LIVE_ENABLED": "true", "UNIFIED_TURN_SHADOW_ENABLED": "true", "UNIFIED_TURN_EMBEDDING_TOOL_RETRIEVAL": "true",
                    "UNIFIED_TURN_EMBED_MIN_CATALOG_TOOLS": "40", "UNIFIED_TURN_TASK_MODEL_TIER": "low",

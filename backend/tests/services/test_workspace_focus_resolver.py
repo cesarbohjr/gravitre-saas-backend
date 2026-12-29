@@ -151,7 +151,7 @@ def test_deep_work_selection_is_org_scoped_and_minimal(object_type, table, name_
     focus = WorkspaceFocus.model_validate({"selection": {"object_type": object_type, "object_id": "work", "label": "Browser claim"}})
     client = _Client({table: [
         {"id": "work", "org_id": "org-b", name_key: "Other tenant", "environment": "production"},
-        {"id": "work", "org_id": "org-a", name_key: "Stored identity", "status": "queued", "environment": "production", "secret": "never disclose"},
+        {"id": "work", "org_id": "org-a", name_key: "Stored identity", "status": "queued", "environment": "production", "access": "workspace", "secret": "never disclose"},
     ]})
     result = resolve_workspace_focus(org_id="org-a", client=client, focus=focus)
     assert result["resolution"] == RESOLUTION_RESOLVED
@@ -160,6 +160,19 @@ def test_deep_work_selection_is_org_scoped_and_minimal(object_type, table, name_
     assert "Stored identity" in format_workspace_focus_compiler_block(result)
     other_org = resolve_workspace_focus(org_id="org-c", client=client, focus=focus)
     assert other_org["resolution"] == RESOLUTION_UNRESOLVED
+
+
+def test_a_restricted_source_is_named_only_to_a_person_who_may_read_it():
+    from tests.support import document_world as w
+
+    def named(source, user):
+        focus = WorkspaceFocus.model_validate({"selection": {"object_type": "source", "object_id": source}})
+        result = resolve_workspace_focus(org_id=w.ORG, client=w.World(), focus=focus, environment_name="default", user_id=user)
+        return result["canonical"]["name"] if result["resolution"] == RESOLUTION_RESOLVED else None
+
+    for user, expected in w.WHO.values():
+        assert named(w.SHARED, user) == "Title shared"
+        assert (named(w.OF_AGENT, user) == "Title agent's") is ("agent's" in expected)
 
 
 def test_source_focus_excludes_deleted_and_other_environment_rows():

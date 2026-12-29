@@ -203,6 +203,9 @@ async def test_rag_warm_order_does_not_outlive_opt_in(workspace, monkeypatch, wi
     monkeypatch.setattr(rag, "get_settings", lambda: cfg)
     monkeypatch.setattr(rag, "get_weight_for_org", AsyncMock(return_value=.15))
     monkeypatch.setattr("app.services.memory_source_liveness.epoch_parts", lambda *_: ())
+    from app.rag.access import DocumentReader
+
+    monkeypatch.setattr(rag, "document_reader", lambda *_: DocumentReader(version="none"))
     cache = MagicMock()
     entries = {}
     cache.get_sync.side_effect = lambda *key: entries.get(key)
