@@ -80,6 +80,9 @@ def forget_org_here(oid: str) -> None:
         from app.middleware.billing_gate import forget_org
 
         forget_org(oid)
+        from app.workflows.audit import forget_audit_export
+
+        forget_audit_export(oid)
     except Exception as exc:  # noqa: BLE001
         logger.warning("org_state_cache invalidate_org failed org_id=%s error=%s", oid, exc)
 
@@ -124,5 +127,8 @@ def clear_org_state_caches() -> None:
         from app.middleware.billing_gate import forget_all
 
         forget_all()
+        from app.workflows.audit import forget_audit_export
+
+        forget_audit_export(None)
     except Exception:  # noqa: BLE001
         pass

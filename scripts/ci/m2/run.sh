@@ -5,7 +5,7 @@
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
 # its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding
+# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -32,7 +32,14 @@ if [[ -n ${M2_APP_FROM:-} ]]; then  # The same case against an earlier build of 
   rm -rf "$j/src/backend/app"
   git archive "$M2_APP_FROM" backend/app | tar xf - -C "$j/src"
 fi
-if [[ $1 == launch ]]; then
+if [[ $1 == rollback ]]; then  # The API and website to go back to: files only, beside this commit's.
+  git fetch -q --depth 1 origin "${M2_PREVIOUS_SHA:?}"
+  mkdir -p "$j/previous"
+  git archive "$M2_PREVIOUS_SHA" backend | tar xf - -C "$j/previous"
+  rm -rf "$j/src/apps/web"
+  git archive "$M2_PREVIOUS_SHA" package.json pnpm-lock.yaml apps/web | tar xf - -C "$j/src"
+fi
+if [[ $1 == launch || $1 == rollback ]]; then
   sudo apt-get update -qq  # The runner's own list names packages that are gone.
   sudo apt-get install -y -qq redis-server >/dev/null
   redis-server --port 6399 --bind 127.0.0.1 --save '' --appendonly no --daemonize yes >/dev/null
@@ -77,7 +84,7 @@ sudo chmod -R g+w "$j/src/apps/web" "$j/out" "$j/home"
 sudo find "$j/out" "$j/home" -type d -exec chmod 2770 {} +
 
 nodebin=$(dirname "$(command -v node)")
-if [[ $1 == recovery || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer ]]; then
+if [[ $1 == recovery || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback ]]; then
   eval "$(python - "$d/config/local.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))
@@ -101,7 +108,7 @@ fi
 journey() {
   sudo env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" CI=1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
     PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH="$j/browsers" MSP_LOCAL_CONFIG="$d/config/local.json" \
-    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" M2_API_USER=m2api M2_BROWSER_USER=m2browser \
+    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" \
     "$j/venv/bin/python" "$j/src/scripts/ci/m2/journey.py" "$@"
 }
 rc=0

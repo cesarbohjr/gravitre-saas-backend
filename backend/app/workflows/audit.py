@@ -12,6 +12,7 @@ from uuid import UUID
 
 from supabase import Client
 
+from app.core.db import is_shared_service_client
 from app.services.compliance_service import redact_metadata
 from app.services.siem_export_service import build_siem_event, dispatch_siem_event, siem_should_forward
 
@@ -19,6 +20,26 @@ logger = logging.getLogger(__name__)
 
 _PII_MODE_CACHE: dict[str, tuple[str, float]] = {}
 _PII_MODE_TTL_SECONDS = 300
+# Workspaces with no audit export, and until when that is believed. Without it every audit record starts a thread and reads
+# the workspace's settings to learn there is nothing to send. Only "no" is kept: an export that is on is read each time.
+_NO_EXPORT_UNTIL: dict[str, float] = {}
+_NO_EXPORT_SECONDS = 10
+_export_changes = 0
+_export_lock = threading.Lock()
+
+
+def forget_audit_export(org_id: str | None) -> None:
+    """A workspace's settings may have changed (None: any workspace's); its next record looks again.
+
+    app/core/org_state_cache.py calls this, in every server process, whenever a workspace's saved state changes.
+    """
+    global _export_changes
+    with _export_lock:
+        _export_changes += 1  # So a lookup already under way doesn't put the old answer back.
+        if org_id is None:
+            _NO_EXPORT_UNTIL.clear()
+        else:
+            _NO_EXPORT_UNTIL.pop(str(org_id), None)
 
 
 def _is_uuid(value: str) -> bool:
@@ -59,6 +80,7 @@ def _dispatch_siem_event(client: Client, org_id: str, action: str, resource_type
         from app.services.enterprise_secrets_service import resolve_siem_secret
 
         settings = get_settings()
+        changes, asked = _export_changes, time.monotonic()
         row = client.table("organizations").select("settings").eq("id", org_id).limit(1).execute()
         if not row.data:
             return
@@ -66,10 +88,13 @@ def _dispatch_siem_event(client: Client, org_id: str, action: str, resource_type
         if not isinstance(org_settings, dict):
             return
         enterprise = org_settings.get("enterprise")
-        if not isinstance(enterprise, dict):
-            return
-        siem = enterprise.get("siem")
+        siem = enterprise.get("siem") if isinstance(enterprise, dict) else None
         if not isinstance(siem, dict) or not siem.get("enabled"):
+            with _export_lock:
+                if len(_NO_EXPORT_UNTIL) > 10_000:
+                    _NO_EXPORT_UNTIL.clear()
+                if changes == _export_changes:
+                    _NO_EXPORT_UNTIL[str(org_id)] = asked + _NO_EXPORT_SECONDS
             return
         if not siem_should_forward(siem, action):
             return
@@ -97,6 +122,8 @@ def _schedule_siem_dispatch(
     resource_id: str,
     metadata: dict[str, Any],
 ) -> None:
+    if is_shared_service_client(client) and _NO_EXPORT_UNTIL.get(str(org_id), 0) > time.monotonic():
+        return
     thread = threading.Thread(
         target=_dispatch_siem_event,
         args=(client, org_id, action, resource_type, resource_id, metadata),

@@ -27,6 +27,8 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
 
     journey.py offboarding   an owner deletes a workspace that did real work; what is left; and a restored backup
 
+    journey.py rollback      the server stops mid-work, the previous build takes over on the same data and queue, and this one comes back
+
     journey.py hands-on      three decisions, and the stack stays open for a person with a screen reader (hands-on.sh)
 
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
@@ -158,16 +160,17 @@ class Stack:
             time.sleep(0.25)
         raise SystemExit(f"FIRST_BREAK: {url} did not start")
 
-    def start(self) -> None:
-        self.env = env = {**self.base_env(), "PYTHONPATH": str(ROOT / "backend"), "APP_ENV": "dev",
+    def start(self, tree: Path = ROOT) -> None:
+        """The API from this commit, or from another build's files (rollback.py)."""
+        self.env = env = {**self.base_env(), "PYTHONPATH": str(tree / "backend"), "APP_ENV": "dev",
                "SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_ANON_KEY": CONFIG["ANON_KEY"],
                "SUPABASE_SERVICE_ROLE_KEY": CONFIG["SERVICE_ROLE_KEY"], "SUPABASE_JWT_SECRET": CONFIG["JWT_SECRET"],
                "PUBLIC_APP_URL": "http://localhost:3000", "STRIPE_SECRET_KEY": "", "BILLING_RECONCILIATION_ENABLED": "false",
                "USAGE_SYNC_INTERVAL_SECONDS": "0",
                # Off unless set, and still to be turned on for a release: a run's usage and extra cost are saved together or not at all.
-               **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] in ("restart", "launch") else {}),
+               **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] in ("restart", "launch", "rollback") else {}),
                # The durable queue a release needs, on this machine; without it a run is worked where it was asked for.
-               **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] == "launch" else {}),
+               **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] in ("launch", "rollback") else {}),
                **({"M2_WATCH_LOOP": "1"} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
                **({"LOG_FORMAT": "json"} if sys.argv[1] == "speed" else {}),  # Each line then names its request.
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
@@ -181,7 +184,7 @@ class Stack:
                "VOICE_PIPECAT_ENABLED": "true",
                "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK),
                **({"M2_TWO_STEP_PLAY": "1"} if sys.argv[1] == TWO_STEP else {})}
-        self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=ROOT / "backend",
+        self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=tree / "backend",
                                     env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
                                     **as_user("M2_API_USER"))
         self.wait(f"{API}/health", self.api)
@@ -2187,6 +2190,10 @@ def main() -> None:
             import offboarding
 
             offboarding.offboarding()
+        elif sys.argv[1] == "rollback":
+            import rollback
+
+            rollback.rollback(stack)
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:
