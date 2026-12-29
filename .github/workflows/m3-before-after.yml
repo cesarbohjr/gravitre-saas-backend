@@ -3,6 +3,7 @@
 # this commit, whose marks are judged as always and can turn the job red, the 1.50x limit included. Then the two builds take turns, twice each.
 # The rule was set before the run, in docs/delivery/m1-gap-ledger.md, and scripts/ci/m2/before_after.py applies it to the four machines' evidence.
 # Synthetic, not capacity, not the full hour, no page server, nothing hosted or paid.
+# M3A candidate: one build, with every other M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: M3 before and after
 on:
   push:

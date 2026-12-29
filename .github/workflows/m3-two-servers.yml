@@ -4,6 +4,7 @@
 # Also the process that only answers page reads (GRAVITRE_SERVES=pages): the same answers, no change, no job, and access that ends at once,
 # on pages already open too. And a source that stops working: found by both servers, told once to its admins, settled when it works again.
 # And a problem only the platform's own people can settle: found by both servers, told once to the operator, to nobody in any workspace.
+# M3A candidate: one build, with every other M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: M3 two servers
 on:
   push:

@@ -1,4 +1,5 @@
 # Final M1 build check, one run on this commit (replaces 3a706004).
+# M3A candidate: one build, with every other M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: M1 backend startup and retired imports
 
 on:

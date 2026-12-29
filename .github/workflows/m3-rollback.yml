@@ -1,6 +1,7 @@
 # M3: a release is taken back. This build is stopped mid-work, the previous one runs on the same database and queue, and
 # then this one comes back. Work waiting in the queue, a sent change, the audit trail, a removed person's lost access,
 # hidden email addresses and run charges must all come through. Third run: the first two never reached a real queue. Disposable stack, no hosted service, no deployment.
+# M3A candidate: one build, with every other M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: M3 rollback
 on:
   push:

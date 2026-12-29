@@ -7,6 +7,7 @@
 # Second run with this: the first never searched by word, because the setting for it did not reach the server.
 # This time with production's Chat settings: every earlier run left the live Chat path off, and production has it on.
 # Now with 25 routed questions alone and 25 beside the busy workspace, enough for a p95 of each routing step; ten weren't.
+# M3A candidate: one build, with every other M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: Speed scorecard
 on:
   push:

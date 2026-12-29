@@ -2,6 +2,7 @@
 # cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect.
 # Slice 4: rejection in Web. Slice 5: access removed while the action waits.
 # Slice 6: the connected app is down, or stops answering after the write is sent. Disposable stack; no hosted service.
+# M3A candidate: one build, with every other M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: M2 Voice to Web recovery journey
 on:
   push:

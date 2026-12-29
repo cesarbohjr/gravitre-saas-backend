@@ -1,6 +1,7 @@
 # DEC-015 and DEC-016: a signed-in person talks on the real website to the real API, loses the network and comes back, and the
 # website's own Voice route passes on their turn and refuses others. Stand-in speech, disposable stack, no hosted service.
 # Second try: run 52473970870 passed its first six checks and then expected the wrong wording from that route.
+# M3A candidate: one build, with every other M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: M3 voice in the browser
 on:
   push:
