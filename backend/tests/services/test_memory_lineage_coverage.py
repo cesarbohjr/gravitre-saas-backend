@@ -90,6 +90,8 @@ _WRITER_CALL = re.compile(
     r"|remember_user_preference|remember_workflow_outcome|remember_approval_pattern|remember_prediction_outcome"
     r"|_write_memories|_insert_memory_row|_insert_memory)\("
 )
+# ``run_io(writer, ...)`` calls the writer in a thread.
+_IN_A_THREAD = re.compile(r"\brun_io(?:_to_the_end)?\(\s*(\w+),")
 # Modules whose own TABLE constant names one of the memory tables.
 _MEMORY_TABLE_MODULES = {"services/entity_observations.py"}
 
@@ -98,7 +100,7 @@ def _scan() -> Counter:
     found: Counter = Counter()
     for path in sorted(APP.rglob("*.py")):
         rel = path.relative_to(APP).as_posix()
-        text = path.read_text()
+        text = _IN_A_THREAD.sub(r"\1(", path.read_text())
         for m in _TABLE_WRITE.finditer(text):
             if m.group(2) and rel not in _MEMORY_TABLE_MODULES:
                 continue

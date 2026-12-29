@@ -262,6 +262,7 @@ def _customer_is_theirs(client, settings: Settings, org_id: str, customer: str, 
 
     A subscription names its workspace, but one started without signing in named whatever its buyer typed. We mark the
     customer when we make it, so that is what is asked, unless the workspace has already saved this customer or this subscription.
+    A customer that no longer exists can't say, so it isn't: refunding a stranger by deleting them must not touch the workspace.
     """
     rows = client.table("org_billing").select("stripe_customer_id,stripe_subscription_id").eq("org_id", org_id).limit(1).execute().data
     saved = str((rows[0].get("stripe_customer_id") if rows else "") or "")
@@ -275,20 +276,23 @@ def _customer_is_theirs(client, settings: Settings, org_id: str, customer: str, 
     except stripe.InvalidRequestError as exc:
         if getattr(exc, "code", None) != "resource_missing":
             raise
-        return not saved
+        return False
     if found.get("deleted"):
-        return not saved
+        return False
     made_for = found.get("metadata") or {}
     return str(made_for.get("signup_flow") or "") != "public_checkout" and str(made_for.get("org_id") or org_id) == org_id
 
 
 def _hold_for_a_person(client, event_type: str, data: dict[str, Any]) -> None:
-    """A payment that proves no workspace changes none. A platform admin matches or refunds it."""
-    from app.billing.safety import record_billing_alert
+    """A payment that proves no workspace changes none. A platform admin matches or refunds it.
 
+    If it can't be noted this fails, so that Stripe sends the event again.
+    """
     about = str(data.get("subscription") or data.get("id") or "")
-    record_billing_alert(client, kind="payment_without_workspace", key=f"payment_without_workspace:{about}",
-                         org_id=None, details={"object_id": about, "event_type": event_type})
+    client.rpc("record_billing_safety_alert", {
+        "p_key": f"payment_without_workspace:{about}", "p_org_id": None, "p_kind": "payment_without_workspace",
+        "p_details": {"object_id": about, "event_type": event_type},
+    }).execute()
 
 
 def _settle(client, settings: Settings, org_id: str, seen: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
@@ -340,8 +344,9 @@ def _process_stripe_event(
 ) -> None:
     if str(metadata.get("signup_flow") or "") == "public_checkout":
         # Started by someone who wasn't signed in, so what it says about a workspace or a person proves nothing. We no
-        # longer offer it.
-        _hold_for_a_person(client, event_type, data)
+        # longer offer it. Only a payment is worth a person's time.
+        if event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"} or event_type.startswith("customer.subscription."):
+            _hold_for_a_person(client, event_type, data)
         return
     org_id = org_id or _resolve_org_id(client, data, metadata)
     try:

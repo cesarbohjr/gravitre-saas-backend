@@ -40,7 +40,7 @@ def test_requests_do_not_share_a_clock_and_no_clock_is_needed():
 
 
 def test_the_shared_database_client_is_timed(monkeypatch):
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda _self, _request: httpx.Response(200, json=[]))
+    monkeypatch.setattr(db.LeanTransport, "handle_request", lambda _self, _request: httpx.Response(200, json=[]))
     clock = start_clock()
     db.shared_http_options().httpx_client.get("http://db.test/rest/v1/x")
     assert clock.told()["db_calls"] == 1

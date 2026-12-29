@@ -15,11 +15,12 @@ DEFAULT_NANGO_API_BASE_URL = "https://api.nango.dev"
 def customer_connector_config(config: dict[str, Any]) -> dict[str, Any]:
     """Managed routing is server-owned; customer settings cannot replace it.
 
-    Neither can they save ``*_triggers``, which start workflows from a vendor's events: only the admin trigger
+    ``freshservice_subdomain`` too: the managed sign-in finds it out, and every connection to that account shares one
+    request allowance, so a made-up one would spend somebody else's. Neither can they save ``*_triggers``, which start workflows from a vendor's events: only the admin trigger
     routes do that. Callers merge the result over the stored settings, so saved ones stay.
     """
     return {key: value for key, value in config.items()
-            if key != "auth_provider" and not key.startswith("managed_") and not key.endswith("_triggers")}
+            if key not in ("auth_provider", "freshservice_subdomain") and not key.startswith("managed_") and not key.endswith("_triggers")}
 
 
 def scoped_connection(settings: Settings, *, connection_id: str, integration_id: str,

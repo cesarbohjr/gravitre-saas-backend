@@ -19,6 +19,7 @@ from the documented fixtures through an ``httpx.MockTransport`` (no network).
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 import time
 from types import SimpleNamespace
@@ -89,9 +90,10 @@ def _transport(provider, *, drop_put):
     return lambda **kw: real_client(transport=httpx.MockTransport(handle), **kw)
 
 
-@pytest.mark.parametrize("case", ["throttled", "refill_wait", "ambiguous"])
-def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeypatch):
-    with pg_cluster(*_schema()) as pg, psycopg.connect(
+@contextmanager
+def prepared_write(monkeypatch, *, drop_put=False, extra=()):
+    """An approved, sealed Freshservice write about to be sent, and the real worker that sends it."""
+    with pg_cluster(*_schema(), *extra) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         step = receipt._seed(db)
         db.execute("INSERT INTO connectors(id) VALUES (%s) ON CONFLICT DO NOTHING", (CONNECTOR,))
@@ -124,18 +126,7 @@ def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeyp
         monkeypatch.setattr(desk, "proxy_request", nango_client.proxy_request)
         monkeypatch.setattr(nango_client, "_base_url", lambda _s: "https://nango.fixture")
         monkeypatch.setattr(nango_client, "_auth_headers", lambda _s: {"Authorization": "Bearer synthetic"})
-        monkeypatch.setattr(nango_client.httpx, "Client", _transport(provider, drop_put=case == "ambiguous"))
-
-        verify = desk.verify_freshservice_write_binding
-        def verify_then_wait(*args, **kwargs):
-            scope = verify(*args, **kwargs)
-            if case == "ambiguous":
-                time.sleep(1.1)  # real refill: the write gets its own token
-            return scope
-        monkeypatch.setattr(desk, "verify_freshservice_write_binding", verify_then_wait)
-        if case == "throttled":
-            # A throttle that does not free within the admission window (F1b's wait set to 0).
-            monkeypatch.setattr(desk, "ADMISSION_MAX_WAIT_S", 0.0)
+        monkeypatch.setattr(nango_client.httpx, "Client", _transport(provider, drop_put=drop_put))
 
         def run_worker():
             try:
@@ -147,6 +138,24 @@ def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeyp
                                                nango_secret_key="fixture-only", nango_webhook_signing_key="fixture-only"))
             except AssertionError:
                 return None
+
+        yield SimpleNamespace(db=db, step=step, provider=provider, bucket=bucket, client=route_client, run_worker=run_worker)
+
+
+@pytest.mark.parametrize("case", ["throttled", "refill_wait", "ambiguous"])
+def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeypatch):
+    with prepared_write(monkeypatch, drop_put=case == "ambiguous") as world:
+        db, step, provider, bucket, run_worker = world.db, world.step, world.provider, world.bucket, world.run_worker
+        verify = desk.verify_freshservice_write_binding
+        def verify_then_wait(*args, **kwargs):
+            scope = verify(*args, **kwargs)
+            if case == "ambiguous":
+                time.sleep(1.1)  # real refill: the write gets its own token
+            return scope
+        monkeypatch.setattr(desk, "verify_freshservice_write_binding", verify_then_wait)
+        if case == "throttled":
+            # A throttle that does not free within the admission window (F1b's wait set to 0).
+            monkeypatch.setattr(desk, "ADMISSION_MAX_WAIT_S", 0.0)
 
         done = run_worker()
         receipts = db.execute("SELECT status, dispatch_committed_at IS NOT NULL FROM write_invoke_idempotency").fetchall()

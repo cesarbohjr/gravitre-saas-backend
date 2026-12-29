@@ -39,6 +39,8 @@ def world(monkeypatch):
                       "billing_events": [], "msp_billing_accounts": [], "users": [], "organization_members": []})
     alerts = []
     monkeypatch.setattr("app.billing.safety.record_billing_alert", lambda _c, **kw: alerts.append((kw["kind"], kw["key"])))
+    # A payment that proves no workspace is noted directly, so that failing to note it fails the event.
+    db.rpc = lambda _name, args: SimpleNamespace(execute=lambda: alerts.append((args["p_kind"], args["p_key"])))
     monkeypatch.setattr("stripe.Subscription.retrieve", lambda one: dict(live[one]))
     monkeypatch.setattr("stripe.Subscription.list", lambda customer, **_kw: SimpleNamespace(
         auto_paging_iter=lambda: [dict(s) for s in live.values() if s["customer"] == customer]))
@@ -223,6 +225,27 @@ def test_a_strangers_plan_that_names_this_workspace_changes_nothing(world, monke
     world.send(kind, world.live["sub_x"])
     assert world.db.tables["org_billing"][0] == before
     assert world.alerts == [("payment_without_workspace", "payment_without_workspace:sub_x")]
+
+
+@pytest.mark.parametrize("customer", ["deleted", "missing"])
+@pytest.mark.parametrize("row", [{"billing_status": "trialing"}, {"billing_status": "active", "plan_code": "command", "billing_source": "msp"},
+                                 {"billing_status": "active", "plan_code": "control"}, None], ids=["trial", "partner-billed", "no customer saved", "no row"])
+@pytest.mark.parametrize("kind", ["created", "updated", "deleted"])
+def test_a_customer_that_is_gone_is_never_taken_for_the_workspaces_own(world, monkeypatch, kind, row, customer):
+    world.db.tables["org_billing"] = [{"org_id": ORG, **row}] if row else []
+    before = [dict(one) for one in world.db.tables["org_billing"]]
+    world.live["sub_x"] = sub("canceled" if kind == "deleted" else "active", "sub_x", 9, customer="cus_x")
+
+    import stripe
+
+    def gone(one):
+        if customer == "missing":
+            raise stripe.InvalidRequestError("No such customer", "customer", code="resource_missing")
+        return {"id": one, "deleted": True}
+    monkeypatch.setattr("stripe.Customer.retrieve", gone)
+    data = world.live["sub_x"]
+    webhook._process_stripe_event(world.db, SETTINGS, f"customer.subscription.{kind}", data, data.get("metadata") or {}, ORG, {"id": "evt"})
+    assert world.db.tables["org_billing"] == before and len(world.alerts) == 1
 
 
 def test_a_checkout_whose_customer_was_not_signed_in_changes_nothing(world, monkeypatch):

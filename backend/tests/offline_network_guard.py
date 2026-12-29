@@ -27,6 +27,7 @@ def prohibit_outbound_network(monkeypatch):
         raise OSError("Offline verification: outbound network is disabled")
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", blocked)
+    monkeypatch.setattr("app.core.db_transport.LeanTransport.handle_request", blocked)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", async_blocked)
     monkeypatch.setattr(requests.Session, "send", blocked)
     # Recent Supabase clients can use httpx2; fence it too rather than relying

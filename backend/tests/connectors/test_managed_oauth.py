@@ -93,7 +93,8 @@ async def test_config_patch_preserves_server_managed_identity(monkeypatch, seria
 def test_new_customer_config_cannot_select_managed_identity():
     from app.connectors.nango_client import customer_connector_config
     assert customer_connector_config({"auth_provider": "managed", "managed_connection_id": "foreign",
-                                      "managed_future_routing_field": "forged", "region": "us"}) == {"region": "us"}
+                                      "managed_future_routing_field": "forged",
+                                      "freshservice_subdomain": "somebody-else", "region": "us"}) == {"region": "us"}
 
 
 @pytest.mark.parametrize("vendor,managed", [("hubspot", False), ("slack", True), ("cal_com", True)])

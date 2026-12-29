@@ -63,11 +63,18 @@ def pytest_configure(config):
 
     original_http = httpx.HTTPTransport.handle_request
     original_async_http = httpx.AsyncHTTPTransport.handle_async_request
+    from app.core.db_transport import LeanTransport
+
+    original_lean = LeanTransport.handle_request
     original_requests = requests.adapters.HTTPAdapter.send
 
     def http_guard(transport, request):
         _assert_local(request.url.host)
         return original_http(transport, request)
+
+    def lean_guard(transport, request):
+        _assert_local(request.url.host)
+        return original_lean(transport, request)
 
     async def async_http_guard(transport, request):
         _assert_local(request.url.host)
@@ -86,6 +93,7 @@ def pytest_configure(config):
         ("socket.socket.connect_ex", _guard_connect_ex),
         ("httpx.HTTPTransport.handle_request", http_guard),
         ("httpx.AsyncHTTPTransport.handle_async_request", async_http_guard),
+        ("app.core.db_transport.LeanTransport.handle_request", lean_guard),
         ("requests.adapters.HTTPAdapter.send", requests_guard),
     ):
         guard = patch(target, replacement)

@@ -20,6 +20,7 @@ import supabase
 from supabase import Client, ClientOptions, create_client
 
 from app.config import Settings
+from app.core.db_transport import LeanTransport
 from app.core.stage_clock import stage
 
 _shared_clients: dict[tuple[str, str], Client] = {}
@@ -34,10 +35,9 @@ _shared_lock = threading.Lock()
 # HTTP/1.1 pool is thread-safe and gives each concurrent request its own
 # connection.
 _SHARED_HTTP_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
-_SHARED_HTTP_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30.0)
 
 
-class _TimedTransport(httpx.HTTPTransport):
+class _TimedTransport(LeanTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         with stage("db"):
             return super().handle_request(request)
@@ -49,9 +49,8 @@ def shared_http_options() -> ClientOptions:
         http2=False,
         timeout=_SHARED_HTTP_TIMEOUT,
         follow_redirects=True,
-        # A custom transport ignores the client's own limits/http2 arguments,
-        # so the pool settings go on the transport itself.
-        transport=_TimedTransport(retries=2, http2=False, limits=_SHARED_HTTP_LIMITS),
+        # Its own pool: 100 connections, kept for 30 idle seconds.
+        transport=_TimedTransport(),
     )
     return ClientOptions(httpx_client=http)
 
