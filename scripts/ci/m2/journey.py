@@ -176,7 +176,7 @@ class Stack:
             time.sleep(0.25)
         raise SystemExit(f"FIRST_BREAK: {url} did not start")
 
-    def start(self, tree: Path = ROOT) -> None:
+    def start(self, tree: Path = ROOT, **changed: str) -> None:
         """The API from this commit, or from another build's files (rollback.py)."""
         self.env = env = {**self.base_env(), "PYTHONPATH": str(tree / "backend"), "APP_ENV": "dev",
                "SUPABASE_URL": CONFIG["API_URL"], "SUPABASE_ANON_KEY": CONFIG["ANON_KEY"],
@@ -214,7 +214,7 @@ class Stack:
                "STALE_RUN_RECOVERY_THRESHOLD_MINUTES": str(RECOVERY_THRESHOLD_MINUTES),
                "VOICE_PIPECAT_ENABLED": "true",
                "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK),
-               **({"M2_TWO_STEP_PLAY": "1"} if sys.argv[1] == TWO_STEP else {})}
+               **({"M2_TWO_STEP_PLAY": "1"} if sys.argv[1] == TWO_STEP else {}), **changed}
         self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=tree / "backend",
                                     env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
                                     **as_user("M2_API_USER"))

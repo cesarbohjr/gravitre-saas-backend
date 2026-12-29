@@ -41,6 +41,14 @@ if [[ $1 == rollback ]]; then  # The API and website to go back to: files only, 
   rm -rf "$j/src/apps/web"
   git archive "$M2_PREVIOUS_SHA" package.json pnpm-lock.yaml apps/web | tar xf - -C "$j/src"
 fi
+if [[ -n ${M2_BEFORE:-} ]]; then  # The build to compare with, beside this commit's: its own app files, this commit's test harness.
+  git fetch -q --depth 1 origin "$M2_BEFORE"
+  mkdir -p "$j/previous"
+  cp -r "$j/src/backend" "$j/previous/backend"
+  rm -rf "$j/previous/backend/app"
+  git archive "$M2_BEFORE" backend/app | tar xf - -C "$j/previous"
+  export M2_PREVIOUS_SHA="$M2_BEFORE"
+fi
 if [[ $1 == launch || $1 == rollback || $1 == servers ]]; then
   sudo apt-get update -qq  # The runner's own list names packages that are gone.
   sudo apt-get install -y -qq redis-server >/dev/null
@@ -113,7 +121,7 @@ fi
 journey() {
   sudo env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" CI=1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
     PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH="$j/browsers" MSP_LOCAL_CONFIG="$d/config/local.json" \
-    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" TIKTOKEN_CACHE_DIR="$j/tiktoken" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" M2_API_PROCESSES="${M2_API_PROCESSES:-1}" M2_LOOK="${M2_LOOK:-}" M2_CHAT="${M2_CHAT:-}" M2_CONTROL="${M2_CONTROL:-}" M2_PAGES_APART="${M2_PAGES_APART:-}" M2_PAGES_SERVER="${M2_PAGES_SERVER:-}" \
+    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" TIKTOKEN_CACHE_DIR="$j/tiktoken" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" M2_API_PROCESSES="${M2_API_PROCESSES:-1}" M2_LOOK="${M2_LOOK:-}" M2_CHAT="${M2_CHAT:-}" M2_CONTROL="${M2_CONTROL:-}" M2_PAGES_APART="${M2_PAGES_APART:-}" M2_PAGES_SERVER="${M2_PAGES_SERVER:-}" M2_BEFORE="${M2_BEFORE:-}" M2_AFTER_SHA="$(git rev-parse HEAD)" M2_FIRST="${M2_FIRST:-}" \
     "$j/venv/bin/python" "$j/src/scripts/ci/m2/journey.py" "$@"
 }
 rc=0

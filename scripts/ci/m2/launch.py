@@ -435,6 +435,10 @@ def launch(stack, minutes: float) -> None:
     try:
         report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
     finally:  # Also when a mark was missed. It adds to the evidence and changes no mark.
+        if os.environ.get("M2_BEFORE") and minutes < 60:
+            import before_after
+
+            before_after.compare(stack, sys.modules[__name__], people, quiet, loud, burst)
         if os.environ.get("M2_PAGES_APART") and minutes < 60 and stack.pages:
             apart = result["pages_apart"] = {"order": ORDER, "bursts": []}
             probe = outside(quiet[0])
@@ -707,6 +711,36 @@ def settle(people: People, started: list[dict]) -> None:
             entry.pop("decision").result(180)
 
 
+def second_copies(orgs: list[str]) -> dict:
+    """Runs and their steps are kept twice, and so is the audit trail (ECO-014, DEC-007, DEC-008, DEC-019). Do these columns agree?
+    A run's second copy is made again from the first, inside a transaction that is thrown away, and must not change."""
+    told = {"runs": ("workflow_runs", "status, approval_status, completed_at, error_message"), "run_steps": ("workflow_steps", "status, name, order_index, completed_at")}
+    out: dict = {}
+    with psycopg.connect(j.CONFIG["DB_URL"], options="-c lock_timeout=5000 -c statement_timeout=60000") as db:
+        def copies() -> dict:
+            return {t: {str(r[0]): r[1:] for r in db.execute(f"SELECT id, {what} FROM {t} WHERE org_id = ANY(%s::uuid[])", (orgs,)).fetchall()} for t, (_, what) in told.items()}
+        now = copies()
+        first = {t: {str(r[0]) for r in db.execute(f"SELECT id FROM {source} WHERE org_id = ANY(%s::uuid[])", (orgs,)).fetchall()} for t, (source, _) in told.items()}
+        for run in first["runs"]:
+            db.execute("SELECT refresh_workflow_run_projection(%s)", (run,))
+        fresh = copies()
+        db.rollback()
+        for t, (_, what) in told.items():
+            differ = [[k, str(now[t][k]), str(fresh[t].get(k))] for k in now[t].keys() & first[t] if now[t][k] != fresh[t].get(k)]
+            out[t] = {"compared": what, "originals": len(first[t]), "missing": len(first[t] - now[t].keys()), "without_an_original": len(now[t].keys() - first[t]), "different": len(differ), "for_example": differ[:5]}
+        # Entries of the same act are counted in both tables. The product keeps those without a person's or a resource's id in audit_logs only.
+        kept = {}
+        for t in ("audit_events", "audit_logs"):
+            kept[t] = Counter({tuple(r[:5]): r[5] for r in db.execute(f"""SELECT org_id::text, action, resource_type, to_jsonb(a)->>'resource_id', to_jsonb(a)->>'actor_id', count(*)::int
+                FROM {t} a WHERE org_id::text = ANY(%s) GROUP BY 1, 2, 3, 4, 5""", (orgs,)).fetchall()})
+        for t, other in (("audit_events", "audit_logs"), ("audit_logs", "audit_events")):
+            by: dict = {"with_both_ids": Counter(), "without_an_id": Counter()}
+            for (_, action, _, resource, actor), n in (kept[t] - kept[other]).items():
+                by["with_both_ids" if resource and actor else "without_an_id"][action] += n
+            out[t] = {"entries": sum(kept[t].values()), "more_than_in_the_other": {k: dict(v.most_common(40)) for k, v in by.items()}}
+    return out
+
+
 def report(result, people, cases, sustained, crowded, asked, loud, stranger, tried) -> None:
     orgs = [c["org"] for c in cases]
     everything = [r for r in j.rows("""SELECT r.id::text AS run_id, r.org_id::text AS org, r.status, extract(epoch FROM r.created_at)::float AS created,
@@ -752,6 +786,11 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
     j.save()
     print(json.dumps({k: v for k, v in result.items() if k != "limits"}, indent=1), flush=True)
 
+    try:
+        result["second_copies"] = second_copies(orgs)
+    except psycopg.Error as broke:  # For the findings register; no mark of this trial.
+        result["second_copies"] = {"broke": f"{type(broke).__name__}: {broke}"[:300]}
+    j.save()
     everyone = [result["alone"], result["sustained"]["read"], result["burst"]["read"], result["burst"]["quiet"]]
     j.EVIDENCE["checks_kept_going"] = missed = []
 
