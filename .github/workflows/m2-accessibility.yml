@@ -1,6 +1,6 @@
 # M2-16a: automated accessibility checks (axe, keyboard focus, and reflow at 320 px and 200% text) in three browser engines.
 # Local fixtures only: no backend, no hosted service. This is not a screen-reader test and doesn't stand in for one (M2-16b).
-# M3A candidate: one build, with every other M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
+# M3A candidate, second build: Chat and the log no longer hold the event loop. One build, every M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: M2 accessibility checks
 on:
   push:

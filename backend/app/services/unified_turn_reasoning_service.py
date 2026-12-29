@@ -10,10 +10,12 @@ import json
 import re
 import time
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, Literal
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io, run_io_to_the_end
 from app.core.logging import get_logger
 from app.services.agent_platform_optimizer import narrow_tools_for_turn
 from app.services.gravitre_voice import (
@@ -1076,7 +1078,8 @@ async def run_unified_turn_shadow(
             try:
                 from app.capabilities.runtime import build_portable_skill_context
 
-                portable_skill_block, portable_skill_meta = build_portable_skill_context(
+                portable_skill_block, portable_skill_meta = await run_io(
+                    build_portable_skill_context,
                     client,
                     org_id=org_id,
                     prompt=message or "",
@@ -1956,6 +1959,12 @@ def emit_unified_turn_shadow_audit(
         logger.debug("unified_turn shadow audit skipped: %s", exc)
 
 
+async def _record_turn(**turn: Any) -> None:
+    """The same record, off the event loop: a slow database must not hold every other request. The turn still waits for it,
+    so no turn finishes before its record, and one cancelled meanwhile keeps the record it had."""
+    await run_io_to_the_end(partial(emit_unified_turn_shadow_audit, **turn))
+
+
 def _mark_live_fallthrough(
     result: UnifiedTurnShadowResult,
     reason: str,
@@ -2003,7 +2012,7 @@ def _connect_first_reply(
     )
 
 
-def _connect_first_payload(
+async def _connect_first_payload(
     message: str,
     result: UnifiedTurnShadowResult,
     *,
@@ -2025,7 +2034,7 @@ def _connect_first_payload(
         model=result.model or "unified_turn_live",
         connected_integrations=list(result.connected_integrations or []),
     )
-    emit_unified_turn_shadow_audit(
+    await _record_turn(
         client=client,
         org_id=org_id,
         actor_id=user_id,
@@ -2256,7 +2265,7 @@ async def apply_unified_turn_live(
             live_served=False,
         )
         _mark_live_fallthrough(silent, "evidence_plan_required_read")
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -2274,7 +2283,7 @@ async def apply_unified_turn_live(
                 live_served=False,
             )
             _mark_live_fallthrough(silent, "live_disabled")
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -2319,7 +2328,7 @@ async def apply_unified_turn_live(
     )
     if pending_result and (pending_result.user_message or "").strip():
         pending_result.live_served = True
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -2355,7 +2364,7 @@ async def apply_unified_turn_live(
             },
         )
         _mark_live_fallthrough(silent, "pending_family_classical_resume")
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -2391,7 +2400,7 @@ async def apply_unified_turn_live(
             live_served=True,
             model="offered_action_continuation",
         )
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -2441,7 +2450,7 @@ async def apply_unified_turn_live(
             tool_name=",".join(offered_decision.offered.tools),
             latency_ms=int(executed.get("elapsed_ms") or 0),
         )
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -2486,7 +2495,7 @@ async def apply_unified_turn_live(
                 connected_integrations=list(connected_integrations or []),
                 needs_tool_sse=False,
             )
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -2536,7 +2545,7 @@ async def apply_unified_turn_live(
                 needs_tool_sse=True,
                 tool_path_reason="operator_task",
             )
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -2581,7 +2590,7 @@ async def apply_unified_turn_live(
         # The shared runner observed the authoritative stop marker. None
         # would delegate to classical reasoning and could restart work.
         result.live_served = False
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client, org_id=org_id, actor_id=user_id,
             conversation_id=conversation_id, result=result,
         )
@@ -2605,7 +2614,7 @@ async def apply_unified_turn_live(
             result.outcome_kind = "conversational_reply"
             result.user_message = safe_unavailable
             result.live_served = True
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -2615,7 +2624,7 @@ async def apply_unified_turn_live(
             return _unified_live_turn_payload(result, task_state)
     if result.outcome_kind in {"skipped", "error"}:
         _mark_live_fallthrough(result, f"outcome_{result.outcome_kind}")
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -2654,7 +2663,7 @@ async def apply_unified_turn_live(
             environment_name=environment_name, connected=connected_for_pack,
         )
         if connect_first is not None:
-            return _connect_first_payload(
+            return await _connect_first_payload(
                 connect_first, result, client=client, org_id=org_id, user_id=user_id,
                 conversation_id=conversation_id, task_state=task_state,
             )
@@ -2716,7 +2725,7 @@ async def apply_unified_turn_live(
             result.live_served = True
             result.model = f"{result.model or 'unified_turn'}+pack_common_list_create"
             result.user_message = format_write_approval_message(pack_plan)
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -2780,7 +2789,7 @@ async def apply_unified_turn_live(
         result.live_served = True
         result.model = f"{result.model or 'unified_turn'}+pack_common_msp_enrich"
         result.user_message = confirm_message
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -2892,7 +2901,7 @@ async def apply_unified_turn_live(
                     f"{result.model or 'unified_turn'}+live_orchestration_before_defer"
                 )
                 result.user_message = str(orch_turn.get("message") or "")
-                emit_unified_turn_shadow_audit(
+                await _record_turn(
                     client=client,
                     org_id=org_id,
                     actor_id=user_id,
@@ -2917,7 +2926,7 @@ async def apply_unified_turn_live(
                 task_state, result, reason=defer_reason, settings=active
             )
         _mark_live_fallthrough(result, defer_reason)
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -2959,7 +2968,7 @@ async def apply_unified_turn_live(
                     )
                 apply_evidence_plan_handoffs(task_state, plan)
             _mark_live_fallthrough(result, "evidence_plan_required_read")
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -2971,7 +2980,7 @@ async def apply_unified_turn_live(
             message=result.user_message, task_state=task_state
         ):
             _mark_live_fallthrough(result, "violates_no_pending_hold")
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -2994,7 +3003,7 @@ async def apply_unified_turn_live(
             result.connected_integrations,
         ):
             _mark_live_fallthrough(result, "false_connector_disconnect_claim")
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -3013,8 +3022,8 @@ async def apply_unified_turn_live(
         )
         result.live_served = True
 
-        def record() -> None:  # Once it is known who answers: a turn handed over is never saved as completed.
-            emit_unified_turn_shadow_audit(
+        async def record() -> None:  # Once it is known who answers: a turn handed over is never saved as completed.
+            await _record_turn(
                 client=client, org_id=org_id, actor_id=user_id, conversation_id=conversation_id, result=result,
             )
 
@@ -3076,19 +3085,19 @@ async def apply_unified_turn_live(
                         else None,
                     )
                     merged_state = {**(task_state or {}), **plan_patch}
-                    record()
+                    await record()
                     return live_payload_for_execution(executed, merged_state)
             if asked_for_read:
                 # The user asked for the read; a promise to check is not an
                 # answer. Classical ReAct runs the read tools this turn.
                 _mark_live_fallthrough(result, "promised_read")
-                record()
+                await record()
                 return None
             result.user_message = (
                 "I can check that, but I haven't run it yet. Say yes and I'll inspect "
                 "the systems I offered."
             )
-        record()
+        await record()
         return _unified_live_turn_payload(result, task_state)
 
     if result.outcome_kind == "connector_tool_proposal" and result.tool_name:
@@ -3110,7 +3119,7 @@ async def apply_unified_turn_live(
                     live_served=True,
                     model="pending_reply_classifier",
                 )
-                emit_unified_turn_shadow_audit(
+                await _record_turn(
                     client=client,
                     org_id=org_id,
                     actor_id=user_id,
@@ -3138,7 +3147,7 @@ async def apply_unified_turn_live(
                 model=result.model or "connector_write_intent",
                 connected_integrations=list(result.connected_integrations or []),
             )
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -3155,7 +3164,7 @@ async def apply_unified_turn_live(
         )
         if plan is None or not conversation_id:
             _mark_live_fallthrough(result, "write_plan_unavailable")
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -3169,7 +3178,7 @@ async def apply_unified_turn_live(
             connected=list(result.connected_integrations or connected_integrations or []),
         )
         if connect_first is not None:
-            return _connect_first_payload(
+            return await _connect_first_payload(
                 connect_first, result, client=client, org_id=org_id, user_id=user_id,
                 conversation_id=conversation_id, task_state=task_state,
             )
@@ -3286,7 +3295,7 @@ async def apply_unified_turn_live(
                 )
                 result.live_served = True
                 result.outcome_kind = "clarifying_question"
-                emit_unified_turn_shadow_audit(
+                await _record_turn(
                     client=client,
                     org_id=org_id,
                     actor_id=user_id,
@@ -3358,7 +3367,7 @@ async def apply_unified_turn_live(
                 client=client,
             )
             result.live_served = True
-            emit_unified_turn_shadow_audit(
+            await _record_turn(
                 client=client,
                 org_id=org_id,
                 actor_id=user_id,
@@ -3386,7 +3395,7 @@ async def apply_unified_turn_live(
                 task_state, result, reason="read_tool_classical", settings=active
             )
         _mark_live_fallthrough(result, "read_tool_classical")
-        emit_unified_turn_shadow_audit(
+        await _record_turn(
             client=client,
             org_id=org_id,
             actor_id=user_id,
@@ -3396,7 +3405,7 @@ async def apply_unified_turn_live(
         return None
 
     _mark_live_fallthrough(result, f"unhandled_kind_{result.outcome_kind}")
-    emit_unified_turn_shadow_audit(
+    await _record_turn(
         client=client,
         org_id=org_id,
         actor_id=user_id,
@@ -3429,7 +3438,7 @@ async def run_unified_turn_shadow_and_audit(
         client=client,
         settings=settings,
     )
-    emit_unified_turn_shadow_audit(
+    await _record_turn(
         client=client,
         org_id=org_id,
         actor_id=user_id,

@@ -111,6 +111,8 @@ def install(path: str):
             return ask(self, *args, **kwargs)
         finally:
             spent = time.thread_time() - cpu
+            if threading.current_thread() is threading.main_thread():  # The event loop's: every other request waited for this answer.
+                write({"at": time.time(), "asked_on_the_loop": what[1].split("?")[0], "by": what[2], "ms": round(1e3 * (now() - began), 1)})
             if (chat := BEGIN.get()) and began - chat[0] < 1:
                 chat[1].append([round(1e3 * (began - chat[0]), 1), round(1e3 * (now() - began), 1), threading.current_thread().name, *what[1:]])
             add("database_calls", 1)

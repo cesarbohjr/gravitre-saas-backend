@@ -549,6 +549,8 @@ async def lifespan(app: FastAPI):
     from app.core.memory_cleanup import set_startup_objects_aside
     set_startup_objects_aside()
     from app.services.notification_live_bus import let_go_when_told_to_stop
+    from app.core.logging import write_logs_from_their_own_thread
+    stop_log_thread = write_logs_from_their_own_thread()
     try:
         with let_go_when_told_to_stop():
             yield
@@ -613,6 +615,7 @@ async def lifespan(app: FastAPI):
         await stop_isolated_workflow_worker(
             getattr(app.state, "isolated_workflow_worker_task", None))
         await stop_workflow_run_worker(getattr(app.state, "workflow_run_task", None))
+        stop_log_thread()
 
 
 app = FastAPI(

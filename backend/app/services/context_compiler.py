@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Literal
 
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -374,7 +375,8 @@ async def compile_unified_reasoning_context(
         try:
             from app.capabilities.runtime import build_portable_skill_context
 
-            portable_skill_block, portable_skill_meta = build_portable_skill_context(
+            portable_skill_block, portable_skill_meta = await run_io(
+                build_portable_skill_context,
                 client,
                 org_id=org_id,
                 prompt=message or "",
