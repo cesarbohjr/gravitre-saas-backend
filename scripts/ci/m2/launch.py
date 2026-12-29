@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -276,6 +279,10 @@ def launch(stack, minutes: float) -> None:
     at["burst"] = time.time()
     crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
     flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
+    if minutes < 60:  # What the interpreter spends the burst on. Looking costs a little, so not in a scored run.
+        spy = subprocess.Popen([str(Path(sys.executable).with_name("py-spy")), "record", "--gil", "--nonblocking", "-r", "50", "-d", str(COMPARE_S), "-f", "raw",
+                          "-o", str(j.OUT / "profile.txt"), "--pid", str(stack.api.pid)], stdout=subprocess.DEVNULL, stderr=(j.OUT / "py-spy.log").open("w"))
+        threading.Thread(target=how_busy, args=(stack.api.pid, result.setdefault("busy_every_5_s", [])), daemon=True).start()
     with j.Cores(stack.api.pid) as cores, crowd, watch:
         time.sleep(15)
         with flood:
@@ -289,8 +296,22 @@ def launch(stack, minutes: float) -> None:
     result["burst"]["drained_after_s"] = round(time.time() - began, 1)
     stop.set()
     if minutes < 60:
+        result["profile_exit"] = spy.wait(120)
         result["loop_held"] = loop_held(at, time.time())
     report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
+
+
+def how_busy(pid: int, out: list) -> None:
+    """Processor cores in use by the API and by the whole machine, every five seconds of the burst."""
+    def now() -> tuple[float, float, float]:
+        ticks = [int(n) for n in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
+        return time.time(), j.cpu_seconds(pid), (sum(ticks) - ticks[3] - ticks[4]) / os.sysconf("SC_CLK_TCK")
+    before = now()
+    for _ in range(int(COMPARE_S // 5)):
+        time.sleep(5)
+        after = now()
+        out.append({"api": round((after[1] - before[1]) / (after[0] - before[0]), 2), "machine": round((after[2] - before[2]) / (after[0] - before[0]), 2)})
+        before = after
 
 
 def loop_held(began: dict, ended_at: float) -> dict:

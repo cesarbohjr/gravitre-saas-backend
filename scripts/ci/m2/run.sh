@@ -42,7 +42,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$j/browsers"
 (
   python -m venv --copies "$j/venv"
   "$j/venv/bin/pip" install -q --no-cache-dir -r "$j/src/backend/requirements.txt" 'psycopg[binary]==3.2.9'
-  if [[ $1 == load ]]; then "$j/venv/bin/pip" install -q --no-cache-dir py-spy==0.4.1; fi
+  if [[ $1 == load || $1 == launch ]]; then "$j/venv/bin/pip" install -q --no-cache-dir py-spy==0.4.1; fi
 ) >"$j/pip.log" 2>&1 &
 pip=$!
 (
