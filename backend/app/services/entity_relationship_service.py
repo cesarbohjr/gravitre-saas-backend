@@ -233,7 +233,7 @@ async def build_entity_context_section(
     if not (task_text or "").strip():
         return ""
 
-    glossary = _load_glossary_terms(db, org_id)
+    glossary = await run_io(_load_glossary_terms, db, org_id)
     matches = find_matching_glossary_terms(task_text, glossary)
     if not matches:
         return ""

@@ -31,7 +31,8 @@ GRANT SELECT ON public.organizations TO service_role;
 def pg():
     with pg_cluster(BOOTSTRAP, TABLES, (MIGRATIONS / "20261016032048_atomic_usage_all_sources.sql").read_text(),
                     (MIGRATIONS / "20261229120000_reverse_unstarted_run_charges.sql").read_text(),
-                    (MIGRATIONS / "20261229150000_settle_cancelled_unstarted_runs.sql").read_text()) as server:
+                    (MIGRATIONS / "20261229150000_settle_cancelled_unstarted_runs.sql").read_text(),
+                    (MIGRATIONS / "20261230100000_run_charge_settled_note.sql").read_text()) as server:
         yield server
 
 
@@ -409,7 +410,7 @@ def test_only_who_settled_it_and_when_can_be_changed(pg):
     made = run(pg, "running", parameters='{"_graph_execution": {}}')
     charge(pg, made)
     cancel(pg, made)
-    settle = "SET ROLE service_role; UPDATE public.run_charge_reversals SET settled_at=now(), settled_by=gen_random_uuid();"
+    settle = "SET ROLE service_role; UPDATE public.run_charge_reversals SET settled_at=now(), settled_by=gen_random_uuid(), settled_note='Refunded';"
     assert outcomes(pg) == "held" and pg.psql(settle).returncode == 0
     assert "permission denied" in pg.psql("SET ROLE service_role; UPDATE public.run_charge_reversals SET outcome='reversed';", check=False).stderr
 

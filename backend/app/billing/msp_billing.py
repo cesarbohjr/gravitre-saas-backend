@@ -570,6 +570,31 @@ def _msp_org_for(client: Any, data: dict[str, Any], metadata: dict[str, Any]) ->
     return None
 
 
+def _settle_wholesale(client: Any, settings: Settings, msp_org_id: str, sub_id: str, customer_id: str) -> None:
+    """Save the partner's plan as Stripe has it now, for them and their clients, then look again: events come out of order."""
+    from app.billing.current_plan import with_period
+
+    stripe.api_key = settings.stripe_secret_key
+    done = None
+    for _ in range(5):
+        live = with_period(stripe.Subscription.retrieve(sub_id))
+        if live["customer"] != customer_id:
+            raise ValueError("Stripe customer does not match wholesale subscription")
+        now = {
+            "stripe_customer_id": customer_id,
+            "stripe_subscription_id": sub_id,
+            "status": _STATUS_MAP.get(str(live.get("status") or "").lower(), "incomplete"),
+            "current_period_end": _iso(live.get("current_period_end")),
+            "cancel_at_period_end": bool(live.get("cancel_at_period_end") or False),
+        }
+        if now == done:
+            return
+        _upsert_billing_account(client, msp_org_id, now)
+        propagate_to_clients(client, msp_org_id)
+        done = now
+    raise RuntimeError("Stripe subscription kept changing")
+
+
 def apply_wholesale_event(
     client: Any, settings: Settings, event_type: str, data: dict[str, Any], metadata: dict[str, Any]
 ) -> str | None:
@@ -582,41 +607,14 @@ def apply_wholesale_event(
         sub_id = str(data.get("subscription") or "").strip()
         if not sub_id:
             return msp_org_id
-        stripe.api_key = settings.stripe_secret_key
-        live = stripe.Subscription.retrieve(sub_id)
-        live_customer = live.get("customer")
-        if isinstance(live_customer, dict):
-            live_customer = live_customer.get("id")
-        if str(live_customer or "") != str(data.get("customer") or ""):
-            raise ValueError("Stripe checkout customer does not match wholesale subscription")
-        _upsert_billing_account(
-            client,
-            msp_org_id,
-            {
-                "stripe_customer_id": str(data.get("customer") or ""),
-                "stripe_subscription_id": sub_id,
-                "status": _STATUS_MAP.get(str(live.get("status") or "").lower(), "incomplete"),
-                "current_period_end": _iso(live.get("current_period_end")),
-                "cancel_at_period_end": bool(live.get("cancel_at_period_end") or False),
-            },
-        )
+        _settle_wholesale(client, settings, msp_org_id, sub_id, str(data.get("customer") or ""))
     elif event_type in {"customer.subscription.created", "customer.subscription.updated"}:
-        _upsert_billing_account(
-            client,
-            msp_org_id,
-            {
-                "stripe_customer_id": str(data.get("customer") or ""),
-                "stripe_subscription_id": str(data.get("id") or ""),
-                "status": _STATUS_MAP.get(str(data.get("status") or "").lower(), "incomplete"),
-                "current_period_end": _iso(data.get("current_period_end")),
-                "cancel_at_period_end": bool(data.get("cancel_at_period_end") or False),
-            },
-        )
+        _settle_wholesale(client, settings, msp_org_id, str(data.get("id") or ""), str(data.get("customer") or ""))
     elif event_type == "customer.subscription.deleted":
         _upsert_billing_account(client, msp_org_id, {"status": "canceled", "cancel_at_period_end": False})
+        propagate_to_clients(client, msp_org_id)
     else:
         return msp_org_id
-    propagate_to_clients(client, msp_org_id)
     # Quantities may have changed while checkout was open.
     if event_type.startswith("checkout.session."):
         sync_wholesale_quantities(client, settings, msp_org_id)

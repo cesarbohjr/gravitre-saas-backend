@@ -150,3 +150,21 @@ class TestRunIo:
         )
         assert started.is_set()
         assert peak >= 10, f"only {peak} blocking reads ran concurrently"
+
+
+async def test_a_record_still_queued_when_its_turn_is_cancelled_is_kept(monkeypatch):
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.core import io_pool
+
+    pool, free, kept = ThreadPoolExecutor(1), threading.Event(), threading.Event()
+    monkeypatch.setattr(io_pool, "get_io_pool", lambda: pool)
+    pool.submit(free.wait)
+    turn = asyncio.create_task(io_pool.run_io_to_the_end(kept.set))
+    await asyncio.sleep(0.05)
+    turn.cancel()
+    await asyncio.sleep(0.05)
+    free.set()
+    assert await asyncio.to_thread(kept.wait, 5)

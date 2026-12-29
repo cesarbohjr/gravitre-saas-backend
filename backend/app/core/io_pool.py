@@ -96,3 +96,8 @@ async def run_io(fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
     loop = asyncio.get_running_loop()
     ctx = contextvars.copy_context()
     return await loop.run_in_executor(get_io_pool(), partial(ctx.run, fn, *args, **kwargs))
+
+
+async def run_io_to_the_end(fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
+    """``run_io`` for a record that must be kept even if whoever waits for it is cancelled while it is still queued."""
+    return await asyncio.shield(run_io(fn, *args, **kwargs))

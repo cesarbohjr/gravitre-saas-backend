@@ -11,6 +11,7 @@ import pytest
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 
 MIGRATION = MIGRATIONS / "20261013040000_org_users_agents_member_write_contract.sql"
+LINK = MIGRATIONS / "20261230090000_directory_person_link.sql"  # Adds a column of ours, and to what an admin can't write.
 
 ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 ADMIN = "11111111-1111-4111-8111-111111111111"
@@ -27,6 +28,7 @@ CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN BYPASSRLS;
 CREATE SCHEMA auth;
+CREATE TABLE auth.users (id uuid PRIMARY KEY);
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
   SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 GRANT USAGE ON SCHEMA public, auth TO anon, authenticated, service_role;
@@ -80,7 +82,7 @@ AGENT = "cccc0000-0000-4000-8000-000000000001"
 
 @pytest.fixture(scope="module")
 def pg():
-    with pg_cluster(BOOTSTRAP_SQL, MIGRATION.read_text()) as server:
+    with pg_cluster(BOOTSTRAP_SQL, MIGRATION.read_text(), LINK.read_text()) as server:
         yield server
 
 
@@ -157,7 +159,7 @@ def test_admin_manages_team_rows(pg):
 
 
 def test_identity_fields_are_never_writable(pg):
-    for col, val in (("email", "'z@x.io'"), ("auth_user_id", f"'{VIEWER}'"), ("org_id", f"'{OTHER_ORG}'"), ("external_id", "'e'")):
+    for col, val in (("email", "'z@x.io'"), ("auth_user_id", f"'{VIEWER}'"), ("directory_auth_user_id", f"'{VIEWER}'"), ("org_id", f"'{OTHER_ORG}'"), ("external_id", "'e'")):
         assert refused(run(pg, ADMIN, f"UPDATE public.users SET {col} = {val} WHERE id = '{MEMBER_ROW}'")), col
 
 
@@ -195,4 +197,5 @@ def test_service_role_is_unaffected(pg):
 
 def test_idempotent(pg):
     pg.psql(MIGRATION.read_text())
+    pg.psql(LINK.read_text())
     assert refused(run(pg, MEMBER, f"UPDATE public.organizations SET name = 'x' WHERE id = '{ORG}'"))

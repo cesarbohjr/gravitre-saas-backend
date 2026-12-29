@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
@@ -13,6 +14,7 @@ from app.billing.service import (
     resolve_org_id_from_checkout_metadata,
     resolve_org_id_from_stripe_customer,
 )
+from app.billing.current_plan import END, settle_plan, with_period
 from app.billing.stripe import plan_code_for_price, verify_webhook
 from app.billing.webhook_idempotency import (
     claim_webhook_event,
@@ -198,33 +200,6 @@ def _write_event(
     ).execute()
 
 
-def _changes_nothing(client, org_id: str | None, subscription_id: Any, status: Any, *, ended: bool = False) -> bool:
-    """Whether what Stripe says about this subscription must leave the workspace's plan and access as they are.
-
-    * Opening the payment form starts a subscription each time. Until one is paid it neither gives access nor ends any.
-    * While the workspace runs on a paid or trial subscription, another one falling behind or ending is not its affair.
-    """
-    status = str(status or "").lower()
-    ended = ended or status == "canceled"
-    if not org_id or (status in {"active", "trialing"} and not ended):
-        return False
-    rows = client.table("org_billing").select("stripe_subscription_id,billing_status").eq("org_id", org_id).limit(1).execute().data
-    if not rows:  # Signing up makes one, so there is no plan or trial here to protect.
-        return False
-    row = rows[0]
-    current, standing = str(row.get("stripe_subscription_id") or ""), str(row.get("billing_status") or "").lower()
-    same = current == str(subscription_id or "")
-    if status in {"incomplete", "incomplete_expired"} and not ended:
-        # Rows saved as pending before this rule still end when their payment form expires.
-        return not (status == "incomplete_expired" and standing in {"pending", "incomplete"} and same)
-    if same:
-        return False
-    if standing in {"active", "trialing"} and current:
-        return True
-    # A trial of our own has no subscription. A paid plan saved without one can't be told apart from the one that ended.
-    return ended and (standing == "trialing" or (standing == "past_due" and bool(current)))
-
-
 def _apply_subscription_deleted(
     client,
     *,
@@ -282,40 +257,76 @@ def _apply_subscription_deleted(
         ).execute()
 
 
-def _upsert_subscription_from_event(
-    client,
-    settings: Settings,
-    org_id: str | None,
-    data: dict[str, Any],
-    metadata: dict[str, Any] | None = None,
-) -> None:
-    if not org_id:
-        return
+def _customer_is_theirs(client, settings: Settings, org_id: str, customer: str, subscription: str) -> bool:
+    """Whether this Stripe customer was made for this workspace by someone signed in to it.
+
+    A subscription names its workspace, but one started without signing in named whatever its buyer typed. We mark the
+    customer when we make it, so that is what is asked, unless the workspace has already saved this customer or this subscription.
+    """
+    rows = client.table("org_billing").select("stripe_customer_id,stripe_subscription_id").eq("org_id", org_id).limit(1).execute().data
+    saved = str((rows[0].get("stripe_customer_id") if rows else "") or "")
+    if saved == customer or (subscription and rows and rows[0].get("stripe_subscription_id") == subscription):
+        return True
+    from app.billing.stripe import init_stripe
+
+    init_stripe(settings)
+    try:
+        found = stripe.Customer.retrieve(customer)
+    except stripe.InvalidRequestError as exc:
+        if getattr(exc, "code", None) != "resource_missing":
+            raise
+        return not saved
+    if found.get("deleted"):
+        return not saved
+    made_for = found.get("metadata") or {}
+    return str(made_for.get("signup_flow") or "") != "public_checkout" and str(made_for.get("org_id") or org_id) == org_id
+
+
+def _hold_for_a_person(client, event_type: str, data: dict[str, Any]) -> None:
+    """A payment that proves no workspace changes none. A platform admin matches or refunds it."""
+    from app.billing.safety import record_billing_alert
+
+    about = str(data.get("subscription") or data.get("id") or "")
+    record_billing_alert(client, kind="payment_without_workspace", key=f"payment_without_workspace:{about}",
+                         org_id=None, details={"object_id": about, "event_type": event_type})
+
+
+def _settle(client, settings: Settings, org_id: str, seen: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """Save the plan that counts for this workspace now, whatever made us look. See app/billing/current_plan.py."""
+
+    def save(what: str, data: dict[str, Any]) -> None:
+        if what == END:
+            _apply_subscription_deleted(client, org_id=org_id, data=data)
+            return
+        # What Stripe has now comes first. The event's own notes only fill gaps, and only for its own subscription.
+        notes = {**(metadata if str(data.get("id")) == str(seen.get("id")) else {}), **(data.get("metadata") or {})}
+        _save_subscription(client, settings, org_id, data, notes)
+
+    return settle_plan(client, settings, org_id, seen, save)
+
+
+def _save_subscription(client, settings: Settings, org_id: str, data: dict[str, Any], metadata: dict[str, Any]) -> None:
     items = (data.get("items") or {}).get("data") or []
-    primary_item = items[0] if items else {}
-    quantity = int(primary_item.get("quantity") or data.get("quantity") or 1)
-    meta = (
-        metadata
-        if isinstance(metadata, dict)
-        else (data.get("metadata") if isinstance(data.get("metadata"), dict) else {})
-    )
-    plan_tier = _resolve_plan_code(settings, data, meta) or "free"
-    payload = {
-        "org_id": org_id,
-        "stripe_customer_id": data.get("customer"),
-        "stripe_subscription_id": data.get("id"),
-        "tier": plan_tier,
+    plan_code = _resolve_plan_code(settings, data, metadata)
+    price_id = _licensed_base_price_id(data)
+    now = datetime.now(timezone.utc).isoformat()
+    period_end = _to_iso(data.get("trial_end") if data.get("status") == "trialing" else data.get("current_period_end"))
+    same = {"org_id": org_id, "stripe_customer_id": data.get("customer"), "stripe_subscription_id": data.get("id"),
+            "current_period_end": period_end, "updated_at": now}
+    client.table("subscriptions").upsert({
+        **same,
         "status": _normalize_subscription_status(data.get("status")),
         "current_period_start": _to_iso(data.get("current_period_start")),
-        "current_period_end": _to_iso(
-            data.get("trial_end")
-            if data.get("status") == "trialing"
-            else data.get("current_period_end")
-        ),
-        "seat_count": quantity,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    client.table("subscriptions").upsert(payload, on_conflict="org_id").execute()
+        "seat_count": int((items[0] if items else {}).get("quantity") or data.get("quantity") or 1),
+        **({"tier": plan_code} if plan_code else {}),
+    }, on_conflict="org_id").execute()
+    client.table("org_billing").upsert({
+        **same,
+        "billing_status": "pending" if data.get("status") == "incomplete" else data.get("status") or "active",
+        "cancel_at_period_end": bool(data.get("cancel_at_period_end") or False),
+        **({"plan_code": plan_code} if plan_code else {}),
+        **({"stripe_price_id": price_id} if price_id else {}),
+    }, on_conflict="org_id").execute()
 
 
 def _process_stripe_event(
@@ -327,6 +338,11 @@ def _process_stripe_event(
     org_id: str | None,
     event: Any,
 ) -> None:
+    if str(metadata.get("signup_flow") or "") == "public_checkout":
+        # Started by someone who wasn't signed in, so what it says about a workspace or a person proves nothing. We no
+        # longer offer it.
+        _hold_for_a_person(client, event_type, data)
+        return
     org_id = org_id or _resolve_org_id(client, data, metadata)
     try:
         _apply_stripe_event(client, settings, event_type, data, metadata, org_id, event)
@@ -384,7 +400,8 @@ def _apply_stripe_event(
             )
         subscription_id = data.get("subscription")
         customer_id = data.get("customer")
-        if org_id and subscription_id:
+        # A marketplace add-on has a subscription of its own. It is never the workspace's plan.
+        if org_id and subscription_id and metadata.get("checkout_kind") != "marketplace_asset":
             # Stripe is authoritative: a completed Checkout session does not
             # imply an active subscription (especially for trials or failed
             # first invoices). Verify live subscription status and customer.
@@ -409,73 +426,12 @@ def _apply_stripe_event(
                 "paused",
             }:
                 raise ValueError("Stripe checkout subscription status unavailable")
-            local_status = _normalize_subscription_status(remote_status)
-            billing_status = (
-                "pending" if remote_status == "incomplete" else remote_status
-            )
-            from app.services.org_membership import (
-                promote_user_to_org_owner,
-                resolve_user_id_by_email,
-            )
-
-            payer_user_id = str(
-                metadata.get("user_id") or data.get("client_reference_id") or ""
-            ).strip()
-            if not payer_user_id:
-                details = (
-                    data.get("customer_details")
-                    if isinstance(data.get("customer_details"), dict)
-                    else {}
-                )
-                checkout_email = (
-                    str(details.get("email") or "").strip()
-                    or str(data.get("customer_email") or "").strip()
-                    or str(metadata.get("checkout_email") or "").strip()
-                )
-                payer_user_id = resolve_user_id_by_email(client, checkout_email) or ""
-            if payer_user_id:
-                promote_user_to_org_owner(client, org_id, payer_user_id)
-            plan_code = _normalize_billing_plan_code(
-                (metadata.get("plan_code") if isinstance(metadata, dict) else None)
-            )
-            # Checkout sessions often lack line items; subscription.* events fill price_id.
-            price_id = _licensed_base_price_id(data)
-            if not plan_code and price_id:
-                plan_code = _plan_from_price(settings, price_id)
-            subscription_row: dict[str, Any] = {
-                "org_id": org_id,
-                "stripe_customer_id": customer_id,
-                "stripe_subscription_id": subscription_id,
-                "status": local_status,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
-            org_billing_row: dict[str, Any] = {
-                "org_id": org_id,
-                "stripe_customer_id": customer_id,
-                "stripe_subscription_id": subscription_id,
-                "billing_status": billing_status,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
-            trial_end = (
-                _to_iso(stripe_subscription.get("trial_end"))
-                if remote_status == "trialing"
-                else None
-            )
-            if trial_end:
-                subscription_row["current_period_end"] = trial_end
-                org_billing_row["current_period_end"] = trial_end
-            if plan_code:
-                subscription_row["tier"] = plan_code
-                org_billing_row["plan_code"] = plan_code
-            if price_id:
-                org_billing_row["stripe_price_id"] = price_id
-            if not _changes_nothing(client, org_id, subscription_id, remote_status):
-                client.table("subscriptions").upsert(
-                    subscription_row, on_conflict="org_id"
-                ).execute()
-                client.table("org_billing").upsert(
-                    org_billing_row, on_conflict="org_id"
-                ).execute()
+            # Paying never changes who belongs to a workspace or owns it: signing up and being invited do that.
+            if not _customer_is_theirs(client, settings, org_id, str(customer_id or ""), str(subscription_id)):
+                _hold_for_a_person(client, event_type, data)
+                return
+            current = _settle(client, settings, org_id, {**with_period(stripe_subscription), "id": str(subscription_id)}, metadata)
+            remote_status = str(current.get("status") or "").lower()
             # Only signed Stripe Checkout completion can consume a founder grant.
             # Customer-supplied checkout parameters never grant promotions.
             if getattr(
@@ -502,59 +458,12 @@ def _apply_stripe_event(
                             },
                         )
 
-    if event_type in {"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"} \
-            and _changes_nothing(client, org_id, data.get("id"), data.get("status"), ended=event_type.endswith(".deleted")):
-        logger.info("stripe_subscription_not_current org_id=%s event=%s", org_id, event_type)
-        _write_event(client, org_id, event_type, event)
-        return
-
-    if event_type in {"customer.subscription.created", "customer.subscription.updated"}:
-        _upsert_subscription_from_event(client, settings, org_id, data, metadata)
-        if org_id and event_type == "customer.subscription.created":
-            from app.services.org_membership import (
-                promote_user_to_org_owner,
-                resolve_user_id_by_email,
-            )
-
-            payer_user_id = str(metadata.get("user_id") or "").strip()
-            if not payer_user_id:
-                payer_user_id = (
-                    resolve_user_id_by_email(
-                        client, str(metadata.get("checkout_email") or "").strip()
-                    )
-                    or ""
-                )
-            if payer_user_id:
-                promote_user_to_org_owner(client, org_id, payer_user_id)
-        if org_id:
-            plan_code = _resolve_plan_code(
-                settings, data, metadata if isinstance(metadata, dict) else {}
-            )
-            price_id = _licensed_base_price_id(data)
-            billing_status = data.get("status") or "active"
-            if billing_status == "incomplete":
-                billing_status = "pending"
-            org_billing_row = {
-                "org_id": org_id,
-                "stripe_customer_id": data.get("customer"),
-                "stripe_subscription_id": data.get("id"),
-                "billing_status": billing_status,
-                "current_period_end": _to_iso(
-                    data.get("trial_end")
-                    if data.get("status") == "trialing"
-                    else data.get("current_period_end")
-                ),
-                "cancel_at_period_end": bool(data.get("cancel_at_period_end") or False),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
-            if plan_code:
-                org_billing_row["plan_code"] = plan_code
-            if price_id:
-                org_billing_row["stripe_price_id"] = price_id
-            client.table("org_billing").upsert(
-                org_billing_row, on_conflict="org_id"
-            ).execute()
-
+    changed = event_type in {"customer.subscription.created", "customer.subscription.updated"}
+    if org_id and (changed or event_type == "customer.subscription.deleted"):
+        if not _customer_is_theirs(client, settings, org_id, with_period(data)["customer"], str(data.get("id") or "")):
+            _hold_for_a_person(client, event_type, data)
+            return
+        data = _settle(client, settings, org_id, data, metadata)
     # Asynchronous payment methods may activate after Checkout completion.
     # Subscription lifecycle events can redeem a founder grant once Stripe
     # confirms active/trialing, including when events arrive out of order.
@@ -582,8 +491,8 @@ def _apply_stripe_event(
                     {"grant_id": grant_id, "subscription_id": str(data.get("id"))},
                 )
 
-    if event_type == "customer.subscription.deleted":
-        _apply_subscription_deleted(client, org_id=org_id, data=data)
+    if event_type == "customer.subscription.deleted" and not org_id:
+        _apply_subscription_deleted(client, org_id=None, data=data)
 
     # Invoice payment events are audit evidence, not subscription lifecycle
     # transitions. Stripe subscription events control local paid status; late
@@ -670,8 +579,9 @@ async def stripe_webhook(
         ) from exc
 
     try:
-        _process_stripe_event(
-            client, settings, event_type, data, metadata, org_id, event
+        # It asks Stripe several times. In a thread, so nobody else's request waits for that.
+        await asyncio.to_thread(
+            _process_stripe_event, client, settings, event_type, data, metadata, org_id, event
         )
     except Exception as exc:
         from app.billing.safety import record_billing_alert

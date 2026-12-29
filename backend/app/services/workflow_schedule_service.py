@@ -198,6 +198,37 @@ def _advance_schedule(
     return next_run_at
 
 
+def _why_its_maker_cannot_run_it(exc: Exception) -> str | None:
+    """Only a membership that was read and says no. A failed read is another error, and is tried again."""
+    from app.workflows.policy import MembershipNotFound, PolicyResolutionError
+
+    cause = exc if isinstance(exc, PolicyResolutionError) else exc.__cause__
+    if isinstance(cause, MembershipNotFound):
+        return "creator_left"
+    return "creator_role_changed" if isinstance(cause, PolicyResolutionError) else None
+
+
+def _turn_off(client: Any, schedule: dict[str, Any], reason: str, *, now: datetime) -> None:
+    """A schedule runs as the person who made it. Once they can't run it, it stops asking and says so.
+
+    Only the poll that turns it off tells anyone. An edit made meanwhile wins and is judged at the next poll.
+    """
+    org_id, schedule_id = str(schedule["org_id"]), str(schedule["id"])
+    query = (client.table("workflow_schedules").update({"enabled": False, "updated_at": now.isoformat()}).eq("id", schedule_id)
+             .eq("org_id", org_id).eq("enabled", True).eq("next_run_at", schedule["next_run_at"]))
+    if schedule.get("updated_at") is not None:
+        query = query.eq("updated_at", schedule["updated_at"])
+    if not query.execute().data:
+        return
+    logger.warning("workflow_schedule_turned_off reason=%s schedule_id=%s org_id=%s", reason, schedule_id, org_id)
+    from app.services.ops_notifications import notify_schedule_turned_off
+
+    try:
+        notify_schedule_turned_off(client, org_id=org_id, schedule_id=schedule_id, workflow_id=str(schedule["workflow_id"]), reason=reason)
+    except Exception as exc:  # noqa: BLE001 - it is off either way
+        logger.warning("workflow_schedule_turned_off_notice_failed schedule_id=%s error=%s", schedule_id, type(exc).__name__)
+
+
 def dispatch_single_schedule(
     client: Any,
     settings: Settings,
@@ -226,6 +257,9 @@ def dispatch_single_schedule(
     if not _admission_ready(client, org_id):
         return {"schedule_id": schedule_id, "status": "deferred", "reason": "admission_unavailable", "window": window_key}
     run_actor = str(schedule.get("created_by") or actor_id)
+    if run_actor == "system":  # Its maker's account was deleted, and the poll itself is nobody a run can belong to.
+        _turn_off(client, schedule, "creator_left", now=now)
+        return {"schedule_id": schedule_id, "status": "skipped", "reason": "creator_left", "window": window_key}
     parameters = {"schedule_window": window_key}
     try:
         response = _execute_scheduled_workflow(
@@ -256,6 +290,9 @@ def dispatch_single_schedule(
             # Missed, not waiting: a later payment must not start weeks-old windows.
             _advance_schedule(client, schedule, now=now, last_run_at=None, updated_by=actor_id)
             return {"schedule_id": schedule_id, "status": "skipped", "reason": "plan_required", "window": window_key}
+        if why := _why_its_maker_cannot_run_it(exc):
+            _turn_off(client, schedule, why, now=now)
+            return {"schedule_id": schedule_id, "status": "skipped", "reason": why, "window": window_key}
         # No established run means no advancement. Transient capacity, policy,
         # and database failures remain visible and eligible for a later poll.
         return {"schedule_id": schedule_id, "status": "deferred", "reason": "dispatch_unconfirmed", "window": window_key}

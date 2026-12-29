@@ -16,3 +16,4 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
+markers = ["asks_stripe: the test plays Stripe itself, instead of Stripe agreeing with every event"]

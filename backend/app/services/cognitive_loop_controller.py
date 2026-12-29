@@ -28,6 +28,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io_to_the_end
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -451,7 +452,8 @@ class CognitiveLoopController:
             logger.debug("cognitive_loop_learn_failed error=%s", exc)
             learn_meta = {"ok": False, "error": str(exc)[:200]}
         trace.record("LEARN", ok=bool(learn_meta.get("ok")), ms=_elapsed_ms(t_learn), evidence=learn_meta)
-        self._emit_completed_audit(
+        await run_io_to_the_end(
+            self._emit_completed_audit,
             client=client,
             org_id=org_id,
             user_id=user_id,

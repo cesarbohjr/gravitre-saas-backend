@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.config import MODEL_TIERS, Settings, get_settings
+from app.core.io_pool import run_io, run_io_to_the_end
 from app.core.logging import get_logger
 from app.operators.agent_prompts import build_agent_system_prompt, build_synthetic_agent_for_task, get_agent_persona
 from app.operators.assistant_mode_config import (
@@ -1189,7 +1190,8 @@ class AgentIntelligence:
 
         if mode_allows_validation and not has_context and content.strip():
             try:
-                write_audit_event(
+                await run_io_to_the_end(
+                    write_audit_event,
                     client,
                     org_id=org_id,
                     actor_id=user_id,
@@ -1251,7 +1253,8 @@ class AgentIntelligence:
             # field — "model" means the assessor genuinely judged, "heuristic"
             # means it fell through to the permissive default.
             try:
-                write_audit_event(
+                await run_io_to_the_end(
+                    write_audit_event,
                     client,
                     org_id=org_id,
                     actor_id=user_id,
@@ -1405,7 +1408,6 @@ class AgentIntelligence:
         self, client: Any, org_id: str, agent: dict[str, Any] | None
     ) -> list[dict[str, Any]]:
         """DB assignments for a persisted agent, else config-derived ones."""
-        from app.core.io_pool import run_io
         from app.services.agent_knowledge_assignment_service import (
             get_agent_knowledge_assignment_service,
         )
@@ -1439,7 +1441,6 @@ class AgentIntelligence:
         if not pack_ids:
             return ""
         try:
-            from app.core.io_pool import run_io
             from app.knowledge_fabric.retrieval import retrieve_knowledge_fabric
 
             fabric = await run_io(
@@ -1714,7 +1715,8 @@ class AgentIntelligence:
             tools_available=tools_available,
         )
 
-        write_audit_event(
+        await run_io_to_the_end(
+            write_audit_event,
             client,
             org_id=org_id,
             actor_id=ctx.actor_id,
@@ -3433,7 +3435,8 @@ class AgentIntelligence:
             try:
                 _domain = understanding.get("domain") if isinstance(understanding, dict) else None
                 _domain = _domain if isinstance(_domain, dict) else {}
-                write_audit_event(
+                await run_io_to_the_end(
+                    write_audit_event,
                     client,
                     org_id=org_id,
                     # actor_id must be a real UUID: write_audit_event silently skips
@@ -5637,7 +5640,6 @@ class AgentIntelligence:
         combined_persona_modifier = "\n\n".join(persona_modifier_parts) if persona_modifier_parts else None
         surface = "agent_chat" if agent_id else "assistant"
 
-        from app.core.io_pool import run_io
         from app.services.operator_act_context import build_operator_act_context
 
         # The builder reads custom instructions from Supabase (cached, but the
@@ -6090,7 +6092,8 @@ class AgentIntelligence:
                     "lastEscalation": esc,
                 }
                 try:
-                    write_audit_event(
+                    await run_io_to_the_end(
+                        write_audit_event,
                         client,
                         org_id=org_id,
                         actor_id=user_id or "system",

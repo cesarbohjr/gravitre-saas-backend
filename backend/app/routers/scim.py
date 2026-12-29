@@ -140,7 +140,7 @@ def _end_access(client: Any, org_id: str, user: dict[str, Any]) -> None:
     Turning them on again doesn't bring the membership back: someone here has to invite them.
     """
     # The directory's own row often isn't linked to a sign-in: the link is on the profile the person signed up with.
-    people = {str(user.get("auth_user_id") or "")} | {
+    people = {str(user.get("auth_user_id") or ""), _still_theirs(client, org_id, user)} | {
         str(row.get("auth_user_id") or "") for row in profiles_with_email(client, user.get("email"), "auth_user_id,email")}
     members = [m for m in (load_member(client, org_id, user_id=person) for person in sorted(people - {""})) if m]
     if not members:
@@ -152,6 +152,32 @@ def _end_access(client: Any, org_id: str, user: dict[str, Any]) -> None:
         write_audit_event(client, org_id=org_id, actor_id="system:scim", action="org.member.removed",
                           resource_type="org_member", resource_id=member.id,
                           metadata={"removed_user_id": member.user_id, "role": member.role, "reason": "company_directory"})
+
+
+def _still_theirs(client: Any, org_id: str, user: dict[str, Any]) -> str:
+    """The sign-in this entry had before the directory changed its email, unless another entry has that person now.
+
+    Correcting an entry that carried the wrong address looks just like a rename, and must not remove that person later.
+    """
+    linked = str(user.get("directory_auth_user_id") or "")
+    if not linked:
+        return ""
+    for own in client.table("users").select("email").eq("auth_user_id", linked).execute().data or []:
+        for row in profiles_with_email(client, own.get("email"), "id,org_id,email,status,provisioned_via"):
+            if row.get("provisioned_via") == "scim" and str(row.get("org_id")) == org_id and str(row.get("id")) != str(user.get("id")) and row.get("status") == "active":
+                return ""
+    return linked
+
+
+def _keep_track(client: Any, org_id: str, before: dict[str, Any], new_email: str) -> dict[str, Any]:
+    """What to save when the directory changes someone's email: whose sign-in the old one was, or a later removal finds nobody."""
+    if (before.get("auth_user_id") or before.get("directory_auth_user_id")
+            or str(before.get("email") or "").strip().lower() == new_email.strip().lower()):
+        return {}
+    for row in profiles_with_email(client, before.get("email"), "auth_user_id,email"):
+        if row.get("auth_user_id") and load_member(client, org_id, user_id=str(row["auth_user_id"])):
+            return {"directory_auth_user_id": str(row["auth_user_id"])}
+    return {}
 
 
 def _is_on(value: Any) -> bool:
@@ -309,7 +335,7 @@ def replace_user(
 ) -> SCIMUser:
     client = get_supabase_client(settings)
     org_id = auth["org_id"]
-    existing = client.table("users").select("id,auth_user_id,email").eq("id", user_id).eq("org_id", org_id).limit(1).execute()
+    existing = client.table("users").select("*").eq("id", user_id).eq("org_id", org_id).limit(1).execute()
     if not existing.data:
         raise HTTPException(status_code=404, detail="User not found")
     if not user.active:
@@ -321,6 +347,7 @@ def replace_user(
         "is_active": bool(user.active),
         "status": "active" if user.active else "disabled",
         "updated_at": datetime.now(timezone.utc).isoformat(),
+        **_keep_track(client, org_id, dict(existing.data[0]), str(user.userName)),
     }
     result = client.table("users").update(payload).eq("id", user_id).eq("org_id", org_id).execute()
     invalidate_org_state(org_id)
@@ -367,6 +394,7 @@ def patch_user(
             user_data["external_id"] = str(value) if value is not None else None
     if user_data.get("status") == "disabled":
         _end_access(client, org_id, before)
+    user_data.update(_keep_track(client, org_id, before, str(user_data.get("email") or "")))
     user_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     result = client.table("users").update(user_data).eq("id", user_id).eq("org_id", org_id).execute()
     invalidate_org_state(org_id)
@@ -381,7 +409,7 @@ def delete_user(
 ) -> Response:
     client = get_supabase_client(settings)
     org_id = auth["org_id"]
-    existing = client.table("users").select("id,auth_user_id,email").eq("id", user_id).eq("org_id", org_id).limit(1).execute()
+    existing = client.table("users").select("*").eq("id", user_id).eq("org_id", org_id).limit(1).execute()
     if existing.data:
         _end_access(client, org_id, dict(existing.data[0]))
     result = (

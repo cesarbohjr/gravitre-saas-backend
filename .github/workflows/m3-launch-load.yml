@@ -1,6 +1,6 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Fourth try: each copied workflow also gets its second row, and one is run before the clock starts.
+# Fifth try: what a chat saves after its reply no longer holds up every other request (trial 4: quiet workspace 4.02x).
 name: M3 launch load
 on:
   push:

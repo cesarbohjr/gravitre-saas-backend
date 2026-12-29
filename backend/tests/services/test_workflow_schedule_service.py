@@ -150,3 +150,87 @@ def test_configured_scheduling_policy_does_not_bypass_missing_database_gate():
     assert result["reason"] == "admission_unavailable"
     call.assert_not_called()
     assert db.rows("workflow_schedules")[0]["next_run_at"] == FIRE
+
+
+
+def _refused(kind="left"):
+    """The refusals the real route gives, made the way it makes them."""
+    from fastapi import HTTPException
+
+    from app.routers.workflows import _refuse_if_not_member
+    from app.workflows.policy import MembershipNotFound, PolicyResolutionError
+
+    try:
+        try:
+            raise MembershipNotFound("gone") if kind == "left" else PolicyResolutionError("viewer")
+        except PolicyResolutionError as e:
+            _refuse_if_not_member(e)
+            raise HTTPException(status_code=500, detail="Role validation failed") from e
+    except HTTPException as refused:
+        return refused
+
+
+@pytest.mark.parametrize("kind, reason, says", [("left", "creator_left", "no longer in this workspace"), ("viewer now", "creator_role_changed", "role")])
+def test_a_schedule_its_maker_cannot_run_is_turned_off_and_said_once(kind, reason, says, monkeypatch):
+    db, told = LockedStore(), []
+    db.tables["workflow_schedules"].append(schedule(id="other", created_by="still-here"))
+    db.tables["workflow_defs"] = [{"id": "wf", "org_id": "org", "name": "Weekly report"}]
+    db.tables["organization_members"] = [{"org_id": "org", "user_id": "boss", "role": "owner"}, {"org_id": "org", "user_id": "ann", "role": "member"},
+                                         {"org_id": "elsewhere", "user_id": "stranger", "role": "owner"}]
+    monkeypatch.setattr("app.services.ops_notifications.emit_notification", lambda _c, **kw: told.append(kw) or "n")
+    with patch.object(svc, "_execute_scheduled_workflow", side_effect=_refused(kind)) as call:
+        assert dispatch(db)["reason"] == reason
+        assert dispatch(db)["reason"] == "schedule_changed"  # The next poll doesn't even try.
+    assert call.call_count == 1 and not db.rows("workflow_runs")
+    assert [(r["id"], r["enabled"]) for r in db.rows("workflow_schedules")] == [("sid", False), ("other", True)]
+    assert [(t["org_id"], t["user_id"], t["event_type"], t["title"]) for t in told] == [
+        ("org", "boss", "scheduled_run_failed", "The schedule for Weekly report was turned off")]
+    assert says in told[0]["body"]
+
+
+@pytest.mark.parametrize("fault", ["another refusal", "another 500", "outage", "edited meanwhile"])
+def test_nothing_else_turns_a_schedule_off(fault, monkeypatch):
+    from fastapi import HTTPException
+
+    db, told = LockedStore(), []
+    monkeypatch.setattr("app.services.ops_notifications.notify_schedule_turned_off", lambda *_a, **_k: told.append(1))
+
+    def execute(**_kw):
+        if fault == "edited meanwhile":
+            db.tables["workflow_schedules"][0]["updated_at"] = NOW.isoformat()
+            raise _refused()
+        raise TimeoutError if fault == "outage" else HTTPException(status_code=403 if fault == "another refusal" else 500, detail="Role validation failed")
+    with patch.object(svc, "_execute_scheduled_workflow", side_effect=execute):
+        dispatch(db)
+    assert db.rows("workflow_schedules")[0]["enabled"] is True and db.rows("workflow_schedules")[0]["next_run_at"] == FIRE and not told
+
+
+def test_a_schedule_whose_makers_account_is_gone_is_turned_off_by_the_poll(monkeypatch):
+    db, told = LockedStore(), []
+    db.tables["workflow_schedules"] = [schedule(created_by=None)]
+    monkeypatch.setattr("app.services.ops_notifications.notify_schedule_turned_off", lambda *_a, **_k: told.append(1))
+    with patch.object(svc, "_execute_scheduled_workflow") as call:
+        out = svc.dispatch_single_schedule(db, MagicMock(), schedule(created_by=None), actor_id="system", now=NOW)
+    assert out["reason"] == "creator_left" and told == [1] and not db.rows("workflow_schedules")[0]["enabled"]
+    call.assert_not_called()
+
+
+@pytest.mark.parametrize("role, reason", [(None, "creator_left"), ("viewer", "creator_role_changed")])
+def test_the_real_route_refuses_in_a_way_the_poll_understands(role, reason, monkeypatch):
+    """Runs the real scheduled path as far as its role check, so a reworded or unchained refusal is caught here."""
+    from app.routers import workflows as wf
+
+    db = LockedStore()
+    db.tables["organization_members"] = [{"org_id": "org", "user_id": "user", "role": role}] if role else []
+    db.tables["approval_policies"] = [{"org_id": "org", "workflow_id": "wf", "required_approvals": 0, "approver_roles": [], "run_types": ["execute"]}]
+    monkeypatch.setattr("app.services.ops_notifications.notify_schedule_turned_off", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.workflows.definition_resolver.resolve_executable_definition", lambda _c, _o, _w, definition, _e: definition)
+    made = MagicMock()
+    for name, value in {"get_plan_for_org": lambda *_a: "enterprise", "require_feature": lambda *_a: None, "get_workflow_def": lambda *_a: {"id": "wf"},
+                        "get_active_workflow_version": lambda *_a: {"id": "v", "definition": {"steps": []}}, "validate_definition": lambda d: d,
+                        "validate_execute_steps": lambda _d: None, "validate_parameters": lambda p: p,
+                        "enrich_vertical_workflow_parameters": lambda _o, _w, p, *_a, **_k: p, "create_execute_run": made}.items():
+        monkeypatch.setattr(wf, name, value)
+    assert dispatch(db)["reason"] == reason
+    assert db.rows("workflow_schedules")[0]["enabled"] is False
+    made.assert_not_called()

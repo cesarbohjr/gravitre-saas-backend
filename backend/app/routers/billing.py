@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
+from uuid import UUID
 
 import stripe
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from postgrest.exceptions import APIError
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from supabase import create_client
 from app.core.db import shared_service_client
 
@@ -42,7 +43,6 @@ from app.billing.service import (
     get_supabase_client,
     get_usage_totals,
     overrides_active,
-    resolve_org_id_from_checkout_metadata,
     usage_warning,
 )
 from app.billing.stripe import (
@@ -567,18 +567,6 @@ class CheckoutRequest(BaseModel):
     promotion_code: str | None = Field(default=None, alias="promotionCode", max_length=64)
 
 
-class PublicCheckoutRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-    plan_code: str | None = Field(default=None, alias="planCode")
-    billing_interval: str | None = Field(default=None, alias="billingInterval")
-    price_id: str | None = Field(default=None, alias="price_id")
-    email: EmailStr
-    company_name: str | None = Field(default=None, alias="companyName")
-    promotion_code: str | None = Field(default=None, alias="promotionCode", max_length=64)
-    org_id: str | None = Field(default=None, alias="orgId")
-    user_id: str | None = Field(default=None, alias="userId")
-
-
 class SeatsRequest(BaseModel):
     quantity: int = Field(..., ge=1)
 
@@ -693,10 +681,6 @@ def _persist_subscription_status(
             detail=error_detail(err, "DATABASE_ERROR"),
         )
     return (response.data or [None])[0]
-
-
-def _resolve_org_id_from_checkout_metadata(client, metadata: dict) -> str | None:
-    return resolve_org_id_from_checkout_metadata(client, metadata)
 
 
 def _usage_from_records(
@@ -1268,6 +1252,41 @@ def inspect_commercial_stripe_account(
         _raise_stripe_http_error(exc)
 
 
+class RunChargeSettledRequest(BaseModel):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=300)]
+
+
+def _run_charges_for_a_person(client: Any) -> list[dict[str, Any]] | None:
+    """Ended runs whose charge a person must decide on, oldest first. None if they can't be read, never an empty list."""
+    try:
+        return (client.table("run_charge_reversals").select("run_id,org_id,outcome,reason,created_at")
+                .in_("outcome", ["refund_due", "held"]).is_("settled_at", "null").order("created_at").limit(100).execute().data or [])
+    except Exception:
+        logger.exception("run_charges_for_a_person_unreadable")
+        return None
+
+
+@router.post("/admin/run-charges/{run_id}/settle")
+def settle_run_charge(
+    run_id: UUID,
+    body: RunChargeSettledRequest,
+    founder: Annotated[dict, Depends(require_platform_admin)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict:
+    """Record what a person decided about a charge nobody else can settle. It never moves money or changes usage."""
+    client = shared_service_client(settings, create_client)
+    settled = (client.table("run_charge_reversals")
+               .update({"settled_at": datetime.now(timezone.utc).isoformat(), "settled_by": founder["user_id"],
+                        "settled_note": body.note})
+               .eq("run_id", str(run_id)).in_("outcome", ["refund_due", "held"]).is_("settled_at", "null").execute().data)
+    if not settled:
+        raise HTTPException(status_code=404, detail="No run charge is waiting for a decision under that ID")
+    write_audit_event(client, org_id=str(settled[0]["org_id"]), actor_id=founder["user_id"], action="billing.run_charge.settled",
+                      resource_type="workflow_run", resource_id=str(run_id),
+                      metadata={"outcome": settled[0]["outcome"]})  # The customer can read this, so the note stays on the row.
+    return {"settled": True}
+
+
 @router.get("/admin/billing-safety")
 def billing_safety_status(
     _founder: Annotated[dict, Depends(require_platform_admin)],
@@ -1283,6 +1302,7 @@ def billing_safety_status(
         .execute()
         .data
         or [],
+        "run_charges": _run_charges_for_a_person(client),
         "reconciliation": client.table("billing_reconciliation_runs")
         .select("*")
         .order("started_at", desc=True)
@@ -1922,87 +1942,6 @@ def create_subscription_payment(
         "subscription_id": result["subscription_id"],
         "customer_id": result["customer_id"],
         "subscription_status": result["subscription_status"],
-        **checkout_response_fields(discount),
-    }
-
-
-@router.post("/checkout/public")
-def create_public_checkout(
-    body: PublicCheckoutRequest,
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> dict:
-    plan_code = (body.plan_code or "").strip().lower() or None
-    billing_interval = (body.billing_interval or "").strip().lower() or None
-    price_id = (body.price_id or "").strip() or None
-    if not price_id and plan_code:
-        price_id = price_id_for_plan(
-            settings, plan_code, billing_interval=billing_interval
-        )
-    if not plan_code and price_id:
-        mapped = plan_code_for_price(settings, price_id)
-        plan_code = mapped or "free"
-    if not price_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=error_detail("Invalid plan", "VALIDATION_ERROR"),
-        )
-    if not settings.stripe_secret_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=error_detail("Stripe is not configured", "INVALID_CONFIG"),
-        )
-
-    app_url = (settings.public_app_url or "http://localhost:3000").rstrip("/")
-    success_url = f"{app_url}/get-started?checkout=success"
-    cancel_url = f"{app_url}/get-started?checkout=cancelled"
-    # Public signup has no org, so no founder offer: a validated code or
-    # Stripe's own promo-code field.
-    discount = checkout_discount(
-        shared_service_client(settings, create_client),
-        settings,
-        promotion_code=body.promotion_code,
-        plan_code=plan_code,
-        founder_offer=None,
-    )
-
-    from stripe import Customer
-
-    init_stripe(settings)
-    try:
-        customer = Customer.create(
-            email=str(body.email).strip().lower(),
-            metadata={
-                "signup_flow": "public_checkout",
-                "plan_code": plan_code or "free",
-                "billing_interval": billing_interval or "monthly",
-                "company_name": (body.company_name or "").strip(),
-                "checkout_email": str(body.email).strip().lower(),
-                **({"org_id": str(body.org_id).strip()} if body.org_id else {}),
-                **({"user_id": str(body.user_id).strip()} if body.user_id else {}),
-            },
-        )
-        session = create_checkout_session(
-            settings=settings,
-            customer_id=customer["id"],
-            price_id=price_id,
-            success_url=success_url,
-            cancel_url=cancel_url,
-            metadata={
-                "signup_flow": "public_checkout",
-                "plan_code": plan_code or "free",
-                "billing_interval": billing_interval or "monthly",
-                "checkout_email": str(body.email).strip().lower(),
-                "company_name": (body.company_name or "").strip(),
-                **({"org_id": str(body.org_id).strip()} if body.org_id else {}),
-                **({"user_id": str(body.user_id).strip()} if body.user_id else {}),
-            },
-            **checkout_session_kwargs(discount),
-        )
-    except stripe.error.StripeError as exc:
-        _raise_stripe_http_error(exc)
-    return {
-        "url": session.url,
-        "checkout_url": session.url,
         **checkout_response_fields(discount),
     }
 

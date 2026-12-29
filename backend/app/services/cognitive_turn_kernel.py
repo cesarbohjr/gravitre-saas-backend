@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.services.dialogue_interpreter import DialogueInterpretation, interpret_dialogue
 from app.services.dialogue_session_continuity import SessionContinuity, build_session_continuity
@@ -705,7 +706,9 @@ class CognitiveTurnKernel:
                     message=request.message if (confirmed and outcome_event) else None,
                 )
                 if typed:
-                    written = promote_turn_memories(
+                    # It asks for an embedding for each memory: in a thread, or every other request waits for that.
+                    written = await run_io(
+                        promote_turn_memories,
                         request.client,
                         org_id=request.org_id,
                         memories=typed,

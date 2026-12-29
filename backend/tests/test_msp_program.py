@@ -195,6 +195,21 @@ def settings(**overrides):
 
 
 @pytest.fixture(autouse=True)
+def stripe_agrees_with_its_events(monkeypatch):
+    """Events out of order have their own test: tests/billing/test_subscription_events_out_of_order.py."""
+    from app.billing import msp_billing
+
+    real = msp_billing.apply_wholesale_event
+
+    def apply(client, settings, event_type, data, metadata):
+        if event_type.startswith("customer.subscription."):
+            monkeypatch.setattr("stripe.Subscription.retrieve", lambda _one: data)
+        return real(client, settings, event_type, data, metadata)
+
+    monkeypatch.setattr(msp_billing, "apply_wholesale_event", apply)
+
+
+@pytest.fixture(autouse=True)
 def _quiet(monkeypatch):
     monkeypatch.setattr(msp_program, "write_audit_event", lambda *a, **k: None)
     monkeypatch.setattr(msp_program, "invalidate_org_and_users", lambda *a, **k: None)

@@ -39,6 +39,7 @@ def _serial_tools_forced() -> bool:
     return False
 
 from app.config import MODEL_TIERS, Settings, get_settings
+from app.core.io_pool import run_io_to_the_end
 from app.core.logging import get_logger
 from app.operators.stream_events import ReActStreamEvent
 from app.services.ai_guardrails import (
@@ -754,7 +755,8 @@ class ReActEngine:
             if audit_id and not _handoff:
                 from app.workflows.audit import write_audit_event
 
-                write_audit_event(
+                await run_io_to_the_end(
+                    write_audit_event,
                     ctx.client,
                     org_id=ctx.org_id,
                     actor_id=ctx.actor_id,
@@ -774,7 +776,8 @@ class ReActEngine:
             if content.upper().startswith(_NEEDS_HUMAN_PREFIX.upper()):
                 question = content.split(":", 1)[-1].strip() or content
                 trace.append(ReActTraceStep(iteration=iteration, thought=question))
-                self._audit_iteration(
+                await run_io_to_the_end(
+                    self._audit_iteration,
                     ctx,
                     audit_resource_type,
                     audit_id,
@@ -798,7 +801,8 @@ class ReActEngine:
             if not tool_calls:
                 final_answer = content
                 trace.append(ReActTraceStep(iteration=iteration, thought=final_answer))
-                self._audit_iteration(
+                await run_io_to_the_end(
+                    self._audit_iteration,
                     ctx,
                     audit_resource_type,
                     audit_id,
@@ -994,7 +998,8 @@ class ReActEngine:
                             tool_success=bool(observation.get("success")),
                         )
                     )
-                    self._audit_iteration(
+                    await run_io_to_the_end(
+                        self._audit_iteration,
                         ctx,
                         audit_resource_type,
                         audit_id,
@@ -1540,7 +1545,8 @@ class ReActEngine:
         if content.upper().startswith(_NEEDS_HUMAN_PREFIX.upper()):
             question = content.split(":", 1)[-1].strip() or content
             trace.append(ReActTraceStep(iteration=1, thought=question))
-            self._audit_iteration(
+            await run_io_to_the_end(
+                self._audit_iteration,
                 ctx,
                 audit_resource_type,
                 audit_id,
@@ -1557,7 +1563,8 @@ class ReActEngine:
 
         final_answer = content or "Task completed."
         trace.append(ReActTraceStep(iteration=1, thought=final_answer))
-        self._audit_iteration(
+        await run_io_to_the_end(
+            self._audit_iteration,
             ctx,
             audit_resource_type,
             audit_id,

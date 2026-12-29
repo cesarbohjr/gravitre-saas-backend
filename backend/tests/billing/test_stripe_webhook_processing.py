@@ -364,8 +364,6 @@ def _standing_after(monkeypatch, start: dict[str, Any], *events: tuple[str, str,
             monkeypatch.setattr("app.billing.stripe.init_stripe", lambda *_a: None)
             monkeypatch.setattr(stripe_webhook_router.stripe.Subscription, "retrieve",
                                 lambda _id, status=status: {"customer": "cus", "status": status})
-            for name in ("app.services.org_membership.promote_user_to_org_owner", "app.services.org_membership.resolve_user_id_by_email"):
-                monkeypatch.setattr(name, lambda *_a: None)
             stripe_webhook_router._apply_stripe_event(
                 client, settings, "checkout.session.completed",
                 {"id": "cs", "subscription": subscription, "customer": "cus", "metadata": {"plan_code": "command"}},

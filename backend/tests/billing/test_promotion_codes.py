@@ -474,20 +474,6 @@ def test_hosted_checkout_route_without_code_enables_stripe_field(monkeypatch):
     assert result["discount_source"] == "stripe_field"
 
 
-def test_public_checkout_accepts_promo_code(monkeypatch):
-    monkeypatch.setattr(billing, "shared_service_client", lambda *_a: FakeClient(promotion_codes=[_code_row()]))
-    monkeypatch.setattr(stripe.Customer, "create", MagicMock(return_value={"id": "cus_pub"}))
-    captured: dict = {}
-    monkeypatch.setattr(
-        billing, "create_checkout_session",
-        lambda **kwargs: captured.update(kwargs) or SimpleNamespace(url="https://checkout.stripe.test/p"),
-    )
-    body = billing.PublicCheckoutRequest(planCode="control", email="a@example.com", promotionCode="LAUNCH30")
-    result = billing.create_public_checkout(body, _settings())
-    assert captured["promotion_code_id"] == "promo_launch"
-    assert result["promotion_code"] == "LAUNCH30"
-
-
 # --- webhook redemption evidence -------------------------------------------
 
 

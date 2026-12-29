@@ -118,6 +118,53 @@ def test_a_change_of_address_while_turning_off_still_finds_them(db):
     assert db.audit == [("org.member.removed", "ann")]
 
 
+RENAME = {"patch": lambda new: patch(new, "userName")("u-ann-o"),
+          "put": lambda new: scim.replace_user("u-ann-o", scim.SCIMUser(userName=new), AUTH, None)}
+
+
+@pytest.mark.parametrize("rename", RENAME)
+def test_someone_renamed_first_and_turned_off_later_is_still_found(db, rename):
+    """Their entry here has no sign-in, and after the rename its email matches nobody."""
+    db["users"][1]["auth_user_id"] = None
+    db["users"].append({**db["users"][1], "id": "u-ann-own", "org_id": "own", "auth_user_id": "ann"})
+    RENAME[rename]("ann.b@example.com")
+    RENAME[rename]("ann.c@example.com")  # A second rename must not lose them again.
+    assert len(db["organization_members"]) == 3 and db.audit == []
+    OFF["delete"]("u-ann-o")
+    assert [m["id"] for m in db["organization_members"]] == ["m-owner-o", "m-ann-elsewhere"] and db.audit == [("org.member.removed", "ann")]
+
+
+@pytest.mark.parametrize("ann_has_her_own", [True, False])
+def test_correcting_a_wrong_address_does_not_remove_that_person_later(db, ann_has_her_own):
+    """The entry is Bob's and was given Ann's address by mistake. The directory has Ann in an entry of her own."""
+    db["users"][1]["auth_user_id"] = None
+    db["users"].append({**db["users"][1], "id": "u-ann-own", "org_id": "own", "auth_user_id": "ann"})
+    RENAME["patch"]("bob@example.com")
+    db["users"].append({**db["users"][1], "id": "u-ann-real", "email": "ann@example.com", "directory_auth_user_id": None, "provisioned_via": "scim",
+                        "status": "active" if ann_has_her_own else "disabled"})
+    OFF["delete"]("u-ann-o")
+    assert ("m-ann-o" in [m["id"] for m in db["organization_members"]]) is ann_has_her_own
+
+
+def test_their_own_profile_moving_into_this_workspace_does_not_keep_their_access(db):
+    """When the workspace someone signed up in is deleted, their profile moves here. It isn't an entry of the directory."""
+    db["users"][1]["auth_user_id"] = None
+    db["users"].append({**db["users"][1], "id": "u-ann-own", "org_id": "own", "auth_user_id": "ann"})
+    RENAME["patch"]("ann.b@example.com")
+    db["users"][-1].update(org_id="o", status="active", provisioned_via="manual")
+    OFF["delete"]("u-ann-o")
+    assert "m-ann-o" not in [m["id"] for m in db["organization_members"]]
+
+
+@pytest.mark.parametrize("rename", RENAME)
+def test_a_rename_never_claims_someone_who_is_not_in_this_workspace(db, rename):
+    db["users"][1]["auth_user_id"] = None
+    db["users"].append({**db["users"][1], "id": "u-ann-own", "org_id": "own", "auth_user_id": "ann"})
+    db["organization_members"] = [m for m in db["organization_members"] if m["id"] != "m-ann-o"]
+    RENAME[rename]("ann.b@example.com")
+    assert not db["users"][1].get("directory_auth_user_id")
+
+
 def test_turning_them_on_again_does_not_restore_access(db):
     OFF["patch"]("u-ann-o")
     patch(True)("u-ann-o")
