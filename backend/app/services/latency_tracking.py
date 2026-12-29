@@ -68,7 +68,6 @@ async def log_pipeline_latency(
             ),
         )
         return
-    db = client or get_supabase_client(settings)
     row = {
         "id": str(uuid4()),
         "org_id": org_id,
@@ -83,8 +82,14 @@ async def log_pipeline_latency(
         row["model_used"] = model_used
     if estimated_cost_usd is not None:
         row["estimated_cost_usd"] = estimated_cost_usd
-    try:
+
+    def write() -> None:
+        db = client or get_supabase_client(settings)
         db.table("ai_pipeline_latency").insert(row).execute()
+
+    try:
+        # On the event loop each of these diagnostics, eight or more to a chat, held every other request until the database answered.
+        await asyncio.to_thread(write)
     except Exception as exc:  # noqa: BLE001
         logger.debug(
             "ai_pipeline_latency insert skipped org_id=%s stage=%s error_type=%s",

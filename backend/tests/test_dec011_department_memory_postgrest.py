@@ -72,6 +72,10 @@ def memory_api(monkeypatch):
                               f"2026-01-{number:02}T00:00:00Z",active,current,expiry))
             conn.execute('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS; GRANT service_role, anon, authenticated TO memory_authenticator;')
             conn.execute((MIGRATIONS / '20261130180000_dec011_memory_generation.sql').read_text())
+            # Who may read which document, which nothing is kept without. Open to every role here, so a refusal below is the memory
+            # generation's own. 20261230150000_document_search_access.sql has the real one, and its own tests.
+            conn.execute("""CREATE FUNCTION rag_reader(p_org_id uuid, p_user_id uuid DEFAULT NULL) RETURNS jsonb LANGUAGE sql AS
+                $$ SELECT '{"readable": [], "everything": false, "version": "none"}'::jsonb $$""")
             with socket.socket() as reservation:
                 reservation.bind(("127.0.0.1",0));port=reservation.getsockname()[1]
             base=f"http://127.0.0.1:{port}"
