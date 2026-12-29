@@ -437,6 +437,39 @@ def _atomic_outcome(client, run_id, status="completed", org_id=ORG, **overrides)
     return repository.persist_run_outcome(client, run_id, **kwargs)
 
 
+def test_an_approval_and_a_rejection_from_two_servers_have_one_winner():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.workflows import repository
+    workflow_id, won = "22222222-2222-4222-8222-222222222222", set()
+    with canonical_pg_cluster() as pg, ThreadPoolExecutor(max_workers=2) as pool:
+        pg.psql(f"INSERT INTO public.workflows (id, org_id, name) VALUES ('{workflow_id}', '{ORG}', 'Two servers')")
+        for turn in range(12):
+            run_id = repository.create_execute_run(
+                client=PgRepositoryClient(pg), org_id=ORG, workflow_id=workflow_id, triggered_by="synthetic-actor",
+                definition_snapshot={"steps": []}, parameters={}, run_hash=f"two-servers-{turn}", status="pending_approval",
+                approval_status="pending_approval", required_approvals=1, approver_roles=["admin"], environment_name="synthetic")["id"]
+            together = Barrier(2)
+
+            def decide(claim):
+                together.wait(timeout=10)
+                return claim(PgRepositoryClient(pg), run_id, ORG)
+            both = [repository.try_mark_run_running, repository.claim_run_rejection]
+            if turn % 2:
+                both.reverse()
+            claimed = dict(zip(both, pool.map(decide, both)))
+            assert sorted(claimed.values()) == [False, True]
+            after = pg.value(f"SELECT status || '/' || approval_status FROM public.workflow_runs WHERE id='{run_id}'")
+            assert after == ("running/approved" if claimed[repository.try_mark_run_running] else "pending_approval/rejected")
+            won.add(after)
+        # A server that stopped halfway through a rejection: it can be rejected again, never started, and only in its own workspace.
+        pg.psql(f"UPDATE public.workflow_runs SET status='pending_approval', approval_status='rejected' WHERE id='{run_id}'")
+        client = PgRepositoryClient(pg)
+        assert not repository.claim_run_rejection(client, run_id, "33333333-3333-4333-8333-333333333333")
+        assert not repository.try_mark_run_running(client, run_id, ORG) and repository.claim_run_rejection(client, run_id, ORG)
+        assert _atomic_outcome(client, run_id, "cancelled", approval_status="rejected")["accepted"]
+
+
 def test_concurrent_terminal_writers_preserve_one_status_proof_and_outbox():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier

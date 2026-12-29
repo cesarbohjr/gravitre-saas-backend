@@ -99,6 +99,7 @@ from app.workflows.repository import (
     get_workflow_version,
     get_workflow_node,
     get_workflow_edge,
+    claim_run_rejection,
     insert_run_approval,
     list_workflow_nodes,
     list_workflow_edges,
@@ -3313,7 +3314,7 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=objective_review.denied_detail(reason))
     else:
         _refuse_unless_run_approver(run, role)
-    from app.services.interrupted_start_recovery import CLOSED, never_set_up
+    from app.services.interrupted_start_recovery import CLOSED, never_set_up, rejected_by
 
     if never_set_up(run, run.get("steps") or []):  # Its charge may never have been saved. It can still be rejected.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLOSED)
@@ -3335,16 +3336,8 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
     emit_execute_approval_recorded(client, org_id, current_user["user_id"], run_id_str, "approved")
     from app.services.approval_record_service import finalize_contract_approval
 
-    # For a governed Objective, an individual decision is not the effective
-    # approval. Project only the final result of Core's atomic claim.
-    if not objective_run:
-        finalize_contract_approval(
-            client,
-            org_id=org_id,
-            run_id=run_id_str,
-            status="approved",
-            reviewed_by=current_user["user_id"],
-        )
+    # One person's decision isn't the effective approval: the queue's record says
+    # "approved" only once the claim below is won, never over someone's rejection.
     try:
         from app.services.transparency_service import record_human_override
 
@@ -3394,6 +3387,8 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
             notification_body="Approval rejected — run cancelled.",
             metadata={"path": "api_approve_has_rejected", "decision": "rejected"},
         )
+        finalize_contract_approval(client, org_id=org_id, run_id=run_id_str, status="rejected",
+                                   reviewed_by=rejected_by(client, run_id_str))
         return {
             "run_id": run_id_str,
             "status": "cancelled",
@@ -3442,14 +3437,13 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
                 "approvals_received": approved_count,
                 "message": "Run already started or resolved",
             }
-        if objective_run:
-            finalize_contract_approval(
-                client,
-                org_id=org_id,
-                run_id=run_id_str,
-                status="approved",
-                reviewed_by=current_user["user_id"],
-            )
+        finalize_contract_approval(
+            client,
+            org_id=org_id,
+            run_id=run_id_str,
+            status="approved",
+            reviewed_by=current_user["user_id"],
+        )
         emit_execute_approved(client, org_id, current_user["user_id"], run_id_str)
         emit_execute_started(client, org_id, current_user["user_id"], run_id_str)
         definition = run.get("definition_snapshot") or {}
@@ -3597,6 +3591,8 @@ def _reject_run(run_id: UUID, body: ApproveRejectRequest, current_user: dict, or
             status_code=status.HTTP_403_FORBIDDEN,
             detail=capability_denied_detail("approve_writes"),
         )
+    if not claim_run_rejection(client, run_id_str, org_id):  # Approved in another process since it was read.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This run was already started or decided.")
     try:
         insert_run_approval(
             client=client,

@@ -46,8 +46,11 @@ class WorkflowRunJob:
 
 
 def queue_fails_closed(settings: Any) -> bool:
-    """Whether a run must not go into this process's own list. With the worker in a process of its own nobody reads that list."""
-    return (getattr(settings, "workflow_queue_fail_closed", False) is True
+    """Whether a run must not go into this process's own list. With the worker in a process of its own, or no jobs in this one, nobody reads that list."""
+    from app.schedulers.startup_plan import jobs_run_here
+
+    return (not jobs_run_here()
+            or getattr(settings, "workflow_queue_fail_closed", False) is True
             or getattr(settings, "workflow_worker_process_isolation_enabled", False) is True)
 
 

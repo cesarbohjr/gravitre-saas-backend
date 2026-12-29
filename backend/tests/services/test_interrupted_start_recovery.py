@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,7 +20,14 @@ class Table:
     def select(self, *_a):
         return self
 
-    def order(self, *_a):
+    def order(self, *_a, **_k):
+        return self
+
+    def in_(self, column, values):
+        self.tests.append(lambda r: self.read(r, column) in values)
+        return self
+
+    def limit(self, *_a):
         return self
 
     def update(self, change):
@@ -78,9 +86,9 @@ class Db(dict):
 
 @pytest.fixture
 def db(monkeypatch):
-    made = Db(workflow_runs=[], workflow_steps=[], play_runs=[])
+    made = Db(workflow_runs=[], workflow_steps=[], play_runs=[], approvals=[], run_approvals=[])
     made.audit = []
-    monkeypatch.setattr(isr, "write_audit_event", lambda _c, **kw: made.audit.append((kw["action"], kw["resource_id"])))
+    monkeypatch.setattr(isr, "write_audit_event", lambda _c, **kw: made.audit.append((kw["action"], kw["resource_id"])) or True)
     return made
 
 
@@ -169,3 +177,45 @@ def test_more_than_one_page_is_read(db):
     finally:
         Table.range = plain
     assert asked[:3] == [0, 1000, 1003]
+
+
+@pytest.mark.parametrize("vote", [True, False])
+def test_a_rejection_a_stopped_server_left_half_done_is_finished_once(db, monkeypatch, vote):
+    from app.services import approval_record_service, execution_outcome
+
+    ended, told, saves = [], [], [False, True]
+
+    def finalize(_c, **said):
+        if not saves.pop(0):  # The database refused it this time.
+            return SimpleNamespace(fanout={"run_persisted": False})
+        ended.append((said["run_id"], said["status"], said["approval_status"], said["actor_id"]))
+        next(r for r in db["workflow_runs"] if r["id"] == said["run_id"]).update(status="cancelled")
+        return SimpleNamespace(fanout={"run_persisted": True})
+
+    monkeypatch.setattr(execution_outcome, "finalize_execution_outcome", finalize)
+    monkeypatch.setattr(approval_record_service, "finalize_contract_approval", lambda _c, **said: told.append((said["status"], said["reviewed_by"])))
+    run(db, "left", approval_status="rejected", created_at=(NOW - timedelta(days=30)).isoformat())  # However long it had waited.
+    run(db, "waiting", approval_status="pending_approval")
+    run(db, "just-now", approval_status="rejected", created_at=RECENT)
+    db["approvals"] = [{"id": n, "run_id": n, "org_id": "o", "status": "pending", "type": "workflow", "requested_at": OLD} for n in ("left", "waiting")]
+    db["run_approvals"] = [{"run_id": "left", "status": "rejected", "approver_id": "boss"}] if vote else []
+    assert sweep(db) == {}
+    assert sweep(db) == {"rejection_finished": 1}
+    assert sweep(db) == {}
+    assert ended == [("left", "cancelled", "rejected", "boss" if vote else None)]
+    assert told == ([("rejected", "boss")] * 2 if vote else [])
+    assert db.audit == ([] if vote else [("workflow.run.recovered", "left")] * 2)  # One entry: both carry the same identity.
+    assert [a["status"] for a in db["approvals"]] == ["pending" if vote else "rejected", "pending"]
+
+
+def test_a_decided_run_whose_queue_record_still_waits_is_corrected(db):
+    run(db, "approved", status="running", approval_status="approved")
+    run(db, "rejected", status="cancelled", approval_status="rejected")
+    run(db, "waiting", approval_status="pending_approval")  # One of two votes is not an approval.
+    run(db, "just-now", status="running", approval_status="approved")
+    db["approvals"] = [{"id": n, "run_id": n, "org_id": "o", "status": "pending", "type": "workflow", "requested_at": RECENT if n == "just-now" else OLD}
+                       for n in ("approved", "rejected", "waiting", "just-now")]
+    db["run_approvals"] = [{"run_id": n, "status": s, "approver_id": "boss", "created_at": OLD} for n, s in
+                           (("approved", "approved"), ("rejected", "rejected"), ("waiting", "approved"))]
+    assert sweep(db) == {"approval_record_finished": 2} and sweep(db) == {}
+    assert [(a["status"], a.get("reviewed_by")) for a in db["approvals"]] == [("approved", "boss"), ("rejected", "boss"), ("pending", None), ("pending", None)]

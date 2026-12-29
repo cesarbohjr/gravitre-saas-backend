@@ -10,12 +10,15 @@ has been sent anywhere at that point, because a waiting run does nothing until i
   reach its Goal. While one of its runs is still unfinished the Play waits for the next sweep.
 * A Play none of whose runs was set up is closed as failed.
 
+* A run whose rejection was taken but not finished is cancelled, as the rejection would have done.
+
 SLA Rescue runs started by a ticket have their own relay for this; other webhook runs are handled here. Every change is made only if the row is still as it was read.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 from app.core.logging import get_logger
 from app.services.member_email_visibility import _all
@@ -106,6 +109,50 @@ def _settle_play(client: Any, play: dict[str, Any], now: datetime) -> str | None
     return done
 
 
+def rejected_by(client: Any, run_id: str) -> str | None:
+    rows = client.table("run_approvals").select("approver_id").eq("run_id", run_id).eq("status", "rejected").limit(1).execute().data
+    return str(rows[0]["approver_id"]) if rows else None
+
+
+def _finish_rejection(client: Any, run: dict[str, Any], _now: datetime) -> str | None:
+    """The database cancels the run and takes back its charge once, also if the server that began this is only slow."""
+    from app.services.approval_record_service import finalize_contract_approval
+    from app.services.execution_outcome import finalize_execution_outcome
+
+    org, run_id = str(run["org_id"]), str(run["id"])
+    who = rejected_by(client, run_id)
+    # Cancelling comes last: once the run is cancelled no sweep looks at it again.
+    if who:
+        finalize_contract_approval(client, org_id=org, run_id=run_id, status="rejected", reviewed_by=who)
+    else:  # The server stopped before it saved who. The queue's record still closes, and the audit trail says so.
+        if not write_audit_event(client, org_id=org, actor_id=ACTOR, action="workflow.run.recovered", resource_type="workflow_run",
+                                 resource_id=run_id, delivery_id=str(uuid5(NAMESPACE_URL, f"gravitre:rejection-finished:{run_id}")),
+                                 metadata={"from_status": run["status"], "to_status": "cancelled", "reason": "rejection_finished",
+                                           "rejected_by": "not known: the server stopped before saving it"}):
+            return None
+        client.table("approvals").update({"status": "rejected"}).eq("run_id", run_id).eq("org_id", org).eq("status", "pending").execute()
+    ended = finalize_execution_outcome(client, org_id=org, status="cancelled", source="worker", actor_id=who, run_id=run_id,
+                               approval_status="rejected", error_summary="Run rejected", notification_title="Run rejected",
+                               notification_body="Approval rejected — run cancelled.", metadata={"path": ACTOR, "decision": "rejected"})
+    return "rejection_finished" if ended.fanout.get("run_persisted") else None
+
+
+def _finish_approval_records(client: Any, before: str) -> int:
+    """A decided run whose queue record still says it waits: the server stopped, or failed to save, between the two."""
+    waiting = _all(lambda: client.table("approvals").select("id,org_id,run_id").eq("type", "workflow").eq("status", "pending")
+                   .lt("requested_at", before).order("id"))
+    asked, done = [str(r["run_id"]) for r in waiting if r.get("run_id")], 0
+    for start in range(0, len(asked), 100):
+        for run in (client.table("workflow_runs").select("id,org_id,approval_status").in_("id", asked[start:start + 100])
+                    .in_("approval_status", ["approved", "rejected"]).execute().data or []):
+            votes = (client.table("run_approvals").select("approver_id,created_at").eq("run_id", run["id"]).eq("status", run["approval_status"])
+                     .order("created_at", desc=True).limit(1).execute().data or [])
+            change = {"status": run["approval_status"], **({"reviewed_by": str(votes[0]["approver_id"]), "reviewed_at": votes[0]["created_at"]} if votes else {})}
+            done += len(client.table("approvals").update(change).eq("run_id", run["id"]).eq("org_id", run["org_id"])
+                        .eq("status", "pending").execute().data or [])
+    return done
+
+
 def recover_interrupted_starts(client: Any, *, threshold_minutes: int, now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(timezone.utc)
     since, before = (now - _LOOK_BACK).isoformat(), (now - timedelta(minutes=max(5, threshold_minutes))).isoformat()
@@ -125,7 +172,15 @@ def recover_interrupted_starts(client: Any, *, threshold_minutes: int, now: date
                     .gte("created_at", since).lt("created_at", before).order("id")):
         if never_set_up(run, _steps(client, run)):
             attempt(_close_run, run)
+    for run in _all(lambda: client.table("workflow_runs").select(_RUN).eq("status", "pending_approval")
+                    .eq("approval_status", "rejected").lt("created_at", before).order("id")):
+        attempt(_finish_rejection, run)
     for play in _all(lambda: client.table("play_runs").select("id,org_id,play_key,trigger_type").eq("status", "running")
                      .eq("workflow_run_ids", "{}").gte("started_at", since).lt("started_at", before).order("id")):
         attempt(_settle_play, play)
+    try:
+        if closed := _finish_approval_records(client, before):
+            did["approval_record_finished"] = closed
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("approval_record_recovery_failed error=%s", type(exc).__name__)
     return did

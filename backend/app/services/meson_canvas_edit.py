@@ -5,6 +5,7 @@ the same builder_sync path as manual saves (versions + compile).
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import re
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.config import Settings
 from app.core.logging import get_logger
+from app.services.cache_service import get_cache_service
 from app.services.confidence_honesty import (
     CONFIDENCE_SOURCE_HEURISTIC,
     CONFIDENCE_SOURCE_MODEL,
@@ -28,8 +30,17 @@ from app.workflows.repository import get_workflow_def
 
 logger = get_logger(__name__)
 
-# In-process proposal cache (org-scoped keys). Survives for sequential edits in a session.
-_PROPOSALS: dict[str, dict[str, Any]] = {}
+# A proposal waits here for the person's answer. Every API process sees it, because the one that gets the answer may not
+# be the one that proposed it. After two hours it is gone, and applying it says to propose again.
+_KEPT, _KEPT_FOR_S = "canvas_edit", 2 * 60 * 60
+
+
+def _keep_proposal(payload: dict[str, Any]) -> None:
+    kept, org, proposal = get_cache_service(), str(payload["org_id"]), str(payload["proposal_id"])
+    kept.set_sync(_KEPT, payload, _KEPT_FOR_S, org, proposal)
+    listed = kept.get_sync(_KEPT, org, "of", str(payload["workflow_id"])) or []
+    if proposal not in listed:
+        kept.set_sync(_KEPT, [*listed, proposal][-50:], _KEPT_FOR_S, org, "of", str(payload["workflow_id"]))
 
 
 class MesonEditProposal(BaseModel):
@@ -388,7 +399,7 @@ async def propose_workflow_edit(
         "summary": summary,
         **conf_fields,
     }
-    _PROPOSALS[f"{org_id}:{proposal_id}"] = payload
+    await asyncio.to_thread(_keep_proposal, payload)
 
     return MesonEditProposal(
         proposalId=proposal_id,
@@ -414,8 +425,7 @@ def apply_workflow_edit(
     created_by: str | None,
 ) -> MesonEditApplyResult:
     """Commit a previously proposed edit via builder_sync (creates a new version)."""
-    key = f"{org_id}:{proposal_id}"
-    payload = _PROPOSALS.get(key)
+    payload = get_cache_service().get_sync(_KEPT, org_id, proposal_id)
     if not payload or str(payload.get("workflow_id")) != workflow_id:
         raise ValueError("Edit proposal not found or expired — propose again")
 
@@ -433,7 +443,7 @@ def apply_workflow_edit(
     )
     # Keep proposal for undo history listing; mark applied
     payload["applied"] = True
-    _PROPOSALS[key] = payload
+    _keep_proposal(payload)
 
     return MesonEditApplyResult(
         workflowId=workflow_id,
@@ -537,12 +547,11 @@ async def explain_workflow(
 
 def list_edit_proposals(org_id: str, workflow_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
     """Recent in-session edit proposals for undo/rollback UX (Phase 5.5 foundation)."""
+    kept = get_cache_service()
     rows: list[dict[str, Any]] = []
-    prefix = f"{org_id}:"
-    for key, payload in _PROPOSALS.items():
-        if not key.startswith(prefix):
-            continue
-        if str(payload.get("workflow_id")) != workflow_id:
+    for proposal_id in (kept.get_sync(_KEPT, org_id, "of", workflow_id) or [])[-limit:]:
+        payload = kept.get_sync(_KEPT, org_id, proposal_id)
+        if not payload:
             continue
         rows.append(
             {
@@ -553,4 +562,4 @@ def list_edit_proposals(org_id: str, workflow_id: str, *, limit: int = 20) -> li
                 "diff": payload.get("diff"),
             }
         )
-    return rows[-limit:]
+    return rows

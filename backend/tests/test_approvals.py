@@ -107,9 +107,18 @@ def test_reject_accepts_optional_reason(
         "run_type": workflows_module.RUN_TYPE_EXECUTE,
         "status": workflows_module.RUN_STATUS_PENDING_APPROVAL,
     }
-    mock_client.return_value = table_client({"run_approvals": chain_mock(data=[])})
+    mock_client.return_value = table_client({"run_approvals": chain_mock(data=[]), "workflow_runs": chain_mock(data=[{"id": str(run_id)}])})
     with _approvals_mocks():
         authenticate()
         response = client.post(f"/api/approvals/{run_id}/reject", json={})
     assert response.status_code == 200
     mock_insert.assert_called_once()
+
+    # Another server process approved it between this one's read and its rejection.
+    mock_client.return_value = table_client({"run_approvals": chain_mock(data=[]), "workflow_runs": chain_mock(data=[])})
+    with _approvals_mocks():
+        authenticate()
+        response = client.post(f"/api/approvals/{run_id}/reject", json={})
+    assert response.status_code == 409
+    mock_insert.assert_called_once()
+    _mock_finalize.assert_called_once()

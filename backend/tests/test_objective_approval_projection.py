@@ -60,7 +60,7 @@ class TestObjectiveApproval(TestCase):
                    has_capability=lambda *_:True,insert_run_approval=lambda **kw:add("individual",kw["status"]),
                    emit_execute_approval_recorded=lambda *_:None,
                    get_approval_counts=lambda *_:(raw_count if raw_count is not None else eligible,rejected),
-                   try_mark_run_running=lambda *_:True,emit_execute_approved=lambda *_:add("approved_event"),
+                   try_mark_run_running=lambda *_:self.run.update(status="running",approval_status="approved") is None,emit_execute_approved=lambda *_:add("approved_event"),
                    emit_execute_started=lambda *_:None,emit_execute_rejected=lambda *_:None,
                    execute_workflow_steps=dispatch,_step_to_out=lambda s:s,
                    asynccontextmanager=asynccontextmanager,NamedTuple=NamedTuple,asyncio=asyncio,
@@ -76,7 +76,8 @@ class TestObjectiveApproval(TestCase):
         self.assertEqual(len(parts),4)
         isolated_route=ast.fix_missing_locations(ast.Module(body=[*parts,node],type_ignores=[]))
         exec(compile(isolated_route,str(MODULE),"exec",flags=__future__.annotations.compiler_flag),scope)
-        with patch.dict(sys.modules,mocks),patch.object(services,"objective_review_eligibility",eligibility,create=True):
+        from app.services import interrupted_start_recovery
+        with patch.object(interrupted_start_recovery,"rejected_by",lambda *_:"rejecter"),patch.dict(sys.modules,mocks),patch.object(services,"objective_review_eligibility",eligibility,create=True):
             return asyncio.run(scope["approve_run"](RUN,SimpleNamespace(comment=None),{"user_id":"reviewer"},
                                   "org","staging",SimpleNamespace(disable_execute=False,disable_connectors=False)))
 
@@ -105,11 +106,13 @@ class TestObjectiveApproval(TestCase):
 
     def test_rejection_stays_terminal(self):
         self.assertEqual(self.call(rejected=True)["approval_status"],"rejected")
-        self.assertEqual(self.events,[("individual","approved"),("cancel",None)])
+        self.assertEqual(self.events,[("individual","approved"),("cancel",None),("summary","rejected")])
 
-    def test_non_objective_workflow_unchanged(self):
-        self.call(objective=False,required=2)
-        self.assertEqual(self.events,[("individual","approved"),("summary","approved")])
+    def test_non_objective_workflow_says_approved_only_once_it_is(self):
+        self.call(objective=False,required=2,eligible=1)
+        self.assertEqual(self.events,[("individual","approved")])
+        self.call(objective=False)
+        self.assertEqual(self.events,[("individual","approved"),("summary","approved"),("approved_event",None),("dispatch",None)])
 
     def test_ineligible_member_rejected_before_record_or_dispatch(self):
         for reason in ("requester", "not_member", "role_not_selected", "capability"):

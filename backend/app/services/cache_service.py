@@ -79,7 +79,11 @@ class CacheService:
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self._redis = get_redis_client(self.settings)
+
+    @property
+    def _redis(self) -> Any | None:
+        """Asked for each time: this object lives as long as the process, and Redis may come back."""
+        return get_redis_client(self.settings)
 
     def _key(self, namespace: str, *parts: str) -> str:
         if namespace == "tier0_answer" and len(parts) >= 3 and parts[-1].startswith("memory-db-v1:"):

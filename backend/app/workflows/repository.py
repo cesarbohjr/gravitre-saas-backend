@@ -487,6 +487,21 @@ def try_mark_run_running(client: Client, run_id: str, org_id: str) -> bool:
     return bool(r.data)
 
 
+def claim_run_rejection(client: Client, run_id: str, org_id: str) -> bool:
+    """Take a waiting run for a rejection, in the database, so no server can start it any more; returns False if an
+    approval had already started it. One left here by a server that stopped can be rejected again."""
+    r = (
+        client.table("workflow_runs")
+        .update({"approval_status": "rejected"})
+        .eq("id", run_id)
+        .eq("org_id", org_id)
+        .eq("status", "pending_approval")
+        .in_("approval_status", ["pending_approval", "rejected"])
+        .execute()
+    )
+    return bool(r.data)
+
+
 def create_execute_run(
     client: Client,
     org_id: str,

@@ -376,6 +376,29 @@ def test_admin_can_approve_extension_write_from_shared_queue(mock_consume, mock_
     assert run_kwargs["params"] == {"email": "a@b.co"}
 
 
+def test_a_rejection_that_lost_to_an_approval_says_so():
+    from app.services.extension_bridge_service import decide_extension_approval
+
+    class Approvals:
+        """Read while pending; another server approves it before this one saves."""
+        saving = False
+
+        def update(self, _values):
+            self.saving = True
+            return self
+
+        def __getattr__(self, _name):
+            return lambda *a, **k: self
+
+        def execute(self):
+            return MagicMock(data=[] if self.saving else [_staged_row()])
+
+    ctx = MagicMock()
+    ctx.client.table.side_effect = lambda _name: Approvals()
+    with pytest.raises(ValueError, match="already resolved"):
+        decide_extension_approval(ctx, org_id="org-1", approval_id="appr-1", reviewer_id="admin-9", reviewer_is_admin=True, approve=False)
+
+
 @patch("app.services.extension_bridge_service._run_confirmed_extension_action")
 def test_non_admin_other_member_cannot_decide(mock_run):
     from app.services.extension_bridge_service import decide_extension_approval

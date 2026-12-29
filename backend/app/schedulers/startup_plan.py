@@ -14,6 +14,7 @@ exactly once, so there is no double-run in either mode.
 from __future__ import annotations
 
 import os
+from typing import Any
 
 
 def jobs_run_here() -> bool:
@@ -22,7 +23,22 @@ def jobs_run_here() -> bool:
     On unless GRAVITRE_BACKGROUND_JOBS says off. A second API process beside the first answers people only, so no job
     runs twice; one process must keep it on.
     """
-    return os.environ.get("GRAVITRE_BACKGROUND_JOBS", "on").strip().lower() not in {"off", "0", "false", "no"}
+    said = os.environ.get("GRAVITRE_BACKGROUND_JOBS", "").strip().lower() or "on"
+    if said in {"off", "0", "false", "no"}:
+        return False
+    if said in {"on", "1", "true", "yes"}:
+        return True
+    raise ValueError(f"GRAVITRE_BACKGROUND_JOBS must be on or off, not {said!r}")  # A misspelt "off" would run every job twice.
+
+
+def refuse_unsafe_second_process(settings: Any) -> None:
+    """A process without the jobs is one of several: stop it at the start if they couldn't share what they must."""
+    missing = [name for name, there in (
+        ("REDIS_URL", str(getattr(settings, "redis_url", "") or "").strip()),  # The queue, limits, sign-ins, access news.
+        ("USAGE_ATOMIC_ENABLED", getattr(settings, "usage_atomic_enabled", False) is True),  # Two counting at once would miss some.
+    ) if not there]
+    if missing:
+        raise RuntimeError(f"GRAVITRE_BACKGROUND_JOBS=off needs {' and '.join(missing)}")
 
 
 def learning_scheduler_plan(*, use_temporal: bool) -> dict[str, bool]:

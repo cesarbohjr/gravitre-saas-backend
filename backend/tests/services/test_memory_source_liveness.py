@@ -374,7 +374,6 @@ def _fresh_cache(monkeypatch):
     monkeypatch.setattr(cache_service, "_MEMORY", {})
     monkeypatch.setattr(cache_service, "_cache", cache_service.CacheService(SimpleNamespace(redis_url=None)))
     monkeypatch.setattr(cache_service, "get_redis_client", lambda *_a, **_k: None, raising=False)
-    cache_service._cache._redis = None
     yield cache_service
 
 

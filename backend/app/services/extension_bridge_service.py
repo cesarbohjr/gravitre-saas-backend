@@ -1170,9 +1170,11 @@ def decide_extension_approval(
     context["status"] = "rejected"
     context.pop("confirmation_token", None)
     now = datetime.now(timezone.utc).isoformat()
-    ctx.client.table("approvals").update(
+    saved = ctx.client.table("approvals").update(
         {"status": "rejected", "reviewed_by": reviewer_id, "reviewed_at": now, "context": context}
     ).eq("id", approval_id).eq("org_id", org_id).eq("status", "pending").execute()
+    if not saved.data:  # Approved meanwhile, so it may have run.
+        raise ValueError("Approval already resolved")
     return {"success": True, "status": "rejected", "approvalId": approval_id, "message": "Rejected. Nothing was run."}
 
 

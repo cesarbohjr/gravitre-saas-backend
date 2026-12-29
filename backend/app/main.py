@@ -406,10 +406,13 @@ async def lifespan(app: FastAPI):
         start_isolated_workflow_worker, stop_isolated_workflow_worker,
     )
 
-    from app.schedulers.startup_plan import jobs_run_here, learning_scheduler_plan
+    from app.schedulers.startup_plan import jobs_run_here, learning_scheduler_plan, refuse_unsafe_second_process
 
     here = jobs_run_here()
     if not here:
+        from app.config import get_settings
+
+        refuse_unsafe_second_process(get_settings())
         logger.info("background jobs are off in this process: it answers requests only")
     temporal_host = (os.environ.get("TEMPORAL_HOST") or "").strip()
     use_temporal = bool(temporal_host)

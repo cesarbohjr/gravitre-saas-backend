@@ -131,6 +131,7 @@ class PgTable:
         self.columns = "*"
         self.filters = []
         self.null_filters = []
+        self.any_filters = []
         self.payload = None
         self.limit_n = None
         self.order_col = None
@@ -157,6 +158,10 @@ class PgTable:
 
     def eq(self, name, value):
         self.filters.append((name, value))
+        return self
+
+    def in_(self, name, values):
+        self.any_filters.append((name, list(values)))
         return self
 
     def is_(self, name, value):
@@ -218,6 +223,10 @@ class PgTable:
         if self.null_filters:
             stmt += sql.SQL(" AND " if self.filters else " WHERE ") + sql.SQL(" AND ").join(
                 sql.SQL("{} IS NULL").format(sql.Identifier(k)) for k in self.null_filters)
+        for name, values in self.any_filters:
+            stmt += sql.SQL(" AND " if args and (self.filters or self.null_filters) else " WHERE ") + sql.SQL("{} = ANY({})").format(
+                sql.Identifier(name), sql.Placeholder())
+            args.append(values)
         if self.order_col and self.verb == "select":
             stmt += sql.SQL(" ORDER BY {} {}").format(
                 sql.Identifier(self.order_col),

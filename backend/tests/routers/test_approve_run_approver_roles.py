@@ -73,3 +73,35 @@ def test_another_role_resolution_failure_is_still_a_server_error(approve, monkey
     with pytest.raises(HTTPException) as exc:
         approve("admin", ["admin"])
     assert exc.value.status_code == 500
+
+
+# --- The approval queue's record follows the decision that won, not each person's own --------------
+
+@pytest.mark.parametrize("votes, needed, won, told", [
+    ((1, False), 1, True, [("approved", "user-1")]),
+    ((1, False), 2, None, []),  # The first of two.
+    ((1, True), 1, None, [("rejected", "boss")]),  # Someone rejected it in another process meanwhile.
+    ((1, False), 1, False, []),  # The same, before their vote was saved: their process writes the record.
+])
+def test_the_record_says_approved_only_when_the_run_was_won(approve, monkeypatch, votes, needed, won, told):
+    from app.services import approval_record_service, execution_outcome, interrupted_start_recovery
+
+    said = []
+    monkeypatch.setattr(wf, "insert_run_approval", lambda **_k: {})
+    for name in ("emit_execute_approval_recorded", "emit_execute_rejected", "emit_execute_approved", "emit_execute_started", "_refuse_if_unpaid"):
+        monkeypatch.setattr(wf, name, lambda *a, **k: None)
+    monkeypatch.setattr(wf, "get_approval_counts", lambda *a: votes)
+    monkeypatch.setattr(interrupted_start_recovery, "rejected_by", lambda *a: "boss")
+    monkeypatch.setattr(execution_outcome, "finalize_execution_outcome", lambda *a, **k: None)
+    monkeypatch.setattr(approval_record_service, "finalize_contract_approval", lambda _c, **k: said.append((k["status"], k["reviewed_by"])))
+
+    def claim(*_a):
+        assert won is not None and not said
+        return won
+
+    monkeypatch.setattr(wf, "try_mark_run_running", claim)
+    real = wf.get_run_with_steps
+    monkeypatch.setattr(wf, "execute_workflow_steps", lambda *a, **k: ("completed", [], None, False))
+    monkeypatch.setattr(wf, "get_run_with_steps", lambda *a, **k: {**real(), "required_approvals": needed, "approval_status": "approved"})
+    approve("admin", ["admin"])
+    assert said == told
