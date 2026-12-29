@@ -3636,3 +3636,36 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 | DEC-014 | Voice provider settings not matched to the real account | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Voice | At release: read the hosted voice model first, then decide the allowed-model list (CH-43); live provider check |
 | DEC-019 | Copying results between run tables lacked reader proof | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Same work as ECO-014 |
 | DEC-020 | Caller list misses calls chosen while running | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Same work as ECO-006 |
+
+### M3A load, trial 18: chat-time reads off the loop · 2026-12-29 · BETTER, NOT PASSED
+
+[52473970764](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52473970764) on `06b7900303f3682ff3b287cd9ad55c63b29688dc`, "before" is `1c76b7f9`. Same workload, limits, Redis, separate worker and recorder; only `backend/app` differs. 3 minutes each, 960 quiet reads alone and 960 in the burst. No errors, no freeze.
+
+| Run | Alone p50 / p95 / p99 | Beside the busy one p50 / p95 / p99 / longest | Ratio (limit 1.50) |
+|---|---|---|---|
+| Before 1 | 26 / 38 / 41 ms | 28 / 67 / 89 / 171 ms | **1.76** |
+| Before 2 | 25 / 38 / 41 ms | 26 / 57 / 74 / 150 ms | 1.50, at the limit |
+| Before 3 | 23 / 34 / 37 ms | 25 / 63 / 87 / 203 ms | **1.85** |
+| After 1 | 19 / 29 / 32 ms | 20 / 43 / 60 / 75 ms | 1.48, all 13 marks pass |
+| After 2 | 20 / 31 / 33 ms | 21 / 44 / 58 / 94 ms | 1.42, all 13 marks pass |
+| After 3 | 21 / 30 / 34 ms | 20 / 46 / 68 / 98 ms | **1.53** |
+
+**Not passed:** one "after" run is over the limit, so trial 19 and the 60-minute run were not started.
+
+**What still makes a read slow** (all 2,880 burst reads of the three "after" runs; slow means over 1.5 times its page's own p95 when alone, 323 reads):
+
+| The read ran beside | Reads | Slow |
+|---|---|---|
+| A chat, after its opening | 1,437 | 2% |
+| A chat's second round of calls, about 0.6 s in | 327 | 5% |
+| A chat's first 200 ms | 399 | 21% |
+| Another page's read | 597 | 25% |
+| Both of these | 120 | 37% |
+
+- **Not the database:** the statements take about 0.06 ms each and the database asked from outside is as quick as before. A slow read waits about 0.7 ms longer for each of its answers, inside the API.
+- **Not the event loop any more:** held 30 ms or longer three times in three runs, each time by Python's own memory cleanup.
+- **Not the 200 runs a minute:** reads during them are no slower than the rest.
+- A chat makes about 68 of its 160 database calls in its first 150 ms, up to 7 at once. **Tried locally and dropped:** limiting how many a chat may have open. With 2 to 4 it changed little, because the time is Python's work around the calls, not the calls.
+- The thread sampler used in trial 16 mostly sees threads that wait, so it can't say who uses the processor. **Next:** two diagnostic runs with a processor profile of the burst. Not scored.
+
+**Same build:** static, startup and worker restart ([52473970737](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52473970737)) PASS. **Browser Voice, first try** ([52473970870](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52473970870)): FAIL at its seventh check, after the page had connected, shown the true state, come back after a drop and ended. The website's own Voice route gave the right state in the model's words and the check expected the direct ones. Check corrected; second try [52475438155](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52475438155). DEC-015 and DEC-016 stay open. For M3B: that route asks a model for a state the direct Voice path reads from the record.

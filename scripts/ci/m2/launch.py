@@ -299,6 +299,10 @@ def launch(stack, minutes: float) -> None:
     at["burst"] = time.time()
     crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
     flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
+    spy = None
+    if os.environ.get("M2_LOOK"):  # Which code holds the interpreter in the burst. It slows the API a little: to find a cause, not to score.
+        spy = subprocess.Popen([str(Path(sys.executable).with_name("py-spy")), "record", "--gil", "--nonblocking", "-r", "200", "-d", str(COMPARE_S), "-f", "raw",
+                                "-o", str(j.OUT / "profile.txt"), "--pid", str(stack.api.pid)], stdout=subprocess.DEVNULL, stderr=(j.OUT / "py-spy.log").open("w"))
     if minutes < 60:
         threading.Thread(target=how_busy, args=(pids, result.setdefault("busy_every_5_s", [])), daemon=True).start()
     with j.Cores(*pids) as cores, crowd, watch:
@@ -309,6 +313,8 @@ def launch(stack, minutes: float) -> None:
     began = time.time()
     if work:
         work.take("burst_ended")
+    if spy:
+        result["profile_exit"] = spy.wait(120)
     crowded = people.started[first:]
     result["burst"] = {**crowd.told(), "flood": flood.told()["start"], "quiet": watch.told()["read"], "api_cores": cores.cores}
     settle(people, crowded)
