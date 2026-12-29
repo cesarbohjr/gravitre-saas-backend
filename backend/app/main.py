@@ -530,6 +530,8 @@ async def lifespan(app: FastAPI):
     app.state.workflow_run_task = start_workflow_run_worker()
     app.state.isolated_workflow_worker_task = start_isolated_workflow_worker()
     _log_billing_startup_config()
+    from app.core.memory_cleanup import set_startup_objects_aside
+    set_startup_objects_aside()
     try:
         yield
     finally:
