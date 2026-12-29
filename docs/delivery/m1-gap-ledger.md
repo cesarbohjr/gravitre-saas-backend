@@ -3273,8 +3273,14 @@ The founder's target of 2026-12-28, at 3 minutes instead of an hour.
 | [8](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52431427861), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52431427861/artifacts/18107938322) | `5eea115b` | **FAIL on the same check only, narrowly.** Quiet workspace 1.51× slower (p95 45 → 68 ms, p99 48 → 94 ms); the other ten passed. The limit stays 1.5× |
 | [9](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404364), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404364/artifacts/18109483793) | `05aa381a` | **FAIL on the same check only.** Quiet workspace 1.79× slower (p95 47 → 84 ms, p99 53 → 119 ms); the other ten passed |
 | [10](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762712), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762712/artifacts/18110599604) | `3d99cd16` | **FAIL on the same check only (11 of 12 passed). The first with a real queue.** Quiet workspace 1.80× slower (p95 55 → 99 ms, p99 61 → 124 ms, 960 reads each) |
+| [11](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444871942), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444871942/artifacts/18114610359) | `bc615513` | **FAIL on the same check only.** Quiet workspace 1.70× slower (p95 44 → 75 ms, p99 51 → 100 ms, 960 reads each) |
 
-- **Trial 10, what passed:** all 237 queued runs were done by the queue worker, 273 of 273 runs finished, no errors in 300 and 1,560 requests, changes match receipts, each run charged once, no workspace saw another. Approval to first step p95 95 ms, approval to result p95 0.69 s. Waiting in the queue: middle 0.08 s and p95 4.0 s in steady work, 0.14 s and 4.2 s in the burst; the long waits aren't explained yet.
+- **Trial 11, where a page read's time goes** (mean of 960, alone → beside the burst, ms). All 20.1 → 29.7. Waiting for database answers 11.3 → 16.3, main loop 2.2 → 4.1, waiting for a thread 0.3 → 1.3, getting back to the loop 0.1 → 1.0, computing 7.6 → 8.5, waiting for a connection 0. In the slowest tenth the waiting for answers is 20 of the 35 ms added. A Goal page makes 24 database calls, Approvals 15, Runs 3, Goals 1.
+- **What makes the answers slower:** the database asked from outside went from 1.55 to 1.76 ms (p95 2.0 to 2.8). The rest is Python taking up each answer later while it works for others. Machine and connection pool were not short. Chats are the largest other traffic: 126 to 195 database calls each. **Next:** trial 12 lists the calls of each chat and which are exact repeats, to remove work rather than to speed up the reading of it.
+- **Long waits in the queue, explained and fixed; trial 12 measures it:** after five seconds of listening to an empty queue the worker slept five more. It now listens again at once, and still rests when it couldn't listen (Review 36, by a separate AI reviewer started by this session: accepted). The agent-job worker rests the same way; there the rest also limits how often it asks the database, so it stays until measured.
+- **P27-08, added to every trial:** after the burst the queue's own process is stopped by force just after it took a run, with 39 more waiting. All 40 must finish, charged once, and those that only waited done once. These runs change nothing outside; a stop during a change is the restart test's.
+
+- **Trial 10, what passed:** all 237 queued runs were done by the queue worker, 273 of 273 runs finished, no errors in 300 and 1,560 requests, changes match receipts, each run charged once, no workspace saw another. Approval to first step p95 95 ms, approval to result p95 0.69 s. Waiting in the queue: middle 0.08 s and p95 4.0 s in steady work, 0.14 s and 4.2 s in the burst.
 - **M3A, next:** the trial now times each part of every page read (waiting for a thread, for the main loop, for a database connection, for the database's answer, and computing), and watches the database and the machine from outside the server. The slowest part decides the fix.
 
 - **Correction, 2026-12-29: trials 1 to 9 never used the queue.** The test server imports a voice helper that removes the queue's address, and only some settings were put back. With no queue, the product does a "queued" run inside the web request that asked for it. So these trials prove nothing about waiting in the queue, taking turns between workspaces or picking up lost work, and the check "no queued run waited for two from one other workspace" passed without testing anything. What they show about page speed, errors, charges, receipts and separation is of runs done inside requests. Found by reading trial 9's profile and the second rollback run. Now the address is kept, the server must be seen reading the queue before a trial starts, and every queued run must be shown to have been done by the queue worker. The turn-taking tests on real Redis are separate and stand. No restart, crash-billing or deletion run asked for a queue.
@@ -3293,6 +3299,10 @@ The founder's target of 2026-12-28, at 3 minutes instead of an hour.
 ### CI on `05aa381a` · 2026-12-29
 
 [Full backend regression 52435404457](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404457): **PASS**, all ten parts and the MSP stack; provider sandbox skipped as before. [Static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404270) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404256): **PASS**. Load trial 9 failed; see M3-01.
+
+### CI on `bc615513` · 2026-12-29
+
+[Full backend regression 52444872026](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444872026): **FAIL**, one test of 24,034, on a list that names pieces of code the audit expects. It still expected the phrase list removed under ECO-011. The entry now names what replaced it. [Static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444871924), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444871953), [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444871983), [proposal identity](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444872031) and [provenance](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444871936): **PASS**.
 
 ### CI on `4d427e7d` · 2026-12-29
 
@@ -3320,7 +3330,7 @@ The founder's target of 2026-12-28, at 3 minutes instead of an hour.
 
 ### M3-05: two servers, and what the logs hold · 2026-12-29
 
-**Written; not yet run in CI.** `scripts/ci/m2/servers.py` runs two API servers on one database. People are removed through one and must be refused by the other at once, also after the messenger between them (Redis) went away and came back. A removal that no server is told about first shows that memory is really used.
+**PASS, all nine checks: [52444872065](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444872065) on `bc615513`, [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52444872065/artifacts/18111834138).** In ten rounds the other server let nobody in after a removal. Neither log (6,289 and 7,450 lines) held a person's words, address, session or password. `scripts/ci/m2/servers.py` runs two API servers on one database. People are removed through one and must be refused by the other at once, also after the messenger between them (Redis) went away and came back. A removal that no server is told about first shows that memory is really used.
 
 - **P27-06, fixed:** the logs held the first words of what people said in Voice, what they searched the web for, an email address, document titles and web addresses. Now they hold only a length, or a web address's host. `backend/tests/lint/test_logs_hold_no_private_text.py` reads every logging call in the app and fails on a new one. It can't see text inside an error's own words. The two-server run also searches both logs for a person's own words, address, session and password.
 
@@ -3366,7 +3376,7 @@ Matched at `05aa381a` by a separate read-only AI agent of this session. **None c
 | P0 | P27-01 | A passed rollback drill |
 | P0 | ECO-011, DEC-001, DEC-018 | **Done 2026-12-29**, see above; CI to come |
 | P0 | ECO-012, DEC-003 | **Done 2026-12-29**, see above; CI to come |
-| P0 | P27-06 | **Logs fixed 2026-12-29**, see above; the search of real logs waits for the two-server run |
+| P0 | P27-06 | **Done 2026-12-29:** logs fixed, and the logs of two real servers searched, see above |
 | P0 | ECO-002, ECO-003 | Times per routing and context step, from the timers that exist |
 | P0 | P27-08 | The separate worker killed for real, or a record that it stays off |
 | P0 | DEC-015, DEC-016 | The browser's Voice connection against the real test API |

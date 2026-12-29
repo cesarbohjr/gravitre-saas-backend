@@ -41,7 +41,7 @@ EDGE_PROBES = (
     ("ECO-011", "backend/app/services/unified_turn_classical_fallback.py",
      'needs_tool_sse is not None', "explicit LIVE tool-SSE decision is authoritative"),
     ("DEC-001", "backend/app/services/unified_turn_classical_fallback.py",
-     '_MESSAGE_TOOL_SSE_PATTERNS', "phrase-based fallback is still source-present"),
+     'class ToolPathReason(StrEnum)', "the tool path is chosen for a named reason, not by phrases"),
     ("ECO-001", "backend/app/operators/agent_intelligence.py",
      'apply_unified_turn_live(', "typed and spoken operator ingress use shared LIVE reasoner"),
     ("DEC-012", "backend/app/operators/agent_intelligence.py",

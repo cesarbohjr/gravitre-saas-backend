@@ -1,6 +1,6 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Eleventh try: times each part of a page read, to find what still slows a quiet workspace (trial 10: 1.80x, first with a real queue).
+# Twelfth try: lists the database calls of each chat, the largest traffic beside a quiet workspace (trial 11: 1.70x), and stops the worker by force after the burst.
 name: M3 launch load
 on:
   push:
