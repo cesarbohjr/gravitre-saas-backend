@@ -2120,8 +2120,11 @@ def objective_progress(client: Any, org_id: str, objective_id: str, *,
     if workspace:
         rows = workspace_play_results(client, org_id, rows, **workspace)
         # Recheck after reads so a removed/replaced workspace never receives progress.
-        if objective_environment_id(client, org_id, workspace["environment_name"], goal) != bound:
-            return None
+        from app.core.asked_once import asked_again
+
+        with asked_again():
+            if objective_environment_id(client, org_id, workspace["environment_name"], goal) != bound:
+                return None
     credit = credit_objective_results(rows, objective_id)
     primary = next((m for m in metrics if m["metricKey"] == contract.get("metricKey")), None) or {}
     target = (contract.get("target") or {}).get("value")

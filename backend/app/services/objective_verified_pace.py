@@ -9,6 +9,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.core.asked_once import asked_again
 from app.outcome_packs.monetary import currency_code, finite_number
 from app.outcome_packs.registry import get_recipe, metric_definition
 from app.services.objective_target_window import source_record_day
@@ -109,12 +110,13 @@ def scoped_target_pace(client: Any, org_id: str, goal: dict, environment: str,
     if not finite_number(float(measured)):
         return None
     # Fence the read against changed objectives and replaced workspaces.
-    fresh = load_objective(client, org_id, goal["id"])
-    if (not fresh or fresh.get("status") != "active"
-            or fresh.get("success_metrics") != goal.get("success_metrics")
-            or _revision_id(fresh.get("plan")) != _revision_id(goal.get("plan"))
-            or objective_environment_id(client, org_id, environment, fresh) != workspace):
-        return None
+    with asked_again():
+        fresh = load_objective(client, org_id, goal["id"])
+        if (not fresh or fresh.get("status") != "active"
+                or fresh.get("success_metrics") != goal.get("success_metrics")
+                or _revision_id(fresh.get("plan")) != _revision_id(goal.get("plan"))
+                or objective_environment_id(client, org_id, environment, fresh) != workspace):
+            return None
     return {"metricKey": metric, "environmentId": workspace,
             "basis": "receipted_objective_contribution", "status": status,
             "measured": float(measured), "expected": float(expected), "target": float(amount),

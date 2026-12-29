@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 
+from app.core.asked_once import asked_again
 from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
 from app.services.objective_execution_scope import objective_environment_id
 from app.services.run_stop_reason import stop_reasons
@@ -103,10 +104,11 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
             for rid, results in effects.items():
                 linked[rid]["verifiedOutcomes"] = results
 
-    current = load_objective(client, org, objective)
-    if (not current or current.get("org_id") != org or _map(current.get("plan")).get("id") != revision
-            or objective_environment_id(client, org, environment, current) != workspace):
-        return None
+    with asked_again():  # Read anew: this notices a plan or environment that changed since the page began.
+        current = load_objective(client, org, objective)
+        if (not current or current.get("org_id") != org or _map(current.get("plan")).get("id") != revision
+                or objective_environment_id(client, org, environment, current) != workspace):
+            return None
     return {"status": "available", "truncated": len(runs) > 50, "runs": list(linked.values()),
             "partial": partial, "environmentId": workspace}
 
