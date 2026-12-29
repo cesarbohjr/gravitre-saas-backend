@@ -66,9 +66,10 @@ def many_workflows(case: dict) -> list[str]:
     made = []
     active = j.rows("SELECT active_version_id::text AS id FROM workflow_active_versions WHERE workflow_id = %s", case["queued"])[0]["id"]
     with psycopg.connect(j.CONFIG["DB_URL"]) as db:
-        for n in range(BURST_RUNS):
+        for n in range(BURST_RUNS + 1):  # One more, to try before the clock starts.
             made.append(new := str(uuid4()))
             copied(db, "workflow_defs", "id", case["queued"], id=new, name=f"Launch queued {n}")
+            copied(db, "workflows", "id", case["queued"], id=new, name=f"Launch queued {n}")
             version = str(uuid4())
             copied(db, "workflow_versions", "id", active, id=version, workflow_id=new)
             db.execute("""INSERT INTO workflow_active_versions (org_id, environment, workflow_id, active_version_id)
@@ -242,6 +243,12 @@ def launch(stack, minutes: float) -> None:
         "machine": {"cores": os.cpu_count()}, "rows_after_history": history(cases[0]), "setup_s": round(time.time() - began),
         "not_measured_here": ["browser", "Voice", "real model and app time", "a worker stopping (its own test)", "a full restore (its own test)"]}
     loud, quiet, burst = cases[-1], cases[:QUIET], many_workflows(cases[-1])
+    tried, one = Requests(), burst.pop()
+    tried.due = [(0, "tried", lambda to, _n: people.begin(to, loud, "queued", one), 0)]
+    with tried:
+        pass
+    assert people.started[-1]["status"] in FINE, "a copied workflow doesn't start"
+    j.until("the copied workflow's run", 120, lambda: ended(orgs))
     j.save()
     print("ready", result["setup_s"], result["rows_after_history"], flush=True)
 
