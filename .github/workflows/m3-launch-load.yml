@@ -1,8 +1,8 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Twenty-second trial, a matched comparison: the same case, script, clock, Redis and settings, three times each, one API process.
-# "before" is d709ee8b (trial 21's "after"). "after" only looks a message's words up in the remembered names with one query, not one
-# for each word (entity_resolution_store.py, cross_conversation_ledger_memory.py).
+# Twenty-third trial: one build, four machines. The same build has given 1.33 and 1.84. How much of the slowdown does the amount
+# of processor work explain? After everything scored, the same page reads run beside unrelated work of the burst's size (M2_CONTROL).
+# The control is reported and never scored. The 1.50x limit and every other mark are unchanged and still judged in each run.
 # The scheduled source check is timed to fall in the steady part, not in either part whose p95 are compared.
 name: M3 launch load
 on:
@@ -19,9 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [before, after]
-        turn: [1, 2, 3]
-    name: ${{ matrix.app }} ${{ matrix.turn }}
+        turn: [1, 2, 3, 4]
+    name: machine ${{ matrix.turn }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -53,12 +52,12 @@ jobs:
       - name: Run the journey
         env:
           M2_CHAT: live
-          M2_APP_FROM: ${{ matrix.app == 'before' && 'd709ee8b6f0bafe4abb17b40cd420eafe6bfa4f6' || '' }}
+          M2_CONTROL: '1'
         run: bash scripts/ci/m2/run.sh launch 3
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: launch-${{ matrix.app }}-${{ matrix.turn }}-${{ github.sha }}
+          name: launch-${{ matrix.turn }}-${{ github.sha }}
           path: m2-evidence/
           if-no-files-found: error
           retention-days: 30
