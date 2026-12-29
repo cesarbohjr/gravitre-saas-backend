@@ -558,13 +558,13 @@ def _continue_run(client: Any, run: dict[str, Any], settings: Any) -> str | None
     """Continue the run from its next step the way a new run starts: queued, else inline.
 
     Both go through the queue job's own handler, which executes only the nodes
-    without a completed step. Returns ``queued``, ``inline`` or None.
+    without a completed step. Returns ``queued``, ``queued_unconfirmed``, ``inline`` or None.
     """
     import json
     from dataclasses import asdict
 
     from app.workers.workflow_dispatch import try_enqueue_workflow_run_sync
-    from app.workers.workflow_queue import WorkflowRunJob
+    from app.workers.workflow_queue import WorkflowRunJob, queue_fails_closed
     from app.workers.workflow_worker import process_workflow_run_job
     from app.workflows.recovery_continuation import recovery_job_key
 
@@ -576,6 +576,10 @@ def _continue_run(client: Any, run: dict[str, Any], settings: Any) -> str | None
             return "queued"
     except Exception as exc:  # noqa: BLE001
         logger.warning("stale_run_continue_enqueue_failed run_id=%s error=%s", run_id, exc)
+        if queue_fails_closed(settings):
+            # Redis may have kept the job and only its answer was lost, so it isn't done here too. If it wasn't kept, the run
+            # goes idle like any queued one nobody took, and a later sweep closes it.
+            return "queued_unconfirmed"
     try:
         job = WorkflowRunJob(run_id=run_id, org_id=org_id, workflow_id=workflow_id, idempotency_key=key)
         # Same handler as the queue worker; a crash here is left for the caller to flag, never failed.

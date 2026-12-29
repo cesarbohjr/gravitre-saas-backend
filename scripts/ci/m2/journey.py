@@ -171,6 +171,8 @@ class Stack:
                **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] in ("restart", "launch", "rollback") else {}),
                # The durable queue a release needs, on this machine; without it a run is worked where it was asked for.
                **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] in ("launch", "rollback") else {}),
+               # Queued runs in a process of their own, so they don't share one core with people's pages.
+               **({"WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED": "true"} if sys.argv[1] == "launch" else {}),
                **({"M2_WATCH_LOOP": "1"} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
                **({"LOG_FORMAT": "json"} if sys.argv[1] == "speed" else {}),  # Each line then names its request.
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
@@ -188,6 +190,12 @@ class Stack:
                                     env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
                                     **as_user("M2_API_USER"))
         self.wait(f"{API}/health", self.api)
+        if "REDIS_URL" in env:  # Without this the server quietly does queued runs in the request, and nothing here tests the queue.
+            import redis
+
+            with redis.from_url(env["REDIS_URL"], decode_responses=True) as line:
+                me = line.client_id()
+                until("the server to use the queue", 60, lambda: [c for c in line.client_list() if int(c["id"]) != me and c["cmd"].split("|")[0] in ("eval", "time", "zrangebyscore")])
 
     def measure(self, org: str, minutes: int) -> dict:
         """The product's own delayed re-read of the changed ticket, with only the clock moved."""

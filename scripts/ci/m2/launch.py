@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -402,6 +403,11 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
     mark("no_queued_run_waited_for_two_from_one_other_workspace", all(result[p]["most_runs_of_one_workspace_ahead"] <= LIMITS["own_runs_ahead_per_other_workspace"] for p in after), {p: result[p]["queued_wait"] for p in after})
     mark("few_enough_errors_all_through", result["sustained"]["errors"]["rate"] <= LIMITS["sustained_error_rate"], result["sustained"]["errors"])
     mark("few_enough_errors_in_the_burst", result["burst"]["errors"]["rate"] <= LIMITS["burst_error_rate"], result["burst"]["errors"])
+    log = (j.OUT / "api.log").read_text(errors="replace")
+    by_the_queue = set(re.findall(r"workflow_worker_completed org_id=\S+ run_id=(\S+)", log))
+    asked_for = {s["run"] for s in people.started if s["kind"] == "queued" and s["run"]}
+    mark("every_queued_run_was_done_by_the_queue", bool(asked_for) and asked_for <= by_the_queue,
+         [len(asked_for), len(asked_for - by_the_queue)])
     counted = result["counted"]
     mark("no_run_was_lost_and_every_one_finished", not counted["answered_but_missing"] and set(counted["by_status"]) == {"completed"}, counted["by_status"])
     mark("each_approved_run_made_one_change_with_one_receipt", not wrong and not extra and all(a == b for a, b in per_case.values()), [wrong[:5], extra[:5], per_case])

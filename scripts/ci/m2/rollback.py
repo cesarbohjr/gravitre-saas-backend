@@ -212,7 +212,11 @@ def rollback(stack) -> None:
     with worker_busy(writing, busy[1]) as second:
         later = [begin(case, flows[id(case)][EACH]) for case in (waiting, other)]
         j.until("two runs to wait in the older queue", 5, lambda: queued()["one_list"] == 2, 0.05)
-        stop(stack)
+        at_work = j.waiting_on(774)
+        killed = stop(stack)
+    result["second_stop"] = {"killed": killed, "worker_busy": bool(at_work), "writes": len(j.writes_of(waiting)), "receipts": j.receipts_of(waiting), "runs": statuses(later)}
+    check("the_older_build_stopped_in_the_same_situation", killed == -9 and at_work and len(j.writes_of(waiting)) == 1
+          and [r["status"] for r in j.receipts_of(waiting)] != ["completed"] and not any(s == "completed" for s in statuses(later).values()), result["second_stop"])
     stack.start()
     j.until("this build to finish what the older one left", 300, lambda: set(statuses(later).values()) == {"completed"}, 1)
     ended = settled(waiting, "this build to settle the older one's change")
@@ -222,7 +226,8 @@ def rollback(stack) -> None:
     time.sleep(j.RECOVERY_INTERVAL_S + 15)  # A later sweep repeats nothing either.
     result["forward_again"] = {"status": ended["status"], "writes": len(j.writes_of(waiting)), "receipts": j.receipts_of(waiting),
                                "approved_twice": [again.status_code, again.text[:200]], "queue": queued()}
-    check("going_forward_again_loses_and_repeats_nothing", len(j.writes_of(waiting)) == 1 and len(j.receipts_of(waiting)) == 1
+    # A change whose answer was lost may end as done or as held for a person. Whether it happened isn't in doubt here: it did.
+    check("going_forward_again_repeats_nothing_and_leaves_nothing_waiting", len(j.writes_of(waiting)) == 1 and len(j.receipts_of(waiting)) == 1
           and again.status_code in (400, 409) and len(j.writes_of(writing)) == 1 and sum(queued().values()) == 0, result["forward_again"])
     now = audit(orgs)
     check("the_audit_trail_survives_both_moves", not [key for key, value in before.items() if now.get(key) != value])

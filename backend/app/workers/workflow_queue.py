@@ -45,8 +45,10 @@ class WorkflowRunJob:
     enqueued_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
-def _fail_closed(settings: Any) -> bool:
-    return bool(getattr(settings, "workflow_queue_fail_closed", False))
+def queue_fails_closed(settings: Any) -> bool:
+    """Whether a run must not go into this process's own list. With the worker in a process of its own nobody reads that list."""
+    return (getattr(settings, "workflow_queue_fail_closed", False) is True
+            or getattr(settings, "workflow_worker_process_isolation_enabled", False) is True)
 
 
 async def enqueue_workflow_run(job: WorkflowRunJob | str) -> None:
@@ -63,9 +65,9 @@ async def enqueue_workflow_run(job: WorkflowRunJob | str) -> None:
             return
         except Exception as exc:  # noqa: BLE001
             logger.warning("workflow_queue_enqueue_failed error=%s", str(exc))
-            if _fail_closed(settings):
+            if queue_fails_closed(settings):
                 raise RuntimeError("workflow queue enqueue failed; fail-closed") from exc
-    if _fail_closed(settings):
+    if queue_fails_closed(settings):
         raise RuntimeError("workflow queue unavailable; fail-closed")
     await _local_queue.put(payload)
 
@@ -215,9 +217,9 @@ async def dequeue_workflow_run(timeout_seconds: int = 5) -> str | None:
                     await asyncio.sleep(min(0.1, max(0, stop - time.monotonic())))
         except Exception as exc:  # noqa: BLE001
             logger.warning("workflow_queue_dequeue_failed error=%s", str(exc))
-            if _fail_closed(settings):
+            if queue_fails_closed(settings):
                 return None
-    if _fail_closed(settings):
+    if queue_fails_closed(settings):
         return None
     try:
         return await asyncio.wait_for(_local_queue.get(), timeout=max(0.01, timeout_seconds))

@@ -167,6 +167,8 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if self.path == "/_m2/hold":
             HOLD["armed"] = bool(body["armed"])
+            if HOLD["armed"]:
+                HOLD["engaged"].clear()  # So the next hold is known by its own write, not by an earlier one's.
             (HOLD["release"].clear if HOLD["armed"] else HOLD["release"].set)()
             return self.reply(200, {})
         if self.path == "/_m2/fault":
