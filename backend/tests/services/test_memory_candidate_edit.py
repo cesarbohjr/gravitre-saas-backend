@@ -126,6 +126,10 @@ async def test_approving_a_correction_retires_the_memory_it_replaces():
         "metadata": {"corrects_candidate_id": "c1", "corrects_memory_ids": ["m1"]},
     }
     client, _ = _client(correction)
+    candidates = client.table.side_effect or (lambda _name, made=client.table.return_value: made)
+    memories = MagicMock()
+    memories.select.return_value.eq.return_value.in_.return_value.eq.return_value.execute.return_value.data = [{"id": "m1"}]
+    client.table.side_effect = lambda name: memories if name == "agent_memories" else candidates(name)
     with (
         patch.object(service, "_client", return_value=client),
         patch.object(service, "_promote_candidate", return_value={"candidate_id": "c2", "memory_ids": ["m2"]}),

@@ -38,7 +38,7 @@ async def test_reject_excludes_from_future_candidacy():
         "candidate_type": "glossary",
         "content_fingerprint": fingerprint,
     }
-    rejected_rows = [{"content_fingerprint": fingerprint, "status": "rejected"}]
+    rejected_rows = [{"id": "cand-1", "content_fingerprint": fingerprint, "status": "rejected"}]
 
     def table(name):
         t = MagicMock()

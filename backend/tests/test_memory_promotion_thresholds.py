@@ -109,7 +109,7 @@ async def test_glossary_term_above_threshold_auto_promotes():
     ), patch.object(
         service,
         "_upsert_candidate",
-        return_value={"id": "cand-1", "metadata": {"term": "QBR", "departments": ["Marketing", "Sales"]}},
+        return_value={"id": "cand-1", "status": "auto_promoted", "metadata": {"term": "QBR", "departments": ["Marketing", "Sales"]}},
     ), patch.object(
         service,
         "_promote_candidate",
@@ -167,6 +167,7 @@ async def test_workflow_pattern_never_auto_promotes():
             provenance="v4:auto:workflow_pattern",
             expires_at=None,
             status_at_decision=MemoryPromotionStatus.AUTO_PROMOTED.value,
+            if_it_fails="pending_approval",
         )
 
 

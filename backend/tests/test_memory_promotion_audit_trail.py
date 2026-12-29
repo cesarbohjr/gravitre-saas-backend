@@ -93,7 +93,13 @@ async def test_promote_records_audit_per_memory():
 
             t.insert.side_effect = insert
         elif name == "memory_promotion_candidates":
-            t.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[{}])
+            def update(change):
+                chain = MagicMock()
+                chain.eq.return_value = chain
+                chain.execute.return_value = MagicMock(data=[{**candidate, **change}])
+                return chain
+
+            t.update.side_effect = update
         elif name == "org_glossary_terms":
             t.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[{}])
         return t
@@ -122,6 +128,7 @@ async def test_promote_records_audit_per_memory():
             provenance=AUTO_GLOSSARY_PROVENANCE,
             expires_at=service._now(),
             status_at_decision=MemoryPromotionStatus.AUTO_PROMOTED.value,
+            if_it_fails="pending_approval",
         )
     assert len(audit_calls) == 1
     assert audit_calls[0]["decision_reasoning"].startswith("Term QBR")

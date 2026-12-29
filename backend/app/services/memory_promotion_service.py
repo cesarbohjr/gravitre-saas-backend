@@ -6,8 +6,10 @@ import json
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
+from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.rag.embedding import get_embedding
@@ -25,6 +27,8 @@ MANUAL_OUTCOME_PROVENANCE = f"{V4_PROVENANCE_PREFIX}manual:outcome_pattern"
 MANUAL_DECISION_PROVENANCE = f"{V4_PROVENANCE_PREFIX}manual:decision_pattern"
 
 PENDING_MIN_FREQUENCY = 5
+# After this long, whoever was turning a candidate into a memory has stopped and someone else may.
+CLAIM_MINUTES = 15
 
 
 class MemoryPromotionStatus(str, Enum):
@@ -36,6 +40,9 @@ class MemoryPromotionStatus(str, Enum):
     WRITTEN = "written"
     EXPIRED = "expired"
     ROLLED_BACK = "rolled_back"
+
+
+CLAIMED = {MemoryPromotionStatus.AUTO_PROMOTED.value, MemoryPromotionStatus.APPROVED.value}
 
 
 class MemoryPromotionService:
@@ -147,6 +154,42 @@ class MemoryPromotionService:
         )
         return bool(rows)
 
+    def _save_if_unchanged(self, client: Any, row: dict[str, Any], change: dict[str, Any]) -> dict[str, Any] | None:
+        """Saves only if nobody has changed the candidate since ``row`` was read; None if somebody has.
+
+        The periodic check and people decide on the same candidates at the same time: whoever is second must not undo it.
+        """
+        asked = client.table("memory_promotion_candidates").update({**change, "updated_at": self._now().isoformat()}).eq("id", row["id"])
+        for column in ("status", "updated_at"):
+            if row.get(column) is not None:
+                asked = asked.eq(column, row[column])
+        saved = asked.execute().data
+        return saved[0] if saved else None
+
+    def _switch_off(self, client: Any, org_id: str, memory_ids: list[Any]) -> None:
+        client.table("agent_memories").update({"is_active": False}).eq("org_id", org_id).in_("id", [str(m) for m in memory_ids]).execute()
+
+    def _take(self, client: Any, row: dict[str, Any], change: dict[str, Any]) -> dict[str, Any] | None:
+        """``_save_if_unchanged``, after switching off what an earlier try to save this candidate left behind."""
+        left = (row.get("memory_ids") or []) if row.get("status") in CLAIMED else []
+        if left:
+            held = self._save_if_unchanged(client, row, {})  # From here on, that earlier try can't finish any more.
+            if held is None:
+                return None
+            self._switch_off(client, str(row["org_id"]), left)
+            row, change = held, {"memory_ids": [], **change}
+        return self._save_if_unchanged(client, row, change)
+
+    def _being_saved(self, row: dict[str, Any]) -> bool:
+        """Someone else is turning this candidate into a memory right now."""
+        if row.get("status") not in CLAIMED:
+            return False
+        try:
+            since = datetime.fromisoformat(str(row.get("updated_at")).replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        return self._now() - since < timedelta(minutes=CLAIM_MINUTES)
+
     def _upsert_candidate(
         self,
         client: Any,
@@ -163,7 +206,10 @@ class MemoryPromotionService:
         metadata: dict[str, Any],
         fingerprint_text: str | None = None,
     ) -> dict[str, Any]:
-        """``fingerprint_text`` identifies the candidate when its readable text doesn't (two workflows can share a name)."""
+        """``fingerprint_text`` identifies the candidate when its readable text doesn't (two workflows can share a name).
+
+        Gives nothing when it was turned down before, or somebody else is deciding on it.
+        """
         fingerprint = self.content_fingerprint(org_id, source_table, source_id, fingerprint_text or content)
         if self._is_rejected_fingerprint(client, org_id, fingerprint):
             return {}
@@ -192,6 +238,21 @@ class MemoryPromotionService:
             .data
             or []
         )
+        if not existing and source_table == "org_glossary_terms" and source_id:
+            # A term's text holds how often it was used, so it changes; the table keeps one candidate per term.
+            existing = (
+                client.table("memory_promotion_candidates")
+                .select("*")
+                .eq("org_id", org_id)
+                .eq("source_table", source_table)
+                .eq("source_id", source_id)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if existing and existing[0].get("status") == MemoryPromotionStatus.REJECTED.value:
+                return {}
         if existing:
             row = existing[0]
             if row.get("status") in {
@@ -200,15 +261,21 @@ class MemoryPromotionService:
                 MemoryPromotionStatus.ROLLED_BACK.value,
             }:
                 return row
-            updated = (
-                client.table("memory_promotion_candidates")
-                .update(payload)
-                .eq("id", row["id"])
-                .execute()
-            )
-            return updated.data[0] if updated.data else row
+            if self._being_saved(row):
+                return {}
+            edited = safe_normalize_stored_dict(row, key="metadata")
+            if edited.get("edited_by"):  # A person's wording stays.
+                payload["content"], payload["metadata"] = row["content"], {**edited, **metadata}
+            return self._take(client, row, payload) or {}
         payload["created_at"] = now
-        inserted = client.table("memory_promotion_candidates").insert(payload).execute()
+        try:
+            inserted = client.table("memory_promotion_candidates").insert(payload).execute()
+        except Exception as exc:
+            if getattr(exc, "code", None) != "23505":
+                raise
+            if source_table == "memory_correction":
+                raise ValueError("This memory already has a correction") from exc
+            return {}  # Another check has just added it.
         return inserted.data[0] if inserted.data else payload
 
     def _build_glossary_reasoning(
@@ -248,18 +315,19 @@ class MemoryPromotionService:
         *,
         org_id: str,
         agent_ids: list[str],
+        memory_ids: list[str],
         content: str,
         category: str,
         provenance: str,
         confidence: float,
         expires_at: datetime | None,
         editable: bool,
-    ) -> list[str]:
-        memory_ids: list[str] = []
+    ) -> None:
         text = content.strip()
         embedding = get_embedding(text, self.settings, org_id=org_id)
-        for agent_id in agent_ids:
+        for memory_id, agent_id in zip(memory_ids, agent_ids, strict=True):
             payload: dict[str, Any] = {
+                "id": memory_id,
                 "org_id": org_id,
                 "agent_id": agent_id,
                 "content": text,
@@ -268,13 +336,10 @@ class MemoryPromotionService:
                 "confidence": max(0, min(100, float(confidence))),
                 "editable": editable,
                 "embedding": embedding,
-                "is_active": True,
+                "is_active": False,  # Switched on as the last step, so a try that stops halfway leaves nothing in use.
                 "expires_at": expires_at.isoformat() if expires_at else None,
             }
-            inserted = client.table("agent_memories").insert(payload).execute()
-            if inserted.data:
-                memory_ids.append(str(inserted.data[0]["id"]))
-        return memory_ids
+            client.table("agent_memories").insert(payload).execute()
 
     def _record_audit(
         self,
@@ -322,53 +387,69 @@ class MemoryPromotionService:
         expires_at: datetime | None,
         decided_by: str | None = None,
         status_at_decision: str,
+        if_it_fails: str,
     ) -> dict[str, Any]:
+        """``candidate`` is claimed by the caller. If saving fails, nothing of it stays in use and it is ``if_it_fails`` again."""
         if promotion_path == "auto" and str(candidate.get("candidate_type") or "") != "glossary":
             raise ValueError("Only glossary candidates may be auto-promoted")
-        departments = set(candidate.get("metadata", {}).get("departments") or [])
-        if not departments and candidate.get("metadata", {}).get("term"):
-            departments = self._departments_for_term(
-                client, org_id, str(candidate["metadata"]["term"])
-            )
-        agent_ids = self._agents_for_departments(client, org_id, departments)
-        if not agent_ids:
-            raise ValueError("No agents found in associated departments for memory promotion")
-
-        memory_ids = self._write_memories(
-            client,
-            org_id=org_id,
-            agent_ids=agent_ids,
-            content=str(candidate["content"]),
-            category=str(candidate.get("memory_category") or "fact"),
-            provenance=provenance,
-            confidence=85.0 if promotion_path == "auto" else 95.0,
-            expires_at=expires_at,
-            editable=promotion_path != "auto",
-        )
-        for memory_id in memory_ids:
-            self._record_audit(
+        corrected = candidate.get("metadata", {}).get("corrects_memory_ids") or []
+        memory_ids: list[str] = []
+        try:
+            departments = set(candidate.get("metadata", {}).get("departments") or [])
+            if not departments and candidate.get("metadata", {}).get("term"):
+                departments = self._departments_for_term(
+                    client, org_id, str(candidate["metadata"]["term"])
+                )
+            if corrected:  # A correction goes to the agents that have what it corrects.
+                rows = client.table("agent_memories").select("agent_id").eq("org_id", org_id).in_("id", corrected).execute().data or []
+                agent_ids = list(dict.fromkeys(str(row["agent_id"]) for row in rows if row.get("agent_id")))
+            else:
+                agent_ids = self._agents_for_departments(client, org_id, departments)
+            if not agent_ids:
+                raise ValueError("No agents found in associated departments for memory promotion")
+            memory_ids = [str(uuid4()) for _ in agent_ids]
+            # Written down before the memories are, so whoever takes over after a stop finds them.
+            claimed = self._save_if_unchanged(client, candidate, {"memory_ids": memory_ids})
+            if claimed is None:
+                raise ValueError("This memory was just changed or decided. Refresh to see it")
+            candidate = claimed
+            self._write_memories(
                 client,
                 org_id=org_id,
-                memory_id=memory_id,
-                candidate_id=str(candidate.get("id")) if candidate.get("id") else None,
-                source_table=str(candidate.get("source_table") or ""),
-                source_id=str(candidate.get("source_id")) if candidate.get("source_id") else None,
-                promotion_path=promotion_path,
-                decision_reasoning=decision_reasoning,
-                threshold_snapshot=threshold_snapshot,
-                status_at_decision=status_at_decision,
-                decided_by=decided_by,
+                agent_ids=agent_ids,
+                memory_ids=memory_ids,
+                content=str(candidate["content"]),
+                category=str(candidate.get("memory_category") or "fact"),
+                provenance=provenance,
+                confidence=85.0 if promotion_path == "auto" else 95.0,
+                expires_at=expires_at,
+                editable=promotion_path != "auto",
             )
-
-        update_payload = {
-            "status": MemoryPromotionStatus.WRITTEN.value,
-            "memory_ids": memory_ids,
-            "updated_at": self._now().isoformat(),
-        }
-        if candidate.get("id"):
-            client.table("memory_promotion_candidates").update(update_payload).eq(
-                "id", candidate["id"]
-            ).execute()
+            for memory_id in memory_ids:
+                self._record_audit(
+                    client,
+                    org_id=org_id,
+                    memory_id=memory_id,
+                    candidate_id=str(candidate["id"]),
+                    source_table=str(candidate.get("source_table") or ""),
+                    source_id=str(candidate.get("source_id")) if candidate.get("source_id") else None,
+                    promotion_path=promotion_path,
+                    decision_reasoning=decision_reasoning,
+                    threshold_snapshot=threshold_snapshot,
+                    status_at_decision=status_at_decision,
+                    decided_by=decided_by,
+                )
+            client.table("agent_memories").update({"is_active": True}).eq("org_id", org_id).in_("id", memory_ids).execute()
+            if self._save_if_unchanged(client, candidate, {"status": MemoryPromotionStatus.WRITTEN.value}) is None:
+                raise ValueError("This memory was just changed or decided. Refresh to see it")
+        except Exception:
+            # If this fails too, the claim stays, and whoever takes it later switches off what is left.
+            if self._take(client, candidate, {"status": if_it_fails}):
+                raise
+            if not self._was_written(client, candidate, memory_ids):  # Somebody took over and doesn't know of these.
+                if memory_ids:
+                    self._switch_off(client, org_id, memory_ids)
+                raise
 
         if candidate.get("source_table") == "org_glossary_terms" and candidate.get("source_id"):
             client.table("org_glossary_terms").update(
@@ -377,7 +458,15 @@ class MemoryPromotionService:
 
         return {"candidate_id": candidate.get("id"), "memory_ids": memory_ids}
 
+    def _was_written(self, client: Any, candidate: dict[str, Any], memory_ids: list[str]) -> bool:
+        """The save went through although its answer never came."""
+        rows = client.table("memory_promotion_candidates").select("status,memory_ids").eq("id", candidate["id"]).limit(1).execute().data or []
+        return bool(memory_ids and rows and rows[0].get("status") == MemoryPromotionStatus.WRITTEN.value and rows[0].get("memory_ids") == memory_ids)
+
     async def evaluate_glossary_candidates(self, org_id: str) -> dict[str, Any]:
+        return await run_io(self._evaluate_glossary, org_id)
+
+    def _evaluate_glossary(self, org_id: str) -> dict[str, Any]:
         client = self._client()
         terms = (
             client.table("org_glossary_terms")
@@ -429,8 +518,8 @@ class MemoryPromotionService:
                     department_count=dept_count,
                     metadata=metadata,
                 )
-                if not candidate:
-                    skipped += 1
+                if candidate.get("status") != MemoryPromotionStatus.AUTO_PROMOTED.value:
+                    skipped += 1  # Turned down, already a memory, or someone else has it.
                     continue
                 try:
                     expires_at = self._now() + timedelta(days=self.AUTO_PROMOTED_TTL_DAYS)
@@ -444,6 +533,7 @@ class MemoryPromotionService:
                         provenance=AUTO_GLOSSARY_PROVENANCE,
                         expires_at=expires_at,
                         status_at_decision=MemoryPromotionStatus.AUTO_PROMOTED.value,
+                        if_it_fails=MemoryPromotionStatus.PENDING_APPROVAL.value,
                     )
                     auto_promoted += 1
                 except Exception as exc:  # noqa: BLE001
@@ -452,19 +542,6 @@ class MemoryPromotionService:
                         org_id,
                         term,
                         exc,
-                    )
-                    self._upsert_candidate(
-                        client,
-                        org_id=org_id,
-                        source_table="org_glossary_terms",
-                        source_id=str(term_row["id"]),
-                        candidate_type="glossary",
-                        content=content,
-                        memory_category="fact",
-                        status=MemoryPromotionStatus.PENDING_APPROVAL.value,
-                        frequency=frequency,
-                        department_count=dept_count,
-                        metadata=metadata,
                     )
                     pending += 1
             elif frequency >= PENDING_MIN_FREQUENCY:
@@ -494,6 +571,9 @@ class MemoryPromotionService:
 
     async def detect_workflow_pattern_candidates(self, org_id: str) -> list[dict[str, Any]]:
         """Minimal rule: same workflow failed 3+ times in the last 30 days."""
+        return await run_io(self._detect_workflow_patterns, org_id)
+
+    def _detect_workflow_patterns(self, org_id: str) -> list[dict[str, Any]]:
         client = self._client()
         since = (self._now() - timedelta(days=30)).isoformat()
         runs = (
@@ -554,6 +634,9 @@ class MemoryPromotionService:
 
     async def detect_successful_response_candidates(self, org_id: str) -> list[dict[str, Any]]:
         """Helpful feedback + quality score, grouped by normalized query (3+ times)."""
+        return await run_io(self._detect_successful_responses, org_id)
+
+    def _detect_successful_responses(self, org_id: str) -> list[dict[str, Any]]:
         client = self._client()
         rows = (
             client.table("user_query_patterns")
@@ -610,7 +693,7 @@ class MemoryPromotionService:
 
         outcome_service = get_outcome_attribution_service(self.settings)
         client = self._client()
-        agents = (
+        agents = await run_io(lambda: (
             client.table("agents")
             .select("id, name")
             .eq("org_id", org_id)
@@ -618,7 +701,7 @@ class MemoryPromotionService:
             .execute()
             .data
             or []
-        )
+        ))
         created: list[dict[str, Any]] = []
         for agent in agents:
             agent_id = str(agent.get("id") or "")
@@ -636,7 +719,8 @@ class MemoryPromotionService:
                 f"deal_amount changes in {win_rate:.0%} of {sample_size} observed cases "
                 f"(correlational only)."
             )
-            candidate = self._upsert_candidate(
+            candidate = await run_io(
+                self._upsert_candidate,
                 client,
                 org_id=org_id,
                 source_table="outcome_pattern",
@@ -674,7 +758,8 @@ class MemoryPromotionService:
             content = str(pattern.get("pattern_description") or "")
             if not content:
                 continue
-            candidate = self._upsert_candidate(
+            candidate = await run_io(
+                self._upsert_candidate,
                 client,
                 org_id=org_id,
                 source_table="decision_pattern",
@@ -697,7 +782,7 @@ class MemoryPromotionService:
     async def _load_recent_decisions(self, org_id: str) -> list[dict[str, Any]]:
         since = (self._now() - timedelta(days=30)).isoformat()
         client = self._client()
-        rows = (
+        return await run_io(lambda: (
             client.table("approvals")
             .select(
                 "id, type, priority, status, context, reviewed_at, "
@@ -710,8 +795,7 @@ class MemoryPromotionService:
             .execute()
             .data
             or []
-        )
-        return rows
+        ))
 
     def _detect_threshold_patterns(self, decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Threshold detection on structured approval fields, including numeric_value when present."""
@@ -838,7 +922,10 @@ class MemoryPromotionService:
         if candidate.get("status") == MemoryPromotionStatus.REJECTED.value:
             raise ValueError("Cannot approve a rejected candidate")
         if candidate.get("status") == MemoryPromotionStatus.WRITTEN.value:
+            await self._replace_corrected(client, candidate, org_id, approved_by_user_id)  # In case that failed the first time.
             return {"candidate_id": candidate_id, "memory_ids": candidate.get("memory_ids") or []}
+        if self._being_saved(candidate):
+            raise ValueError("This memory is being saved right now. Refresh to see it")
 
         candidate_type = str(candidate.get("candidate_type") or "")
         if candidate_type not in {
@@ -867,12 +954,12 @@ class MemoryPromotionService:
             "department_count": candidate.get("department_count"),
             "approved_by": approved_by_user_id,
         }
-        client.table("memory_promotion_candidates").update(
-            {"status": MemoryPromotionStatus.APPROVED.value, "updated_at": self._now().isoformat()}
-        ).eq("id", candidate_id).execute()
+        claimed = self._take(client, candidate, {"status": MemoryPromotionStatus.APPROVED.value})
+        if claimed is None:
+            raise ValueError("This memory was just changed or decided. Refresh to see it")
         result = self._promote_candidate(
             client,
-            candidate,
+            claimed,
             org_id=org_id,
             promotion_path="manual_approval",
             decision_reasoning=reasoning,
@@ -881,17 +968,22 @@ class MemoryPromotionService:
             expires_at=None,
             decided_by=approved_by_user_id,
             status_at_decision=MemoryPromotionStatus.APPROVED.value,
+            if_it_fails=MemoryPromotionStatus.PENDING_APPROVAL.value,
         )
-        # An approved correction replaces the memory it corrects.
-        metadata = safe_normalize_stored_dict(candidate, key="metadata")
-        for memory_id in metadata.get("corrects_memory_ids") or []:
+        await self._replace_corrected(client, candidate, org_id, approved_by_user_id)
+        return result
+
+    async def _replace_corrected(self, client: Any, candidate: dict[str, Any], org_id: str, user_id: str) -> None:
+        """An approved correction replaces the memory it corrects."""
+        corrected = safe_normalize_stored_dict(candidate, key="metadata").get("corrects_memory_ids") or []
+        if not corrected:
+            return
+        in_use = client.table("agent_memories").select("id").eq("org_id", org_id).in_("id", [str(m) for m in corrected]).eq("is_active", True)
+        for memory in in_use.execute().data or []:
             try:
-                await self.rollback_memory(
-                    str(memory_id), org_id, approved_by_user_id, "Replaced by a reviewed correction"
-                )
+                await self.rollback_memory(str(memory["id"]), org_id, user_id, "Replaced by a reviewed correction")
             except ValueError:
                 continue
-        return result
 
     async def edit_candidate(
         self,
@@ -938,8 +1030,9 @@ class MemoryPromotionService:
         metadata.setdefault("original_content", before)
         metadata["edited_by"] = edited_by_user_id
         metadata["edited_at"] = self._now().isoformat()
-        update = {"content": text, "metadata": metadata, "updated_at": self._now().isoformat()}
-        client.table("memory_promotion_candidates").update(update).eq("id", candidate_id).eq("org_id", org_id).execute()
+        update = {"content": text, "metadata": metadata}
+        if self._save_if_unchanged(client, candidate, update) is None:
+            raise ValueError("This memory was just changed or decided. Refresh to see it")
         from app.workflows.audit import write_audit_event
 
         write_audit_event(
@@ -1058,13 +1151,14 @@ class MemoryPromotionService:
         if not rows:
             raise ValueError("Promotion candidate not found")
         candidate = rows[0]
-        client.table("memory_promotion_candidates").update(
-            {
-                "status": MemoryPromotionStatus.REJECTED.value,
-                "rejection_reason": (reason or "").strip() or None,
-                "updated_at": self._now().isoformat(),
-            }
-        ).eq("id", candidate_id).execute()
+        if candidate.get("status") == MemoryPromotionStatus.WRITTEN.value:
+            raise ValueError("This is already a memory in use, so take it back instead of turning it down")
+        if self._being_saved(candidate):
+            raise ValueError("This memory is being saved right now. Refresh to see it")
+        if self._take(
+            client, candidate, {"status": MemoryPromotionStatus.REJECTED.value, "rejection_reason": (reason or "").strip() or None}
+        ) is None:
+            raise ValueError("This memory was just changed or decided. Refresh to see it")
         self._record_audit(
             client,
             org_id=org_id,
@@ -1161,6 +1255,10 @@ class MemoryPromotionService:
         )
 
     async def run_expiration_check(self, org_id: str) -> dict[str, Any]:
+        """In a thread: done on the event loop, one round over 50 workspaces kept every other request waiting."""
+        return await run_io(self._expire_due_memories, org_id)
+
+    def _expire_due_memories(self, org_id: str) -> dict[str, Any]:
         client = self._client()
         now = self._now()
         expired_count = 0
@@ -1224,9 +1322,11 @@ class MemoryPromotionService:
                     should_expire = True
 
             if should_expire:
-                client.table("agent_memories").update({"is_active": False}).eq(
+                switched_off = client.table("agent_memories").update({"is_active": False}).eq(
                     "id", memory_id
-                ).execute()
+                ).eq("is_active", True).execute().data
+                if not switched_off:  # Another check, or a person, was first.
+                    continue
                 self._record_audit(
                     client,
                     org_id=org_id,
@@ -1258,7 +1358,6 @@ class MemoryPromotionService:
         The existing list remains the source of tenant-authorized candidates.
         Counts-only consumers keep using list_candidates without inference.
         """
-        from app.core.io_pool import run_io
         from app.ml.model_catalog import infer_catalog_capability
 
         result = await run_io(self.list_candidates, org_id, **filters)

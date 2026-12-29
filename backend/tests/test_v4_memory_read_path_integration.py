@@ -68,10 +68,17 @@ def test_promotion_service_writes_with_v4_provenance():
                 return chain
 
             t.insert.side_effect = ins
+            t.update.side_effect = lambda change: (inserted.update(change), MagicMock())[1]
         elif name == "agent_memory_promotion_audit":
             t.insert.return_value.execute.return_value = MagicMock(data=[{"id": "audit-1"}])
         elif name == "memory_promotion_candidates":
-            t.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[{}])
+            def update(change):
+                chain = MagicMock()
+                chain.eq.return_value = chain
+                chain.execute.return_value = MagicMock(data=[{**candidate, **change}])
+                return chain
+
+            t.update.side_effect = update
         elif name == "org_glossary_terms":
             t.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[{}])
         return t
@@ -97,6 +104,7 @@ def test_promotion_service_writes_with_v4_provenance():
             provenance=AUTO_GLOSSARY_PROVENANCE,
             expires_at=service._now(),
             status_at_decision="auto_promoted",
+            if_it_fails="pending_approval",
         )
     assert inserted["provenance"] == AUTO_GLOSSARY_PROVENANCE
     assert inserted["is_active"] is True
