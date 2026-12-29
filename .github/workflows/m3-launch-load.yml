@@ -1,6 +1,6 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Third try: the burst's copied workflows get an active version, and the trial says which code held the event loop.
+# Fourth try: each copied workflow also gets its second row, and one is run before the clock starts.
 name: M3 launch load
 on:
   push:
