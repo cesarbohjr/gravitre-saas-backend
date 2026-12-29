@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.workflows.repository import get_supabase_client
 
@@ -80,7 +81,7 @@ class ExecutionMemoryService:
         min_score: float = 0.18,
     ) -> list[dict[str, Any]]:
         try:
-            resp = (
+            asked = (
                 self._client()
                 .table(self.TABLE)
                 .select("metadata, outcome_event, created_at, entity_id")
@@ -88,8 +89,8 @@ class ExecutionMemoryService:
                 .eq("entity_type", "execution_pattern")
                 .order("created_at", desc=True)
                 .limit(40)
-                .execute()
             )
+            resp = await run_io(asked.execute)
             rows = list(resp.data or [])
         except Exception as exc:  # noqa: BLE001
             logger.debug("execution_memory_query_skipped org_id=%s error=%s", org_id, exc)
@@ -147,7 +148,7 @@ class ExecutionMemoryService:
         writes — no canvas-specific parallel store.
         """
         try:
-            resp = (
+            asked = (
                 self._client()
                 .table(self.TABLE)
                 .select(
@@ -156,8 +157,8 @@ class ExecutionMemoryService:
                 .eq("org_id", org_id)
                 .order("created_at", desc=True)
                 .limit(40)
-                .execute()
             )
+            resp = await run_io(asked.execute)
             rows = list(resp.data or [])
         except Exception as exc:  # noqa: BLE001
             logger.debug("workflow_outcome_recall_skipped org_id=%s error=%s", org_id, exc)

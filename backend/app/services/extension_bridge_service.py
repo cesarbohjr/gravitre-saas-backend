@@ -13,6 +13,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from app.core.logging import get_logger
+from app.services.approval_notices import no_longer_waiting
 from app.services.catalog_write_authority import invoke_action_requires_write_approval
 from app.services.tool_service import invoke_tool, list_registered_actions
 from app.services.tool_types import ToolContext
@@ -1101,6 +1102,7 @@ def _execute_approved_extension_row(
         prior_context=prior_context,
         reviewer_id=reviewer_id,
     )
+    no_longer_waiting(ctx.client, org_id=org_id, entity_id=str(row["id"]))
     if pending.get("pending_type") == "execute_workflow":
         return _run_confirmed_extension_workflow(
             ctx,
@@ -1175,6 +1177,7 @@ def decide_extension_approval(
     ).eq("id", approval_id).eq("org_id", org_id).eq("status", "pending").execute()
     if not saved.data:  # Approved meanwhile, so it may have run.
         raise ValueError("Approval already resolved")
+    no_longer_waiting(ctx.client, org_id=org_id, entity_id=approval_id)
     return {"success": True, "status": "rejected", "approvalId": approval_id, "message": "Rejected. Nothing was run."}
 
 

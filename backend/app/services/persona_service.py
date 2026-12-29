@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.services.chat_dialogue_settings import load_chat_dialogue_settings
@@ -404,16 +405,14 @@ class PersonaService:
         if not user_id:
             return None
         try:
-            rows = (
+            asked = (
                 get_supabase_client(self.settings)
                 .table("user_preferences")
                 .select("preferred_persona")
                 .eq("user_id", user_id)
                 .limit(1)
-                .execute()
-                .data
-                or []
             )
+            rows = (await run_io(asked.execute)).data or []
             if rows:
                 pref = rows[0].get("preferred_persona")
                 return str(pref).strip() if pref else None

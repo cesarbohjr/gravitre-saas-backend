@@ -421,7 +421,7 @@ def test_reject_from_shared_queue_runs_nothing_and_drops_token(mock_run):
     )
     assert out["status"] == "rejected"
     mock_run.assert_not_called()
-    update = ctx.client.table.return_value.update.call_args.args[0]
+    update = ctx.client.table.return_value.update.call_args_list[0].args[0]  # The decision; the notices are settled after it.
     assert update["status"] == "rejected" and "confirmation_token" not in update["context"]
 
 

@@ -7,6 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.services.learning_confidence_service import get_learning_confidence_service
 from app.workflows.repository import get_supabase_client
@@ -66,17 +67,15 @@ class DomainOptimizationEngine:
             await self.evaluate_recommendations_for_org(org_id)
 
         try:
-            rows = (
+            asked = (
                 self._client()
                 .table(TABLE)
                 .select("*")
                 .eq("org_id", org_id)
                 .order("created_at", desc=True)
                 .limit(200)
-                .execute()
-                .data
-                or []
             )
+            rows = (await run_io(asked.execute)).data or []
         except Exception:  # noqa: BLE001
             rows = []
 

@@ -22,6 +22,7 @@ class TestObjectiveApproval(TestCase):
     def call(self, *, eligible=1, required=1, current=True, atomic="claimed",
              role_reason=None, objective=True, rejected=False, raw_count=None):
         self.events=[]
+        self.voted=[]
         self.run=dict(run_type="execute",status="pending",required_approvals=required,environment="staging")
         def add(tag, value=None): self.events.append((tag,value))
         def mark(*_,**kw): add("summary",kw["status"])
@@ -57,6 +58,7 @@ class TestObjectiveApproval(TestCase):
                    require_feature=lambda *_:None,get_plan_for_org=lambda *_:"control",
                    get_run_with_steps=lambda *_:self.run,
                    widen_to_member_role=lambda *_:"admin",get_user_role=lambda *_:"admin",
+                   no_longer_waiting=lambda *_,**kw: self.voted.append(kw["person"]),
                    has_capability=lambda *_:True,insert_run_approval=lambda **kw:add("individual",kw["status"]),
                    emit_execute_approval_recorded=lambda *_:None,
                    get_approval_counts=lambda *_:(raw_count if raw_count is not None else eligible,rejected),
@@ -84,12 +86,14 @@ class TestObjectiveApproval(TestCase):
     def test_red_green_individual_result_does_not_misreport_quorum(self):
         self.assertEqual(self.call(required=2)["approval_status"],"pending_approval")
         self.assertEqual(self.events,[("individual","approved")])
+        self.assertEqual(self.voted,["reviewer"])  # Only their own notice stops asking.
 
     def test_no_projection_when_reviewer_lost_eligibility_or_revision_changed(self):
         self.assertEqual(self.call(eligible=0,raw_count=1)["approval_status"],"pending_approval")
         self.assertEqual(self.events,[("individual","approved")])
         self.assertEqual(self.call(current=False)["reason"]["code"],"objective_revision_changed")
         self.assertEqual(self.events,[("individual","approved")])
+        self.assertEqual(self.voted,[])
 
     def test_atomic_hold_is_not_success_and_has_no_dispatch(self):
         self.assertEqual(self.call(atomic="reviewer_ineligible")["reason"]["code"],"reviewer_ineligible")

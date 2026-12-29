@@ -21,6 +21,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from app.core.logging import get_logger
+from app.services.approval_notices import no_longer_waiting, settle_leftovers
 from app.services.member_email_visibility import _all
 from app.services.objective_ticket_trigger import PLAY, _ticket_play
 from app.workflows.audit import write_audit_event
@@ -131,6 +132,7 @@ def _finish_rejection(client: Any, run: dict[str, Any], _now: datetime) -> str |
                                            "rejected_by": "not known: the server stopped before saving it"}):
             return None
         client.table("approvals").update({"status": "rejected"}).eq("run_id", run_id).eq("org_id", org).eq("status", "pending").execute()
+        no_longer_waiting(client, org_id=org, entity_id=run_id)
     ended = finalize_execution_outcome(client, org_id=org, status="cancelled", source="worker", actor_id=who, run_id=run_id,
                                approval_status="rejected", error_summary="Run rejected", notification_title="Run rejected",
                                notification_body="Approval rejected — run cancelled.", metadata={"path": ACTOR, "decision": "rejected"})
@@ -151,6 +153,7 @@ def _finish_approval_records(client: Any, before: str) -> int:
                 change = {"status": run["approval_status"], **({"reviewed_by": str(votes[0]["approver_id"]), "reviewed_at": votes[0]["created_at"]} if votes else {})}
                 done += len(client.table("approvals").update(change).eq("run_id", run["id"]).eq("org_id", run["org_id"])
                             .eq("type", "workflow").eq("status", "pending").execute().data or [])
+                no_longer_waiting(client, org_id=str(run["org_id"]), entity_id=str(run["id"]))
             except Exception as exc:  # noqa: BLE001  (one record must not keep the others waiting)
                 logger.warning("approval_record_recovery_failed run_id=%s error=%s", run["id"], type(exc).__name__)
     return done
@@ -186,4 +189,9 @@ def recover_interrupted_starts(client: Any, *, threshold_minutes: int, now: date
             did["approval_record_finished"] = closed
     except Exception as exc:  # noqa: BLE001
         logger.warning("approval_record_recovery_failed error=%s", type(exc).__name__)
+    try:
+        if settled := settle_leftovers(client, since, before):
+            did["approval_notice_settled"] = settled
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("approval_notice_recovery_failed error=%s", type(exc).__name__)
     return did

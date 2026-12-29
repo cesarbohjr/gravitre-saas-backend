@@ -221,6 +221,22 @@ def test_a_save_that_fails_at_any_call_leaves_nothing_in_use(pg, connect, monkey
     assert went_on
 
 
+def test_correcting_a_correction_also_replaces_what_that_one_left_in_use(pg, connect, monkeypatch):
+    set_up(pg, 7)
+    client = connect()
+    mine = service(monkeypatch, client)
+    monkeypatch.setattr("app.workflows.audit.write_audit_event", lambda *_a, **_k: True)
+    asyncio.run(mine.approve_candidate(candidate_id(client), ORG, BOSS))
+    second = asyncio.run(mine.request_correction(candidate_id(client), ORG, BOSS, "two"))
+    with monkeypatch.context() as broken:
+        broken.setattr(mine, "rollback_memory", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("down")))
+        with pytest.raises(RuntimeError):
+            asyncio.run(mine.approve_candidate(second["id"], ORG, BOSS))
+    third = asyncio.run(mine.request_correction(second["id"], ORG, BOSS, "three"))
+    asyncio.run(mine.approve_candidate(third["id"], ORG, BOSS))
+    assert [m["content"] for m in client.table("agent_memories").select("content").eq("is_active", True).execute().data] == ["three"]
+
+
 @pytest.mark.parametrize("then", ["approve", "reject", "check"])
 @pytest.mark.parametrize("first", ["approve", "check"])
 def test_a_try_that_was_taken_over_leaves_nothing_in_use(pg, connect, monkeypatch, first, then):
@@ -273,6 +289,26 @@ def test_a_correction_replaces_the_memory_for_the_same_agent(pg, connect, monkey
     asyncio.run(mine.approve_candidate(correction["id"], ORG, BOSS))  # Again, and now the old one goes.
     in_use = client.table("agent_memories").select("agent_id,content").eq("is_active", True).execute().data
     assert in_use == [{"agent_id": AGENT, "content": "QBR is the quarterly review"}]
+
+
+def test_an_agent_whose_memory_was_taken_away_does_not_get_it_back_with_a_correction(pg, connect, monkeypatch):
+    other = AGENT.replace("2", "5", 1)
+    set_up(pg, 7)
+    pg.psql(f"INSERT INTO public.agents VALUES ('{other}', '{ORG}', 'B', 'Sales');")
+    try:
+        client = connect()
+        mine = service(monkeypatch, client)
+        monkeypatch.setattr("app.workflows.audit.write_audit_event", lambda *_a, **_k: True)
+        asyncio.run(mine.approve_candidate(candidate_id(client), ORG, BOSS))
+        second = asyncio.run(mine.request_correction(candidate_id(client), ORG, BOSS, "two"))
+        asyncio.run(mine.approve_candidate(second["id"], ORG, BOSS))
+        third = asyncio.run(mine.request_correction(second["id"], ORG, BOSS, "three"))
+        pg.psql(f"DELETE FROM public.agent_memories WHERE agent_id = '{other}' AND is_active;")
+        asyncio.run(mine.approve_candidate(third["id"], ORG, BOSS))
+        in_use = client.table("agent_memories").select("agent_id,content").eq("is_active", True).execute().data
+        assert in_use == [{"agent_id": AGENT, "content": "three"}]
+    finally:
+        pg.psql(f"DELETE FROM public.agents WHERE id = '{other}';")
 
 
 def test_a_check_that_stopped_halfway_is_taken_up_again_later(pg, connect, monkeypatch):

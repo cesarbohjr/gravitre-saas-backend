@@ -21,6 +21,9 @@ def _claim_decision(client: Any, org_id: str, approval_id: str, reviewer_id: str
                .is_("reviewed_at", "null").execute().data or [])
     if not claimed:
         raise HTTPException(409, "Approval already being decided")
+    from app.services.approval_notices import no_longer_waiting
+
+    no_longer_waiting(client, org_id=org_id, entity_id=approval_id)
 
 
 async def decide_mcp_approval(
