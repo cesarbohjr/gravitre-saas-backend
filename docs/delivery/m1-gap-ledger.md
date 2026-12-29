@@ -4105,7 +4105,7 @@ Recommended: A. Prices are from search results on 2026-12-29 (AWS from a third-p
 
 Review 80 (independent AI reviewer): trial 26's numbers recomputed from the raw evidence and accepted, one sentence corrected; the first version of this plan rejected, and the control, the added ms, the single arm, the rule and the spending limit come from that.
 
-### M3A step 5: a source that stops working, one notice for its admins (2026-12-29) · OPEN until the two-server run
+### M3A step 5: a source that stops working, one notice for its admins (2026-12-29) · PROVEN on two servers with simulated devices
 
 **Found while tracing it.** The "Source needs attention" notice in Chat's guidance could never be made: it needed a signal of a kind nothing produces. It is removed; the suggestion in Chat stays. The one that does run is `notify_source_attention`, told by the source check to owners and admins. It is now the only one.
 
@@ -4116,3 +4116,7 @@ Review 80 (independent AI reviewer): trial 26's numbers recomputed from the raw 
 **Limits.** If a good check lands between two overlapping failed ones, an admin can hear twice. If a slow failed check saves after another server's good one, a failure that then goes on isn't told until a good check; the Sources page still shows it. If one admin's notice can't be saved and another's can, the first isn't tried again. A source checked rarely is told about one interval later. A person who switched the bell off for this gets no live message, but the notice is still saved in their list.
 
 Reviews 81 and 82 (independent AI reviewer): rejected with three faults, all fixed, then accepted.
+
+**Result on `bb7ae3bb`, tree `0470dd4e`:** [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885246) PASS, 33 of 33 (artifact 18169321168); [complete backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574884832), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574884781) PASS. A working source said nothing. Failing, it was told once to the owner's two devices and saved once for each admin, also when both servers told it at the same moment after a simulated stop. A member, another workspace and an admin with the bell off for it heard nothing live. Working again, it was read on both devices; the second failure was told anew, and deleting the source settled it. The run also repeats the page process's access proof on this commit.
+
+**Still open in step 5:** a notice on real Web, Desktop and phone devices, speech (M3C), email in a real inbox, and an operator problem shown on the full stack (tested on stand-ins and a real local database so far).
