@@ -1,8 +1,9 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Twenty-third trial: one build, four machines. The same build has given 1.33 and 1.84. How much of the slowdown does the amount
-# of processor work explain? After everything scored, the same page reads run beside unrelated work of the burst's size (M2_CONTROL).
-# The control is reported and never scored. The 1.50x limit and every other mark are unchanged and still judged in each run.
+# Twenty-fourth trial, one build. Does it help quiet pages if a second server of the same build answers page reads and nothing else?
+# Each machine runs the scored profile first, with one server, as always. After the marks, it repeats the idle part and the burst
+# four times: pages apart, together, together, apart (M2_PAGES_APART). So both ways are compared on one machine. That part is
+# reported and never scored. The 1.50x limit and every other mark are unchanged.
 # The scheduled source check is timed to fall in the steady part, not in either part whose p95 are compared.
 name: M3 launch load
 on:
@@ -52,7 +53,7 @@ jobs:
       - name: Run the journey
         env:
           M2_CHAT: live
-          M2_CONTROL: '1'
+          M2_PAGES_APART: '1'
         run: bash scripts/ci/m2/run.sh launch 3
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
