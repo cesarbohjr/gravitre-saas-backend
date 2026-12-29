@@ -1,4 +1,4 @@
-"""Email the person who runs the platform about what only they can settle, so nobody has to be looking at the admin page.
+"""Tell the person who runs the platform, by email and in their notifications, about what only they can settle, so nobody has to be looking at the admin page.
 
 Each problem is emailed once, and again while it stays open. The email holds IDs and counts, never customer content.
 If it can't be sent, nothing is marked as told and the next check tries again.
@@ -8,7 +8,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import html
+from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from app.config import Settings
@@ -80,10 +82,25 @@ def _note(client: Any, keys: list[str], change: dict[str, str]) -> None:
 
 
 def tell_the_operator(client: Any, settings: Settings) -> int:
-    """Email what is open and not yet told. Returns how many problems the email covered."""
+    """Email what is open and not yet told, then show it in their notifications. Returns how many problems the email covered."""
+    looked_at = datetime.now(timezone.utc)
+    problems = {problem.key: problem for problem in open_problems(client)}
+    try:
+        return _email(client, settings, problems)
+    finally:
+        try:
+            from app.services.operator_bell import ring_the_operators
+
+            sources = Counter(key.split(":")[0] for key in problems)
+            whole = "unreadable" not in sources and max(sources.values(), default=0) < _NEWEST
+            ring_the_operators(client, {key: problem.what for key, problem in problems.items()}, whole, looked_at)
+        except Exception as exc:  # noqa: BLE001 - the email is what must not be missed
+            logger.warning("operator_bell_failed error=%s", type(exc).__name__)
+
+
+def _email(client: Any, settings: Settings, problems: dict[str, Problem]) -> int:
     from app.services.notification_email_service import _app_base_url, _send_email
 
-    problems = {problem.key: problem for problem in open_problems(client)}
     if not problems:
         return 0
     addresses = operator_addresses(settings)

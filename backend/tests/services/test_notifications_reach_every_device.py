@@ -266,7 +266,8 @@ def test_read_and_dismissed_are_told_after_they_are_saved(monkeypatch):
     routes.archive_notification("n-1", who, "org", None)
     routes.delete_notification("n-1", who, "org", None)
     assert said == ["saved", ("org", "ana", "n-1", "read"), "saved", ("org", "ana", None, "read"),
-                    "saved", ("org", "ana", "n-1", "archived"), "saved", ("org", "ana", "n-1", "deleted")]
+                    "saved", ("org", "ana", "n-1", "archived"),
+                    "saved", "saved", ("org", "ana", "n-1", "deleted")]  # First it asks whether this one must be kept.
 
 
 class Chain:

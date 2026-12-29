@@ -4033,3 +4033,13 @@ The founder asked for one bounded experiment. The process is built (`GRAVITRE_SE
 **Also measured, not judged:** at the very end the page process is killed and started again, to see how long page reads fail. Nothing sends them to the main server meanwhile; that isn't built.
 
 Reviews 76 and 77 (independent AI reviewer): the harness and the first version of this rule were rejected, tightened, then accepted.
+
+### M3A step 5: what only the platform's people can settle now shows in their notifications (2026-12-29) · IMPLEMENTED and tested locally, OPEN until CI
+
+Held charges, refunds due, billing alerts and queue trouble went by email only. Each open one is now also saved through `emit_notification` for every platform administrator (`backend/app/services/operator_bell.py`), so it is told to their open devices, read and dismissed like any other notification. One notice per problem and person each time it opens; read when settled; dismissed ones stay dismissed; deleted when the person loses the role. The email goes first and is unchanged. Nobody else can read them: the routes and the table's rule both go by person.
+
+**Limits.** It shows in the administrator's default workspace only; one without a workspace gets the email only. The wording isn't updated while it stays open. After losing the role a person can see theirs until the next check, five minutes later while that schedule runs. Clients are simulated; no email reached a real inbox.
+
+**Correction:** the entry "one notification, the same on every device" lists approval notices without a stable identity as open. They have had one since "approval notices, memories and learning counts". Still open from that list: a proactive signal shown end to end on the full stack, and spoken notices (M3C).
+
+Reviews 78 and 79 (independent AI reviewer): rejected twice, four faults fixed; the last fix was accepted in advance on condition of its test, which passes.

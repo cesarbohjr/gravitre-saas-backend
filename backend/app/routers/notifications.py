@@ -257,6 +257,14 @@ def delete_notification(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     user_id = _user["user_id"]
     client = shared_service_client(settings, create_client)
+    from app.services.operator_bell import KIND
+
+    # Its problem is still open, and with the row gone the next check would show it again.
+    kept = _execute(client.table("notifications").update({"is_archived": True}).eq("id", notification_id).eq("org_id", org_id)
+                    .eq("user_id", user_id).eq("entity_type", KIND))
+    if kept is not None and kept.data:
+        tell(org_id, user_id, notification_id, "archived")
+        return {"ok": True}
     _execute(
         client.table("notifications")
         .delete()
