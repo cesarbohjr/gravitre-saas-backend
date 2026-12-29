@@ -250,6 +250,51 @@ def probe(url: str, table_and_row: str, path: str) -> None:
             write({"at": time.time(), "database_probe_s": round(now() - began, 5), "status": answer.status_code})
 
 
+def layers(url: str, table_and_row: str, path: str) -> None:
+    """The same row, over and over, by each way in: straight from Postgres, from its REST server, and from the gateway before that.
+    Also a small write forced to disk, and how many wait for one of the REST server's connections. Which of them slows down when pages do?
+
+    One after another in a changing order, so none always follows another. ``round`` ties one round's answers together."""
+    import re
+    import subprocess
+
+    import httpx
+    import psycopg
+
+    where = subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", "supabase_rest_stack"],
+                           capture_output=True, text=True).stdout.split()
+    table, row = table_and_row.split("?")[0], table_and_row.rsplit("eq.", 1)[1]
+    key, scratch = os.environ["M2_PROBE_KEY"], open(path + ".disk", "wb", buffering=0)  # noqa: SIM115
+    with (httpx.Client(trust_env=False, headers={"apikey": key, "Authorization": f"Bearer {key}"}, timeout=10) as client, open(path, "a", buffering=1) as out,
+          psycopg.connect(os.environ["M2_PROBE_DB"], autocommit=True, options="-c default_transaction_read_only=on") as db):
+        def disk() -> None:
+            scratch.seek(0)
+            scratch.write(b"x" * 8192)
+            os.fsync(scratch.fileno())
+        ways = {"postgres": lambda: db.execute(f"SELECT to_jsonb(t) FROM {table} t WHERE id = %s", (row,)).fetchall(),
+                "gateway": lambda: client.get(f"{url}/rest/v1/{table_and_row}").raise_for_status(), "disk": disk,
+                **({"rest": lambda: client.get(f"http://{where[0]}:3000/{table_and_row}").raise_for_status()} if where else {})}
+        names, turn = list(ways), 0
+        while True:
+            time.sleep(EVERY)
+            turn += 1
+            told: dict = {"at": time.time(), "round": turn}
+            for name in names[turn % len(names):] + names[:turn % len(names)]:
+                began = now()
+                try:
+                    ways[name]()
+                    told[name] = round(now() - began, 5)
+                except Exception as exc:  # noqa: BLE001 - said, and the others go on
+                    told.setdefault("failed", {})[name] = f"{type(exc).__name__}: {exc}"[:120]
+            if where and turn % 5 == 0:
+                try:
+                    said = client.get(f"http://{where[0]}:3001/metrics").text
+                    told["pool"] = {k: float(v) for k, v in re.findall(r"^pgrst_db_pool_(\w+) ([\d.e+]+)$", said, re.M)}
+                except httpx.HTTPError as exc:
+                    told["pool"] = type(exc).__name__
+            out.write(json.dumps(told) + "\n")
+
+
 PARTS = ("thread_wait_s", "back_on_loop_s", "connection_wait_s", "database_wait_s", "database_cpu_s", "thread_cpu_s", "in_thread_s", "off_loop_s", "database_calls")
 
 
@@ -288,3 +333,5 @@ def told(paths: list, phases: dict[str, tuple[float, float]]) -> dict:
 
 if __name__ == "__main__" and sys.argv[1] == "probe":
     probe(*sys.argv[2:])
+if __name__ == "__main__" and sys.argv[1] == "layers":
+    layers(*sys.argv[2:])

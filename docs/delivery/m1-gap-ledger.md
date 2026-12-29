@@ -3916,3 +3916,38 @@ No failed request, 313 runs started and kept, 36 approved changes made once each
 | Anything else | Can't tell |
 
 "Worth proposing" is not a pass. The marks with one server stand as scored. Two servers would need scored runs of their own, the full hour, and a check of what each process keeps only in its own memory.
+
+### Trial 24 (2026-12-29) · NOT PASSED (three of four missed) · pages on a server of their own: about half the slowdown gone, still not enough
+
+[Run 52526577365](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52526577365) on `21747ce3`, tree `c4db0762`; the same product code as `6665f8df`. Every sample kept.
+
+**Scored, one server, unchanged profile:**
+
+| Machine | Slowdown (≤1.50×) | Quiet reads alone → in the burst p95 ms | All reads in the burst p99 ms | Simple / evidence text useful p95 s | Approval → verified result p95 s |
+|---|---|---|---|---|---|
+| 1, AMD 7763 | **1.87** | 39 → 73 | 113 | 2.60 / 5.25 | 0.65 |
+| 2, AMD 9V74 | **1.80** | 40 → 72 | 123 | 3.02 / 5.97 | 1.33 |
+| 3, Intel | 1.30 | 33 → 43 | 76 | 2.37 / 4.86 | 0.54 |
+| 4, AMD 7763 | **1.78** | 41 → 73 | 143 | 2.62 / 5.26 | 0.65 |
+
+No failed request, 313 runs started and kept, 36 approved changes made once each, every other mark met on all four.
+
+**Not scored, four repeats on each machine** (apart, together, together, apart; all 16 count: no source check, nothing late or failed, 240 runs started and completed in each, every GET where it should go):
+
+| Machine | Ratio apart | Ratio together | Mean burst p95 ms apart / together | Slowdown removed | Simple / evidence useful p95, apart ÷ together | Start p95, apart ÷ together: everybody's / the busy workspace's 200 |
+|---|---|---|---|---|---|---|
+| 1 | 1.42, **1.62** | **2.05**, **1.98** | 66 / 84 | 49% | 0.96 / 0.99 | 1.09 / 0.88 |
+| 2 | 1.46, **1.74** | **1.93**, **2.66** | 61 / 93 | 54% | 0.96 / 0.98 | 0.95 / 1.38 |
+| 3 | 1.29, 1.19 | 1.41, 1.26 | 40 / 46 | 28% | 0.95 / 0.97 | 0.93 / 0.99 |
+| 4 | **1.59**, 1.50 | **1.95**, **2.10** | 64 / 84 | 47% | 0.95 / 0.98 | 1.09 / 0.87 |
+| **Mean** | **1.48** | **1.92** | | | 0.96 / 0.98 | 1.01 / 1.03 |
+
+**Under the rule set before the run: can't tell, so not "worth proposing".** "Apart" was better on all four machines, in ratio and milliseconds, and removed over a third on three; three machines missed without it. But three of its eight bursts were over 1.50 (1.62, 1.74, 1.59), and on machine 2 the busy workspace's own starts were 38% slower. That machine was drifting: those starts rose in every repeat (p95 0.23, 0.38, 0.48, 0.95 s) and Chat was slowest in the last too, so this neither blames nor clears "apart". The rule means both lanes of starts.
+
+**What stands:** within one machine, pages apart removes about half of the slowdown where there is one, and Chat was not slower on average on any machine (0.95 to 0.99). It is the first change measured to do so. It doesn't bring the slower machines within 1.50× by itself. With one server the build misses on most of them: over trials 23 and 24 it passed 4 of 8 scored runs, 3 of 3 on Intel and 1 of 5 on AMD. Repeating until a fast machine comes up would be choosing the result, so the hour isn't started.
+
+**Where the rest is (review 72).** With pages apart, a program outside the API was slowed as much as before, and the slowest pages no longer waited longer per question than it did. So the half that went was waiting inside the API's process. Most of what remains is waiting for database answers, in something both share: the database, its REST server or the machine; which one isn't known.
+
+**What the rig adds.** In the scored burst on the AMD machines 1.37 to 1.48 of 4 cores were busy: the API's programs 0.50 to 0.55, the database side (Postgres, its REST server, the gateway, Docker) about 0.7, the load generator 0.04, the stand-ins at most 0.02. So what the API really shares its processors with is the database side; moving the load generator away would change almost nothing. In use, the API and its database run on different hosts. How much that sharing adds isn't known: trial 23's control couldn't settle it.
+
+**Next: trial 25, which layer slows down.** The same run, plus one more reporter during the four unscored repeats. Every tenth of a second it asks for one row straight from Postgres, from its REST server and through the gateway, in changing order, makes an 8 KB write to disk, and notes how many wait for one of the REST server's connections. **Read as set now:** for each layer, how much later its answers come (p95) in the bursts with pages apart than in those repeats' idle parts, on the machines whose "apart" ratio is highest. The first layer, from the disk up, that carries at least half of the gateway's delay on at least three machines is the one to work on. If none does, that is what is written.

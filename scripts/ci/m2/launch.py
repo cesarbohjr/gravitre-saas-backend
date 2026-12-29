@@ -265,10 +265,10 @@ def chat_path(cases: list[dict], since: float, lines: int) -> dict:
     return {**out, "gave_way": {**j.spread(gave), "chats_that_did": sum(n > 0 for n in gave)}}
 
 
-def outside(case: dict) -> subprocess.Popen:
+def outside(case: dict, what: str = "probe") -> subprocess.Popen:
     """Asks the same database over and over, without the API in between."""
-    return subprocess.Popen([sys.executable, str(Path(__file__).with_name("stages.py")), "probe", j.CONFIG["API_URL"],
-                             f"goals?select=*&id=eq.{case['goal']}", str(j.OUT / "probe.jsonl")], env={**os.environ, "M2_PROBE_KEY": j.CONFIG["SERVICE_ROLE_KEY"], "M2_PROBE_DB": j.CONFIG["DB_URL"]})
+    return subprocess.Popen([sys.executable, str(Path(__file__).with_name("stages.py")), what, j.CONFIG["API_URL"],
+                             f"goals?select=*&id=eq.{case['goal']}", str(j.OUT / f"{what}.jsonl")], env={**os.environ, "M2_PROBE_KEY": j.CONFIG["SERVICE_ROLE_KEY"], "M2_PROBE_DB": j.CONFIG["DB_URL"]})
 
 
 def launch(stack, minutes: float) -> None:
@@ -425,12 +425,13 @@ def launch(stack, minutes: float) -> None:
     finally:  # Also when a mark was missed. It adds to the evidence and changes no mark.
         if os.environ.get("M2_PAGES_APART") and minutes < 60 and PROCESSES == 1:
             apart = result["pages_apart"] = {"order": ORDER, "bursts": []}
-            probe = outside(quiet[0])
+            probes = [outside(quiet[0]), outside(quiet[0], "layers")]
             try:
                 pages_apart(stack, people, quiet, loud, burst, apart["bursts"])
             except BaseException as broke:  # noqa: BLE001
                 apart["broke"] = f"{type(broke).__name__}: {broke}"[:300]
-            probe.terminate()
+            for probe in probes:
+                probe.terminate()
             j.PAGES.clear()
             j.save()
 
