@@ -4,6 +4,7 @@
 # Now also with the time of each routing and context step (ECO-002, ECO-003), from the timers the product already has.
 # And with one document for everybody and one restricted to a department: at the end the same question is asked by a member of
 # that department, who must get both, and by one outside it, who must get only the first; by meaning and then by word.
+# Second run with this: the first never searched by word, because the setting for it did not reach the server.
 # This time with production's Chat settings: every earlier run left the live Chat path off, and production has it on.
 name: Speed scorecard
 on:

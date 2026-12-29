@@ -62,6 +62,8 @@ def test_signed_workspace_aggregate_lifecycle(mock_settings, tmp_path):
     INSERT INTO rag_chunk_outcomes SELECT '{org}', doc, i::text, doc='b' FROM generate_series(1,10) i
         CROSS JOIN (VALUES ('a'),('b'),('c')) docs(doc);
     {migration.read_text()}
+    CREATE FUNCTION rag_reader(p_org_id uuid, p_user_id uuid DEFAULT NULL) RETURNS jsonb LANGUAGE sql AS -- Without an answer to who may read, nothing is cached.
+        $$ SELECT '{{"readable": [], "everything": false, "version": "1"}}'::jsonb $$;
     GRANT INSERT ON audit_events, audit_logs TO service_role;
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO service_role;
     GRANT UPDATE(settings, private_outcome_consent) ON organizations TO service_role;

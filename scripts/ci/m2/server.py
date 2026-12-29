@@ -21,7 +21,7 @@ from pathlib import Path
 
 KEEP = {k: os.environ.get(k) for k in (
     "SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_JWT_SECRET", "OPENAI_API_KEY",
-    "REDIS_URL", "VOICE_DEEP_ACK_SECONDS")}
+    "REDIS_URL", "VOICE_DEEP_ACK_SECONDS", "VOYAGE_EMBEDDING_ENABLED", "VOYAGE_API_KEY")}
 if os.environ.get("M2_TWO_STEP_PLAY"):  # Before anything has read the catalog.
     import two_step_play
 

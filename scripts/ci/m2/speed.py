@@ -94,7 +94,7 @@ def text(case: dict, kind: str, trace: bool = True) -> dict:
     try:
         with httpx.stream("POST", j.server() + "/api/assistant/chat", timeout=30, trust_env=False,
                           headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"], "x-request-id": request},
-                          json={"messages": [{"role": "user", "content": (SIMPLE if kind == "simple" else j.ASK) + case.get("more", "")}],
+                          json={"messages": [{"role": "user", "content": case.get("ask") or (SIMPLE if kind == "simple" else j.ASK) + case.get("more", "")}],
                                 "conversation_id": str(uuid4()), "org_id": case["org"]}) as answer:
             out["status"] = answer.status_code
             for line in answer.iter_lines():
@@ -280,21 +280,23 @@ def quiet_model() -> None:
 def who_reads(case: dict) -> dict:
     """The same question, word for word, from two ordinary members: first one of the restricted document's department, who may read
     it, then one who isn't and may not. That order, so anything kept from the first answer would show in the second. By meaning
-    and, with that down, by word; each with its own question, so the second can't use what the first kept."""
+    and, with that down, by word; each with its own question, so the second can't use what the first kept. Both are worded as one
+    plain question: "Keep it brief" made the product ask what "it" was."""
     insider, member = j.person("member"), j.person("member")
     with psycopg.connect(j.CONFIG["DB_URL"]) as db:
         for who in (insider, member):
             db.execute("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, 'member')", (case["org"], who["id"]))
     let_in(case, insider)
     out: dict = {}
-    for search, fault, more in (("by_meaning", None, " Keep it brief."), ("by_word", "no_embeddings", " Use a few words.")):
+    for search, fault, ending in (("by_meaning", None, "so far?"), ("by_word", "no_embeddings", "now?")):
         j.http.post(f"{j.STUB}/_m2/fault", json={"mode": fault})
         for name, who in (("insider", insider), ("member", member)):
             quiet_model()
             began, seen = time.time(), len(logged())
-            answer = text({**case, "requester": who, "more": more}, "evidence", trace=False)
+            answer = text({**case, "requester": who, "ask": f"{j.ASK[:-1]} {ending}"}, "evidence", trace=False)
             quiet_model()
-            out[f"{search}, {name}"] = {**papers(began), "answered": answer["good"], "searches_by_word_only": searches(logged()[seen:])["rag dimension mismatch"]}
+            failed = searches(logged()[seen:])
+            out[f"{search}, {name}"] = {**papers(began), "answered": answer["good"], "said": answer["said"], "failed": failed, "searches_by_word_only": failed["rag dimension mismatch"]}
     j.http.post(f"{j.STUB}/_m2/fault", json={"mode": None})
     return out
 
