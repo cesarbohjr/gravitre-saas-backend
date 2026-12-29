@@ -56,6 +56,8 @@ def typed_should_stream_live_deltas(
 
     if should_force_live_connector_pipeline(text):
         return False
+    if (classification or {}).get("requires_action"):  # The other path may still have to answer it.
+        return False
     # A draft or offer waiting for a yes keeps the whole-reply path, except
     # for a workspace question that is not about it ("What changed in my
     # workspace since yesterday?"), which LIVE answers on its own.

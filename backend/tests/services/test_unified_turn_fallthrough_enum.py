@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from app.services.unified_turn_classical_fallback import (
-    _MESSAGE_TOOL_SSE_PATTERNS,
     message_requires_classical_tool_sse,
     should_defer_unified_turn_live_to_classical,
 )
@@ -95,25 +94,25 @@ _PATTERN_CASES: list[tuple[str, str, bool]] = [
     (r"connectors.*connected", "hello there", False),
     (r"what connectors", "what connectors do we have", True),
     (r"what connectors", "connectors maybe later", False),
-    (r"getconnectorstatus", "getConnectorStatus please", True),
+    (r"getconnectorstatus", "getConnectorStatus please", False),
     (r"getconnectorstatus", "connector status please", False),
-    (r"refund policy", "What is the refund policy?", True),
+    (r"refund policy", "What is the refund policy?", False),
     (r"refund policy", "policy about shipping", False),
-    (r"internal knowledge", "internal org knowledge on X", True),
+    (r"internal knowledge", "internal org knowledge on X", False),
     (r"internal knowledge", "external wiki", False),
-    (r"fictional subsidiary", "fictional subsidiary Acme", True),
+    (r"fictional subsidiary", "fictional subsidiary Acme", False),
     (r"fictional subsidiary", "real subsidiary", False),
-    (r"zephyr dynamics", "Zephyr Dynamics facts", True),
+    (r"zephyr dynamics", "Zephyr Dynamics facts", False),
     (r"zephyr dynamics", "dynamics of growth", False),
-    (r"outline.*plan.*tools", "outline a plan before tools", True),
+    (r"outline.*plan.*tools", "outline a plan before tools", False),
     (r"outline.*plan.*tools", "outline my day", False),
-    (r"plan.*before.*tools", "plan before tools please", True),
+    (r"plan.*before.*tools", "plan before tools please", False),
     (r"plan.*before.*tools", "plan the picnic", False),
-    (r"post slack message", "post a slack message to #ops", True),
+    (r"post slack message", "post a slack message to #ops", False),
     (r"post slack message", "slack is useful", False),
-    (r"create apollo contact list", "create an apollo contact list", True),
+    (r"create apollo contact list", "create an apollo contact list", False),
     (r"create apollo contact list", "apollo pricing", False),
-    (r"searchknowledgebase", "SearchKnowledgeBase refund", True),
+    (r"searchknowledgebase", "SearchKnowledgeBase refund", False),
     (r"searchknowledgebase", "search knowledge base", False),
 ]
 
@@ -124,12 +123,17 @@ def test_defer_pattern_matrix(label: str, message: str, expected: bool):
     assert message_requires_classical_tool_sse(message) is expected
 
 
-def test_f2_removed_bare_vendor_patterns_absent():
-    sources = "\n".join(p.pattern for p in _MESSAGE_TOOL_SSE_PATTERNS)
-    assert r"\bapollo\b" not in sources
-    assert r"\bslack\b" not in sources
-    assert r"\bcontact lists?\b" not in sources
-    assert r"\bknowledge base\b" not in sources
+@pytest.mark.parametrize("one,other", [
+    ("What is our refund policy?", "What is our returns policy?"),
+    ("Outline a plan before you use any tools", "Sketch the steps before you use any tools"),
+    ("Tell me about Zephyr Dynamics", "Tell me about Contoso"),
+])
+@pytest.mark.parametrize("said", [True, False, None])
+def test_two_wordings_of_one_request_take_one_path(one, other, said):
+    paths = {should_defer_unified_turn_live_to_classical(
+        mode_key="agent", outcome_kind="knowledge_boundary", message=message, classification={"requires_action": True}, needs_tool_sse=said)
+        for message in (one, other)}
+    assert paths == {bool(said)}
 
 
 def test_needs_tool_sse_structured_defer():

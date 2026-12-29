@@ -1198,7 +1198,9 @@ def _build_stream(
                     visualization=intelligence_hub_visualization,
                 )
             )
-        if not spoken_mode:
+        from app.services.tier0_cache import may_be_said_again
+
+        if not spoken_mode and may_be_said_again(complete.tool_results if complete else None):
             from app.services.intent_gateway import response_cache_put
 
             response_cache_put(org_id, conversation_id, user_text, assistant_text, suggestions)

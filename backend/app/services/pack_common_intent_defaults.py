@@ -435,9 +435,9 @@ def apply_pack_common_defaults(
     # instead of arriving as a one-word-from-execution approval prompt.
     if getattr(plan, "destructive", False) and not LIST_CREATE_INTENT.search(message or ""):
         logger.warning(
-            "pack_defaults_withheld_unrequested_destructive action=%s message=%r",
+            "pack_defaults_withheld_unrequested_destructive action=%s message_chars=%s",
             action,
-            (message or "")[:120],
+            len(message or ""),
         )
         return plan
 

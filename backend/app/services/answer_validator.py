@@ -236,7 +236,7 @@ async def validate_grounded_answer(
                 parsed = None
                 fallthrough_reason = f"json_decode_error:{type(exc).__name__}"
                 logger.warning(
-                    "answer validation unparseable org_id=%s raw=%r", org_id, raw[:200]
+                    "answer validation unparseable org_id=%s reply_chars=%s", org_id, len(raw)
                 )
             if parsed is not None:
                 confidence = float(parsed.get("confidence") or 0.0)
@@ -256,7 +256,7 @@ async def validate_grounded_answer(
         else:
             fallthrough_reason = "no_json_in_response" if raw.strip() else "empty_response"
             logger.warning(
-                "answer validation no-json org_id=%s raw=%r", org_id, raw[:200]
+                "answer validation no-json org_id=%s reply_chars=%s", org_id, len(raw)
             )
     except Exception as exc:  # noqa: BLE001
         fallthrough_reason = f"model_error:{type(exc).__name__}"

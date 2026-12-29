@@ -97,7 +97,7 @@ from app.services.intelligence_engine_settings import (
     validation_enabled_for_mode,
 )
 from app.services.performance_tier import TIER_0, mode_to_tier
-from app.services.tier0_cache import get_tier0_answer, set_tier0_answer
+from app.services.tier0_cache import get_tier0_answer, may_be_said_again, set_tier0_answer
 from app.services.latency_tracking import log_pipeline_latency
 from app.services.org_context_service import get_org_context_service
 from app.services.plan_resolution_service import PlanResolutionRequest, resolve_plan
@@ -6894,7 +6894,7 @@ class AgentIntelligence:
             else None,
         )
 
-        if tier0_enabled(engine_settings) and full_content.strip() and tier0_source_epoch is not None:
+        if tier0_enabled(engine_settings) and full_content.strip() and tier0_source_epoch is not None and may_be_said_again(tool_results):
             await set_tier0_answer(
                 active_settings,
                 org_id=org_id,

@@ -11,7 +11,9 @@ import { getSupabasePublicUrl } from "@/lib/supabase/url"
 
 function buildRedirectUrl(request: NextRequest, next: string): URL {
   const origin = getAppOrigin(request) || new URL(request.url).origin
-  return new URL(next.startsWith("/") ? next : `/${next}`, origin)
+  const url = new URL(next.startsWith("/") ? next : `/${next}`, origin)
+  // "next" comes from the address: it may name a page here, never another site.
+  return url.origin === new URL(origin).origin ? url : new URL(APP_ROUTES.welcome, origin)
 }
 
 function loginRedirect(

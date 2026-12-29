@@ -40,6 +40,12 @@ _LIST_CONNECTED_RE = re.compile(
     r"|"
     r"\bconnected\s+(?:connectors?|integrations?)\s+(?:for|in)\s+(?:this|my)\s+(?:org|organization|account)\b"
 )
+# The whole message, and nothing after it: a second request, or a question about which to choose, is not this one.
+_LIST_WHOLE_RE = re.compile(
+    r"(?i)\s*(?:please\s+)?(?:what|which|how\s+many|list|show)\s+(?:me\s+)?(?:(?:of\s+)?(?:all\s+)?(?:the|our|my)\s+)?(?:connectors?|integrations?)\s+"
+    r"(?:(?:(?:that|which)\s+)?(?:are\s+)?(?:currently\s+)?(?:connected|working)(?:\s+(?:to|in|for)\s+(?:this|our|my|the)\s+(?:workspace|org|organization|account))?"
+    r"|do\s+(?:we|i)\s+(?:currently\s+)?use)(?:\s+(?:right\s+)?now)?\s*[?.!]*\s*"
+)
 
 
 class ConnectorStatusQuestionKind(str, Enum):
@@ -139,7 +145,7 @@ def parse_connector_status_question(message: str, history: list[dict[str, Any]] 
     inventory = connector_inventory_intent(text, history)
     if inventory is not None:
         return ConnectorStatusQuestion(kind=ConnectorStatusQuestionKind.LIST, category=inventory.category)
-    if _LIST_CONNECTED_RE.search(text):
+    if _LIST_CONNECTED_RE.search(text) or _LIST_WHOLE_RE.fullmatch(text):
         return ConnectorStatusQuestion(kind=ConnectorStatusQuestionKind.LIST)
     if _SUPPORT_QUESTION_RE.search(text):
         slug = resolve_connector_slug_from_text(text)

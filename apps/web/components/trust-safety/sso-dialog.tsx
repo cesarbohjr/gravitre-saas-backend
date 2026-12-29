@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Copy, Download, Loader2 } from "lucide-react"
+import { Download, Loader2 } from "lucide-react"
 import { toast } from "./overlays/toast"
 import { confirmTrustSafety } from "./overlays/confirm"
 import { Button } from "@/components/ui/button"
@@ -16,38 +16,9 @@ import {
 } from "@/components/ui/dialog"
 import { ssoApi } from "@/lib/api"
 import { securityApi } from "@/lib/settings-api/security"
+import { CopyRow } from "./copy-row"
+import { SignInDomains } from "./sign-in-domains"
 import type { SSOConfiguration, SSOProviderType } from "@/types/api"
-
-async function copyText(value: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    toast.success(`${what} copied`)
-    return true
-  } catch {
-    toast.error(`Could not copy the ${what.toLowerCase()}`)
-    return false
-  }
-}
-
-function CopyRow({ label, value }: { label: string; value: string | null }) {
-  return (
-    <div className="space-y-1">
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <div className="flex items-center gap-2">
-        <code className="min-w-0 flex-1 break-all rounded bg-secondary px-3 py-2 text-xs">{value ?? "Loading"}</code>
-        <Button
-          variant="outline"
-          className="min-h-11"
-          aria-label={`Copy ${label}`}
-          disabled={!value}
-          onClick={() => value && void copyText(value, label)}
-        >
-          <Copy className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
-    </div>
-  )
-}
 
 /** The single sign on setup: provider, IdP details, save, enable/disable, test and delete. */
 export function SsoDialog({
@@ -172,7 +143,7 @@ export function SsoDialog({
       <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Single sign on</DialogTitle>
-          <DialogDescription>Connect your identity provider in three steps.</DialogDescription>
+          <DialogDescription>Connect your identity provider in four steps. An owner does this: whoever chooses the provider decides who can sign in as anyone here. Admins can turn it off.</DialogDescription>
         </DialogHeader>
         <div className="space-y-5 py-2">
           <section className="space-y-3" aria-label="Add Gravitre to your IdP">
@@ -180,6 +151,7 @@ export function SsoDialog({
             <CopyRow label="Entity ID" value={serviceProvider?.entity_id ?? null} />
             <CopyRow label="Reply URL (ACS) or redirect URI" value={serviceProvider?.acs_url ?? null} />
             <CopyRow label="Metadata URL" value={serviceProvider?.metadata_url ?? null} />
+            <p className="text-xs text-muted-foreground">For SAML, have your IdP sign both the response and the assertion, using SHA-256.</p>
             {config?.provider_type === "saml" ? (
               <Button variant="outline" className="min-h-11 gap-2" disabled={busy === "download"} onClick={() => void handleDownload()}>
                 {busy === "download" ? spin : <Download className="h-4 w-4" aria-hidden />}
@@ -268,9 +240,11 @@ export function SsoDialog({
             </Button>
           </section>
 
+          {config ? <SignInDomains /> : null}
+
           {config ? (
             <section className="space-y-3" aria-label="Test and enable">
-              <p className="text-sm font-medium">3. Test and enable</p>
+              <p className="text-sm font-medium">4. Test and enable</p>
               <p className="text-xs text-muted-foreground">
                 {config.is_enabled
                   ? "Single sign on is on. Test sign in sends you through your IdP and back."

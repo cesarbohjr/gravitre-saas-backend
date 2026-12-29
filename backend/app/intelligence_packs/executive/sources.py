@@ -141,7 +141,7 @@ async def fetch_sec_company_filings(
                 provenance={"source": "sec_edgar", "user_agent_set": True, "query": q},
             )
     except Exception as exc:  # noqa: BLE001
-        logger.debug("sec_fetch_failed query=%s error=%s", q, exc)
+        logger.debug("sec_fetch_failed query_chars=%s error=%s", len(q), type(exc).__name__)
         return unavailable(vendor, auth_mode=mode, error_code="SEC_FETCH_FAILED", message="SEC request failed")
 
 

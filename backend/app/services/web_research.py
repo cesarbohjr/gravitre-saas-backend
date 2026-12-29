@@ -85,9 +85,9 @@ async def _search_tavily(
             )
         if resp.status_code >= 400:
             logger.warning(
-                "tavily_search_http_error status=%s query=%s",
+                "tavily_search_http_error status=%s query_chars=%s",
                 resp.status_code,
-                cleaned_query[:120],
+                len(cleaned_query),
             )
             return {
                 "results": [],
@@ -99,7 +99,7 @@ async def _search_tavily(
         payload = resp.json()
     except Exception as exc:  # noqa: BLE001
         logger.warning(
-            "tavily_search_failed query=%s error=%s", cleaned_query[:120], str(exc)
+            "tavily_search_failed query_chars=%s error=%s", len(cleaned_query), type(exc).__name__
         )
         return {
             "results": [],
@@ -160,9 +160,9 @@ async def _search_serper(
             )
         if resp.status_code >= 400:
             logger.warning(
-                "serper_search_http_error status=%s query=%s",
+                "serper_search_http_error status=%s query_chars=%s",
                 resp.status_code,
-                cleaned_query[:120],
+                len(cleaned_query),
             )
             return {
                 "results": [],
@@ -174,7 +174,7 @@ async def _search_serper(
         payload = resp.json()
     except Exception as exc:  # noqa: BLE001
         logger.warning(
-            "serper_search_failed query=%s error=%s", cleaned_query[:120], str(exc)
+            "serper_search_failed query_chars=%s error=%s", len(cleaned_query), type(exc).__name__
         )
         return {
             "results": [],
@@ -300,9 +300,9 @@ async def search_web(
                 errors.append(reason)
                 # VISIBLE fallback log — must not be silent (STA-341 / Google silent-fail lesson)
                 logger.warning(
-                    "web_research_fallback_to_tavily primary=serper reason=%s query=%s",
+                    "web_research_fallback_to_tavily primary=serper reason=%s query_chars=%s",
                     reason,
-                    governed_query[:120],
+                    len(governed_query),
                 )
                 payload = None
             elif need_fb and not fallback_enabled:
@@ -313,8 +313,8 @@ async def search_web(
                 fallback_from = "serper"
                 fallback_reason = "serper_not_configured"
                 logger.warning(
-                    "web_research_fallback_to_tavily primary=serper reason=serper_not_configured query=%s",
-                    governed_query[:120],
+                    "web_research_fallback_to_tavily primary=serper reason=serper_not_configured query_chars=%s",
+                    len(governed_query),
                 )
             payload = None
 
@@ -335,9 +335,9 @@ async def search_web(
                 fallback_reason = str(payload.get("error"))
                 errors.append(fallback_reason)
                 logger.warning(
-                    "web_research_fallback_to_tavily primary=google_grounding reason=%s query=%s",
+                    "web_research_fallback_to_tavily primary=google_grounding reason=%s query_chars=%s",
                     fallback_reason,
-                    governed_query[:120],
+                    len(governed_query),
                 )
                 payload = None
         except GoogleGroundingNotConfiguredError as exc:
@@ -346,8 +346,8 @@ async def search_web(
                 fallback_from = "google_grounding"
                 fallback_reason = "google_not_configured"
                 logger.warning(
-                    "web_research_fallback_to_tavily primary=google_grounding reason=google_not_configured query=%s",
-                    governed_query[:120],
+                    "web_research_fallback_to_tavily primary=google_grounding reason=google_not_configured query_chars=%s",
+                    len(governed_query),
                 )
             payload = None
 
@@ -364,11 +364,11 @@ async def search_web(
                     # provider stays "tavily" — accurate for metering (who served results)
                     logger.warning(
                         "web_research_fallback_served provider=tavily fallback_from=%s reason=%s "
-                        "totalResults=%s query=%s",
+                        "totalResults=%s query_chars=%s",
                         fallback_from,
                         fallback_reason,
                         payload.get("totalResults"),
-                        governed_query[:120],
+                        len(governed_query),
                     )
             except TavilyNotConfiguredError:
                 if not errors:

@@ -59,7 +59,7 @@ class GovernedCodeActService:
         try:
             exec(compile(code, "<governed_codeact>", "exec"), namespace, namespace)  # noqa: S102
         except Exception as exc:  # noqa: BLE001
-            logger.debug("governed_codeact_exec_failed desc=%s err=%s", description, exc)
+            logger.debug("governed_codeact_exec_failed description_chars=%d error=%s", len(description or ""), type(exc).__name__)
             raise GovernedCodeActError(f"Transform failed: {exc}") from exc
 
         result = namespace.get("result")

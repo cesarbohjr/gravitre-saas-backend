@@ -171,6 +171,7 @@ async def enforce_rate_limit(
 # (method, path_prefix, limit_per_minute)
 # method "*" matches any HTTP method (needed for OAuth GET callbacks + webhooks).
 SENSITIVE_RATE_LIMITS: tuple[tuple[str, str, int], ...] = (
+    ("POST", "/api/auth/sso", 60),  # A whole office may sign in from one address. Each answer from a provider works once.
     ("POST", "/api/auth", 10),
     ("POST", "/api/intelligence-engine", 60),
     ("POST", "/api/agent-jobs", 30),

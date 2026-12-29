@@ -378,7 +378,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                     self._held_turn = False
                     self._held_speech_stop = False
                     logger.info(
-                        "voice_turn_taking_speech_stop_escalated text=%r", self._held_text[:80]
+                        "voice_turn_taking_speech_stop_escalated chars=%s", len(self._held_text)
                     )
                     await self.broadcast_frame(InterruptionFrame)
                 return ProcessFrameResult.CONTINUE
@@ -427,7 +427,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                     if callable(note):
                         note()
                     logger.info(
-                        "voice_turn_taking_thinking_hold_escalated text=%r", self._held_text[:80]
+                        "voice_turn_taking_thinking_hold_escalated chars=%s", len(self._held_text)
                     )
             return ProcessFrameResult.CONTINUE
 
@@ -572,7 +572,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
         start = getattr(self._voice_session, "start_explain_aside", None)
         started = bool(callable(start) and start(text))
         if started:
-            logger.info("voice_turn_taking_explain_aside text=%r", text[:80])
+            logger.info("voice_turn_taking_explain_aside chars=%s", len(text))
         return started
 
     async def _finish_held_aside(self, final_text: str) -> None:
@@ -586,7 +586,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             return
         # Something else after all ("what does that mean, actually cancel
         # it"): the words stay in the aggregation and become the next turn.
-        logger.info("voice_turn_taking_explain_aside_escalated text=%r", final_text[:80])
+        logger.info("voice_turn_taking_explain_aside_escalated chars=%s", len(final_text))
         if thinking:
             # As for any held-while-thinking utterance: no interruption
             # broadcast (it would flush the queued turn), but a stop or
@@ -686,7 +686,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             if callable(cancel_work):
                 cancel_work(f"held_{intent.value}")
         logger.info(
-            "voice_turn_taking_wordless_hold_escalated text=%r intent=%s", text[:80], intent.value
+            "voice_turn_taking_wordless_hold_escalated chars=%s intent=%s", len(text), intent.value
         )
         await self.broadcast_frame(InterruptionFrame)
 
@@ -713,7 +713,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             logger.warning("voice_turn_taking_resume_failed error=%s", exc)
             return False
         if resumed:
-            logger.info("voice_turn_taking_resume text=%r", text[:80])
+            logger.info("voice_turn_taking_resume chars=%s", len(text))
         return resumed
 
     async def _continue_held_pause(self, words: str) -> None:
@@ -737,7 +737,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             cancel_work = getattr(self._voice_session, "cancel_turn_work", None)
             if callable(cancel_work):
                 cancel_work(f"paused_{intent.value}")
-        logger.info("voice_turn_taking_pause_escalated text=%r intent=%s", words[:80], intent.value)
+        logger.info("voice_turn_taking_pause_escalated chars=%s intent=%s", len(words), intent.value)
         await self.broadcast_frame(InterruptionFrame)
 
     async def _silence_reply(self, *, notice: bool = True) -> bool:
@@ -938,8 +938,8 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                 # "Hold on": speech stops, the work and the request are kept,
                 # and an unsent write waits for "go on" (voice_pause_gate).
                 logger.info(
-                    "voice_turn_taking_pause text=%r decision_latency_ms=%.1f",
-                    self._buffer_text[:80],
+                    "voice_turn_taking_pause chars=%s decision_latency_ms=%.1f",
+                    len(self._buffer_text),
                     decision_latency_ms,
                 )
                 await self.trigger_user_turn_started(
@@ -957,8 +957,8 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             # interrupting and drop its text (the deep/medium acknowledgement
             # already told the user we are working on it).
             logger.info(
-                "voice_turn_taking_thinking_hold text=%r decision_latency_ms=%.1f resolved_by_timeout=%s",
-                self._buffer_text[:80],
+                "voice_turn_taking_thinking_hold chars=%s decision_latency_ms=%.1f resolved_by_timeout=%s",
+                len(self._buffer_text),
                 decision_latency_ms,
                 resolved_by_timeout,
             )
@@ -980,8 +980,8 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             # The mic heard the bot's own voice. Not the user: keep talking
             # and drop the text so it never becomes a turn of its own.
             logger.info(
-                "voice_turn_taking_echo_ignored text=%r decision_latency_ms=%.1f",
-                self._buffer_text[:80],
+                "voice_turn_taking_echo_ignored chars=%s decision_latency_ms=%.1f",
+                len(self._buffer_text),
                 decision_latency_ms,
             )
             await self.trigger_user_turn_started(
@@ -1002,8 +1002,8 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             # user turn without an interruption. On a final transcript the
             # aside starts now; on interim words it starts on the final.
             logger.info(
-                "voice_turn_taking_explain_aside_hold text=%r decision_latency_ms=%.1f on_final=%s",
-                self._buffer_text[:80],
+                "voice_turn_taking_explain_aside_hold chars=%s decision_latency_ms=%.1f on_final=%s",
+                len(self._buffer_text),
                 decision_latency_ms,
                 self._resolved_on_final,
             )
@@ -1016,7 +1016,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                 if await self._try_start_aside(aside_text):
                     await self.trigger_reset_aggregation()
                     return
-                logger.info("voice_turn_taking_explain_aside_escalated text=%r", aside_text[:80])
+                logger.info("voice_turn_taking_explain_aside_escalated chars=%s", len(aside_text))
                 if self._bot_speaking or not self._pending_thinking:
                     await self.broadcast_frame(InterruptionFrame)
                 return
@@ -1048,10 +1048,10 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
 
         logger.info(
             "voice_turn_taking_classification classification=%s backchannel=%s "
-            "text=%r decision_latency_ms=%.1f resolved_by_timeout=%s",
+            "chars=%s decision_latency_ms=%.1f resolved_by_timeout=%s",
             classification.value,
             backchannel,
-            self._buffer_text[:80],
+            len(self._buffer_text),
             decision_latency_ms,
             resolved_by_timeout,
         )
@@ -1083,8 +1083,8 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             # its authorized tools keep running, and the words never become a
             # turn of their own.
             logger.info(
-                "voice_turn_taking_speech_stop text=%r decision_latency_ms=%.1f",
-                self._buffer_text[:80],
+                "voice_turn_taking_speech_stop chars=%s decision_latency_ms=%.1f",
+                len(self._buffer_text),
                 decision_latency_ms,
             )
             await self.trigger_user_turn_started(

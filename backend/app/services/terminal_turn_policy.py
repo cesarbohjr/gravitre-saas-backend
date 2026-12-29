@@ -71,8 +71,8 @@ def enforce_terminal_turn_outcome(
     if not claims_future_action(text):
         return text
     logger.info(
-        "terminal_turn_policy_blocked_defer workflow_status=%s message_prefix=%s",
+        "terminal_turn_policy_blocked_defer workflow_status=%s message_chars=%s",
         status,
-        text[:80],
+        len(text),
     )
     return _HONEST_BLOCKED

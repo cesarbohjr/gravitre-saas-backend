@@ -100,3 +100,26 @@ async def test_other_skips_and_errors_retain_classical_delegation(kind, reason, 
     assert outcome.fallthrough_reason == f"outcome_{kind}"
     assert audit.call_args.args[3] == "unified_turn.live.fallthrough"
     assert audit.call_args.args[6]["classical_path_active"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    "Run me through our refund policy", "Run me through our returns policy", "What does our internal knowledge say about the payroll workflow?",
+])
+@pytest.mark.parametrize("skipped,handed_over", [("not_informational", True), (None, False)])
+async def test_i_dont_have_that_is_only_said_after_a_search(message, skipped, handed_over):
+    outcome = UnifiedTurnShadowResult(outcome_kind="knowledge_boundary", user_message="I don't have that information.",
+                                      latency_breakdown={"unifiedTurnKnowledge": {"skipped": skipped}})
+    settings = MagicMock(unified_turn_live_enabled=True, openai_api_key="sk-test")
+    with (
+        patch("app.services.unified_turn_pending_live.resolve_unified_live_pending_reply", AsyncMock(return_value=None)),
+        patch("app.services.unified_turn_reasoning_service.run_unified_turn_shadow", AsyncMock(return_value=outcome)),
+        patch("app.workflows.audit.write_audit_event") as audit,
+    ):
+        result = await apply_unified_turn_live(
+            org_id="org", user_id="user", conversation_id="conversation", message=message, task_state={},
+            conversation_history=[], connected_integrations=[], client=MagicMock(), settings=settings, classification={"requires_action": True},
+        )
+    assert (result is None) is handed_over
+    assert outcome.tool_path_reason == ("knowledge_not_searched" if handed_over else None)
+    assert audit.call_args.args[6]["tool_path_reason"] == outcome.tool_path_reason

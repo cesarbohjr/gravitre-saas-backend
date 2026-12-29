@@ -23,6 +23,14 @@ _MAX_READ_BYTES = 512_000
 _MAX_TEXT_CHARS = 12_000
 
 
+def host_of(url: str) -> str:
+    """For the log: the rest of an address can hold search words or a token."""
+    try:
+        return urlparse(url).hostname or ""
+    except ValueError:
+        return "unreadable"
+
+
 class BrowserAgentError(Exception):
     def __init__(self, message: str, *, code: str = "browser_agent_error") -> None:
         super().__init__(message)
@@ -360,7 +368,7 @@ async def browser_agent_playwright_session(
                 await context.close()
             except Exception:  # noqa: BLE001
                 pass
-        logger.exception("playwright_session_failed url=%s", safe_url[:120])
+        logger.exception("playwright_session_failed host=%s", host_of(safe_url))
         raise BrowserAgentError(
             f"The browser session could not complete: {extra}",
             code="playwright_failed",
@@ -495,7 +503,7 @@ async def browser_agent_interact(
     except BrowserAgentError:
         raise
     except Exception as exc:  # noqa: BLE001
-        logger.exception("playwright_interact_failed url=%s", safe_url[:120])
+        logger.exception("playwright_interact_failed host=%s", host_of(safe_url))
         raise BrowserAgentError(
             f"The browser form fill could not complete: {exc}",
             code="playwright_failed",

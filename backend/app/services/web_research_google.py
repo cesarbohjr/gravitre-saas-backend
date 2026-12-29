@@ -149,7 +149,7 @@ async def search_google_grounding(
     except GoogleGroundingNotConfiguredError:
         raise
     except Exception as exc:  # noqa: BLE001
-        logger.warning("google_grounding_search_failed query=%s error=%s", (query or "")[:120], str(exc))
+        logger.warning("google_grounding_search_failed query_chars=%s error=%s", len(query or ""), type(exc).__name__)
         return {
             "results": [],
             "sources": [],

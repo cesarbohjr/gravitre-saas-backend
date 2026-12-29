@@ -21,6 +21,7 @@ LIVE_FALLTHROUGH_REASONS: Final[frozenset[str]] = frozenset(
         "write_plan_unavailable",
         "read_tool_classical",
         "evidence_plan_required_read",
+        "promised_read",  # It said it would check; the older path reads now.
     }
 )
 

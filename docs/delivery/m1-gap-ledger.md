@@ -3237,7 +3237,8 @@ Local tests: 164 database and master QA files. 1299 passed and 10 were skipped; 
 
 - **Where a rollback can go:** the older build is `20867a4b`, which has the privacy rule for teammates' emails (`27a86132`). Builds before that rule, which includes what runs in production today, aren't covered by this drill.
 - **First run: FAIL, before any rollback.** [52435404367](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404367) on `05aa381a`. The drill was at fault, not the product: an approval waits for the app's answer, the drill held that answer back and waited for the approval first, so neither moved. The drill also assumed that a held approval keeps the queue waiting, which it doesn't. Now the approval waits in the background and another run keeps the worker busy while six wait. Nothing about rollback is proved yet.
-- **Second run: FAIL.** [52437723448](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52437723448) on `4d427e7d`. The test server had lost the queue's address (see M3-01), so the run meant to keep the worker busy was done inside the request. Fixed; the third run also proves that the older build was stopped in the same situation. Rollback is still unproved.
+- **Second run: FAIL.** [52437723448](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52437723448) on `4d427e7d`. The test server had lost the queue's address (see M3-01), so the run meant to keep the worker busy was done inside the request. Fixed; the third run also proves that the older build was stopped in the same situation. Rollback was still unproved.
+- **Third run: PASS, all 16 checks.** [52440762699](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762699) on `3d99cd16`, [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762699/artifacts/18112561896). The queue step moved the six waiting runs once. No change was sent twice, no audit entry was lost (232, then 279), a removed reviewer stayed out, teammates' addresses stayed unreadable, the older website opened, coming forward again repeated nothing, and each run was charged once. **What it doesn't prove:** going back to what production runs today (`557be844`), which is older than the privacy rule for addresses. `20867a4b` is only a proposed fallback; it has never been deployed.
 
 ### M3-04: speed after the first improvement · 2026-12-29
 
@@ -3271,6 +3272,10 @@ The founder's target of 2026-12-28, at 3 minutes instead of an hour.
 | [7](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52424643539), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52424643539/artifacts/18105885571) | `1525abdb` | **FAIL on the same check only.** Quiet workspace 2.19× slower (p95 47 → 103 ms), with the profiler running |
 | [8](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52431427861), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52431427861/artifacts/18107938322) | `5eea115b` | **FAIL on the same check only, narrowly.** Quiet workspace 1.51× slower (p95 45 → 68 ms, p99 48 → 94 ms); the other ten passed. The limit stays 1.5× |
 | [9](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404364), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404364/artifacts/18109483793) | `05aa381a` | **FAIL on the same check only.** Quiet workspace 1.79× slower (p95 47 → 84 ms, p99 53 → 119 ms); the other ten passed |
+| [10](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762712), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762712/artifacts/18110599604) | `3d99cd16` | **FAIL on the same check only (11 of 12 passed). The first with a real queue.** Quiet workspace 1.80× slower (p95 55 → 99 ms, p99 61 → 124 ms, 960 reads each) |
+
+- **Trial 10, what passed:** all 237 queued runs were done by the queue worker, 273 of 273 runs finished, no errors in 300 and 1,560 requests, changes match receipts, each run charged once, no workspace saw another. Approval to first step p95 95 ms, approval to result p95 0.69 s. Waiting in the queue: middle 0.08 s and p95 4.0 s in steady work, 0.14 s and 4.2 s in the burst; the long waits aren't explained yet.
+- **M3A, next:** the trial now times each part of every page read (waiting for a thread, for the main loop, for a database connection, for the database's answer, and computing), and watches the database and the machine from outside the server. The slowest part decides the fix.
 
 - **Correction, 2026-12-29: trials 1 to 9 never used the queue.** The test server imports a voice helper that removes the queue's address, and only some settings were put back. With no queue, the product does a "queued" run inside the web request that asked for it. So these trials prove nothing about waiting in the queue, taking turns between workspaces or picking up lost work, and the check "no queued run waited for two from one other workspace" passed without testing anything. What they show about page speed, errors, charges, receipts and separation is of runs done inside requests. Found by reading trial 9's profile and the second rollback run. Now the address is kept, the server must be seen reading the queue before a trial starts, and every queued run must be shown to have been done by the queue worker. The turn-taking tests on real Redis are separate and stand. No restart, crash-billing or deletion run asked for a queue.
 - **Trial 10 changes two things at once:** a working queue, and queued runs done in a process of their own (`WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED`, off by default and off in production). A difference from trial 9 can't be credited to either one alone, and a pass would hold only with both this and `WORKFLOW_QUEUE_FAIL_CLOSED` on.
@@ -3295,18 +3300,46 @@ The founder's target of 2026-12-28, at 3 minutes instead of an hour.
 
 ### M3-01 / P27-08: queued runs in a process of their own · 2026-12-29
 
-**Implemented, off by default; reviewed by a separate AI reviewer started by this session (Review 35: rejected twice, then accepted). CI is still to come.**
+**Implemented, off by default; reviewed by a separate AI reviewer started by this session (Review 35: rejected twice, then accepted). CI: [full backend regression 52440762730](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762730), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762849) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762629) **PASS** on `3d99cd16`.**
 
 - **What was wrong before it could be used:** a worker that started while the queue server was down never took work; a lost answer from the queue server could give one run to two workers, also during recovery; the worker could outlive the API. Each has a fix and a test, with real Redis and real processes killed.
 - **Limits.** Events that only the API process hears (live notifications, outcome streams) don't come from the separate worker; no page was found that needs them. Its own metrics aren't collected. A run longer than 10 seconds at shutdown is interrupted and recovered as after a crash. Each API server gets a second Python process. While the queue server is down, a request may wait up to a second about every five. A run whose job was never stored stays charged and shown as running until recovery closes it.
 
+
+### M3-05: signing in with the company, from the first time · 2026-12-29
+
+**Implemented, web and backend; reviewed by a separate AI reviewer started by this session (accepted on the fourth review). CI is still to come. No real provider and no hosted sign-in service has been tried.**
+
+- **How it works.** An owner proves the workspace's email domain with a DNS record and connects the provider (SAML or OpenID Connect). Anyone at that domain can then start from "Sign in with your company" on the login page, also the first time. The workspace they join is the one they open first, and the company directory's entry for them, if there is one, becomes theirs.
+- **Who.** Only an owner chooses the provider and the domains, where the workspace has one. An admin can turn it off. Nobody becomes an owner or admin this way. Someone removed comes back only by invitation, also when they were removed while signing in.
+- **Accounts that existed before.** If nobody ever proved the address, the old password and sessions end. If the sign-in service doesn't check addresses at sign-up, or won't say, such an account can't join.
+- **Tested** on real PostgreSQL and PostgREST with a stand-in provider: signed, unsigned, replayed, misaddressed and foreign answers, another browser, two workspaces, a broken-off try.
+- **Migration** `20261230140000_company_sign_in.sql`, on no managed database. Apply it after `20261230090000` and before the backend.
+- **Check at release:** that the hosted sign-in service sends a confirmation at sign-up.
+- **Limits.** People are matched by address, so a renamed address makes a second account. An access token already issued lasts up to an hour. A person isn't told that an old password was replaced. A domain that changes hands stays proved for up to 30 days, or until its new owner proves it. "Require two factor" isn't enforced for any way of signing in.
+
+### M3-05: two servers, and what the logs hold · 2026-12-29
+
+**Written; not yet run in CI.** `scripts/ci/m2/servers.py` runs two API servers on one database. People are removed through one and must be refused by the other at once, also after the messenger between them (Redis) went away and came back. A removal that no server is told about first shows that memory is really used.
+
+- **P27-06, fixed:** the logs held the first words of what people said in Voice, what they searched the web for, an email address, document titles and web addresses. Now they hold only a length, or a web address's host. `backend/tests/lint/test_logs_hold_no_private_text.py` reads every logging call in the app and fails on a new one. It can't see text inside an error's own words. The two-server run also searches both logs for a person's own words, address, session and password.
+
+### ECO-011, DEC-001, DEC-018: wording no longer picks the path · 2026-12-29
+
+A list of phrases ("refund policy", "post a slack message", "plan before tools" and others) sent a message to the older path when the turn was marked as an action. It is gone. The model's own decision is used, and the reason is a fixed name saved with the turn's audit record. The one question still recognised from the message is whether an app is connected, because the connection records answer it. **Still open for closure:** the live share of requests on each path, and rollback.
+
+### ECO-012, DEC-003: a turn handed over is saved as handed over · 2026-12-29
+
+**Defect found and fixed.** When the reply only promised to check ("I'll look into it") and the person had asked for exactly that, the turn was saved as completed and then handed to the older path. The record is now written once it is known who answers. Such a turn is saved as handed over, with its own reason, `promised_read`.
+
+`backend/tests/db/test_live_handoff_audit_pg.py` takes every known reason through a whole typed turn and reads the audit row back from PostgreSQL. Each turn leaves one row that says who answered, and the older path answers. An answered turn, a reworded one, a read that runs at once and a stopped one are the controls. **Not covered:** reads and changes the chat compiles before the live path is asked; they leave no hand-off record, so counts of hand-offs miss them. The model's decision is given in the test. `defer_connector_tool_proposal` can't happen today, so it is forced. **Still open for closure:** a live stop and hand-off check, and rollback.
 
 ### M3-09: alerts that reach a person · 2026-12-29
 
 - **Owner.** The founder is the interim owner of held charges and refunds. That names who decides. It moves no money and authorizes no automatic refund.
 - **Built.** Every five minutes one server mails the owner about: open billing alerts, runs charged but held or due back, runs waiting over 15 minutes, runs given up after repeated failures, and anything it couldn't check. A problem is told once, and again a day later while it stays open (a slow queue hourly, given-up runs once). An alert that comes back after being closed is told at once.
 - **Closing.** The billing page shows open alerts. A platform admin closes one by writing what they found; every closing is kept on the alert. An alert closes by itself once the system can see it was put right.
-- **Reviewed** by a separate AI reviewer started by this session: rejected twice (a silent queue server stopped all mail; closing history could be overwritten), then accepted. **Tested** on real PostgreSQL and PostgREST with a stand-in mail server. CI on the pushed commit is still to come.
+- **Reviewed** by a separate AI reviewer started by this session: rejected twice (a silent queue server stopped all mail; closing history could be overwritten), then accepted. **Tested** on real PostgreSQL and PostgREST with a stand-in mail server; CI passed on `4d427e7d` and `3d99cd16`. The stand-in proves what is sent, not that it reaches an inbox.
 - **Nobody is mailed until `OPERATOR_ALERT_EMAIL` and mail sending are set at release.**
 - **Limits.** A database outage can't be mailed from here; that needs a monitor outside. If one of several addresses accepts the mail, it counts as told. A mail server that drops before confirming can cause a second copy. At most 50 problems are named in one mail. Closing a partner-transfer alert ends its reminders. Deleting a workspace deletes its alerts and their closings.
 
@@ -3331,9 +3364,9 @@ Matched at `05aa381a` by a separate read-only AI agent of this session. **None c
 | Priority | Findings | What is missing |
 |---|---|---|
 | P0 | P27-01 | A passed rollback drill |
-| P0 | ECO-011, DEC-001, DEC-018 | Wording of a message can still choose the older path. Use a typed reason and prove both paths agree |
-| P0 | ECO-012, DEC-003 | Every hand-off reason through the full caller, with its saved audit row read back |
-| P0 | P27-06 | A search of a journey's logs and traces for private text |
+| P0 | ECO-011, DEC-001, DEC-018 | **Done 2026-12-29**, see above; CI to come |
+| P0 | ECO-012, DEC-003 | **Done 2026-12-29**, see above; CI to come |
+| P0 | P27-06 | **Logs fixed 2026-12-29**, see above; the search of real logs waits for the two-server run |
 | P0 | ECO-002, ECO-003 | Times per routing and context step, from the timers that exist |
 | P0 | P27-08 | The separate worker killed for real, or a record that it stays off |
 | P0 | DEC-015, DEC-016 | The browser's Voice connection against the real test API |

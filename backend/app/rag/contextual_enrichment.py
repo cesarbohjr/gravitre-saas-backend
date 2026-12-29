@@ -109,9 +109,9 @@ async def build_document_synopsis(
         # Interpolated, not passed via `extra=`: the formatter drops `extra`, and
         # a keyword arm stayed dead for months behind exactly that.
         logger.warning(
-            "rag_synopsis_failed org_id=%s title=%s error=%s",
+            "rag_synopsis_failed org_id=%s title_chars=%s error=%s",
             org_id,
-            (title or "")[:60],
+            len(title or ""),
             exc,
         )
         return "", ENRICH_FAILED

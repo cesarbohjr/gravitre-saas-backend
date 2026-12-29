@@ -289,7 +289,7 @@ def resolve_user_id_by_email(client: Client, email: str | None) -> str | None:
         if users.data and users.data[0].get("auth_user_id"):
             return str(users.data[0]["auth_user_id"])
     except Exception as exc:  # noqa: BLE001
-        logger.warning("resolve_user_id_by_email failed email=%s error=%s", safe, exc)
+        logger.warning("resolve_user_id_by_email failed error=%s", type(exc).__name__)
     return None
 
 

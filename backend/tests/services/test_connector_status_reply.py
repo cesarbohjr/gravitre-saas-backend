@@ -353,3 +353,21 @@ def test_retrieval_ab_a_shortcut_emits_getconnectorstatus_tool_name():
     )
     assert event.sse_type == "tool-input-available"
     assert event.payload["toolName"] == "getConnectorStatus"
+
+
+@pytest.mark.parametrize("message", [
+    "How many connectors are connected?", "Which of our connectors are connected?", "List the connectors that are connected",
+    "Show me connectors connected to this workspace", "What connectors do we use?", "What connectors are working?",
+])
+def test_every_way_to_ask_which_apps_are_connected_reads_the_records(message):
+    question = parse_connector_status_question(message)
+    assert question is not None and question.kind.value == "list"
+
+
+@pytest.mark.parametrize("message", [
+    "What connectors should I build next?", "How do integrations work with approvals?", "Which integrations should I use for invoicing?",
+    "How many connectors can I use on the Node plan?", "Show me connectors and pause my active campaigns", "Which integrations use OAuth?",
+    "List my integrations and tell me how many active deals we have", "What integrations do our competitors use?",
+])
+def test_other_questions_about_connectors_do_not(message):
+    assert parse_connector_status_question(message) is None

@@ -149,9 +149,9 @@ def missing_params_stage_patch(
     if clarification is None and is_read_only_request_for_destructive_plan(plan, message or ""):
         label = (plan.label or plan.invoke_action or "that action").strip()
         logger.warning(
-            "destructive_plan_blocked_on_read_request action=%s message=%r",
+            "destructive_plan_blocked_on_read_request action=%s message_chars=%s",
             plan.invoke_action,
-            (message or "")[:120],
+            len(message or ""),
         )
         return (
             WorkflowCheck(

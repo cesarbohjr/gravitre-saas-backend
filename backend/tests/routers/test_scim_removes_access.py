@@ -1,13 +1,13 @@
 """Someone the company directory turns off loses the workspace, as if removed by an owner."""
 from __future__ import annotations
 
-import asyncio
 import re
 
 import pytest
 from fastapi import HTTPException
 
-from app.routers import scim, sso
+from app.routers import scim
+from app.services import company_sign_in
 
 AUTH = {"org_id": "o"}
 
@@ -185,6 +185,6 @@ def test_a_change_of_name_keeps_access(db):
 
 def test_single_sign_on_refuses_someone_turned_off(db):
     OFF["delete"]("u-ann-o")
-    with pytest.raises(HTTPException) as refused:
-        asyncio.run(sso._provision_user(db, {"email": "Ann@example.com"}, {}, "o"))
-    assert refused.value.status_code == 403
+    with pytest.raises(company_sign_in.SignInRefused) as refused:
+        company_sign_in._let_in(db, None, "o", {}, "ann@example.com", "")
+    assert refused.value.reason == "turned_off"

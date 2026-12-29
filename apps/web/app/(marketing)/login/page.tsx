@@ -18,6 +18,20 @@ import { Container } from "@/components/marketing/nodus/container"
 import { Heading } from "@/components/marketing/nodus/heading"
 import { SubHeading } from "@/components/marketing/nodus/subheading"
 
+/** Why a company's sign in ended here, in the reasons backend/app/services/company_sign_in.py gives. */
+const COMPANY_SIGN_IN_REFUSED: Record<string, string> = {
+  not_set_up: "Your company hasn't set up sign in with Gravitre. Use another way to sign in, or ask your admin.",
+  expired: "That sign in took too long or was started somewhere else. Try again.",
+  provider: "Your company's sign in didn't return an answer we can accept. Ask your admin to check the setup.",
+  no_email: "Your company's sign in didn't tell us your email address. Ask your admin to check the setup.",
+  other_domain: "Your email address isn't one this company signs in with. Ask your admin.",
+  turned_off: "Your access is turned off. Ask your admin.",
+  removed: "You were removed from this workspace. Ask your admin for a new invitation.",
+  not_invited: "You need an invitation to join this workspace. Ask your admin.",
+  unproved: "There is already an account with this address, and we can't tell whether it's yours. Ask your admin to contact support.",
+  try_again: "Sign in with your company didn't finish. Try again.",
+}
+
 function LoginPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -39,7 +53,11 @@ function LoginPageContent() {
     searchParams.get("error") === "session_expired"
       ? "Your session has expired. Please sign in again."
       : null
-  const displayedAuthError = authError ?? sessionExpiredMessage
+  const companyMessage =
+    searchParams.get("error") === "company_sign_in"
+      ? COMPANY_SIGN_IN_REFUSED[searchParams.get("reason") ?? ""] ?? COMPANY_SIGN_IN_REFUSED.try_again
+      : null
+  const displayedAuthError = authError ?? sessionExpiredMessage ?? companyMessage
 
   useEffect(() => {
     // Clear stale Supabase cookies when redirected with an auth error (breaks OAuth loops).
@@ -220,6 +238,33 @@ function LoginPageContent() {
     }
   }
 
+  const handleCompany = async () => {
+    setAuthInfo(null)
+    if (!email.trim()) {
+      setAuthError("Enter your work email first, then sign in with your company.")
+      return
+    }
+    setAuthError(null)
+    setLoadingProvider("company")
+    try {
+      // This site's own address, so the cookie it sets comes back with the provider's answer.
+      const response = await fetch("/api/auth/sso/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: email.trim() }),
+      })
+      const answer = await response.json().catch(() => null)
+      if (response.ok && answer?.redirect_url) {
+        window.location.assign(answer.redirect_url)
+        return
+      }
+      setAuthError(typeof answer?.detail === "string" ? answer.detail : COMPANY_SIGN_IN_REFUSED.try_again)
+    } catch {
+      setAuthError(COMPANY_SIGN_IN_REFUSED.try_again)
+    }
+    setLoadingProvider(null)
+  }
+
   const handleOAuth = async (provider: string) => {
     setAuthError(null)
     setShowSignupCta(false)
@@ -269,7 +314,7 @@ function LoginPageContent() {
                   Sign in to your Gravitre workspace
                 </SubHeading>
                 {displayedAuthError && (
-                  <div className="mt-3 space-y-2">
+                  <div className="mt-3 space-y-2" role="alert">
                     <p className="text-sm text-danger-text">{displayedAuthError}</p>
                     {canResendVerification && (
                       <button
@@ -376,7 +421,7 @@ function LoginPageContent() {
                     </button>
                   </div>
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    Use Google or Microsoft above if you signed up with SSO — password login is for email accounts only.
+                    Signed up with Google or Microsoft? Use those buttons. If your company manages your sign in, you only need your email.
                   </p>
                 </div>
 
@@ -396,6 +441,18 @@ function LoginPageContent() {
                     </>
                   )}
                 </motion.button>
+                <button
+                  type="button"
+                  onClick={() => void handleCompany()}
+                  disabled={isLoading || loadingProvider !== null}
+                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm font-medium text-foreground transition-all hover:bg-muted/50 disabled:opacity-50"
+                >
+                  {loadingProvider === "company" ? (
+                    <Loader2 className="h-5 w-5 animate-spin" aria-label="Opening your company's sign in" />
+                  ) : (
+                    "Sign in with your company"
+                  )}
+                </button>
               </form>
 
               {/* Sign up link */}

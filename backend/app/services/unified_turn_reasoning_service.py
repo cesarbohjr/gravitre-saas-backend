@@ -159,6 +159,7 @@ class UnifiedTurnShadowResult:
     fallthrough_reason: str | None = None
     # F2: structured defer signal from LIVE reasoning (not bare vendor keyword match).
     needs_tool_sse: bool = False
+    tool_path_reason: str | None = None  # A ToolPathReason, saved with the audit record.
     # Org connector inventory snapshot at turn time (audit/debug).
     connected_integrations: list[str] = field(default_factory=list)
     qa_force_tool: str | None = None
@@ -1863,7 +1864,7 @@ async def run_unified_turn_shadow(
                 settings=active,
             )
         result.outcome_kind = "connector_tool_proposal"
-        result.needs_tool_sse = True
+        result.needs_tool_sse, result.tool_path_reason = True, "tool_proposed"
         result.tool_name = tool_name
         result.tool_invoke_action = invoke or None
         result.tool_arguments = args
@@ -2533,6 +2534,7 @@ async def apply_unified_turn_live(
                 model="unified_turn+operator_task_orchestration_skip_live",
                 connected_integrations=list(connected_integrations or []),
                 needs_tool_sse=True,
+                tool_path_reason="operator_task",
             )
             emit_unified_turn_shadow_audit(
                 client=client,
@@ -2800,6 +2802,7 @@ async def apply_unified_turn_live(
         }
 
     from app.services.unified_turn_classical_fallback import (
+        ToolPathReason,
         should_defer_unified_turn_live_to_classical,
     )
     from app.services.chat_orchestration_service import ChatOrchestrationService
@@ -2821,11 +2824,11 @@ async def apply_unified_turn_live(
             list(result.connected_integrations or connected_integrations or []),
         )
     ):
-        result.needs_tool_sse = True
+        result.needs_tool_sse, result.tool_path_reason = True, ToolPathReason.ORCHESTRATION.value
     if operator_task and not human_moment:
         # Spoken Register 5 often returns conversational_reply with needs_tool_sse
         # false, which used to serve a narrative instead of the typed orchestration.
-        result.needs_tool_sse = True
+        result.needs_tool_sse, result.tool_path_reason = True, ToolPathReason.OPERATOR_TASK.value
     if (
         not human_moment
         and not result.needs_tool_sse
@@ -2834,16 +2837,18 @@ async def apply_unified_turn_live(
         and result.outcome_kind
         in {"conversational_reply", "clarifying_question", "knowledge_boundary"}
     ):
-        # Probe/tool SSE path when classical classifiers already flagged action.
         from app.services.unified_turn_classical_fallback import (
             message_requires_classical_tool_sse,
         )
 
-        if message_requires_classical_tool_sse(message or ""):
-            result.needs_tool_sse = True
+        searched = (result.latency_breakdown or {}).get("unifiedTurnKnowledge")
+        if result.outcome_kind == "knowledge_boundary" and isinstance(searched, dict) and searched.get("skipped") == "not_informational":
+            result.needs_tool_sse, result.tool_path_reason = True, ToolPathReason.KNOWLEDGE_NOT_SEARCHED.value
+        elif message_requires_classical_tool_sse(message or ""):
+            result.needs_tool_sse, result.tool_path_reason = True, ToolPathReason.CONNECTOR_STATUS.value
 
     if human_moment:
-        result.needs_tool_sse = False
+        result.needs_tool_sse, result.tool_path_reason = False, None
 
     would_defer = should_defer_unified_turn_live_to_classical(
         mode_key=mode_key,
@@ -3007,13 +3012,12 @@ async def apply_unified_turn_live(
             client=client,
         )
         result.live_served = True
-        emit_unified_turn_shadow_audit(
-            client=client,
-            org_id=org_id,
-            actor_id=user_id,
-            conversation_id=conversation_id,
-            result=result,
-        )
+
+        def record() -> None:  # Once it is known who answers: a turn handed over is never saved as completed.
+            emit_unified_turn_shadow_audit(
+                client=client, org_id=org_id, actor_id=user_id, conversation_id=conversation_id, result=result,
+            )
+
         from app.services.offered_action_continuation import (
             claims_future_action,
             execute_offered_read,
@@ -3072,15 +3076,19 @@ async def apply_unified_turn_live(
                         else None,
                     )
                     merged_state = {**(task_state or {}), **plan_patch}
+                    record()
                     return live_payload_for_execution(executed, merged_state)
             if asked_for_read:
                 # The user asked for the read; a promise to check is not an
                 # answer. Classical ReAct runs the read tools this turn.
+                _mark_live_fallthrough(result, "promised_read")
+                record()
                 return None
             result.user_message = (
                 "I can check that, but I haven't run it yet. Say yes and I'll inspect "
                 "the systems I offered."
             )
+        record()
         return _unified_live_turn_payload(result, task_state)
 
     if result.outcome_kind == "connector_tool_proposal" and result.tool_name:

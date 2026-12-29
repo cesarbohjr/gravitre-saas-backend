@@ -197,6 +197,32 @@ async def test_actual_streaming_caller_fences_cache_fill_after_context_change(ca
     assert write.await_args.kwargs['source_epoch']==original
     assert await tier0.get_tier0_answer(mock_settings,org_id="org-1",query=query) is None
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("used_a_tool,kept", [(False, 1), (True, 0), ("documents", 1)])
+async def test_an_answer_that_used_a_tool_is_not_kept(cache, mock_settings, used_a_tool, kept):
+    from app.operators.react_engine import ReActResult, ReActStatus
+    from tests.operators.test_typed_live_streaming import _run_typed_turn
+
+    async def live(**_kwargs):
+        return None
+
+    async def react(**_kwargs):
+        if used_a_tool is True:
+            yield SimpleNamespace(kind="tool_complete", tool_name="slack_post_message", tool_call_id="call-1", tool_args={}, result={"success": True})
+        yield SimpleNamespace(kind="done", react_result=ReActResult(status=ReActStatus.COMPLETED, answer="Posted."))
+
+    write = AsyncMock()
+    with (
+        patch("app.operators.agent_intelligence.tier0_enabled", return_value=True),
+        patch("app.operators.agent_intelligence.set_tier0_answer", write),
+        patch("app.services.context_compiler.compile_unified_reasoning_context", AsyncMock(return_value=SimpleNamespace(to_trace_dict=lambda: {}))),
+    ):
+        await _run_typed_turn(live, query=f"Explain a synthetic posting rule number {used_a_tool}.", react_stream=react,
+                              requested_tools=["knowledge_base"] if used_a_tool == "documents" else [])
+    assert write.await_count == kept
+
+
 @pytest.mark.asyncio
 async def test_durable_generation_lookup_is_fail_closed_when_unavailable(mock_settings, monkeypatch):
     from app.services import tier0_cache

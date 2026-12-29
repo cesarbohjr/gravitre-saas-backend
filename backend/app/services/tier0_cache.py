@@ -122,6 +122,12 @@ async def get_tier0_answer(
     return cached
 
 
+def may_be_said_again(tool_results: list[dict[str, Any]] | None) -> bool:
+    """Not after a tool ran: "Posted" would be said again without posting, and a connection may be gone by then. A search of the
+    workspace's documents is fine; a kept answer is checked against its documents."""
+    return all(isinstance(r, dict) and r.get("name") == "knowledge_base" for r in tool_results or [])
+
+
 async def set_tier0_answer(
     settings: Any,
     *,

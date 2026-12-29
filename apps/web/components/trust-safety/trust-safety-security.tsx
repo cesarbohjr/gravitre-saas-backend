@@ -31,7 +31,7 @@ import { SsoDialog } from "./sso-dialog"
 import { TrustSafetyResidency } from "./trust-safety-residency"
 import { siemForwarding, TrustSafetySiem } from "./trust-safety-siem"
 
-const SSO_STEPS = ["Add Gravitre to your IdP", "Paste your IdP metadata", "Test and enable"]
+const SSO_STEPS = ["Add Gravitre to your IdP", "Paste your IdP metadata", "Prove your email domains", "Test and enable"]
 
 /**
  * Workspace security controls from /api/settings/security and SSO status from
@@ -129,7 +129,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
         : stage === "unavailable"
           ? { ...TONE.mute, label: "Not on this plan" }
           : { ...TONE.mute, label: "Not set up" }
-  const ssoStep = stage === "enabled" ? 3 : stage === "setup" ? 2 : 0
+  const ssoStep = stage === "enabled" ? SSO_STEPS.length : stage === "setup" ? 2 : 0
   const metadataUrl = sp.data?.metadata_url ?? null
 
   const testSso = async () => {

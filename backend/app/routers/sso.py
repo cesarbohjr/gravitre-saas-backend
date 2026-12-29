@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Annotated, Any
+from urllib.parse import urlencode
+from uuid import UUID
 
-import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from onelogin.saml2.auth import OneLogin_Saml2_Auth
 from onelogin.saml2.settings import OneLogin_Saml2_Settings
 from pydantic import BaseModel, Field
 from supabase import create_client
@@ -15,10 +15,23 @@ from app.core.db import shared_service_client
 
 from app.auth.dependencies import get_current_user, get_org_context
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io_to_the_end
+from app.core.logging import get_logger
 from app.core.supabase_response import response_error
 from app.middleware.entitlements import require_feature
+from app.services import company_sign_in
+from app.services.org_member_invite_service import normalize_org_member_role
+from app.workflows.audit import write_audit_event
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/api/auth/sso", tags=["sso"])
+BROWSER_COOKIE = "gravitre_sso"
+_WHY = {
+    "not_set_up": "Your company hasn't set up sign in with Gravitre. Use another way to sign in, or ask your admin.",
+    "no_email": "Enter your work email address.",
+    "provider": "Your company's sign in page can't be reached or isn't set up correctly. Ask your admin.",
+    "try_again": "Sign in didn't start. Try again.",
+}
 
 
 def _is_missing_table_error(error: Exception | None) -> bool:
@@ -44,6 +57,21 @@ def _assert_org_admin(client, org_id: str, user_id: str) -> None:
     role = str(membership.data[0].get("role") or "").strip().lower()
     if role not in {"owner", "admin"}:
         raise HTTPException(status_code=403, detail="Admin role required")
+
+
+def _assert_may_choose_who_signs_people_in(client, org_id: str, user_id: str) -> None:
+    """Whoever picks the provider can sign in as anyone at the workspace's domains, its owner too. So only an owner picks it,
+    as only an owner may change an owner. Older workspaces without one keep their admins."""
+    _assert_org_admin(client, org_id, user_id)
+    roles = {str(r["user_id"]): str(r["role"] or "").strip().lower()
+             for r in client.table("organization_members").select("user_id,role").eq("org_id", org_id).execute().data or []}
+    if "owner" in roles.values() and roles.get(str(user_id)) != "owner":
+        raise HTTPException(status_code=403, detail="Only an owner can choose how the company signs in")
+
+
+def _note_change(client, org_id: str, user_id: str, action: str, config: dict[str, Any]) -> None:
+    write_audit_event(client, org_id=org_id, actor_id=user_id, action=action, resource_type="sso_configuration",
+                      resource_id=str(config["id"]), metadata={"provider_type": config.get("provider_type")})
 
 
 def _normalize_cert(certificate: str | None) -> str:
@@ -118,21 +146,8 @@ def _saml_settings_data(config: dict[str, Any], settings: Settings, request: Req
             "wantMessagesSigned": True,
             "wantNameIdEncrypted": False,
             "wantAssertionsEncrypted": False,
+            "rejectDeprecatedAlgorithm": True,
         },
-    }
-
-
-def _build_saml_request_data(request: Request, form_data: dict[str, Any] | None = None) -> dict[str, Any]:
-    port = request.url.port or (443 if request.url.scheme == "https" else 80)
-    get_data = {k: v for k, v in request.query_params.items()}
-    post_data = form_data or {}
-    return {
-        "https": "on" if request.url.scheme == "https" else "off",
-        "http_host": request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.hostname,
-        "server_port": str(port),
-        "script_name": request.url.path,
-        "get_data": get_data,
-        "post_data": post_data,
     }
 
 
@@ -171,7 +186,6 @@ class SSOConfigurationResponse(BaseModel):
 
 class SSOInitResponse(BaseModel):
     redirect_url: str
-    state: str
 
 
 @router.get("/config")
@@ -219,7 +233,7 @@ def create_or_update_sso_config(
     if org_id is None:
         raise HTTPException(status_code=403, detail="Organization context required")
     client = shared_service_client(settings, create_client)
-    _assert_org_admin(client, org_id, user["user_id"])
+    _assert_may_choose_who_signs_people_in(client, org_id, user["user_id"])
 
     if data.provider_type == "saml":
         if not data.saml_entity_id or not data.saml_sso_url or not data.saml_certificate:
@@ -227,6 +241,10 @@ def create_or_update_sso_config(
     else:
         if not data.oidc_issuer or not data.oidc_client_id or not data.oidc_client_secret:
             raise HTTPException(status_code=400, detail="OIDC requires issuer, client_id, and client_secret")
+
+    role = normalize_org_member_role(data.default_role)
+    if role == "admin":
+        raise HTTPException(status_code=400, detail="People who sign in with your company can't start as admins. Change their role in Team.")
 
     config_data = {
         "org_id": org_id,
@@ -242,7 +260,7 @@ def create_or_update_sso_config(
         "oidc_token_endpoint": data.oidc_token_endpoint,
         "oidc_userinfo_endpoint": data.oidc_userinfo_endpoint,
         "auto_provision_users": data.auto_provision_users,
-        "default_role": data.default_role,
+        "default_role": role,
         "allowed_domains": data.allowed_domains,
         "attribute_mapping": data.attribute_mapping
         or {"email": "email", "first_name": "firstName", "last_name": "lastName", "groups": "groups"},
@@ -267,6 +285,7 @@ def create_or_update_sso_config(
     if result_err:
         raise HTTPException(status_code=500, detail=str(result_err))
     config = result.data[0]
+    _note_change(client, org_id, user["user_id"], "sso.configuration.saved", config)
     return SSOConfigurationResponse(
         id=str(config["id"]),
         org_id=str(config["org_id"]),
@@ -293,7 +312,7 @@ def enable_sso(
     if org_id is None:
         raise HTTPException(status_code=403, detail="Organization context required")
     client = shared_service_client(settings, create_client)
-    _assert_org_admin(client, org_id, user["user_id"])
+    _assert_may_choose_who_signs_people_in(client, org_id, user["user_id"])
     result = (
         client.table("sso_configurations")
         .update({"is_enabled": True, "updated_at": datetime.now(timezone.utc).isoformat()})
@@ -307,6 +326,7 @@ def enable_sso(
         raise HTTPException(status_code=500, detail=str(result_err))
     if not result.data:
         raise HTTPException(status_code=404, detail="SSO not configured")
+    _note_change(client, org_id, user["user_id"], "sso.configuration.enabled", result.data[0])
     return {"enabled": True}
 
 
@@ -332,6 +352,8 @@ def disable_sso(
         raise HTTPException(status_code=500, detail="SSO tables are missing. Run migrations first.")
     if result_err:
         raise HTTPException(status_code=500, detail=str(result_err))
+    if result.data:
+        _note_change(client, org_id, user["user_id"], "sso.configuration.disabled", result.data[0])
     return {"enabled": False}
 
 
@@ -352,6 +374,8 @@ def delete_sso_config(
         raise HTTPException(status_code=500, detail="SSO tables are missing. Run migrations first.")
     if result_err:
         raise HTTPException(status_code=500, detail=str(result_err))
+    if result.data:
+        _note_change(client, org_id, user["user_id"], "sso.configuration.deleted", result.data[0])
     return {"status": "deleted"}
 
 
@@ -399,293 +423,142 @@ def sso_service_provider(
     }
 
 
+class SignInStart(BaseModel):
+    email: str = Field(..., max_length=254)
+
+
+class SignInDomain(BaseModel):
+    domain: str = Field(..., max_length=253)
+
+
+def _send_away(settings: Settings, request: Request, response: Response, start: Any, *who: str) -> SSOInitResponse:
+    """Note this browser and answer with the provider's address."""
+    browser = secrets.token_urlsafe(32)
+    base_url = _external_base_url(settings, request)
+    client = shared_service_client(settings, create_client)
+    try:
+        address = start(client, settings, *who, browser, base_url, lambda config: _saml_settings_data(config, settings, request))
+    except company_sign_in.SignInRefused as refused:
+        logger.info("company_sign_in_not_started reason=%s why=%s", refused.reason, refused)
+        raise HTTPException(status_code=404 if refused.reason == "not_set_up" else 400, detail=_WHY.get(refused.reason, _WHY["try_again"])) from refused
+    # The provider answers from its own site, so the cookie has to come along from there.
+    response.set_cookie(BROWSER_COOKIE, browser, max_age=int(company_sign_in.ATTEMPT_LASTS.total_seconds()), path="/api/auth/sso",
+                        secure=True, httponly=True, samesite="none")
+    return SSOInitResponse(redirect_url=address)
+
+
+@router.post("/start")
+def start_company_sign_in(
+    body: SignInStart, request: Request, response: Response, settings: Annotated[Settings, Depends(get_settings)],
+) -> SSOInitResponse:
+    """For someone who isn't signed in: their email's domain says which workspace's provider to go to."""
+    return _send_away(settings, request, response, company_sign_in.start_for_email, body.email)
+
+
 @router.post("/init")
 def init_sso(
-    request: Request,
+    request: Request, response: Response,
     org_id: Annotated[str | None, Depends(get_org_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> SSOInitResponse:
+    """A member trying their own workspace's provider."""
     if org_id is None:
         raise HTTPException(status_code=403, detail="Organization context required")
-    client = shared_service_client(settings, create_client)
-    result = (
-        client.table("sso_configurations")
-        .select("*")
-        .eq("org_id", org_id)
-        .eq("is_enabled", True)
-        .limit(1)
-        .execute()
-    )
-    result_err = response_error(result)
-    if _is_missing_table_error(result_err):
-        raise HTTPException(status_code=404, detail="SSO not configured or disabled")
-    if result_err:
-        raise HTTPException(status_code=500, detail=str(result_err))
-    if not result.data:
-        raise HTTPException(status_code=404, detail="SSO not configured or disabled")
-    config = result.data[0]
-
-    state = secrets.token_urlsafe(32)
-    nonce = secrets.token_urlsafe(16) if config["provider_type"] == "oidc" else None
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-    session_insert = (
-        client.table("sso_sessions")
-        .insert(
-            {
-                "org_id": org_id,
-                "state": state,
-                "nonce": nonce,
-                "relay_state": str(request.headers.get("referer", "/")),
-                "expires_at": expires_at.isoformat(),
-            }
-        )
-        .execute()
-    )
-    session_insert_err = response_error(session_insert)
-    if _is_missing_table_error(session_insert_err):
-        raise HTTPException(status_code=500, detail="SSO tables are missing. Run migrations first.")
-    if session_insert_err:
-        raise HTTPException(status_code=500, detail=str(session_insert_err))
-
-    if config["provider_type"] == "saml":
-        redirect_url = _build_saml_authn_request(request, config, state, settings)
-    else:
-        redirect_url = _build_oidc_auth_url(config, state, nonce or "", settings)
-    return SSOInitResponse(redirect_url=redirect_url, state=state)
+    return _send_away(settings, request, response, company_sign_in.start, org_id)
 
 
 @router.api_route("/callback", methods=["GET", "POST"])
-async def sso_callback(
-    request: Request,
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> RedirectResponse:
+async def sso_callback(request: Request, settings: Annotated[Settings, Depends(get_settings)]) -> RedirectResponse:
+    """Where the provider sends the browser back. It leaves signed in, or on the login page with a reason."""
+    form = {key: str(value) for key, value in (await request.form()).items()} if request.method == "POST" else {}
+    base_url = _external_base_url(settings, request)
+    try:
+        token = await run_io_to_the_end(
+            company_sign_in.finish, shared_service_client(settings, create_client), settings,
+            state=form.get("RelayState") or request.query_params.get("state") or "", browser=request.cookies.get(BROWSER_COOKIE) or "",
+            code=request.query_params.get("code"), issuer=request.query_params.get("iss"), form=form, base_url=base_url,
+            saml_settings=lambda config: _saml_settings_data(config, settings, request))
+        address = f"{base_url}/auth/callback?" + urlencode({"token_hash": token, "type": "magiclink", "next": "/home"})
+    except company_sign_in.SignInRefused as refused:
+        logger.warning("company_sign_in_refused reason=%s why=%s", refused.reason, refused)
+        address = f"{base_url}/login?" + urlencode({"error": "company_sign_in", "reason": refused.reason})
+    except Exception as exc:  # noqa: BLE001 - a person is looking at this; the login page tells them more than an error page
+        logger.error("company_sign_in_failed error=%s", type(exc).__name__, exc_info=True)
+        address = f"{base_url}/login?" + urlencode({"error": "company_sign_in", "reason": "try_again"})
+    response = RedirectResponse(url=address, status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    response.delete_cookie(BROWSER_COOKIE, path="/api/auth/sso", secure=True, httponly=True, samesite="none")
+    return response
+
+
+def _domains_client(settings: Settings, org_id: str | None, user: dict[str, Any]) -> Any:
+    if org_id is None:
+        raise HTTPException(status_code=403, detail="Organization context required")
     client = shared_service_client(settings, create_client)
-
-    form_payload: dict[str, Any] = {}
-    if request.method.upper() == "POST":
-        form_payload = {k: v for k, v in (await request.form()).items()}
-
-    state = (
-        request.query_params.get("state")
-        or request.query_params.get("RelayState")
-        or str(form_payload.get("RelayState") or "")
-    )
-    if not state:
-        raise HTTPException(status_code=400, detail="Missing state parameter")
-
-    session_result = client.table("sso_sessions").select("*").eq("state", state).limit(1).execute()
-    session_result_err = response_error(session_result)
-    if session_result_err:
-        raise HTTPException(status_code=500, detail=str(session_result_err))
-    if not session_result.data:
-        raise HTTPException(status_code=400, detail="Invalid or expired session")
-    session = session_result.data[0]
-
-    expires_at = datetime.fromisoformat(str(session["expires_at"]).replace("Z", "+00:00"))
-    if expires_at < datetime.now(timezone.utc):
-        raise HTTPException(status_code=400, detail="Session expired")
-
-    config_result = (
-        client.table("sso_configurations").select("*").eq("org_id", session["org_id"]).limit(1).execute()
-    )
-    config_result_err = response_error(config_result)
-    if config_result_err:
-        raise HTTPException(status_code=500, detail=str(config_result_err))
-    if not config_result.data:
-        raise HTTPException(status_code=400, detail="SSO configuration not found")
-    config = config_result.data[0]
-
-    if config["provider_type"] == "saml":
-        user_info = await _process_saml_response(request, form_payload, config, settings)
-    else:
-        code = request.query_params.get("code")
-        if not code:
-            raise HTTPException(status_code=400, detail="Missing authorization code")
-        user_info = await _process_oidc_callback(code, config, session.get("nonce"), settings)
-
-    await _provision_user(client, user_info, config, str(session["org_id"]))
-    client.table("sso_sessions").delete().eq("id", session["id"]).execute()
-    return RedirectResponse(url=session.get("relay_state") or "/", status_code=302)
+    _assert_org_admin(client, org_id, user["user_id"])
+    return client
 
 
-def _build_saml_authn_request(request: Request, config: dict[str, Any], state: str, settings: Settings) -> str:
-    request_data = _build_saml_request_data(request)
-    saml_settings = _saml_settings_data(config, settings, request)
-    auth = OneLogin_Saml2_Auth(request_data, old_settings=saml_settings)
-    callback_url = f"{_external_base_url(settings, request)}/api/auth/sso/callback?state={state}"
-    return auth.login(return_to=callback_url)
-
-
-def _build_oidc_auth_url(config: dict[str, Any], state: str, nonce: str, settings: Settings) -> str:
-    app_base = _external_base_url(settings)
-    redirect_uri = f"{app_base}/api/auth/sso/callback"
-    params = {
-        "client_id": config["oidc_client_id"],
-        "redirect_uri": redirect_uri,
-        "response_type": "code",
-        "scope": config.get("oidc_scopes") or "openid email profile",
-        "state": state,
-        "nonce": nonce,
-    }
-    auth_endpoint = config.get("oidc_authorization_endpoint") or f"{config['oidc_issuer'].rstrip('/')}/authorize"
-    from urllib.parse import urlencode
-    return f"{auth_endpoint}?{urlencode(params)}"
-
-
-async def _process_saml_response(
-    request: Request,
-    form_payload: dict[str, Any],
-    config: dict[str, Any],
-    settings: Settings,
+@router.get("/domains")
+def list_sign_in_domains(
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    user: Annotated[dict[str, Any], Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    _feature: Annotated[dict[str, Any], Depends(require_feature("sso_saml"))],
 ) -> dict[str, Any]:
-    request_data = _build_saml_request_data(request, form_payload)
-    saml_settings = _saml_settings_data(config, settings, request)
-    auth = OneLogin_Saml2_Auth(request_data, old_settings=saml_settings)
-    auth.process_response()
-
-    errors = auth.get_errors()
-    if errors:
-        raise HTTPException(status_code=400, detail=f"Invalid SAML response: {', '.join(errors)}")
-    if not auth.is_authenticated():
-        raise HTTPException(status_code=401, detail="SAML authentication failed")
-
-    attributes = auth.get_attributes() or {}
-    flat_attributes: dict[str, Any] = {}
-    for key, values in attributes.items():
-        if isinstance(values, list):
-            flat_attributes[key] = values[0] if values else ""
-        else:
-            flat_attributes[key] = values
-
-    name_id = auth.get_nameid()
-    if name_id:
-        flat_attributes.setdefault("email", name_id)
-        flat_attributes.setdefault("name_id", name_id)
-    flat_attributes.setdefault("firstName", "")
-    flat_attributes.setdefault("lastName", "")
-    return flat_attributes
+    return {"domains": company_sign_in.list_domains(_domains_client(settings, org_id, user), org_id)}
 
 
-async def _process_oidc_callback(
-    code: str,
-    config: dict[str, Any],
-    nonce: str | None,
-    settings: Settings,
+@router.post("/domains")
+def add_sign_in_domain(
+    body: SignInDomain,
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    user: Annotated[dict[str, Any], Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    _feature: Annotated[dict[str, Any], Depends(require_feature("sso_saml"))],
 ) -> dict[str, Any]:
-    app_base = _external_base_url(settings)
-    redirect_uri = f"{app_base}/api/auth/sso/callback"
-    token_endpoint = config.get("oidc_token_endpoint") or f"{config['oidc_issuer'].rstrip('/')}/token"
-    userinfo_endpoint = config.get("oidc_userinfo_endpoint") or f"{config['oidc_issuer'].rstrip('/')}/userinfo"
-
-    async with httpx.AsyncClient(timeout=20) as http:
-        token_response = await http.post(
-            token_endpoint,
-            data={
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": redirect_uri,
-                "client_id": config["oidc_client_id"],
-                "client_secret": config["oidc_client_secret"],
-            },
-        )
-        if token_response.status_code != 200:
-            raise HTTPException(status_code=400, detail="Failed to exchange code for tokens")
-        tokens = token_response.json()
-        access_token = tokens.get("access_token")
-        if not access_token:
-            raise HTTPException(status_code=400, detail="OIDC provider returned no access token")
-        userinfo_response = await http.get(
-            userinfo_endpoint,
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-        if userinfo_response.status_code != 200:
-            raise HTTPException(status_code=400, detail="Failed to get user info")
-        user_info = userinfo_response.json()
-        if nonce and tokens.get("nonce") and tokens.get("nonce") != nonce:
-            raise HTTPException(status_code=400, detail="Invalid OIDC nonce")
-        return user_info
+    client = _domains_client(settings, org_id, user)
+    _assert_may_choose_who_signs_people_in(client, org_id, user["user_id"])
+    try:
+        domain = company_sign_in.clean_domain(body.domain)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return company_sign_in.add_domain(client, org_id, domain)
 
 
-async def _provision_user(client, user_info: dict[str, Any], config: dict[str, Any], org_id: str) -> dict[str, Any]:
-    mapping = config.get("attribute_mapping") or {}
-    email = user_info.get(mapping.get("email", "email"))
-    if not email:
-        raise HTTPException(status_code=400, detail="Email not found in SSO response")
+@router.post("/domains/{domain_id}/verify")
+def verify_sign_in_domain(
+    domain_id: UUID,
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    user: Annotated[dict[str, Any], Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    _feature: Annotated[dict[str, Any], Depends(require_feature("sso_saml"))],
+) -> dict[str, Any]:
+    client = _domains_client(settings, org_id, user)
+    _assert_may_choose_who_signs_people_in(client, org_id, user["user_id"])
+    try:
+        checked = company_sign_in.verify_domain(client, org_id, str(domain_id))
+    except company_sign_in.DomainTaken as exc:
+        raise HTTPException(status_code=409, detail="Another workspace has verified this domain and its DNS record is still there. Remove that record first.") from exc
+    if checked is None:
+        raise HTTPException(status_code=404, detail="Domain not found")
+    if checked["verified_at"]:
+        write_audit_event(client, org_id=org_id, actor_id=user["user_id"], action="sso.domain.verified", resource_type="sso_domain",
+                          resource_id=str(domain_id), metadata={"domain": checked["domain"]})
+    return checked
 
-    allowed_domains = config.get("allowed_domains")
-    if allowed_domains:
-        domain = email.split("@")[1] if "@" in email else ""
-        if domain not in allowed_domains:
-            raise HTTPException(status_code=403, detail="Email domain not allowed")
 
-    first_name = user_info.get(mapping.get("first_name", "given_name"), "")
-    last_name = user_info.get(mapping.get("last_name", "family_name"), "")
-    full_name = f"{first_name} {last_name}".strip()
-
-    from app.services.org_member_guard import profiles_with_email
-
-    if any(str(row.get("status") or "").lower() == "disabled"
-           for row in profiles_with_email(client, email, "email,status", org_id=org_id)):
-        raise HTTPException(status_code=403, detail="This account was turned off by your company directory")
-
-    existing = client.table("users").select("*").eq("org_id", org_id).eq("email", email).limit(1).execute()
-    existing_err = response_error(existing)
-    if existing_err:
-        raise HTTPException(status_code=500, detail=str(existing_err))
-    if existing.data:
-        user = existing.data[0]
-        update_payload = {"updated_at": datetime.now(timezone.utc).isoformat()}
-        if full_name:
-            update_payload["full_name"] = full_name
-        update_result = client.table("users").update(update_payload).eq("id", user["id"]).execute()
-        from app.core.org_state_cache import invalidate_org_and_users
-
-        invalidate_org_and_users(org_id, [user.get("auth_user_id")])
-        update_result_err = response_error(update_result)
-        if update_result_err:
-            raise HTTPException(status_code=500, detail=str(update_result_err))
-        return user
-
-    if not config.get("auto_provision_users", True):
-        raise HTTPException(status_code=403, detail="User not found and auto-provisioning is disabled")
-
-    auth_created = client.auth.admin.create_user(
-        {"email": email, "email_confirm": True, "user_metadata": {"name": full_name} if full_name else {}}
-    )
-    auth_user = getattr(auth_created, "user", None)
-    auth_user_id = getattr(auth_user, "id", None)
-    if not auth_user_id:
-        raise HTTPException(status_code=500, detail="Failed to provision auth user")
-
-    create_user_result = (
-        client.table("users")
-        .insert(
-            {
-                "org_id": org_id,
-                "auth_user_id": auth_user_id,
-                "email": email,
-                "full_name": full_name or None,
-                "role": config.get("default_role", "member"),
-            }
-        )
-        .execute()
-    )
-    create_user_result_err = response_error(create_user_result)
-    if create_user_result_err:
-        raise HTTPException(status_code=500, detail=str(create_user_result_err))
-
-    member_result = (
-        client.table("organization_members")
-        .upsert(
-            {"org_id": org_id, "user_id": auth_user_id, "role": config.get("default_role", "member")},
-            on_conflict="org_id,user_id",
-        )
-        .execute()
-    )
-    from app.core.org_state_cache import invalidate_org_and_users
-
-    invalidate_org_and_users(org_id, [auth_user_id])
-    member_result_err = response_error(member_result)
-    if member_result_err:
-        raise HTTPException(status_code=500, detail=str(member_result_err))
-    return create_user_result.data[0]
+@router.delete("/domains/{domain_id}")
+def delete_sign_in_domain(
+    domain_id: UUID,
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    user: Annotated[dict[str, Any], Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    _feature: Annotated[dict[str, Any], Depends(require_feature("sso_saml"))],
+) -> dict[str, str]:
+    client = _domains_client(settings, org_id, user)
+    gone = client.table("sso_domains").delete().eq("org_id", org_id).eq("id", str(domain_id)).execute().data
+    if not gone:
+        raise HTTPException(status_code=404, detail="Domain not found")
+    write_audit_event(client, org_id=org_id, actor_id=user["user_id"], action="sso.domain.removed", resource_type="sso_domain",
+                      resource_id=str(domain_id), metadata={"domain": gone[0]["domain"]})
+    return {"status": "deleted"}

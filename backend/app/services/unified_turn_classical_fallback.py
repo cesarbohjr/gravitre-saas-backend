@@ -4,40 +4,28 @@ Wave 6–7 and retrieval A/B probes expect tool-input SSE, strategic plan metada
 react_write_gate chips, and researchCascade events. Unified-turn text-only outcomes
 must fall through so classical routing can run.
 
-F2 (2026-08-05): bare vendor/list/KB keyword defer triggers removed. Defer is
-driven by LIVE ``needs_tool_sse`` (structured signal) with a reduced pattern
-safety net for probe/wave67 strings only.
+Wording never picks the path (ECO-011, DEC-001, DEC-018). LIVE says so with ``needs_tool_sse``, and why with a
+``ToolPathReason``, which is saved with the turn's audit record. The one question recognised from the message is whether an
+app is connected, because its answer must be read from the connection records, not written by the model.
 """
 from __future__ import annotations
 
-import re
+from enum import StrEnum
 from typing import Any
 
-# Secondary safety net only — NOT bare vendor names (apollo/slack/contact list/KB).
-# Kept: connector-status probes, KB probe fixtures, wave67 plan-before-tools,
-# explicit slack post / apollo list-create phrases, searchknowledgebase token.
-_MESSAGE_TOOL_SSE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bconnectors?\b.*\bconnected\b", re.I),
-    re.compile(r"\bwhat connectors\b", re.I),
-    re.compile(r"\bgetconnectorstatus\b", re.I),
-    re.compile(r"\brefund policy\b", re.I),
-    re.compile(r"\binternal (?:org )?knowledge\b", re.I),
-    re.compile(r"\bfictional subsidiary\b", re.I),
-    re.compile(r"\bzephyr dynamics\b", re.I),
-    re.compile(r"\boutline\b.*\bplan\b.*\btools?\b", re.I),
-    re.compile(r"\bplan\b.*\bbefore\b.*\btools?\b", re.I),
-    re.compile(r"\bpost (?:a )?(?:slack )?message\b", re.I),
-    re.compile(r"\bcreate an? apollo contact list\b", re.I),
-    re.compile(r"\bsearchknowledgebase\b", re.I),
-)
+
+class ToolPathReason(StrEnum):
+    """Why a turn goes to the path that streams tool events."""
+
+    CONNECTOR_STATUS = "connector_status"  # The connection records answer it.
+    KNOWLEDGE_NOT_SEARCHED = "knowledge_not_searched"  # "I don't have that" from a turn whose documents nobody searched.
+    TOOL_PROPOSED = "tool_proposed"  # The model chose a tool.
+    ORCHESTRATION = "orchestration"  # Several steps, planned together.
+    OPERATOR_TASK = "operator_task"  # Work in a connected app.
 
 
 def message_requires_classical_tool_sse(message: str) -> bool:
-    """Utterances that need classical tool SSE / wave67 probe events.
-
-    F2: no longer matches bare ``apollo`` / ``slack`` / ``contact list`` /
-    ``knowledge base``. Prefer LIVE ``needs_tool_sse`` for real defer.
-    """
+    """A question about which apps are connected, or whether one is."""
     text = (message or "").strip()
     if not text:
         return False
@@ -49,9 +37,7 @@ def message_requires_classical_tool_sse(message: str) -> bool:
         return False
     from app.services.connector_status_reply_service import is_connector_status_question
 
-    if is_connector_status_question(text):
-        return True
-    return any(p.search(text) for p in _MESSAGE_TOOL_SSE_PATTERNS)
+    return is_connector_status_question(text)
 
 
 def should_defer_unified_turn_live_to_classical(
@@ -92,7 +78,7 @@ def should_defer_unified_turn_live_to_classical(
     if is_human_moment_venting_no_ask(msg):
         return False
 
-    # F2 primary: structured signal from LIVE reasoning.
+    # LIVE's own decision.
     if needs_tool_sse is not None:
         # A non-boolean value (for example the string "false") must not
         # silently become a truthy routing vote. Fail closed instead.
@@ -100,5 +86,5 @@ def should_defer_unified_turn_live_to_classical(
             raise TypeError("needs_tool_sse must be a boolean or None")
         return needs_tool_sse
 
-    # Secondary safety net (reduced pattern bag).
+    # A caller with no decision from LIVE.
     return message_requires_classical_tool_sse(msg)

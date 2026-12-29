@@ -60,7 +60,7 @@ There is still **no single deterministic router**. Chat LIVE (`apply_unified_tur
 | `live_disabled` | `unified_turn_live_enabled=false` | `None` | Structural (flag path); live battery env-dependent |
 | `pending_family_classical_resume` | `has_pending_family(task_state)` and pending resolver returned no LIVE reply (confirm/reject/modify/slot_answer) | `None` (was silent before audit fix) | **COVERED** — `test_unified_turn_reasoning.py` asserts reason |
 | `outcome_skipped` / `outcome_error` | Shadow result `outcome_kind` in `{skipped,error}` | `None` | Partial unit coverage |
-| `defer_classical_tool_sse` | Text kind + `message_requires_classical_tool_sse(message)` and not intercepted by pack-common / live orch staging | `None` | **COVERED** for pattern hits + MSP TRY exception |
+| `defer_classical_tool_sse` | Text kind + the model's `needs_tool_sse`, or a whole-message question about which apps are connected, and not intercepted by pack-common / live orch staging | `None` | **COVERED** for pattern hits + MSP TRY exception |
 | `defer_connector_tool_proposal` | Dead branch for defer naming — `connector_tool_proposal` now **forces** `should_defer…=False` | N/A (kept for audit string if kind matched old path) | Historical bug documented in code comment |
 | `violates_no_pending_hold` | LIVE text claims hold while no pending | `None` | **COVERED** |
 | `false_connector_disconnect_claim` | LIVE claims disconnect while connectors connected | `None` | **COVERED** |
@@ -82,7 +82,7 @@ There is still **no single deterministic router**. Chat LIVE (`apply_unified_tur
 
 ## B.2 `_MESSAGE_TOOL_SSE_PATTERNS` (exact bag)
 
-Source: `unified_turn_classical_fallback.py` (16 patterns). Match ⇒ classical tool SSE needed **unless** MSP enrich pack-common matches first.
+**Removed 2026-12-29.** No list of phrases picks the path any more. A turn goes to the older path when the model's own decision says it needs a tool (`needs_tool_sse`), or when the message as a whole asks which apps are connected. The reason is a fixed name saved with the turn; `promised_read` was added for a reply that only promised to check. The table below is kept as history.
 
 | # | Pattern | Risk |
 |---|---------|------|
