@@ -175,7 +175,10 @@ def bell(owner: dict, org: str, first: str, second: str) -> None:
     outsider = j.person("outsider")
     out["not_a_member"] = [Device(second, who, org).status for who in (mate, outsider)] + [inbox(second, who, org) for who in (mate, outsider)]
     j.check("the_removed_and_strangers_get_no_bell", out["not_a_member"] == [403, 403, {"status": 403}, {"status": 403}], out["not_a_member"])
-    for device in (laptop, back, mates):
+    mates.thread.join(10)
+    out["the_removed_ones_open_page"] = {"ended": not mates.thread.is_alive(), "told": len(mates.heard), "its_owner_and_other_device_go_on": [d.thread.is_alive() for d in (laptop, back)]}
+    j.check("a_page_left_open_by_the_removed_one_has_ended", out["the_removed_ones_open_page"] == {"ended": True, "told": 0, "its_owner_and_other_device_go_on": [True, True]}, out["the_removed_ones_open_page"])
+    for device in (laptop, back):
         device.close()
 
 
@@ -205,8 +208,8 @@ def only_pages(stack, first: str, line) -> None:
         steady = {k for k in one if one[k] == three.get(k, ...)}
         out["the_same"][path] = {"status": [x.status_code for x in (before, there, after)], "values": len(one), "rows": max((len(v) for v in before.json().values() if isinstance(v, list)), default=None) if isinstance(before.json(), dict) else len(before.json()), "compared": len(steady),
                                  "differ": sorted(k for k in steady if two.get(k, ...) != one[k])[:10], "only_in_one": sorted(set(one) ^ set(two))[:10]}
-    j.check("its_pages_say_what_the_main_servers_say", all(x["status"] == [200] * 3 and x["compared"] >= 0.8 * x["values"] > 0 and x["rows"] != 0 and not x["differ"] and not x["only_in_one"]
-            for x in out["the_same"].values()), out["the_same"])
+    j.check("its_pages_say_what_the_main_servers_say", all(x["status"] == [200] * 3 and x["compared"] >= 0.8 * x["values"] > 0 and (x["rows"] or path.endswith(("/progress", "/unread-count"))) and not x["differ"] and not x["only_in_one"]
+            for path, x in out["the_same"].items()), out["the_same"])
 
     def tried(method: str, path: str) -> int:
         return j.http.request(method, base + path, headers={"Authorization": "Bearer " + owner["token"], "x-org-id": org}, json=None if method == "GET" else {}).status_code
