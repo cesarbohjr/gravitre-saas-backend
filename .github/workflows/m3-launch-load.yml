@@ -1,6 +1,6 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Sixth try: what startup loads is kept out of Python's memory cleanup, and the trial names any cleanup that holds the loop.
+# Seventh try: only to see what the server's processor time goes to in the burst (trial 6: quiet workspace 2.14x, no freezes left).
 name: M3 launch load
 on:
   push:
