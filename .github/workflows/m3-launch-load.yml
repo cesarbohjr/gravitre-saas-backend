@@ -1,6 +1,7 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Twelfth try: lists the database calls of each chat, the largest traffic beside a quiet workspace (trial 11: 1.70x), and stops the worker by force after the burst.
+# Thirteenth try, a matched comparison: the same case, script, clock, Redis and settings, three times each; only backend/app differs, which the API and the worker both run.
+# Three, because the same code measured 1.40x to 1.80x from one machine to the next. "after" asks the database without httpx's work.
 name: M3 launch load
 on:
   push:
@@ -13,6 +14,12 @@ jobs:
     if: github.repository == 'cesarbohjr/gravitre-saas-backend'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [06a789e34db087a3a7fb45f835efee2b38867769, '']
+        turn: [1, 2, 3]
+    name: ${{ matrix.app && 'before' || 'after' }} ${{ matrix.turn }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,11 +49,13 @@ jobs:
           version: v28.5.1
           set-host: true
       - name: Run the journey
+        env:
+          M2_APP_FROM: ${{ matrix.app }}
         run: bash scripts/ci/m2/run.sh launch 3
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: launch-${{ github.sha }}
+          name: launch-${{ matrix.app && 'before' || 'after' }}-${{ matrix.turn }}-${{ github.sha }}
           path: m2-evidence/
           if-no-files-found: error
           retention-days: 30

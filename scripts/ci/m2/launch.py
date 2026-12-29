@@ -340,7 +340,7 @@ def worker_killed(stack, people: People, case: dict, workflows_: list[str], out:
                    held=[json.loads(x)["run_id"] for x in line.hvals(claims)])
         out["held_status"] = [r["status"] for r in j.rows("SELECT status FROM workflow_runs WHERE id = ANY(%s::uuid[])", out["held"])]
     out["runs"] = [s["run"] for s in people.started[before:] if s.get("status") in FINE and s["run"]]
-    out["answers"] = started.told()["start"]["answers"]
+    out["answers"] = Counter(str(answer) for _name, _due, _sent, _ended, answer in started.done)  # All due at once: no rate to tell.
     j.until("another worker", 60, lambda: worker() not in (0, first), 0.2)
     j.until("the runs of the killed worker", 300, lambda: ended([case["org"]]), 1)
     out["all_done_after_s"] = round(time.time() - out["at"], 1)

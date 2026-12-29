@@ -20,6 +20,7 @@ import supabase
 from supabase import Client, ClientOptions, create_client
 
 from app.config import Settings
+from app.core.db_request import DatabaseHttp
 from app.core.db_transport import LeanTransport
 from app.core.stage_clock import stage
 
@@ -48,7 +49,7 @@ class _NoCookies(httpx.Cookies):
         """Nothing is kept: every workspace shares this client, and reading each answer for cookies cost 4% of the API's time."""
 
 
-class _ServiceHttp(httpx.Client):
+class _ServiceHttp(DatabaseHttp):
     _none = _NoCookies()
 
     @property
