@@ -3629,9 +3629,9 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 | ECO-007 | Automated checks not inventoried: triggers, secrets, cost | Partial | 2 of 2 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Integration | List today's workflow files, required checks and owners; CH-68 is Cesar's decision |
 | ECO-008 | Two website hosts existed; need for both unproven | Deferred | None on the backend: website tests or a live check | Integration | At release: DNS, commit, traffic and cost readback; owner decides on the old host; rollback |
 | ECO-010 | Final results might not reach every consumer exactly once | Verified, synthetic | 245 of 245 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Core | At release: live app readback, rollback, owner approval |
-| ECO-014 | Two run tables could disagree | Partial | 271 of 271 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Core | Refresh the readers of both run tables; compare the tables after the journeys |
-| DEC-007 | Mirrored run tables lacked a reader list and undo plan | Partial | 270 of 270 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Core | Same work as ECO-014 |
-| DEC-008 | Two audit stores might show different histories | Partial | 73 of 73 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Core | The same for the two audit stores |
+| ECO-014 | Two run tables could disagree | Partial | 271 of 271 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Core | [Compared](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52596402862) after 338 runs: every run's copy agrees. 100 waiting steps had no copy; nothing reads that copy. Next: name those runs, then record that no change is needed |
+| DEC-007 | Mirrored run tables lacked a reader list and undo plan | Partial | 270 of 270 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Core | Same work as ECO-014. Readers of the run copy: four website routes (agent performance, workflow health, sessions, connector health). None reads the step copy |
+| DEC-008 | Two audit stores might show different histories | Partial | 73 of 73 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Core | [Compared](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52596402862): `goal.inputs_confirmed` was missing from the Audit page, and seven more acts by reading the code. New ones are copied by migration `20261230155000`; next: see them agree on the candidate |
 | DEC-009 | Speed records lack turn links, cost and privacy approval | Decision | 9 of 9 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Cesar, then Core | May speed records carry a message ID? Then read one turn back from a real database |
 | DEC-011 | Several memory stores with unclear owners and deletion rules | Partial | 32 of 32 named cases, [backend bb7ae3bb](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52574885104) | Nexus | Complete the list of memory stores with owner, age limit and deletion rule |
 | DEC-013 | Two website hosts without a named owner | Deferred | None on the backend: website tests or a live check | Integration | At release: DNS, commit, traffic and cost readback; owner decision; rollback |
@@ -4151,4 +4151,39 @@ Harness only; the product code is still `bb7ae3bb`.
 | [Speed scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52594620525) | PASS, 7 of 7 | Routed questions: p50 1.056 s and p95 1.078 s alone; 1.096 s and 1.173 s beside a busy workspace. No step failed | Stand-in providers; 25 questions per case |
 | [Two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52594620281) | PASS, 37 of 37 | An operator's problem is told once on each of their devices, on both servers. No customer or workspace admin hears of it. Settled, it asks for nothing; opened again it is news, and it follows the role | Simulated devices. No real inbox, phone or signed Desktop |
 
-**Before and after:** [52596402862](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52596402862) on `0d93752f`, tree `35715215`, started; its rule is above and was not changed since. Not a result yet.
+**Before and after:** [52596402862](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52596402862) on `0d93752f`, tree `35715215`, ran; the result is below.
+
+### M3A before and after, first run · 2026-12-29 · THE RULE PASSES; the 1.50× limit doesn't
+
+[52596402862](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52596402862) on `0d93752f`, tree `35715215`, against `0d95fd0a`. Four machines, 16 turns, eight pairs. All 18 listed times are faster in the median by a tenth or more, and none is slower. This commit's turns have no fault. The four jobs are red, for the two reasons below; the comparison's rule doesn't depend on them.
+
+p95 in seconds, lowest to highest of the eight turns, stand-in providers:
+
+| What a person waits for | Before | After | Median ratio |
+|---|---|---|---|
+| Page read, others busy | 0.19 to 4.49 | 0.05 to 0.09 | 0.11 |
+| First useful reply, simple, burst | 3.16 to 27.98 | 2.34 to 3.32 | 0.41 |
+| First useful reply, evidence, burst | 6.16 to 46.91 | 4.91 to 6.92 | 0.46 |
+| First useful reply, simple / evidence, steady | 2.37 to 3.38 / 5.31 to 8.29 | 2.24 to 2.81 / 4.71 to 5.54 | 0.89 / 0.83 |
+| Approval to first action, burst | 0.18 to 2.72 | 0.12 to 0.44 | 0.32 |
+| First action to verified result, burst | 3.17 to 3.81 | 0.49 to 1.13 | 0.17 |
+| Approval to result shown, burst | 3.09 to 7.86 | 0.66 to 1.46 | 0.20 |
+| Other workspaces' queued job starts, burst | 4.20 to 4.74 | 0.15 to 0.39 | 0.05 |
+| Busy workspace's own job starts, burst | 0.14 to 1.29 | 0.12 to 0.94 | 0.79 |
+| Page read, idle | 0.044 to 0.055 | 0.032 to 0.040 | 0.74 |
+| Complete reply, simple / evidence, burst | 3.83 to 33.24 / 7.03 to 52.83 | 2.90 to 4.22 / 5.44 to 7.84 | 0.42 / 0.44 |
+| Complete reply, simple / evidence, steady | 3.04 to 4.58 / 6.24 to 8.98 | 2.81 to 3.59 / 5.21 to 6.24 | 0.85 / 0.82 |
+
+**What didn't improve, or only a little.** A Chat reply without load is about a tenth to a sixth quicker: most of it is the model's own time, which M3B looks at. One of eight pairs had a slower approval to first action in the steady part (0.17 to 0.22 s). Database statements are about the same (120,000 in a burst); the API uses 30 to 40% less processor time in the burst.
+
+**Same work?** Both builds answered every chat (150 a turn), with the same number of model calls, and made every approved change once: 78 of 78 a turn, 308 runs a turn, none lost or extra. The older build keyed its run charges at random, so they can't be tied to their run; M3 fixed that in `20867a4b`, and this commit's turns have none like it. Documents: both builds find shared ones; this commit carried them in more of its model requests (350 a burst, against 250) and applies the access rule. The "Known limits" above say the older build doesn't find them without a chosen agent. That was wrong; the rule itself is unchanged.
+
+**The 1.50× limit is still NOT PASSED.** In each machine's scored short profile the slowdown was 1.88, 1.36, 2.00 and 1.24. In the comparison's heavier burst it was 1.54 to 2.21 for this commit and 4.3 to 101 for the older one.
+
+**The other red check was the test's.** It expected admins to hear of a broken source at its first failed check; since `bb7ae3bb` they hear at the second, and the short run holds only one. It now expects nobody after one and every admin after two. The [two-server test](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52594620281) shows the notice itself.
+
+**Two copies of runs and of the audit trail (ECO-014, DEC-007, DEC-008, DEC-019), compared on all four machines after the scored part.** Runs: 338 of 338 have their copy, and status, approval, end and error agree. Steps: 313 of 413 have theirs and agree; 100 had none, which would be four in each of the 25 workspaces. No code in the API or the website reads the step copy. Next run says which runs they belong to. Audit: every entry with a person and a resource is in both, except `goal.inputs_confirmed`, 25 of 25. The database function writes it to `audit_events` only, and the Audit page and its export read `audit_logs`, so **a person confirming a Goal's inputs never showed there**. Eight such acts exist: seven the database records, and a waived Nexus review. Fixed for new acts by the migration `20261230155000_audit_copy_of_database_acts.sql`, tested on a real Postgres; older acts aren't added after the fact. Left out on purpose: `voice.acoustic.*`, unvalidated signals from a person's voice; showing them is a privacy decision. Copied acts aren't sent to a customer's security log export, and never were. Before release: read the hosted `audit_logs` columns, because a failed copy also undoes the act. Scheduled source checks have no person, so they are in `audit_logs` only, by design.
+
+**What this may be used to claim.** Typed Chat, page reads, approved changes and queued jobs, in tests, against the build M3 started from. Not Voice and not the time to a ready plan: those are measured on the new build only. Stage times are the new build's only. An independent AI reviewer applied the rule to the evidence and got the same result (review 94).
+
+**Next.** One pinned candidate, with the same rule and every other M3A proof on it: regression, startup, static, website, accessibility, Voice to Web, browser Voice, scorecard, two servers, restart and crash billing, deletion and restore, rollback to `20867a4b`, and this comparison. Then the 43 findings against that commit and the independent review. The 1.50× limit stays NOT PASSED on it unless every short run meets it; whether M3A's engineering part can be accepted with that open is Cesar's decision. Rollback is proven to `20867a4b` only.

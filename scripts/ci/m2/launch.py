@@ -246,6 +246,7 @@ def source_check(cases: list[dict], at: dict, minutes: float) -> dict:
     good, broken = ({c["sources"][k] for c in cases} for k in ("good", "broken"))
     compared = {part: sum(at[part] <= r["at"] < at[part] + COMPARE_S for r in checked) for part in ("alone", "burst")}
     timed = [r["at"] for r in checked if since <= r["at"] < until]
+    ever = Counter(r["source"] for r in checked)
     checked = [r for r in checked if since <= r["at"] < until]
     during = [x for x in held_lines() if timed and min(timed) - 10 <= x["at"] <= max(timed) + 5 and not x["where"].startswith("not the loop")]
     return {"checks_while_timed": len(timed), "checks_in_the_compared_parts": compared, "lasted_s": round(max(timed) - min(timed), 1) if timed else None, "seconds_before_the_end": round(until - max(timed), 1) if timed else None,
@@ -254,7 +255,7 @@ def source_check(cases: list[dict], at: dict, minutes: float) -> dict:
             "other_sources_checked": len({r["source"] for r in checked} - good - broken),
             "status": {f"{r['kind']} {r['status']}": r["n"] for r in j.rows("""SELECT CASE WHEN connection_string_encrypted IS NULL THEN 'document' WHEN type = 'rest_api' THEN 'good' ELSE 'broken' END AS kind,
                 status, count(*)::int AS n FROM rag_sources WHERE org_id = ANY(%s::uuid[]) GROUP BY 1, 2""", orgs)},
-            "admins_told_of_the_broken": sum(told[s] > 0 for s in broken), "admins_told_of_any_other": sum(n for s, n in told.items() if s not in broken)}
+            "checks_of_each_broken": sorted({ever[s] for s in broken}), "admins_told_of_the_broken": sum(told[s] > 0 for s in broken), "admins_told_of_any_other": sum(n for s, n in told.items() if s not in broken)}
 
 
 def chat_path(cases: list[dict], since: float, lines: int) -> dict:
@@ -727,7 +728,9 @@ def second_copies(orgs: list[str]) -> dict:
         db.rollback()
         for t, (_, what) in told.items():
             differ = [[k, str(now[t][k]), str(fresh[t].get(k))] for k in now[t].keys() & first[t] if now[t][k] != fresh[t].get(k)]
-            out[t] = {"compared": what, "originals": len(first[t]), "missing": len(first[t] - now[t].keys()), "without_an_original": len(now[t].keys() - first[t]), "different": len(differ), "for_example": differ[:5]}
+            missing = first[t] - now[t].keys()
+            of = Counter(r[0] for r in db.execute("SELECT r.status FROM workflow_steps s JOIN workflow_runs r ON r.id = s.run_id WHERE s.id = ANY(%s::uuid[])", (list(missing),)).fetchall()) if t == "run_steps" else {}
+            out[t] = {"compared": what, "missing_by_status_of_the_run": dict(of), "originals": len(first[t]), "missing": len(missing), "without_an_original": len(now[t].keys() - first[t]), "different": len(differ), "for_example": differ[:5]}
         # Entries of the same act are counted in both tables. The product keeps those without a person's or a resource's id in audit_logs only.
         kept = {}
         for t in ("audit_events", "audit_logs"):
@@ -814,7 +817,8 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
          and crowd["PAPER-SHARED by"].get("member", 0) > 0 and crowd["PAPER-KEPT by"].get("insider", 0) > 0, result["documents"])
     check = result["source_check"]
     mark("the_scheduled_source_check_ran_while_pages_were_timed", check["checks_while_timed"] >= 2 * len(cases) and check["good_and_broken_checked"] == [len(cases)] * 2, check)
-    mark("it_called_only_the_broken_source_broken", check["other_sources_checked"] == 0 and check["admins_told_of_the_broken"] == len(cases) and not check["admins_told_of_any_other"]
+    # One failed check may be a blip: the admins are told at the second.
+    mark("it_called_only_the_broken_source_broken", check["other_sources_checked"] == 0 and check["admins_told_of_the_broken"] == (len(cases) if min(check["checks_of_each_broken"]) > 1 else 0) and not check["admins_told_of_any_other"]
          and set(check["status"]) == {"document connected", "good connected", "broken error"}, check)
     if "loop_held" in result:  # Not measured in the full hour, where the page times judge it.
         mark("it_did_not_hold_the_api", check["longest_hold_during_it_ms"] <= CHECK_HOLD_MS, check)
