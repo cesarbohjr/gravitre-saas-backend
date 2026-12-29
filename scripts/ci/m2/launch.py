@@ -301,7 +301,7 @@ def launch(stack, minutes: float) -> None:
     result = j.EVIDENCE["launch"] = {
         "label": "Synthetic, everything on one CI machine. An engineering test against an approved target, not a promise of capacity.",
         "api_processes": PROCESSES, "minutes": minutes, "full_length": minutes >= 60, "limits": LIMITS, "stand_in_pace_s": speed.PACE,
-        "machine": {"cores": os.cpu_count()}, "rows_after_history": history(cases[0]), "setup_s": round(time.time() - began),
+        "machine": {"cores": os.cpu_count(), "model": next((x.split(":", 1)[1].strip() for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")), None)}, "rows_after_history": history(cases[0]), "setup_s": round(time.time() - began),
         "not_measured_here": ["browser", "Voice", "real model and app time", "a full restore (its own test)"]}
     loud, quiet, burst = cases[-1], cases[:QUIET], many_workflows(cases[-1])
     tried, one = Requests(), burst.pop()
@@ -329,7 +329,9 @@ def launch(stack, minutes: float) -> None:
     if work:
         work.take("alone")
     at = {"alone": time.time()}
+    used = {"alone": machine()}
     result["alone"] = lane_alone(people, quiet)
+    used["alone"] = machine_used(used["alone"], machine())
     if work:
         work.take("alone_ended")
     at["sustained"] = time.time()
@@ -362,6 +364,7 @@ def launch(stack, minutes: float) -> None:
     if os.environ.get("M2_LOOK") and minutes < 60:  # Which code holds the interpreter in the burst (of the first API process). It slows the API a little: to find a cause, not to score.
         spy = subprocess.Popen([str(Path(sys.executable).with_name("py-spy")), "record", "--gil", "--nonblocking", "-r", "200", "-d", str(COMPARE_S), "-f", "raw",
                                 "-o", str(j.OUT / "profile.txt"), "--pid", str(stack.api.pid)], stdout=subprocess.DEVNULL, stderr=(j.OUT / "py-spy.log").open("w"))
+    used["burst"] = machine()
     if minutes < 60:
         threading.Thread(target=how_busy, args=(pids, result.setdefault("busy_every_5_s", [])), daemon=True).start()
     with j.Cores(*pids) as cores, crowd, watch:
@@ -370,6 +373,7 @@ def launch(stack, minutes: float) -> None:
             time.sleep(20)
             tried = j.attempts(cases[1], stranger, cases[1]["waiting"])
     began = time.time()
+    used["burst"] = machine_used(used["burst"], machine())
     if work:
         work.take("burst_ended")
     if spy:
@@ -378,6 +382,7 @@ def launch(stack, minutes: float) -> None:
         except subprocess.TimeoutExpired:
             spy.kill()
             result["profile_exit"] = "did not stop"
+    result["machine_used"] = used
     crowded = people.started[first:]
     result["burst"] = {**crowd.told(), "flood": flood.told()["start"], "quiet": watch.told()["read"], "api_cores": cores.cores}
     settle(people, crowded)
@@ -399,6 +404,12 @@ def launch(stack, minutes: float) -> None:
         result["loop_held"] = loop_held(at, time.time())
         result["where_quiet_reads_waited"] = stages.told([p for p in (j.OUT / "stages.jsonl", j.OUT / "stages2.jsonl", j.OUT / "probe.jsonl") if p.exists()], {
             "alone": (at["alone"], at["alone"] + COMPARE_S), "burst": (at["burst"], at["burst"] + COMPARE_S)})
+    if os.environ.get("M2_CONTROL") and minutes < 60:
+        control = result["control"] = {}
+        try:
+            beside_other_work(people, quiet, used, control)
+        except BaseException as broke:  # noqa: BLE001 - what was scored before this is still judged
+            control["broke"] = f"{type(broke).__name__}: {broke}"[:300]
     killed = result["worker_killed"] = {}
     try:
         worker_killed(stack, people, loud, burst[:KILLED_RUNS], killed)
@@ -442,6 +453,68 @@ def worker_killed(stack, people: People, case: dict, workflows_: list[str], out:
     out["held_steps"] = [steps.get(r) for r in out["held"]]
     out["held_finished_after_s"] = [round(r["at"] - out["at"], 1) for r in j.rows(
         "SELECT extract(epoch FROM completed_at)::float AS at FROM workflow_runs WHERE id = ANY(%s::uuid[]) AND status = 'completed'", out["held"])]
+
+
+def machine() -> dict:
+    """Processor seconds so far: busy, taken by the host for others, and by program."""
+    ticks = [int(n) / os.sysconf("SC_CLK_TCK") for n in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
+    by: Counter = Counter()
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            pid, name = int(stat.parent.name), stat.read_text().split("(", 1)[1].rsplit(")", 1)[0]
+            script = [Path(w).name for w in (stat.parent / "cmdline").read_text().split("\0") if w.endswith(".py")] if name.startswith("python") else []
+            by[" ".join([name, *script[:1]])] += j.cpu_seconds(pid)
+        except (OSError, IndexError, ValueError):  # It ended meanwhile.
+            continue
+    return {"at": time.time(), "busy": sum(ticks) - ticks[3] - ticks[4] - ticks[7], "taken": ticks[7], "by": by}
+
+
+def machine_used(before: dict, after: dict) -> dict:
+    """Mean cores in between. Programs that began and ended in between are only in the total."""
+    took = after["at"] - before["at"]
+    return {"cores": round((after["busy"] - before["busy"]) / took, 2), "taken_by_the_host": round((after["taken"] - before["taken"]) / took, 3),
+            "by_program": {k: round(n / took, 2) for k, n in (after["by"] - before["by"]).most_common(12) if n / took >= 0.01}}
+
+
+BURN = """import json, sys, time
+share, row, until = float(sys.argv[1]), {str(n): [n] * 20 for n in range(40)}, time.time() + float(sys.argv[2])
+while time.time() < until:
+    began = time.time()
+    while time.time() - began < 0.004:
+        json.loads(json.dumps(row))
+    time.sleep(0.004 / share - 0.004)
+"""
+
+
+def beside_other_work(people: People, quiet: list[dict], used: dict, out: dict) -> None:
+    """A control, never scored. The same reads twice more: with nothing else, then beside programs that have nothing to do with
+    Gravitre and use as much processor as the burst added: what that amount of work costs a read here, whoever does it. It says nothing
+    of the API's own interpreter, the database's queues, memory traffic or uneven load, so it is gentler than a real burst."""
+    def checks() -> int:
+        return sum("source_sync_tick" in line for line in speed.logged())
+    ticks = checks()  # Every five minutes. Both halves go between two of them.
+    j.until("a scheduled source check to pass", 400, lambda: checks() > ticks, 1)
+    time.sleep(20)
+    ticks = checks()
+    extra = max(0.2, used["burst"]["cores"] - used["alone"]["cores"])
+    out["cores_added"] = round(extra, 2)
+    before = machine()
+    out["alone_again"] = lane_alone(people, quiet)
+    after = machine()
+    out["machine_alone_again"] = machine_used(before, after)
+    out["source_checks"] = [checks() - ticks]
+    burners = [subprocess.Popen([sys.executable, "-c", BURN, str(min(0.95, extra / 4)), str(COMPARE_S + 60)]) for _ in range(4)]
+    try:
+        time.sleep(2)
+        before = machine()
+        out["beside_it"] = lane_alone(people, quiet)
+        out["machine_beside_it"] = machine_used(before, machine())
+        out["source_checks"].append(checks() - ticks - out["source_checks"][0])
+    finally:
+        for burner in burners:
+            burner.kill()
+            burner.wait()
+    out["p95_ratio"] = round(out["beside_it"]["from_due"]["p95_s"] / out["alone_again"]["from_due"]["p95_s"], 2)
 
 
 def how_busy(pids: list[int], out: list) -> None:

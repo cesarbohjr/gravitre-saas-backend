@@ -3845,3 +3845,39 @@ In every run: no failed request, 313 runs started, kept and completed, 36 approv
 - **Work the per-chat count had missed:** before a typed turn, every word of the message was looked up in the workspace's remembered names with a query of its own, about 12 at once on eight threads of their own, which don't give way to pages. That was 2,206 queries in "after 2". A pasted page would send one for each of its words.
 
 **Change (one):** those lookups are now one query for up to 40 different words, fewer when they are long (`entity_resolution_store.py`, `cross_conversation_ledger_memory.py`). On a real database and REST server the matches and their order are the same as asking word by word, except that equal confidences have no fixed order, before or now, and that it can find more where a word has over 30 matches; a full answer is split and asked again, so one common name can't hide another. **Next:** trial 22, `d709ee8b` against this. If its three "after" runs are all within 1.50×, one repeat, then the hour.
+
+### Trial 22 (2026-12-29) · NOT PASSED: one query for the words shows no speed gain; results on one build vary too much to see one
+
+[Run 52516555254](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52516555254) on `6665f8df`, tree `463beffe`, three matched runs each. "Before" is `d709ee8b`; "after" differs in the word lookup only. Every sample kept. On the same commit: full backend regression [52516555366](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52516555366) PASS, startup [52516555238](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52516555238) PASS, static [52516555304](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52516555304) PASS.
+
+| Run | Slowdown (≤1.50×) | Processor ms per page read, nobody else there | Quiet reads alone → in the burst p95 ms | All reads in the burst p99 ms | Simple text useful / complete p95 s | Evidence useful / complete p95 s | Approval → verified result p95 s |
+|---|---|---|---|---|---|---|---|
+| before 1 | **1.90** | 5.08 | 42 → 80 | 137 | 2.66 / 3.25 | 5.32 / 5.88 | 0.67 |
+| before 2 | 1.41 | 3.92 | 32 → 45 | 99 | 2.57 / 3.19 | 5.18 / 5.96 | 0.86 |
+| before 3 | 1.39 | 3.88 | 31 → 43 | 77 | 2.39 / 2.96 | 4.89 / 5.42 | 0.55 |
+| after 1 | **1.82** | 4.09 | 33 → 60 | 118 | 2.76 / 3.37 | 5.57 / 6.19 | 0.87 |
+| after 2 | 1.33 | 3.98 | 33 → 44 | 69 | 2.35 / 2.92 | 4.88 / 5.42 | 0.60 |
+| after 3 | **1.84** | 5.27 | 43 → 79 | 138 | 2.62 / 3.25 | 5.35 / 5.89 | 0.69 |
+
+In every run: no failed request, 313 runs started and kept, 36 approved changes made once each, and every other mark met. The change does what it should (over 2,300 word queries a run became none), and it stays as removed waste, but no speed gain is claimed.
+
+**What this shows (review 70 corrected a first reading that blamed the machine).** The same build gave 1.33 and 1.84. The 18 matched runs of trials 20 to 22, by how much processor time a page read takes with nobody else there:
+
+| Machine | Runs | Ratios | Over 1.50 |
+|---|---|---|---|
+| Slower, over 4.7 ms a read | 8 | 1.60 to 2.00 | 8 of 8 |
+| Faster, under 4.2 ms | 10 | 1.26 to 1.82 | 4 of 10 |
+
+Slow machines always miss. Fast ones still miss four times in ten, and among them speed explains nothing (correlation −0.04). **So this build doesn't reliably meet 1.50× on either, and why is not known.** The slow runs had 0.9 to 2.1 of 4 cores in use; trial 14 found that a second API process doesn't help. The page reads already share what they ask twice; what they still ask again is a deliberate check that a plan or workspace hasn't changed, and it stays. Comparing builds on different machines can't show a small gain; the next fix should be compared on one machine, the two builds taking turns.
+
+**Next: trial 23, one question: does the amount of processor work explain it?** One build on four machines. After everything scored, the same reads run twice more: with nothing else, then beside programs that have nothing to do with Gravitre and use as much processor as the burst added. The control is gentler than a burst: it doesn't imitate waiting for the API's own interpreter, the database's queues and locks, memory traffic or uneven load. It is reported and never scored; the limit, the workload and the marks are unchanged.
+
+**Reading rule, set before the run.** G is the scored ratio, C the control's; the share explained is (C − 1) / (G − 1). A machine counts only if the control added within 15% of the cores meant, its reads alone are within 10% of the first ones alone (p95), no source check ran in either half, every read was sent on time and answered, and the host took at most 0.05 cores in each of the four parts. The share is judged only on counted machines with G over 1.50; all four are reported.
+
+| Result | What may be said |
+|---|---|
+| At least 0.75 on every such machine, and at least two of them | The amount of processor work sharing the machine explains most of the slowdown |
+| At most 0.35 on every such machine, and at least two of them | It doesn't. The cause is how the burst's work meets the reads: the shared API process, the database, or something the control doesn't imitate |
+| Anything else | Can't tell |
+
+A miss stays a miss and nothing is subtracted from it. The first result wouldn't clear Gravitre either: a busy workspace slowing a quiet one through a shared processor is what the limit is for. It would point to less work for each chat and run, or to separate or larger machines, which is the founder's decision.
