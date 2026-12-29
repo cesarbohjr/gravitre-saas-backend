@@ -3987,3 +3987,49 @@ So no one layer to fix. The disk isn't it either (median extra 0.10 ms). A page 
 **Trials 24 and 25 together, within 1.50×:** one server 5 of 16 repeats; pages apart 12 of 16. Scored runs with one server, trials 23 to 25: 6 of 12. Neither arrangement is reliably within the limit on this rig.
 
 **What that says about pages apart (review 73).** Its average was better on all eight machines, but by only 12% of the slowdown on the two newest AMD ones, against 28 to 54% on the others, and all four of its misses were on the older AMD types. It wouldn't have met trial 24's rule here either. It is the best change measured, not a fix by itself. It changes how production would run, so building it waits for the founder's answer. The hour isn't started: with 6 of 12 scored runs passing, the result would depend on which machine came up.
+
+### A process that only answers page reads, built and off by default (2026-12-29) · access removal PROVEN on synthetic people before any scoring
+
+The founder approved this as one bounded experiment on development (M3A step 1). Not a decision to run two processes in production.
+
+**What it is.** The same build started with `GRAVITRE_SERVES=pages` (`backend/app/core/pages_only.py`). It answers seven listed reads (goals, goal progress, runs, approvals, notifications, their count, and the open notification connection) and says 421 to everything else. It uses the same routes, sign-in, access checks and database. It runs no background job, needs Redis and the setting that saves usage and charges together, and its database connection refuses every change in code. If a read carries on without a change it was refused, that partial answer isn't sent. Without the setting there is one kind of process, as before.
+
+**A gap closed for the ordinary server too.** An open notification connection used to check access only when it opened. It now ends when its person loses access or their session is over, asks again before saying anything, and ends when access can't be confirmed.
+
+| Check | Commit | Result |
+|---|---|---|
+| [Two servers and the page process](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52563422823) (artifact 18164335013) | `dc71ca4e`, tree `93f68061` | PASS, 28 of 28 |
+| [Complete backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233768) | `9d3f0b99`, tree `14cb358b`; same product code | PASS |
+| [Startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233743), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233901) | `9d3f0b99` | PASS |
+| [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233730) | `9d3f0b99` | running when this was written |
+| [First try of the two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233719) | `9d3f0b99` | FAIL, kept: an older step tried to close a removed teammate's page, which had already been ended. That step now checks that it has ended |
+
+**What the proof shows.** Six pages gave the same values from both processes. Ten people, each removed through the main server, were refused on all six pages of the page process on the first try afterwards, and their open connections had ended in both by then, with nothing said on them. With Redis away, a removed person was refused at once and their open connection ended after 21.7 s. Someone let in meanwhile and then removed without either process being told was refused as soon as it was back in touch. Approve, start, chat, delete and unlisted reads got 421, and the waiting approval still waited. It ran no job and no read tried to change anything. Memory: 370 MB beside the main one's 1,307 MB.
+
+**What it doesn't show.** One host, synthetic people. If the process that removes somebody can't write to Redis while the other is still in touch, the other isn't told: they could go on reading for up to 20 s, and an open connection would stay open but silent. A fallback after a payment event that clears remembered plan state isn't told to other processes (up to 30 s, there before). A failed lookup can end a platform administrator's connection. The website doesn't use this process: sending page reads to it, and to the main server when it is away, isn't built.
+
+Reviews 74 and 75 (independent AI reviewer): rejected first, three faults fixed, then accepted.
+
+### Trial 26, rule set before the run (2026-12-29) · the page server, as built, against one server
+
+The founder asked for one bounded experiment. The process is built (`GRAVITRE_SERVES=pages`, off unless set) and access removal was proven on it first (above). Nothing about the product's default or production changes.
+
+**What runs.** Four machines. Each runs the scored profile once **with the page server beside the main one**: page reads on the product's own list go to it, everything else to the main one. Then four repeats of the idle part and the burst on that same machine and data: page server, one server, one server, page server. Same build, data, documents, live Chat path, queue, worker, monitoring and load in both. The repeats are the matched comparison. The steady part and the recovery tests have no one-server counterpart on the same machine, so they are judged only against the fixed limits. How long the page process's own event loop was held isn't recorded. Both processes run throughout, so "one server" here also carries an idle second process. The product code differs from trials 23 to 25, so their results aren't pooled with these.
+
+**What changes with it, stated beforehand.** Chat no longer gives way to pages, since they are in another process. The page process runs no jobs, never warms up AI or Voice, and has the setting on that saves usage and charges together, which a second process requires.
+
+**What counts.** All eight repeats must be complete on every machine: no source check inside one, nothing sent over 0.1 s late, no failed request in its idle part or its burst, every run finished. An incomplete one, in either arm, means "not consistent". Only a job that stops before its first idle read may be replaced, and that is recorded with the reason. `scripts/ci/m2/page_server_verdict.py`, committed before the run, applies all of this and the points below.
+
+**Consistent (go to the full hour) only if all hold:**
+1. All four scored runs meet every mark, 1.50× and page p99 1.5 s included.
+2. All eight repeats with the page server are within 1.50×, with page p99 at most 1.5 s (idle, quiet and everyone's reads), and every approved change was verified, and received by the app exactly once.
+3. It does something: on every machine its mean ratio and its mean quiet p95 in the burst, in ms, are below one server's, and its mean idle p95 is at most 10% above one server's.
+4. It was tested where it matters: at least two machines have a one-server repeat over 1.50×. If not, the result is "not tested where it matters" and the hour isn't started.
+5. Nothing else pays for it. p95 over both bursts' samples together, page server over one server, per machine: first useful Chat reply (simple, evidence), answer to a start (busy workspace, others), a queued run's wait to begin (busy, others), approval to first step. For each, the mean of the four machines is at most 1.05 and none is above 1.10. Where the two differ by less than 20 ms (50 ms for Chat) it counts as 1.00.
+6. The page server got every page read when it should and none when it shouldn't, was refused no change, ran no job and was asked nothing off its list, after the repeats too.
+
+**Anything else is a miss**, one failing machine included, and a miss comes before "not tested where it matters". Then tuning this setup stops, and the next step is an environment where the API and the database are on separate hosts, as in production. Every run is reported. The short run doesn't qualify M3A either way. **A miss is the likelier outcome:** in trials 24 and 25 a second server for pages was within 1.50× in 12 of 16 repeats, and this asks for 8 of 8.
+
+**Also measured, not judged:** at the very end the page process is killed and started again, to see how long page reads fail. Nothing sends them to the main server meanwhile; that isn't built.
+
+Reviews 76 and 77 (independent AI reviewer): the harness and the first version of this rule were rejected, tightened, then accepted.

@@ -38,6 +38,8 @@ ACTIVE, INACTIVE, BURST_RUNS, QUIET, KILLED_RUNS = 25, 200, 200, 4, 40
 READS_PER_MINUTE, ASKS_PER_MINUTE, STARTS_PER_MINUTE = 60, 25, 10  # And 5 decisions: every other run needs one.
 QUIET_READS_PER_SECOND, COMPARE_S, HUMAN_WAIT_S, DRAIN_S, SIGN_IN_AGAIN_S = 8, 120, 5, 600, 1800
 PROCESSES = int(os.environ.get("M2_API_PROCESSES") or 1)
+assert not os.environ.get("M2_PAGES_APART") or os.environ.get("M2_PAGES_SERVER"), "M2_PAGES_APART compares the page server, so it needs M2_PAGES_SERVER"
+PAGES_SERVER = bool(os.environ.get("M2_PAGES_SERVER"))  # The scored profile with the process that only answers page reads beside the main one.
 LIMITS = {"read_p95_s": 0.5, "read_p99_s": 1.5, "approval_to_first_step_p95_s": 2.0, "quiet_beside_busy_p95_ratio": 1.5,
           "sustained_error_rate": 0.001, "burst_error_rate": 0.01, "own_runs_ahead_per_other_workspace": 1}
 FINE = (200, 201, 202)
@@ -275,7 +277,9 @@ def launch(stack, minutes: float) -> None:
     began = time.time()
     if PROCESSES == 2:  # The second answers people only; the jobs and the queue's worker stay with the first.
         j.SERVERS.append(stack.start_second(GRAVITRE_BACKGROUND_JOBS="off", M2_STAGES=str(j.OUT / "stages2.jsonl") if minutes < 60 else ""))
-    pids = [p.pid for p in (stack.api, stack.second) if p]
+    if PAGES_SERVER:
+        j.PAGES[:] = [stack.start_pages(M2_STAGES=str(j.OUT / "stages2.jsonl") if minutes < 60 else "")]
+    pids = [p.pid for p in (stack.api, stack.second, stack.pages) if p]
     with ThreadPoolExecutor(4) as pool:
         cases = list(pool.map(lambda _: j.saved_goal(), range(ACTIVE)))
         extra = list(pool.map(more_people, cases))
@@ -306,7 +310,7 @@ def launch(stack, minutes: float) -> None:
     cases[0]["warm"] = people.started[0]["run"]
     result = j.EVIDENCE["launch"] = {
         "label": "Synthetic, everything on one CI machine. An engineering test against an approved target, not a promise of capacity.",
-        "api_processes": PROCESSES, "minutes": minutes, "full_length": minutes >= 60, "limits": LIMITS, "stand_in_pace_s": speed.PACE,
+        "api_processes": PROCESSES, "a_server_for_pages": PAGES_SERVER, "minutes": minutes, "full_length": minutes >= 60, "limits": LIMITS, "stand_in_pace_s": speed.PACE,
         "machine": {"cores": os.cpu_count(), "model": next((x.split(":", 1)[1].strip() for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")), None)}, "rows_after_history": history(cases[0]), "setup_s": round(time.time() - began),
         "not_measured_here": ["browser", "Voice", "real model and app time", "a full restore (its own test)"]}
     loud, quiet, burst = cases[-1], cases[:QUIET], many_workflows(cases[-1])
@@ -333,6 +337,7 @@ def launch(stack, minutes: float) -> None:
     measured_from = len(speed.logged())
     if work:
         work.take("alone")
+    j.SENT_TO.clear()
     at = {"alone": time.time()}
     used = {"alone": machine()}
     result["alone"] = lane_alone(people, quiet)
@@ -403,6 +408,13 @@ def launch(stack, minutes: float) -> None:
                     for c in (t / "children").read_text().split()]
         result["second_server"] = {"running": stack.second.poll() is None, "programs_it_started": children, "requests_sent_to_each": list(j.SENT_TO.values()),
                                    "said_jobs_are_off": "background jobs are off in this process" in (j.OUT / "api2.log").read_text()}
+    if stack.pages:
+        reads = [result["alone"], result["sustained"]["read"], result["burst"]["read"], result["burst"]["quiet"]]
+        try:
+            did = stack.pages_did()
+        except OSError as gone:  # Its mark is then missed, and the others still judged.
+            did = {"running": False, "said_jobs_are_off": False, "changes_it_refused": [], "asked_wrongly": 0, "programs_it_started": [], "broke": repr(gone)}
+        result["pages_server"] = {**did, "requests_sent_to_each": dict(j.SENT_TO), "sent_to_it": j.SENT_TO.get(j.PAGES[0], 0), "page_reads_due": sum(x["scheduled"] for x in reads)}
     if minutes < 60:
         probe.terminate()
         result["database_work"] = work.told({"alone": ("alone", "alone_ended"), "burst": ("burst", "burst_ended")})
@@ -423,33 +435,95 @@ def launch(stack, minutes: float) -> None:
     try:
         report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
     finally:  # Also when a mark was missed. It adds to the evidence and changes no mark.
-        if os.environ.get("M2_PAGES_APART") and minutes < 60 and PROCESSES == 1:
+        if os.environ.get("M2_PAGES_APART") and minutes < 60 and stack.pages:
             apart = result["pages_apart"] = {"order": ORDER, "bursts": []}
-            probes = [outside(quiet[0]), outside(quiet[0], "layers")]
+            probe = outside(quiet[0])
             try:
                 pages_apart(stack, people, quiet, loud, burst, apart["bursts"])
             except BaseException as broke:  # noqa: BLE001
                 apart["broke"] = f"{type(broke).__name__}: {broke}"[:300]
-            for probe in probes:
-                probe.terminate()
-            j.PAGES.clear()
+            probe.terminate()
+            apart["seen_from_another_workspace"] = people.leaks[:10]
+            j.save()
+            try:
+                apart["pages_server_after"] = stack.pages_did()
+                apart["pages_server_killed"] = pages_server_killed(stack, quiet[0])
+            except BaseException as broke:  # noqa: BLE001
+                apart["pages_server_killed"] = {"broke": f"{type(broke).__name__}: {broke}"[:300]}
             j.save()
 
 
 ORDER = ["apart", "together", "together", "apart"]  # So whatever drifts on this machine meanwhile falls on both alike.
 
 
+def pages_server_killed(stack, case: dict) -> dict:
+    """The page process dies at once and is started again at once. Its start-up time only, without what a host needs to notice. How long a page read fails, and that the main server goes on.
+    Nothing sends the reads to the main server meanwhile: that isn't built."""
+    seen, over = [], threading.Event()
+    head = {"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"]}
+
+    def read(base: str) -> None:
+        while not over.is_set():
+            try:
+                said = j.httpx.get(base + "/api/goals", headers=head, timeout=5, trust_env=False).status_code
+            except j.httpx.HTTPError as lost:
+                said = type(lost).__name__
+            seen.append((time.time(), base, said))
+            time.sleep(0.05)
+    pages = j.PAGES[0] if j.PAGES else f"http://127.0.0.1:{j.API_PORT + 2}"
+    readers = [threading.Thread(target=read, args=(base,), daemon=True) for base in (pages, j.API)]
+    for reader in readers:
+        reader.start()
+    time.sleep(2)
+    killed = time.time()
+    stack.pages.kill()
+    stack.pages.wait(30)
+    stack.start_pages()
+    time.sleep(3)
+    over.set()
+    for reader in readers:
+        reader.join(10)
+    mine = [(at, said) for at, base, said in seen if base == pages]
+    failed = [at for at, said in mine if said != 200]
+    return {"page_reads_failed": len(failed), "answered_again_after_s": round(min((at for at, said in mine if said == 200 and at > max(failed, default=killed)), default=-1) - killed, 2),
+            "answers": dict(Counter(str(said) for _, said in mine)), "main_server_answers": dict(Counter(str(said) for _, base, said in seen if base != pages))}
+
+
+def approvals(started: list[dict]) -> dict:
+    """What came of the changes people approved: how soon each began and was verified, and whether it was made once with one receipt."""
+    approved = {s["run"]: s for s in started if s["kind"] == "approved" and s["run"]}
+    state = {r["id"]: r for r in j.rows("""SELECT r.id::text AS id, r.status, extract(epoch FROM r.completed_at)::float AS completed,
+        (SELECT extract(epoch FROM min(s.started_at))::float FROM workflow_steps s WHERE s.run_id = r.id) AS began,
+        (SELECT count(*)::int FROM write_invoke_idempotency w WHERE w.authority_run_id::text = r.id::text AND w.status = 'completed' AND w.dispatch_committed_at IS NOT NULL) AS receipts
+        FROM workflow_runs r WHERE r.id = ANY(%s::uuid[])""", list(approved))}
+    fine = [(approved[k], v) for k, v in state.items() if v["status"] == "completed" and v["receipts"] == 1 and approved[k].get("approval") in FINE]
+    return {"approved": sum(s["kind"] == "approved" for s in started), "verified_once": len(fine), "first_step_s": [round(v["began"] - s["approved_at"], 4) for s, v in fine],
+            "to_first_step": j.spread([v["began"] - s["approved_at"] for s, v in fine]), "to_result": j.spread([v["completed"] - s["approved_at"] for s, v in fine])}
+
+
+def job_starts(started: list[dict], busy: str) -> dict:
+    """How long a queued run waited between being saved and its first step: the busy workspace's, and everyone else's."""
+    state = {r["id"]: r for r in j.rows("""SELECT r.id::text AS id, extract(epoch FROM r.created_at)::float AS created,
+        (SELECT extract(epoch FROM min(s.started_at))::float FROM workflow_steps s WHERE s.run_id = r.id) AS began
+        FROM workflow_runs r WHERE r.id = ANY(%s::uuid[])""", [s["run"] for s in started if s["run"]])}
+    waits = ahead(started, state)
+    return {"busy_s": [w["waited_s"] for w in waits if w["org"] == busy], "others_s": [w["waited_s"] for w in waits if w["org"] != busy],
+            "busy": j.spread([w["waited_s"] for w in waits if w["org"] == busy]), "others": j.spread([w["waited_s"] for w in waits if w["org"] != busy]),
+            "never_began": sum(s["kind"] == "queued" and bool(s["run"]) for s in started) - len(waits)}
+
+
 def pages_apart(stack, people: People, quiet: list[dict], loud: dict, burst: list[str], out: list) -> None:
-    """Never scored. On one machine, the same reads and the same burst with one server for everything, and with a second server of
-    the same build that answers page reads (every GET) and nothing else. Both servers run throughout; only where a GET goes differs."""
-    second = stack.start_second(GRAVITRE_BACKGROUND_JOBS="off", M2_STAGES=str(j.OUT / "stages2.jsonl"))
+    """On one machine, the same reads and the same burst with one server for everything, and with the process that only answers page
+    reads beside it. Both run throughout; only where a page read goes differs. Judged by the rule in the gap ledger, set before."""
+    second = j.PAGES[0]
     orgs = [c["org"] for c in people.cases]
     for case in people.cases:
         for who in (*case["people"], case["reviewer"]):  # A session lasts an hour, and this part ends close to it.
             who["token"] = j.signed_in_again(who)["token"]
     for case in people.cases:  # So its first pages aren't timed cold.
         for path in (f"/api/goals/objectives/{case['goal']}/progress", "/api/runs", "/api/approvals", "/api/goals"):
-            j.http.get(second + path, headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"]}).raise_for_status()
+            for server in (second, j.API):
+                j.http.get(server + path, headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"]}).raise_for_status()
 
     def checks() -> int:
         return sum("source_sync_tick" in line for line in speed.logged())
@@ -464,10 +538,11 @@ def pages_apart(stack, people: People, quiet: list[dict], loud: dict, burst: lis
         out.append(one)
         one["alone"] = lane_alone(people, quiet)
         started, asks = len(people.started), len(people.asked)
+        written = Counter(w["connection_id"] for w in j.fixture()["writes"])
         crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
         flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
         one["at"]["burst"], before = time.time(), machine()
-        with j.Cores(stack.api.pid) as first, j.Cores(stack.second.pid) as other, crowd, watch:
+        with j.Cores(stack.api.pid) as first, j.Cores(stack.pages.pid) as other, crowd, watch:
             time.sleep(15)
             with flood:
                 pass
@@ -477,10 +552,17 @@ def pages_apart(stack, people: People, quiet: list[dict], loud: dict, burst: lis
         j.until("this burst's runs", DRAIN_S, lambda: ended(orgs), 1)
         told = {**crowd.told(), "flood": flood.told()["start"], "quiet": watch.told()["read"]}
         good = [a for a in people.asked[asks:] if a["good"]]
+        written = Counter(w["connection_id"] for w in j.fixture()["writes"]) - written
+        wanted = Counter(s["org"] for s in people.started[started:] if s["kind"] == "approved" and s["run"])
+        one["changes_received_and_approved"] = {c["org"]: [written[c["connection"]], wanted[c["org"]]] for c in people.cases if written[c["connection"]] or wanted[c["org"]]}
+        one["page_reads_due"] = one["alone"]["scheduled"] + told["read"]["scheduled"] + told["quiet"]["scheduled"]
+        one["samples_s"] = {"simple": [round(a["useful_s"], 4) for a in good if a["kind"] == "simple"], "evidence": [round(a["useful_s"], 4) for a in good if a["kind"] == "evidence"],
+                            **{name: [round(d[3] - d[1], 4) for d in lane.done if d[0] == what and d[4] in (200, 201, 202)]
+                               for name, lane, what in (("start_others", crowd, "start"), ("start_busy", flood, "start"), ("quiet_burst", watch, "read"))}}
         began = [s["run"] for s in people.started[started:] if s["run"]]
         one["runs"] = {"started": len(people.started) - started, "ended": {r["status"]: r["n"] for r in j.rows(
             "SELECT status, count(*)::int AS n FROM workflow_runs WHERE id = ANY(%s::uuid[]) GROUP BY 1", began)}}
-        one.update(told, machine=used, cores=[first.cores, other.cores], sent_to_each=dict(j.SENT_TO), errors=errors(told, people.started[started:]),
+        one.update(told, machine=used, cores=[first.cores, other.cores], approvals=approvals(people.started[started:]), job_starts=job_starts(people.started[started:], loud["org"]), sent_to_each=dict(j.SENT_TO), errors=errors(told, people.started[started:]),
                    ask_times={kind: {leg: j.spread([a[leg] for a in good if a["kind"] == kind]) for leg in ("useful_s", "complete_s")} for kind in ("simple", "evidence")},
                    p95_ratio=round(told["quiet"]["from_due"]["p95_s"] / one["alone"]["from_due"]["p95_s"], 2))
         j.save()
@@ -702,9 +784,14 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
         live = path.get("unified_turn.live.completed", 0)
         handed_on = sum(path["why_not_live"].get(why, 0) for why in HANDED_ON)
         mark("chats_took_the_live_path", live >= 0.9 * simple and live + handed_on >= 0.9 * len(people.asked), [path, simple, len(people.asked)])
+    if served := result.get("pages_server"):
+        sent = served["requests_sent_to_each"]
+        mark("the_page_server_answered_pages_and_did_nothing_else", served["running"] and served["said_jobs_are_off"] and not served["changes_it_refused"] and not served["asked_wrongly"]
+             and not any("resource_tracker" not in c for c in served["programs_it_started"]) and len(sent) == 2 and served["sent_to_it"] >= served["page_reads_due"] > 0, served)
     first = "gave_way_ms" in (j.ROOT / "backend/app/routers/assistant.py").read_text()
     gave = result["chat_path"]["gave_way"]
-    mark("chats_gave_way_to_pages_only_where_they_should", gave["chats_that_did"] > 0 if first else gave["n"] == 0, [first, gave])
+    mark("chats_gave_way_to_pages_only_where_they_should", gave["n"] > 0 and gave["chats_that_did"] <= 0.05 * gave["n"] if "pages_server" in result
+         else gave["chats_that_did"] > 0 if first else gave["n"] == 0, [first, gave])  # Pages elsewhere: next to nothing to give way to.
     mark("a_quiet_workspace_stayed_quick_beside_the_busy_one", ratio <= LIMITS["quiet_beside_busy_p95_ratio"], [ratio, result["alone"]["from_due"], result["burst"]["quiet"]["from_due"]])
     mark("no_queued_run_waited_for_two_from_one_other_workspace", all(result[p]["most_runs_of_one_workspace_ahead"] <= LIMITS["own_runs_ahead_per_other_workspace"] for p in after), {p: result[p]["queued_wait"] for p in after})
     mark("few_enough_errors_all_through", result["sustained"]["errors"]["rate"] <= LIMITS["sustained_error_rate"], result["sustained"]["errors"])
