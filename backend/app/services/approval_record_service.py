@@ -173,21 +173,7 @@ def finalize_contract_approval(
     if not run_id and not agent_job_id:
         return
     try:
-        query = client.table("approvals").select("id").eq("org_id", org_id)
-        if run_id:
-            query = query.eq("run_id", run_id)
-        else:
-            query = query.contains("context", {"agent_job_id": agent_job_id})
-        rows = query.limit(1).execute().data or []
-        if not rows:
-            return
-        client.table("approvals").update(
-            {
-                "status": status,
-                "reviewed_by": reviewed_by,
-                "reviewed_at": datetime.now(timezone.utc).isoformat(),
-            }
-        ).eq("id", rows[0]["id"]).eq("org_id", org_id).execute()
+        _finalize(client, org_id, status, reviewed_by, run_id, agent_job_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "contract_approval_finalize_failed org=%s run=%s job=%s error=%s",
@@ -196,6 +182,28 @@ def finalize_contract_approval(
             agent_job_id,
             exc,
         )
+    if status != "pending":
+        from app.services.approval_notices import no_longer_waiting
+
+        no_longer_waiting(client, org_id=org_id, entity_id=run_id or agent_job_id)
+
+
+def _finalize(client: Any, org_id: str, status: str, reviewed_by: str | None, run_id: str | None, agent_job_id: str | None) -> None:
+    query = client.table("approvals").select("id").eq("org_id", org_id)
+    if run_id:
+        query = query.eq("run_id", run_id)
+    else:
+        query = query.contains("context", {"agent_job_id": agent_job_id})
+    rows = query.limit(1).execute().data or []
+    if not rows:
+        return
+    client.table("approvals").update(
+        {
+            "status": status,
+            "reviewed_by": reviewed_by,
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+        }
+    ).eq("id", rows[0]["id"]).eq("org_id", org_id).execute()
 
 
 def sync_workflow_pending_approval(
@@ -209,6 +217,7 @@ def sync_workflow_pending_approval(
     parameters: dict[str, Any] | None,
     required_approvals: int,
     delivery_id: str | None = None,
+    slack: bool = True,
 ) -> None:
     priority = "high" if int(required_approvals or 0) >= 2 else "medium"
     create_contract_approval(
@@ -225,6 +234,9 @@ def sync_workflow_pending_approval(
         parameters=parameters,
         **({"delivery_id": delivery_id} if delivery_id is not None else {}),
     )
+    from app.services.approval_notices import tell_approvers
+
+    tell_approvers(client, org_id=org_id, run_id=run_id, name=workflow_name or "A workflow", requested_by=requested_by, slack=slack)
 
 
 def maybe_create_agent_job_approval(

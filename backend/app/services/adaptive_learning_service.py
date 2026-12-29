@@ -9,7 +9,7 @@ from app.config import Settings, get_settings
 from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.services.learning_confidence_service import get_learning_confidence_service
-from app.services.learning_strategy_keys import parse_base_segment_key_from_segment
+from app.services.learning_strategy_keys import learning_turn, parse_base_segment_key_from_segment
 from app.workflows.repository import get_supabase_client
 from app.core.safe_dict import safe_normalize_stored_dict
 
@@ -114,7 +114,11 @@ class AdaptiveLearningService:
         resolved_polarity = polarity or self._infer_polarity(response, metadata)
         if resolved_polarity not in {"positive", "negative"}:
             return {"status": "neutral_skipped"}
+        async with learning_turn(org_id, segment_key):
+            return await self._count_and_save(org_id, segment_key, response, resolved_polarity, signal_weight, metadata)
 
+    async def _count_and_save(self, org_id: str, segment_key: str, response: dict[str, Any] | None, resolved_polarity: str,
+                              signal_weight: float, metadata: dict[str, Any] | None) -> dict[str, Any]:
         state = await self.load_segment_state(org_id, segment_key)
         noise = self._estimate_noise(response, metadata, signal_weight)
         sample_count = int(state.get("sample_count") or 0) + 1

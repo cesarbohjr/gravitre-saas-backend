@@ -6,9 +6,10 @@ from typing import Any
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.services.learning_confidence_service import get_learning_confidence_service
-from app.services.learning_strategy_keys import parse_base_segment_key_from_segment
+from app.services.learning_strategy_keys import learning_turn, parse_base_segment_key_from_segment
 from app.services.strategy_performance_ledger import get_strategy_performance_ledger
 from app.workflows.repository import get_supabase_client
 from app.core.safe_dict import safe_normalize_stored_dict
@@ -98,27 +99,28 @@ class MetaLearningService:
             metadata=metadata or {},
         )
 
-        state = await self._load_segment_state(org_id, segment_key)
-        meta_state = safe_normalize_stored_dict(state, key="meta_learning_state")
-        family_bucket = safe_normalize_stored_dict(meta_state, key=family)
-        entry = safe_normalize_stored_dict(family_bucket, key=key) or {
-            "wins": 0,
-            "losses": 0,
-            "neutral": 0,
-            "samples": 0,
-        }
-        entry["samples"] = int(entry.get("samples") or 0) + 1
-        if outcome == "win":
-            entry["wins"] = int(entry.get("wins") or 0) + 1
-        elif outcome == "loss":
-            entry["losses"] = int(entry.get("losses") or 0) + 1
-        else:
-            entry["neutral"] = int(entry.get("neutral") or 0) + 1
-        decided = int(entry.get("wins") or 0) + int(entry.get("losses") or 0)
-        entry["win_rate"] = round(int(entry.get("wins") or 0) / decided, 4) if decided else None
-        family_bucket[key] = entry
-        meta_state[family] = family_bucket
-        await self._persist_meta_state(org_id, segment_key, state, meta_state)
+        async with learning_turn(org_id, segment_key):
+            state = await self._load_segment_state(org_id, segment_key)
+            meta_state = safe_normalize_stored_dict(state, key="meta_learning_state")
+            family_bucket = safe_normalize_stored_dict(meta_state, key=family)
+            entry = safe_normalize_stored_dict(family_bucket, key=key) or {
+                "wins": 0,
+                "losses": 0,
+                "neutral": 0,
+                "samples": 0,
+            }
+            entry["samples"] = int(entry.get("samples") or 0) + 1
+            if outcome == "win":
+                entry["wins"] = int(entry.get("wins") or 0) + 1
+            elif outcome == "loss":
+                entry["losses"] = int(entry.get("losses") or 0) + 1
+            else:
+                entry["neutral"] = int(entry.get("neutral") or 0) + 1
+            decided = int(entry.get("wins") or 0) + int(entry.get("losses") or 0)
+            entry["win_rate"] = round(int(entry.get("wins") or 0) / decided, 4) if decided else None
+            family_bucket[key] = entry
+            meta_state[family] = family_bucket
+            await self._persist_meta_state(org_id, segment_key, state, meta_state)
         return {"status": "recorded", "strategy_family": family, "strategy_key": key}
 
     async def recommend_strategy(
@@ -563,17 +565,15 @@ class MetaLearningService:
 
     async def _load_segment_state(self, org_id: str, segment_key: str) -> dict[str, Any]:
         try:
-            rows = (
+            asked = (
                 self._client()
                 .table(TABLE)
                 .select("*")
                 .eq("org_id", org_id)
                 .eq("segment_key", segment_key)
                 .limit(1)
-                .execute()
-                .data
-                or []
             )
+            rows = (await run_io(asked.execute)).data or []
             if rows:
                 return rows[0]
         except Exception as exc:  # noqa: BLE001

@@ -400,8 +400,10 @@ class MemoryPromotionService:
                 departments = self._departments_for_term(
                     client, org_id, str(candidate["metadata"]["term"])
                 )
-            if corrected:  # A correction goes to the agents that have what it corrects.
-                rows = client.table("agent_memories").select("agent_id").eq("org_id", org_id).in_("id", corrected).execute().data or []
+            if corrected:  # A correction goes to the agents that still use what it corrects, not to those it was taken from.
+                rows = client.table("agent_memories").select("agent_id").eq("org_id", org_id).in_("id", corrected).eq("is_active", True).execute().data or []
+                if not rows:
+                    raise ValueError("No agent uses the memory this corrects any more")
                 agent_ids = list(dict.fromkeys(str(row["agent_id"]) for row in rows if row.get("agent_id")))
             else:
                 agent_ids = self._agents_for_departments(client, org_id, departments)
@@ -1085,11 +1087,9 @@ class MemoryPromotionService:
             MemoryPromotionStatus.PENDING_APPROVAL.value,
         }:
             raise ValueError("This memory is still waiting for review, so edit it instead")
-        if original.get("status") not in {
-            MemoryPromotionStatus.WRITTEN.value,
-            MemoryPromotionStatus.APPROVED.value,
-            MemoryPromotionStatus.AUTO_PROMOTED.value,
-        }:
+        if self._being_saved(original):
+            raise ValueError("This memory is being saved right now. Refresh to see it")
+        if original.get("status") != MemoryPromotionStatus.WRITTEN.value:
             raise ValueError("Only a memory Gravitre is using can be corrected")
         before = str(original.get("content") or "")
         if text == before:
@@ -1108,7 +1108,11 @@ class MemoryPromotionService:
             department_count=int(original.get("department_count") or 1),
             metadata={
                 "corrects_candidate_id": candidate_id,
-                "corrects_memory_ids": [str(x) for x in (original.get("memory_ids") or [])],
+                # With what the original itself replaced, in case that is still in use.
+                "corrects_memory_ids": [str(x) for x in [
+                    *(original.get("memory_ids") or []),
+                    *(safe_normalize_stored_dict(original, key="metadata").get("corrects_memory_ids") or []),
+                ]],
                 "original_content": before,
                 "reason": note or None,
                 "requested_by": requested_by_user_id,

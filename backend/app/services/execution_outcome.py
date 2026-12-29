@@ -1341,6 +1341,10 @@ def finalize_execution_outcome(
                 if terminal == "completed" and committed_parameters.get("verification_owns_terminal") is True:
                     elected_notification = True
         fanout["run_persisted"] = bool(event.persist_run and event.run_id)
+        if fanout["run_persisted"] and terminal in ("cancelled", "failed"):  # It may have ended while it waited for a decision.
+            from app.services.approval_notices import no_longer_waiting
+
+            no_longer_waiting(client, org_id=event.org_id, entity_id=event.run_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "execution_outcome_run_persist_failed run_id=%s error=%s",

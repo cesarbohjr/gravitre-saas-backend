@@ -294,8 +294,8 @@ def emit_notification(
     from app.services.notification_preference_service import channel_enabled, held_by_quiet_hours
 
     bell_allowed = channel_enabled(client, org_id, user_id, canonical_type, "bell")
-    email_allowed = channel_enabled(client, org_id, user_id, canonical_type, "email")
-    slack_allowed = channel_enabled(client, org_id, user_id, canonical_type, "slack")
+    email_allowed = bool(hints.get("email")) and channel_enabled(client, org_id, user_id, canonical_type, "email")
+    slack_allowed = hints.get("slack", True) and channel_enabled(client, org_id, user_id, canonical_type, "slack")
     # Quiet hours (Settings > Notifications) skip email and Slack, never the
     # inbox row above, and never urgent approvals.
     if (email_allowed or slack_allowed) and held_by_quiet_hours(

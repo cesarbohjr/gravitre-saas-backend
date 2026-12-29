@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from pathlib import Path
 
 READ = contextvars.ContextVar("m2_read", default=None)
 ASKED = contextvars.ContextVar("m2_asked", default=None)  # The database calls of the chat this code works for.
@@ -198,6 +199,66 @@ def install(path: str):
     return wrap
 
 
+class Statements:
+    """How long each kind of statement took inside the database in a phase, waiting for locks and disk included, planning not.
+
+    It covers everything asked in the phase, not only the quiet lane. Statements inside a function are counted in its call.
+    """
+
+    def __init__(self, dsn: str) -> None:
+        self.dsn, self.taken, self.dropped, self.broke = dsn, {}, {}, None
+
+    def take(self, name: str) -> None:
+        import psycopg
+
+        try:
+            with psycopg.connect(self.dsn, connect_timeout=5, options="-c default_transaction_read_only=on -c statement_timeout=5000") as db:
+                where = db.execute("""SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+                                      WHERE e.extname = 'pg_stat_statements'""").fetchone()
+                self.taken[name] = {row[0]: row[1:] for row in db.execute(
+                    f"""SELECT queryid, sum(calls)::float, sum(total_exec_time)::float, left(min(query), 220)
+                        FROM {where[0]}.pg_stat_statements WHERE toplevel GROUP BY 1""").fetchall()}
+                self.dropped[name] = db.execute(f"SELECT dealloc FROM {where[0]}.pg_stat_statements_info").fetchone()[0]
+        except Exception as exc:  # noqa: BLE001 - a trial without this is still judged
+            self.broke = f"{type(exc).__name__}: {exc}"[:200]
+
+    def told(self, phases: dict[str, tuple[str, str]]) -> dict:
+        out = {"broke": self.broke, "dropped_from_the_statistics": self.dropped}
+        for name, (first, last) in phases.items():
+            if first not in self.taken or last not in self.taken:
+                continue
+            before = self.taken[first]
+            made = [(n - before.get(q, (0, 0))[0], ms - before.get(q, (0, 0))[1], text) for q, (n, ms, text) in self.taken[last].items()]
+            made = sorted((m for m in made if m[0] > 0), key=lambda m: -m[1])
+            calls, ms = sum(m[0] for m in made), sum(m[1] for m in made)
+            out[name] = {"statements": round(calls), "in_database_ms": round(ms, 1), "mean_ms": round(ms / calls, 3) if calls else None,
+                         "most_time": [{"n": round(n), "in_database_ms": round(t, 1), "mean_ms": round(t / n, 3), "sql": text} for n, t, text in made[:15]]}
+        return out
+
+
+def why_frozen(asked: dict, write) -> None:
+    """Only while the probe has waited over half a second: what the database's sessions wait for, and the machine's disk and CPU pressure.
+
+    It has its own connection, opened before anything is slow, so it still answers when the REST server has none left."""
+    import psycopg
+
+    with psycopg.connect(os.environ["M2_PROBE_DB"], autocommit=True, options="-c default_transaction_read_only=on") as db:
+        while True:
+            time.sleep(0.25)
+            since = asked["since"]
+            if since is None or now() - since < 0.5:
+                continue
+            doing = db.execute("""SELECT cardinality(pg_blocking_pids(pid)) > 0 AS blocked, state, wait_event_type, wait_event, left(query, 80), count(*), round(max(extract(epoch FROM clock_timestamp() - xact_start)), 2)::text
+                                  FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend' AND state IS DISTINCT FROM 'idle' GROUP BY 1, 2, 3, 4, 5 ORDER BY 6 DESC LIMIT 12""").fetchall()
+            pressure = {}
+            for what in ("io", "cpu", "memory"):
+                try:
+                    pressure[what] = Path(f"/proc/pressure/{what}").read_text().split("\n")[0]
+                except OSError:
+                    pass
+            write({"at": time.time(), "frozen_s": round(now() - since, 2), "sessions": [list(row) for row in doing], "pressure": pressure})
+
+
 def probe(url: str, table_and_row: str, path: str) -> None:
     import httpx
 
@@ -208,12 +269,15 @@ def probe(url: str, table_and_row: str, path: str) -> None:
             out.write(json.dumps(row) + "\n")
 
     threading.Thread(target=naps, args=(write, "outside"), daemon=True).start()
+    asked = {"since": None}
+    threading.Thread(target=why_frozen, args=(asked, write), daemon=True).start()
     key = os.environ["M2_PROBE_KEY"]
     with httpx.Client(trust_env=False, headers={"apikey": key, "Authorization": f"Bearer {key}"}, timeout=10) as client:
         while True:
             time.sleep(EVERY)
-            began = now()
+            began = asked["since"] = now()
             answer = client.get(f"{url}/rest/v1/{table_and_row}")
+            asked["since"] = None
             write({"at": time.time(), "database_probe_s": round(now() - began, 5), "status": answer.status_code})
 
 
@@ -248,7 +312,8 @@ def told(paths: list, phases: dict[str, tuple[float, float]]) -> dict:
         out[name] = {"all": parts(reads) if reads else None, "slowest_tenth": parts([x for x in reads if x["total_s"] >= slow]) if reads else None,
                      "pages": {k: parts(v) for k, v in pages.items()},
                      "late_waking": {who: {"n": len(v), "mean_s": round(sum(v) / len(v), 5), "p95_s": middle(v, 0.95)} for who, v in naps_.items() if v},
-                     "database_probe": {"n": len(asked), "p50_s": middle(asked), "p95_s": middle(asked, 0.95), "refused": sum(1 for x in here if x.get("status", 200) != 200)}}
+                     "database_probe": {"n": len(asked), "p50_s": middle(asked), "p95_s": middle(asked, 0.95), "refused": sum(1 for x in here if x.get("status", 200) != 200)},
+                     "frozen": [x for x in here if "frozen_s" in x][:20]}
     return out
 
 

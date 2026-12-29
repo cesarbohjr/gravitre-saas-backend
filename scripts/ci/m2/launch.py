@@ -266,10 +266,15 @@ def launch(stack, minutes: float) -> None:
 
     if minutes < 60:  # From outside the API: is the database, or the machine, slower in the burst?
         probe = subprocess.Popen([sys.executable, str(Path(__file__).with_name("stages.py")), "probe", j.CONFIG["API_URL"],
-                                  f"goals?select=*&id=eq.{quiet[0]['goal']}", str(j.OUT / "probe.jsonl")], env={**os.environ, "M2_PROBE_KEY": j.CONFIG["SERVICE_ROLE_KEY"]})
+                                  f"goals?select=*&id=eq.{quiet[0]['goal']}", str(j.OUT / "probe.jsonl")], env={**os.environ, "M2_PROBE_KEY": j.CONFIG["SERVICE_ROLE_KEY"], "M2_PROBE_DB": j.CONFIG["DB_URL"]})
         time.sleep(1)
+    work = stages.Statements(j.CONFIG["DB_URL"]) if minutes < 60 else None
+    if work:
+        work.take("alone")
     at = {"alone": time.time()}
     result["alone"] = lane_alone(people, quiet)
+    if work:
+        work.take("alone_ended")
     at["sustained"] = time.time()
     stop = threading.Event()
     threading.Thread(target=people.sign_in_again, args=(stop,), daemon=True).start()
@@ -289,6 +294,8 @@ def launch(stack, minutes: float) -> None:
     for case, more in zip(cases, extra):  # A hundred people from here.
         case["people"] += more
     first = len(people.started)
+    if work:
+        work.take("burst")
     at["burst"] = time.time()
     crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
     flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
@@ -300,6 +307,8 @@ def launch(stack, minutes: float) -> None:
             time.sleep(20)
             tried = j.attempts(cases[1], stranger, cases[1]["waiting"])
     began = time.time()
+    if work:
+        work.take("burst_ended")
     crowded = people.started[first:]
     result["burst"] = {**crowd.told(), "flood": flood.told()["start"], "quiet": watch.told()["read"], "api_cores": cores.cores}
     settle(people, crowded)
@@ -314,6 +323,7 @@ def launch(stack, minutes: float) -> None:
                                    "said_jobs_are_off": "background jobs are off in this process" in (j.OUT / "api2.log").read_text()}
     if minutes < 60:
         probe.terminate()
+        result["database_work"] = work.told({"alone": ("alone", "alone_ended"), "burst": ("burst", "burst_ended")})
         result["loop_held"] = loop_held(at, time.time())
         result["where_quiet_reads_waited"] = stages.told([p for p in (j.OUT / "stages.jsonl", j.OUT / "stages2.jsonl", j.OUT / "probe.jsonl") if p.exists()], {
             "alone": (at["alone"], at["alone"] + COMPARE_S), "burst": (at["burst"], at["burst"] + COMPARE_S)})

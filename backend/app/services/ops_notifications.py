@@ -186,7 +186,7 @@ def _pending_requests(client: Any, org_id: str, *, now: datetime | None = None) 
         )
     rows = _oldest_first(
         lambda: client.table("approvals")
-        .select("id, title, requested_at")
+        .select("id, title, requested_at, run_id, type")
         .eq("org_id", org_id)
         .eq("status", "pending")
         .order("requested_at"),
@@ -194,6 +194,8 @@ def _pending_requests(client: Any, org_id: str, *, now: datetime | None = None) 
         "requested_at",
     )
     for row in rows:
+        if row.get("run_id") and row.get("type") == "workflow":
+            continue  # The queue's record of a run: the run itself is listed above while it waits.
         out.append(
             {
                 "id": str(row.get("id") or ""),

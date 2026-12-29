@@ -1167,11 +1167,11 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                         if restart == "link":
                             # An older writer committed random primary keys.
                             db.execute("UPDATE approvals SET id=gen_random_uuid()")
-                            db.execute("UPDATE notifications SET id=gen_random_uuid()")
+                            db.execute("UPDATE notifications SET id=gen_random_uuid() WHERE user_id=%s", (REQUESTER,))
                         (saved_approval,) = db.execute(
                             "SELECT id,requested_at FROM approvals WHERE run_id=%s AND status='pending'",
                             (pinned,)).fetchall()
-                        notices = db.execute("SELECT id,created_at FROM notifications").fetchall()
+                        notices = db.execute("SELECT id,created_at FROM notifications WHERE user_id=%s", (REQUESTER,)).fetchall()
                         assert len(notices) == int(restart == "link")
                         if notices:
                             db.execute("UPDATE notifications SET is_read=true")
@@ -1259,7 +1259,10 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             assert context["parameters"][APPROVAL_SCOPE_KEY] == params[APPROVAL_SCOPE_KEY]
             (notice_id, created_at, recipient, url, read), = db.execute(
                 "SELECT id,created_at,user_id::text,url,is_read FROM notifications "
-                "WHERE type='approval_needed' AND org_id=%s AND entity_id=%s", (ORG, run_id)).fetchall()
+                "WHERE type='approval_needed' AND org_id=%s AND entity_id=%s AND user_id=%s", (ORG, run_id, REQUESTER)).fetchall()
+            # Whoever else may decide is told as well, once, however often admission was interrupted.
+            assert db.execute("SELECT user_id::text,entity_id::text,url FROM notifications WHERE user_id<>%s", (REQUESTER,)).fetchall() == [
+                (REVIEWER, run_id, f"/approvals?id={run_id}")]
             assert (recipient, url, read) == (REQUESTER, f"/approvals?id={run_id}", restart == "link")
             if restart in {"approval", "link"}:
                 assert (approval_id, requested_at) == saved_approval
@@ -1486,8 +1489,11 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                                      metered=metered) == identities
                 assert fresh.execute("SELECT id,status,reviewed_by FROM approvals").fetchall() == [
                     (approval_id, "approved", REVIEWER)]
-                assert fresh.execute("SELECT id FROM notifications WHERE type='approval_needed'").fetchall() == [
+                assert fresh.execute("SELECT id FROM notifications WHERE type='approval_needed' AND user_id=%s", (REQUESTER,)).fetchall() == [
                     (notice_id,)]
+                # The decision settled both, on every device.
+                assert fresh.execute("SELECT user_id::text,is_read FROM notifications WHERE type='approval_needed' ORDER BY user_id=%s DESC",
+                                     (REQUESTER,)).fetchall() == [(REQUESTER, True), (REVIEWER, True)]
             assert fresh.execute("SELECT connector::text,ticket,state,writes FROM fixture_source WHERE writes<>0 "
                                  "OR state<>'open'").fetchall() == [(CONNECTOR, "42", "resolved", 1)]
             assert fresh.execute("SELECT count(*) FROM intelligence_outcome_events WHERE org_id<>%s", (ORG,)).fetchone() == (0,)

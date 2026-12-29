@@ -36,6 +36,15 @@ def pg():
 
 pytestmark = requires_pg
 
+REQUESTER = "33333333-3333-4333-8333-333333333333"
+RESULTS = {"notifications": " WHERE type<>'approval_needed'"}  # The request's own notice is counted apart.
+
+
+def who_was_asked(pg) -> str:
+    """Who asked was told once that it waits. (The approval record, which tells and settles the others, is replaced in these tests.)"""
+    return pg.value("SELECT string_agg(user_id::text, ',') FROM public.notifications WHERE type='approval_needed'")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision", [
     "approve", "approve_write", "unsealed_sources", "reject", "forbidden_approver", "foreign_tenant",
@@ -488,7 +497,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         assert vendor.call_count == 0 and receiver.writes == 0
         assert pg.value(f"SELECT status FROM public.workflow_steps WHERE run_id='{run_id}'") == "pending"
         for table in ("audit_logs", "audit_events", "notifications", "intelligence_outcome_events"):
-            assert pg.value(f"SELECT count(*) FROM public.{table}") == ("1" if decision == "reject" else "0")
+            assert pg.value(f"SELECT count(*) FROM public.{table}" + RESULTS.get(table, "")) == ("1" if decision == "reject" else "0")
+        assert who_was_asked(pg) == REQUESTER
         with pytest.raises(HTTPException):
             await workflows.approve_run(UUID(run_id), workflows.ApproveRejectRequest(),
                 actor, tenant if decision == "foreign_tenant" else ORG, "synthetic", settings)
@@ -507,7 +517,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "0"
         assert vendor.call_count == 1 and receiver.writes == 1
         for table in ("audit_logs", "audit_events", "notifications", "intelligence_outcome_events"):
-            assert pg.value(f"SELECT count(*) FROM public.{table}") == "0"
+            assert pg.value(f"SELECT count(*) FROM public.{table}" + RESULTS.get(table, "")) == "0"
+        assert who_was_asked(pg) == REQUESTER
         with pytest.raises(HTTPException):
             await workflows.approve_run(UUID(run_id), workflows.ApproveRejectRequest(),
                 {"user_id": "44444444-4444-4444-8444-444444444444"}, ORG, "synthetic", settings)
@@ -602,8 +613,9 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert pg.value(f"SELECT parameters->>'outcome_finalized' FROM public.workflow_runs WHERE id='{run_id}'") == "true"
     audit_count = 1 + 2 * cancelled_before_dispatch + revoked_before_dispatch
     for table in ("audit_logs", "audit_events"):
-        assert pg.value(f"SELECT count(*) FROM public.{table}") == str(audit_count)
-    assert pg.value("SELECT count(*) FROM public.notifications") == "1"
+        assert pg.value(f"SELECT count(*) FROM public.{table}" + RESULTS.get(table, "")) == str(audit_count)
+    assert pg.value("SELECT count(*) FROM public.notifications" + RESULTS["notifications"]) == "1"
+    assert who_was_asked(pg) == REQUESTER
     # A completed Play mutation also durably records exactly one ACTIONED
     # business-result row, separate from the core execution learning event.
     assert pg.value("SELECT count(*) FROM public.intelligence_outcome_events") == str(2 if approve_write else 1)

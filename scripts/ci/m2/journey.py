@@ -186,7 +186,8 @@ class Stack:
                # Queued runs in a process of their own, so they don't share one core with people's pages.
                **({"WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED": "true"} if sys.argv[1] in ("launch", "servers") else {}),
                **({"M2_WATCH_LOOP": "1", "M2_STAGES": str(OUT / "stages.jsonl"), "M2_LOOK": os.environ.get("M2_LOOK", "")} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
-               **({"LOG_FORMAT": "json"} if sys.argv[1] == "speed" else {}),  # Each line then names its request.
+               **({"LOG_FORMAT": "json",  # Each line then names its request.
+                   "ECO002_ROUTING_LATENCY_TRACE": "1", "ECO003_CONTEXT_LATENCY_TRACE": "1"} if sys.argv[1] == "speed" else {}),
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
                "OPENAI_API_KEY": "sk-placeholder-not-a-key", "OPENAI_BASE_URL": f"{STUB}/v1",
                "NANGO_API_BASE_URL": NANGO, "NANGO_SECRET_KEY": self.secret, "NANGO_WEBHOOK_SIGNING_KEY": self.signing,
@@ -469,13 +470,15 @@ def browser(case: dict, phase: str, run: str, *, background: bool = False):
                                   "reviewer": {k: case["reviewer"][k] for k in ("email", "password")},
                                   "requester": {k: case["requester"][k] for k in ("email", "password")},
                                   **({"outsider": {k: case["outsider"][k] for k in ("email", "password")}, "ownGoal": case["ownGoal"],
-                                      "ownOrg": case["ownOrg"], "otherOrg": case["otherOrg"]} if phase == "outsider" else {})}))
+                                      "ownOrg": case["ownOrg"], "otherOrg": case["otherOrg"]} if phase == "outsider" else {}),
+                                  **({"outsider": {k: case["outsider"][k] for k in ("email", "password")},
+                                      "conversation": case["conversation"]} if phase == "talk" else {})}))
     config.chmod(0o600)
     for made in ("json", "ready", "go"):
         (OUT / f"web-{phase}.{made}").unlink(missing_ok=True)
     proc = subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test", "-c", "playwright.m2-local.config.ts",
                              "--output", str(OUT / "playwright")], cwd=ROOT,
-                            env={**os.environ, "M2_BROWSER": str(config)},
+                            env={**os.environ, "M2_BROWSER": str(config), **({"M2_TALK": "1"} if phase == "talk" else {})},
                             stdout=(OUT / f"browser-{phase}.log").open("w"), stderr=subprocess.STDOUT,
                             **as_user("M2_BROWSER_USER", config))
     if background:
@@ -2234,6 +2237,10 @@ def main() -> None:
             import servers
 
             servers.servers(stack)
+        elif sys.argv[1] == "talk":
+            import talk
+
+            talk.talk()
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:

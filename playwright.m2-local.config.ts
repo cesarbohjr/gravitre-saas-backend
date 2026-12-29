@@ -33,7 +33,9 @@ export default defineConfig({
         // page around it although the frame has the focus and nothing in the page moved it. Customers' browsers keep it
         // in its own process, so this check doesn't prove typing there; that is an open item in the ledger.
         // Nothing outside this machine is reachable: a real provider's address never resolves, stand-in or not.
-        args: ["--disable-site-isolation-trials", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
+        args: ["--disable-site-isolation-trials", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+          // Talking on the website: a microphone that hums, and the harness's own certificate.
+          ...(process.env.M2_TALK ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--ignore-certificate-errors"] : [])],
       },
     },
   }],

@@ -254,8 +254,8 @@ class FreshserviceTriggerProbe(ReviewProbe):
             return respond(request)
 
         def local_http(peer):
-            def local_client(*, timeout):
-                return httpx.Client(transport=httpx.MockTransport(peer), timeout=timeout, trust_env=False)
+            def local_client(**how):
+                return httpx.Client(transport=httpx.MockTransport(peer), trust_env=False, **how)
             return SimpleNamespace(Client=local_client, HTTPError=httpx.HTTPError)
 
         monkeypatch.setattr(managed_health, "httpx", local_http(health))

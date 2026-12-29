@@ -5,7 +5,7 @@
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
 # its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers
+# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers | talk
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -84,7 +84,7 @@ sudo chmod -R g+w "$j/src/apps/web" "$j/out" "$j/home"
 sudo find "$j/out" "$j/home" -type d -exec chmod 2770 {} +
 
 nodebin=$(dirname "$(command -v node)")
-if [[ $1 == recovery || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback ]]; then
+if [[ $1 == recovery || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback || $1 == talk ]]; then
   eval "$(python - "$d/config/local.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))
@@ -99,7 +99,7 @@ PY
     PUBLIC_APP_URL=http://localhost:3000 NODE_ENV=development NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_SUPABASE_URL="$SB_URL" SUPABASE_PROJECT_URL="$SB_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$SB_ANON" \
     NEXT_PUBLIC_SUPABASE_AUTH_URL=http://localhost:3000 FASTAPI_BASE_URL=http://127.0.0.1:8000 \
-    BILLING_ACCEPTANCE_ISOLATED=1 NEXT_PUBLIC_PLAYWRIGHT_E2E=1 PLAYWRIGHT_E2E=1 NEXT_PUBLIC_APP_URL=http://localhost:3000 \
+    BILLING_ACCEPTANCE_ISOLATED=1 NEXT_PUBLIC_PLAYWRIGHT_E2E=1 PLAYWRIGHT_E2E=1 NEXT_PUBLIC_APP_URL=http://localhost:3000 NEXT_PUBLIC_VOICE_WS_BASE=wss://localhost:8443 \
     bash -c 'umask 007; cd "$1/src/apps/web" && exec node node_modules/next/dist/bin/next dev --port 3000' _ "$j" >"$j/web.log" 2>&1 &
   curl -fsS --noproxy '*' -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors --max-time 180 http://localhost:3000/login || {
     tail -n 40 "$j/web.log"; echo 'The web app did not start'; exit 1; }
@@ -129,8 +129,9 @@ for user in "${users[@]}"; do
   echo "blocked nonlocal packets, $user: $total${to:+ ($to)}"
 done | tee "$evidence/egress.txt"
 if (( rc != 0 )); then
-  sudo tail -n 60 "$j/out/api.log"
-  if sudo test -f "$j/out/api2.log"; then echo '--- second server'; sudo tail -n 60 "$j/out/api2.log"; fi
+  shown() { sudo tail -n 60 "$1" | sed -E 's/(access_token=)[^& "]+/\1.../g'; }  # The server logs whole addresses.
+  shown "$j/out/api.log"
+  if sudo test -f "$j/out/api2.log"; then echo '--- second server'; shown "$j/out/api2.log"; fi
   echo "M2 journey failed (exit $rc)"
   exit "$rc"
 fi

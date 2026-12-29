@@ -69,6 +69,21 @@ def waited_for(began: float, ended: float, *, request: str | None = None) -> dic
     return out
 
 
+def steps(lines: list[str]) -> dict:
+    """How long each step of choosing a route and of gathering context took (ECO-002, ECO-003), from the API's own timers.
+    Everything the API did in this time counts, the busy workspace's chats too: the lines name no customer."""
+    took: dict = {}
+    for line in lines:
+        if found := re.search(r"eco00([23])_\w+_stage stage=(\w+) outcome=(\w+) duration_ms=([\d.]+)", line):
+            took.setdefault(("routing", "context")[found[1] == "3"], {}).setdefault(found[2], []).append((found[3], float(found[4]) / 1000))
+    return {kind: {step: {**spread([s for how, s in got if how == "ok"]), "not_ok": sum(how != "ok" for how, _ in got)}
+                   for step, got in sorted(by.items())} for kind, by in took.items()}
+
+
+def logged() -> list[str]:
+    return (j.OUT / "api.log").read_text(errors="replace").splitlines()
+
+
 def text(case: dict, kind: str, trace: bool = True) -> dict:
     request, began = f"speed-{uuid4().hex}", time.time()
     out: dict = {"useful_s": None, "complete_s": None, "first_text_s": None, "first_byte_s": None}
@@ -221,19 +236,24 @@ def speed(stack, goals: int) -> None:
         "not_measured_here": ["browser", "speaker and microphone", "real model and app time", "Voice interruption"]}
     text(answering, "simple")  # Once each before the clock starts, so neither phase pays for a cold start.
     text(answering, "evidence")
+    seen = len(logged())
     result["alone"] = {name: card(got) for name, got in phase(answering, alone, counts).items()}
+    result["steps"], seen = {"alone": steps(logged()[seen:])}, len(logged())
     j.EVIDENCE["speed_phases"] = ["alone"]
     seconds = 4 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 20 * goals + 30
     reads, runs = j.busy_work(loud, seconds)
     with reads, runs:
         time.sleep(3)
         result["beside_busy"] = {name: card(got) for name, got in phase(answering, beside, counts).items()}
+    result["steps"]["beside_busy"] = steps(logged()[seen:])
     result["busy"] = {**reads.told(), **runs.told()}
     j.save()
     print(json.dumps(result, indent=1), flush=True)
     both = [result[p] for p in ("alone", "beside_busy")]
     j.check("every_attempt_was_counted", all(p[k]["attempts"] == n for p in both for k, n in (
         ("text_simple", counts["text"]), ("text_evidence", counts["text"]), ("voice_evidence", counts["voice"]), ("approved_work", goals))), both)
+    j.check("every_step_of_routing_and_context_was_timed", all(p.get(k, {}).get(t, {}).get("n") for p in result["steps"].values() for k, t in (
+        ("routing", "route_total"), ("context", "context_assembly_total"))), result["steps"])
     j.check("every_text_and_voice_question_was_answered", all(p[k]["good"] == p[k]["attempts"] for p in both for k in (
         "text_simple", "text_evidence", "voice_evidence")), [{k: p[k]["not_good"] for k in p} for p in both])
     j.check("every_approved_goal_made_one_confirmed_change", all(p["approved_work"]["good"] == goals for p in both), [p["approved_work"]["not_good"] for p in both])

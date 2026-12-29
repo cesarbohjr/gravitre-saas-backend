@@ -3380,12 +3380,12 @@ Matched at `05aa381a` by a separate read-only AI agent of this session. **None c
 
 | Priority | Findings | What is missing |
 |---|---|---|
-| P0 | P27-01 | A passed rollback drill |
+| P0 | P27-01 | **Drill passed** ([52440762699](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762699), 16 checks), to the proposed fallback `20867a4b` only, not to the build in production |
 | P0 | ECO-011, DEC-001, DEC-018 | **Done 2026-12-29**, see above; full regression passes on `8df29d46`. Closes only with the release checks |
 | P0 | ECO-012, DEC-003 | **Done 2026-12-29**, see above; full regression passes on `8df29d46`. Closes only with the release checks |
 | P0 | P27-06 | **Done 2026-12-29:** logs fixed, and the logs of two real servers searched, see above |
 | P0 | ECO-002, ECO-003 | Times per routing and context step, from the timers that exist |
-| P0 | P27-08 | The separate worker killed for real, or a record that it stays off |
+| P0 | P27-08 | **Done:** the worker was killed in a load run and its work taken up again, in 19 runs of trials 13 to 16 ([52459324746](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324746), [52462460058](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52462460058)) |
 | P0 | DEC-015, DEC-016 | The browser's Voice connection against the real test API |
 | P0 | P27-07 | First useful audio is 1.68 s p50 with stand-ins; the goal is 500 ms |
 | P0 | DEC-002 | A decision to keep or retire the older tool engine, which is in use |
@@ -3527,6 +3527,112 @@ Fixed before anyone relies on a second process, each reviewed by a separate AI r
 - [Voice to Web journeys 52452882390](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452882390) on `bb90ed52`: **FAIL, 9 of 12.** Denial and reconnect waited for the page to go silent, which it no longer does now that it listens for notifications. Revoked expected Chat to repeat an old "waiting for approval" after the approval; Chat now says "approved", which is right. All three checks are corrected and the Chat check is stricter. **Unproved until the rerun passes.**
 
 - `7056ca36`: full backend regression **PASS** ([52454349851](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52454349851)).
-- `5c91bdda`: static ([52459324722](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324722)), startup ([52459324608](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324608)) and the restart drill ([52459324628](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324628)) **PASS**. Full backend ([52459324743](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743)) and Voice to Web ([52459324633](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633)) were still running when this was written.
+- `5c91bdda`: static ([52459324722](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324722)), startup ([52459324608](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324608)) and the restart drill ([52459324628](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324628)) **PASS**. Full backend ([52459324743](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743)) and Voice to Web, 12 of 12 ([52459324633](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633)): **PASS**. The three corrected journey checks are proved by that run.
 
 **Notification limits:** a person in more than 100 workspaces gets notices only for the first 100; if membership can't be read, that email or Slack message isn't sent later; a removed person's open page still learns record IDs and event types, not content, until its connection ends; the same signal on one day is shown once, and twice across UTC midnight.
+
+### M3A load, trial 16: what a slow Goal read waits for · 2026-12-29 · diagnostic, not a score
+
+[52462460058](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52462460058) on `ea313f4f`, two runs with a recorder on.
+
+| Run | Alone p50 / p95 / p99 | Beside the busy one | Ratio (limit 1.50) | Reads |
+|---|---|---|---|---|
+| Look 1 | 24 / 34 / 36 ms | 23 / 47 / 63 ms | 1.38 | 960 + 960 |
+| Look 2 | 29 / 43 / 49 ms | 35 / 90 / 114 ms | **2.09** | 960 + 960 |
+
+Slowest tenth of Goal reads in look 2: 110 ms, against 23 alone. About 40% is waiting for the API's one event loop, about 40% is slower database round trips (3.2 ms each, against 1.5), little is computing. What other people's chats did to the loop at that moment:
+- building new HTTPS clients, each reading the certificate file again: 9.5 ms of processor time, against 0.6 with it shared. The largest single item, 7 to 10% of what was running at a chat's start;
+- 9 or 10 of a chat's roughly 160 database calls were made on the loop itself, 10 to 16 ms per chat;
+- the memory expiry check, up to 78 ms, and Python's full memory cleanup, about 30 ms.
+
+Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms of processor time per call, now 0.16.
+
+### M3A load, trial 17: certificates read once · 2026-12-29 · BETTER, NOT PASSED
+
+[52467088436](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52467088436) on `1c76b7f9`, "before" is `488af6f3`. Same workload, limits, Redis, separate worker and recorder; only `backend/app` differs. 3 minutes each, 960 quiet reads alone and 960 in the burst.
+
+| Run | Alone p50 / p95 / p99 | Beside the busy one p50 / p95 / p99 / longest | Ratio (limit 1.50) |
+|---|---|---|---|
+| Before 1 | 29 / 42 / 48 ms | 32 / 80 / 101 / 152 ms | **1.90** |
+| Before 2 | 22 / 32 / 36 ms | 24 / 59 / 94 / 349 ms | **1.84** |
+| Before 3 | 23 / 33 / 38 ms | 24 / 56 / 80 / 123 ms | **1.70** |
+| After 1 | 20 / 31 / 34 ms | 21 / 44 / 66 / 161 ms | 1.42, all 13 marks pass |
+| After 2 | 21 / 33 / 36 ms | 22 / 47 / 66 / 118 ms | 1.42, all 13 marks pass |
+| After 3 | 27 / 42 / 48 ms | 36 / 147 / 3,239 / 4,253 ms | **3.50**, and pages over the read limit |
+
+**What it shows:** none of the three "before" runs passed, two of three "after" runs did. **What it doesn't:** After 3 failed, so this is not a pass and the 60-minute run was not started.
+
+**After 3:** for 4 seconds the database's REST server answered nobody, including the probe that asks it from outside the API (3.95 s; normally 2 to 4 ms), and then everybody at once. The API's own clock was not late in those seconds. It is the only such stall in 24 recorded runs, before or after a change. **The cause is not known:** nothing recorded what the database waited for. It counts as a failure. From the next trial the recorder notes the database's sessions and the machine's disk, processor and memory pressure while such a stall lasts.
+
+### CI on `1c76b7f9` · 2026-12-29
+
+- Static ([52467088356](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52467088356)) and startup ([52467088355](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52467088355)) **PASS**.
+- Full backend ([52467088585](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52467088585)): **FAIL, 2 tests**, both `test_signed_freshservice_trigger_*`. Their stand-in HTTP client took only `timeout`, and the app now also passes the shared certificates. The product code was right; the stand-in is corrected and all 9 tests of that file pass locally. **Unproved until the full run passes.** Provider sandbox skipped as before.
+- `m1-nexus-provenance` ([52467088452](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52467088452)) started by mistake with this push and **FAILED** for the same reason. It ran on synthetic data only, used no paid model, and changes nothing about M1's certified build.
+- `qualify_ticket_workflow_takeover.py` and `qualify_sla_lease_transaction.py` fail locally with and without these changes. The first never passed ([50693600605](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50693600605)); the second passed on 2026-12-20 ([50695397025](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50695397025)). No current gate runs them. **Open, Core:** find out whether the second is out of date or shows a fault.
+
+### M3A: approval notices, memories and learning counts · 2026-12-29
+
+- **Approvals:** everyone who may decide on a waiting run is told once, under a fixed ID. That is who the approve route would accept: an owner counts as an admin, and the role must hold the right to approve writes. When the run is decided, cancelled or fails, the notices about it, "past due" included, become read for everybody on every open device; a sweep does this for what ended in the database or on a server that then stopped. A run is past due once, no longer twice. No Slack message goes out while a ticket hand-over holds its lease.
+  **Limits:** the sweep looks back 7 days from when the notice was made; no index fits it yet; notices are saved one after another while the run starts, about four calls for each approver.
+- **Memories:** a person's decision always wins over the periodic check; a save that fails or stops halfway leaves nothing in use; a correction reaches only the agents still using what it corrects.
+- **Learning counts:** two services add to one saved row. They now take turns, so outcomes saved at the same moment all count (one API process; two processes can still overlap).
+- Reviewed by a separate AI reviewer started by this session (reviews 42 to 52).
+- **Browser Voice check for DEC-015 and DEC-016** (`m3-voice-browser.yml`): a signed-in person talks on the real website to the real API, loses the network, comes back and ends it; the website's own Voice route passes their turn on and refuses others. Simulated microphone and speech. **NOT RUN yet.**
+
+### The 43 findings, one by one · 2026-12-29
+
+"Verified, synthetic" means everything the finding asks for before a release has evidence on synthetic data. **None is closed:** each also asks for release evidence. The backend runs cited are on `5c91bdda`; the final candidate needs its own. ECO-001's remaining duties are counted under ECO-002, which is why some lists say 29 P0.
+
+**P0: 30**
+
+| Finding | Problem | State | Newest evidence | Owner | Missing proof or next action |
+|---|---|---|---|---|---|
+| ECO-001 | More than one place could decide what to run | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Its remaining duties stay under ECO-002 |
+| ECO-002 | Routing steps ran one by one; speed never measured | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Record p50/p95 per routing step with the timers that exist |
+| ECO-003 | Context loading was serial; speed and workspace limits unproven | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Same run, per context step |
+| ECO-004 | Voice could treat one finished sentence twice | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743), [Voice to Web 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633) | Voice | At release: real speech provider and phone or computer; saved-turn check; rollback |
+| ECO-005 | Connected apps and permissions not proven end to end | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Integration | At release: live app readback, rollback, owner approval |
+| ECO-009 | Voice conversation quality and spoken results were unreliable | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743), [Voice to Web 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633) | Voice | At release: real-device conversation, interruption 300 ms p95, playback records after reconnect |
+| ECO-011 | Certain phrases silently moved a request to the older path | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live share of requests on each path; rollback |
+| ECO-012 | Hand-offs between paths might report false completion | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live stop and hand-off check; rollback |
+| ECO-013 | An older reply could overwrite a finished action's result | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743), [Voice to Web 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633) | Core | At release: live readback on every surface, rollback, owner approval |
+| ECO-015 | An app could look ready for an action it cannot do | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Integration | At release: live permission check per app, rollback, owner approval |
+| P27-01 | Deployed versions, health and rollback were unproven | Verified, synthetic | [rollback 3d99cd16](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762699), to `20867a4b` only | Integration | At release: same commit seen on web, API and worker; rollback rehearsal |
+| P27-02 | Agent, Play and workflow never proven as one journey | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live app readback, rollback, owner approval |
+| P27-03 | Event delivery could be lost or repeated | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Integration | At release: live delivery readback, rollback, owner approval |
+| P27-04 | Refused changes must never happen; approved ones exactly once | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: zero-change denial and one exact approved change on a test account; rollback |
+| P27-05 | A crash mid-change could repeat it or lose it | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live restart and readback; recovery settings on; rollback |
+| P27-06 | Workspace separation and private data in traces unproven | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743), [two servers 1f327ee5](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452711970) | Core | At release: separation and log check on the deployed build; rollback |
+| P27-07 | Voice quality never signed off on real devices | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Voice | First useful audio is 1.68 s p50 with stand-ins; goal 500 ms. M3C |
+| P27-08 | A worker crash could take the website's server down | Verified, synthetic | [load 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324746), [load ea313f4f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52462460058) | Core | At release: live restart check and rollback |
+| DEC-001 | Same phrase-based switch to the older path | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live share of requests on each path; rollback |
+| DEC-002 | Older tool engine: keep or retire was never decided | Decision | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Cesar | Keep or retire the older tool engine. Recommendation: keep; chat and agent jobs use it |
+| DEC-003 | Hand-off reasons were free text and incompletely tested | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live stop and hand-off check; rollback |
+| DEC-004 | Which account type wins, and expired access, were unclear | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Integration | At release: live accounts: connected, expired and removed; rollback |
+| DEC-005 | A late plan or Voice reply could replace a finished action | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743), [Voice to Web 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633) | Core | At release: live readback on every surface, rollback, owner approval |
+| DEC-006 | More than one place might finish a run | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live app readback, rollback, owner approval |
+| DEC-010 | Voice could keep stale words after a correction or interruption | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743), [Voice to Web 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633) | Voice | At release: real device and speech provider; interruption 300 ms p95; rollback |
+| DEC-012 | Unproven that real entry points reach saved results | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live app readback, rollback, owner approval |
+| DEC-015 | Browser Voice might connect to the wrong place or workspace | Not run | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Voice | A signed-in browser Talk session against the real test API, with a reconnect |
+| DEC-016 | Voice request forwarding was not proven end to end | Not run | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Voice | One Voice turn and one refusal through the web route to the real test API |
+| DEC-017 | Missing server address could point the website at localhost | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Front | At release: read the configured address; live signed-in request; rollback |
+| DEC-018 | Leftover phrase list still influences routing | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live share of requests on each path; rollback |
+
+**P1: 13**
+
+| Finding | Problem | State | Newest evidence | Owner | Missing proof or next action |
+|---|---|---|---|---|---|
+| ECO-006 | No proven list of which code paths are used | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Run the caller list on the candidate and mark the paths journeys used |
+| ECO-007 | Automated checks not inventoried: triggers, secrets, cost | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Integration | List today's workflow files, required checks and owners; CH-68 is Cesar's decision |
+| ECO-008 | Two website hosts existed; need for both unproven | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Integration | At release: DNS, commit, traffic and cost readback; owner decides on the old host; rollback |
+| ECO-010 | Final results might not reach every consumer exactly once | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live app readback, rollback, owner approval |
+| ECO-014 | Two run tables could disagree | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Refresh the readers of both run tables; compare the tables after the journeys |
+| DEC-007 | Mirrored run tables lacked a reader list and undo plan | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Same work as ECO-014 |
+| DEC-008 | Two audit stores might show different histories | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | The same for the two audit stores |
+| DEC-009 | Speed records lack turn links, cost and privacy approval | Decision | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Cesar, then Core | May speed records carry a message ID? Then read one turn back from a real database |
+| DEC-011 | Several memory stores with unclear owners and deletion rules | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Nexus | Complete the list of memory stores with owner, age limit and deletion rule |
+| DEC-013 | Two website hosts without a named owner | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Integration | At release: DNS, commit, traffic and cost readback; owner decision; rollback |
+| DEC-014 | Voice provider settings not matched to the real account | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Voice | At release: read the hosted voice model first, then decide the allowed-model list (CH-43); live provider check |
+| DEC-019 | Copying results between run tables lacked reader proof | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Same work as ECO-014 |
+| DEC-020 | Caller list misses calls chosen while running | Partial | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | Same work as ECO-006 |

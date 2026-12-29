@@ -8,6 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.workflows.repository import get_supabase_client
 
@@ -434,8 +435,7 @@ class OutcomeLearningService:
                 q = q.eq("entity_type", entity_type)
             if entity_id:
                 q = q.eq("entity_id", entity_id)
-            rows = q.execute().data or []
-            return rows
+            return (await run_io(q.execute)).data or []
         except Exception as exc:  # noqa: BLE001
             logger.debug("outcome_learning_fetch_skipped org_id=%s error=%s", org_id, exc)
             return []

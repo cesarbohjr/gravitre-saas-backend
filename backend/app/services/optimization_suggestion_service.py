@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.ml.source_reliability import MIN_OUTCOMES_FOR_SCORING, compute_source_reliability
 from app.services.answer_explanation import generate_suggestion_explanation
@@ -704,7 +705,7 @@ class OptimizationSuggestionService:
         )
         if status:
             query = query.eq("status", status)
-        result = query.range(offset, offset + limit - 1).execute()
+        result = await run_io(query.range(offset, offset + limit - 1).execute)
         rows = result.data or []
         return {
             "suggestions": [_serialize_suggestion(row) for row in rows],

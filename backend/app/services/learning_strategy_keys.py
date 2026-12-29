@@ -1,8 +1,10 @@
 """Shared strategy key builders for intelligence routing and learning."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
+from app.core.off_loop import turn
 from app.services.domain_intelligence_service import DOMAIN_CONFIDENCE_THRESHOLD
 
 
@@ -139,6 +141,11 @@ def parse_segment_key(classification: dict[str, Any] | None, department: str | N
     if cluster_id:
         return build_cluster_segment_key(str(cluster_id), cls, department)
     return parse_base_segment_key(cls, department)
+
+
+def learning_turn(org_id: str, segment_key: str) -> asyncio.Lock:
+    """One at a time per segment: its row is read, counted up and written back whole. As before, per API process."""
+    return turn(f"segment-learning:{org_id}:{segment_key}")
 
 
 async def enforce_query_cluster_consent(

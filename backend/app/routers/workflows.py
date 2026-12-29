@@ -33,6 +33,8 @@ from app.billing.service import (
     require_limit,
 )
 from app.middleware.entitlements import resolve_entitlements
+from app.core.io_pool import run_io
+from app.services.approval_notices import no_longer_waiting
 from app.services.connector_fixture_service import (
     ConnectorFixtureError,
     delete_connector_fixture,
@@ -1794,14 +1796,16 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
     from app.workflows.schema_sync import mirror_legacy_run_to_contract
 
     durable = ticket_trigger is not None
-    approval_args, notification_args = {}, {}
+    # While the ticket relay holds its lease, nothing outside is called for either notice.
+    slack = not (durable and ticket_trigger.delivery is not None)
+    approval_args = {}
+    notification_args = {"delivery_id": outcome_delivery_id(org_id, run_id, "pending_approval", "inbox")}
     if durable:
         # approvals.run_id references the projected runs row. Refresh from
         # locked canonical rows, including any steps just repaired by the relay.
         if not mirror_legacy_run_to_contract(client, run_id):
             raise HTTPException(503, "Pending workflow projection unavailable")
         approval_args["delivery_id"] = outcome_delivery_id(org_id, run_id, "pending_approval", "approval")
-        notification_args["delivery_id"] = outcome_delivery_id(org_id, run_id, "pending_approval", "inbox")
 
     from app.services.approval_record_service import sync_workflow_pending_approval
 
@@ -1815,6 +1819,7 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
         requested_by=requested_by,
         parameters=parameters if isinstance(parameters, dict) else None,
         required_approvals=required_approvals,
+        slack=slack,
         **approval_args,
     )
     if durable:
@@ -1852,8 +1857,7 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
                 "entity_id": run_id,
                 "result_url": f"/approvals?id={run_id}",
             },
-            channel_hints={"bell": True, "email": False,
-                           **({"slack": False} if durable and ticket_trigger.delivery is not None else {})},
+            channel_hints={"bell": True, "email": False, "slack": slack},
             **notification_args,
         )
         if durable and not acknowledged:
@@ -3460,6 +3464,8 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
     }
     if hold_reason is not None:
         pending["reason"] = hold_reason
+    else:
+        no_longer_waiting(client, org_id=org_id, entity_id=run_id_str, person=str(current_user["user_id"]))  # They have voted.
     return pending
 
 
@@ -4740,6 +4746,7 @@ async def approve_run_alias(
         )
         if not claimed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already being decided")
+        await run_io(no_longer_waiting, client, org_id=org_id, entity_id=str(run_id))
 
         # Only a persisted consent+claim authorizes dispatch. The downstream
         # connector also has its own pending-write/ledger fences; this record
@@ -4929,6 +4936,7 @@ async def reject_run_alias(
         )
         if not rejected:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already being decided")
+        await run_io(no_longer_waiting, client, org_id=org_id, entity_id=str(run_id))
         conversation_id = str(ctx.get("conversation_id") or "")
         if conversation_id:
             from app.services.conversation_state_service import get_conversation_state_service
