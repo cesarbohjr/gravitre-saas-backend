@@ -3951,3 +3951,39 @@ No failed request, 313 runs started and kept, 36 approved changes made once each
 **What the rig adds.** In the scored burst on the AMD machines 1.37 to 1.48 of 4 cores were busy: the API's programs 0.50 to 0.55, the database side (Postgres, its REST server, the gateway, Docker) about 0.7, the load generator 0.04, the stand-ins at most 0.02. So what the API really shares its processors with is the database side; moving the load generator away would change almost nothing. In use, the API and its database run on different hosts. How much that sharing adds isn't known: trial 23's control couldn't settle it.
 
 **Next: trial 25, which layer slows down.** The same run, plus one more reporter during the four unscored repeats. Every tenth of a second it asks for one row straight from Postgres, from its REST server and through the gateway, in changing order, makes an 8 KB write to disk, and notes how many wait for one of the REST server's connections. **Read as set now:** for each layer, how much later its answers come (p95) in the bursts with pages apart than in those repeats' idle parts, on the machines whose "apart" ratio is highest. The first layer, from the disk up, that carries at least half of the gateway's delay on at least three machines is the one to work on. If none does, that is what is written.
+
+### Trial 25 (2026-12-29) · NOT PASSED (two of four missed) · every layer of the database side slows a little; none is the cause
+
+[Run 52534326320](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52534326320) on `26115045`, tree `4afa4d4d`; the same product code as `6665f8df`. Every sample kept.
+
+| Machine | Scored, one server (≤1.50×) | Quiet reads alone → in the burst p95 ms | Repeats, one server | Repeats, pages apart | Slowdown removed |
+|---|---|---|---|---|---|
+| 1, AMD 9V45 | 1.39 | 28 → 39 | 1.39, 1.45 | 1.28, 1.46 | 12% |
+| 2, AMD 9V45 | **1.54** | 24 → 37 | 1.46, **1.54** | 1.44, 1.44 | 12% |
+| 3, Intel | 1.45 | 31 → 45 | **1.59**, **1.62** | 1.35, 1.31 | 45% |
+| 4, AMD 7763 | **1.78** | 45 → 80 | **1.98**, **1.89** | 1.45, **1.66** | 41% |
+
+No failed request in any part, 313 runs started and kept, 36 approved changes made once each, every other mark met. All 16 repeats are complete and free of a source check. Chat's p95 to a useful answer with pages apart was 0.96 to 1.00 of that with one server; the busy workspace's starts were 0.98 to 1.15.
+
+**Which layer.** How much later answers came at the 95th percentile in the bursts with pages apart than in the idle parts, in ms, and as a share of the gateway's delay. These are each way's whole delay, not a layer's own: roughly, each includes the ones before it, the disk aside (Postgres is reached through a published port, the REST server at its container's address):
+
+| Machine | Disk write | Straight from Postgres | Through its REST server | Through the gateway |
+|---|---|---|---|---|
+| 1 | 0.23 (29%) | 0.29 (36%) | 0.49 (61%) | 0.80 |
+| 2 | 0.35 (29%) | 0.48 (39%) | 0.81 (66%) | 1.22 |
+| 3 | 0.15 (19%) | 0.35 (43%) | 0.43 (53%) | 0.81 |
+| 4 | 0.93 (45%) | 0.85 (41%) | 1.52 (73%) | 2.07 |
+
+The rule set before the run names the REST server: it is the first to pass half, on all four. **It isn't followed, because the rule was flawed: those shares are cumulative, so the REST server's includes Postgres.** Nor can one 95th percentile be subtracted from another to get a layer's own delay (review 73). Averages can be. For the outside questions that overlapped the slowest tenth of `/progress` reads with pages apart (140 rounds, all four machines):
+
+| Way | Extra, mean ms | Added by this part |
+|---|---|---|
+| Straight from Postgres | 0.81 | 0.81 (40%) |
+| Through its REST server | 1.45 | 0.64 (32%) |
+| Through the gateway | 2.01 | 0.56 (28%) |
+
+So no one layer to fix. The disk isn't it either (median extra 0.10 ms). A page that asks 18 questions one after another has 18 chances to meet a slow moment. Even a bare Postgres question slows, which would fit sharing one machine; not tested. The REST server's ten connections never ran out (at least two free at every look, no timeouts), but its "waiting" count was above zero in 19 to 36% of looks in those bursts, up to 5; whether that includes requests being served wasn't checked.
+
+**Trials 24 and 25 together, within 1.50×:** one server 5 of 16 repeats; pages apart 12 of 16. Scored runs with one server, trials 23 to 25: 6 of 12. Neither arrangement is reliably within the limit on this rig.
+
+**What that says about pages apart (review 73).** Its average was better on all eight machines, but by only 12% of the slowdown on the two newest AMD ones, against 28 to 54% on the others, and all four of its misses were on the older AMD types. It wouldn't have met trial 24's rule here either. It is the best change measured, not a fix by itself. It changes how production would run, so building it waits for the founder's answer. The hour isn't started: with 6 of 12 scored runs passing, the result would depend on which machine came up.
