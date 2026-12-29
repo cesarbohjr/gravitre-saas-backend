@@ -232,6 +232,7 @@ def launch(stack, minutes: float) -> None:
     for case in cases:
         j.use_up_the_allowance(case)
         workflows(case)
+        speed.documents(case)  # So a chat's document search finds something, as it would in use.
         case["people"] = [case["requester"], case["reviewer"]]
         j.call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"], body={"revisionId": case["revision"]})
         case["waiting"] = j.runs_of(case)[0]["run_id"]
@@ -278,7 +279,7 @@ def launch(stack, minutes: float) -> None:
     at["sustained"] = time.time()
     stop = threading.Event()
     threading.Thread(target=people.sign_in_again, args=(stop,), daemon=True).start()
-    first = len(people.started)
+    first, before, lines = len(people.started), len(people.asked), len(speed.logged())
     day = people.day(1, minutes * 60)
     with j.Cores(*pids) as cores, day:
         while day.clock.is_alive():
@@ -289,6 +290,8 @@ def launch(stack, minutes: float) -> None:
     settle(people, sustained)
     j.until("the sustained runs", DRAIN_S, lambda: ended(orgs), 2)
     asked = len(people.asked)
+    result["documents"] = {"sustained": {**speed.searches(speed.logged()[lines:]), **speed.papers(at["sustained"]), "chats": asked - before}}
+    lines = len(speed.logged())
     j.save()
 
     for case, more in zip(cases, extra):  # A hundred people from here.
@@ -324,6 +327,7 @@ def launch(stack, minutes: float) -> None:
     settle(people, crowded)
     j.until("the burst's runs", DRAIN_S, lambda: ended(orgs), 1)
     result["burst"]["drained_after_s"] = round(time.time() - began, 1)
+    result["documents"]["burst"] = {**speed.searches(speed.logged()[lines:]), **speed.papers(at["burst"]), "chats": len(people.asked) - asked}
     stop.set()
     result["api_memory_mb"] = [round(int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{pid}/status").read_text())[1]) / 1024) for pid in pids]
     if stack.second:  # It answered people the whole time, and did nothing else.
@@ -482,6 +486,8 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
              and min(second["requests_sent_to_each"]) > 0.4 * sum(second["requests_sent_to_each"]), second)
     mark("pages_were_read_in_time", all(r["from_due"]["p95_s"] <= LIMITS["read_p95_s"] and r["from_due"]["p99_s"] <= LIMITS["read_p99_s"] for r in everyone), [r["from_due"] for r in everyone])
     mark("an_approved_run_began_in_time", result["sustained"]["approval_to_first_step"].get("p95_s", 99) <= LIMITS["approval_to_first_step_p95_s"], result["sustained"]["approval_to_first_step"])
+    mark("answers_searched_the_documents", all(2 * d["PAPER-SHARED"] >= d["chats"] > 0 and not any(d[k] for k in speed.SEARCH_FAILED) for d in result["documents"].values()), result["documents"])
+    mark("a_document_kept_to_one_agent_was_not_used", not any(d["PAPER-KEPT"] for d in result["documents"].values()), result["documents"])
     mark("a_quiet_workspace_stayed_quick_beside_the_busy_one", ratio <= LIMITS["quiet_beside_busy_p95_ratio"], [ratio, result["alone"]["from_due"], result["burst"]["quiet"]["from_due"]])
     mark("no_queued_run_waited_for_two_from_one_other_workspace", all(result[p]["most_runs_of_one_workspace_ahead"] <= LIMITS["own_runs_ahead_per_other_workspace"] for p in after), {p: result[p]["queued_wait"] for p in after})
     mark("few_enough_errors_all_through", result["sustained"]["errors"]["rate"] <= LIMITS["sustained_error_rate"], result["sustained"]["errors"])

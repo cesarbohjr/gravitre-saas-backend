@@ -240,9 +240,12 @@ def documents(case: dict) -> None:
                            (chunk, case["org"], str([round(1536 ** -0.5, 6)] * 1536), environment))
 
 
+SEARCH_FAILED = ("unified_retrieval_knowledge_skipped", "rag embedding unavailable", "rag dimension mismatch")
+
+
 def searches(lines: list[str]) -> dict:
     """Document searches that came to nothing because something failed. One cut off by the spoken answers' time limit writes none of these."""
-    return {k: sum(k in line for line in lines) for k in ("unified_retrieval_knowledge_skipped", "rag embedding unavailable", "rag dimension mismatch")}
+    return {k: sum(k in line for line in lines) for k in SEARCH_FAILED}
 
 
 def papers(since: float) -> dict:

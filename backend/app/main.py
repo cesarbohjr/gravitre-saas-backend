@@ -280,6 +280,8 @@ async def lifespan(app: FastAPI):
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("threadpool_resize_failed error=%s", exc)
+    # What ``asyncio.to_thread`` uses, at its usual size. Work of a typed chat gives way to open pages.
+    asyncio.get_running_loop().set_default_executor(PagesFirstPool(min(32, (os.cpu_count() or 1) + 4), thread_name_prefix="gravitre-default"))
     from app.services.connector_registration_contract import (
         assert_registration_contract,
         registration_contract_summary,
@@ -668,6 +670,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
 
 
 # Dev-safe CORS: single-origin proxy preferred (see docs). Bearer token model: credentials=false.
+from app.core.page_first import PagesFirstMiddleware, PagesFirstPool
 from app.core.stage_clock import StageClock, start_clock
 from app.middleware.api_rate_limit import ApiRateLimitMiddleware
 from app.middleware.billing_gate import billing_access_gate_middleware
@@ -810,6 +813,9 @@ async def request_tracing(request: Request, call_next):
 @app.middleware("http")
 async def billing_access_gate(request: Request, call_next):
     return await billing_access_gate_middleware(request, call_next)
+
+
+app.add_middleware(PagesFirstMiddleware)  # Outermost: a page counts as waiting from its arrival.
 
 
 app.include_router(health.router)
