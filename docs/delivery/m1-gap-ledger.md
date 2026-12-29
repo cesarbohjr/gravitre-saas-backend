@@ -4001,7 +4001,7 @@ The founder approved this as one bounded experiment on development (M3A step 1).
 | [Two servers and the page process](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52563422823) (artifact 18164335013) | `dc71ca4e`, tree `93f68061` | PASS, 28 of 28 |
 | [Complete backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233768) | `9d3f0b99`, tree `14cb358b`; same product code | PASS |
 | [Startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233743), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233901) | `9d3f0b99` | PASS |
-| [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233730) | `9d3f0b99` | running when this was written |
+| [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233730) | `9d3f0b99` | PASS |
 | [First try of the two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52561233719) | `9d3f0b99` | FAIL, kept: an older step tried to close a removed teammate's page, which had already been ended. That step now checks that it has ended |
 
 **What the proof shows.** Six pages gave the same values from both processes. Ten people, each removed through the main server, were refused on all six pages of the page process on the first try afterwards, and their open connections had ended in both by then, with nothing said on them. With Redis away, a removed person was refused at once and their open connection ended after 21.7 s. Someone let in meanwhile and then removed without either process being told was refused as soon as it was back in touch. Approve, start, chat, delete and unlisted reads got 421, and the waiting approval still waited. It ran no job and no read tried to change anything. Memory: 370 MB beside the main one's 1,307 MB.
@@ -4034,7 +4034,7 @@ The founder asked for one bounded experiment. The process is built (`GRAVITRE_SE
 
 Reviews 76 and 77 (independent AI reviewer): the harness and the first version of this rule were rejected, tightened, then accepted.
 
-### M3A step 5: what only the platform's people can settle now shows in their notifications (2026-12-29) · IMPLEMENTED and tested locally, OPEN until CI
+### M3A step 5: what only the platform's people can settle now shows in their notifications (2026-12-29) · code TESTED in CI; delivery to a real inbox and real devices OPEN
 
 Held charges, refunds due, billing alerts and queue trouble went by email only. Each open one is now also saved through `emit_notification` for every platform administrator (`backend/app/services/operator_bell.py`), so it is told to their open devices, read and dismissed like any other notification. One notice per problem and person each time it opens; read when settled; dismissed ones stay dismissed; deleted when the person loses the role. The email goes first and is unchanged. Nobody else can read them: the routes and the table's rule both go by person.
 
@@ -4043,3 +4043,64 @@ Held charges, refunds due, billing alerts and queue trouble went by email only. 
 **Correction:** the entry "one notification, the same on every device" lists approval notices without a stable identity as open. They have had one since "approval notices, memories and learning counts". Still open from that list: a proactive signal shown end to end on the full stack, and spoken notices (M3C).
 
 Reviews 78 and 79 (independent AI reviewer): rejected twice, four faults fixed; the last fix was accepted in advance on condition of its test, which passes.
+
+On `5028a522` (tree `222bbc8a`): [complete backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52566627602), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52566627614) and [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52566627600) PASS.
+
+### Trial 26, result (2026-12-29) · NOT CONSISTENT, tuning this setup stops, no full hour
+
+[Run 52565414937](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52565414937) on `8fdd1dc0`, tree `1c6dea0c`. Artifacts, machines 1 to 4: 18165328175, 18165288397, 18166776344, 18165828291. The job is green because the four scored runs met every mark; the rule above was applied afterwards with `page_server_verdict.py`.
+
+**Every run, quiet p95 in the burst over idle (limit 1.50×), with the p95s in ms:**
+
+| Machine | Scored, page server | Repeat 1, page server | Repeat 2, one server | Repeat 3, one server | Repeat 4, page server |
+|---|---|---|---|---|---|
+| 1, AMD EPYC 9V74 | 1.44 (39→56) | **1.55** (40→62) | **1.83** (41→75) | **1.78** (41→73) | **1.60** (40→64) |
+| 2, Intel Xeon 8573C | 1.33 (43→57) | 1.45 (44→64) | **1.76** (45→79) | **1.89** (45→85) | 1.44 (45→65) |
+| 3, AMD EPYC 9V74 | 1.40 (35→49) | 1.38 (37→51) | **1.78** (36→64) | **1.72** (36→62) | **1.57** (37→58) |
+| 4, AMD EPYC 9V74 | 1.39 (33→46) | 1.44 (32→46) | **1.71** (34→58) | **1.69** (35→59) | **1.56** (34→53) |
+
+Within the limit: scored 4 of 4, page server repeats 4 of 8, one server 0 of 8. Page p99 was at most 0.158 s anywhere (limit 1.5 s). The same arrangement passed all four scored runs and only half its repeats, so one short pass isn't proof of consistency.
+
+**The rest, scored runs, machines 1 to 4.** Useful Chat reply p95: simple 2.42, 2.44, 2.77, 2.50 s; evidence 5.12, 5.16, 5.63, 5.35 s. Queued run begins p95: busy workspace 0.14, 0.15, 0.37, 0.25 s; others 0.23, 0.17, 0.24, 0.24 s. Approval to verified result p95 0.64, 0.63, 1.13, 1.00 s. No failed request in the steady part or the burst. All 20 approved changes in each repeat were verified and received exactly once. With the worker killed, its run finished in 60 s. With the page process killed, page reads failed for 12.7 to 16.6 s until it was back, while the main server went on answering. It was started again at once, so that is start-up time only; a real host must notice first.
+
+**What the page server cost, p95 over one server's, machines 1 to 4** (at most 1.05 on average, 1.10 on any):
+
+| | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Useful Chat, simple | 0.95 | 0.95 | **1.13** | **1.16** |
+| Useful Chat, evidence | 0.98 | 0.98 | 1.04 | **1.12** |
+| Start answered, busy | 1.00 | 1.00 | **1.78** | **2.48** |
+| Start answered, others | 1.00 | 1.00 | **1.17** | **1.93** |
+| Queued run begins, busy | 1.00 | 1.00 | **2.02** | **2.00** |
+| Queued run begins, others | 1.00 | **1.23** | **1.80** | **1.31** |
+| Approval to first step | **1.23** | 1.00 | **2.09** | **1.63** |
+
+**What it says.** The page server made page reads less slow on every machine, by 13 to 21% in ms (rounded p95s, mean of two repeats), and didn't slow the idle part. It didn't keep them within the limit, and on two machines Chat and job starts were slower with it. On those two the last repeat, with the page server, carries most of that cost; the first one, also with it, was close to one server on Chat and most delays but already slower on a few (machine 4: approval to first step 0.190 s against 0.110 and 0.137, start answered for the busy workspace 0.129 s against 0.098 and 0.082; machine 3: queued run begins for others 0.306 s against 0.220 and 0.228). So part of it may be something that happened late on those machines rather than the page server. The rule counts it either way, and it isn't being rerun.
+
+**Decision by the rule.** The page server stays in the code, off by default, and isn't adopted. No more tuning or trials on this setup. M3A stays NOT QUALIFIED.
+
+### The next step for speed: the API and the database on separate machines · PLAN, nothing rented, waiting for the founder
+
+**Is there one already? No.** The delivery records name one hosted test project, Acceptance, which mustn't be repurposed. The founder's earlier direction was no paid staging environment, so this needs a new decision.
+
+**What it answers.** Every trial so far ran the API, the database, the worker and the load on one shared four-core machine. Production runs the API and the database on separate hosts. Whether the slowdown comes from sharing isn't known. The test asks two things: does today's single server meet the limits when laid out like production, and is that because of the layout.
+
+**Smallest test.** Today's single API server only; the page server isn't part of it. Same build, data, workload, limits and evidence as trial 26.
+- *Apart:* four fresh sets of three rented machines in one region: database (the same local Supabase stack), API with Redis and worker, and load. Each runs the scored profile once, then four repeats of the idle part and the burst.
+- *Control:* the same on **one** rented machine of the same type, four times. Without it a better result could be the processor and not the layout.
+- *Beside every ratio:* the added ms (burst p95 less idle p95) and the measured round trip between the machines. A page asks about 18 questions one after another, so distance to the database slows the idle part too, and the ratio can fall while the burst adds just as much. A ratio that improves only that way isn't called a fix.
+
+**Rule, set now.** *Pass:* on all four sets apart, the scored run meets every mark, and all four repeats are complete as in trial 26, within 1.50× and with page p99 at most 1.5 s. Then the approved full hour runs on the same layout. *Anything else* is a miss: no hour, no tuning there, and the founder gets every run. The control decides nothing by itself; it says how much the layout explains. A pass is for this layout; production's API size and region aren't matched, and the hosts differ.
+
+**Before anything is rented:** splitting the test across machines is written and checked here first, since it now assumes one machine throughout. A dry run of the split comes first on the machines, before any counted run.
+
+| Option | About | For | Against |
+|---|---|---|---|
+| **A. AWS virtual machines** (c7i.xlarge, 4 vCPU, not burstable, listed at $0.1785 an hour each) | $0.54 an hour for three. About 4 hours for the sets, 3 for the control, 2 for the hour, and retries: $5 to $8 plus disks and traffic. Limit proposed: $25 | Same stack as the trials, gone afterwards | Not the hosts production uses; needs an AWS account and limited access |
+| **B. A temporary Supabase project and Railway service** | Supabase XL listed at $0.2877 an hour, Railway $20 per vCPU and $10 per GB a month, and a machine for the load: about $12 without any plan fee. Limit proposed: $50 | The same providers as production | More work, every migration applied to a new hosted project, sits beside production in the same accounts |
+
+**Terms for A.** One region (us-east-1 unless the founder prefers another), a private network between the three with nothing open to the public beyond the access the test needs, the founder holding the account and giving time-limited access that can only make and delete these machines, no secrets in this repository, synthetic data only, and a listing afterwards showing nothing is left. A budget alert doesn't stop spending, so every machine shuts down and deletes itself after four hours whatever happens, and no more than three run at once: $25 can't be reached by forgetting one.
+
+Recommended: A. Prices are from search results on 2026-12-29 (AWS from a third-party list), not from a bill, and are confirmed before anything is rented.
+
+Review 80 (independent AI reviewer): trial 26's numbers recomputed from the raw evidence and accepted, one sentence corrected; the first version of this plan rejected, and the control, the added ms, the single arm, the rule and the spending limit come from that.
