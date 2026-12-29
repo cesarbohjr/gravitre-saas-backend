@@ -343,6 +343,6 @@ _model_selector: ModelSelector | None = None
 
 def get_model_selector(settings: Settings | None = None) -> ModelSelector:
     global _model_selector
-    if _model_selector is None or settings is not None:
+    if _model_selector is None or (settings is not None and settings is not _model_selector.settings):
         _model_selector = ModelSelector(settings)
     return _model_selector

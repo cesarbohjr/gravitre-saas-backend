@@ -1,7 +1,8 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Sixteenth try, to find a cause and not to score: pages that overlap the first moments of somebody's chat are the slow ones
-# (trial 15). It notes a chat's database calls of its first second, and what every thread is at then. Two machines.
+# Seventeenth try, a matched comparison: the same case, script, clock, Redis and settings, three times each, one API process;
+# only backend/app differs. "before" is the commit just before this one. "after" no longer reads the certificate file again
+# for every new connection, nor builds the model picker's clients again for every chat: trial 16 found both where chats begin.
 name: M3 launch load
 on:
   push:
@@ -17,8 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        turn: [1, 2]
-    name: look ${{ matrix.turn }}
+        app: [before, after]
+        turn: [1, 2, 3]
+    name: ${{ matrix.app }} ${{ matrix.turn }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -49,12 +51,12 @@ jobs:
           set-host: true
       - name: Run the journey
         env:
-          M2_LOOK: '1'
+          M2_APP_FROM: ${{ matrix.app == 'before' && '488af6f3b598881151aa1fef6559ffa5bb3a0e3c' || '' }}
         run: bash scripts/ci/m2/run.sh launch 3
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: launch-look-${{ matrix.turn }}-${{ github.sha }}
+          name: launch-${{ matrix.app }}-${{ matrix.turn }}-${{ github.sha }}
           path: m2-evidence/
           if-no-files-found: error
           retention-days: 30

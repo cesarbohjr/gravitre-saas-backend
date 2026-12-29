@@ -7,6 +7,7 @@ from urllib.parse import quote
 import httpx
 
 from app.config import Settings
+from app.core.tls import trusted
 
 
 DEFAULT_NANGO_API_BASE_URL = "https://api.nango.dev"
@@ -26,7 +27,7 @@ def customer_connector_config(config: dict[str, Any]) -> dict[str, Any]:
 def scoped_connection(settings: Settings, *, connection_id: str, integration_id: str,
                       org_id: str, connector_id: str) -> dict[str, Any]:
     """Validate remote ownership before using a platform-wide Nango API key."""
-    with httpx.Client(timeout=20) as client:
+    with httpx.Client(timeout=20, verify=trusted()) as client:
         response = client.get(f"{_base_url(settings)}/connections/{quote(connection_id, safe='')}",
                               headers=_auth_headers(settings), params={"provider_config_key": integration_id})
     response.raise_for_status()
@@ -93,7 +94,7 @@ def create_connect_session(
             "display_name": str(organization_name),
         }
 
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(timeout=30.0, verify=trusted()) as client:
         response = client.post(
             f"{_base_url(settings)}/connect/sessions" + ("/reconnect" if connection_id else ""),
             headers={**_auth_headers(settings), "Content-Type": "application/json"},
@@ -126,7 +127,7 @@ def proxy_request(
         "Provider-Config-Key": integration_id,
         **(extra_headers or {}),
     }
-    with httpx.Client(timeout=60.0) as client:
+    with httpx.Client(timeout=60.0, verify=trusted()) as client:
         return client.request(
             method.upper(),
             f"{_base_url(settings)}/proxy{path}",
@@ -138,7 +139,7 @@ def proxy_request(
 
 def delete_managed_connection(settings: Settings, *, connection_id: str, integration_id: str) -> None:
     """Remove Nango credentials on confirmed connector removal. Missing is idempotent."""
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(timeout=30.0, verify=trusted()) as client:
         response = client.delete(
             f"{_base_url(settings)}/connections/{quote(connection_id, safe='')}",
             headers=_auth_headers(settings), params={"provider_config_key": integration_id},

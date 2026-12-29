@@ -6,6 +6,7 @@ import httpx
 from app.connectors.nango_client import nango_configured, _auth_headers, _base_url
 from app.connectors.nango_registry import get_nango_connector_spec
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.core.tls import trusted
 
 
 def managed_auth_status(client: Any, org_id: str, connector_id: str, settings: Any, *, environment_name: str | None, validate_remote: bool = False) -> str:
@@ -38,7 +39,7 @@ def managed_auth_status(client: Any, org_id: str, connector_id: str, settings: A
     if validate_remote:
         try:
             # Nango checks/refreshes credentials. Its response never leaves this function.
-            with httpx.Client(timeout=20.0) as http:
+            with httpx.Client(timeout=20.0, verify=trusted()) as http:
                 response = http.get(f"{_base_url(settings)}/connections/{quote(connection_id, safe='')}",
                                     headers=_auth_headers(settings), params={"provider_config_key": spec.integration_id})
             if response.status_code in {401, 403, 404, 424}:
