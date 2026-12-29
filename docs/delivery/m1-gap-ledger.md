@@ -3760,3 +3760,20 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 **Chat settings:** production's own health page reports the live Chat path on (read on 2026-12-29, nothing changed). The harness can now run with production's Chat settings (`M2_CHAT=live`); [52485283833](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52485283833) is the first scorecard that does. The same page shows `unified_turn_qa_hooks_enabled` on in production, a testing switch; to be settled at release.
 
 **Next:** trial 20, the same comparison with this fix in both builds, so page-first is again the only difference.
+
+### First scorecard with production's Chat settings (2026-12-29) · NOT PASSED, and its times don't count
+
+**Regressions on `418b4115`, all passed:** full backend [52489376968](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52489376968), 10 of 10 parts, including both tests that failed on `1863464d` (the provider sandbox was skipped, still deferred); Voice-to-Web [52489376860](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52489376860), 12 of 12; startup [52489376894](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52489376894); static [52489376857](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52489376857).
+
+[Run 52485283833](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52485283833) on `3232db9a`: every chat took 14 s or more and no spoken question got its answer. **Test setup, not the product:**
+- The stand-in model had no rule for two requests only the live path makes: the check that found documents answer the question, and the main question, which sits behind the context there. It refused 350 of 1,003 calls, so chats fell back to the older path and Voice said the model was unavailable.
+- The live path counts words with a file it downloads once. The CI firewall blocked it 1,489 times, which accounts for most of the 12 s gap in each chat.
+- No chat was completed by the live path, so this says nothing about its speed. The earlier 7/7 scorecard remains a result for the older path only.
+
+**Fixed in the harness:** both rules, a third found locally (when the live path loads a tool's details and says to call it again, the stand-in now does), and the word-count file is fetched before the firewall goes up. No product code and no limit changed. Checked locally with the product's own live turn: simple and Goal questions, typed and spoken, none refused.
+
+**The restricted document** was in the model's context on this path. The questions were asked as the workspace's owner, who may read it under the agreed rule, so that mark needs a person who may not. It stays red, unchanged, until the document-access work, tracked separately, brings that test. Access for an unauthorized person is not proven on this path.
+
+**Seen, not fixed:** where that file can't be downloaded, each live chat retries it on the API's event loop.
+
+**Trial 20's harness** (independent AI reviews 60, rejected with five must-fixes, and 61, accepted; the stand-in changes above came after): production's Chat settings in both builds; the source fixes of `418b4115` in both; two sources with connection details in every workspace, one that works and one that can't, so the scheduled check has work and an alert to send. It is timed to fall in the steady part, where pages are timed. The run fails unless the check ran then, held the API for no more than 500 ms, and called only the broken source broken; unless chats took the live path; and unless page priority applied in the new build and not in the old. The 1.50× ratio therefore doesn't measure what the check does to a quiet workspace, and can't be set beside trial 19's.

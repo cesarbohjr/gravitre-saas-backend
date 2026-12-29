@@ -62,6 +62,8 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
     messages = body.get("messages") or []
     tools = {t["function"]["name"] for t in body.get("tools") or [] if t.get("type") == "function"}
     spoken = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
+    if live := re.search(r"(?:^|\n)USER MESSAGE:\n(.+)", spoken):  # The live path puts its context first, in the same message.
+        spoken = live[1]
     if re.match(r"(Task:\s*)?write one sentence thanking", spoken, re.I) and not body.get("response_format"):  # Needs no evidence.
         return "Thank you for closing that ticket so quickly; it kept the whole team moving.", None
     if not tools:
@@ -72,6 +74,8 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
             return json.dumps({"passed": True, "issues": [], "revised_answer": None}), None
         if '{"is_valid": true/false' in spoken:
             return json.dumps({"is_valid": True, "issues": [], "confidence": 1.0, "revised_answer": None}), None
+        if "You judge whether retrieved evidence is sufficient to answer" in spoken:
+            return json.dumps({"stance": "correct", "keep": [], "reason": "It names what was asked.", "gaps": [], "confidence": 1.0}), None
         if "Extract goal and constraints" in spoken:
             return json.dumps({"goal": "", "constraints": []}), None
         if '{"refined_query":' in spoken:  # The search query is the question as asked.
@@ -89,6 +93,9 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
     spoken = re.sub(r"^Task:\s*", "", spoken).split("\n", 1)[0].strip()
     answered = bool(messages) and messages[-1].get("role") == "tool"
     low = spoken.lower()
+    if answered and "Full schema is now loaded for this tool" in text_of(messages[-1]):  # The live path asks for the same call again.
+        again = next(m["tool_calls"][0]["function"] for m in reversed(messages) if m.get("tool_calls"))
+        return None, {"name": again["name"], "arguments": json.loads(again["arguments"])}
     if answered:
         # The tool's reply arrives wrapped as untrusted data; the Goal list inside it is JSON.
         goals = {m[0] for m in re.findall(r'"objectiveId": "([0-9a-f-]{36})", "statement": "([^"]+)"',

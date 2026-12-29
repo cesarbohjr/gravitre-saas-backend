@@ -41,6 +41,8 @@ PROCESSES = int(os.environ.get("M2_API_PROCESSES") or 1)
 LIMITS = {"read_p95_s": 0.5, "read_p99_s": 1.5, "approval_to_first_step_p95_s": 2.0, "quiet_beside_busy_p95_ratio": 1.5,
           "sustained_error_rate": 0.001, "burst_error_rate": 0.01, "own_runs_ahead_per_other_workspace": 1}
 FINE = (200, 201, 202)
+CHECK_HOLD_MS = 500  # The old check held it for over 4,000 ms; other work under load has held it for up to 384.
+HANDED_ON = ("read_tool_classical", "defer_connector_tool_proposal", "defer_classical_tool_sse")  # The live path decides to read an app and hands that on by design.
 
 
 class Requests(j.Arrivals):
@@ -218,6 +220,51 @@ def ahead(started: list[dict], state: dict) -> list[dict]:
     return out
 
 
+def connections(case: dict) -> None:
+    """Two sources with connection details, so the scheduled check has work beside the documents: one that answers and one that
+    can't work, whose failure the workspace's admins are told of. Telling them is most of what the check does."""
+    good = j.call("POST", "/api/sources", case["requester"], org=case["org"],
+                  body={"name": "Order service", "type": "rest_api", "config": {"base_url": j.STUB}}).json()["id"]
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:
+        case["sources"] = {"good": good, "broken": str(db.execute("""INSERT INTO rag_sources (org_id, title, name, type, status, environment, metadata, connection_string_encrypted)
+            SELECT org_id, 'Old database', 'Old database', 'postgresql', 'connected', environment, '{"typeId": "postgresql"}', connection_string_encrypted
+            FROM rag_sources WHERE id = %s RETURNING id""", (good,)).fetchone()[0])}
+
+
+def held_lines() -> list[dict]:
+    return [json.loads(line.split("LOOP_HELD ", 1)[1]) for log in sorted(j.OUT.glob("api*.log")) for line in log.read_text(errors="replace").splitlines() if "LOOP_HELD {" in line]
+
+
+def source_check(cases: list[dict], at: dict, minutes: float) -> dict:
+    """What the scheduled source check did while pages were timed in the steady part, and what it left behind."""
+    orgs, since, until = [c["org"] for c in cases], at["sustained"], at["sustained"] + minutes * 60
+    checked = j.rows("""SELECT coalesce(to_jsonb(a)->>'resource_id', to_jsonb(a)->>'resource') AS source, extract(epoch FROM created_at)::float AS at
+        FROM audit_logs a WHERE action = 'source.sync.scheduled' AND org_id::text = ANY(%s)""", orgs)
+    told = Counter(r["source"] for r in j.rows("SELECT entity_id::text AS source FROM notifications WHERE entity_type = 'source' AND org_id = ANY(%s::uuid[])", orgs))
+    good, broken = ({c["sources"][k] for c in cases} for k in ("good", "broken"))
+    compared = {part: sum(at[part] <= r["at"] < at[part] + COMPARE_S for r in checked) for part in ("alone", "burst")}
+    timed = [r["at"] for r in checked if since <= r["at"] < until]
+    checked = [r for r in checked if since <= r["at"] < until]
+    during = [x for x in held_lines() if timed and min(timed) - 10 <= x["at"] <= max(timed) + 5 and not x["where"].startswith("not the loop")]
+    return {"checks_while_timed": len(timed), "checks_in_the_compared_parts": compared, "lasted_s": round(max(timed) - min(timed), 1) if timed else None, "seconds_before_the_end": round(until - max(timed), 1) if timed else None,
+            "longest_hold_during_it_ms": max((x["ms"] for x in during), default=0) if minutes < 60 else None, "held_by": sorted(during, key=lambda x: -x["ms"])[:5],
+            "good_and_broken_checked": [len({r["source"] for r in checked} & s) for s in (good, broken)],
+            "other_sources_checked": len({r["source"] for r in checked} - good - broken),
+            "status": {f"{r['kind']} {r['status']}": r["n"] for r in j.rows("""SELECT CASE WHEN connection_string_encrypted IS NULL THEN 'document' WHEN type = 'rest_api' THEN 'good' ELSE 'broken' END AS kind,
+                status, count(*)::int AS n FROM rag_sources WHERE org_id = ANY(%s::uuid[]) GROUP BY 1, 2""", orgs)},
+            "admins_told_of_the_broken": sum(told[s] > 0 for s in broken), "admins_told_of_any_other": sum(n for s, n in told.items() if s not in broken)}
+
+
+def chat_path(cases: list[dict], since: float, lines: int) -> dict:
+    """Which way through Chat answered, from the product's own audit, and how long each chat gave way to open pages, from its log."""
+    out = {r["action"]: r["n"] for r in j.rows("""SELECT action, count(*)::int AS n FROM audit_events WHERE action LIKE 'unified_turn.%%' AND extract(epoch FROM created_at) >= %s
+        AND org_id = ANY(%s::uuid[]) GROUP BY 1""", since, [c["org"] for c in cases])}
+    gave = [int(n) / 1000 for n in re.findall(r"chat_perf .*'gave_way_ms': (\d+)", "\n".join(speed.logged()[lines:]))]
+    out["why_not_live"] = {r["why"]: r["n"] for r in j.rows("""SELECT coalesce(metadata->>'fallthrough_reason', '?') AS why, count(*)::int AS n FROM audit_events
+        WHERE action = 'unified_turn.live.fallthrough' AND extract(epoch FROM created_at) >= %s AND org_id = ANY(%s::uuid[]) GROUP BY 1""", since, [c["org"] for c in cases])}
+    return {**out, "gave_way": {**j.spread(gave), "chats_that_did": sum(n > 0 for n in gave)}}
+
+
 def launch(stack, minutes: float) -> None:
     began = time.time()
     if PROCESSES == 2:  # The second answers people only; the jobs and the queue's worker stay with the first.
@@ -270,6 +317,14 @@ def launch(stack, minutes: float) -> None:
                                   f"goals?select=*&id=eq.{quiet[0]['goal']}", str(j.OUT / "probe.jsonl")], env={**os.environ, "M2_PROBE_KEY": j.CONFIG["SERVICE_ROLE_KEY"], "M2_PROBE_DB": j.CONFIG["DB_URL"]})
         time.sleep(1)
     work = stages.Statements(j.CONFIG["DB_URL"]) if minutes < 60 else None
+    # The check runs every five minutes. Placed so that it falls in the steady part, where pages and chats are both timed, and
+    # in neither of the two parts whose p95 are compared: in one of them alone it would bend the ratio, as in trial 19.
+    ticks = sum("source_sync_tick" in line for line in speed.logged())
+    j.until("a scheduled source check to pass", 400, lambda: sum("source_sync_tick" in line for line in speed.logged()) > ticks, 1)
+    for case in cases:
+        connections(case)
+    time.sleep(35)
+    measured_from = len(speed.logged())
     if work:
         work.take("alone")
     at = {"alone": time.time()}
@@ -329,6 +384,8 @@ def launch(stack, minutes: float) -> None:
     result["burst"]["drained_after_s"] = round(time.time() - began, 1)
     result["documents"]["burst"] = {**speed.searches(speed.logged()[lines:]), **speed.papers(at["burst"]), "chats": len(people.asked) - asked}
     stop.set()
+    result["source_check"] = source_check(cases, at, minutes)
+    result["chat_path"] = chat_path(cases, at["alone"], measured_from)
     result["api_memory_mb"] = [round(int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{pid}/status").read_text())[1]) / 1024) for pid in pids]
     if stack.second:  # It answered people the whole time, and did nothing else.
         children = [Path(f"/proc/{c}/cmdline").read_text().replace("\0", " ")[:200] for t in Path(f"/proc/{stack.second.pid}/task").iterdir()
@@ -401,7 +458,7 @@ def how_busy(pids: list[int], out: list) -> None:
 
 def loop_held(began: dict, ended_at: float) -> dict:
     """What watch_loop.py saw, for each phase: how often and how long the API's event loop was held, and by what."""
-    lines = [json.loads(line.split("LOOP_HELD ", 1)[1]) for log in sorted(j.OUT.glob("api*.log")) for line in log.read_text(errors="replace").splitlines() if "LOOP_HELD {" in line]
+    lines = held_lines()
     ends = [*list(began.values())[1:], ended_at]
     out = {}
     for (name, start), end in zip(began.items(), ends):
@@ -488,6 +545,20 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
     mark("an_approved_run_began_in_time", result["sustained"]["approval_to_first_step"].get("p95_s", 99) <= LIMITS["approval_to_first_step_p95_s"], result["sustained"]["approval_to_first_step"])
     mark("answers_searched_the_documents", all(2 * d["PAPER-SHARED"] >= d["chats"] > 0 and not any(d[k] for k in speed.SEARCH_FAILED) for d in result["documents"].values()), result["documents"])
     mark("a_document_kept_to_one_agent_was_not_used", not any(d["PAPER-KEPT"] for d in result["documents"].values()), result["documents"])
+    check = result["source_check"]
+    mark("the_scheduled_source_check_ran_while_pages_were_timed", check["checks_while_timed"] >= 2 * len(cases) and check["good_and_broken_checked"] == [len(cases)] * 2, check)
+    mark("it_called_only_the_broken_source_broken", check["other_sources_checked"] == 0 and check["admins_told_of_the_broken"] == len(cases) and not check["admins_told_of_any_other"]
+         and set(check["status"]) == {"document connected", "good connected", "broken error"}, check)
+    if "loop_held" in result:  # Not measured in the full hour, where the page times judge it.
+        mark("it_did_not_hold_the_api", check["longest_hold_during_it_ms"] <= CHECK_HOLD_MS, check)
+    if os.environ.get("M2_CHAT") == "live":
+        path, simple = result["chat_path"], sum(a["kind"] == "simple" for a in people.asked)
+        live = path.get("unified_turn.live.completed", 0)
+        handed_on = sum(path["why_not_live"].get(why, 0) for why in HANDED_ON)
+        mark("chats_took_the_live_path", live >= 0.9 * simple and live + handed_on >= 0.9 * len(people.asked), [path, simple, len(people.asked)])
+    first = "gave_way_ms" in (j.ROOT / "backend/app/routers/assistant.py").read_text()
+    gave = result["chat_path"]["gave_way"]
+    mark("chats_gave_way_to_pages_only_where_they_should", gave["chats_that_did"] > 0 if first else gave["n"] == 0, [first, gave])
     mark("a_quiet_workspace_stayed_quick_beside_the_busy_one", ratio <= LIMITS["quiet_beside_busy_p95_ratio"], [ratio, result["alone"]["from_due"], result["burst"]["quiet"]["from_due"]])
     mark("no_queued_run_waited_for_two_from_one_other_workspace", all(result[p]["most_runs_of_one_workspace_ahead"] <= LIMITS["own_runs_ahead_per_other_workspace"] for p in after), {p: result[p]["queued_wait"] for p in after})
     mark("few_enough_errors_all_through", result["sustained"]["errors"]["rate"] <= LIMITS["sustained_error_rate"], result["sustained"]["errors"])

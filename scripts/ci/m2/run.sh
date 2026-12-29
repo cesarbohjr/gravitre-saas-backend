@@ -52,6 +52,9 @@ export PLAYWRIGHT_BROWSERS_PATH="$j/browsers"
   python -m venv --copies "$j/venv"
   "$j/venv/bin/pip" install -q --no-cache-dir -r "$j/src/backend/requirements.txt" 'psycopg[binary]==3.2.9'
   if [[ $1 == load || $1 == launch ]]; then "$j/venv/bin/pip" install -q --no-cache-dir py-spy==0.4.1; fi
+  # How the product counts words is a file it fetches once and keeps; the API can't reach outside here, so it is fetched now.
+  mkdir -p "$j/tiktoken"
+  TIKTOKEN_CACHE_DIR="$j/tiktoken" "$j/venv/bin/python" -c 'import tiktoken; tiktoken.get_encoding("o200k_base"); tiktoken.get_encoding("cl100k_base")'
 ) >"$j/pip.log" 2>&1 &
 pip=$!
 (
@@ -110,7 +113,7 @@ fi
 journey() {
   sudo env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" CI=1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
     PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH="$j/browsers" MSP_LOCAL_CONFIG="$d/config/local.json" \
-    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" M2_API_PROCESSES="${M2_API_PROCESSES:-1}" M2_LOOK="${M2_LOOK:-}" M2_CHAT="${M2_CHAT:-}" \
+    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" TIKTOKEN_CACHE_DIR="$j/tiktoken" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" M2_API_PROCESSES="${M2_API_PROCESSES:-1}" M2_LOOK="${M2_LOOK:-}" M2_CHAT="${M2_CHAT:-}" \
     "$j/venv/bin/python" "$j/src/scripts/ci/m2/journey.py" "$@"
 }
 rc=0

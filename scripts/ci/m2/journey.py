@@ -74,6 +74,7 @@ API = f"http://127.0.0.1:{API_PORT}"
 SERVERS = [API]  # launch.py adds a second; each request then goes to one of them by chance (the same chance every run).
 CHANCE = random.Random(14)
 SENT_TO: dict[str, int] = {}
+SOURCE_KEY = base64.b64encode(os.urandom(32)).decode()
 STUB, NANGO = f"http://127.0.0.1:{MODEL_PORT}", f"http://127.0.0.1:{NANGO_PORT}"
 SPEECH, CLOCK = OUT / "speech.jsonl", OUT / "clock"
 STATEMENT = "Reduce SLA breaches by 20% this quarter"
@@ -192,6 +193,9 @@ class Stack:
                **({"UNIFIED_TURN_LIVE_ENABLED": "true", "UNIFIED_TURN_SHADOW_ENABLED": "true", "UNIFIED_TURN_EMBEDDING_TOOL_RETRIEVAL": "true",
                    "UNIFIED_TURN_EMBED_MIN_CATALOG_TOOLS": "40", "UNIFIED_TURN_TASK_MODEL_TIER": "low",
                    "CONVERGENCE_P1_SINGLE_SELECTION_V1": "true"} if os.environ.get("M2_CHAT") == "live" else {}),
+               # So a source with connection details can be saved; a key of this run's own.
+               **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] == "launch" else {}),
+               "TIKTOKEN_CACHE_DIR": os.environ.get("TIKTOKEN_CACHE_DIR", ""),
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
                "OPENAI_API_KEY": "sk-placeholder-not-a-key", "OPENAI_BASE_URL": f"{STUB}/v1",
                "NANGO_API_BASE_URL": NANGO, "NANGO_SECRET_KEY": self.secret, "NANGO_WEBHOOK_SIGNING_KEY": self.signing,
