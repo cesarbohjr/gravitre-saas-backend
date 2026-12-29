@@ -1136,6 +1136,11 @@
   },
   {
     "method": "POST",
+    "path": "/api/billing/admin/billing-alerts/{alert_id}/resolve",
+    "name": "resolve_billing_alert"
+  },
+  {
+    "method": "POST",
     "path": "/api/billing/admin/billing-reconciliation",
     "name": "reconcile_billing"
   },

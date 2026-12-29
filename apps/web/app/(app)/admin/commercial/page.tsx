@@ -6,6 +6,7 @@ import Link from "next/link"
 import useSWR from "swr"
 import { ShieldAlert } from "lucide-react"
 import { AppShell } from "@/components/gravitre/app-shell"
+import { BillingAlertsAdmin, type BillingAlert } from "@/components/admin/billing-alerts-admin"
 import { RunChargesAdmin, type RunCharge } from "@/components/admin/run-charges-admin"
 import { PromoCodesAdmin } from "@/components/admin/promo-codes-admin"
 import { Button } from "@/components/ui/button"
@@ -48,9 +49,8 @@ type StripeAccount = {
   verified_at: string | null
   has_more?: boolean
 }
-type BillingAlert = { id: string; kind: string; org_id: string | null; occurrences: number }
 type Reconciliation = { status: string; summary?: { checked?: number; mismatches?: number; errors?: number } }
-async function requestJson(url: string, body?: object): Promise<{ accounts?: Account[]; offers_enabled?: boolean; next_offset?: number; alerts?: BillingAlert[]; run_charges?: RunCharge[] | null; reconciliation?: Reconciliation[]; status?: string; mismatches?: number; errors?: number } & Partial<StripeAccount>> {
+async function requestJson(url: string, body?: object): Promise<{ accounts?: Account[]; offers_enabled?: boolean; next_offset?: number; alerts?: BillingAlert[]; run_charges?: RunCharge[] | null; alerts_are_emailed?: boolean; reconciliation?: Reconciliation[]; status?: string; mismatches?: number; errors?: number } & Partial<StripeAccount>> {
   const response = await apiFetch(url, body
     ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
     : { method: "GET" })
@@ -111,6 +111,7 @@ export default function CommercialAccountsPage() {
 function CommercialAccountsPanel() {
   const { user } = useAuth()
   const [alerts, setAlerts] = useState<BillingAlert[]>([])
+  const [alertsAreEmailed, setAlertsAreEmailed] = useState(true)
   const [runCharges, setRunCharges] = useState<RunCharge[] | null>([])
   const [reconciliation, setReconciliation] = useState<Reconciliation | null>(null)
   const [promotionCap, setPromotionCap] = useState("")
@@ -153,6 +154,7 @@ function CommercialAccountsPanel() {
       setOffersEnabled(enabled)
       const safety = await requestJson("/api/billing/admin/billing-safety")
       setAlerts(safety.alerts || [])
+      setAlertsAreEmailed(safety.alerts_are_emailed === true)
       setRunCharges(safety.run_charges ?? null)
       setReconciliation(safety.reconciliation?.[0] || null)
       setError("")
@@ -262,6 +264,15 @@ function CommercialAccountsPanel() {
     } catch (err) { setError(err instanceof Error ? err.message : "Unable to record the decision") }
     finally { setSaving(false) }
   }
+  async function resolveAlert(id: string, note: string, occurrences: number) {
+    setSaving(true); setError(""); setNotice("")
+    try {
+      await requestJson(`/api/billing/admin/billing-alerts/${id}/resolve`, { note, occurrences })
+      setNotice("Alert closed, and what you found is saved.")
+      await refresh()
+    } catch (err) { setError(err instanceof Error ? err.message : "Unable to close the alert") }
+    finally { setSaving(false) }
+  }
   async function revokeOffer(id: string) {
     if (!(await confirmDialog({ title: "Revoke this unredeemed offer?", description: "Its Stripe coupon is deleted; existing Stripe subscriptions are not changed.", confirmLabel: "Revoke offer" }))) return
     setSaving(true); setError(""); setNotice("")
@@ -299,7 +310,8 @@ function CommercialAccountsPanel() {
             }}>Run reconciliation</Button>
           </div>
           <p className="text-muted-foreground">Latest run: {reconciliation?.status || "Not run"}{reconciliation?.summary ? ` · ${reconciliation.summary.checked || 0} checked · ${reconciliation.summary.mismatches || 0} discrepancies · ${reconciliation.summary.errors || 0} errors` : ""}</p>
-          {alerts.length ? <ul role="alert" className="space-y-1">{alerts.map(alert => <li key={alert.id}>{alert.kind.replaceAll("_", " ")} · {alert.org_id || "Platform"} · {alert.occurrences} occurrence(s)</li>)}</ul> : <p className="text-muted-foreground">No unresolved billing alerts.</p>}
+          <BillingAlertsAdmin alerts={alerts} busy={saving} onResolve={resolveAlert} />
+          {!loading && !alertsAreEmailed && <p className="text-destructive">Nobody is emailed about these yet. Set OPERATOR_ALERT_EMAIL and the notification mail server for the backend.</p>}
           {alerts.length === 100 && <p className="text-muted-foreground">Showing the latest 100 unresolved alerts.</p>}
           {!loading && <RunChargesAdmin charges={runCharges} busy={saving} onSettle={settleCharge} />}
         </section>
