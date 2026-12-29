@@ -3,6 +3,7 @@
 # The stand-in answers embedding requests, so no retry is timed. Counts late, failed and timed-out attempts; every time is measured from when the attempt was due.
 # Now also with the time of each routing and context step (ECO-002, ECO-003), from the timers the product already has.
 # And with one document for everybody and one kept to an agent, to see that answers use the first and never the second.
+# This time with production's Chat settings: every earlier run left the live Chat path off, and production has it on.
 name: Speed scorecard
 on:
   push:
@@ -44,6 +45,8 @@ jobs:
           version: v28.5.1
           set-host: true
       - name: Run the journey
+        env:
+          M2_CHAT: live
         run: bash scripts/ci/m2/run.sh speed 6
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
