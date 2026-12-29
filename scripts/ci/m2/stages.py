@@ -13,8 +13,10 @@ import os
 import sys
 import threading
 import time
+from collections import Counter
 
 READ = contextvars.ContextVar("m2_read", default=None)
+ASKED = contextvars.ContextVar("m2_asked", default=None)  # The database calls of the chat this code works for.
 NAP, EVERY = 0.005, 0.1
 now = time.perf_counter
 
@@ -23,6 +25,17 @@ def add(name: str, seconds: float) -> None:
     rec = READ.get()
     if rec is not None:
         rec[name] = rec.get(name, 0.0) + seconds
+
+
+def caller() -> str:
+    """The two nearest functions of the app that asked for this, leaving out the parts every call goes through."""
+    frame, names = sys._getframe(2), []
+    while frame is not None and len(names) < 2:
+        name = frame.f_code.co_filename
+        if "/backend/app/" in name and "/app/core/" not in name:
+            names.append(f"{name.split('/backend/app/')[1]}:{frame.f_code.co_name}")
+        frame = frame.f_back
+    return " < ".join(names)
 
 
 def naps(write, who: str) -> None:
@@ -87,6 +100,10 @@ def install(path: str):
         self._room = Room(self._room)
 
     def timed_ask(self, *args, **kwargs):
+        request, calls = args[2], ASKED.get()
+        what = (request.method, request.url.raw_path.decode(), caller())
+        with lock:
+            (others if calls is None else calls).append(what if calls is not None else (what[0], what[1].split("?")[0], what[2]))
         began, cpu = now(), time.thread_time()
         try:
             return ask(self, *args, **kwargs)
@@ -97,7 +114,17 @@ def install(path: str):
             add("database_wait_s", now() - began - spent)  # Its answer, and the interpreter again once it came.
     db_transport.LeanTransport.__init__, db_transport.LeanTransport._ask = timed_init, timed_ask
 
-    open_now = {"chat": 0, "other": 0}
+    open_now, others = {"chat": 0, "other": 0}, []
+
+    def note_others() -> None:
+        """Calls made for something else than a chat: other pages, schedulers, and work a chat left to other threads."""
+        while True:
+            time.sleep(20)
+            with lock:
+                taken = Counter(others)
+                others.clear()
+            write({"at": time.time(), "not_for_a_chat": [[n, *what] for what, n in taken.most_common(60)]})
+    threading.Thread(target=note_others, daemon=True).start()
 
     def wrap(app):
         async def timed(scope, receive, send):
@@ -108,13 +135,22 @@ def install(path: str):
             rec = None
             if scope["method"] == "GET" and scope["path"].startswith("/api/"):
                 rec = {"at": time.time(), "path": scope["path"], "lane": head.get(b"x-m2-lane", b"").decode(), "beside": dict(open_now)}
-            mine = READ.set(rec)
+            mine, calls = READ.set(rec), [] if kind == "chat" else None
+            asked = ASKED.set(calls)
             open_now[kind] += 1
             try:
                 await app(scope, receive, send)
             finally:
                 open_now[kind] -= 1
                 READ.reset(mine)
+                ASKED.reset(asked)
+                if calls is not None:
+                    with lock:
+                        done = list(calls)
+                    same = Counter((m, path) for m, path, _ in done)
+                    write({"at": time.time(), "chat_calls": len(done), "chat_s": round(now() - began, 3),
+                           "exact_repeats": sum(n - 1 for (m, _), n in same.items() if m == "GET" and n > 1),
+                           "calls": [[n, m, path[:300], who] for (m, path, who), n in Counter(done).most_common()]})
                 if rec is not None:
                     rec["total_s"] = now() - began
                     write({k: round(v, 5) if isinstance(v, float) else v for k, v in rec.items()})

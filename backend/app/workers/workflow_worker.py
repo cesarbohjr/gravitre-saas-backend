@@ -178,6 +178,7 @@ async def _worker_loop(poll_seconds: int, settings: Settings) -> None:
                     await asyncio.to_thread(recover_one_stale_graph_run, settings)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("workflow_orphan_sweep_failed reason=%s", type(exc).__name__)
+            asked = time.monotonic()
             raw = await dequeue_workflow_run(timeout_seconds=poll_seconds)
             if raw:
                 heartbeat = asyncio.create_task(_renew_claim_until_done(raw))
@@ -195,6 +196,8 @@ async def _worker_loop(poll_seconds: int, settings: Settings) -> None:
                 else:
                     await requeue_workflow_run(raw)
                 continue
+            if time.monotonic() - asked >= poll_seconds * 0.9:
+                continue  # It listened all that time. Sleeping now would only leave the next run waiting.
         except Exception as exc:  # noqa: BLE001
             logger.warning("workflow_worker_tick error=%s", str(exc))
         await asyncio.sleep(max(1, poll_seconds))

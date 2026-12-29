@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -25,6 +26,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import psycopg
+import redis
 import speed
 import stages
 from offboarding import sql
@@ -32,7 +34,7 @@ from psycopg.types.json import Jsonb
 
 import __main__ as j
 
-ACTIVE, INACTIVE, BURST_RUNS, QUIET = 25, 200, 200, 4
+ACTIVE, INACTIVE, BURST_RUNS, QUIET, KILLED_RUNS = 25, 200, 200, 4, 40
 READS_PER_MINUTE, ASKS_PER_MINUTE, STARTS_PER_MINUTE = 60, 25, 10  # And 5 decisions: every other run needs one.
 QUIET_READS_PER_SECOND, COMPARE_S, HUMAN_WAIT_S, DRAIN_S, SIGN_IN_AGAIN_S = 8, 120, 5, 600, 1800
 LIMITS = {"read_p95_s": 0.5, "read_p99_s": 1.5, "approval_to_first_step_p95_s": 2.0, "quiet_beside_busy_p95_ratio": 1.5,
@@ -247,7 +249,7 @@ def launch(stack, minutes: float) -> None:
         "label": "Synthetic, everything on one CI machine. An engineering test against an approved target, not a promise of capacity.",
         "minutes": minutes, "full_length": minutes >= 60, "limits": LIMITS, "stand_in_pace_s": speed.PACE,
         "machine": {"cores": os.cpu_count()}, "rows_after_history": history(cases[0]), "setup_s": round(time.time() - began),
-        "not_measured_here": ["browser", "Voice", "real model and app time", "a worker stopping (its own test)", "a full restore (its own test)"]}
+        "not_measured_here": ["browser", "Voice", "real model and app time", "a full restore (its own test)"]}
     loud, quiet, burst = cases[-1], cases[:QUIET], many_workflows(cases[-1])
     tried, one = Requests(), burst.pop()
     tried.due = [(0, "tried", lambda to, _n: people.begin(to, loud, "queued", one), 0)]
@@ -305,7 +307,49 @@ def launch(stack, minutes: float) -> None:
         result["loop_held"] = loop_held(at, time.time())
         result["where_quiet_reads_waited"] = stages.told([j.OUT / "stages.jsonl", j.OUT / "probe.jsonl"], {
             "alone": (at["alone"], at["alone"] + COMPARE_S), "burst": (at["burst"], at["burst"] + COMPARE_S)})
+    killed = result["worker_killed"] = {}
+    try:
+        worker_killed(stack, people, loud, burst[:KILLED_RUNS], killed)
+    except BaseException as broke:  # noqa: BLE001 - the hour before this is still judged, and this part is marked as missed
+        killed["broke"] = f"{type(broke).__name__}: {broke}"[:300]
     report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
+
+
+def worker_killed(stack, people: People, case: dict, workflows_: list[str], out: dict) -> None:
+    """The queue's own process is killed while it is in the middle of a run and others wait. All must still finish, charged
+    once, and those that only waited done once. These runs change nothing outside; a kill during a change is the restart test's."""
+    def worker() -> int:
+        found = subprocess.run(["pgrep", "-P", str(stack.api.pid), "-f", "workflow_worker_process"], capture_output=True, text=True).stdout.split()
+        return int(found[0]) if len(found) == 1 else 0
+
+    claims, waiting = "gravitre:workflow-runs:claims", "gravitre:workflow-runs:org:*"
+    with redis.from_url(stack.env["REDIS_URL"], decode_responses=True) as line:
+        j.until("the queue to be empty", 60, lambda: not line.hlen(claims), 0.5)
+        first, started, before = worker(), Requests(), len(people.started)
+        assert first, "no separate worker to kill"
+        started.due = [(0, "start", lambda to, n: people.begin(to, case, "queued", workflows_[n]), n) for n in range(len(workflows_))]
+        os.kill(first, signal.SIGSTOP)  # Held still while the runs are asked for, so all but the first really wait.
+        with started:
+            pass
+        os.kill(first, signal.SIGCONT)
+        until = time.time() + 30
+        while time.time() < until and not line.hlen(claims):
+            pass
+        os.kill(first, signal.SIGKILL)  # The first run has only just been taken.
+        out.update(at=time.time(), waiting_when_killed=sum(line.llen(k) for k in line.scan_iter(waiting)),
+                   held=[json.loads(x)["run_id"] for x in line.hvals(claims)])
+        out["held_status"] = [r["status"] for r in j.rows("SELECT status FROM workflow_runs WHERE id = ANY(%s::uuid[])", out["held"])]
+    out["runs"] = [s["run"] for s in people.started[before:] if s.get("status") in FINE and s["run"]]
+    out["answers"] = started.told()["start"]["answers"]
+    j.until("another worker", 60, lambda: worker() not in (0, first), 0.2)
+    j.until("the runs of the killed worker", 300, lambda: ended([case["org"]]), 1)
+    out["all_done_after_s"] = round(time.time() - out["at"], 1)
+    done = Counter(re.findall(r"workflow_worker_completed org_id=\S+ run_id=(\S+)", (j.OUT / "api.log").read_text(errors="replace")))
+    steps = {r["run"]: r["n"] for r in j.rows("SELECT run_id::text AS run, count(*)::int AS n FROM workflow_steps WHERE run_id = ANY(%s::uuid[]) GROUP BY 1", out["runs"])}
+    out["waited_but_not_done_once"] = [[r, done[r], steps.get(r)] for r in out["runs"] if r not in out["held"] and (done[r], steps.get(r)) != (1, 1)]
+    out["held_steps"] = [steps.get(r) for r in out["held"]]
+    out["held_finished_after_s"] = [round(r["at"] - out["at"], 1) for r in j.rows(
+        "SELECT extract(epoch FROM completed_at)::float AS at FROM workflow_runs WHERE id = ANY(%s::uuid[]) AND status = 'completed'", out["held"])]
 
 
 def how_busy(pid: int, out: list) -> None:
@@ -414,6 +458,11 @@ def report(result, people, cases, sustained, crowded, asked, loud, stranger, tri
     asked_for = {s["run"] for s in people.started if s["kind"] == "queued" and s["run"]}
     mark("every_queued_run_was_done_by_the_queue", bool(asked_for) and asked_for <= by_the_queue,
          [len(asked_for), len(asked_for - by_the_queue)])
+    killed = result["worker_killed"]
+    mark("work_went_on_after_the_worker_was_killed_in_a_run", "broke" not in killed and len(set(killed["runs"])) == KILLED_RUNS
+         and killed["waiting_when_killed"] >= KILLED_RUNS // 4 and len(killed["held"]) == 1 and killed["held"][0] in killed["runs"]
+         and killed["held_status"] != ["completed"] and len(killed["held_finished_after_s"]) == 1 and killed["held_finished_after_s"][0] > 0
+         and not killed["waited_but_not_done_once"], killed)
     counted = result["counted"]
     mark("no_run_was_lost_and_every_one_finished", not counted["answered_but_missing"] and set(counted["by_status"]) == {"completed"}, counted["by_status"])
     mark("each_approved_run_made_one_change_with_one_receipt", not wrong and not extra and all(a == b for a, b in per_case.values()), [wrong[:5], extra[:5], per_case])
