@@ -31,6 +31,8 @@ if [[ -n ${M2_APP_FROM:-} ]]; then  # The same case against an earlier build of 
   git fetch -q --depth 1 origin "$M2_APP_FROM"
   rm -rf "$j/src/backend/app"
   git archive "$M2_APP_FROM" backend/app | tar xf - -C "$j/src"
+  # Files this commit changed for another reason, in both builds, so one difference is compared. Paths, with spaces between.
+  if [[ -n ${M2_APP_ALSO:-} ]]; then read -ra also <<<"$M2_APP_ALSO"; git archive HEAD "${also[@]}" | tar xf - -C "$j/src"; fi
 fi
 if [[ $1 == rollback ]]; then  # The API and website to go back to: files only, beside this commit's.
   git fetch -q --depth 1 origin "${M2_PREVIOUS_SHA:?}"
@@ -117,7 +119,7 @@ journey "$@" || rc=$?
 sudo cp "$j/out/evidence.json" "$evidence/evidence.json" || rc=1
 for extra in profile.txt py-spy.log stages.jsonl stages2.jsonl probe.jsonl; do if sudo test -f "$j/out/$extra"; then sudo cp "$j/out/$extra" "$evidence/"; fi; done
 sudo chown "$(id -u)" "$evidence"/*
-{ git rev-parse HEAD 'HEAD^{tree}'; echo "API from ${M2_APP_FROM:-this commit}: $(git rev-parse "${M2_APP_FROM:-HEAD}:backend/app")"; echo "Chat settings: ${M2_CHAT:-the defaults, live path off}"; [ -z "${M2_LOOK:-}" ] || echo "Recorded which code held the interpreter in the burst: its ratio can't be compared"; } >"$evidence/source.txt"
+{ git rev-parse HEAD 'HEAD^{tree}'; echo "API from ${M2_APP_FROM:-this commit}: $(git rev-parse "${M2_APP_FROM:-HEAD}:backend/app")"; [ -z "${M2_APP_ALSO:-}" ] || echo "but with this commit's $M2_APP_ALSO"; echo "Chat settings: ${M2_CHAT:-the defaults, live path off}"; [ -z "${M2_LOOK:-}" ] || echo "Recorded which code held the interpreter in the burst: its ratio can't be compared"; } >"$evidence/source.txt"
 for user in "${users[@]}"; do
   chain=${user^^}
   total=0

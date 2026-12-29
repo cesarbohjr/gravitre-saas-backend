@@ -9,6 +9,7 @@ implemented.
 from __future__ import annotations
 
 import copy
+import threading
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -89,6 +90,10 @@ class FakeQuery:
     def execute(self) -> FakeResponse:
         for hook in list(self.client.hooks):
             hook(self)
+        with self.client.one_at_a_time:  # As in a database, two inserts of one id can't both pass the check.
+            return self._execute()
+
+    def _execute(self) -> FakeResponse:
         self.client.log.append((self.op, self.table, list(self.filters)))
         rows = self.client.tables.setdefault(self.table, [])
         if self.op == "select":
@@ -126,6 +131,7 @@ class FakeSupabase:
     def __init__(self) -> None:
         self.tables: dict[str, list[dict[str, Any]]] = {}
         self.hooks: list[Hook] = []
+        self.one_at_a_time = threading.Lock()
         self.log: list[tuple[str, str, list[tuple[str, Any]]]] = []
 
     def table(self, name: str) -> FakeQuery:

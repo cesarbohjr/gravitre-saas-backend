@@ -1,6 +1,7 @@
 """Data source sync orchestration, history, and SaaS connector linking."""
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -207,6 +208,10 @@ async def sync_source_row(
     trigger: str = "manual",
     full_sync: bool = False,
 ) -> dict[str, Any]:
+    """Test one source's connection and record how it went.
+
+    Its database steps run on a worker thread: on the API's one event loop, every page waited for all of them.
+    """
     started = time.perf_counter()
     source_id = str(row["id"])
     metadata = safe_normalize_stored_dict(row, key='metadata') if isinstance(row.get("metadata"), dict) else {}
@@ -216,7 +221,7 @@ async def sync_source_row(
     status = "connected"
     error_message: str | None = None
 
-    client.table("rag_sources").update({"status": "syncing"}).eq("id", source_id).execute()
+    await asyncio.to_thread(client.table("rag_sources").update({"status": "syncing"}).eq("id", source_id).execute)
     try:
         test_result = await run_connection_test(
             type_id,
@@ -245,50 +250,54 @@ async def sync_source_row(
         metadata["lastSyncError"] = error_message
 
     duration_ms = int((time.perf_counter() - started) * 1000)
-    # This run is a connection test plus schema discovery; no data is ingested. So it
-    # records the health-check time in metadata and leaves ``last_sync_at`` alone:
-    # that column means data moved, and freshness readers treat it that way.
-    metadata["lastCheckedAt"] = _now_iso()
-    client.table("rag_sources").update(
-        {
-            "status": status,
-            "tables_count": tables_count,
-            "metadata": metadata,
-        }
-    ).eq("id", source_id).execute()
 
-    if status == "error":
-        from app.services.ops_notifications import notify_source_attention
+    def record() -> None:
+        # This run is a connection test plus schema discovery; no data is ingested. So it
+        # records the health-check time in metadata and leaves ``last_sync_at`` alone:
+        # that column means data moved, and freshness readers treat it that way.
+        metadata["lastCheckedAt"] = _now_iso()
+        client.table("rag_sources").update(
+            {
+                "status": status,
+                "tables_count": tables_count,
+                "metadata": metadata,
+            }
+        ).eq("id", source_id).execute()
 
-        try:
-            notify_source_attention(
-                client,
-                org_id=org_id,
-                source=row,
-                previous_status=str(row.get("status") or ""),
-                error=error_message,
-            )
-        except Exception as exc:  # noqa: BLE001 - alerts never fail a sync
-            logger.warning("source_attention_notify_failed source_id=%s error=%s", source_id, exc)
+        if status == "error":
+            from app.services.ops_notifications import notify_source_attention
 
-    write_audit_event(
-        client,
-        org_id=org_id,
-        actor_id=actor_id,
-        action="source.sync.scheduled" if trigger == "scheduled" else "source.sync.manual",
-        resource_type="source",
-        resource_id=source_id,
-        metadata={
-            "environment": environment,
-            "trigger": trigger,
-            "full_sync": full_sync,
-            "tables": tables_count,
-            "records": record_count,
-            "durationMs": duration_ms,
-            "status": "success" if status == "connected" else "error",
-            "error": error_message,
-        },
-    )
+            try:
+                notify_source_attention(
+                    client,
+                    org_id=org_id,
+                    source=row,
+                    previous_status=str(row.get("status") or ""),
+                    error=error_message,
+                )
+            except Exception as exc:  # noqa: BLE001 - alerts never fail a sync
+                logger.warning("source_attention_notify_failed source_id=%s error=%s", source_id, exc)
+
+        write_audit_event(
+            client,
+            org_id=org_id,
+            actor_id=actor_id,
+            action="source.sync.scheduled" if trigger == "scheduled" else "source.sync.manual",
+            resource_type="source",
+            resource_id=source_id,
+            metadata={
+                "environment": environment,
+                "trigger": trigger,
+                "full_sync": full_sync,
+                "tables": tables_count,
+                "records": record_count,
+                "durationMs": duration_ms,
+                "status": "success" if status == "connected" else "error",
+                "error": error_message,
+            },
+        )
+
+    await asyncio.to_thread(record)
     return {
         "success": status == "connected",
         "status": status,
@@ -337,14 +346,17 @@ def _is_due(row: dict[str, Any], *, now: datetime) -> bool:
 async def run_scheduled_source_syncs(settings: Settings) -> dict[str, Any]:
     from supabase import create_client
 
-    client = shared_service_client(settings, create_client)
+    client = await asyncio.to_thread(shared_service_client, settings, create_client)
     now = datetime.now(timezone.utc)
-    response = (
+    # Uploaded and synced documents are kept here too, without connection details. There is nothing to connect to, and
+    # checking them marked each one as failing and told its admins so.
+    response = await asyncio.to_thread(
         client.table("rag_sources")
         .select("id, org_id, environment, status, metadata, type, connection_string_encrypted, tables_count, last_sync_at")
         .is_("deleted_at", "null")
         .in_("status", ["connected", "error", "syncing"])
-        .execute()
+        .not_.is_("connection_string_encrypted", "null")
+        .execute
     )
     due_rows = [row for row in (response.data or []) if _is_due(row, now=now)]
     processed = 0

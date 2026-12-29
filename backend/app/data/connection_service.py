@@ -418,13 +418,13 @@ async def _test_saas_connector(
     if not connector_id:
         raise ConnectionTestError("Linked connector ID is required")
     expected = _SAAS_CONNECTOR_VENDORS.get(oauth_vendor, oauth_vendor)
-    row = (
+    row = await asyncio.to_thread(
         client.table("connectors")
         .select("id, type, status, environment, config")
         .eq("org_id", org_id)
         .eq("id", connector_id)
         .limit(1)
-        .execute()
+        .execute
     )
     if not row.data:
         raise ConnectionTestError("Connector not found")

@@ -570,6 +570,8 @@ async def sync_source_route(
     )
     if not source.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
+    if not source.data[0].get("connection_string_encrypted"):  # A document: checking it would only mark it as failing.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Source has no stored connection config")
     result = await sync_source_row(
         client,
         settings,

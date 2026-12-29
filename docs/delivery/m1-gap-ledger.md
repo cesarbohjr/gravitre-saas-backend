@@ -3734,3 +3734,29 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 **A difference between the tests and production, found while reading the profile:** the CI stack runs with `UNIFIED_TURN_LIVE_ENABLED` unset (off), while `GRAVITRE_3_0_RELEASE_BASELINE.md` records it on in production. So the load and speed trials so far exercise a different Chat path from the documented one. They stay valid as comparisons with each other. Before the 60-minute run, the setting must be chosen for the candidate and the short runs must pass with it.
 
 **Next:** trial 19, a matched comparison of `e69acb0f` and this change, three runs each, now with a shared and a restricted document in every workspace of both, reporting quiet reads and the time a chat's answer takes.
+
+### M3A trial 19 on `1863464d` (2026-12-29) · NOT PASSED, and its ratios don't count
+
+[Run 52485099005](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52485099005), three matched runs each of `e69acb0f` ("before") and `1863464d` ("after"), tree `2e5351b8`, the first with documents in every workspace. All six missed one limit: quiet pages' p99 was 2.9 to 4.4 s against 1.5 s. The other 14 checks passed in each.
+
+| | Recorded slowdown (limit 1.50×) | Recalculated without the stall |
+|---|---|---|
+| Before 1, 2, 3 | 1.34, 1.50, 1.31 | 1.65, 1.69, 1.41 |
+| After 1, 2, 3 | 1.18, 1.11, 1.05 | 1.23, 1.36, 1.19 |
+
+- **Cause, a product fault:** 90 s after start the scheduled source check ran all its database work on the API's event loop and held every page for 4 to 5.5 s, before and after alike. It took each document for a failed connection ("Unknown data source type"), marked it as failing and told the workspace's admins. So it also happens to a real uploaded document, or one synced from Notion, Confluence or HubSpot.
+- **Why the ratios don't count:** the stall fell in the quiet phase and raised its p95, which lowers every ratio. The right-hand column leaves out the reads around the stall and uses times taken inside the API; the exclusion was chosen after seeing the data. It suggests the change helps. It is not a result.
+- Documents: the shared one was in 112 model requests for 75 chats and 150 for 100 in every run, the restricted one in none, with no failed search. Useful text p95, "after": simple 1.52 to 1.68 s, evidence 3.14 to 3.42 s; "before": 1.42 to 1.58 s and 3.03 to 3.35 s. No errors, and approval to result stayed within 1.2 s.
+
+**Fixed:** the check's database steps run on a worker thread; only sources with saved connection details are checked, because only those have something to connect to; asking to sync a document by hand is refused with the reason instead of marking it as failing. Paths: `backend/app/services/source_sync_service.py`, `backend/app/data/connection_service.py`, `backend/app/routers/sources.py`. Independent AI review 58 accepted the first two; the third and two more tests follow its advice and weren't reviewed again.
+
+**Open from this:** documents already marked as failing keep that label, on Sources and in the weekly summary, until something resets it; that changes stored data, so it needs its own approval. A setting changed while a check runs can still be overwritten by it. The standing investigator and research monitors also ask the database on the event loop (a few calls each).
+
+**Regression on `1863464d`** ([52485099063](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52485099063)): 8 of 10 parts passed, 2 failed on one test each. Not a pass.
+- `test_unusable_tts_with_heard_history_never_stores_the_unspoken_reply`: a fault in the stand-in database. Voice writes the full and the "not heard" version of a reply side by side under one id and relies on the database refusing the second. The stand-in checked and added without a lock and kept both, 260 times in 4,000 tries; with a lock, none. The failure also occurs on `e69acb0f`, so it isn't from the speed change. The assertion is unchanged.
+- `test_five_slow_stores_take_roughly_one_stores_latency_not_the_sum`: a stopwatch limit of 0.5 s on a shared machine. Passed three times locally; the CI time wasn't kept, so the cause is not proven.
+- Startup [52485099078](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52485099078), static [52485099066](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52485099066) and Voice-to-Web [52485099074](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52485099074) passed.
+
+**Chat settings:** production's own health page reports the live Chat path on (read on 2026-12-29, nothing changed). The harness can now run with production's Chat settings (`M2_CHAT=live`); [52485283833](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52485283833) is the first scorecard that does. The same page shows `unified_turn_qa_hooks_enabled` on in production, a testing switch; to be settled at release.
+
+**Next:** trial 20, the same comparison with this fix in both builds, so page-first is again the only difference.
