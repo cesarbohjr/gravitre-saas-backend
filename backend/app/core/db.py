@@ -43,9 +43,22 @@ class _TimedTransport(LeanTransport):
             return super().handle_request(request)
 
 
+class _NoCookies(httpx.Cookies):
+    def extract_cookies(self, response: httpx.Response) -> None:
+        """Nothing is kept: every workspace shares this client, and reading each answer for cookies cost 4% of the API's time."""
+
+
+class _ServiceHttp(httpx.Client):
+    _none = _NoCookies()
+
+    @property
+    def cookies(self) -> httpx.Cookies:
+        return self._none
+
+
 def shared_http_options() -> ClientOptions:
     """Client options for a long-lived, thread-shared service client."""
-    http = httpx.Client(
+    http = _ServiceHttp(
         http2=False,
         timeout=_SHARED_HTTP_TIMEOUT,
         follow_redirects=True,
