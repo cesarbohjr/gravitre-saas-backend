@@ -8,6 +8,7 @@ from supabase import create_client
 from app.config import Settings
 from app.core.logging import get_logger
 from app.knowledge_fabric.retrieval import FTS_OPTIONS, build_fts_query
+from app.rag.department import search_limits
 
 logger = get_logger(__name__)
 
@@ -39,6 +40,7 @@ def search_chunks(
     agent_id: str | None = None,
 ) -> list[dict]:
     """Run vector search for org; return list of chunk dicts with score and titles."""
+    department_id, agent_id = search_limits(department_id, agent_id)
     client = create_client(
         settings.supabase_url,
         settings.supabase_service_role_key,
@@ -125,6 +127,7 @@ def fetch_bm25_corpus(
     still win -- and the scores are consumed by RRF, which uses rank rather than
     magnitude. It is a change in scale, not in meaning.
     """
+    department_id, agent_id = search_limits(department_id, agent_id)
     client = create_client(
         settings.supabase_url,
         settings.supabase_service_role_key,

@@ -252,7 +252,8 @@ class UnifiedRetrievalService:
                 # Authorization denial is not an optional-source outage.
                 raise
             except Exception as exc:  # noqa: BLE001
-                logger.debug("unified_retrieval_knowledge_skipped org_id=%s error=%s", org_id, exc)
+                # The kind of error only: a database error can quote what it was given.
+                logger.warning("unified_retrieval_knowledge_skipped org_id=%s error=%s code=%s", org_id, type(exc).__name__, getattr(exc, "code", None))
                 metrics = {"fallback": "knowledge_unavailable", "error": str(exc)}
 
         sources: list[dict[str, Any]] = []

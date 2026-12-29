@@ -3578,7 +3578,7 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 - **Memories:** a person's decision always wins over the periodic check; a save that fails or stops halfway leaves nothing in use; a correction reaches only the agents still using what it corrects.
 - **Learning counts:** two services add to one saved row. They now take turns, so outcomes saved at the same moment all count (one API process; two processes can still overlap).
 - Reviewed by a separate AI reviewer started by this session (reviews 42 to 52).
-- **Browser Voice check for DEC-015 and DEC-016** (`m3-voice-browser.yml`): a signed-in person talks on the real website to the real API, loses the network, comes back and ends it; the website's own Voice route passes their turn on and refuses others. Simulated microphone and speech. **NOT RUN yet.**
+- **Browser Voice check for DEC-015 and DEC-016** (`m3-voice-browser.yml`): a signed-in person talks on the real website to the real API, loses the network, comes back and ends it; the website's own Voice route passes their turn on and refuses others. Simulated microphone and speech. **PASS, 10 of 10, on the second try** ([52475438155](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52475438155), `93569fd6`).
 
 ### The 43 findings, one by one · 2026-12-29
 
@@ -3614,8 +3614,8 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 | DEC-006 | More than one place might finish a run | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live app readback, rollback, owner approval |
 | DEC-010 | Voice could keep stale words after a correction or interruption | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743), [Voice to Web 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324633) | Voice | At release: real device and speech provider; interruption 300 ms p95; rollback |
 | DEC-012 | Unproven that real entry points reach saved results | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live app readback, rollback, owner approval |
-| DEC-015 | Browser Voice might connect to the wrong place or workspace | Not run | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Voice | A signed-in browser Talk session against the real test API, with a reconnect |
-| DEC-016 | Voice request forwarding was not proven end to end | Not run | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Voice | One Voice turn and one refusal through the web route to the real test API |
+| DEC-015 | Browser Voice might connect to the wrong place or workspace | Partial | [browser Voice 93569fd6](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52475438155) | Voice | Connecting and reconnecting PASS in a real browser with simulated speech; a stranger's direct connection was refused, tested by script. Open: independent review against the closure rules, release and rollback evidence, owner approval |
+| DEC-016 | Voice request forwarding was not proven end to end | Partial | [browser Voice 93569fd6](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52475438155) | Voice | One turn passed on and others refused (401, 403) PASS. The route's audio was not proved. Open: independent review against the closure rules, release and rollback evidence, owner approval |
 | DEC-017 | Missing server address could point the website at localhost | Deferred | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Front | At release: read the configured address; live signed-in request; rollback |
 | DEC-018 | Leftover phrase list still influences routing | Verified, synthetic | [backend 5c91bdda](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52459324743) | Core | At release: live share of requests on each path; rollback |
 
@@ -3669,3 +3669,25 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 - The thread sampler used in trial 16 mostly sees threads that wait, so it can't say who uses the processor. **Next:** two diagnostic runs with a processor profile of the burst. Not scored.
 
 **Same build:** static, startup and worker restart ([52473970737](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52473970737)) PASS. **Browser Voice, first try** ([52473970870](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52473970870)): FAIL at its seventh check, after the page had connected, shown the true state, come back after a drop and ended. The website's own Voice route gave the right state in the model's words and the check expected the direct ones. Check corrected; second try [52475438155](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52475438155). DEC-015 and DEC-016 stay open. For M3B: that route asks a model for a state the direct Voice path reads from the record.
+
+### After trial 18: remaining results on `06b79003`, and a broken document search (2026-12-29)
+
+| Check | Build | Result |
+|---|---|---|
+| [Full backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52473970704) | `06b79003` | **PASS**, all 10 parts. The dedicated live-provider job was skipped, as before; it stays open. |
+| [Voice-to-Web, 12 journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52473970717) | `06b79003` | **PASS**, 12 of 12 |
+| [Browser Voice](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52475438155) | `93569fd6` (`backend/app` as on `06b79003`) | **PASS**, 10 of 10; simulated microphone and speech, not a device result |
+| [Speed scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52473970719) | `06b79003` | **FAIL** at `every_step_of_routing_and_context_was_timed`; its later checks did not run |
+
+**What the scorecard failure means.**
+
+1. *The check was wrong.* It expected Chat and Voice answers to go through the 16-step router of ECO-002 and the full context assembly of ECO-003. They don't: only the administrators' question endpoint, one internal caller and one Play use that router. The check now times ten questions to that endpoint instead.
+2. *The product was wrong.* 60 of 66 document lookups ended in an error in each half of the run. Chat without a chosen agent works as a stand-in agent whose ID is not a uuid, and the database refuses that ID. The answer then goes out without documents from this search, and only a debug line said so. The cause is read from the code and the run's timers; the run kept no copy of the error text.
+
+**Change, accepted by the independent AI reviewer (reviews 53 and 54); its CI is open.** In the search that was failing, a chat without a chosen agent is limited to documents assigned to no agent and no department. Other searches in a workspace don't all follow this rule yet; see the decision below. Leaving the limit out would have shown documents kept to one agent or department. A failed lookup is now logged as a warning. The rarely used word search that stands in when embeddings don't fit is limited the same way, for real agents too, and skips deleted sources. The scorecard now plants one shared document and one kept to an agent: the first must reach the model at least once in each half and the second never. That doesn't show every answer got it. Paths: `backend/app/rag/department.py`, `backend/app/rag/retrieval.py`, `backend/app/services/rag_service.py`, `backend/app/services/unified_retrieval_service.py`, `scripts/ci/m2/speed.py`, `scripts/ci/m2/stubs.py`.
+
+**Decision needed (founder):** whether assigning a document to an agent or department only steers which answers use it, or also limits which people may read it. Search inside a workspace treats it as the first in some places and closer to the second in others; the rule should be one.
+
+**Effect on the load gate:** a working search adds work to each chat. The next matched trial has to include it, and no earlier trial covers it.
+
+**Next:** read the processor profile ([52477363959](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52477363959)); choose one speed change; rerun the scorecard and a matched trial.

@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.core.logging import get_logger
 from app.rag.embedding import EmbeddingDimensionMismatchError, embed_with_failover
 from app.rag.ingest import chunk_document_text, get_source, replace_chunks_and_embeddings, upsert_document
-from app.rag.department import resolve_department_id_for_agent
+from app.rag.department import resolve_department_id_for_agent, search_limits
 from app.rag.hybrid_rerank import (
     bm25_rank_rows,
     cross_encoder_enabled,
@@ -24,7 +24,7 @@ from app.rag.hybrid_rerank import (
 from app.ml.learning_to_rank import get_weight_for_org
 from app.ml.source_reliability import RELIABILITY_WEIGHT, apply_reliability_adjustment, fetch_source_reliability_scores
 from app.rag.contextual_enrichment import build_document_synopsis
-from app.rag.retrieval import fetch_bm25_corpus, search_chunks
+from app.rag.retrieval import _resolve_source_ids_for_scope, fetch_bm25_corpus, search_chunks
 from app.services.model_router import TaskType, get_model_router
 from app.services.rag_outcome_tracking import record_retrieval_outcomes
 from app.services.cache_service import get_cache_service
@@ -228,7 +228,12 @@ class RAGService:
             logger.info("rag embedding org_id=%s method=%s", org_id, embedding_method)
         except EmbeddingDimensionMismatchError as exc:
             logger.warning("rag dimension mismatch org_id=%s error=%s", org_id, str(exc))
-            keyword_rows = self._keyword_search(org_id, query, top_k=top_k, environment=environment)
+            keyword_rows = await run_io(
+                self._keyword_search, org_id, query, top_k=top_k, environment=environment,
+                source_id=filters.get("source_id"), document_id=filters.get("document_id"),
+                department_id=str(department_id) if department_id else None,
+                agent_id=str(resolved_agent_id) if resolved_agent_id else None,
+            )
             rows = [normalize_chunk_row(row) for row in keyword_rows[:top_k]]
             return rows, {
                 "top_k": top_k,
@@ -492,25 +497,38 @@ class RAGService:
             answer_text = "I could not generate a model answer right now. Retrieved context is returned for review."
         return RAGResponse(answer=answer_text, chunks=chunks, metrics=metrics)
 
-    def _keyword_search(self, org_id: str, query: str, top_k: int, environment: str) -> list[dict[str, Any]]:
-        """Legacy ilike keyword fallback when embeddings are unavailable."""
+    def _keyword_search(
+        self, org_id: str, query: str, top_k: int, environment: str, *, source_id: str | None = None,
+        document_id: str | None = None, department_id: str | None = None, agent_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Legacy ilike keyword fallback when embeddings are unavailable, limited like the other two searches."""
         client = get_supabase_client(self.settings)
         terms = [t for t in query.split() if len(t) > 2][:5]
         if not terms:
             return []
+        department_id, agent_id = search_limits(department_id, agent_id)
+        allowed = _resolve_source_ids_for_scope(client, org_id, environment, department_id=department_id, agent_id=agent_id)
+        if allowed is not None and not allowed:
+            return []
         or_filters = ",".join(f"content.ilike.%{term}%" for term in terms)
-        resp = (
+        search = (
             client.table("rag_chunks")
             # Inner join so chunks of archived document versions are excluded, as
             # rag_search does with d.is_active IS TRUE.
-            .select("id,content,document_id,chunk_index,created_at,rag_documents!inner(is_active)")
+            .select("id,content,document_id,chunk_index,created_at,rag_documents!inner(is_active),rag_sources!inner(deleted_at)")
             .eq("org_id", org_id)
             .eq("environment", environment)
             .eq("rag_documents.is_active", True)
+            .is_("rag_sources.deleted_at", "null")
             .or_(or_filters)
-            .limit(top_k)
-            .execute()
         )
+        if source_id:
+            search = search.eq("source_id", source_id)
+        if document_id:
+            search = search.eq("document_id", document_id)
+        if allowed is not None:
+            search = search.in_("source_id", allowed)
+        resp = search.limit(top_k).execute()
         doc_ids = sorted({str(row.get("document_id")) for row in (resp.data or []) if row.get("document_id")})
         title_map: dict[str, str] = {}
         if doc_ids:

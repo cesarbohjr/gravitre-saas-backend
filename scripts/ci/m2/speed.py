@@ -23,6 +23,7 @@ from uuid import uuid4
 
 import __main__ as j
 import httpx
+import psycopg
 
 PACE = {"first": 0.4, "word": 0.02, "app": 0.15, "embed": 0.05}
 SIMPLE = "Write one sentence thanking a colleague for closing a ticket."
@@ -71,7 +72,8 @@ def waited_for(began: float, ended: float, *, request: str | None = None) -> dic
 
 def steps(lines: list[str]) -> dict:
     """How long each step of choosing a route and of gathering context took (ECO-002, ECO-003), from the API's own timers.
-    Everything the API did in this time counts, the busy workspace's chats too: the lines name no customer."""
+    Everything the API did in this time counts, the busy workspace's chats too: the lines name no customer. Work cut off by the
+    spoken answers' time limit counts as not ok."""
     took: dict = {}
     for line in lines:
         if found := re.search(r"eco00([23])_\w+_stage stage=(\w+) outcome=(\w+) duration_ms=([\d.]+)", line):
@@ -205,6 +207,7 @@ def phase(answering: dict, goals: list[dict], counts: dict) -> dict:
     return out
 
 
+ROUTED = 10
 LEGS = ("first_byte_s", "first_text_s", "useful_s", "complete_s", "first_audio_s", "useful_audio_s", "last_audio_s", "plan_ready_s", "start_s",
         "human_wait_s", "approval_to_first_action_s", "first_action_to_result_s", "machine_s")
 
@@ -221,6 +224,40 @@ def card(got: list[dict]) -> dict:
             "waited_for": {k: spread([g["waited_for"][k] for g in good if k in g["waited_for"]]) for k in stages}}
 
 
+def documents(case: dict) -> None:
+    """One document for everybody and one kept to a single agent, both about what is asked. In both environments a search may name."""
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:
+        agent = db.execute("INSERT INTO agents (org_id, name) VALUES (%s, 'Payroll helper') RETURNING id", (case["org"],)).fetchone()[0]
+        for environment in ("default", "production"):
+            for paper, owner in (("PAPER-SHARED", None), ("PAPER-KEPT", agent)):
+                source = db.execute("INSERT INTO rag_sources (org_id, title, type, environment, agent_id) VALUES (%s, %s, 'manual', %s, %s) RETURNING id",
+                                    (case["org"], paper, environment, owner)).fetchone()[0]
+                document = db.execute("INSERT INTO rag_documents (org_id, source_id, title, environment) VALUES (%s, %s, %s, %s) RETURNING id",
+                                      (case["org"], source, paper, environment)).fetchone()[0]
+                chunk = db.execute("INSERT INTO rag_chunks (org_id, document_id, source_id, content, chunk_index, environment) VALUES (%s, %s, %s, %s, 0, %s) RETURNING id",
+                                   (case["org"], document, source, f"{paper}: how each goal is doing is reviewed on Fridays. {j.ASK} {SIMPLE}", environment)).fetchone()[0]
+                db.execute("INSERT INTO rag_embeddings (chunk_id, org_id, embedding, model_version, environment) VALUES (%s, %s, %s::vector, 'stand-in', %s)",
+                           (chunk, case["org"], str([round(1536 ** -0.5, 6)] * 1536), environment))
+
+
+def searches(lines: list[str]) -> dict:
+    """Document searches that came to nothing because something failed. One cut off by the spoken answers' time limit writes none of these."""
+    return {k: sum(k in line for line in lines) for k in ("unified_retrieval_knowledge_skipped", "rag embedding unavailable", "rag dimension mismatch")}
+
+
+def papers(since: float) -> dict:
+    """In how many requests to the model each document was."""
+    calls = [c for c in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if c["at"] >= since]
+    return {k: sum(k in c.get("papers", []) for c in calls) for k in ("PAPER-SHARED", "PAPER-KEPT")}
+
+
+def asked(case: dict) -> dict:
+    began = time.time()
+    answer = j.http.post(f"{j.server()}/api/intelligence/ask", json={"question": j.ASK}, timeout=60,
+                         headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"]})
+    return {"status": answer.status_code, "s": round(time.time() - began, 3), **({} if answer.status_code == 200 else {"body": answer.text[:300]})}
+
+
 def speed(stack, goals: int) -> None:
     counts = {"text": 20, "voice": 20}
     with ThreadPoolExecutor(4) as pool:
@@ -234,26 +271,39 @@ def speed(stack, goals: int) -> None:
     result = j.EVIDENCE["speed"] = {
         "label": "Synthetic, on one CI machine. Not a device, provider, capacity or acceptance result.", "stand_in_pace_s": PACE,
         "not_measured_here": ["browser", "speaker and microphone", "real model and app time", "Voice interruption"]}
+    documents(answering)
     text(answering, "simple")  # Once each before the clock starts, so neither phase pays for a cold start.
     text(answering, "evidence")
-    seen = len(logged())
+    seen, began = len(logged()), time.time()
     result["alone"] = {name: card(got) for name, got in phase(answering, alone, counts).items()}
+    result["searches"] = {"alone": {**searches(logged()[seen:]), **papers(began)}}
     result["steps"], seen = {"alone": steps(logged()[seen:])}, len(logged())
+    # Chat and Voice answers don't go through the long router (ECO-002) or its context assembly (ECO-003). The administrators' question does.
+    result["ask_intelligence"] = [asked(answering) for _ in range(ROUTED)]
+    result["steps"]["ask_intelligence"], seen = steps(logged()[seen:]), len(logged())
     j.EVIDENCE["speed_phases"] = ["alone"]
     seconds = 4 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 20 * goals + 30
     reads, runs = j.busy_work(loud, seconds)
     with reads, runs:
         time.sleep(3)
+        began = time.time()
         result["beside_busy"] = {name: card(got) for name, got in phase(answering, beside, counts).items()}
     result["steps"]["beside_busy"] = steps(logged()[seen:])
+    result["searches"]["beside_busy"] = {**searches(logged()[seen:]), **papers(began)}
     result["busy"] = {**reads.told(), **runs.told()}
     j.save()
     print(json.dumps(result, indent=1), flush=True)
     both = [result[p] for p in ("alone", "beside_busy")]
     j.check("every_attempt_was_counted", all(p[k]["attempts"] == n for p in both for k, n in (
         ("text_simple", counts["text"]), ("text_evidence", counts["text"]), ("voice_evidence", counts["voice"]), ("approved_work", goals))), both)
-    j.check("every_step_of_routing_and_context_was_timed", all(p.get(k, {}).get(t, {}).get("n") for p in result["steps"].values() for k, t in (
-        ("routing", "route_total"), ("context", "context_assembly_total"))), result["steps"])
+    routed = result["steps"]["ask_intelligence"]
+    j.check("the_router_and_its_context_were_timed", all(a["status"] == 200 for a in result["ask_intelligence"]) and all(
+        routed.get(k, {}).get(t, {}).get("n") == ROUTED for k, t in (("routing", "route_total"), ("context", "context_assembly_total"))),
+        [result["ask_intelligence"], routed])
+    # A search that fails leaves the answer without documents, and nothing else in it says so.
+    j.check("answers_searched_the_documents", all(p["PAPER-SHARED"] and not any(n for k, n in p.items() if not k.startswith("PAPER")) for p in result["searches"].values()),
+            result["searches"])
+    j.check("a_document_kept_to_one_agent_was_not_used", not any(p["PAPER-KEPT"] for p in result["searches"].values()), result["searches"])
     j.check("every_text_and_voice_question_was_answered", all(p[k]["good"] == p[k]["attempts"] for p in both for k in (
         "text_simple", "text_evidence", "voice_evidence")), [{k: p[k]["not_good"] for k in p} for p in both])
     j.check("every_approved_goal_made_one_confirmed_change", all(p["approved_work"]["good"] == goals for p in both), [p["approved_work"]["not_good"] for p in both])
