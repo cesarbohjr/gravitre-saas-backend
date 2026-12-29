@@ -39,7 +39,7 @@ def _serial_tools_forced() -> bool:
     return False
 
 from app.config import MODEL_TIERS, Settings, get_settings
-from app.core.io_pool import run_io_to_the_end
+from app.core.io_pool import run_io, run_io_to_the_end
 from app.core.logging import get_logger
 from app.operators.stream_events import ReActStreamEvent
 from app.services.ai_guardrails import (
@@ -506,7 +506,8 @@ class ReActEngine:
         allowed = resolve_permitted_tools(agent, permitted_tools)
         connected = connected_integrations
         if connected is None:
-            connected = self.registry.list_connected_integrations(
+            connected = await run_io(
+                self.registry.list_connected_integrations,
                 ctx.client,
                 ctx.org_id,
                 environment_name=ctx.environment_name,
@@ -595,21 +596,29 @@ class ReActEngine:
             unavailable_vendors=list(unavailable),
             max_tools=_react_max_tools,
         )
-        from app.services.live_classical_handoff import pending_handoff_tool_names
+        from app.services.live_classical_handoff import evidence_plan_chose, pending_handoff_tool_names, several_picked
 
         _queued_names = pending_handoff_tool_names()
+        one_plain_pick = not evidence_plan_chose() and not several_picked()
+        narrowed_stats = getattr(tools, "stats", None)
         if _queued_names and not tool_visibility.get("nativeWorkOnly"):
             from app.services.capability_evidence_plan import (
                 pin_tools_for_evidence,
                 strip_internal_tools,
             )
+            from app.services.narrowed_tools import mark_narrowed
 
             tools = pin_tools_for_evidence(
                 list(tools or []),
                 list(all_tools or []),
                 {"pin_tools": _queued_names},
             )
-            tools = strip_internal_tools(list(tools or []), {"kf_may_substitute": False})
+            if evidence_plan_chose():
+                # The plan wants live reads, so Gravitre's own status tools can't stand in for them.
+                # A plain question may have picked exactly such a tool.
+                tools = strip_internal_tools(list(tools or []), {"kf_may_substitute": False})
+            # Still the narrowed set, plus what this turn already picked from the authorized tools.
+            tools = mark_narrowed(tools, stats=narrowed_stats)
         if not tools:
             result = await self._run_reasoning_only(
                 ctx=ctx,
@@ -679,6 +688,14 @@ class ReActEngine:
                 from app.services.live_classical_handoff import consume_handoff, fake_tool_choice_response
 
                 _handoff = consume_handoff()
+                if (
+                    _handoff
+                    and one_plain_pick
+                    and _handoff.get("tool_name") not in allowed_tool_names
+                ):
+                    # The one tool picked came from a different list than this agent may use: ask the model with this
+                    # one. Of several picks, a missing one is reported below, never left out of the answer.
+                    _handoff = None
                 if _handoff:
                     response = fake_tool_choice_response(_handoff)
                     _log_react_llm_round(
@@ -1127,7 +1144,8 @@ class ReActEngine:
 
         connected: list[str] = []
         if ctx.client and ctx.org_id:
-            connected = self.registry.list_connected_integrations(
+            connected = await run_io(
+                self.registry.list_connected_integrations,
                 ctx.client,
                 ctx.org_id,
                 environment_name=ctx.environment_name,
@@ -1288,7 +1306,8 @@ class ReActEngine:
                     ),
                 }
 
-        blocked = block_react_write_execution(
+        blocked = await run_io(
+            block_react_write_execution,
             tool_name,
             args,
             self.registry,
@@ -1306,6 +1325,21 @@ class ReActEngine:
         )
         if blocked is not None:
             return blocked
+        # The gate is answered on another thread, so Stop may have been pressed meanwhile.
+        from app.services.react_write_gate import WRITE_COMMIT_INTERRUPTED, interrupt_blocks_write_commit
+
+        if requires_write and interrupt_blocks_write_commit(
+            resolve_write_interrupt(interrupt=interrupt, stop_requested=_react_loop_stop_requested(ctx))
+        ):
+            return {
+                "success": False,
+                "tool": tool_name,
+                "action": invoke_action,
+                "error_code": WRITE_COMMIT_INTERRUPTED,
+                "error": "Stopped before sending. The write was not executed.",
+                "provider_invoked": False,
+                "observation_status": "write_commit_interrupted",
+            }
         execute_args = dict(args or {})
         from dataclasses import replace as dc_replace
 

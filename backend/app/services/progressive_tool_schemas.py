@@ -79,6 +79,18 @@ _PRELOAD_SKIP_PREFIXES = (
 )
 
 
+# Reads of Gravitre's own records that a question about them needs at once. All six together add
+# under 2 KB, and using a held-back tool costs another model call with the whole prompt again.
+STATUS_READS = frozenset({
+    "assistant_agent_status",
+    "assistant_analytics",
+    "assistant_connector_status",
+    "assistant_objective_progress",
+    "assistant_schedules_list",
+    "assistant_workflow_runs",
+})
+
+
 def select_progressive_preload_names(
     narrowed: list[dict[str, Any]],
     *,

@@ -5,6 +5,7 @@ import hashlib
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.services.chat_dialogue_settings import load_chat_dialogue_settings
 from app.services.confidence_honesty import (
@@ -212,16 +213,14 @@ class ProactiveGuidanceService:
                     if text:
                         suppressed.add(f"rejected_{hashlib.sha256(text.strip().lower().encode()).hexdigest()[:16]}")
         try:
-            rows = (
+            asked = (
                 get_supabase_client(self.settings)
                 .table("user_preferences")
                 .select("personalized_suggestions")
                 .eq("user_id", user_id)
                 .limit(1)
-                .execute()
-                .data
-                or []
             )
+            rows = (await run_io(asked.execute)).data or []
             if rows:
                 for item in rows[0].get("personalized_suggestions") or []:
                     if isinstance(item, dict) and item.get("suppressed"):

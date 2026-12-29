@@ -70,6 +70,23 @@ def stash_handoff_queue(task_state: dict[str, Any] | None, queue: list[dict[str,
     task_state["evidence_plan_owns_tools"] = True
 
 
+TURN_CHOICE_KEYS = ("live_classical_handoff", "live_classical_handoff_queue", "evidence_plan_owns_tools")
+
+
+def carry_choice(this_turn: dict[str, Any] | None, reread: dict[str, Any]) -> dict[str, Any]:
+    """The re-read conversation state, with the tool this turn already picked.
+
+    It is only an answer to "which tool": permission, approval and evidence rules still apply when it
+    is used. The choice is only ever in memory, so reading the saved state again would drop it, and the
+    model would be asked a second time. One found in the saved state is an earlier turn's: it goes.
+    """
+    chosen = this_turn if isinstance(this_turn, dict) else {}
+    return {
+        **{k: v for k, v in reread.items() if k not in TURN_CHOICE_KEYS},
+        **{k: chosen[k] for k in TURN_CHOICE_KEYS if k in chosen},
+    }
+
+
 def arm_handoff(payload: dict[str, Any] | None) -> None:
     """Arm one direct handoff, replacing *all* prior one-shot queue state.
 
@@ -133,6 +150,17 @@ def pending_handoff_tool_names() -> list[str]:
             if name and name not in names:
                 names.append(name)
     return names
+
+
+def several_picked() -> bool:
+    """Whether the answer was to rest on more than one read. Then one that can't run has to be said, not skipped."""
+    return len(_armed_queue.get() or []) > 1
+
+
+def evidence_plan_chose() -> bool:
+    """Whether the waiting reads are an evidence plan's, rather than the one tool this turn picked."""
+    waiting = [*(_armed_queue.get() or []), _armed.get()]
+    return any(isinstance(p, dict) and p.get("fallthrough_reason") == "evidence_plan_required_read" for p in waiting)
 
 
 def consume_handoff() -> dict[str, Any] | None:

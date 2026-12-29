@@ -3925,9 +3925,11 @@ class AgentIntelligence:
             One contract for every surface: a prefetch is adopted only when each
             of these is unchanged, so typed and spoken turns can never answer from
             context built for different state, history, agent or scope. The
-            kernel's own bookkeeping keys on task_state are left out: context
-            assembly never reads them.
+            kernel's own bookkeeping keys on task_state, and the tool this turn
+            picked, are left out: context assembly never reads them.
             """
+            from app.services.live_classical_handoff import TURN_CHOICE_KEYS
+
             state = task_state if isinstance(task_state, dict) else {}
             return json.dumps(
                 {
@@ -3935,7 +3937,7 @@ class AgentIntelligence:
                     "task_state": {
                         k: v
                         for k, v in state.items()
-                        if k not in ("_cognitive_turn_id", "_reasoning_depth", "_workspace_focus_turn")
+                        if k not in ("_cognitive_turn_id", "_reasoning_depth", "_workspace_focus_turn", *TURN_CHOICE_KEYS)
                     },
                     "routing_tier": routing_control.tier,
                     "mode": requested_mode,
@@ -4980,10 +4982,15 @@ class AgentIntelligence:
         # Refresh before preflight so confirm/decline sees durable pending_task
         # (in-memory snapshot can lag ledger writes).
         if conversation_id:
-            task_state = await get_conversation_state_service(active_settings).get_task_state(
-                conversation_id,
-                org_id,
-                client=client,
+            from app.services.live_classical_handoff import carry_choice
+
+            task_state = carry_choice(
+                task_state,
+                await get_conversation_state_service(active_settings).get_task_state(
+                    conversation_id,
+                    org_id,
+                    client=client,
+                ),
             )
 
         if should_run_connector_preflight(
@@ -6658,7 +6665,8 @@ class AgentIntelligence:
         )
 
         # Wave 5 — calibrated trust + assumption labels before final text emission.
-        trust_meta = chat_facade.build_trust_metadata(
+        trust_meta = await run_io(
+            chat_facade.build_trust_metadata,
             answer=full_content,
             sources=rag_sources,
             confidence=float(finalized["confidence"].get("score") or classification_confidence),

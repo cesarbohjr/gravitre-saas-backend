@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.core.io_pool import run_io, run_io_to_the_end
 from app.core.logging import get_logger
 from app.services.query_normalization import normalize_query
 from app.workflows.repository import get_supabase_client
@@ -55,7 +56,7 @@ class UserIntelligenceService:
         try:
             client = get_supabase_client(settings)
             normalized = normalize_query(query)
-            client.table("user_query_patterns").insert(
+            row = client.table("user_query_patterns").insert(
                 {
                     "org_id": org_id,
                     "user_id": user_id,
@@ -73,7 +74,8 @@ class UserIntelligenceService:
                     "model_used": model_used,
                     "response_time_ms": response_time_ms,
                 }
-            ).execute()
+            )
+            await run_io_to_the_end(row.execute)
         except Exception as exc:  # noqa: BLE001
             logger.debug("user_query_pattern insert skipped: %s", exc)
 
@@ -258,7 +260,6 @@ class UserIntelligenceService:
         user_id: str,
     ) -> dict[str, Any]:
         try:
-            from app.core.io_pool import run_io
 
             client = get_supabase_client(settings)
             # Off the event loop: this read sits in front of every text turn.

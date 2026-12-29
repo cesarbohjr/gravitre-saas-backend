@@ -855,12 +855,14 @@ async def run_unified_turn_shadow(
     )
     from app.services.progressive_tool_schemas import (
         SEARCH_CATALOG_TOOLS_NAME,
+        STATUS_READS,
         apply_progressive_disclosure,
         execute_search_catalog_tools,
         gate_deferred_tool_call,
         is_search_catalog_tools,
         payload_bytes,
         select_progressive_preload_names,
+        tool_name as tool_name_of,
     )
 
     progressive_on = bool(getattr(active, "unified_turn_progressive_schemas", True))
@@ -891,6 +893,8 @@ async def run_unified_turn_shadow(
             if preload_ok
             else set()
         )
+        if preload_n > 0:  # 0 means every definition waits until it is asked for.
+            preload_names |= STATUS_READS & {tool_name_of(tool) for tool in visible}
         attach_tools, full_by_name, loaded_names = apply_progressive_disclosure(
             list(visible), loaded_names=preload_names
         )
@@ -1858,7 +1862,8 @@ async def run_unified_turn_shadow(
             invoke = resolved_invoke
         requires_user_approval = False
         if requires_write and client is not None:
-            requires_user_approval, *_ = resolve_user_write_approval_required(
+            requires_user_approval, *_ = await run_io(
+                resolve_user_write_approval_required,
                 client,
                 org_id,
                 user_id,

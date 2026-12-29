@@ -1,5 +1,5 @@
 # Final M1 build check, one run on this commit (replaces 3a706004).
-# M3A candidate, second build: Chat and the log no longer hold the event loop. One build, every M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
+# M3A candidate, third build: Chat asks the model fewer times and fewer full memory cleanups stop the server. One build, every M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
 name: M1 backend startup and retired imports
 
 on:
