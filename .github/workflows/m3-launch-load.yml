@@ -1,8 +1,10 @@
 # M3-01/02: the launch load the founder approved as an engineering target on 2026-12-28. Not a launch promise and not a
 # deployment approval. MINUTES is 60 for the target; a shorter run only tries the script and can't pass it.
-# Nineteenth trial, a matched comparison: the same case, script, clock, Redis and settings, three times each, one API process;
-# only backend/app differs. "before" is e69acb0f. "after" also lets a page someone waits for go before a typed chat's next
-# piece of background work, for at most 50 ms a piece and 150 ms a chat turn. The profile behind it was run 52477363959.
+# Twentieth trial, a matched comparison: the same case, script, clock, Redis and settings, three times each, one API process.
+# "before" is e69acb0f, "after" lets a page someone waits for go before a typed chat's next piece of background work. Both have
+# this commit's scheduled source check: in trial 19 the old one held every page for some 4 seconds in the quiet phase of both.
+# Each workspace also has two sources with connection details, so that check has work, and Chat runs with production's settings.
+# The check is timed to fall in the steady part, not in either part whose p95 are compared; ratios can't be set beside trial 19's.
 name: M3 launch load
 on:
   push:
@@ -51,7 +53,9 @@ jobs:
           set-host: true
       - name: Run the journey
         env:
+          M2_CHAT: live
           M2_APP_FROM: ${{ matrix.app == 'before' && 'e69acb0f5ae6471ea355e9c18c68cffe4e358183' || '' }}
+          M2_APP_ALSO: ${{ matrix.app == 'before' && 'backend/app/services/source_sync_service.py backend/app/data/connection_service.py backend/app/routers/sources.py' || '' }}
         run: bash scripts/ci/m2/run.sh launch 3
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
