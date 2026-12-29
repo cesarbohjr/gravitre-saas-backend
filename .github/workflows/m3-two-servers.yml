@@ -2,7 +2,7 @@
 # between them goes away and comes back, and neither server logs what people wrote. A run done by the separate worker reaches
 # each of its owner's devices once, and what is read or dismissed on one shows on the other. Disposable stack, no hosted service, no deployment.
 # Also the process that only answers page reads (GRAVITRE_SERVES=pages): the same answers, no change, no job, and access that ends at once,
-# on pages already open too, which an older step here still expected to find open.
+# on pages already open too. And a source that stops working: found by both servers, told once to its admins, settled when it works again.
 name: M3 two servers
 on:
   push:

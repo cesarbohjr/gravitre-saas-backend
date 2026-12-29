@@ -219,6 +219,7 @@ async def sync_source_row(
     tables_count = int(metadata.get("tablesCount") or row.get("tables_count") or 0)
     record_count = int(metadata.get("recordCount") or 0)
     status = "connected"
+    before = str(row.get("status") or "")
     error_message: str | None = None
 
     await asyncio.to_thread(client.table("rag_sources").update({"status": "syncing"}).eq("id", source_id).execute)
@@ -230,7 +231,15 @@ async def sync_source_row(
             org_id=org_id,
             environment=environment,
         )
-        schema = await discover_schema(type_id, config)
+        if test_result.get("success") is False:  # It answered, but not with what a working one says.
+            raise ConnectionTestError(str(test_result.get("message") or "The source answered with an error."))
+        try:
+            schema = await discover_schema(type_id, config)
+        except ConnectionTestError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - it did answer; only its tables couldn't be listed this time
+            logger.warning("source_tables_not_listed source_id=%s error=%s", source_id, type(exc).__name__)
+            schema = {"tableCount": metadata.get("schemaTableCount", 0)}
         tables_count = int(test_result.get("tables") or schema.get("tableCount") or 0)
         record_count = int(test_result.get("records") or 0)
         metadata.update(
@@ -247,36 +256,52 @@ async def sync_source_row(
     except ConnectionTestError as exc:
         status = "error"
         error_message = str(exc)
+    except Exception as exc:  # noqa: BLE001 - e.g. nothing answers at its address; its own words can hold the address
+        logger.warning("source_check_failed source_id=%s error=%s", source_id, type(exc).__name__)
+        if (DATA_SOURCE_TYPES.get(type_id) or {}).get("driver") == "connector":
+            # This kind is looked up in our own database, so the fault is ours: the source is as it was.
+            await asyncio.to_thread(client.table("rag_sources").update({"status": before if before != "syncing" else "connected"}).eq("id", source_id).execute)
+            raise
+        status = "error"
+        error_message = "The source could not be reached."
+    if status == "error":
         metadata["lastSyncError"] = error_message
+        if before == "error" and "failingSince" not in metadata:
+            metadata["attentionTold"] = True  # It failed before this was kept, and was told then.
+        metadata.setdefault("failingSince", str(metadata.get("lastCheckedAt") or "first"))
+        metadata["failedChecks"] = int(metadata.get("failedChecks") or 0) + 1
+    else:
+        for key in ("failingSince", "failedChecks", "attentionTold"):
+            metadata.pop(key, None)
 
     duration_ms = int((time.perf_counter() - started) * 1000)
 
     def record() -> None:
+        from app.services.ops_notifications import notify_source_attention, settle_source_attention
+
+        # Two in a row, so that one slow answer writes to nobody. Told before it's saved: if this stops halfway, the next check tells, under the same ID.
+        if status == "error" and metadata["failedChecks"] >= 2 and not metadata.get("attentionTold"):
+            try:
+                metadata["attentionTold"] = bool(notify_source_attention(client, org_id=org_id, source=row, error=error_message, failing_since=metadata["failingSince"]))
+            except Exception as exc:  # noqa: BLE001 - alerts never fail a sync
+                logger.warning("source_attention_notify_failed source_id=%s error=%s", source_id, exc)
+
         # This run is a connection test plus schema discovery; no data is ingested. So it
         # records the health-check time in metadata and leaves ``last_sync_at`` alone:
         # that column means data moved, and freshness readers treat it that way.
         metadata["lastCheckedAt"] = _now_iso()
-        client.table("rag_sources").update(
+        saved = client.table("rag_sources").update(
             {
                 "status": status,
                 "tables_count": tables_count,
                 "metadata": metadata,
             }
-        ).eq("id", source_id).execute()
-
-        if status == "error":
-            from app.services.ops_notifications import notify_source_attention
-
+        ).eq("id", source_id).is_("deleted_at", "null").execute()
+        if status == "connected" or not saved.data:  # It works, or was deleted meanwhile. Each time, so a late notice from another server goes too.
             try:
-                notify_source_attention(
-                    client,
-                    org_id=org_id,
-                    source=row,
-                    previous_status=str(row.get("status") or ""),
-                    error=error_message,
-                )
-            except Exception as exc:  # noqa: BLE001 - alerts never fail a sync
-                logger.warning("source_attention_notify_failed source_id=%s error=%s", source_id, exc)
+                settle_source_attention(client, org_id=org_id, source_id=source_id)
+            except Exception as exc:  # noqa: BLE001 - the next good check does it
+                logger.warning("source_attention_settle_failed source_id=%s error=%s", source_id, type(exc).__name__)
 
         write_audit_event(
             client,
@@ -352,7 +377,7 @@ async def run_scheduled_source_syncs(settings: Settings) -> dict[str, Any]:
     # checking them marked each one as failing and told its admins so.
     response = await asyncio.to_thread(
         client.table("rag_sources")
-        .select("id, org_id, environment, status, metadata, type, connection_string_encrypted, tables_count, last_sync_at")
+        .select("id, org_id, name, environment, status, metadata, type, connection_string_encrypted, tables_count, last_sync_at")
         .is_("deleted_at", "null")
         .in_("status", ["connected", "error", "syncing"])
         .not_.is_("connection_string_encrypted", "null")
