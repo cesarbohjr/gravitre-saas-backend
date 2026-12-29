@@ -3881,3 +3881,38 @@ Slow machines always miss. Fast ones still miss four times in ten, and among the
 | Anything else | Can't tell |
 
 A miss stays a miss and nothing is subtracted from it. The first result wouldn't clear Gravitre either: a busy workspace slowing a quiet one through a shared processor is what the limit is for. It would point to less work for each chat and run, or to separate or larger machines, which is the founder's decision.
+
+### Trial 23 (2026-12-29) · NOT PASSED (three of four runs did) · the control's answer is "can't tell"
+
+[Run 52520892448](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52520892448) on `349fc327`, tree `4966bc6e`; the same product code as `6665f8df`. Four machines, every sample kept.
+
+| Machine | Slowdown G (≤1.50×) | Quiet reads alone → in the burst p95 ms | Control C: alone again → beside unrelated work p95 ms | Share explained | Simple text useful p95 s | Evidence useful p95 s | Approval → verified result p95 s |
+|---|---|---|---|---|---|---|---|
+| 1, AMD | 1.48 | 33 → 49 | 1.18: 34 → 40 | 0.37 | 2.82 | 5.69 | 1.21 |
+| 2, Intel | 1.25 | 32 → 40 | 1.10: 31 → 34 | 0.40 | 2.37 | 4.79 | 0.51 |
+| 3, AMD | **1.69** | 32 → 54 | 1.12: 34 → 38 | 0.17 | 2.65 | 5.53 | 0.98 |
+| 4, Intel | 1.27 | 33 → 42 | 1.12: 34 → 38 | 0.44 | 2.35 | 4.80 | 0.53 |
+
+No failed request, 313 runs started and kept, 36 approved changes made once each, every other mark met on all four. All four machines count under the rule set before the run, but only one is over 1.50 and the rule asks for two, so: **can't tell**.
+
+**What the traces show about the slowest reads** (not a verdict; read after the run, over the seven runs of this build in trials 22 and 23, 6,720 quiet reads in the burst):
+- The typical read hardly changes (23 → 24 ms on machine 3). The ratio is made by the slowest few.
+- In those, waiting for database answers doubles (19 → 33 to 41 ms over 18 questions one after another). At the same moments a program outside the API was slowed by a similar amount per question (1.0 ms on average, 116 questions; review 71), so the traces don't say whether the wait is inside the API's process or in what both share: the database, its REST server or the machine.
+- A read is slower the more requests other than chats are open when it arrives. Extra time at the 95th percentile: 19 ms with none, 28 with one, 43 with two, 56 with three (33 reads). Another page read costs about as much as a run being started, or slightly more. The number of open chats, mostly three or four, says little. Time within the burst doesn't explain it. Most of these neighbours come from the schedule: both page clocks start together, so their requests keep landing at the same instant.
+- Company isn't the main cause: 4,121 of the 6,720 had none, and still lost 19 ms at the 95th percentile, against 3.6 in the idle part.
+- In all seven runs the minute in which the busy workspace starts its 200 runs was worse than the other minute (for example 1.72 against 1.47).
+- There is no repeated work left to remove in either: a run start asks 19 different questions once each, and a page repeats only its deliberate check that nothing changed.
+
+**Next: trial 24. Do pages need a server of their own?** This is a test, not something the findings above point to. Trial 14 found no gain from a second API process, but it compared different machines, and its quiet workspaces happened to stay on one server. Now each machine first runs the scored profile with one server, unchanged. After the marks it repeats the idle part and the burst four times: pages apart, together, together, apart. A second server of the same build runs throughout and answers every GET when pages are apart. Never scored; no limit, workload or mark changes, and nothing about production.
+
+**What it can't separate.** "Apart" is three changes at once: pages in another process, that process has no background jobs, and chat no longer gives way to pages, because `page_first.py` sees only its own process. The two arrangements' idle parts also run on different processes, so milliseconds are compared as well as ratios. Pages that land together stay together either way.
+
+**Reading rule, set before the run (review 71).** A repeat counts only if no source check ran in it, nothing in either part was sent more than 0.1 s late or failed, every run completed, and every GET went where it should. A machine counts only with all four repeats valid. Every machine is reported.
+
+| Result | What may be said |
+|---|---|
+| Four machines count, and all of these hold: mean "apart" is below mean "together" on all four, as a ratio and in burst p95 milliseconds; on at least three, "apart" removes at least a third of the slowdown, (together − apart) ÷ (together − 1); at least two "together" bursts on two different machines are over 1.50; all eight "apart" bursts are at most 1.50; and p95 to a useful answer, simple and evidence separately, and to start a run are at most 5% worse on average and 10% on any one machine | Worth proposing. It would change how production runs, so it is the founder's decision |
+| Four machines count, and "apart" is lower on at most two, or the mean difference is under 0.05 | No gain worth a second server was shown. Dropped |
+| Anything else | Can't tell |
+
+"Worth proposing" is not a pass. The marks with one server stand as scored. Two servers would need scored runs of their own, the full hour, and a check of what each process keeps only in its own memory.

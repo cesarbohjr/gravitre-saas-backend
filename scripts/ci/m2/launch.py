@@ -265,6 +265,12 @@ def chat_path(cases: list[dict], since: float, lines: int) -> dict:
     return {**out, "gave_way": {**j.spread(gave), "chats_that_did": sum(n > 0 for n in gave)}}
 
 
+def outside(case: dict) -> subprocess.Popen:
+    """Asks the same database over and over, without the API in between."""
+    return subprocess.Popen([sys.executable, str(Path(__file__).with_name("stages.py")), "probe", j.CONFIG["API_URL"],
+                             f"goals?select=*&id=eq.{case['goal']}", str(j.OUT / "probe.jsonl")], env={**os.environ, "M2_PROBE_KEY": j.CONFIG["SERVICE_ROLE_KEY"], "M2_PROBE_DB": j.CONFIG["DB_URL"]})
+
+
 def launch(stack, minutes: float) -> None:
     began = time.time()
     if PROCESSES == 2:  # The second answers people only; the jobs and the queue's worker stay with the first.
@@ -314,8 +320,7 @@ def launch(stack, minutes: float) -> None:
     print("ready", result["setup_s"], result["rows_after_history"], flush=True)
 
     if minutes < 60:  # From outside the API: is the database, or the machine, slower in the burst?
-        probe = subprocess.Popen([sys.executable, str(Path(__file__).with_name("stages.py")), "probe", j.CONFIG["API_URL"],
-                                  f"goals?select=*&id=eq.{quiet[0]['goal']}", str(j.OUT / "probe.jsonl")], env={**os.environ, "M2_PROBE_KEY": j.CONFIG["SERVICE_ROLE_KEY"], "M2_PROBE_DB": j.CONFIG["DB_URL"]})
+        probe = outside(quiet[0])
         time.sleep(1)
     work = stages.Statements(j.CONFIG["DB_URL"]) if minutes < 60 else None
     # The check runs every five minutes. Placed so that it falls in the steady part, where pages and chats are both timed, and
@@ -415,7 +420,69 @@ def launch(stack, minutes: float) -> None:
         worker_killed(stack, people, loud, burst[:KILLED_RUNS], killed)
     except BaseException as broke:  # noqa: BLE001 - the hour before this is still judged, and this part is marked as missed
         killed["broke"] = f"{type(broke).__name__}: {broke}"[:300]
-    report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
+    try:
+        report(result, people, cases, sustained, crowded, asked, loud, stranger, tried)
+    finally:  # Also when a mark was missed. It adds to the evidence and changes no mark.
+        if os.environ.get("M2_PAGES_APART") and minutes < 60 and PROCESSES == 1:
+            apart = result["pages_apart"] = {"order": ORDER, "bursts": []}
+            probe = outside(quiet[0])
+            try:
+                pages_apart(stack, people, quiet, loud, burst, apart["bursts"])
+            except BaseException as broke:  # noqa: BLE001
+                apart["broke"] = f"{type(broke).__name__}: {broke}"[:300]
+            probe.terminate()
+            j.PAGES.clear()
+            j.save()
+
+
+ORDER = ["apart", "together", "together", "apart"]  # So whatever drifts on this machine meanwhile falls on both alike.
+
+
+def pages_apart(stack, people: People, quiet: list[dict], loud: dict, burst: list[str], out: list) -> None:
+    """Never scored. On one machine, the same reads and the same burst with one server for everything, and with a second server of
+    the same build that answers page reads (every GET) and nothing else. Both servers run throughout; only where a GET goes differs."""
+    second = stack.start_second(GRAVITRE_BACKGROUND_JOBS="off", M2_STAGES=str(j.OUT / "stages2.jsonl"))
+    orgs = [c["org"] for c in people.cases]
+    for case in people.cases:
+        for who in (*case["people"], case["reviewer"]):  # A session lasts an hour, and this part ends close to it.
+            who["token"] = j.signed_in_again(who)["token"]
+    for case in people.cases:  # So its first pages aren't timed cold.
+        for path in (f"/api/goals/objectives/{case['goal']}/progress", "/api/runs", "/api/approvals", "/api/goals"):
+            j.http.get(second + path, headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"]}).raise_for_status()
+
+    def checks() -> int:
+        return sum("source_sync_tick" in line for line in speed.logged())
+    for how in ORDER:
+        ticks = checks()  # Every five minutes: each pair of parts goes between two of them.
+        j.until("a scheduled source check to pass", 400, lambda: checks() > ticks, 1)
+        time.sleep(20)
+        ticks = checks()
+        j.PAGES[:] = [second] if how == "apart" else []
+        j.SENT_TO.clear()
+        one: dict = {"how": how, "at": {"alone": time.time()}}
+        out.append(one)
+        one["alone"] = lane_alone(people, quiet)
+        started, asks = len(people.started), len(people.asked)
+        crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
+        flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
+        one["at"]["burst"], before = time.time(), machine()
+        with j.Cores(stack.api.pid) as first, j.Cores(stack.second.pid) as other, crowd, watch:
+            time.sleep(15)
+            with flood:
+                pass
+        used = machine_used(before, machine())
+        one["source_checks"] = checks() - ticks
+        settle(people, people.started[started:])
+        j.until("this burst's runs", DRAIN_S, lambda: ended(orgs), 1)
+        told = {**crowd.told(), "flood": flood.told()["start"], "quiet": watch.told()["read"]}
+        good = [a for a in people.asked[asks:] if a["good"]]
+        began = [s["run"] for s in people.started[started:] if s["run"]]
+        one["runs"] = {"started": len(people.started) - started, "ended": {r["status"]: r["n"] for r in j.rows(
+            "SELECT status, count(*)::int AS n FROM workflow_runs WHERE id = ANY(%s::uuid[]) GROUP BY 1", began)}}
+        one.update(told, machine=used, cores=[first.cores, other.cores], sent_to_each=dict(j.SENT_TO), errors=errors(told, people.started[started:]),
+                   ask_times={kind: {leg: j.spread([a[leg] for a in good if a["kind"] == kind]) for leg in ("useful_s", "complete_s")} for kind in ("simple", "evidence")},
+                   p95_ratio=round(told["quiet"]["from_due"]["p95_s"] / one["alone"]["from_due"]["p95_s"], 2))
+        j.save()
 
 
 def worker_killed(stack, people: People, case: dict, workflows_: list[str], out: dict) -> None:

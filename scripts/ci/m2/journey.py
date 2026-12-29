@@ -74,6 +74,7 @@ API = f"http://127.0.0.1:{API_PORT}"
 SERVERS = [API]  # launch.py adds a second; each request then goes to one of them by chance (the same chance every run).
 CHANCE = random.Random(14)
 SENT_TO: dict[str, int] = {}
+PAGES: list[str] = []  # Set by launch.py while pages have a server of their own: every GET goes there, everything else to SERVERS.
 SOURCE_KEY = base64.b64encode(os.urandom(32)).decode()
 STUB, NANGO = f"http://127.0.0.1:{MODEL_PORT}", f"http://127.0.0.1:{NANGO_PORT}"
 SPEECH, CLOCK = OUT / "speech.jsonl", OUT / "clock"
@@ -124,15 +125,15 @@ def rows(query: str, *params) -> list[dict]:
 
 def call(method: str, path: str, who: dict, *, org: str | None = None, body=None, ok=(200, 201), headers=None):
     head = {"Authorization": "Bearer " + who["token"], **({"x-org-id": org} if org else {}), **(headers or {})}
-    response = http.request(method, server() + path, headers=head, json=body)
+    response = http.request(method, server(method) + path, headers=head, json=body)
     if ok and response.status_code not in ok:
         raise SystemExit(f"FIRST_BREAK: {method} {path} -> {response.status_code} {response.text[:600]}")
     return response
 
 
-def server() -> str:
+def server(method: str = "") -> str:
     """Who answers this one. Not in strict turn: with four quiet workspaces, each would always meet the same server."""
-    to = CHANCE.choice(SERVERS)
+    to = PAGES[0] if PAGES and method == "GET" else CHANCE.choice(SERVERS)
     SENT_TO[to] = SENT_TO.get(to, 0) + 1
     return to
 
@@ -1811,7 +1812,7 @@ class Arrivals:
 
     def ask(self, method: str, path: str, who: dict, org: str, body=None):
         head = {"Authorization": "Bearer " + who["token"], "x-org-id": org, **self.mark}
-        return self.client.request(method, server() + path, headers=head, json=body)
+        return self.client.request(method, server(method) + path, headers=head, json=body)
 
     def one(self, due: float, name: str, work, n: int) -> None:
         sent = time.time()

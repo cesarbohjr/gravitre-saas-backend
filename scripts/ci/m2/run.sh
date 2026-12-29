@@ -113,7 +113,7 @@ fi
 journey() {
   sudo env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" CI=1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
     PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH="$j/browsers" MSP_LOCAL_CONFIG="$d/config/local.json" \
-    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" TIKTOKEN_CACHE_DIR="$j/tiktoken" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" M2_API_PROCESSES="${M2_API_PROCESSES:-1}" M2_LOOK="${M2_LOOK:-}" M2_CHAT="${M2_CHAT:-}" M2_CONTROL="${M2_CONTROL:-}" \
+    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" TIKTOKEN_CACHE_DIR="$j/tiktoken" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" M2_API_PROCESSES="${M2_API_PROCESSES:-1}" M2_LOOK="${M2_LOOK:-}" M2_CHAT="${M2_CHAT:-}" M2_CONTROL="${M2_CONTROL:-}" M2_PAGES_APART="${M2_PAGES_APART:-}" \
     "$j/venv/bin/python" "$j/src/scripts/ci/m2/journey.py" "$@"
 }
 rc=0
