@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import itertools
 import json
 import math
 import os
@@ -70,6 +71,8 @@ OUT = Path(os.environ["M2_OUT"]).resolve()
 API_PORT = int(os.environ.get("M2_API_PORT", "8000"))
 MODEL_PORT, NANGO_PORT = 18557, 18555
 API = f"http://127.0.0.1:{API_PORT}"
+SERVERS = [API]  # launch.py adds a second; requests then go to each in turn.
+TURN = itertools.count()
 STUB, NANGO = f"http://127.0.0.1:{MODEL_PORT}", f"http://127.0.0.1:{NANGO_PORT}"
 SPEECH, CLOCK = OUT / "speech.jsonl", OUT / "clock"
 STATEMENT = "Reduce SLA breaches by 20% this quarter"
@@ -119,10 +122,15 @@ def rows(query: str, *params) -> list[dict]:
 
 def call(method: str, path: str, who: dict, *, org: str | None = None, body=None, ok=(200, 201), headers=None):
     head = {"Authorization": "Bearer " + who["token"], **({"x-org-id": org} if org else {}), **(headers or {})}
-    response = http.request(method, API + path, headers=head, json=body)
+    response = http.request(method, server() + path, headers=head, json=body)
     if ok and response.status_code not in ok:
         raise SystemExit(f"FIRST_BREAK: {method} {path} -> {response.status_code} {response.text[:600]}")
     return response
+
+
+def server() -> str:
+    """Whose turn it is to answer."""
+    return SERVERS[next(TURN) % len(SERVERS)]
 
 
 # ---------------------------------------------------------------- processes
@@ -198,10 +206,10 @@ class Stack:
                 me = line.client_id()
                 until("the server to use the queue", 60, lambda: [c for c in line.client_list() if int(c["id"]) != me and c["cmd"].split("|")[0] in ("eval", "time", "zrangebyscore")])
 
-    def start_second(self) -> str:
+    def start_second(self, **changed: str) -> str:
         """Another server of the same build beside the first, on the same database and queue. Returns its address."""
         port = API_PORT + 1
-        self.second = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(port)], cwd=ROOT / "backend", env=self.env,
+        self.second = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(port)], cwd=ROOT / "backend", env={**self.env, **changed},
                                        stdout=(OUT / "api2.log").open("a"), stderr=subprocess.STDOUT, **as_user("M2_API_USER"))
         self.wait(f"http://127.0.0.1:{port}/health", self.second)
         return f"http://127.0.0.1:{port}"
@@ -1777,7 +1785,7 @@ class Arrivals:
 
     def ask(self, method: str, path: str, who: dict, org: str, body=None):
         head = {"Authorization": "Bearer " + who["token"], "x-org-id": org, **self.mark}
-        return self.client.request(method, API + path, headers=head, json=body)
+        return self.client.request(method, server() + path, headers=head, json=body)
 
     def one(self, due: float, name: str, work, n: int) -> None:
         sent = time.time()
@@ -1904,15 +1912,15 @@ def cpu_seconds(pid: int) -> float:
 class Cores:
     """How many processor cores the API kept busy meanwhile. One Python process can use little more than one."""
 
-    def __init__(self, pid: int) -> None:
-        self.pid = pid
+    def __init__(self, *pids: int) -> None:
+        self.pids = pids
 
     def __enter__(self) -> "Cores":
-        self.began, self.used = time.time(), cpu_seconds(self.pid)
+        self.began, self.used = time.time(), sum(map(cpu_seconds, self.pids))
         return self
 
     def __exit__(self, *_) -> None:
-        self.cores = round((cpu_seconds(self.pid) - self.used) / (time.time() - self.began), 2)
+        self.cores = round((sum(map(cpu_seconds, self.pids)) - self.used) / (time.time() - self.began), 2)
 
 
 def load(stack: Stack, count: int) -> None:

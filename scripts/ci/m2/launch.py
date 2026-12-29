@@ -37,6 +37,7 @@ import __main__ as j
 ACTIVE, INACTIVE, BURST_RUNS, QUIET, KILLED_RUNS = 25, 200, 200, 4, 40
 READS_PER_MINUTE, ASKS_PER_MINUTE, STARTS_PER_MINUTE = 60, 25, 10  # And 5 decisions: every other run needs one.
 QUIET_READS_PER_SECOND, COMPARE_S, HUMAN_WAIT_S, DRAIN_S, SIGN_IN_AGAIN_S = 8, 120, 5, 600, 1800
+PROCESSES = int(os.environ.get("M2_API_PROCESSES") or 1)
 LIMITS = {"read_p95_s": 0.5, "read_p99_s": 1.5, "approval_to_first_step_p95_s": 2.0, "quiet_beside_busy_p95_ratio": 1.5,
           "sustained_error_rate": 0.001, "burst_error_rate": 0.01, "own_runs_ahead_per_other_workspace": 1}
 FINE = (200, 201, 202)
@@ -219,6 +220,9 @@ def ahead(started: list[dict], state: dict) -> list[dict]:
 
 def launch(stack, minutes: float) -> None:
     began = time.time()
+    if PROCESSES == 2:  # The second answers people only; the jobs and the queue's worker stay with the first.
+        j.SERVERS.append(stack.start_second(GRAVITRE_BACKGROUND_JOBS="off", M2_STAGES=str(j.OUT / "stages2.jsonl") if minutes < 60 else ""))
+    pids = [p.pid for p in (stack.api, stack.second) if p]
     with ThreadPoolExecutor(4) as pool:
         cases = list(pool.map(lambda _: j.saved_goal(), range(ACTIVE)))
         extra = list(pool.map(more_people, cases))
@@ -247,7 +251,7 @@ def launch(stack, minutes: float) -> None:
     cases[0]["warm"] = people.started[0]["run"]
     result = j.EVIDENCE["launch"] = {
         "label": "Synthetic, everything on one CI machine. An engineering test against an approved target, not a promise of capacity.",
-        "minutes": minutes, "full_length": minutes >= 60, "limits": LIMITS, "stand_in_pace_s": speed.PACE,
+        "api_processes": PROCESSES, "minutes": minutes, "full_length": minutes >= 60, "limits": LIMITS, "stand_in_pace_s": speed.PACE,
         "machine": {"cores": os.cpu_count()}, "rows_after_history": history(cases[0]), "setup_s": round(time.time() - began),
         "not_measured_here": ["browser", "Voice", "real model and app time", "a full restore (its own test)"]}
     loud, quiet, burst = cases[-1], cases[:QUIET], many_workflows(cases[-1])
@@ -271,7 +275,7 @@ def launch(stack, minutes: float) -> None:
     threading.Thread(target=people.sign_in_again, args=(stop,), daemon=True).start()
     first = len(people.started)
     day = people.day(1, minutes * 60)
-    with j.Cores(stack.api.pid) as cores, day:
+    with j.Cores(*pids) as cores, day:
         while day.clock.is_alive():
             time.sleep(min(60, minutes * 6))
             print(f"{(time.time() - day.began) / 60:.0f} min, {len(day.done)} answered", flush=True)
@@ -289,8 +293,8 @@ def launch(stack, minutes: float) -> None:
     crowd, watch, flood = people.day(2, COMPARE_S), people.quiet(quiet), Requests()
     flood.every("start", BURST_RUNS / 60, 60, lambda to, n: people.begin(to, loud, "queued", burst[n]))
     if minutes < 60:
-        threading.Thread(target=how_busy, args=(stack.api.pid, result.setdefault("busy_every_5_s", [])), daemon=True).start()
-    with j.Cores(stack.api.pid) as cores, crowd, watch:
+        threading.Thread(target=how_busy, args=(pids, result.setdefault("busy_every_5_s", [])), daemon=True).start()
+    with j.Cores(*pids) as cores, crowd, watch:
         time.sleep(15)
         with flood:
             time.sleep(20)
@@ -302,10 +306,11 @@ def launch(stack, minutes: float) -> None:
     j.until("the burst's runs", DRAIN_S, lambda: ended(orgs), 1)
     result["burst"]["drained_after_s"] = round(time.time() - began, 1)
     stop.set()
+    result["api_memory_mb"] = [round(int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{pid}/status").read_text())[1]) / 1024) for pid in pids]
     if minutes < 60:
         probe.terminate()
         result["loop_held"] = loop_held(at, time.time())
-        result["where_quiet_reads_waited"] = stages.told([j.OUT / "stages.jsonl", j.OUT / "probe.jsonl"], {
+        result["where_quiet_reads_waited"] = stages.told([p for p in (j.OUT / "stages.jsonl", j.OUT / "stages2.jsonl", j.OUT / "probe.jsonl") if p.exists()], {
             "alone": (at["alone"], at["alone"] + COMPARE_S), "burst": (at["burst"], at["burst"] + COMPARE_S)})
     killed = result["worker_killed"] = {}
     try:
@@ -352,11 +357,11 @@ def worker_killed(stack, people: People, case: dict, workflows_: list[str], out:
         "SELECT extract(epoch FROM completed_at)::float AS at FROM workflow_runs WHERE id = ANY(%s::uuid[]) AND status = 'completed'", out["held"])]
 
 
-def how_busy(pid: int, out: list) -> None:
+def how_busy(pids: list[int], out: list) -> None:
     """Processor cores in use by the API and by the whole machine, every five seconds of the burst."""
     def now() -> tuple[float, float, float]:
         ticks = [int(n) for n in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
-        return time.time(), j.cpu_seconds(pid), (sum(ticks) - ticks[3] - ticks[4]) / os.sysconf("SC_CLK_TCK")
+        return time.time(), sum(map(j.cpu_seconds, pids)), (sum(ticks) - ticks[3] - ticks[4]) / os.sysconf("SC_CLK_TCK")
     before = now()
     for _ in range(int(COMPARE_S // 5)):
         time.sleep(5)
@@ -367,7 +372,7 @@ def how_busy(pid: int, out: list) -> None:
 
 def loop_held(began: dict, ended_at: float) -> dict:
     """What watch_loop.py saw, for each phase: how often and how long the API's event loop was held, and by what."""
-    lines = [json.loads(line.split("LOOP_HELD ", 1)[1]) for line in (j.OUT / "api.log").read_text(errors="replace").splitlines() if "LOOP_HELD {" in line]
+    lines = [json.loads(line.split("LOOP_HELD ", 1)[1]) for log in sorted(j.OUT.glob("api*.log")) for line in log.read_text(errors="replace").splitlines() if "LOOP_HELD {" in line]
     ends = [*list(began.values())[1:], ended_at]
     out = {}
     for (name, start), end in zip(began.items(), ends):

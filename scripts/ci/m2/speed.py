@@ -74,7 +74,7 @@ def text(case: dict, kind: str, trace: bool = True) -> dict:
     out: dict = {"useful_s": None, "complete_s": None, "first_text_s": None, "first_byte_s": None}
     said, finished = "", False
     try:
-        with httpx.stream("POST", j.API + "/api/assistant/chat", timeout=30, trust_env=False,
+        with httpx.stream("POST", j.server() + "/api/assistant/chat", timeout=30, trust_env=False,
                           headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"], "x-request-id": request},
                           json={"messages": [{"role": "user", "content": SIMPLE if kind == "simple" else j.ASK}],
                                 "conversation_id": str(uuid4()), "org_id": case["org"]}) as answer:
