@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from app.core.logging import get_logger
 from app.services.query_normalization import normalize_query
@@ -136,6 +137,53 @@ def _fuzzy_alias_matches(mention_tokens: list[str], alias_normalized: str) -> bo
     return False
 
 
+_FUZZY_COLUMNS = "alias_normalized, entity_type, entity_id, integration, source, confidence"
+# The question is part of the address, which servers and the client refuse when it is long. A letter can take nine characters there.
+_MENTIONS_AT_ONCE, _ADDRESS_AT_ONCE = 40, 4000
+_ROWS_AT_ONCE = 500
+
+
+def _quoted(value: str) -> str:
+    """For a filter of several conditions, where a bare comma or bracket would end the value."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _in_batches(words: list[str]) -> list[list[str]]:
+    batches: list[list[str]] = []
+    room = 0
+    for word in words:
+        size = len(quote(_quoted(word), errors="replace")) + 40  # With the column's name and the punctuation around it.
+        if not batches or len(batches[-1]) == _MENTIONS_AT_ONCE or size > room:
+            batches.append([])
+            room = _ADDRESS_AT_ONCE
+        batches[-1].append(word)
+        room -= size
+    return batches
+
+
+def _best_hits(rows: list[dict[str, Any]], mention_tokens: list[str], limit: int) -> list[ResolutionHit]:
+    # Dedupe by entity_id keeping highest confidence.
+    best: dict[str, ResolutionHit] = {}
+    for row in rows:
+        alias = str(row.get("alias_normalized") or "")
+        if not _fuzzy_alias_matches(mention_tokens, alias):
+            continue
+        raw_conf = row.get("confidence")
+        hit = ResolutionHit(
+            alias_normalized=alias,
+            entity_type=str(row.get("entity_type") or ""),
+            entity_id=str(row.get("entity_id") or ""),
+            integration=str(row.get("integration") or ""),
+            source=str(row.get("source") or "org entity cache"),
+            confidence=float(raw_conf) if raw_conf is not None else 0.0,
+        )
+        prev = best.get(hit.entity_id)
+        if prev is None or hit.confidence > prev.confidence:
+            best[hit.entity_id] = hit
+    ranked = sorted(best.values(), key=lambda h: h.confidence, reverse=True)
+    return ranked[:limit]
+
+
 def lookup_fuzzy_resolutions(
     client: Any,
     org_id: str,
@@ -165,7 +213,7 @@ def lookup_fuzzy_resolutions(
             or_parts.append(f"alias_normalized.ilike.{mention_tokens[0]} %")
         query = (
             client.table(TABLE)
-            .select("alias_normalized, entity_type, entity_id, integration, source, confidence")
+            .select(_FUZZY_COLUMNS)
             .eq("org_id", org_id)
             .or_(",".join(or_parts))
             .order("confidence", desc=True)
@@ -176,33 +224,46 @@ def lookup_fuzzy_resolutions(
         if entity_type and entity_type != "entity":
             query = query.eq("entity_type", entity_type)
         resp = query.execute()
-        hits: list[ResolutionHit] = []
-        for row in resp.data or []:
-            alias = str(row.get("alias_normalized") or "")
-            if not _fuzzy_alias_matches(mention_tokens, alias):
-                continue
-            raw_conf = row.get("confidence")
-            hits.append(
-                ResolutionHit(
-                    alias_normalized=alias,
-                    entity_type=str(row.get("entity_type") or ""),
-                    entity_id=str(row.get("entity_id") or ""),
-                    integration=str(row.get("integration") or ""),
-                    source=str(row.get("source") or "org entity cache"),
-                    confidence=float(raw_conf) if raw_conf is not None else 0.0,
-                )
-            )
-        # Dedupe by entity_id keeping highest confidence.
-        best: dict[str, ResolutionHit] = {}
-        for hit in hits:
-            prev = best.get(hit.entity_id)
-            if prev is None or hit.confidence > prev.confidence:
-                best[hit.entity_id] = hit
-        ranked = sorted(best.values(), key=lambda h: h.confidence, reverse=True)
-        return ranked[:limit]
+        return _best_hits(resp.data or [], mention_tokens, limit)
     except Exception as exc:  # noqa: BLE001
         logger.debug("entity_resolution_fuzzy_lookup_skipped org_id=%s error=%s", org_id, exc)
         return []
+
+
+def lookup_fuzzy_resolutions_of_each(
+    client: Any, org_id: str, mentions: list[str], *, limit: int = 20
+) -> list[list[ResolutionHit]]:
+    """What ``lookup_fuzzy_resolutions`` finds for each mention, in their order, without a query for each of them.
+
+    Every match begins with the mention's first word and a space, so one query asks for all of those."""
+    tokens = [_mention_tokens(mention) for mention in mentions]
+    firsts = list(dict.fromkeys(words[0] for words in tokens if words))
+    found: dict[str, list[dict[str, Any]]] = {}
+
+    def ask(words: list[str]) -> None:
+        rows = (
+            client.table(TABLE)
+            .select(_FUZZY_COLUMNS)
+            .eq("org_id", org_id)
+            .or_(",".join(f"alias_normalized.ilike.{_quoted(word + ' %')}" for word in words))
+            .order("confidence", desc=True)
+            .limit(_ROWS_AT_ONCE)
+            .execute()
+        ).data or []
+        if len(rows) >= _ROWS_AT_ONCE and len(words) > 1:  # Full, so one word's many matches may hide another's: ask for fewer.
+            ask(words[: len(words) // 2])
+            ask(words[len(words) // 2 :])
+            return
+        for row in rows:
+            found.setdefault(str(row.get("alias_normalized") or "").split(" ", 1)[0], []).append(row)
+
+    if org_id:
+        for batch in _in_batches(firsts):
+            try:
+                ask(batch)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("entity_resolution_fuzzy_lookup_skipped org_id=%s error=%s", org_id, exc)
+    return [_best_hits(found.get(words[0], []), words, limit) if words else [] for words in tokens]
 
 
 def first_name_aliases(full_name: str) -> list[str]:

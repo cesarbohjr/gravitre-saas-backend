@@ -3818,3 +3818,30 @@ Chat, Voice and their fallback search, plans, and an agent's Knowledge panel now
 - **Scorecard [52503018391](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52503018391), live Chat settings: NOT PASSED, 3 of 4 marks counted before it stopped.** Searching by meaning, the member of the document's department got the restricted document and the shared one; the member outside it got only the shared one, in three model requests each. **The word search was not exercised:** the harness's voice helper removes the setting it needs. The added words "Keep it brief" also made the product ask what "it" was, so neither of the first two got an answer. Both are the test's faults and are corrected. Times were recorded with every question of both phases answered.
 - **Full backend regression [52503018533](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52503018533): NOT PASSED, 8 of 10 parts.** Three tests in two files failed for one reason: their own small databases lacked the new access function, and without its answer the product keeps nothing in its caches, by design. They now have a stand-in for it; no assertion changed.
 - Voice-to-Web [52503018581](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52503018581), startup [52503018671](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52503018671) and static [52503018584](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52503018584) passed.
+
+**Second runs, on `d709ee8b` / `b5ced212` (reviews 68 of the fixes: accepted):**
+- **Scorecard [52509841078](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52509841078), live Chat settings: PASS, 7 of 7.** Searching by meaning and, with that made to fail, by word, the member of the document's department got the restricted document; the member outside it, asking the same words, did not. Both got the shared one and an answer each time, so nothing passes on an empty search. This proves the two searches for ordinary members on synthetic data. It is not proof of access control in general: see "Not done" above.
+- Its times, alone → beside a busy workspace, p95, 20 questions each: simple text useful 1.56 → 1.71 s and complete 2.11 → 2.29; evidence useful 4.06 → 4.27, complete 4.57 → 4.82; first useful audio 3.27 → 3.40. All answered; approved work 6 of 6 in both. Stand-ins for the models, so not live-provider speed.
+- **Full backend regression [52509841124](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52509841124): PASS, 10 of 10 parts.** Voice-to-Web [52509840960](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52509840960): PASS, 12 of 12.
+
+### Trial 21 (2026-12-29) · NOT PASSED: lower in all three, but every "before" ran on a slower machine, so the gain isn't established
+
+[Run 52509841021](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52509841021) on `d709ee8b`, three matched runs each, three-minute profile, live Chat settings. "Before" is `98c41727`; "after" differs in one file, `latency_tracking.py`. Every sample kept.
+
+| Run | Slowdown (≤1.50×) | Quiet reads alone → in the burst p95 ms | All reads in the burst p99 ms | Simple text useful / complete p95 s | Evidence useful / complete p95 s | Approval → verified result p95 s |
+|---|---|---|---|---|---|---|
+| before 1 | 1.69 | 39 → 66 | 127 | 2.55 / 3.15 | 5.27 / 5.83 | 0.62 |
+| before 2 | 1.82 | 38 → 69 | 136 | 2.59 / 3.18 | 5.29 / 5.82 | 0.64 |
+| before 3 | 1.85 | 39 → 72 | 124 | 2.63 / 3.22 | 5.28 / 5.83 | 0.65 |
+| after 1 | 1.47 | 30 → 44 | 105 | 2.36 / 2.93 | 4.95 / 5.51 | 0.60 |
+| after 2 | **1.67** | 33 → 55 | 82 | 2.50 / 3.10 | 5.18 / 5.71 | 0.64 |
+| after 3 | 1.26 | 31 → 39 | 75 | 2.35 / 2.92 | 4.82 / 5.33 | 0.53 |
+
+In every run: no failed request, 313 runs started, kept and completed, 36 approved and 36 changes made, 88 chats answered live and 87 handed on. Every other limit was met. **The gain is not established (review 69).** With no chat running, a page read took 4.78 ms of processor time in all three "before" runs and 3.68, 3.96 and 3.95 in "after": the "before" machines were slower, which alone raises the ratio. "After" 2 and 3 ran at the same speed and still differ by 0.41. What the traces do show is that these writes no longer hold the event loop. Trial 22 reports that machine speed beside every ratio.
+
+**What is left, from the traces of the run that missed:**
+- Slow page reads are spread over a chat's whole life, with more at its start (p95 76 ms in 90 reads as a chat opens, 53 to 61 in the other 522). In "after 2" the extra time of the slowest tenth is about half waiting for the database and half inside the API: mostly waiting for the interpreter or the event loop, partly the read's own work.
+- The tool list, the earlier candidate, costs 3 to 5 ms of processor time a chat. Dropped.
+- **Work the per-chat count had missed:** before a typed turn, every word of the message was looked up in the workspace's remembered names with a query of its own, about 12 at once on eight threads of their own, which don't give way to pages. That was 2,206 queries in "after 2". A pasted page would send one for each of its words.
+
+**Change (one):** those lookups are now one query for up to 40 different words, fewer when they are long (`entity_resolution_store.py`, `cross_conversation_ledger_memory.py`). On a real database and REST server the matches and their order are the same as asking word by word, except that equal confidences have no fixed order, before or now, and that it can find more where a word has over 30 matches; a full answer is split and asked again, so one common name can't hide another. **Next:** trial 22, `d709ee8b` against this. If its three "after" runs are all within 1.50×, one repeat, then the hour.

@@ -57,8 +57,8 @@ def test_recall_fills_email_from_fuzzy_resolution_when_enabled():
         "app.services.cross_conversation_ledger_memory.lookup_resolutions",
         return_value=[],
     ), patch(
-        "app.services.cross_conversation_ledger_memory.lookup_fuzzy_resolutions",
-        return_value=[hit],
+        "app.services.cross_conversation_ledger_memory.lookup_fuzzy_resolutions_of_each",
+        return_value=[[hit]],
     ):
         out = recall_slots_into_ledger(
             client,

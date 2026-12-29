@@ -9,24 +9,19 @@ Uses durable ``org_entity_resolution_records`` — no parallel memory store.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, estimated_confidence
 from app.services.entity_resolution_store import (
-    lookup_fuzzy_resolutions,
+    lookup_fuzzy_resolutions_of_each,
     lookup_resolutions,
     upsert_resolution,
 )
 from app.services.parameter_ledger import ParameterLedger, get_ledger
 
 logger = get_logger(__name__)
-
-# Recall lookups are blocking Supabase reads; they fan out on their own small
-# pool (recall itself already runs on the I/O pool, so sharing it could starve).
-_RECALL_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="xconv-recall")
 
 # Slot keys we may promote / recall across conversations.
 _CROSS_SLOT_TYPES: dict[str, str] = {
@@ -119,18 +114,10 @@ def recall_slots_into_ledger(
         return ledger
     if not client or not org_id or not aliases:
         return ledger
-    # One exact lookup plus one fuzzy lookup per alias (one per word of the
-    # message), each a Supabase round trip, used to run one after another in
-    # front of every text turn. They are independent reads, so they run
-    # concurrently; results are merged in the same order as before.
-    exact = _RECALL_POOL.submit(lookup_resolutions, client, org_id, aliases, limit=20)
-    fuzzy_by_alias = list(
-        _RECALL_POOL.map(
-            lambda alias: lookup_fuzzy_resolutions(client, org_id, alias, limit=10),
-            aliases,
-        )
-    )
-    hits = exact.result()
+    # The aliases are the message and each of its words. A query for each of them, side by side in front of every typed turn,
+    # was a dozen for a short question and as many as the words of a pasted page.
+    hits = lookup_resolutions(client, org_id, aliases, limit=20)
+    fuzzy_by_alias = lookup_fuzzy_resolutions_of_each(client, org_id, aliases, limit=10)
     seen_aliases = {h.alias_normalized for h in hits}
     for fuzzy_hits in fuzzy_by_alias:
         for hit in fuzzy_hits:
