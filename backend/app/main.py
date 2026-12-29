@@ -530,6 +530,8 @@ async def lifespan(app: FastAPI):
     app.state.workflow_run_task = start_workflow_run_worker()
     app.state.isolated_workflow_worker_task = start_isolated_workflow_worker()
     _log_billing_startup_config()
+    from app.auth.access_news import start_access_news, stop_access_news
+    start_access_news(_get_settings_lifespan().redis_url)
     from app.core.memory_cleanup import set_startup_objects_aside
     set_startup_objects_aside()
     try:
@@ -537,6 +539,7 @@ async def lifespan(app: FastAPI):
     finally:
         from app.core.off_loop import finish_kept_work
         await finish_kept_work()
+        stop_access_news()
         await stop_usage_sync_scheduler(getattr(app.state, "usage_sync_task", None))
         await stop_knowledge_sync_scheduler(getattr(app.state, "knowledge_sync_task", None))
         await stop_source_sync_scheduler(getattr(app.state, "source_sync_task", None))

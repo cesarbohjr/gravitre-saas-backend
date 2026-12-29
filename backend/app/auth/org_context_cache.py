@@ -45,8 +45,9 @@ utterance, all sharing one cache key).
 
 The TTL is not what ends a removed member's access: every membership change
 calls `forget_user_org_context` (through `invalidate_org_and_users`), so the
-next request in this process reads the membership again. The TTL only bounds a
-change made by another server process, or straight in the database.
+next request in this process reads the membership again, and access_news.py
+tells every other server process. The TTL only bounds a change made straight
+in the database.
 """
 from __future__ import annotations
 
@@ -75,8 +76,10 @@ def _cache_key(user_id: str, requested_org_id: str) -> str:
 
 def get_cached_org_context(user_id: str, requested_org_id: str) -> tuple[str | None, bool] | None:
     """Return `(org_id, forbidden)` for a fresh cache hit, else `None` (miss/expired)."""
+    from app.auth.access_news import may_use_what_is_remembered
+
     key = _cache_key(user_id, requested_org_id)
-    row = _CACHE.get(key)
+    row = _CACHE.get(key) if may_use_what_is_remembered() else None
     if not row:
         return None
     expires_at, org_id, forbidden = row
@@ -124,6 +127,13 @@ def forget_user_org_context(user_id: str) -> None:
 
 def forget_org_context_of_org(org_id: str) -> None:
     """This workspace was deleted: drop every answer that is it or was asked about it, whoever's it is."""
+    from app.auth.access_news import tell_other_processes
+
+    forget_org_members_here(org_id)
+    tell_other_processes("org-members", org_id)
+
+
+def forget_org_members_here(org_id: str) -> None:
     global _EPOCH
     suffix = f":{org_id}"
     with _LOCK:
@@ -132,6 +142,14 @@ def forget_org_context_of_org(org_id: str) -> None:
             _CACHE.pop(key, None)
         for key in [k for k in list(_INFLIGHT) if k.endswith(suffix)]:
             _INFLIGHT.pop(key, None)
+
+
+def forget_everybody_here() -> None:
+    global _EPOCH
+    with _LOCK:
+        _EPOCH += 1
+        _CACHE.clear()
+        _INFLIGHT.clear()
 
 
 def clear_org_context_cache() -> None:

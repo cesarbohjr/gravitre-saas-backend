@@ -12,7 +12,8 @@ profile state must call ``invalidate_org_state(org_id)`` and/or
 ``invalidate_user_state(user_id)``. Both also drop the billing gate's
 "allowed" decisions for that org/user (app/middleware/billing_gate.py), and
 the user call drops the remembered membership (app/auth/org_context_cache.py),
-so a removed member's open session is refused on its next request.
+so a removed member's open session is refused on its next request. The other
+server processes are told and do the same (app/auth/access_news.py).
 Invalidation never raises: a cache bug must not fail a write.
 """
 from __future__ import annotations
@@ -62,40 +63,52 @@ def cache_allowed(client: Any) -> bool:
 
 def invalidate_org_state(*org_ids: str | None) -> None:
     """Drop every cached response (and billing-gate decision) for these orgs."""
+    from app.auth.access_news import tell_other_processes
+
     for org_id in org_ids:
         oid = str(org_id or "").strip()
-        if not oid:
-            continue
-        try:
-            tag = org_tag(oid)
-            for cache in _ALL_CACHES:
-                cache.invalidate_tag(tag)
-            from app.middleware.billing_gate import forget_org
+        if oid:
+            forget_org_here(oid)
+            tell_other_processes("org", oid)
 
-            forget_org(oid)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("org_state_cache invalidate_org failed org_id=%s error=%s", oid, exc)
+
+def forget_org_here(oid: str) -> None:
+    try:
+        tag = org_tag(oid)
+        for cache in _ALL_CACHES:
+            cache.invalidate_tag(tag)
+        from app.middleware.billing_gate import forget_org
+
+        forget_org(oid)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("org_state_cache invalidate_org failed org_id=%s error=%s", oid, exc)
 
 
 def invalidate_user_state(*user_ids: str | None) -> None:
     """Drop cached /me payloads (and billing-gate decisions) for these users."""
+    from app.auth.access_news import tell_other_processes
+
     for user_id in user_ids:
         uid = str(user_id or "").strip()
-        if not uid:
-            continue
-        try:
-            # First: a failure in the caches below must not keep a removed member's access alive.
-            from app.auth.org_context_cache import forget_user_org_context
+        if uid:
+            forget_user_here(uid)
+            tell_other_processes("user", uid)
 
-            forget_user_org_context(uid)
-            tag = user_tag(uid)
-            for cache in _ALL_CACHES:
-                cache.invalidate_tag(tag)
-            from app.middleware.billing_gate import forget_user
 
-            forget_user(uid)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("org_state_cache invalidate_user failed user_id=%s error=%s", uid, exc)
+def forget_user_here(uid: str) -> None:
+    try:
+        # First: a failure in the caches below must not keep a removed member's access alive.
+        from app.auth.org_context_cache import forget_user_org_context
+
+        forget_user_org_context(uid)
+        tag = user_tag(uid)
+        for cache in _ALL_CACHES:
+            cache.invalidate_tag(tag)
+        from app.middleware.billing_gate import forget_user
+
+        forget_user(uid)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("org_state_cache invalidate_user failed user_id=%s error=%s", uid, exc)
 
 
 def invalidate_org_and_users(org_id: str | None, user_ids: Iterable[str | None] = ()) -> None:
