@@ -188,6 +188,10 @@ class Stack:
                **({"M2_WATCH_LOOP": "1", "M2_STAGES": str(OUT / "stages.jsonl"), "M2_LOOK": os.environ.get("M2_LOOK", "")} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
                **({"LOG_FORMAT": "json",  # Each line then names its request.
                    "ECO002_ROUTING_LATENCY_TRACE": "1", "ECO003_CONTEXT_LATENCY_TRACE": "1"} if sys.argv[1] == "speed" else {}),
+               # The Chat settings production's own health page reported on 2026-12-29, except those that need an outside service.
+               **({"UNIFIED_TURN_LIVE_ENABLED": "true", "UNIFIED_TURN_SHADOW_ENABLED": "true", "UNIFIED_TURN_EMBEDDING_TOOL_RETRIEVAL": "true",
+                   "UNIFIED_TURN_EMBED_MIN_CATALOG_TOOLS": "40", "UNIFIED_TURN_TASK_MODEL_TIER": "low",
+                   "CONVERGENCE_P1_SINGLE_SELECTION_V1": "true"} if os.environ.get("M2_CHAT") == "live" else {}),
                # The model SDK's own settings; the key is a placeholder the loopback stand-in ignores.
                "OPENAI_API_KEY": "sk-placeholder-not-a-key", "OPENAI_BASE_URL": f"{STUB}/v1",
                "NANGO_API_BASE_URL": NANGO, "NANGO_SECRET_KEY": self.secret, "NANGO_WEBHOOK_SIGNING_KEY": self.signing,
@@ -203,6 +207,7 @@ class Stack:
                                     env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
                                     **as_user("M2_API_USER"))
         self.wait(f"{API}/health", self.api)
+        EVIDENCE["settings"] = {k: v for k, v in http.get(f"{API}/health").json().items() if k.startswith(("unified_", "convergence_", "internet_"))}
         if "REDIS_URL" in env:  # Without this the server quietly does queued runs in the request, and nothing here tests the queue.
             import redis
 
