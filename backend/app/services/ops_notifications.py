@@ -119,6 +119,28 @@ def notify_source_attention(
     )
 
 
+def notify_schedule_turned_off(client: Any, *, org_id: str, schedule_id: str, workflow_id: str, reason: str) -> int:
+    """Tell admins that a schedule stopped because the person it ran as has left or can't run workflows now."""
+    rows = client.table("workflow_defs").select("name").eq("org_id", org_id).eq("id", workflow_id).limit(1).execute().data
+    name = str((rows[0] if rows else {}).get("name") or "").strip() or "a workflow"
+    return _notify(
+        client,
+        org_id,
+        org_member_user_ids(client, org_id, ["owner", "admin"]),
+        event_type="scheduled_run_failed",
+        title=f"The schedule for {name} was turned off"[:200],
+        body=("The person who made it is no longer in this workspace" if reason == "creator_left" else
+              "The role of the person who made it no longer lets them run workflows")
+        + ", so it can't run as them and won't run again. "
+        + ("To keep it going, make a new schedule." if reason == "creator_left" else
+           "To keep it going, restore their role and turn it on again, or make a new schedule."),
+        url="/schedules",
+        entity_type="workflow_schedule",
+        entity_id=schedule_id,
+        cta_label="Open Schedules",
+    )
+
+
 _PAGE = 200
 _MAX_PENDING = 2000
 # The shortest SLA choice: anything newer cannot be past due yet.

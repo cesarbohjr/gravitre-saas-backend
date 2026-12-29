@@ -1191,6 +1191,11 @@
   },
   {
     "method": "POST",
+    "path": "/api/billing/admin/run-charges/{run_id}/settle",
+    "name": "settle_run_charge"
+  },
+  {
+    "method": "POST",
     "path": "/api/billing/cancel",
     "name": "cancel_subscription"
   },
@@ -1198,11 +1203,6 @@
     "method": "POST",
     "path": "/api/billing/checkout",
     "name": "create_checkout"
-  },
-  {
-    "method": "POST",
-    "path": "/api/billing/checkout/public",
-    "name": "create_public_checkout"
   },
   {
     "method": "GET",

@@ -2660,20 +2660,6 @@ export const billingApi = {
       billing_interval: billingInterval,
       ...(promotionCode ? { promotion_code: promotionCode } : {}),
     }),
-  createPublicCheckoutForPlan: (
-    planCode: string,
-    billingInterval: "monthly" | "annual" = "monthly",
-    email: string,
-    companyName?: string,
-    promotionCode?: string | null,
-  ) =>
-    postJson<{ checkout_url: string } & CheckoutDiscountFields>(apiUrl("/api/billing/checkout/public"), {
-      plan_code: planCode,
-      billing_interval: billingInterval,
-      email,
-      company_name: companyName,
-      ...(promotionCode ? { promotion_code: promotionCode } : {}),
-    }),
   createPortalSession: () =>
     postJson<{ portal_url: string }>(apiUrl("/api/billing/portal"), {}),
   updateSeats: (quantity: number) =>

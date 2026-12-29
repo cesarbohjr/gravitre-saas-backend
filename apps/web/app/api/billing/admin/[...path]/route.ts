@@ -11,7 +11,8 @@ const isAllowed = (segments: string[], method: string) => {
   if (segments.length === 1) return ["customer-segments", "promotional-offers", "billing-reconciliation", "promotion-codes"].includes(segments[0])
   if (segments.length !== 3 || !UUID.test(segments[1])) return false
   return (segments[0] === "promotional-offers" && ["revoke", "release"].includes(segments[2])) ||
-    (segments[0] === "promotion-codes" && segments[2] === "deactivate")
+    (segments[0] === "promotion-codes" && segments[2] === "deactivate") ||
+    (segments[0] === "run-charges" && segments[2] === "settle")
 }
 
 async function handle(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {

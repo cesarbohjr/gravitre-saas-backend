@@ -837,15 +837,6 @@
     "notes": "product route; subscription/trial enforced by billing_access_gate_middleware"
   },
   {
-    "method": "POST",
-    "path": "/api/billing/checkout/public",
-    "tier_required": "none",
-    "guard_present": false,
-    "guard_location": "none",
-    "status": "correctly_unguarded",
-    "notes": "infrastructure or inbound webhook"
-  },
-  {
     "method": "GET",
     "path": "/api/billing/health",
     "tier_required": "none",

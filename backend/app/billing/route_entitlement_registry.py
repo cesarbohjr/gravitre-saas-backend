@@ -42,7 +42,6 @@ TIER_AGNOSTIC_PREFIXES: tuple[str, ...] = (
     "/api/billing-sync/internal",
     "/api/knowledge-sync/internal",
     "/api/workflow-schedules/internal",
-    "/api/billing/checkout/public",
     "/api/billing/promo-codes/validate",
 )
 

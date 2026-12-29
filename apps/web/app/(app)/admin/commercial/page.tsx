@@ -6,6 +6,7 @@ import Link from "next/link"
 import useSWR from "swr"
 import { ShieldAlert } from "lucide-react"
 import { AppShell } from "@/components/gravitre/app-shell"
+import { RunChargesAdmin, type RunCharge } from "@/components/admin/run-charges-admin"
 import { PromoCodesAdmin } from "@/components/admin/promo-codes-admin"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -49,7 +50,7 @@ type StripeAccount = {
 }
 type BillingAlert = { id: string; kind: string; org_id: string | null; occurrences: number }
 type Reconciliation = { status: string; summary?: { checked?: number; mismatches?: number; errors?: number } }
-async function requestJson(url: string, body?: object): Promise<{ accounts?: Account[]; offers_enabled?: boolean; next_offset?: number; alerts?: BillingAlert[]; reconciliation?: Reconciliation[]; status?: string; mismatches?: number; errors?: number } & Partial<StripeAccount>> {
+async function requestJson(url: string, body?: object): Promise<{ accounts?: Account[]; offers_enabled?: boolean; next_offset?: number; alerts?: BillingAlert[]; run_charges?: RunCharge[] | null; reconciliation?: Reconciliation[]; status?: string; mismatches?: number; errors?: number } & Partial<StripeAccount>> {
   const response = await apiFetch(url, body
     ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
     : { method: "GET" })
@@ -110,6 +111,7 @@ export default function CommercialAccountsPage() {
 function CommercialAccountsPanel() {
   const { user } = useAuth()
   const [alerts, setAlerts] = useState<BillingAlert[]>([])
+  const [runCharges, setRunCharges] = useState<RunCharge[] | null>([])
   const [reconciliation, setReconciliation] = useState<Reconciliation | null>(null)
   const [promotionCap, setPromotionCap] = useState("")
   const [capEdited, setCapEdited] = useState(false)
@@ -151,6 +153,7 @@ function CommercialAccountsPanel() {
       setOffersEnabled(enabled)
       const safety = await requestJson("/api/billing/admin/billing-safety")
       setAlerts(safety.alerts || [])
+      setRunCharges(safety.run_charges ?? null)
       setReconciliation(safety.reconciliation?.[0] || null)
       setError("")
     } catch (err) {
@@ -250,6 +253,15 @@ function CommercialAccountsPanel() {
     } catch (err) { setError(err instanceof Error ? err.message : "Unable to release") }
     finally { setSaving(false) }
   }
+  async function settleCharge(runId: string, note: string) {
+    setSaving(true); setError(""); setNotice("")
+    try {
+      await requestJson(`/api/billing/admin/run-charges/${runId}/settle`, { note })
+      setNotice("Decision recorded. No money was moved.")
+      await refresh()
+    } catch (err) { setError(err instanceof Error ? err.message : "Unable to record the decision") }
+    finally { setSaving(false) }
+  }
   async function revokeOffer(id: string) {
     if (!(await confirmDialog({ title: "Revoke this unredeemed offer?", description: "Its Stripe coupon is deleted; existing Stripe subscriptions are not changed.", confirmLabel: "Revoke offer" }))) return
     setSaving(true); setError(""); setNotice("")
@@ -289,6 +301,7 @@ function CommercialAccountsPanel() {
           <p className="text-muted-foreground">Latest run: {reconciliation?.status || "Not run"}{reconciliation?.summary ? ` · ${reconciliation.summary.checked || 0} checked · ${reconciliation.summary.mismatches || 0} discrepancies · ${reconciliation.summary.errors || 0} errors` : ""}</p>
           {alerts.length ? <ul role="alert" className="space-y-1">{alerts.map(alert => <li key={alert.id}>{alert.kind.replaceAll("_", " ")} · {alert.org_id || "Platform"} · {alert.occurrences} occurrence(s)</li>)}</ul> : <p className="text-muted-foreground">No unresolved billing alerts.</p>}
           {alerts.length === 100 && <p className="text-muted-foreground">Showing the latest 100 unresolved alerts.</p>}
+          {!loading && <RunChargesAdmin charges={runCharges} busy={saving} onSettle={settleCharge} />}
         </section>
         {error && <p role="alert" className="rounded-lg border border-destructive p-3 text-sm text-destructive">{error}</p>}
         {notice && <p role="status" className="rounded-lg border border-border p-3 text-sm">{notice}</p>}

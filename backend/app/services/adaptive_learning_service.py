@@ -339,7 +339,7 @@ class AdaptiveLearningService:
             "last_updated_at": datetime.now(timezone.utc).isoformat(),
         }
         try:
-            self._client().table(TABLE).upsert(row, on_conflict="org_id,segment_key").execute()
+            await run_io(self._client().table(TABLE).upsert(row, on_conflict="org_id,segment_key").execute)
         except Exception as exc:  # noqa: BLE001
             logger.debug("adaptive_learning_persist_skipped org=%s segment=%s error=%s", org_id, segment_key, exc)
 

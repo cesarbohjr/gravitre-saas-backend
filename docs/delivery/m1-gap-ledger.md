@@ -3196,3 +3196,65 @@ Already recorded and reused as they are: Voice interruption 300 ms p95 (founder 
 3. **Freshservice calls no longer wait one by one.** Five may go out together, then one a second as before: at most 65 in a minute for each connection, where it was 61. The limit is for each connection, but Freshservice's is for the whole account, reported as 100 a minute on its lowest plan and not confirmed in its own documentation. A before-and-after run follows. Earlier scorecards include the test's own refused requests, so they can't be the "before".
 
 Local tests: 164 database and master QA files. 1299 passed and 10 were skipped; 25 could not start PostgreSQL at first and passed when run apart.
+
+### M3-05: people who leave, and company single sign-on · 2026-12-28
+
+- **Schedules of someone who left: fixed in source; reviewed by a separate AI reviewer started by this session: ACCEPT for development. Not yet proven in CI.** A schedule runs as the person who made it. After they left it was refused every time, so nothing ran, but it asked again at every poll for ever and nobody was told. Now the first refusal turns it off and tells owners and admins once. The same when the person's account was deleted. A new schedule must be made; turning the old one on again is refused while they are gone, and works by hand if they come back.
+   - The same now happens when the maker's role no longer lets them run workflows (viewer or a custom role). The same reviewer accepted this part too (Review 20).
+   - **Open.** A schedule whose workflow is gone or has no active version still retries for ever and tells nobody. The notice is sent once and never again, and the Schedules page doesn't say why a schedule is off.
+- **OPEN, found by reading the source: company single sign-on is unfinished, not only its first login.** Starting it needs someone already signed in, the answer from the company never signs anyone in, and creating the account fails because sign-up has already made the profile. The same happens to someone the directory added first. The founder's brief of 2026-12-29 asks for it to be closed. Next action: build it as its own reviewed change. Each customer sets up their own identity provider, so nobody is signed in until the workspace has proved it owns the email domain. It must not be offered as working until then.
+
+### M3-05/08: deletion and restore rehearsal. PASS, 15 of 15 · 2026-12-28
+
+**On `43c7a7aa` / `fe05f34a`.** [Run 52411961142](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52411961142), [evidence](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52411961142/artifacts/18100515000). Synthetic, one throwaway database.
+
+- The former owner and reviewer are both refused (403) at once: the fault the third try found is closed.
+- Nothing of the workspace is left but who did what, which ends after 90 days. No name, address, Goal or ticket text.
+- The backup restored: 313 of 313 rows, 282 tables. Applying the deletion to the restored copy leaves none of it, and the other workspace lost nothing.
+- **Not proven here:** revoking the connected app at the provider, legal holds placed by a person, and how long real backups are kept. 90 days is still not a production policy.
+
+### M3-05/07/09: billing order, held charges, directory renames · 2026-12-29
+
+**Implemented; reviewed by a separate AI reviewer started by this session (Reviews 21 to 25). CI pending. Migrations `20261230090000` and `20261230100000` are not on any managed database and must be applied before the backend that uses them.**
+
+- **Subscription events out of order.** A change is now saved from what Stripe says at that moment, then checked again after saving, for workspaces and partners. What counts is decided from all of the customer's subscriptions, so a late "active" can't bring back a cancelled plan, a late checkout can't undo an upgrade, and an old plan ending can't cancel a new one. With two paid subscriptions the newer one counts and a platform admin is alerted. If Stripe can't be read, nothing is saved and Stripe sends the event again. Two reviews refused earlier versions; every case they reproduced is now a test. **Open:** a workspace that pays through two different Stripe customers can look cancelled until the older plan's next event.
+- **Held and refund-due run charges** are listed for platform admins on the commercial accounts page until one of them records a decision. That moves no money and changes no usage; their note is kept with the decision and isn't shown to the customer (migration `20261230100000`). **Open:** no named person is responsible for them yet; the founder must name one.
+- **A rename by the directory** now saves whose sign-in the old email was, so turning the person off later still removes them. **Open:** someone who joins under the old address after the rename isn't matched, and an entry corrected from one person's address to another's still removes the first person if the directory has no entry of their own.
+- **Payments and membership.** A payment no longer changes who belongs to a workspace or owns it, and the unused checkout for people without an account is gone. If such a payment still arrives, it changes no workspace and a platform admin is alerted. **Open:** any member can still start or replace the plan of their own workspace, while the billing portal needs the billing permission. A marketplace add-on paid monthly no longer replaces the workspace's plan. **Open:** cancelling such an add-on doesn't yet end access to it.
+- The three runs named in the brief of 2026-12-29 (52403050788, 52401971702, 52401569647) all passed and are recorded above. They were not repeated.
+
+### M3-04: speed after the first improvement · 2026-12-29
+
+**Before:** [run 52408195193](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52408195193) on `8fdbd285` / `0e737041`, [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52408195193/artifacts/18098179817). **After:** [run 52412003582](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52412003582) on `4b6ee229`, [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52412003582/artifacts/18101590378). Same schedule, same stand-ins, nothing timed out. The largest delay was between the first action and its verified result, where Freshservice calls waited one by one.
+
+| Seconds, p50 alone → beside a busy workspace | Before | After |
+|---|---|---|
+| First action → verified result (n=6) | 6.78 → 7.00 | **2.77 → 2.98** |
+| All machine time for approved work (n=6) | 7.39 → 7.79 | **3.42 → 3.79** |
+| Approval → first action (n=6) | 0.07 → 0.08 | 0.08 → 0.07 |
+| Simple text, first useful | 1.41 → 1.47 | 1.42 → 1.48 |
+| Text with evidence, first useful | 2.99 → 3.12 | 3.00 → 3.12 |
+| Synthetic Voice, first useful audio | 1.66 → 1.78 | 1.68 → 1.80 |
+
+- **Not better:** Voice beside a busy workspace got worse at p95 (1.81 → 2.15 s) and one approved action began after 0.45 s (0.09 before). The cause isn't proven.
+- **Measured, not scored.** The proposed limits still need the founder's approval. Stand-ins prove nothing about real providers, devices or playback. The 300 ms audible interruption stays NOT PASSED.
+- **Next:** model time is now most of a reply (1.7 of 2.0 s for simple text over five calls, 3.0 of 3.5 s with evidence over eight).
+
+### M3-01: launch-load trials. NOT PASSED · 2026-12-29
+
+The founder's target of 2026-12-28, at 3 minutes instead of an hour.
+
+| Trial | Commit | Result |
+|---|---|---|
+| 1 | — | Set-up failure in the runner (package index) |
+| [2](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52409842726) | `ec353b18` | FAIL. Quiet workspace 2.64× slower beside the burst; 200 errors made by the test itself |
+| [3](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52412376926) | `f8c0bdf7` | Set-up failure in the test's data |
+| [4](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52413697964), [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52413697964/artifacts/18101345334) | `833161d6` | **FAIL on one of eleven checks.** Quiet workspace 4.02× slower (p95 48 → 193 ms, p99 54 → 523 ms). The limit is 1.5× |
+
+- **Passed in trial 4:** the schedule was kept (all 2,785 requests sent and answered); no errors; 273 of 273 runs finished; 36 changes with 36 receipts; every run charged once; no workspace saw another; reads within 0.5 / 1.5 s; approval to first step p95 0.09 s.
+- **Cause, measured:** the server's one main loop was frozen for 9.4 s in the two-minute burst. 5.6 s of that was saving memories after a chat reply, which waits for an outside call; most of the rest was audit writes during chats.
+- **Changed, not yet measured:** those calls now run in the existing I/O threads. Audit rows are kept even if the chat is cancelled while they wait. **Watch:** a slow embedding provider now shares those 32 threads with context reads, and the database doesn't itself stop two current memories under one key; today only add-only memories are saved here. **Next:** trial 5 on the pushed commit, then the full hour.
+
+### CI on `43c7a7aa` · 2026-12-29
+
+[Full backend regression 52411961178](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52411961178): **PASS**, all ten parts and the MSP stack. The provider sandbox stayed skipped, as recorded in the release order. It doesn't cover the changes above.
