@@ -98,6 +98,7 @@ def test_replayed_inbox_delivery_does_not_repeat_optional_channels(monkeypatch):
     db = Memory()
     monkeypatch.setattr(prefs, "channel_enabled", lambda *_: True)
     monkeypatch.setattr(prefs, "held_by_quiet_hours", lambda *_: False)
+    monkeypatch.setattr(emitter, "_still_belongs", lambda *_: True)
     callbacks = []
     for name in ("_send_email_if_configured", "_send_slack_dm_if_configured", "_publish_live_notification", "_record_connector_activity"):
         callback = Mock()

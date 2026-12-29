@@ -39,6 +39,10 @@ DEFAULT_EVENT_PREFERENCES: dict[str, dict[str, bool]] = {
 }
 
 
+# The other ways a run can end follow what the person chose for "run completed".
+_SAME_SETTING_AS = dict.fromkeys(("run_cancelled", "run_flagged_for_review", "run_verification_inconclusive"), "run_completed")
+
+
 def _pref_key(event_type: str, channel: str) -> str:
     return f"{channel}_{event_type}"
 
@@ -94,8 +98,9 @@ def channel_enabled(
     channel: str,
 ) -> bool:
     prefs = load_user_notification_preferences(client, org_id, user_id)
-    key = _pref_key(event_type, channel)
-    return bool(prefs.get(key, default_preferences_payload().get(key, True)))
+    key = _pref_key(_SAME_SETTING_AS.get(event_type, event_type), channel)
+    # Slack only where someone switched it on, so never for an event that has no setting.
+    return bool(prefs.get(key, default_preferences_payload().get(key, channel != "slack")))
 
 
 def structured_preferences(stored: dict[str, Any] | None) -> dict[str, dict[str, bool]]:

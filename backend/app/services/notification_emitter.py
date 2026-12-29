@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from app.core.safe_dict import safe_normalize_stored_dict
 
@@ -59,6 +60,7 @@ CANONICAL_EVENT_TYPES: frozenset[str] = frozenset(
 
 _EVENT_TYPE_ALIASES: dict[str, str] = {
     "assignment_created": "assignment_changed",
+    "approval_delegated": "approval_needed",  # To the person it was handed to, it is one waiting for them.
     # Agent lifecycle aliases → canonical Module A / bell types
     "agent_started": "run_started",
     "agent_discovery": "task_completed",
@@ -109,7 +111,11 @@ def _resolve_entity_ref(entity_ref: dict[str, Any] | None) -> dict[str, Any]:
 
 # Preference-only events stored under an existing notifications.type value, so
 # no constraint change is needed; channel routing still uses the event name.
-_ROW_TYPES: dict[str, str] = {"source_attention": "system", "weekly_summary": "system"}
+_ROW_TYPES: dict[str, str] = {
+    "source_attention": "system", "weekly_summary": "system",
+    # The table refuses these names, so nobody was told that a run was cancelled, needs a look or isn't confirmed yet.
+    "run_cancelled": "system", "run_flagged_for_review": "system", "run_verification_inconclusive": "system",
+}
 
 
 def _insert_notification_row(
@@ -122,6 +128,7 @@ def _insert_notification_row(
     body: str,
     entity_ref: dict[str, Any],
     delivery_id: str | None = None,
+    late_since: str | None = None,
 ) -> tuple[str | None, bool]:
     entity_id = entity_ref.get("entity_id")
     if entity_id is not None and not _is_uuid(entity_id):
@@ -138,6 +145,7 @@ def _insert_notification_row(
         "entity_id": entity_id,
         "is_read": False,
         "is_archived": False,
+        **({"is_read": event_type != "run_failed", "created_at": late_since} if late_since else {}),
     }
     try:
         if delivery_id:
@@ -216,25 +224,30 @@ def _publish_live_notification(
     user_id: str,
     notification_id: str,
     event_type: str,
-    title: str,
-    body: str,
-    entity_ref: dict[str, Any],
 ) -> None:
-    from app.services.notification_live_bus import publish
+    from app.services.notification_live_bus import tell
 
-    publish(
-        org_id,
-        user_id,
-        {
-            "id": notification_id,
-            "type": event_type,
-            "title": title,
-            "body": body,
-            "entity_type": entity_ref.get("entity_type"),
-            "entity_id": entity_ref.get("entity_id"),
-            "url": entity_ref.get("result_url"),
-        },
-    )
+    tell(org_id, user_id, notification_id, "new", event_type)
+
+
+def _is_old_news(happened_at: str | None) -> bool:
+    try:
+        at = datetime.fromisoformat(str(happened_at).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return datetime.now(UTC) - (at if at.tzinfo else at.replace(tzinfo=UTC)) > timedelta(days=1)
+
+
+def _still_belongs(client: Any, org_id: str, user_id: str) -> bool:
+    """Who may enter the workspace, as at sign-in. If that can't be read, nothing is sent outside."""
+    from app.auth.platform_admin import is_platform_admin
+    from app.services.org_membership import list_member_org_ids
+
+    try:
+        return str(org_id) in list_member_org_ids(client, user_id) or is_platform_admin(client, user_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("membership not read before sending outside: %s", type(exc).__name__)
+        return False
 
 
 def emit_notification(
@@ -249,10 +262,15 @@ def emit_notification(
     channel_hints: dict[str, bool] | None = None,
     email_context: dict[str, Any] | None = None,
     delivery_id: str | None = None,
+    happened_at: str | None = None,
 ) -> str | None:
-    """Persist a notification durably, then optionally trigger ephemeral channels."""
+    """Persist a notification durably, then optionally trigger ephemeral channels.
+
+    What happened over a day ago is kept in the history under its own date and announced nowhere; only a failure is left unread.
+    """
     if not org_id or not user_id:
         return None
+    late_since = happened_at if _is_old_news(happened_at) else None
 
     hints = dict(channel_hints or {})
     canonical_type = normalize_event_type(event_type)
@@ -265,11 +283,11 @@ def emit_notification(
         event_type=canonical_type,
         title=title,
         body=body,
-        entity_ref=ref, delivery_id=delivery_id,
+        entity_ref=ref, delivery_id=delivery_id, late_since=late_since,
     )
     if notification_id is None:
         return None
-    if not created:
+    if not created or late_since:
         # Core inbox effect exists. Do not repeat best-effort external channels.
         return notification_id
 
@@ -290,6 +308,11 @@ def emit_notification(
         )
         email_allowed = False
         slack_allowed = False
+
+    # A run can end after the person who started it was removed. The inbox asks who may enter; email and Slack must too.
+    if ((slack_allowed and hints.get("slack", True)) or (email_allowed and hints.get("email"))) and not _still_belongs(client, org_id, user_id):
+        logger.info("email and slack skipped, not a member notification_id=%s", notification_id)
+        email_allowed = slack_allowed = False
 
     # Slack is opt-in per event in Settings > Notifications; it never sends
     # unless the person switched it on, so no caller hint is needed.
@@ -328,9 +351,6 @@ def emit_notification(
             user_id=user_id,
             notification_id=notification_id,
             event_type=canonical_type,
-            title=title,
-            body=body,
-            entity_ref=ref,
         )
 
     _record_connector_activity(
@@ -516,6 +536,7 @@ def create_user_notification(
     entity_type: str | None = None,
     entity_id: str | None = None,
     channel_hints: dict[str, bool] | None = None,
+    delivery_id: str | None = None,
 ) -> str | None:
     """Backward-compatible wrapper — prefer emit_notification for new call sites."""
     return emit_notification(
@@ -531,4 +552,5 @@ def create_user_notification(
             "result_url": url,
         },
         channel_hints=channel_hints,
+        delivery_id=delivery_id,
     )

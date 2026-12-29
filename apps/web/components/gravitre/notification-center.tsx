@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { TOUCH_ICON_BUTTON } from "@/lib/design-system"
 import { notificationsApi } from "@/lib/api"
+import { listenForNotifications } from "@/lib/notification-stream"
 import { useAuth } from "@/lib/auth-context"
 import type { Notification as ApiNotification, NotificationType } from "@/types/api"
 import { 
@@ -114,6 +115,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     // 60s (was 15s): every poll is a backend round trip on every open tab.
     { refreshInterval: 60_000, revalidateOnFocus: true }
   )
+
+  // News reaches the bell at once; the minute above is what remains if this connection is down.
+  const userId = user?.id
+  useEffect(() => (userId ? listenForNotifications(() => void mutate()) : undefined), [userId, mutate])
 
   const notifications = useMemo(
     () => (data?.notifications ?? []).map(mapApiNotification),

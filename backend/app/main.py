@@ -536,8 +536,10 @@ async def lifespan(app: FastAPI):
     start_access_news(_get_settings_lifespan().redis_url)
     from app.core.memory_cleanup import set_startup_objects_aside
     set_startup_objects_aside()
+    from app.services.notification_live_bus import let_go_when_told_to_stop
     try:
-        yield
+        with let_go_when_told_to_stop():
+            yield
     finally:
         from app.core.off_loop import finish_kept_work
         await finish_kept_work()

@@ -569,6 +569,7 @@ def _emit_notification(
         entity_ref=verified.as_entity_ref(run_id=event.run_id),
         channel_hints=dict(event.channel_hints or {"bell": True, "email": False}),
         email_context=event.email_context,
+        happened_at=event.timestamp,
         **({"delivery_id": outcome_delivery_id(event.org_id, event.run_id, status, "notification")}
            if event.persist_run and event.run_id else {}),
     )

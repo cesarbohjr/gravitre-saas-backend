@@ -1,7 +1,7 @@
-"""Tells every other server process when somebody's access or a workspace changed.
+"""Tells every other server process when somebody's access, a workspace or a person's notifications changed.
 
 Each process remembers who may enter which workspace for some seconds (org_context_cache.py), and forgets it at once when
-it makes the change itself. This carries the same news to the other processes through one Redis stream. A process that
+it makes the change itself. This carries the same news to the other processes through Redis. A process that
 hasn't heard from Redis for ``SILENT_S`` stops using what it remembers and asks the database, until it is back in touch
 and has forgotten everything. Without REDIS_URL there must be only one process, as before; nothing here runs then.
 """
@@ -18,6 +18,7 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 STREAM, KEEP = "gravitre:access-news", 10_000
+BELLS = "gravitre:bell-news"  # Its own stream: there are many more of these, and they must not push an access change out.
 SILENT_S = 2.0
 _WAIT_MS = 500
 _ME = uuid4().hex
@@ -35,6 +36,13 @@ def _forget(what: str, one: str) -> None:
         org_state_cache.forget_org_here(one)
     elif what == "org-members":
         org_context_cache.forget_org_members_here(one)
+    elif what == "bell":  # Nothing to forget: their open devices may be connected here.
+        from app.services.notification_live_bus import heard
+
+        try:
+            heard(one)
+        except Exception as exc:  # noqa: BLE001 - one bad message about a bell must not cost touch over access
+            logger.warning("bell news not understood: %s", type(exc).__name__)
 
 
 def _forget_everything() -> None:
@@ -56,15 +64,17 @@ class _Listener:
         while not self.stopped.is_set():
             try:
                 with redis.from_url(self.url, decode_responses=True, socket_connect_timeout=1, socket_timeout=_WAIT_MS / 1000 + 1) as line:
-                    latest = line.xrevrange(STREAM, count=1)
-                    last = latest[0][0] if latest else "0-0"
+                    last = {}
+                    for stream in (STREAM, BELLS):
+                        latest = line.xrevrange(stream, count=1)
+                        last[stream] = latest[0][0] if latest else "0-0"
                     _forget_everything()  # After noting the place, so nothing said from here on is missed.
                     if not in_touch:
                         logger.info("access_news back in touch")
                     in_touch, self.heard_at = True, time.monotonic()
                     while not self.stopped.is_set():
-                        for _stream, news in line.xread({STREAM: last}, count=500, block=_WAIT_MS) or []:
-                            for last, said in news:
+                        for stream, news in line.xread(last, count=500, block=_WAIT_MS) or []:
+                            for last[stream], said in news:
                                 if said.get("by") != _ME:
                                     _forget(str(said.get("what")), str(said.get("id")))
                         self.heard_at = time.monotonic()
@@ -80,7 +90,7 @@ def tell_other_processes(what: str, one: str) -> None:
     if _listener is None:
         return
     try:
-        _listener.out.xadd(STREAM, {"by": _ME, "what": what, "id": one}, maxlen=KEEP, approximate=True)
+        _listener.out.xadd(BELLS if what == "bell" else STREAM, {"by": _ME, "what": what, "id": one}, maxlen=KEEP, approximate=True)
     except Exception as exc:  # noqa: BLE001 - the others lose touch too, or wait out their own few seconds
         logger.warning("access_news not sent what=%s id=%s error=%s", what, one, type(exc).__name__)
 

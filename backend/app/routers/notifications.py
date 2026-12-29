@@ -22,6 +22,8 @@ from app.services.notification_preference_service import (
     structured_preferences,
 )
 
+from app.services.notification_live_bus import tell
+
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
 
@@ -64,12 +66,12 @@ async def stream_notifications(
     _user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
 ) -> StreamingResponse:
-    """SSE fanout for live bell push while a session is connected."""
+    """Says when the caller's notifications change, on any device or server process. They then read the list again."""
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     user_id = _user["user_id"]
 
-    from app.services.notification_live_bus import subscribe, unsubscribe
+    from app.services.notification_live_bus import STOPPING, subscribe, unsubscribe
 
     async def event_generator():
         queue = subscribe(org_id, user_id)
@@ -81,6 +83,8 @@ async def stream_notifications(
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
                     continue
+                if payload is STOPPING:
+                    return
                 yield f"event: notification\ndata: {json.dumps(payload)}\n\n"
         finally:
             unsubscribe(org_id, user_id, queue)
@@ -179,6 +183,7 @@ def mark_read(
         .eq("org_id", org_id)
         .eq("user_id", user_id)
     )
+    tell(org_id, user_id, notification_id, "read")
     return {"ok": True}
 
 
@@ -199,6 +204,7 @@ def mark_all_read(
         .eq("user_id", user_id)
         .eq("is_read", False)
     )
+    tell(org_id, user_id, None, "read")
     return {"ok": True}
 
 
@@ -220,6 +226,7 @@ def archive_notification(
         .eq("org_id", org_id)
         .eq("user_id", user_id)
     )
+    tell(org_id, user_id, notification_id, "archived")
     return {"ok": True}
 
 
@@ -241,6 +248,7 @@ def delete_notification(
         .eq("org_id", org_id)
         .eq("user_id", user_id)
     )
+    tell(org_id, user_id, notification_id, "deleted")
     return {"ok": True}
 
 

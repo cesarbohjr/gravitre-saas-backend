@@ -6,14 +6,20 @@ either server, and the messenger between them (Redis) goes away and comes back.
 """
 from __future__ import annotations
 
+import json
+import re
+import socket
 import subprocess
+import threading
 import time
 
 import __main__ as j
+import httpx
 import psycopg
 import redis
 
 ROUNDS, AT_ONCE_S = 10, 0.5
+EACH_LISTENS = 2  # A server and its worker process both hear the messenger.
 PAGES = ("/api/approvals", "/api/workflows")
 
 
@@ -29,7 +35,7 @@ def change(base: str, who: dict, org: str) -> int:
 
 def in_touch(line) -> bool:
     try:
-        return len([c for c in line.client_list() if c["cmd"].split("|")[0] == "xread"]) >= 2
+        return len([c for c in line.client_list() if c["cmd"].split("|")[0] == "xread"]) >= 2 * EACH_LISTENS
     except redis.ConnectionError:
         return False
 
@@ -66,6 +72,112 @@ def refused_after(base: str, who: dict, org: str) -> dict:
     return {"still_let_in": let_in, "last_let_in_s": round(last, 3), "then": ask(base, who, org)}
 
 
+class Device:
+    """An open page's connection to one server: what it is told, without the notification's content."""
+
+    def __init__(self, base: str, who: dict, org: str) -> None:
+        self.heard, self.status, self.answer = [], None, None
+        self.thread = threading.Thread(target=self._listen, args=(base, who, org), daemon=True)
+        self.thread.start()
+        j.until("a device to connect", 15, lambda: self.status is not None)
+
+    def _listen(self, base: str, who: dict, org: str) -> None:
+        try:
+            with httpx.stream("GET", base + "/api/notifications/stream", timeout=40, trust_env=False,
+                              headers={"Authorization": "Bearer " + who["token"], "x-org-id": org}) as answer:
+                self.answer = answer
+                if answer.status_code != 200:
+                    self.status = answer.status_code
+                    return
+                for text in answer.iter_lines():
+                    if text == "event: connected":
+                        self.status = 200
+                    elif text.startswith("data: {") and text != "data: {}":
+                        self.heard.append(json.loads(text[6:]))
+        except (httpx.HTTPError, httpx.StreamError, OSError) as broke:
+            self.status = self.status or type(broke).__name__
+
+    def close(self) -> None:
+        """Gone at once, like a phone that lost its signal."""
+        self.answer.extensions["network_stream"].get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+        self.thread.join(10)
+        assert not self.thread.is_alive()
+
+    def told(self, change: str, one: str | None = None) -> int:
+        return sum(1 for said in list(self.heard) if said["change"] == change and one in (None, said["id"]))
+
+
+def inbox(base: str, who: dict, org: str) -> dict:
+    answer = j.http.get(base + "/api/notifications", headers={"Authorization": "Bearer " + who["token"], "x-org-id": org})
+    return answer.json() if answer.status_code == 200 else {"status": answer.status_code}
+
+
+def bell(owner: dict, org: str, first: str, second: str) -> None:
+    """A run done by the separate worker reaches each of its owner's devices once, and what one device does shows on the other."""
+    out = j.EVIDENCE["servers"]["bell"] = {}
+
+    def act(base: str, what: str, one: str) -> int:
+        return j.http.post(f"{base}/api/notifications/{one}/{what}", headers={"Authorization": "Bearer " + owner["token"], "x-org-id": org}).status_code
+
+    def done() -> set[str]:
+        logs = "".join((j.OUT / name).read_text(errors="replace") for name in ("api.log", "api2.log"))
+        return set(re.findall(r"workflow_worker_completed org_id=\S+ run_id=(\S+)", logs))
+
+    def ran() -> tuple[str, str]:
+        """A queued run, and the one notification it left."""
+        run = j.call("POST", "/api/workflows/execute", owner, org=org, body={"workflow_id": flow, "parameters": {}}, ok=(200, 201, 202)).json()["run_id"]
+        j.until("the worker to finish the run", 120, lambda: run in done())
+        saved = j.until("its notification", 20, lambda: j.rows("SELECT id::text, user_id::text, type FROM notifications WHERE org_id = %s AND entity_id = %s", org, run))
+        assert len(saved) == 1 and saved[0]["user_id"] == owner["id"] and saved[0]["type"] == "run_completed", saved
+        return run, saved[0]["id"]
+
+    flow = j.call("POST", "/api/workflows", owner, org=org, body={"name": "Note", "description": "Synthetic"}).json()["id"]
+    j.call("PUT", f"/api/workflows/{flow}/builder", owner, org=org, body={
+        "edges": [], "nodes": [{"id": "note", "type": "tool", "name": "Note", "config": {"step_type": "noop"}}]})
+    write("INSERT INTO approval_policies (org_id, workflow_id, required_approvals, run_types) VALUES (%s, %s, 0, '{execute}')", org, flow)
+    mate = joined(org, "mate")
+    laptop, phone, mates = Device(first, owner, org), Device(second, owner, org), Device(second, mate, org)
+    workers = subprocess.run(["pgrep", "-f", "workflow_worker_process"], capture_output=True, text=True).stdout.split()
+
+    run, one = ran()
+    j.until("both devices to hear", 10, lambda: laptop.told("new", one) and phone.told("new", one))
+    lists = [inbox(base, owner, org) for base in (first, second)]
+    out["a_queued_run"] = {"run": run, "notification": one, "worker_processes": len(workers), "laptop": list(laptop.heard), "phone": list(phone.heard),
+                           "unread": [x.get("unread_count") for x in lists], "teammate": [list(mates.heard), inbox(second, mate, org)]}
+    j.check("a_run_done_by_the_worker_reaches_each_device_once", len(workers) >= 2 and laptop.told("new") == phone.told("new") == 1
+            and all([n["id"] for n in x["notifications"]] == [one] and x["unread_count"] == 1 for x in lists), out["a_queued_run"])
+    j.check("nothing_about_it_reaches_a_teammate", not mates.heard and inbox(second, mate, org)["notifications"] == [], out["a_queued_run"]["teammate"])
+    j.check("a_device_is_told_which_and_not_what", all(set(said) == {"id", "change", "type"} for said in laptop.heard + phone.heard), laptop.heard)
+
+    act(first, "read", one)
+    j.until("the phone to hear it was read", 10, lambda: phone.told("read", one))
+    out["read_on_one"] = inbox(second, owner, org)
+    j.check("read_on_one_device_is_read_on_the_other", out["read_on_one"]["unread_count"] == 0 and out["read_on_one"]["notifications"][0]["is_read"], out["read_on_one"])
+
+    # The phone is away while another run ends. Coming back, it reads the saved list, and nothing is there twice.
+    phone.close()
+    heard = len(phone.heard)
+    _, two = ran()
+    back = Device(second, owner, org)
+    out["after_being_away"] = [n["id"] for n in inbox(second, owner, org)["notifications"]]
+    j.check("a_device_that_was_away_misses_nothing", out["after_being_away"] == [two, one] and len(phone.heard) == heard, out["after_being_away"])
+
+    dismissed = [act(second, "archive", one)]
+    j.until("the laptop to hear it was dismissed", 10, lambda: laptop.told("archived", one))
+    dismissed.append(act(first, "archive", one))
+    out["dismissed"] = [dismissed, *[[n["id"] for n in inbox(base, owner, org)["notifications"]] for base in (first, second)]]
+    j.check("dismissed_on_one_device_is_gone_from_both", out["dismissed"] == [[200, 200], [two], [two]], out["dismissed"])
+
+    j.check("and_never_twice", [laptop.told("new", one), laptop.told("new", two), back.told("new"), len(mates.heard)] == [1, 1, 0, 0], [laptop.heard, back.heard, mates.heard])
+
+    removed_through(first, owner, org, mate)
+    outsider = j.person("outsider")
+    out["not_a_member"] = [Device(second, who, org).status for who in (mate, outsider)] + [inbox(second, who, org) for who in (mate, outsider)]
+    j.check("the_removed_and_strangers_get_no_bell", out["not_a_member"] == [403, 403, {"status": 403}, {"status": 403}], out["not_a_member"])
+    for device in (laptop, back, mates):
+        device.close()
+
+
 def servers(stack) -> None:
     first, second = j.API, stack.start_second()
     line = redis.Redis(host="127.0.0.1", port=6399, decode_responses=True)
@@ -96,6 +208,8 @@ def servers(stack) -> None:
             [r["the_other"] for r in result["rounds"]])
     result["others"] = [ask(x, others, other) for x in (first, second)]
     j.check("another_workspace_goes_on_in_both", all(max(x) < 300 for x in result["others"]), result["others"])
+
+    bell(owner, org, first, second)
 
     # The messenger is gone. Nothing remembered may be used, so even a removal nobody is told about counts at once.
     away = joined(org, "away")

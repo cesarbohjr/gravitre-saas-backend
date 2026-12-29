@@ -3239,6 +3239,7 @@ Local tests: 164 database and master QA files. 1299 passed and 10 were skipped; 
 - **First run: FAIL, before any rollback.** [52435404367](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52435404367) on `05aa381a`. The drill was at fault, not the product: an approval waits for the app's answer, the drill held that answer back and waited for the approval first, so neither moved. The drill also assumed that a held approval keeps the queue waiting, which it doesn't. Now the approval waits in the background and another run keeps the worker busy while six wait. Nothing about rollback is proved yet.
 - **Second run: FAIL.** [52437723448](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52437723448) on `4d427e7d`. The test server had lost the queue's address (see M3-01), so the run meant to keep the worker busy was done inside the request. Fixed; the third run also proves that the older build was stopped in the same situation. Rollback was still unproved.
 - **Third run: PASS, all 16 checks.** [52440762699](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762699) on `3d99cd16`, [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52440762699/artifacts/18112561896). The queue step moved the six waiting runs once. No change was sent twice, no audit entry was lost (232, then 279), a removed reviewer stayed out, teammates' addresses stayed unreadable, the older website opened, coming forward again repeated nothing, and each run was charged once. **What it doesn't prove:** going back to what production runs today (`557be844`), which is older than the privacy rule for addresses. `20867a4b` is only a proposed fallback; it has never been deployed.
+- **Going back to what production runs today isn't supported once this release's database changes are applied.** Read from the code, not run. The deployed website's Team page asks the database for teammates' email addresses with the person's own access. The privacy change (`20261228180000`) closes that column; the page ignores the refusal, shows no names, and then can't change or remove people. Reopening the column is ruled out. The rest is compatible as far as reading shows: no table or column was removed, and the deployed worker reads the one list that `return_waiting_runs_to_one_list` fills. **So a release needs a fallback build made and kept ready beforehand**, `20867a4b` or newer. Before any database change is applied, the deployed build can simply stay.
 
 ### M3-04: speed after the first improvement · 2026-12-29
 
@@ -3395,6 +3396,35 @@ Matched at `05aa381a` by a separate read-only AI agent of this session. **None c
 | P1 | ECO-007 | A current list of the workflow files; CH-68 is the owner's decision |
 | P1 | DEC-009 | A privacy decision on message IDs, then a real readback |
 
+### M3A: who owns each stage of a request, and where its time goes · 2026-12-29
+
+One API process answers requests; queued runs go to a separate worker process (`WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED`). Times are from synthetic runs on CI with stand-ins for the model, speech and apps, on the builds named in M3-01 and M3-04. They say nothing about real providers.
+
+| Stage | Owner and code | What is authoritative | Depends on | Working or waiting |
+|---|---|---|---|---|
+| Typed input | Front: `apps/web/lib/fetcher.ts`, `app/api/*` | The signed-in session and chosen workspace | Vercel, API | Browser time isn't measured |
+| Spoken input and playback | Voice: `services/pipecat_voice` | The committed transcript, never an interim one | Speech services | Simple first useful audio 1.68 s p50, mostly the model. Playback and the 300 ms interruption aren't proven |
+| Who may do this | Core: `auth/dependencies.py`, `auth/access_news.py` | `organization_members` | Database, Redis | Remembered 20 s, forgotten in every process when changed |
+| Routing, evidence, plan | Nexus: `operators/agent_intelligence.py` | Saved Goal and its revision | Model, connectors, database | Simple text: 1.7 of 2.0 s is the model, five calls. With evidence: 3.0 of 3.5 s, eight calls. Up to 199 database calls a chat |
+| Approval | Core: `routers/workflows.py`, `workflows/repository.py` | `approvals` and the frozen revision | A person | Human time kept apart. Approval → first step 95 ms p95 |
+| Queue | Core: `workers/workflow_queue.py` | Redis lists, one per workspace, taken in turns | Redis | Waiting 0.12 s p95 (4.0 s before) |
+| Doing a run | Core: `workers/workflow_worker_process.py` | `workflow_runs`, `workflow_steps`; one owner per run | Database, connectors | Beside the API, not in it |
+| Connector action | Integration: `services/tool_registry.py`, write receipts | The receipt, one per approved change | The app, its rate limit | First action → verified result 2.77 s p50, 6.78 before |
+| Verification | Core: outcome checks, `services/stale_run_recovery.py` | The app's own record, read back | The app | A late answer is held or read again, never sent again |
+| Telling people | Core: `services/notification_emitter.py`, `notification_live_bus.py` | `notifications` | Database, Redis | See the next entry |
+| Reading pages | Core: progress and list routes | Database | Database, API processor | 20.1 ms mean alone, 29.7 beside a burst: more than half is waiting for database answers |
+
+**Dominant delays:** the model for replies; the API's one processor core for pages beside a busy workspace.
+
+### M3A: one notification, the same on every device · 2026-12-29
+
+**Implemented on the existing path. OPEN: no CI yet, and not everything the plan asks for.** `emit_notification` stays the only place that decides; the `notifications` table stays the only record.
+
+- **What was wrong.** News travelled only inside one server process, so a run finished by the separate worker never reached an open page. The website didn't listen anyway; it asked once a minute. Reading or dismissing on one device wasn't told to the others. The table refused three kinds of notice, so nobody was told that a run was cancelled, needs a look, or **isn't confirmed yet**, nor the person a decision was handed to. Someone removed while their run was going would still get its result by email or Slack. The same proactive signal was saved again on every chat.
+- **Now.** A saved, read, dismissed or deleted notification is told to the person's open devices through any server process. The message holds only which record changed; each device reads the record where access is checked. Email and Slack go only to people who still belong. An unconfirmed result says so and is never called completed. A signal is saved once a day per person. What ended over a day ago goes to the history under its own date and announces nothing. Slack is never used for an event nobody switched it on for.
+- **Tests** (reviewed three times by a separate AI reviewer started by this session; six defects it found are fixed)**:** real Redis and a second process, a real server stopped with a bell open, and 12,000 bells beside one access removal. The two-server journey now also runs a queued run on the separate worker with two devices, a teammate, a removed member and a stranger; **not yet run in CI.**
+- **Still open:** a signal shown end to end in the two-server journey; operators' alerts still go by mail only; approval notices have no stable identity of their own, so a repeated request could show twice; spoken notices (M3C). Push, real devices and in-car are not claimed.
+
 ### M3A, M3B and M3C added to the Master Plan
 
-The founder's directions of 2026-12-29 (`56737d91` to `5190efd7`) are **OPEN / NOT PASSED**. The speed work and load trials above count toward M3A only on their own commits. M3B and M3C build on M3A, and none of them has been scored.
+The founder's directions of 2026-12-29 (`56737d91` to `5190efd7`) are **OPEN / NOT PASSED**. The speed work and load trials above count toward M3A only on their own commits. M3B and M3C build on M3A, and none of them has been scored. The platform-wide audit added in `34723308` (coverage, function and usability, with two passes on one build) is **OPEN, not started**; it will reuse the Playwright suite and the 12 M2 journeys, starting with one Goal journey and one Intelligence journey on the pinned M3A build.

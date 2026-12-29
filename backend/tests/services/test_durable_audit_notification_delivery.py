@@ -86,6 +86,7 @@ class TestDurableOutcomeChannels(unittest.TestCase):
             "_send_email_if_configured", "_send_slack_dm_if_configured",
             "_publish_live_notification", "_record_connector_activity",
         )]
+        patch.object(emitter, "_still_belongs", return_value=True).start()
 
     def test_replayed_audit_is_single_dual_write(self):
         for _ in range(2):

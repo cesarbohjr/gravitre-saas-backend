@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
@@ -194,6 +196,8 @@ class ProactiveGuidanceService:
                         body=rec.recommendation[:500],
                         url="/connectors",
                         entity_type="connector",
+                        # Every chat turn finds the same signal again; a person hears of it once a day.
+                        delivery_id=str(uuid5(NAMESPACE_URL, f"gravitre:signal:{org_id}:{user_id}:{rec.signal_id}:{rec.recommendation}:{datetime.now(timezone.utc).date()}")),
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("proactive_operator_notify_skipped error=%s", exc)
