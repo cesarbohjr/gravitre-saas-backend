@@ -406,22 +406,27 @@ async def lifespan(app: FastAPI):
         start_isolated_workflow_worker, stop_isolated_workflow_worker,
     )
 
+    from app.schedulers.startup_plan import jobs_run_here, learning_scheduler_plan
+
+    here = jobs_run_here()
+    if not here:
+        logger.info("background jobs are off in this process: it answers requests only")
     temporal_host = (os.environ.get("TEMPORAL_HOST") or "").strip()
     use_temporal = bool(temporal_host)
 
-    app.state.usage_sync_task = start_usage_sync_scheduler()
-    app.state.knowledge_sync_task = start_knowledge_sync_scheduler()
-    app.state.source_sync_task = start_source_sync_scheduler()
+    app.state.usage_sync_task = start_usage_sync_scheduler() if here else None
+    app.state.knowledge_sync_task = start_knowledge_sync_scheduler() if here else None
+    app.state.source_sync_task = start_source_sync_scheduler() if here else None
     from app.services.intelligence_overview_sweep_worker import start_overview_sweep_worker
-    app.state.intelligence_overview_sweep_task = start_overview_sweep_worker()
-    app.state.workflow_schedule_task = start_workflow_schedule_scheduler()
-    app.state.connector_health_task = start_connector_health_scheduler()
-    app.state.workflow_failure_prediction_task = start_workflow_failure_prediction_scheduler()
-    app.state.capability_marketplace_sync_task = start_capability_marketplace_sync_scheduler()
-    from app.schedulers.startup_plan import learning_scheduler_plan
-
+    app.state.intelligence_overview_sweep_task = start_overview_sweep_worker() if here else None
+    app.state.workflow_schedule_task = start_workflow_schedule_scheduler() if here else None
+    app.state.connector_health_task = start_connector_health_scheduler() if here else None
+    app.state.workflow_failure_prediction_task = start_workflow_failure_prediction_scheduler() if here else None
+    app.state.capability_marketplace_sync_task = start_capability_marketplace_sync_scheduler() if here else None
     learning_plan = learning_scheduler_plan(use_temporal=use_temporal)
-    if use_temporal:
+    if not here:
+        app.state.temporal_worker_task = None
+    elif use_temporal:
         logger.info(
             "Temporal enabled — company intelligence and marketplace installs use "
             "durable workflows; memory promotion + outcome measurement stay on the "
@@ -438,34 +443,34 @@ async def lifespan(app: FastAPI):
         )
         app.state.temporal_worker_task = None
     app.state.company_intelligence_task = (
-        start_company_intelligence_scheduler() if learning_plan["company_intelligence"] else None
+        start_company_intelligence_scheduler() if here and learning_plan["company_intelligence"] else None
     )
     # Sole periodic driver of Play measurement / objective replanning
     # (measure_outcomes_due) in BOTH modes — see app/schedulers/startup_plan.py.
     app.state.memory_promotion_task = (
-        start_memory_promotion_scheduler() if learning_plan["memory_promotion"] else None
+        start_memory_promotion_scheduler() if here and learning_plan["memory_promotion"] else None
     )
     # N-13: best-effort column existence check; background, never blocks or fails startup.
     from app.core.schema_check import start_startup_schema_check
 
     app.state.schema_check_task = start_startup_schema_check()
     # Standing investigators: asyncio tick (Temporal-friendly service entry also available).
-    app.state.standing_investigator_task = start_standing_investigator_scheduler()
-    app.state.ops_notifications_task = start_ops_notifications_scheduler()
+    app.state.standing_investigator_task = start_standing_investigator_scheduler() if here else None
+    app.state.ops_notifications_task = start_ops_notifications_scheduler() if here else None
     # Phase 2A outbox relay; returns None unless DOMAIN_EVENT_RELAY_ENABLED=true.
-    app.state.domain_event_relay_task = start_domain_event_relay_scheduler()
+    app.state.domain_event_relay_task = start_domain_event_relay_scheduler() if here else None
     # Phase 2C retention prune; returns None unless KNOWLEDGE_RETENTION_PRUNE_ENABLED=true.
-    app.state.knowledge_retention_task = start_knowledge_retention_scheduler()
+    app.state.knowledge_retention_task = start_knowledge_retention_scheduler() if here else None
     # Audit/telemetry retention; returns None while AUDIT_RETENTION_DAYS and
     # TELEMETRY_RETENTION_DAYS are 0 (keep forever). Dry run unless AUDIT_RETENTION_DRY_RUN=false.
-    app.state.audit_retention_task = start_audit_retention_scheduler()
-    app.state.operator_alert_task = start_operator_alert_scheduler()
-    app.state.cache_erasure_task = start_cache_erasure_scheduler()
+    app.state.audit_retention_task = start_audit_retention_scheduler() if here else None
+    app.state.operator_alert_task = start_operator_alert_scheduler() if here else None
+    app.state.cache_erasure_task = start_cache_erasure_scheduler() if here else None
     # Daily per-org storage snapshot; returns None unless STORAGE_METER_ENABLED=true.
-    app.state.storage_meter_task = start_storage_meter_scheduler()
-    app.state.prediction_labeling_task = start_prediction_labeling_scheduler()
-    app.state.stale_run_recovery_task = start_stale_run_recovery_scheduler()
-    app.state.write_recovery_task = start_write_recovery_scheduler()
+    app.state.storage_meter_task = start_storage_meter_scheduler() if here else None
+    app.state.prediction_labeling_task = start_prediction_labeling_scheduler() if here else None
+    app.state.stale_run_recovery_task = start_stale_run_recovery_scheduler() if here else None
+    app.state.write_recovery_task = start_write_recovery_scheduler() if here else None
     # Customer ingestion stays inert until source lifecycle is enforced; log what is held back.
     try:
         from app.config import get_settings as _ingestion_settings
@@ -474,11 +479,11 @@ async def lifespan(app: FastAPI):
         log_ingestion_interlock(_ingestion_settings())
     except Exception as exc:  # noqa: BLE001
         logger.warning("customer_ingestion_interlock_check_failed error=%s", type(exc).__name__)
-    app.state.entity_behavior_signals_task = start_entity_behavior_signals_scheduler()
+    app.state.entity_behavior_signals_task = start_entity_behavior_signals_scheduler() if here else None
     # Phase 2D indexing pilot; returns None unless RAG_WORKER_PILOT_ENABLED=true with org ids.
-    app.state.rag_ingest_pilot_task = start_rag_ingest_pilot_scheduler()
-    app.state.memory_expiration_task = start_memory_expiration_scheduler()
-    app.state.cache_warming_task = start_cache_warming_scheduler()
+    app.state.rag_ingest_pilot_task = start_rag_ingest_pilot_scheduler() if here else None
+    app.state.memory_expiration_task = start_memory_expiration_scheduler() if here else None
+    app.state.cache_warming_task = start_cache_warming_scheduler() if here else None
 
     async def _warm_unified_tool_embeds() -> None:
         from app.config import get_settings
@@ -528,9 +533,9 @@ async def lifespan(app: FastAPI):
         _warm_voice_perceive_tts()
     )
 
-    app.state.agent_job_task = start_agent_job_worker()
-    app.state.workflow_run_task = start_workflow_run_worker()
-    app.state.isolated_workflow_worker_task = start_isolated_workflow_worker()
+    app.state.agent_job_task = start_agent_job_worker() if here else None
+    app.state.workflow_run_task = start_workflow_run_worker() if here else None
+    app.state.isolated_workflow_worker_task = start_isolated_workflow_worker() if here else None
     _log_billing_startup_config()
     from app.auth.access_news import start_access_news, stop_access_news
     start_access_news(_get_settings_lifespan().redis_url)

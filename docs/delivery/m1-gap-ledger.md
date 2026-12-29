@@ -3425,6 +3425,27 @@ One API process answers requests; queued runs go to a separate worker process (`
 - **Tests** (reviewed three times by a separate AI reviewer started by this session; six defects it found are fixed)**:** real Redis and a second process, a real server stopped with a bell open, and 12,000 bells beside one access removal. The two-server journey now also runs a queued run on the separate worker with two devices, a teammate, a removed member and a stranger; **not yet run in CI.**
 - **Still open:** a signal shown end to end in the two-server journey; operators' alerts still go by mail only; approval notices have no stable identity of their own, so a repeated request could show twice; spoken notices (M3C). Push, real devices and in-car are not claimed.
 
+**Proved by a real run, 2026-12-29:** [two servers 52452711970](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52452711970) on `1f327ee5`, tree `7810c97f`: **PASS, 17 checks.** A queued run done by the separate worker reached two devices on two servers once each; a teammate, a stranger and a removed member got nothing; reading and dismissing on one showed on the other; a device that was cut off missed nothing and got nothing twice. The devices are simulated, so this says nothing about push, a phone or a car.
+
+### M3A load, trial 13: six runs side by side · 2026-12-29 · STILL OVER THE LIMIT
+
+[Run 52450774581](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52450774581), commit `8df29d46`, tree `e1c7faf5`. Same script, clock, fixtures, Redis, queue fail-closed and separate worker in all six; only `backend/app` differs (before: `06a789e3`). 960 quiet reads per condition, three minutes each.
+
+| Run | Alone p95 / p99 | Beside the busy one p95 / p99 | Ratio (limit 1.50) | API cores in the burst |
+|---|---|---|---|---|
+| Before 1 | 55 / 63 ms | 100 / 154 ms | 1.82 | 0.52 |
+| Before 2 | 43 / 45 ms | 66 / 93 ms | 1.53 | 0.39 |
+| Before 3 | 52 / 59 ms | 105 / 164 ms | 2.02 | 0.53 |
+| After 1 | 48 / 54 ms | 84 / 116 ms | 1.75 | 0.43 |
+| After 2 | 41 / 46 ms | 63 / 103 ms | 1.54 | 0.35 |
+| After 3 | 40 / 41 ms | 55 / 78 ms | 1.38 | 0.33 |
+
+Mean 1.79 before, 1.56 after. The idle side got quicker too (50 to 43 ms), so the ratio wasn't bought there. **Every other mark passed in all six**, including every queued run done by the separate worker and work going on after that worker was killed inside a run. One of the three "after" runs is within the limit; that isn't a pass.
+
+**What is left is the wait for the one Python process.** Asked from outside the API, the database answers as quickly in the burst (2.5 ms median both times). Inside the API the same reads wait 1.7 times as long, because the answer is there and the thread has to wait for the interpreter that chats are using. Ruled out here: a shorter thread switch interval (no difference, 0.5 to 5 ms), and reading a chat's repeated settings once (about 17 of 178 calls are safe to share, some 4% of the processor).
+
+**Next, trial 14:** the same commit with one and with two API processes. `GRAVITRE_BACKGROUND_JOBS=off` keeps every background job and the queue's worker out of the second, so nothing scheduled runs twice. It is off nowhere by default, and nothing is deployed. If two processes help, what one process still keeps only in its own memory has to be shared before that can be a release setting.
+
 ### CI on `06a789e3` and `8df29d46` · 2026-12-29
 
 [Full backend regression 52447272068](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52447272068) on `06a789e3`: **PASS**; provider sandbox skipped as before. On `8df29d46`: [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52450774583) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52450774614) **PASS**.

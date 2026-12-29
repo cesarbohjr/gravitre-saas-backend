@@ -13,6 +13,17 @@ exactly once, so there is no double-run in either mode.
 """
 from __future__ import annotations
 
+import os
+
+
+def jobs_run_here() -> bool:
+    """Whether this API process also runs the background jobs and the queue's worker.
+
+    On unless GRAVITRE_BACKGROUND_JOBS says off. A second API process beside the first answers people only, so no job
+    runs twice; one process must keep it on.
+    """
+    return os.environ.get("GRAVITRE_BACKGROUND_JOBS", "on").strip().lower() not in {"off", "0", "false", "no"}
+
 
 def learning_scheduler_plan(*, use_temporal: bool) -> dict[str, bool]:
     return {
