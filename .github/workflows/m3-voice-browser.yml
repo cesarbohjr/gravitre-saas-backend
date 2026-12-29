@@ -1,5 +1,6 @@
 # DEC-015 and DEC-016: a signed-in person talks on the real website to the real API, loses the network and comes back, and the
 # website's own Voice route passes on their turn and refuses others. Stand-in speech, disposable stack, no hosted service.
+# Second try: run 52473970870 passed its first six checks and then expected the wrong wording from that route.
 name: M3 voice in the browser
 on:
   push:
