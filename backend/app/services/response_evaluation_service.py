@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.services.rag_outcome_tracking import aggregate_chunk_outcome_summary
 from app.workflows.repository import get_supabase_client
@@ -182,29 +183,15 @@ async def consolidate_recent(
     """Backfill evaluations for recent messages with feedback but no evaluation row."""
     db = client or get_supabase_client(settings)
     since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
-    feedback_rows = (
-        db.table("message_feedback")
-        .select("message_id")
-        .eq("org_id", org_id)
-        .gte("created_at", since)
-        .execute()
-        .data
-        or []
-    )
+    recent = db.table("message_feedback").select("message_id").eq("org_id", org_id).gte("created_at", since)
+    feedback_rows = (await run_io(recent.execute)).data or []
     consolidated: list[dict[str, Any]] = []
     for row in feedback_rows:
         message_id = str(row.get("message_id") or "")
         if not message_id:
             continue
-        existing = (
-            db.table("response_evaluations")
-            .select("id")
-            .eq("org_id", org_id)
-            .eq("message_id", message_id)
-            .limit(1)
-            .execute()
-        )
-        if existing.data:
+        done = db.table("response_evaluations").select("id").eq("org_id", org_id).eq("message_id", message_id).limit(1)
+        if (await run_io(done.execute)).data:
             continue
         evaluation = await consolidate_evaluation(settings, org_id, message_id, client=db)
         if evaluation:

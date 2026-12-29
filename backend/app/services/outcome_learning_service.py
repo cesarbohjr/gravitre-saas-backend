@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.config import Settings, get_settings
-from app.core.io_pool import run_io
+from app.core.io_pool import run_io, run_io_to_the_end
 from app.core.logging import get_logger
 from app.workflows.repository import get_supabase_client
 
@@ -149,7 +149,7 @@ class OutcomeLearningService:
             if strict:
                 from app.core.durable_insert import insert_once
 
-                acknowledged, created = insert_once(db, self.TABLE, payload, identity=(
+                acknowledged, created = await run_io_to_the_end(insert_once, db, self.TABLE, payload, identity=(
                     "org_id", "entity_type", "entity_id", "outcome_event",
                     "prediction_id", "recommendation_id",
                 ))
@@ -158,7 +158,7 @@ class OutcomeLearningService:
                 if not created:
                     return  # replay must not emit another learner/mirror signal
             else:
-                db.table(self.TABLE).insert(payload).execute()
+                await run_io_to_the_end(db.table(self.TABLE).insert(payload).execute)
         except Exception as exc:
             if strict:
                 raise
