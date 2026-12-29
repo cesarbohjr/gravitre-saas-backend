@@ -16,13 +16,17 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from app.core.pages_only import pages_only
+
 
 def jobs_run_here() -> bool:
     """Whether this API process also runs the background jobs and the queue's worker.
 
     On unless GRAVITRE_BACKGROUND_JOBS says off. A second API process beside the first answers people only, so no job
-    runs twice; one process must keep it on.
+    runs twice; one process must keep it on. One that only answers pages (pages_only.py) never runs them.
     """
+    if pages_only():
+        return False
     said = os.environ.get("GRAVITRE_BACKGROUND_JOBS", "").strip().lower() or "on"
     if said in {"off", "0", "false", "no"}:
         return False
@@ -38,7 +42,7 @@ def refuse_unsafe_second_process(settings: Any) -> None:
         ("USAGE_ATOMIC_ENABLED", getattr(settings, "usage_atomic_enabled", False) is True),  # Two counting at once would miss some.
     ) if not there]
     if missing:
-        raise RuntimeError(f"GRAVITRE_BACKGROUND_JOBS=off needs {' and '.join(missing)}")
+        raise RuntimeError(f"A process without the background jobs needs {' and '.join(missing)}")
 
 
 def learning_scheduler_plan(*, use_temporal: bool) -> dict[str, bool]:

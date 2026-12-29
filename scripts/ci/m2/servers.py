@@ -2,7 +2,8 @@
 
 Each server remembers for 20 seconds who may enter which workspace, and is told by the other when that changes. First a
 removal nobody is told about shows that the second server really does answer from memory. Then people are removed through
-either server, and the messenger between them (Redis) goes away and comes back.
+either server, and the messenger between them (Redis) goes away and comes back. Last, the same for the process that only
+answers page reads.
 """
 from __future__ import annotations
 
@@ -23,9 +24,9 @@ EACH_LISTENS = 2  # A server and its worker process both hear the messenger.
 PAGES = ("/api/approvals", "/api/workflows")
 
 
-def ask(base: str, who: dict, org: str) -> list[int]:
+def ask(base: str, who: dict, org: str, paths=PAGES) -> list[int]:
     """Two pages, asked with the session they still have. A change asks the database for the person's role every time."""
-    return [j.http.get(base + path, headers={"Authorization": "Bearer " + who["token"], "x-org-id": org}).status_code for path in PAGES]
+    return [j.http.get(base + path, headers={"Authorization": "Bearer " + who["token"], "x-org-id": org}).status_code for path in paths]
 
 
 def change(base: str, who: dict, org: str) -> int:
@@ -33,9 +34,9 @@ def change(base: str, who: dict, org: str) -> int:
                        json={"name": "Note", "description": "Synthetic"}).status_code
 
 
-def in_touch(line) -> bool:
+def in_touch(line, listeners: int = 2 * EACH_LISTENS) -> bool:
     try:
-        return len([c for c in line.client_list() if c["cmd"].split("|")[0] == "xread"]) >= 2 * EACH_LISTENS
+        return len([c for c in line.client_list() if c["cmd"].split("|")[0] == "xread"]) >= listeners
     except redis.ConnectionError:
         return False
 
@@ -62,14 +63,14 @@ def removed_through(base: str, owner: dict, org: str, who: dict) -> None:
     assert answer.status_code == 200, answer.text[:300]
 
 
-def refused_after(base: str, who: dict, org: str) -> dict:
+def refused_after(base: str, who: dict, org: str, paths=PAGES) -> dict:
     """How long after now the other server still let them in, asked without a pause."""
     began, let_in, last = time.monotonic(), 0, 0.0
     while time.monotonic() - began < AT_ONCE_S * 2:
         at = time.monotonic() - began
-        if any(status != 403 for status in ask(base, who, org)):
+        if any(status != 403 for status in ask(base, who, org, paths)):
             let_in, last = let_in + 1, at
-    return {"still_let_in": let_in, "last_let_in_s": round(last, 3), "then": ask(base, who, org)}
+    return {"still_let_in": let_in, "last_let_in_s": round(last, 3), "then": ask(base, who, org, paths)}
 
 
 class Device:
@@ -178,6 +179,108 @@ def bell(owner: dict, org: str, first: str, second: str) -> None:
         device.close()
 
 
+def values(said, at: str = "") -> dict:
+    """Every single value of an answer, by where it is."""
+    if isinstance(said, (dict, list)):
+        return {k: v for name, inner in (said.items() if isinstance(said, dict) else enumerate(said)) for k, v in values(inner, f"{at}/{name}").items()}
+    return {at: said}
+
+
+def only_pages(stack, first: str, line) -> None:
+    """The process that only answers page reads: the same answers, no change, and nobody who was removed, also on a page left open."""
+    base, out = stack.start_pages(), j.EVIDENCE["servers"].setdefault("only_pages", {"rounds": []})
+    case = j.saved_goal()
+    org, owner = case["org"], case["requester"]
+    j.call("POST", f"/api/goals/objectives/{case['goal']}/execute", owner, org=org, body={"revisionId": case["revision"]})
+    waiting = j.runs_of(case)[0]["run_id"]
+    paths = [f"/api/goals/objectives/{case['goal']}/progress", "/api/runs", "/api/approvals", "/api/goals", "/api/notifications", "/api/notifications/unread-count"]
+
+    def read(where: str, path: str, who: dict = owner) -> httpx.Response:
+        return j.http.get(where + path, headers={"Authorization": "Bearer " + who["token"], "x-org-id": org})
+    write("INSERT INTO notifications (org_id, user_id, title) VALUES (%s, %s, 'Synthetic')", org, owner["id"])  # So that no list is empty.
+    out["the_same"] = {}
+    for path in paths:  # What the first server itself says differently a moment later, such as minutes left, isn't compared.
+        before, there, after = read(first, path), read(base, path), read(first, path)
+        one, two, three = (values(x.json()) for x in (before, there, after))
+        steady = {k for k in one if one[k] == three.get(k, ...)}
+        out["the_same"][path] = {"status": [x.status_code for x in (before, there, after)], "values": len(one), "rows": max((len(v) for v in before.json().values() if isinstance(v, list)), default=None) if isinstance(before.json(), dict) else len(before.json()), "compared": len(steady),
+                                 "differ": sorted(k for k in steady if two.get(k, ...) != one[k])[:10], "only_in_one": sorted(set(one) ^ set(two))[:10]}
+    j.check("its_pages_say_what_the_main_servers_say", all(x["status"] == [200] * 3 and x["compared"] >= 0.8 * x["values"] > 0 and x["rows"] != 0 and not x["differ"] and not x["only_in_one"]
+            for x in out["the_same"].values()), out["the_same"])
+
+    def tried(method: str, path: str) -> int:
+        return j.http.request(method, base + path, headers={"Authorization": "Bearer " + owner["token"], "x-org-id": org}, json=None if method == "GET" else {}).status_code
+    out["refused"] = {f"{m} {p}": tried(m, p) for m, p in (("POST", f"/api/approvals/{waiting}/approve"), ("POST", "/api/workflows/execute"), ("POST", "/api/assistant/chat"),
+                      ("DELETE", f"/api/goals/{case['goal']}"), ("PATCH", "/api/goals"), ("GET", "/api/billing"), ("GET", f"/api/runs/{waiting}"))}
+    out["still_waiting"] = j.runs_of(case)[0]["status"]
+    j.check("it_takes_no_change_and_no_other_page", set(out["refused"].values()) == {421} and out["still_waiting"] == "pending_approval", [out["refused"], out["still_waiting"]])
+
+    # Someone with no workspace yet gets one from the main server. This one says to ask there, not that they have none.
+    new = j.person("new")  # Signing up makes one at once, so theirs is taken away first; its address too, which the next one would repeat.
+    write("UPDATE organizations SET slug = slug || '-old' WHERE id IN (SELECT org_id FROM organization_members WHERE user_id = %s)", new["id"])
+    write("DELETE FROM organization_members WHERE user_id = %s", new["id"])
+    out["no_workspace_yet"] = [[j.http.get(x + p, headers={"Authorization": "Bearer " + new["token"]}).status_code for p in ("/api/goals", "/api/runs", "/api/approvals", "/api/notifications")] for x in (base, first, base)]
+    j.check("someone_with_no_workspace_is_sent_to_the_main_server", out["no_workspace_yet"] == [[421] * 4, [200] * 4, [200] * 4], out["no_workspace_yet"])
+
+    stays = joined(org, "stays")
+    open_page = Device(base, stays, org)
+
+    def ended_after(devices: list[Device], most: float) -> list[float | None]:
+        began, took = time.monotonic(), [None] * len(devices)
+        while None in took and time.monotonic() - began < most:
+            for n, device in enumerate(devices):
+                if took[n] is None and not device.thread.is_alive():
+                    took[n] = round(time.monotonic() - began, 2)
+            time.sleep(0.01)
+        return took
+    for n in range(ROUNDS):
+        who = joined(org, f"reader{n}")
+        inside, devices = [ask(x, who, org, paths) for x in (first, base)], [Device(x, who, org) for x in (first, base)]
+        removed_through(first, owner, org, who)
+        out["rounds"].append({"inside": inside, "open_pages": [d.status for d in devices], "ended_after_s": ended_after(devices, 5), "after": refused_after(base, who, org, paths),
+                              "said": sum(len(d.heard) for d in devices), "opened_again": [Device(x, who, org).status for x in (first, base)]})
+    rounds = out["rounds"]
+    j.check("everyone_read_every_page_there_first", all({s for x in r["inside"] for s in x} == {200} and r["open_pages"] == [200, 200] for r in rounds), rounds)
+    j.check("removed_through_the_main_server_they_read_no_page_there", all(set(r["after"]["then"]) == {403} and r["after"]["last_let_in_s"] <= AT_ONCE_S for r in rounds), [r["after"] for r in rounds])
+    j.check("their_open_pages_end_in_both", all(None not in r["ended_after_s"] and max(r["ended_after_s"]) <= AT_ONCE_S and not r["said"] and r["opened_again"] == [403, 403] for r in rounds), rounds)
+
+    def hears() -> bool:
+        before = open_page.told("read")
+        j.http.post(first + "/api/notifications/read-all", headers={"Authorization": "Bearer " + stays["token"], "x-org-id": org}).raise_for_status()
+        return bool(j.until("the open page to hear", 10, lambda: open_page.told("read") > before))
+    out["those_who_stay_hear"] = [hears()]
+
+    # Nobody can tell it now. It must ask the database each time, and an open page must not outlive its next sign of life (25 s).
+    gone = joined(org, "gone")
+    out["messenger_away"] = away = {"inside": ask(base, gone, org, paths)}
+    left_open = Device(base, gone, org)
+    line.shutdown(nosave=True)
+    time.sleep(3)
+    away["still_in"] = ask(base, gone, org, paths)
+    left(org, gone)
+    away["removed"], away["its_open_page_ended_after_s"], away["it_was_told"] = ask(base, gone, org, paths), ended_after([left_open], 40)[0], len(left_open.heard)
+    j.check("without_the_messenger_it_asks_each_time_and_open_pages_end", set(away["inside"] + away["still_in"]) == {200} and set(away["removed"]) == {403}
+            and away["its_open_page_ended_after_s"] is not None and away["its_open_page_ended_after_s"] <= 30 and not away["it_was_told"], away)
+    # One more, let in while it's out of touch, then removed unheard and not asked about again. What it remembers of them must go once it's back.
+    late = joined(org, "late")
+    inside, at = ask(base, late, org, paths), time.monotonic()
+    left(org, late)
+    subprocess.run(["redis-server", "--port", "6399", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no", "--daemonize", "yes"],
+                   check=True, stdout=subprocess.DEVNULL, timeout=30)
+    j.until("every server to be back in touch", 60, lambda: in_touch(line, 5))  # Two with a worker each, and this one without.
+    first_answer, after = ask(base, late, org, paths), round(time.monotonic() - at, 2)
+    out["messenger_back"] = back = {"let_in_while_away": inside, "removed_unheard": first_answer, "asked_again_after_s": after, "removed": ask(base, gone, org, paths), "opened_again": Device(base, gone, org).status}
+    out["those_who_stay_hear"].append(hears())
+    j.check("once_it_is_back_nothing_old_is_shown", set(back["let_in_while_away"]) == {200} and set(back["removed_unheard"]) == {403}
+            and back["asked_again_after_s"] < 20 and set(back["removed"]) == {403} and back["opened_again"] == 403, back)
+    j.check("those_who_stay_keep_their_open_page_throughout", out["those_who_stay_hear"] == [True, True] and open_page.thread.is_alive(), out["those_who_stay_hear"])
+    open_page.close()
+
+    out["it"] = did = stack.pages_did()
+    j.check("it_ran_no_job_and_no_read_tried_to_change_anything", did["running"] and did["said_jobs_are_off"] and not did["changes_it_refused"]
+            and not any("resource_tracker" not in c for c in did["programs_it_started"]), did)
+
+
 def servers(stack) -> None:
     first, second = j.API, stack.start_second()
     line = redis.Redis(host="127.0.0.1", port=6399, decode_responses=True)
@@ -249,3 +352,5 @@ def servers(stack) -> None:
     result["logs"]["asked"], result["logs"]["goal"] = asked, made
     j.check("neither_log_holds_what_people_wrote_or_who_they_are", made in (200, 201) and all(a == [200, True, []] for a in asked) and all(
         x["lines"] > 50 and not any(x[k] for k in ("words", "addresses", "sessions", "passwords")) for x in (result["logs"][name] for name in logs)), result["logs"])
+
+    only_pages(stack, first, line)

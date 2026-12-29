@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
@@ -12,7 +13,7 @@ from postgrest.exceptions import APIError
 from supabase import create_client
 from app.core.db import shared_service_client
 
-from app.auth.dependencies import get_current_user, get_org_context
+from app.auth.dependencies import get_current_user, get_org_context, still_belongs
 from app.config import Settings, get_settings
 from app.services.notification_preference_service import (
     QUIET_HOURS_KEY,
@@ -65,26 +66,41 @@ def _normalize_notification(row: dict) -> dict:
 async def stream_notifications(
     _user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> StreamingResponse:
-    """Says when the caller's notifications change, on any device or server process. They then read the list again."""
+    """Says when the caller's notifications change, on any device or server process. They then read the list again.
+
+    It ends once they may no longer enter the workspace, and says nothing before asking that again."""
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
-    user_id = _user["user_id"]
+    user_id, expires_at = _user["user_id"], _user.get("expires_at")
 
-    from app.services.notification_live_bus import STOPPING, subscribe, unsubscribe
+    from app.auth.access_news import may_use_what_is_remembered
+    from app.services.notification_live_bus import LOOK_AGAIN, STOPPING, subscribe, unsubscribe
 
     async def event_generator():
         queue = subscribe(org_id, user_id)
         try:
+            # They were let in before this queue could hear of a change.
+            if not await still_belongs(settings, user_id, org_id):
+                return
             yield "event: connected\ndata: {}\n\n"
             while True:
+                left = expires_at - time.time() if expires_at else 25.0
+                if left <= 0:  # Their session is over; the page opens it again with the next one.
+                    return
                 try:
-                    payload = await asyncio.wait_for(queue.get(), timeout=25.0)
+                    payload = await asyncio.wait_for(queue.get(), timeout=min(25.0, left))
                 except asyncio.TimeoutError:
+                    # Out of touch with the other processes, nobody here would hear of a removal.
+                    if not may_use_what_is_remembered() and not await still_belongs(settings, user_id, org_id):
+                        return
                     yield ": keepalive\n\n"
                     continue
-                if payload is STOPPING:
+                if payload is STOPPING or not await still_belongs(settings, user_id, org_id):
                     return
+                if payload is LOOK_AGAIN:
+                    continue
                 yield f"event: notification\ndata: {json.dumps(payload)}\n\n"
         finally:
             unsubscribe(org_id, user_id, queue)

@@ -63,12 +63,12 @@ def redis_url(tmp_path):
 
 def test_a_result_saved_by_the_worker_reaches_only_its_owners_devices_here(redis_url):
     async def go():
-        phone, laptop, ben, elsewhere = (bus.subscribe(*who) for who in (("org", "ana"), ("org", "ana"), ("org", "ben"), ("other-org", "ben")))
         access_news.start_access_news(redis_url)
         end = time.monotonic() + 15
         while access_news._listener.heard_at < 0:
             assert time.monotonic() < end
             await asyncio.sleep(0.02)
+        phone, laptop, ben, elsewhere = (bus.subscribe(*who) for who in (("org", "ana"), ("org", "ana"), ("org", "ben"), ("other-org", "ben")))
         await asyncio.to_thread(subprocess.run, [sys.executable, "-c", OTHER, redis_url], check=True, timeout=60)
         for device in (phone, laptop):
             heard = [await asyncio.wait_for(device.get(), 5) for _ in range(2)]
@@ -86,6 +86,8 @@ def test_the_change_is_told_here_once_and_without_redis(redis_url):
         access_news.start_access_news(redis_url)
         while access_news._listener.heard_at < 0:
             await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
+        assert device.get_nowait() is bus.LOOK_AGAIN  # Now in touch: whatever changed before that must be asked again.
         bus.tell("org", "ana", "n-2", "new")
         await asyncio.sleep(0.8)
         assert device.get_nowait()["id"] == "n-2" and device.empty()
@@ -123,7 +125,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from app.auth.dependencies import get_current_user, get_org_context
 from app.routers.notifications import router
+from app.routers import notifications as routes
 from app.services.notification_live_bus import let_go_when_told_to_stop
+async def yes(*_a):
+    return True
+routes.still_belongs = yes
 @asynccontextmanager
 async def lifespan(_app):
     with let_go_when_told_to_stop():

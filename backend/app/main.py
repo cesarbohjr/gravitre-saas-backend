@@ -21,6 +21,7 @@ from app.core.errors import (
     validation_exception_handler,
 )
 from app.core.logging import get_logger, request_id_ctx
+from app.core.pages_only import ChangeRefused, PagesOnlyMiddleware, change_refused_handler, pages_only
 from app.services.ingestion_interlock import IngestionHeldError
 from app.services.source_copy_policy import DurableSourceCopyNotApprovedError
 from app.services.storage_meter import StorageQuotaExceededError
@@ -458,7 +459,7 @@ async def lifespan(app: FastAPI):
     # N-13: best-effort column existence check; background, never blocks or fails startup.
     from app.core.schema_check import start_startup_schema_check
 
-    app.state.schema_check_task = start_startup_schema_check()
+    app.state.schema_check_task = start_startup_schema_check() if not pages_only() else None
     # Standing investigators: asyncio tick (Temporal-friendly service entry also available).
     app.state.standing_investigator_task = start_standing_investigator_scheduler() if here else None
     app.state.ops_notifications_task = start_ops_notifications_scheduler() if here else None
@@ -498,7 +499,7 @@ async def lifespan(app: FastAPI):
 
     from app.config import get_settings as _get_settings_lifespan
 
-    if not _get_settings_lifespan().disable_ai:
+    if not _get_settings_lifespan().disable_ai and not pages_only():
         await _warm_unified_tool_embeds()
 
     # Load the dialogue style examples once at startup (~20 ms of JSON) so the
@@ -515,7 +516,8 @@ async def lifespan(app: FastAPI):
     # still give it a short bounded head start. If it exceeds that window, let
     # the worker become healthy while the import thread finishes in background.
     try:
-        await asyncio.wait_for(_warm_pipecat_imports(), timeout=15.0)
+        if not pages_only():
+            await asyncio.wait_for(_warm_pipecat_imports(), timeout=15.0)
     except TimeoutError:
         logger.warning("pipecat_warmup_timeout continuing_startup=true")
 
@@ -524,7 +526,7 @@ async def lifespan(app: FastAPI):
         from app.services.voice_session_service import warm_perceive_tts_cache
 
         settings = get_settings()
-        if not (settings.elevenlabs_api_key or "").strip():
+        if pages_only() or not (settings.elevenlabs_api_key or "").strip():
             return
         ok = await asyncio.to_thread(warm_perceive_tts_cache, settings)
         if ok:
@@ -815,7 +817,9 @@ async def billing_access_gate(request: Request, call_next):
     return await billing_access_gate_middleware(request, call_next)
 
 
+app.add_middleware(PagesOnlyMiddleware)  # Does nothing unless this process answers pages only.
 app.add_middleware(PagesFirstMiddleware)  # Outermost: a page counts as waiting from its arrival.
+app.add_exception_handler(ChangeRefused, change_refused_handler)
 
 
 app.include_router(health.router)

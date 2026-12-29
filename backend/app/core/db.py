@@ -22,6 +22,7 @@ from supabase import Client, ClientOptions, create_client
 from app.config import Settings
 from app.core.db_request import DatabaseHttp
 from app.core.db_transport import LeanTransport
+from app.core.pages_only import refuse_a_change
 from app.core.stage_clock import stage
 
 _shared_clients: dict[tuple[str, str], Client] = {}
@@ -40,6 +41,7 @@ _SHARED_HTTP_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
 class _TimedTransport(LeanTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        refuse_a_change(request.method, request.url.raw_path.decode("ascii", "replace"))
         with stage("db"):
             return super().handle_request(request)
 

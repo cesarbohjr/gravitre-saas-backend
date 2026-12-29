@@ -3,6 +3,7 @@ import asyncio
 import functools
 import time
 from typing import Annotated
+from weakref import WeakKeyDictionary
 
 import jwt
 from fastapi import Depends, HTTPException, Header, Request, status
@@ -20,6 +21,7 @@ from app.auth.platform_admin import (
 from app.auth.org_role_permissions import CAPABILITY_KEYS, capability_denied_detail, has_capability
 from app.config import Settings, get_settings
 from app.core.logging import get_logger, org_id_ctx, user_id_ctx
+from app.core.pages_only import ChangeRefused, pages_only
 
 security = HTTPBearer(auto_error=False)
 logger = get_logger(__name__)
@@ -140,6 +142,7 @@ async def get_current_user(
     return {
         "user_id": user_id,
         "email": payload.get("email") or None,
+        "expires_at": payload["exp"] + settings.supabase_jwt_leeway_seconds if payload.get("exp") else None,  # As sign-in itself counts it.
     }
 
 
@@ -256,12 +259,53 @@ async def _resolve_org_context_live(
                 )
             return org_id
 
+    if pages_only():  # Making their workspace is for the main server, and "none" mustn't be remembered here.
+        raise ChangeRefused("This process makes no workspace")
     org_id = await asyncio.to_thread(ensure_user_workspace, client, user_id, email=email)
     if org_id:
         return org_id
 
     logger.warning("org_membership_missing user_id=%s", user_id)
     return None
+
+
+CHECK_WITHIN_S = 10
+_asking: dict[tuple[int, str, str], "asyncio.Future[str | None]"] = {}
+_checks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+
+def _few_at_once() -> asyncio.Semaphore:
+    """Once this process is back in touch, every open connection asks at the same moment. Pages use the same threads and go on."""
+    return _checks.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(2))
+
+
+async def still_belongs(settings: Settings, user_id: str, org_id: str) -> bool:
+    """For a connection that stays open: may this person still enter? No, if that can't be found out. Never makes a workspace."""
+    from app.auth.org_context_cache import get_cached_org_context, org_context_epoch, set_cached_org_context
+
+    known = get_cached_org_context(user_id, org_id)
+    if known is not None:
+        return known == (org_id, False)
+    epoch = org_context_epoch()
+
+    async def ask() -> str | None:
+        async with _few_at_once():
+            return await asyncio.wait_for(_resolve_org_context_live(settings, user_id, org_id, None), CHECK_WITHIN_S)
+    # A person's devices share one lookup, but never one from before the last change. It isn't any one device's to cancel.
+    key = (epoch, user_id, org_id)
+    shared = _asking.get(key)
+    if shared is None:
+        shared = _asking[key] = asyncio.ensure_future(ask())
+        shared.add_done_callback(lambda done: (_asking.pop(key, None), done.cancelled() or done.exception()))
+    try:
+        found = await asyncio.shield(shared)
+    except _OrgContextForbidden:
+        set_cached_org_context(user_id, org_id, org_id=None, forbidden=True, epoch=epoch)
+        return False
+    except (_OrgContextUnavailable, asyncio.TimeoutError):
+        return False
+    set_cached_org_context(user_id, org_id, org_id=found, forbidden=False, epoch=epoch)
+    return found == org_id
 
 
 async def require_current_voice_workspace(settings: Settings, user_id: str, org_id: str) -> None:

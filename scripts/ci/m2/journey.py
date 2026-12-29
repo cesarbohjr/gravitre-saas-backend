@@ -74,7 +74,8 @@ API = f"http://127.0.0.1:{API_PORT}"
 SERVERS = [API]  # launch.py adds a second; each request then goes to one of them by chance (the same chance every run).
 CHANCE = random.Random(14)
 SENT_TO: dict[str, int] = {}
-PAGES: list[str] = []  # Set by launch.py while pages have a server of their own: every GET goes there, everything else to SERVERS.
+PAGES: list[str] = []  # Set by launch.py while pages have a server of their own: the reads it answers go there, everything else to SERVERS.
+IS_PAGE = re.compile(re.search(r'^PAGES = re\.compile\(r"(.+)"\)$', (ROOT / "backend/app/core/pages_only.py").read_text(), re.M)[1])  # The product's own list.
 SOURCE_KEY = base64.b64encode(os.urandom(32)).decode()
 STUB, NANGO = f"http://127.0.0.1:{MODEL_PORT}", f"http://127.0.0.1:{NANGO_PORT}"
 SPEECH, CLOCK = OUT / "speech.jsonl", OUT / "clock"
@@ -125,15 +126,15 @@ def rows(query: str, *params) -> list[dict]:
 
 def call(method: str, path: str, who: dict, *, org: str | None = None, body=None, ok=(200, 201), headers=None):
     head = {"Authorization": "Bearer " + who["token"], **({"x-org-id": org} if org else {}), **(headers or {})}
-    response = http.request(method, server(method) + path, headers=head, json=body)
+    response = http.request(method, server(method, path) + path, headers=head, json=body)
     if ok and response.status_code not in ok:
         raise SystemExit(f"FIRST_BREAK: {method} {path} -> {response.status_code} {response.text[:600]}")
     return response
 
 
-def server(method: str = "") -> str:
+def server(method: str = "", path: str = "") -> str:
     """Who answers this one. Not in strict turn: with four quiet workspaces, each would always meet the same server."""
-    to = PAGES[0] if PAGES and method == "GET" else CHANCE.choice(SERVERS)
+    to = PAGES[0] if PAGES and method == "GET" and IS_PAGE.fullmatch(path.split("?")[0]) else CHANCE.choice(SERVERS)
     SENT_TO[to] = SENT_TO.get(to, 0) + 1
     return to
 
@@ -144,6 +145,7 @@ class Stack:
         self.secret, self.signing = "disposable-" + uuid4().hex, "disposable-" + uuid4().hex
         self.api: subprocess.Popen | None = None
         self.second: subprocess.Popen | None = None
+        self.pages: subprocess.Popen | None = None
         config = OUT / "stubs.json"
         config.write_text(json.dumps({"secret": self.secret, "signing": self.signing, "nango_port": NANGO_PORT,
                                       "model_port": MODEL_PORT,
@@ -231,6 +233,25 @@ class Stack:
         self.wait(f"http://127.0.0.1:{port}/health", self.second)
         return f"http://127.0.0.1:{port}"
 
+    def start_pages(self, **changed: str) -> str:
+        """The process that only answers page reads (app/core/pages_only.py), beside the first."""
+        port = API_PORT + 2
+        self.pages = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(port)], cwd=ROOT / "backend",
+                                      env={**self.env, "GRAVITRE_SERVES": "pages", "USAGE_ATOMIC_ENABLED": "true", **changed},
+                                      stdout=(OUT / "api3.log").open("a"), stderr=subprocess.STDOUT, **as_user("M2_API_USER"))
+        self.wait(f"http://127.0.0.1:{port}/health", self.pages)
+        return f"http://127.0.0.1:{port}"
+
+    def pages_did(self) -> dict:
+        """What the page process is and did, from the machine and its own log."""
+        log = (OUT / "api3.log").read_text(errors="replace")
+        children = [Path(f"/proc/{c}/cmdline").read_text().replace("\0", " ")[:200] for t in Path(f"/proc/{self.pages.pid}/task").iterdir()
+                    for c in (t / "children").read_text().split()]
+        return {"running": self.pages.poll() is None, "programs_it_started": children, "said_jobs_are_off": "background jobs are off in this process" in log,
+                "changes_it_refused": re.findall(r"pages_only refused a change: (.+)", log)[:20], "asked_wrongly": len(re.findall(r'" 421', log)),
+                "memory_mb": {name: round(int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{proc.pid}/status").read_text())[1]) / 1024)
+                              for name, proc in (("main", self.api), ("pages", self.pages))}}
+
     def measure(self, org: str, minutes: int) -> dict:
         """The product's own delayed re-read of the changed ticket, with only the clock moved."""
         ran = subprocess.run([sys.executable, str(HERE / "measure_later.py"), org, str(minutes)], cwd=ROOT / "backend",
@@ -248,7 +269,7 @@ class Stack:
         return self.api.wait(30)
 
     def close(self) -> None:
-        for proc in (self.second, self.api, self.stubs):
+        for proc in (self.pages, self.second, self.api, self.stubs):
             if proc and proc.poll() is None:
                 proc.terminate()
                 try:
@@ -1812,7 +1833,7 @@ class Arrivals:
 
     def ask(self, method: str, path: str, who: dict, org: str, body=None):
         head = {"Authorization": "Bearer " + who["token"], "x-org-id": org, **self.mark}
-        return self.client.request(method, server(method) + path, headers=head, json=body)
+        return self.client.request(method, server(method, path) + path, headers=head, json=body)
 
     def one(self, due: float, name: str, work, n: int) -> None:
         sent = time.time()

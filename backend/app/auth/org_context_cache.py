@@ -123,6 +123,7 @@ def forget_user_org_context(user_id: str) -> None:
         for store in (_CACHE, _INFLIGHT):
             for key in [k for k in list(store) if k.startswith(prefix)]:
                 store.pop(key, None)
+    _look_again(user_id=user_id)
 
 
 def forget_org_context_of_org(org_id: str) -> None:
@@ -142,6 +143,7 @@ def forget_org_members_here(org_id: str) -> None:
             _CACHE.pop(key, None)
         for key in [k for k in list(_INFLIGHT) if k.endswith(suffix)]:
             _INFLIGHT.pop(key, None)
+    _look_again(org_id=org_id)
 
 
 def forget_everybody_here() -> None:
@@ -150,6 +152,14 @@ def forget_everybody_here() -> None:
         _EPOCH += 1
         _CACHE.clear()
         _INFLIGHT.clear()
+    _look_again()
+
+
+def _look_again(**whose: str) -> None:
+    """Open connections were let in before this. After forgetting, so they can't be let in again by what was remembered."""
+    from app.services.notification_live_bus import look_again
+
+    look_again(**whose)
 
 
 def clear_org_context_cache() -> None:

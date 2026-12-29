@@ -18,6 +18,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 STOPPING: dict[str, Any] = {}  # Put in a queue to end its connection.
+LOOK_AGAIN: dict[str, Any] = {}  # Whether its person may still listen must be asked again.
 _stopping = threading.Event()
 
 # A queue must be filled on the loop that reads it, or its reader isn't woken.
@@ -109,6 +110,16 @@ def _put(queue: asyncio.Queue[dict[str, Any]], payload: dict[str, Any], key: tup
         return 1
     except (asyncio.QueueEmpty, asyncio.QueueFull):
         return 0
+
+
+def look_again(user_id: str | None = None, org_id: str | None = None) -> None:
+    """Who may enter changed for this person, this workspace or, with neither, possibly anyone."""
+    for (org, user), buckets in list(_subscribers.items()):
+        if user_id in (None, user) and org_id in (None, org):
+            for queue in list(buckets):
+                home = _home.get(queue)
+                if home is not None and not home.is_closed():
+                    home.call_soon_threadsafe(_put, queue, LOOK_AGAIN, (org, user))
 
 
 def let_go_of_everyone() -> None:
