@@ -2,7 +2,7 @@
 # not a production policy). A backup from before is restored beside it and must not bring the workspace back.
 # Disposable stack, no hosted service.
 # Run again: a former member could still open the deleted workspace for some seconds. Now nobody may.
-# M3A candidate, third build: Chat asks the model fewer times and fewer full memory cleanups stop the server. One build, every M3A proof (docs/delivery/m1-gap-ledger.md, 2026-12-29).
+# M3A candidate, fourth build: the Goal and Approvals pages ask the database fewer questions, and full memory cleanups are a little less rare. One build, every M3A proof (docs/delivery/m1-gap-ledger.md).
 name: M3 workspace deletion and restore
 on:
   push:
