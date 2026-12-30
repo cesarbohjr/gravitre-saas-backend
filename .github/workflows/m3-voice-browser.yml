@@ -7,6 +7,7 @@
 # M3C, sixth build: what Voice says first. A dropped session gives the news back, the next one says it, typing cuts it off, and only what
 # was heard stays in the chat. Both with live Chat on, as production answers. The build this workflow last ran on, the second: a yes answers only the question that was asked, running work is never offered twice, and one ticket journey joins Voice, Chat and Web. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 # M3A candidate, fifth and final: one build, every M3A proof, live Chat on (docs/delivery/m1-gap-ledger.md).
+# Thirteenth build: Voice joins a long conversation once per message (docs/delivery/m1-gap-ledger.md). Not an M3A candidate.
 name: M3 voice in the browser
 on:
   push:

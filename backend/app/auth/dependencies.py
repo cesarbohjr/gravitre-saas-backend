@@ -429,6 +429,21 @@ async def get_org_context(
 NOT_A_MEMBER_OF_ORG = "Not a member of this organization"
 
 
+def _standing(client: Client, org_id: str, user_id: str) -> tuple[bool, list[dict]]:
+    """(platform admin, membership rows), asked fresh each time. Two database reads: call it on a worker thread."""
+    if is_platform_admin(client, user_id):
+        return True, []
+    found = (
+        client.table("organization_members")
+        .select("role")
+        .eq("org_id", org_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    return False, found.data or []
+
+
 async def require_admin(
     current_user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
@@ -441,22 +456,15 @@ async def require_admin(
             detail="Organization context required",
         )
     client = _get_cached_service_client(settings)
-    if is_platform_admin(client, current_user["user_id"]):
+    platform_admin, rows = await asyncio.to_thread(_standing, client, org_id, current_user["user_id"])
+    if platform_admin:
         return current_user, org_id
-    r = (
-        client.table("organization_members")
-        .select("role")
-        .eq("org_id", org_id)
-        .eq("user_id", current_user["user_id"])
-        .limit(1)
-        .execute()
-    )
-    if not r.data or len(r.data) == 0:
+    if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=NOT_A_MEMBER_OF_ORG,
         )
-    role = (r.data[0].get("role") or "").strip().lower()
+    role = (rows[0].get("role") or "").strip().lower()
     if not is_org_admin_role(role):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -477,22 +485,15 @@ async def require_org_member(
             detail="Organization context required",
         )
     client = _get_cached_service_client(settings)
-    if is_platform_admin(client, current_user["user_id"]):
+    platform_admin, rows = await asyncio.to_thread(_standing, client, org_id, current_user["user_id"])
+    if platform_admin:
         return current_user, org_id, "admin"
-    r = (
-        client.table("organization_members")
-        .select("role")
-        .eq("org_id", org_id)
-        .eq("user_id", current_user["user_id"])
-        .limit(1)
-        .execute()
-    )
-    if not r.data:
+    if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=NOT_A_MEMBER_OF_ORG,
         )
-    role = (r.data[0].get("role") or "member").strip().lower()
+    role = (rows[0].get("role") or "member").strip().lower()
     if not is_org_member_role(role):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -524,25 +525,20 @@ def require_capability(capability: str):
                 detail="Organization context required",
             )
         client = _get_cached_service_client(settings)
-        if is_platform_admin(client, current_user["user_id"]):
+        platform_admin, rows = await asyncio.to_thread(_standing, client, org_id, current_user["user_id"])
+        if platform_admin:
             return current_user, org_id
-        r = (
-            client.table("organization_members")
-            .select("role")
-            .eq("org_id", org_id)
-            .eq("user_id", current_user["user_id"])
-            .limit(1)
-            .execute()
-        )
-        if not r.data:
+        if not rows:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=NOT_A_MEMBER_OF_ORG,
             )
-        role = (r.data[0].get("role") or "member").strip().lower()
+        role = (rows[0].get("role") or "member").strip().lower()
         if is_org_admin_role(role):
             return current_user, org_id
-        if not is_org_member_role(role) or not has_capability(client, org_id, role, capability):
+        if not is_org_member_role(role) or not await asyncio.to_thread(
+            has_capability, client, org_id, role, capability
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=capability_denied_detail(capability),
@@ -559,7 +555,7 @@ async def require_platform_admin(
 ) -> dict:
     """Require platform (Gravitre) admin. Returns user dict."""
     client = _get_cached_service_client(settings)
-    if not is_platform_admin(client, current_user["user_id"]):
+    if not await asyncio.to_thread(is_platform_admin, client, current_user["user_id"]):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Platform admin required",

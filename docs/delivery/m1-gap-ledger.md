@@ -4967,3 +4967,36 @@ The owner reports that production now uses Talia for Sarah and Eddie for Eric, b
 `922630c6bf7695f976b39eec12ce94452cf7cc99`, whose only difference from `557be844` is one line of `backend/Dockerfile`. `main` and `development` didn't move.
 
 **Still open.** That build applies the settings to a voice chosen by name or by default, not to an agent that saved the old voice's own id; `development` covers those but isn't released. Whether any such agent exists hasn't been counted. Nobody has confirmed how the new voices sound in Gravitre.
+
+### Voice took longer to answer with every turn · 2026-12-30 · IMPLEMENTED, CI pending (thirteenth build)
+
+**What was found.** In all five saved runs of the talking-over journey, the time to the first text grew over its 60 turns; on `b8a2892c` from 213 to 394 ms (medians of the first and last ten). It helps explain the late first sounds near 700 ms recorded as unexplained.
+
+**Cause.** Before each reply, and each time one is prepared while the person is still speaking, Voice joins the stored conversation to what was said on this connection. Every comparison put both messages into spoken form again, and a reply that was cut off matches nothing, so it was compared with every stored one. This ran on the event loop, so it also held up everybody else.
+**Fix** (`llm_context_utils.py`): each message is put into spoken form once. The rules and the result are the same; a test compares 300 random conversations with the one-by-one rule.
+
+| | Before | After |
+|---|---|---|
+| The joining step alone, 60 made-up turns that never match | 230 ms | 8.5 ms |
+| Server, words final to first sound ready, median of each fifth of the run | 114, 127, 158, 158, 155 ms (that log wasn't kept) | 112, 109, 105, 100, 98 ms |
+| First useful sound, p50 / p95 / worst, one local run each | 361 / 617 / 708 ms | 319 / 446 / 459 ms |
+| Reply to silence, p95 (three earlier runs: 87 to 88) | 105 ms | 78 ms |
+
+One run each way, and earlier runs gave p50s of 317 to 389, so the p50 alone proves nothing; that it no longer grows is the stronger evidence. One machine, stand-in speech and model, no device: not a pass of the 500 ms target. CI's machines are slower and were over it.
+
+**Also fixed: permission checks held up everybody.** `require_admin`, `require_org_member`, `require_capability` and `require_platform_admin`, used by several hundred routes, asked the database on the event loop, up to 77 ms at a time in the saved traces. They now ask on a worker thread. They still ask every time and nothing is remembered; tests cover each accepted and refused case, and that a database error is never a yes.
+A guarded request now waits if the default pool of threads is full, where before it stopped the whole server for as long as the database took.
+None of these calls fell inside the measured burst, so **this isn't expected to change the 1.50 result**.
+
+**Checked here:** Voice suite 2,101 passed, 1 skipped, 3 failed; auth 94 passed; the routes' refusal tests 135 passed; static checks clean; the talking-over journey 5 of 5. The three failures (`test_conversation_tier_speculative_parity.py`) come only when `test_cognitive_llm_barge_in_and_seed.py` runs just before it. They fail the same way without these changes and pass alone: something left behind between tests, not found yet, open.
+**Independent review 136: both code changes accepted**; 20,000 random conversations joined the same by the old and new code. Its corrections to these entries and its two extra tests are in.
+
+### M3A's slowdown limit: what the saved traces say, and one proposal · 2026-12-30 · FOR THE OWNER
+
+No new run. On each of the four machines the slowest 48 reads of the burst are spread over 34 to 40 different seconds, 45 or 46 of the 48 with the ordinary two or three chats answering. A database probe outside the API took at most 9.3 ms near those reads. No single event explains them. This fits the shared process and the path to the database both slowing under ordinary chat traffic; the share of each isn't measured.
+
+What is left to reduce is the work each chat does. In machine 3's last 90 chats a chat made 161 database calls on average, about 50 of them separate record-keeping writes: 23 audit rows, 9 stage timings, 7 model-call records, 5 to 6 usage charges, 4 guardrail records and 2 traces, each its own request.
+**Proposal, not started:** send a chat's stage timings and model-call records as one request each at the end of the turn, about 14 calls fewer, a little under a tenth. Charges, permission, approval and audit writes stay as they are. 
+- **Gain:** not known. An earlier change of similar size wasn't shown to improve the ratio, so this alone isn't expected to bring all four machines to 1.50.
+- **Cost:** each record is saved at once today. Sent together at the end, they could be lost if the server stops first. Model-call records feed cost and usage reports, so they would have to survive a cancelled turn and an interrupted answer.
+- The stage timing file also starts a held M1 workflow, so it needs its own push.

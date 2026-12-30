@@ -9,6 +9,7 @@ speculative run's buffered output to be honestly reusable at confirmed EOT
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 
@@ -65,12 +66,12 @@ def _norm_spoken(text: str) -> str:
     return _norm(to_spoken_form(text or ""))
 
 
-def _same_message(a: dict[str, Any], b: dict[str, Any]) -> bool:
+def _same_message(a: dict[str, Any], b: dict[str, Any], spoken: Callable[[str], str] = _norm_spoken) -> bool:
     if str(a.get("role") or "") != str(b.get("role") or ""):
         return False
     # Compared as spoken: the socket's assistant text is what the TTS said
     # ("1,250 dollars"), the stored row what was displayed ("$1,250").
-    left, right = _norm_spoken(str(a.get("content") or "")), _norm_spoken(str(b.get("content") or ""))
+    left, right = spoken(str(a.get("content") or "")), spoken(str(b.get("content") or ""))
     if not left or not right:
         return False
     if left == right:
@@ -96,11 +97,18 @@ def merge_durable_and_socket_history(
     socket = [dict(m) for m in socket_history or []]
     if not live:
         return (seed + socket)[-limit:]
+    forms: dict[str, str] = {}  # A message that matches nothing is compared with every row, so each is put in spoken form once.
+
+    def spoken(text: str) -> str:
+        if text not in forms:
+            forms[text] = _norm_spoken(text)
+        return forms[text]
+
     pointer = 0
     last_matched = -1
     for idx, message in enumerate(socket):
         for j in range(pointer, len(live)):
-            if _same_message(message, live[j]):
+            if _same_message(message, live[j], spoken):
                 pointer = j + 1
                 last_matched = idx
                 break
