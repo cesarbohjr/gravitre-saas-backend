@@ -85,11 +85,14 @@ export function shouldShowDayDivider(
   )
 }
 
+let exactTime: Intl.DateTimeFormat | undefined
+
 /** Full exact timestamp for title/tooltip (audit-aligned). */
 export function formatMessageExactTime(iso: string): string {
   const ms = Date.parse(iso)
   if (Number.isNaN(ms)) return ""
-  return new Date(ms).toLocaleString(undefined, {
+  // Made once: every message asks for this each time the conversation is drawn, and making one is the slow part.
+  exactTime ??= new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     year: "numeric",
     month: "short",
@@ -98,6 +101,7 @@ export function formatMessageExactTime(iso: string): string {
     minute: "2-digit",
     second: "2-digit",
   })
+  return exactTime.format(ms)
 }
 
 /**

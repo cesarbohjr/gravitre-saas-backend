@@ -1,6 +1,7 @@
 # DEC-015 and DEC-016: a signed-in person talks on the real website to the real API, loses the network and comes back, and the
 # website's own Voice route passes on their turn and refuses others. Stand-in speech, disposable stack, no hosted service.
 # Second try: run 52473970870 passed its first six checks and then expected the wrong wording from that route.
+# M3C, twelfth build: the page no longer redraws the conversation with every frame, and overtalk compares both ways of sending a reply.
 # M3C, eleventh build: the start of a reply is sent at once, so the page need not wait to fill its reserve.
 # M3C, eighth build: overtalk talks over the reply thirty times and times the silence, the next answer and the way back after a drop.
 # M3C, sixth build: what Voice says first. A dropped session gives the news back, the next one says it, typing cuts it off, and only what

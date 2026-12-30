@@ -42,11 +42,23 @@ from app.services.pipecat_voice import pipeline  # noqa: E402
 from app.services.pipecat_voice.stt_factory import STT_FLUX  # noqa: E402
 
 OPENING = bool(os.environ.get("M2_OPENING"))  # opening.py: a silent person, and speech that takes as long as speech does
+SENT_AT_ONCE: dict = {}
 LOG = open(os.environ["M2_SPEECH_LOG"], "a", buffering=1)  # noqa: SIM115
 
 
 def note(event: str, **fields) -> None:
     LOG.write(json.dumps({"at": time.time(), "event": event, **fields}) + "\n")
+
+
+def take_turns() -> dict:
+    """overtalk.py: every other reply is sent as fast as it plays, as it was before."""
+    if not os.environ.get("M2_TAKE_TURNS"):
+        return {}
+    from app.services.pipecat_voice import browser_audio_pace as pace  # The build a rollback goes back to doesn't have it.
+
+    SENT_AT_ONCE.setdefault("s", pace.HEAD_START_S)
+    pace.HEAD_START_S = 0 if pace.HEAD_START_S else SENT_AT_ONCE["s"]
+    return {"sent_at_once_s": pace.HEAD_START_S}
 
 
 class SpokenText(audio.ScriptedFluxSTT):
@@ -87,7 +99,7 @@ class SpokenText(audio.ScriptedFluxSTT):
         if OPENING:
             note(f"speech_{event}", conversation=self.conversation)
         if event == "final":
-            note("request_accepted", conversation=self.conversation, text=text)
+            note("request_accepted", conversation=self.conversation, text=text, **take_turns())
         audio.USER_ID = self.user
         await super()._emit(event, text, audio_ms)
 

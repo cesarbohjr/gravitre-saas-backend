@@ -220,6 +220,7 @@ class Stack:
                "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK),
                # What Voice says first is off unless the browser reports what it played.
                **({"M2_OPENING": "1", "VOICE_PLAYBACK_GROUNDED_HISTORY_V1": "true"} if sys.argv[1] in ("opening", "overtalk") else {}),
+               **({"M2_TAKE_TURNS": "1"} if sys.argv[1] == "overtalk" else {}),
                **({"M2_TWO_STEP_PLAY": "1"} if sys.argv[1] == TWO_STEP else {}), **changed}
         self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=tree / "backend",
                                     env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
@@ -732,6 +733,13 @@ def reconnect(stack: Stack) -> None:
 
 
 # ---------------------------------------------------------------- everything a person does with one ticket, joined
+def listed(case: dict, run: str) -> dict[str, list]:
+    """What each page that lists runs is told about this one."""
+    return {name: [(r["status"], r.get("stage")) for r in call("GET", path, case["requester"], org=case["org"]).json()[key] if r["id"] == run]
+            for name, path, key in (("runs", "/api/runs?limit=8", "runs"), ("activity", "/api/business-outcomes", "businessOutcomes"),
+                                    ("schedules", "/api/schedules", "items"))}
+
+
 def joined(stack: Stack) -> None:
     """Ask by Voice, correct it, lose the connection before answering, come back, carry on by typing, approve in Web, wait
     for a slow app, and read the same finished run everywhere."""
@@ -807,9 +815,7 @@ def joined(stack: Stack) -> None:
         checking = {"chat": chat.result(), "voice": voice.result()}
     checking["goal"] = call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"]).json()["linkedRecords"]["runs"]
     checking["stored"] = runs_of(case)[0]["status"]
-    checking["lists"] = {name: [(r["status"], r["stage"]) for r in call("GET", path, case["requester"], org=case["org"]).json()[key] if r["id"] == run]
-                         for name, path, key in (("runs", "/api/runs?limit=8", "runs"), ("activity", "/api/business-outcomes", "businessOutcomes"),
-                                                ("schedules", "/api/schedules", "items"))}
+    checking["lists"] = listed(case, run)
     time.sleep(6)  # The approver's page, already open, asks again by itself.
     http.post(f"{STUB}/_m2/hold", json={"armed": False})
     during["slow_s"] = round(time.time() - slow_from, 2)

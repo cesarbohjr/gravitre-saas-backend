@@ -169,8 +169,13 @@ def rollback(stack) -> None:
     with worker_busy(writing, busy[0]) as first:
         behind = list(background.map(lambda of: begin(*of), [(case, flow) for case in (waiting, other) for flow in flows[id(case)][:EACH]]))
         j.until("six runs to wait in the queue", 5, lambda: sum(queued().values()) == 2 * EACH, 0.05)
+        in_line = {str(run): j.listed(case, run) | {"page": j.call("GET", f"/api/runs/{run}", case["requester"], org=case["org"]).json()["run"].get("stage")}
+                   for case, run in ((waiting, behind[0]), (other, behind[EACH]))}
         result["queue_at_the_stop"], at_work = queued(), j.waiting_on(774)
         killed = stop(stack)
+    result["waiting_in_line"] = in_line
+    check("a_run_waiting_in_the_queue_is_called_queued", all(seen["page"] == "queued" and all(
+        seen[name] == [("running", "queued")] for name in ("runs", "activity", "schedules")) for seen in in_line.values()), in_line)
     before, seen = audit(orgs), {n: kept(c) for n, c in enumerate(cases)}
     check("it_stopped_with_a_sent_change_and_six_waiting_runs", killed == -9 and at_work and len(j.writes_of(writing)) == 1
           and [r["status"] for r in j.receipts_of(writing)] != ["completed"] and result["queue_at_the_stop"]["one_list"] == 0

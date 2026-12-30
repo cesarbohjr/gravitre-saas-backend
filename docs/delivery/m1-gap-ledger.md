@@ -4813,7 +4813,7 @@ regression would have run. Review 132 accepted this one.
 **NOT RUN on this build**, for the same reason as the ninth: `ch67-isolated-postgrest`, `m1-isolated-research-qualification`, `m1-s2-scenario`,
 `m1-unattended-adaptive` (held).
 
-### Voice starts its reply without waiting to fill a reserve · 2026-12-30 · IMPLEMENTED, CI pending (eleventh build)
+### Voice starts its reply without waiting to fill a reserve · 2026-12-30 · IMPLEMENTED, one CI job failed (eleventh build)
 
 **The cause.** The page holds 260 ms of speech before it plays a reply, so late audio leaves no gap. The server sent speech exactly as fast as it plays, so
 every reply waited those 260 ms on top of making the answer and the speech.
@@ -4843,3 +4843,47 @@ local development site that was still building its routes. The same journeys pas
 
 **Also.** Changes to the page's audio player files now start the web regression and build, and changes to how speech is sent start the Voice to Web journeys.
 Review 133, by the same separate AI reviewer, accepted this after correcting the limit above, which the first draft had wrong.
+
+**CI on `24d1a4b37d58d8ef339eb1ea0575dccc9c4c18a0`, tree `081aa2363d4870db1917bff2c8d715fbf5999602`: six passed, one FAILED.** Failed: M3 voice in the browser
+52766833975, on the interruption limit: silence p50 / p95 / worst 183 / 312 / 373 ms against 300 at p95, 30 of 30 interruptions kept. Its other two journeys, talking
+and what Voice says first, passed. Also there: first useful sound 675 / 931 / 1,064, reconnect worst 1,322. The eighth build had 125 / 166 for the silence. Passed: Voice to Web 52766833957, backend
+52766833931, web 52766833778, accessibility 52766833772, static 52766833841, startup 52766833971. The cause and the fix are in the next entry.
+
+### Voice redrew the whole conversation with every frame · 2026-12-30 · IMPLEMENTED, CI pending (twelfth build)
+
+**What failed.** The eleventh build's CI missed the interruption limit (312 ms at p95, limit 300). To tell its change from the machine, the journey now sends every other reply
+the way it was sent before, and reports the two apart; the product's own way alone is held to the limit. Both ways got slower with every turn: here the page was told to stop 31 to 157 ms after speech in the first
+eight turns and 177 to 384 ms in the last eight, with the worst, 457, just before them. The new way was worse at p95 (427 ms against 254).
+
+**The cause was older than that build.** The page kept the microphone's level as state of the whole Chat page and set it on every frame, up to sixty times a second. Each time, the
+whole conversation was drawn again, and every message added to it. In the profile the page was never idle, so the order to stop waited its turn, and samples of the server at each interruption
+found it waiting. Those profiles weren't kept.
+
+**The fix.** The level is kept outside the page's state, and only the wave, the orb and the open microphone panel follow it. The exact date of every message is written by one
+formatter instead of a new one each time. What is shown, the interruption rule and the audio are unchanged. (What Voice says first passed 11 of 11 twice, and talking 10 of 10.)
+
+**Measured here,** same machine and journey, 30 interruptions for each way of sending, every sample kept, stand-in model and speech (ms, p50 / p95 / worst):
+
+| | Before the fix | After, 1st run | After, 2nd | After, 3rd | Target |
+|---|---|---|---|---|---|
+| Speech reported to silence | 198 / 427 / 513 | 68 / 87 / 88 | 68 / 88 / 89 | 68 / 88 / 98 | p95 300 |
+| The same, replies sent the old way | 199 / 254 / 341 | 69 / 85 / 87 | 68 / 89 / 112 | 68 / 79 / 95 | |
+| Final words to first useful sound | 490 / 668 / 743 | 389 / 699 / 825 | 389 / 704 / 720 | 317 / 496 / 529 | p50 500 |
+| The same, replies sent the old way | 709 / 977 / 1,010 | 667 / 773 / 779 | 558 / 702 / 720 | 527 / 656 / 707 | |
+| Connection lost to listening again (10) | 1,239 / 1,539 / 1,539 | 852 / 999 / 999 | 879 / 968 / 968 | 746 / 998 / 998 | none set |
+
+One more run, with the page's profiler on and before the date change, isn't counted: 67 / 83 / 86 for the silence, and one of its 30 stops sent the old way took 376 ms, cause not
+found. The profiler showed the page at work all the time before the fix and 53% to 69% of the time in that run. So sending the start of a reply at once saves 170 to 280 ms at p50 and
+no longer slows an interruption. In two of the three runs a few first sounds still took about 700 ms; why wasn't looked into. **Still not a pass of the audible-response or the interruption target:** nothing here was measured on a physical device.
+
+**Queued, now with a real queue.** The rollback journey holds the only worker on a change and starts six more runs. The list of runs, Activity, Schedules and the run's own page all called a waiting
+run queued, in two workspaces. The journey passed here with all 17 checks. In CI it runs only with the final candidate. An earlier try stopped because the test server
+had begun to load a file the older build doesn't have; it now loads it only for the journey that needs it.
+
+**The journey itself.** Several tries stopped with "Voice couldn't connect" and measured nothing. The page was still loading: its requests wait for the six connections a browser allows, on a site
+that builds each route when first asked, and Voice's check of its own status waited behind them until its 15 seconds ran out. The browser Voice journeys now wait for that queue before starting.
+**Open limit of the product:** "Start voice" can be pressed while the page is still loading, and its check then waits behind that loading. A very slow load could show a person the
+same message, with a tap to try again. These journeys no longer catch that.
+**Tests.** 3,472 web tests, types and lint clean here. Review 134, by a separate AI reviewer started by this session, accepted the code and corrected this entry: it found that a first claim that the rollback
+journey had passed rested on an unfinished run. The test server's fix and the
+rollback run that passed came after that review.

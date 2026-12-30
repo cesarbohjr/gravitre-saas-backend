@@ -42,6 +42,8 @@ test("talk on the website", async ({ page, browser }) => {
   await page.waitForFunction(() => Boolean(window.__gravitreApiFetch))
   const start = page.getByRole("button", { name: "Start voice", exact: true })
   await expect(start).toBeEnabled({ timeout: 120_000 })
+  // The page is still loading, on a site that builds each route when first asked: wait behind that, as overtalk.spec.ts explains.
+  await page.evaluate(() => fetch("/api/voice/status").then((answer) => answer.status))
   await start.click()
   const heard = (n: number) => () => Boolean(sockets[n]?.ready && sockets[n].audio && sockets[n].played && sockets[n].said.includes(WAITING))
   await expect.poll(heard(0), { timeout: 120_000 }).toBe(true)

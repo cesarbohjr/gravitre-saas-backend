@@ -2,6 +2,8 @@
 
 For each time: from the moment the recogniser reports speech, how long the page's own sound output stays audible; whether anything of the cut
 reply is heard after that; and how long the next answer takes to be shown and heard. Every sample is kept and none is averaged away.
+Between those, as many replies are sent the way they were before the start of a reply was sent at once, for a comparison on the same
+machine in the same minutes. They are reported beside the product's own times and never counted among them.
 Not timed, because both are stand-ins: a real recogniser hearing the first word, and a real loudspeaker and microphone. So this can
 show a miss, or that the product's own share leaves room under 300 ms; it can't show that a device meets it.
 """
@@ -70,7 +72,7 @@ def overtalk(times: int) -> None:
                 page.wait(60)
             print((j.OUT / "web-overtalk.json").read_text() if (j.OUT / "web-overtalk.json").exists() else "The page wrote nothing.")
             raise
-        for n in range(times):
+        for n in range(2 * times):
             asked = time.time()
             say(f"{conversation}:next")
             start = wait(f"the person to talk over it ({n + 1})", 20, lambda: events("speech_start", asked))[0]["at"]
@@ -94,7 +96,7 @@ def overtalk(times: int) -> None:
         raise SystemExit(f"FIRST_BREAK: browser overtalk exited {code}")
     web = json.loads((j.OUT / "web-overtalk.json").read_text())
     heard, sockets = web["heard"], web["sockets"]
-    stopped, late, first_text, first_sound = [], [], [], []
+    late, times_of = [], {True: ([], [], []), False: ([], [], [])}  # sent at once, or as before
     for cut in cuts:
         start, final = cut["start"] * 1000, cut["final"] * 1000
         playing = [h for h in heard if h["from"] <= start and (h["to"] is None or h["to"] >= start)]
@@ -105,7 +107,12 @@ def overtalk(times: int) -> None:
         # What the page already handed over is still heard after its last sound, so that counts too.
         cut["stopped_ms"] = playing[0]["to"] + web["latency"] - start if playing and playing[0]["to"] else None
         cut["told_ms"] = next((t - start for t in web["told"] if t >= start), None)
-        stopped.append(cut["stopped_ms"])
+        # The reply that was talked over, and the one that came next, were sent in different ways.
+        accepted = [e for e in events("request_accepted", 0) if e["conversation"] == conversation]
+        interrupted, following = [e for e in accepted if e["at"] < cut["start"]][-1], next(e for e in accepted if e["at"] > cut["start"])
+        cut["reply_sent_at_once_s"], cut["next_sent_at_once_s"] = interrupted["sent_at_once_s"], following["sent_at_once_s"]
+        times_of[bool(interrupted["sent_at_once_s"])][0].append(cut)
+        first_text, first_sound = times_of[bool(following["sent_at_once_s"])][1:]
         if playing and playing[0]["to"]:
             late += [h for h in heard if playing[0]["to"] < h["from"] < ready]
         first_text.append(next(t for t in web["texts"] if t > final) - final)
@@ -113,18 +120,20 @@ def overtalk(times: int) -> None:
         # "One moment" isn't an answer. After one, the answer counts from when its own sound existed: it can't have been heard sooner.
         first_sound.append((sound if useful is spoken[0] else max(sound, useful["at"] * 1000)) + web["latency"] - final)
     back = [next(s["readyAt"] for s in sockets if s["openedAt"] > at * 1000) - at * 1000 for at in drops]
-    j.EVIDENCE["timings_ms"] = {
-        "speech_reported_to_silence": spread([s if s is not None else math.inf for s in stopped]) if stopped else {},
-        "final_words_to_first_text": spread(first_text), "final_words_to_useful_sound": spread(first_sound),
-        "connection_lost_to_listening_again": spread(back), "of_which_the_machines_buffer": web["latency"],
-        "speech_reported_to_page_told": spread([c["told_ms"] if c["told_ms"] is not None else math.inf for c in cuts]) if cuts else {}}
+    known = lambda value: math.inf if value is None else value  # noqa: E731
+    each = {way: {"speech_reported_to_silence": spread([known(c["stopped_ms"]) for c in talked_over]),
+                  "speech_reported_to_page_told": spread([known(c["told_ms"]) for c in talked_over]),
+                  "final_words_to_first_text": spread(first_text), "final_words_to_useful_sound": spread(first_sound)}
+            for way, (talked_over, first_text, first_sound) in times_of.items()}
+    j.EVIDENCE["timings_ms"] = each[True] | {"connection_lost_to_listening_again": spread(back), "of_which_the_machines_buffer": web["latency"]}
+    j.EVIDENCE["as_before_ms"] = each[False]
     j.EVIDENCE["cuts"], j.EVIDENCE["heard"] = cuts, heard
     j.EVIDENCE["targets_ms"] = {"interruption_p95": LIMIT_MS, "useful_sound_p50": 500}
     j.EVIDENCE["limits"] = ["The recogniser is a stand-in that gives the words as soon as speech starts: a real one adds its own time to hear them.",
                             "The sound is measured where the page hands it to the machine: a loudspeaker, a room and a microphone are not in it.",
                             "The model and the speech are stand-ins. This is not the physical-device check, which stays NOT PASSED."]
     j.save()
-    j.check("every_interruption_was_heard_and_stopped_the_reply", len(cuts) == times and None not in stopped, cuts)
+    j.check("every_interruption_was_heard_and_stopped_the_reply", len(cuts) == 2 * times and all(c["stopped_ms"] is not None for c in cuts), cuts)
     j.check("nothing_of_a_cut_reply_is_heard_afterwards", not late, late)
     j.check("the_products_own_share_of_an_interruption_leaves_room_under_the_limit", j.EVIDENCE["timings_ms"]["speech_reported_to_silence"]["p95"] <= LIMIT_MS,
             j.EVIDENCE["timings_ms"]["speech_reported_to_silence"])

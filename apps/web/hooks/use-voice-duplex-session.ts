@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { createAudioGenerationNegotiation, capturePlaybackRecovery, classifyVoiceInterruption } from "@/lib/voice-generation-fence"
 import { createVoiceAnalyser, type VoiceAnalyserHandle } from "@/lib/voice-analyser"
+import { createVoiceLive, type VoiceSound } from "@/lib/voice-live-sound"
 import {
   ensureAudioOutputRunning,
   getSharedPlaybackContext,
@@ -247,8 +248,7 @@ export function useVoiceDuplexSession(options: Options) {
   // RAF callbacks read the latest presence without capturing a stale render.
   const presenceRef = useRef(presence)
   presenceRef.current = presence
-  const [levels, setLevels] = useState<number[] | null>(null)
-  const [amplitude, setAmplitude] = useState<number | null>(null)
+  const [liveSound] = useState(() => createVoiceLive<VoiceSound>(null))
   const [provisionalTranscript, setProvisionalTranscript] = useState("")
   const [latency, setLatency] = useState<DuplexLatencyStages>({})
   const [isActive, setIsActive] = useState(false)
@@ -264,16 +264,14 @@ export function useVoiceDuplexSession(options: Options) {
   // toggle(), which tore the whole session down -- so "mute" ended the call, and the
   // orb was left reading "voice paused" beside "voice channel is live".
   const [micMuted, setMicMuted] = useState(false)
-  const [micLevels, setMicLevels] = useState<MicLevelSnapshot | null>(null)
+  const [liveMicLevels] = useState(() => createVoiceLive<MicLevelSnapshot | null>(null))
   const [micEffective, setMicEffective] = useState<MicEffectiveSettings | null>(null)
   const [micProfile, setMicProfile] = useState<string | null>(null)
   // Read by emitMicDiagnostics through refs so its identity never changes. If it
   // depended on this state, every level update would re-create teardownMic and
   // re-run the unmount cleanup below, tearing down a live session.
-  const micLevelsRef = useRef<MicLevelSnapshot | null>(null)
   const micEffectiveRef = useRef<MicEffectiveSettings | null>(null)
   const micProfileRef = useRef<string | null>(null)
-  micLevelsRef.current = micLevels
   micEffectiveRef.current = micEffective
   micProfileRef.current = micProfile
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
@@ -656,7 +654,7 @@ export function useVoiceDuplexSession(options: Options) {
       const flags = phase1FlagsRef.current
       if (!flags.micTelemetry && event !== "echo_test") return
       if (event === "echo_test" && !phase2FlagsRef.current.echoTestMode) return
-      const levels = micProcessorRef.current?.getLastLevels() || micLevelsRef.current
+      const levels = micProcessorRef.current?.getLastLevels() || liveMicLevels.now()
       const micEffective = micEffectiveRef.current
       const micProfile = micProfileRef.current
       if (!levels && event === "periodic") return
@@ -675,7 +673,7 @@ export function useVoiceDuplexSession(options: Options) {
         event: event === "echo_test" ? "echo_test" : event,
       })
     },
-    [],
+    [liveMicLevels],
   )
 
   // The player drained (or was flushed): the bot is no longer audible.
@@ -1056,9 +1054,8 @@ export function useVoiceDuplexSession(options: Options) {
     const tick = () => {
       const a = analyserRef.current
       if (a && activeRef.current) {
-        setLevels(a.getLevels())
         const amplitude = a.getAmplitude()
-        setAmplitude(amplitude)
+        liveSound.set({ levels: a.getLevels(), amplitude })
         // Require sustained, relatively strong microphone input to reduce
         // accidental ducks from ambient noise. Only Pipecat PCM playback is
         // controlled; the server still determines whether to interrupt.
@@ -1104,11 +1101,10 @@ export function useVoiceDuplexSession(options: Options) {
       track.enabled = !next
     })
     if (next) {
-      setLevels(null)
-      setAmplitude(null)
-      setMicLevels(null)
+      liveSound.set(null)
+      liveMicLevels.set(null)
     }
-  }, [])
+  }, [liveMicLevels, liveSound])
 
   const toggleMicMute = useCallback(() => {
     applyMicMuted(!micMutedRef.current)
@@ -1238,15 +1234,14 @@ export function useVoiceDuplexSession(options: Options) {
     wsRef.current = null
     analyserRef.current?.disconnect()
     analyserRef.current = null
-    setLevels(null)
-    setAmplitude(null)
-    setMicLevels(null)
+    liveSound.set(null)
+    liveMicLevels.set(null)
     setMicEffective(null)
     setMicProfile(null)
     // A new session must never start silently muted.
     micMutedRef.current = false
     setMicMuted(false)
-  }, [cancelReconnect, emitMicDiagnostics, stopMicTelemetry, stopPlaybackReportTimer])
+  }, [cancelReconnect, emitMicDiagnostics, stopMicTelemetry, stopPlaybackReportTimer, liveMicLevels, liveSound])
 
   const bargeIn = useCallback(async () => {
     const t0 = performance.now()
@@ -2219,7 +2214,7 @@ export function useVoiceDuplexSession(options: Options) {
         },
         onLevels: (snapshot) => {
           if (!ownsMicSocket()) return
-          setMicLevels(snapshot)
+          liveMicLevels.set(snapshot)
           if (phase2FlagsRef.current.echoTestMode && agentSpeakingRef.current) {
             echoLeakRef.current.observe(snapshot.rms)
           }
@@ -2254,7 +2249,7 @@ export function useVoiceDuplexSession(options: Options) {
       startupPlayer?.abandon()
       if (pendingPcmStartupRef.current === startupPlayer) pendingPcmStartupRef.current = null
     }
-  }, [applyMicMuted, armAudioReplyWatchdog, bargeIn, cancelReconnect, clearAudioReplyWatchdog, enqueuePcm, handleConfirmedPcmStart, handlePcmActiveChange, handlePipecatSocketFailure, sendPlaybackProgress, setupVoiceMicrophone, startMicTelemetry, stopPcmPlayback, stopPlaybackReportTimer, teardownMic])
+  }, [applyMicMuted, armAudioReplyWatchdog, bargeIn, cancelReconnect, clearAudioReplyWatchdog, enqueuePcm, handleConfirmedPcmStart, handlePcmActiveChange, handlePipecatSocketFailure, sendPlaybackProgress, setupVoiceMicrophone, startMicTelemetry, stopPcmPlayback, stopPlaybackReportTimer, teardownMic, liveMicLevels])
 
   // Assigned after definition so handlePipecatSocketFailure can re-enter these
   // without a circular useCallback dependency.
@@ -2400,7 +2395,7 @@ export function useVoiceDuplexSession(options: Options) {
             wsRef.current.send(pcm.buffer)
           },
           onLevels: (snapshot) => {
-            setMicLevels(snapshot)
+            liveMicLevels.set(snapshot)
             if (phase2FlagsRef.current.echoTestMode && agentSpeakingRef.current) {
               echoLeakRef.current.observe(snapshot.rms)
             }
@@ -2434,7 +2429,7 @@ export function useVoiceDuplexSession(options: Options) {
     } finally {
       startingRef.current = false
     }
-  }, [handleDeepgramMessage, options.enabled, options.forceHttpDuplex, setupVoiceMicrophone, startMicTelemetry, startPipecat, teardownMic])
+  }, [handleDeepgramMessage, options.enabled, options.forceHttpDuplex, setupVoiceMicrophone, startMicTelemetry, startPipecat, teardownMic, liveMicLevels])
 
   const stop = useCallback(() => {
     // Clearing intent first is what makes the resulting ws.close() silent: the
@@ -2480,14 +2475,13 @@ export function useVoiceDuplexSession(options: Options) {
   return {
     presence,
     lastServerError,
-    levels,
-    amplitude,
+    liveSound,
     provisionalTranscript,
     latency,
     isActive,
     playbackBlocked,
     orchestration,
-    micLevels,
+    liveMicLevels,
     micEffective,
     micProfile,
     voiceStatus,

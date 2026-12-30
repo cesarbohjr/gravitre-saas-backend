@@ -25,6 +25,7 @@ import {
 import { createPortal } from "react-dom"
 import { ArrowUp, Lock, Square } from "lucide-react"
 import { cn } from "@/lib/utils"
+import type { VoiceLiveSound } from "@/lib/voice-live-sound"
 import { Button } from "@/components/ui/button"
 import {
   Tooltip,
@@ -36,7 +37,7 @@ import { useSpeechRecognition } from "@/hooks/use-speech-recognition"
 import type { SpeechRecognitionStatus } from "@/lib/speech-recognition"
 import type { VoicePresenceState } from "@/components/gravitre/assistant/voice-session-presence"
 import {
-  GravitreWave,
+  LiveVoiceWaveform,
   VoiceOrbTakeover,
   type VoiceSpeaker,
 } from "@/components/gravitre/assistant/voice-presentation"
@@ -100,8 +101,8 @@ export type SharedChatComposerControlsProps = {
   duplex?: {
     active: boolean
     presence: VoicePresenceState
-    levels?: number[] | null
-    amplitude?: number | null
+    /** How loud the microphone is, for the wave and the orb to follow without redrawing this. */
+    liveSound?: VoiceLiveSound | null
     toggle: () => void
     bargeIn: () => void
     supported?: boolean
@@ -349,11 +350,11 @@ export function SharedChatComposerControls({
             {!voiceEntitled ? (
               <Lock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
             ) : (
-              <GravitreWave
+              <LiveVoiceWaveform
                 speaker={speaker}
                 active={waveActive}
                 compact
-                levels={duplex?.levels}
+                sound={duplex?.liveSound}
               />
             )}
           </button>
@@ -498,7 +499,7 @@ export function SharedChatComposerControls({
             presence={useDuplex ? effectivePresence : null}
             failureReason={useDuplex ? duplex?.lastServerError : null}
             variant={effectiveOrbVariant}
-            amplitude={duplex?.amplitude}
+            sound={duplex?.liveSound}
             playbackBlocked={playbackBlocked}
             onEnableSound={enableSound}
             activityLabel={activityLabel}

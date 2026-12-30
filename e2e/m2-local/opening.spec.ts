@@ -61,6 +61,8 @@ test("what Voice says first", async ({ page }) => {
     await page.goto(chat)
     await page.waitForFunction(() => Boolean(window.__gravitreApiFetch))
     await expect(start).toBeEnabled({ timeout: 120_000 })
+    // The page is still loading, on a site that builds each route when first asked: wait behind that, as overtalk.spec.ts explains.
+    await page.evaluate(() => fetch("/api/voice/status").then((answer) => answer.status))
     const from = sockets.length
     await start.click()
     return from

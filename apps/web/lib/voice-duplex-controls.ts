@@ -41,8 +41,7 @@ export type DuplexSessionLike = {
   isActive: boolean
   presence: DuplexControls["presence"]
   lastServerError?: string | null
-  levels?: number[] | null
-  amplitude?: number | null
+  liveSound?: DuplexControls["liveSound"]
   playbackBlocked?: boolean
   micMuted?: boolean
   toggle: () => void
@@ -66,8 +65,7 @@ export function buildDuplexControls(
     active: session.isActive,
     presence: session.presence,
     lastServerError: session.lastServerError ?? null,
-    levels: session.levels,
-    amplitude: session.amplitude,
+    liveSound: session.liveSound,
     micMuted: session.micMuted,
     toggle: session.toggle,
     toggleMicMute: session.toggleMicMute,

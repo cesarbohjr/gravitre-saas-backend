@@ -7,6 +7,7 @@ import { SharedChatComposerControls } from "@/components/gravitre/assistant/shar
 import type { ChatModality } from "@/components/gravitre/assistant/voice-mode-toggle"
 import type { VoicePresenceState } from "@/components/gravitre/assistant/voice-session-presence"
 import { toast } from "@/components/agents/overlays/toast"
+import type { VoiceLiveSound } from "@/lib/voice-live-sound"
 
 type AiLandingProps = {
   mode: ModeId
@@ -24,8 +25,7 @@ type AiLandingProps = {
   duplex?: {
     active: boolean
     presence: VoicePresenceState
-    levels?: number[] | null
-    amplitude?: number | null
+    liveSound?: VoiceLiveSound | null
     toggle: () => void
     bargeIn: () => void
     supported?: boolean

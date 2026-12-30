@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
+import { useVoiceLive, type VoiceLive } from "@/lib/voice-live-sound"
 import {
   acquireVoiceMicrophoneStream,
   type MicEffectiveSettings,
@@ -42,9 +43,22 @@ type Props = {
   onDeviceChange?: (deviceId: string | null) => void
   profileOverride?: MicFieldProfile
   onProfileChange?: (profile: MicFieldProfile) => void
-  liveLevels?: MicLevelSnapshot | null
+  liveLevels?: VoiceLive<MicLevelSnapshot | null> | null
   effectiveSettings?: MicEffectiveSettings | null
   className?: string
+}
+
+/** The live figures. A part of its own, so that only it follows them, and only while the popover is open. */
+function MicLevels({ live, test }: { live?: VoiceLive<MicLevelSnapshot | null> | null; test: MicLevelSnapshot | null }) {
+  const levels = useVoiceLive(live) || test
+  return (
+    <div className="rounded-md border bg-muted/30 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+      <div>RMS: {levels?.rms?.toFixed(3) ?? "—"}</div>
+      <div>Peak: {levels?.peak?.toFixed(3) ?? "—"}</div>
+      <div>SNR: {levels?.snr?.toFixed(1) ?? "—"}</div>
+      <div>Clip: {levels?.clipping_pct?.toFixed(2) ?? "0"}%</div>
+    </div>
+  )
 }
 
 export function VoiceMicSettingsPopover({
@@ -135,8 +149,6 @@ export function VoiceMicSettingsPopover({
 
   if (!enabled) return null
 
-  const levels = liveLevels || testLevels
-
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -202,12 +214,7 @@ export function VoiceMicSettingsPopover({
         ) : null}
 
         {flags.micTelemetry ? (
-          <div className="rounded-md border bg-muted/30 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            <div>RMS: {levels?.rms?.toFixed(3) ?? "—"}</div>
-            <div>Peak: {levels?.peak?.toFixed(3) ?? "—"}</div>
-            <div>SNR: {levels?.snr?.toFixed(1) ?? "—"}</div>
-            <div>Clip: {levels?.clipping_pct?.toFixed(2) ?? "0"}%</div>
-          </div>
+          <MicLevels live={liveLevels} test={testLevels} />
         ) : null}
 
         {voiceMicPhase2FlagsFromStatus(voiceStatus).echoTestMode ? (

@@ -32,6 +32,7 @@ import { useEffect, useRef, useState } from "react"
 import { voiceActivityLabel } from "@/lib/chat-agent-status"
 import { Mic, MicOff, Minimize2, Volume2, X } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useVoiceLive, type VoiceLiveSound } from "@/lib/voice-live-sound"
 import type { VoicePresenceState } from "@/components/gravitre/assistant/voice-session-presence"
 import { useElementSize } from "@/hooks/use-element-size"
 import { orbBloomPx, voiceOrbSize } from "@/lib/voice-orb-sizing"
@@ -157,6 +158,14 @@ export function GravitreVoiceWaveform({
       })}
     </span>
   )
+}
+
+/** The wave, following the microphone by itself so that nothing around it is redrawn. */
+export function LiveVoiceWaveform({
+  sound,
+  ...wave
+}: Omit<Parameters<typeof GravitreVoiceWaveform>[0], "levels"> & { sound?: VoiceLiveSound | null }) {
+  return <GravitreVoiceWaveform {...wave} levels={useVoiceLive(sound)?.levels} />
 }
 
 /** Canonical Wave name (Pilot E). Same implementation as GravitreVoiceWaveform. */
@@ -421,7 +430,7 @@ export function VoiceOrbTakeover({
   micMuted = false,
   sessionLive = true,
   variant = "fullscreen",
-  amplitude,
+  sound,
   playbackBlocked = false,
   onEnableSound,
   activityLabel,
@@ -450,8 +459,8 @@ export function VoiceOrbTakeover({
    */
   onMinimize?: () => void
   variant?: "fullscreen" | "contained"
-  /** Optional AnalyserNode peak 0–1 — scales the orb when present. */
-  amplitude?: number | null
+  /** The microphone's live peak scales the orb when present. */
+  sound?: VoiceLiveSound | null
   /**
    * Browser autoplay gate tripped (a cold/slow turn outlived the "Talk" tap's
    * user-activation window). This is the ONLY surface visible while voice mode
@@ -518,6 +527,7 @@ export function VoiceOrbTakeover({
 
   const [surfaceEl, setSurfaceEl] = useState<HTMLDivElement | null>(null)
   const surface = useElementSize(surfaceEl)
+  const amplitude = useVoiceLive(sound)?.amplitude
   const orb = voiceOrbSize({
     containerWidth: surface.width,
     containerHeight: surface.height,

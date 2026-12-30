@@ -76,8 +76,9 @@ test("talking over the reply", async ({ page }) => {
   await page.waitForFunction(() => Boolean(window.__gravitreApiFetch))
   const start = page.getByRole("button", { name: "Start voice", exact: true })
   await expect(start).toBeEnabled({ timeout: 120_000 })
-  // This development site builds a route the first time it's asked for, which can outlast the time Voice waits for its status.
-  await page.request.get("/api/voice/status", { timeout: 120_000 })
+  // This development site builds a route the first time it's asked for, and the browser asks for six things at once. Asked by
+  // the page itself, this waits behind everything the page is still loading, which can outlast the time Voice waits for it.
+  await page.evaluate(() => fetch("/api/voice/status").then((answer) => answer.status))
   await start.click()
 
   const signal = (name: string) => input.out.replace(/json$/, name)

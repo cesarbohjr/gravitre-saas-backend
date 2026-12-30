@@ -3259,7 +3259,7 @@ export function AiWorkspace({
                       onDeviceChange={setMicDeviceId}
                       profileOverride={micProfileOverride}
                       onProfileChange={setMicProfileOverride}
-                      liveLevels={voiceDuplex.micLevels}
+                      liveLevels={voiceDuplex.liveMicLevels}
                       effectiveSettings={voiceDuplex.micEffective}
                     />
                     <Button
