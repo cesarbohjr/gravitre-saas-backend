@@ -26,8 +26,10 @@ def build_conversation_turn_message_rows(
     ``user_row_stored``: the user message is already stored, only the assistant
     row is built. ``earlier_user_text``: a user message said before this turn
     (a running task's request, asked before the voice aside this turn answers)
-    and not stored yet; its row comes first, a microsecond earlier, so history
-    read by ``created_at`` keeps the order the words were said.
+    and not stored yet; its row comes first.
+
+    Each row is a microsecond after the one before it. Rows with the same time come
+    back in any order, which showed the answer above its question.
     """
     user_message_id = str(uuid.uuid4())
     assistant_id = (assistant_message_id or "").strip() or str(uuid.uuid4())
@@ -75,7 +77,6 @@ def build_conversation_turn_message_rows(
         rows = rows[1:]
     earlier = (earlier_user_text or "").strip()
     if earlier:
-        earlier_at = (datetime.fromisoformat(created_at) - timedelta(microseconds=1)).isoformat()
         rows.insert(
             0,
             {
@@ -83,7 +84,10 @@ def build_conversation_turn_message_rows(
                 "conversation_id": conversation_id,
                 "role": "user",
                 "content": earlier,
-                "created_at": earlier_at,
+                "created_at": created_at,
             },
         )
+    said = datetime.fromisoformat(created_at)
+    for before, row in enumerate(reversed(rows)):
+        row["created_at"] = (said - timedelta(microseconds=before)).isoformat()
     return rows, assistant_id

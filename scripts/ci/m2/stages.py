@@ -207,7 +207,7 @@ class Statements:
         return out
 
 
-def why_frozen(asked: dict, write) -> None:
+def why_frozen(asked: dict, write, what_for: str = "read") -> None:
     """Only while the probe has waited over half a second: what the database's sessions wait for, and the machine's disk and CPU pressure.
 
     It has its own connection, opened before anything is slow, so it still answers when the REST server has none left."""
@@ -227,7 +227,27 @@ def why_frozen(asked: dict, write) -> None:
                     pressure[what] = Path(f"/proc/pressure/{what}").read_text().split("\n")[0]
                 except OSError:
                     pass
-            write({"at": time.time(), "frozen_s": round(now() - since, 2), "sessions": [list(row) for row in doing], "pressure": pressure})
+            write({"at": time.time(), "waiting_for": what_for, "frozen_s": round(now() - since, 2), "sessions": [list(row) for row in doing], "pressure": pressure})
+
+
+def commits(asked: dict, write) -> None:
+    """Once a second, one small commit: did a write wait for the disk while reads stayed fast? It touches no table.
+
+    While it waits, ``why_frozen`` says what the database's sessions wait for."""
+    import psycopg
+
+    with psycopg.connect(os.environ["M2_PROBE_DB"], autocommit=True, options="-c synchronous_commit=on") as db:
+        while True:
+            time.sleep(1)
+            began = asked["since"] = now()
+            try:
+                db.execute("SELECT pg_logical_emit_message(true, 'm2_probe', 'x')")
+            except psycopg.Error as exc:  # Said, never counted as a fast one.
+                write({"at": time.time(), "commit_probe_failed": type(exc).__name__, "after_s": round(now() - began, 5)})
+                return
+            finally:
+                asked["since"] = None
+            write({"at": time.time(), "commit_probe_s": round(now() - began, 5)})
 
 
 def probe(url: str, table_and_row: str, path: str) -> None:
@@ -242,6 +262,9 @@ def probe(url: str, table_and_row: str, path: str) -> None:
     threading.Thread(target=naps, args=(write, "outside"), daemon=True).start()
     asked = {"since": None}
     threading.Thread(target=why_frozen, args=(asked, write), daemon=True).start()
+    writing = {"since": None}
+    threading.Thread(target=why_frozen, args=(writing, write, "commit"), daemon=True).start()
+    threading.Thread(target=commits, args=(writing, write), daemon=True).start()
     key = os.environ["M2_PROBE_KEY"]
     with httpx.Client(trust_env=False, headers={"apikey": key, "Authorization": f"Bearer {key}"}, timeout=10) as client:
         while True:
@@ -325,10 +348,13 @@ def told(paths: list, phases: dict[str, tuple[float, float]]) -> dict:
                     "mean": {k: round(v, 5) for k, v in mean.items()}, "chats_open": round(sum(x["beside"]["chat"] for x in group) / len(group), 2)}
         naps_ = {who: [x["late_s"] for x in here if x.get("nap") == who] for who in ("api", "outside")}
         asked = [x["database_probe_s"] for x in here if "database_probe_s" in x]
+        kept = [x["commit_probe_s"] for x in here if "commit_probe_s" in x]
         out[name] = {"all": parts(reads) if reads else None, "slowest_tenth": parts([x for x in reads if x["total_s"] >= slow]) if reads else None,
                      "pages": {k: parts(v) for k, v in pages.items()},
                      "late_waking": {who: {"n": len(v), "mean_s": round(sum(v) / len(v), 5), "p95_s": middle(v, 0.95)} for who, v in naps_.items() if v},
                      "database_probe": {"n": len(asked), "p50_s": middle(asked), "p95_s": middle(asked, 0.95), "refused": sum(1 for x in here if x.get("status", 200) != 200)},
+                     "commit_probe": {"n": len(kept), "p50_s": middle(kept), "p95_s": middle(kept, 0.95), "max_s": max(kept, default=None),
+                                      "failed": sum(1 for x in here if "commit_probe_failed" in x)},
                      "frozen": [x for x in here if "frozen_s" in x][:20]}
     return out
 

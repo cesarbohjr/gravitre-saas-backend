@@ -493,6 +493,7 @@ export function AiWorkspace({
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const activeConversationIdRef = useRef<string | null>(activeConversationId)
   const stopVoiceForSwitchRef = useRef<(() => void) | null>(null)
+  const hushVoiceRef = useRef<(() => void) | null>(null)
   const { mutate: mutateSwrKey } = useSWRConfig()
   const conversationTitleRef = useRef(conversationTitle)
   const submitLockRef = useRef(false)
@@ -1796,6 +1797,8 @@ export function AiWorkspace({
 
       setExecutionResult(null)
       setSessionBusy(true)
+      // Typing interrupts Voice just as speaking does: it stops, and only what they heard is kept.
+      hushVoiceRef.current?.()
       recordCanonicalChatSubmit({
         surface: agentScopeRef.current ? "agent_chat" : "ai_chat",
         agentId: agentScopeRef.current?.agentId ?? null,
@@ -2114,6 +2117,11 @@ export function AiWorkspace({
       if (!id) return
       if (!activeConversationIdRef.current) {
         activeConversationIdRef.current = id
+        // Nothing is stored under it yet, so it isn't "missing". Dropping it put what they typed next in another conversation,
+        // without what they had just heard.
+        pendingConversationIdsRef.current.add(id)
+        // A link to a chat that didn't exist may have settled this id as empty. It must load once something is stored.
+        if (messagesLoadResolvedRef.current?.conversationId === id) messagesLoadResolvedRef.current = null
         setActiveConversationId(id)
       }
     },
@@ -2271,6 +2279,9 @@ export function AiWorkspace({
     voiceReplyClaimRef.current = null
     if (duplexIsActive) stopDuplex()
   }
+  hushVoiceRef.current = () => {
+    if (voiceDuplex.presence === "speaking") void voiceDuplex.bargeIn()
+  }
   useEffect(() => {
     if (modality !== "voice") {
       stopAgentVoice()
@@ -2387,6 +2398,8 @@ export function AiWorkspace({
     if (!orgReady || !user || !activeConversationId || sessionBusy || isChatBusy || conversationLoading) {
       return
     }
+    // Not stored yet, so there is nothing to load. It loads once the list has it.
+    if (pendingConversationIdsRef.current.has(activeConversationId)) return
     const alreadyResolved =
       messagesLoadResolvedRef.current?.conversationId === activeConversationId &&
       messagesLoadResolvedRef.current.resolved

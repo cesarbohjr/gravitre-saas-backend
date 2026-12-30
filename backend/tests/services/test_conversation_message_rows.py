@@ -18,6 +18,7 @@ def test_build_conversation_turn_message_rows_sets_id_on_both():
     assert rows[0]["id"], "user row must have explicit id (PostgREST nulls omitted batch cols)"
     assert rows[1]["id"] == assistant_id
     assert rows[0]["id"] != rows[1]["id"]
+    assert rows[0]["created_at"] < rows[1]["created_at"] == "2026-07-27T00:00:00+00:00"  # The same time would come back in any order.
 
 
 def test_a_stored_user_row_is_not_built_again():
@@ -50,4 +51,4 @@ def test_an_earlier_request_is_stored_first_and_sorts_first():
     ]
     assert all(r["id"] and r["conversation_id"] == "conv-1" for r in rows)
     assert len({r["id"] for r in rows}) == 3
-    assert rows[0]["created_at"] < rows[1]["created_at"] == rows[2]["created_at"]
+    assert rows[0]["created_at"] < rows[1]["created_at"] < rows[2]["created_at"]

@@ -218,6 +218,8 @@ class Stack:
                "STALE_RUN_RECOVERY_THRESHOLD_MINUTES": str(RECOVERY_THRESHOLD_MINUTES),
                "VOICE_PIPECAT_ENABLED": "true",
                "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK),
+               # What Voice says first is off unless the browser reports what it played.
+               **({"M2_OPENING": "1", "VOICE_PLAYBACK_GROUNDED_HISTORY_V1": "true"} if sys.argv[1] == "opening" else {}),
                **({"M2_TWO_STEP_PLAY": "1"} if sys.argv[1] == TWO_STEP else {}), **changed}
         self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=tree / "backend",
                                     env=env, stdout=(OUT / "api.log").open("a"), stderr=subprocess.STDOUT,
@@ -534,7 +536,7 @@ def browser(case: dict, phase: str, run: str, *, background: bool = False):
         (OUT / f"web-{phase}.{made}").unlink(missing_ok=True)
     proc = subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test", "-c", "playwright.m2-local.config.ts",
                              "--output", str(OUT / "playwright")], cwd=ROOT,
-                            env={**os.environ, "M2_BROWSER": str(config), **({"M2_TALK": "1"} if phase == "talk" else {})},
+                            env={**os.environ, "M2_BROWSER": str(config), **({"M2_TALK": "1"} if phase in ("talk", "opening") else {})},
                             stdout=(OUT / f"browser-{phase}.log").open("w"), stderr=subprocess.STDOUT,
                             **as_user("M2_BROWSER_USER", config))
     if background:
@@ -2412,6 +2414,10 @@ def main() -> None:
             import talk
 
             talk.talk()
+        elif sys.argv[1] == "opening":
+            import opening
+
+            opening.opening()
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:

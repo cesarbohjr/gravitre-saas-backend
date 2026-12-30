@@ -57,10 +57,12 @@ export function GravitreAIAuthGate({ children }: { children: ReactNode }) {
   // itself clear `floatWorkspaceOpen`. Without this, logging out and back in
   // would silently reopen the assistant to whatever was on screen before.
   useEffect(() => {
-    if (!allowed && floatWorkspaceOpen) {
+    // Not while the session is still being read: a link to a conversation opens the chat before that is known, and closing it here
+    // left the person on Home without it. Nothing is rendered until then anyway.
+    if (!loading && !allowed && floatWorkspaceOpen) {
       setFloatWorkspaceOpen(false)
     }
-  }, [allowed, floatWorkspaceOpen, setFloatWorkspaceOpen])
+  }, [allowed, loading, floatWorkspaceOpen, setFloatWorkspaceOpen])
 
   // Unmounting clears the DOM, not the machine. The thread id lives in
   // localStorage and the message cache in sessionStorage, so without this the

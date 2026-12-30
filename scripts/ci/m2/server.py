@@ -41,6 +41,7 @@ from app.services import objective_capability_composer, objective_run_readback  
 from app.services.pipecat_voice import pipeline  # noqa: E402
 from app.services.pipecat_voice.stt_factory import STT_FLUX  # noqa: E402
 
+OPENING = bool(os.environ.get("M2_OPENING"))  # opening.py: a silent person, and speech that takes as long as speech does
 LOG = open(os.environ["M2_SPEECH_LOG"], "a", buffering=1)  # noqa: SIM115
 
 
@@ -53,7 +54,12 @@ class SpokenText(audio.ScriptedFluxSTT):
     a session that is kept open also says what is queued for it later, under "<conversation>:next"."""
 
     def __init__(self, conversation: str, user: str) -> None:
-        self.text = self.words(conversation)
+        try:
+            self.text = self.words(conversation)
+        except urllib.error.HTTPError:
+            if not OPENING:  # Everywhere else, a session with nothing to say is a mistake in the journey.
+                raise
+            self.text = ""  # The person says nothing: Voice may speak first.
         self.conversation, self.user, self.looked = conversation, user, 0
         super().__init__(script={"mode": "m2"})
 
@@ -75,7 +81,7 @@ class SpokenText(audio.ScriptedFluxSTT):
         self._steps = [(now + at, event, text) for at, event, text in self._plan(None)]
 
     def _plan(self, script):  # noqa: D102 - speech starts, then the final transcript 750 ms of audio later
-        return [(0.0, "start", ""), (0.0, "interim", self.text), (750.0, "final", self.text)]
+        return [(0.0, "start", ""), (0.0, "interim", self.text), (750.0, "final", self.text)] if self.text else []
 
     async def _emit(self, event, text, audio_ms):
         if event == "final":
@@ -87,11 +93,22 @@ class SpokenText(audio.ScriptedFluxSTT):
 class TimedTone(audio.ToneTTS):
     def __init__(self, conversation: str) -> None:
         self.conversation = conversation
-        super().__init__()
+        super().__init__(**({"push_text_frames": False} if OPENING else {}))
+
+    async def _tones(self, text, context_id):
+        if not OPENING:
+            async for frame in super().run_tts(text, context_id):
+                yield frame
+            return
+        # Being cut off halfway needs the pace of a person, eight times the tone's 40 ms a word, and each word's time, as real speech gives.
+        for index, word in enumerate(text.split()):
+            await self.add_word_timestamps([(word, index * 0.32)], context_id)
+            async for frame in super().run_tts(" ".join([word] * 8), context_id):
+                yield frame
 
     async def run_tts(self, text, context_id):
         first = True
-        async for frame in super().run_tts(text, context_id):
+        async for frame in self._tones(text, context_id):
             if first and frame is not None:
                 # The first PCM frame exists here. Browser playback is not observed.
                 note("first_audio_frame_ready", conversation=self.conversation, text=text)

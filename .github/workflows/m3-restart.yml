@@ -3,7 +3,7 @@
 # been sent but not recorded, and two charges are being saved. Counts writes, receipts, usage and extra cost separately.
 # Every run the busy workspace rejects must also have given back its one charge.
 # Disposable stack, no hosted service.
-# M3A candidate, fourth build: the Goal and Approvals pages ask the database fewer questions, and full memory cleanups are a little less rare. One build, every M3A proof (docs/delivery/m1-gap-ledger.md).
+# M3, sixth build: with live Chat on, as production answers. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: M3 server restart under load
 on:
   push:
@@ -48,6 +48,8 @@ jobs:
           set-host: true
       - name: Run the journey
         run: bash scripts/ci/m2/run.sh restart
+        env:
+          M2_CHAT: live  # Production answers with the live path.
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

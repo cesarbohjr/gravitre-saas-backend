@@ -4,7 +4,7 @@
 # Also the process that only answers page reads (GRAVITRE_SERVES=pages): the same answers, no change, no job, and access that ends at once,
 # on pages already open too. And a source that stops working: found by both servers, told once to its admins, settled when it works again.
 # And a problem only the platform's own people can settle: found by both servers, told once to the operator, to nobody in any workspace.
-# M3B and M3C, first build: a plain question about a Goal is answered from its record, Voice can open with one update if asked to, and Chat repeats fewer reads. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
+# M3, sixth build: with live Chat on, as production answers. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: M3 two servers
 on:
   push:
@@ -48,6 +48,8 @@ jobs:
           set-host: true
       - name: Run the journey
         run: bash scripts/ci/m2/run.sh servers
+        env:
+          M2_CHAT: live  # Production answers with the live path.
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

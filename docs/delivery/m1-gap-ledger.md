@@ -4577,7 +4577,56 @@ Rescue analysis failed", although the run carries on past that step and stopped 
 
 **Fifth build, tests and review.** Here: what Voice says first and Goal pace 98 on a real database, Goal start and figures 145, 76 other affected
 backend files 1,238 passed (9 need a real database, which CI has), run page 13, type and static checks clean. `unavailable` ran locally without real pages: every
-check that doesn't need a page passed, including "it stopped at the write". **CI still has to prove it with the pages.** Reviews 121 to 123 by a separate AI reviewer started by this session
+check that doesn't need a page passed, including "it stopped at the write". CI then proved it with the real pages (below). Reviews 121 to 123 by a separate AI reviewer started by this session
 rejected it with eleven valid faults in all; review 124 accepted the fixes. Known limits from it: a condition with "did" and no comma ("When a
 customer didn't pay create …") isn't heard; a past question that lists several things without a question mark can still offer work; at
 2,000 or more research records in seven days, sales notices aren't settled automatically. Nothing is created without a yes.
+
+**Fifth build in CI** (`0c50a5c2`, tree `5a406736`): full backend, startup, static, web and accessibility passed, and 12 of 13 journeys in
+[run 52711435735](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52711435735), with `unavailable` now among them. `timeout`
+FAILED on a test fault: while a page streams in, a hidden copy of it exists for a moment, and the test looked at both. Its first two cases had
+passed. The tests now look only at what a person can see; a page really shown twice still fails.
+
+### M3C, what Voice says first, on the real website · 2026-12-30 · IMPLEMENTED, CI pending (sixth build)
+
+The new journey `opening` signs in on the real website, chooses "What Voice says first" in Settings, and opens Voice six times. It passed 11 of 11 locally with live Chat on:
+
+| Session | Must happen |
+|---|---|
+| The network drops at the first sound | Nothing counts as heard. The page comes back by itself and stays quiet |
+| The next one | Voice says it. They type halfway, Voice stops, and only the words they heard stay in the chat, also after a reload |
+| One more | Silence: it was told |
+| After clearing a notice in the bell | Silence |
+| After the request was answered, notice still unread | Silence |
+| After losing access to the workspace | Refused, nothing said |
+
+None of it started, approved or changed anything. It found four product faults, all fixed here:
+
+1. A link to a conversation (`/ai?c=…`) opened after a full page load left people on Home with the chat closed.
+2. A conversation begun by Voice was dropped as "missing" before anything was stored, so what they typed next landed in another one,
+   without what they had just heard.
+3. Typing didn't stop Voice. It now does, as speaking does.
+4. A question and its answer were stored with the same time and could come back in either order: the answer above its question, and the turn stored twice.
+
+**Limits.** The speech is a tone and the browser simulated: this isn't proof on a real device. Playback reports, which this feature needs, are
+turned on for the journey and off by default. Typing over Voice also stops approved work that hasn't been sent yet, as speaking does by default; work already
+sent finishes. It acts only while Voice is speaking: an answer Voice is still working on can start over a typed one. Only this journey, not a
+unit test, covers the page's side of faults 2 and 3.
+
+Review 125 by a separate AI reviewer started by this session accepted the build. Its one small gap (a link to a chat that doesn't exist, with Voice opened
+before the page knew) and two weaknesses in the harness are fixed here.
+
+### M3A, the 3.719 s approval start, explained as far as the evidence goes · 2026-12-30 · OPEN
+
+`f0cc196a`, [run 52661693593](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693593), machine 3 only, steady phase. In the same stretch
+reads stayed fast (database read probe at most 15.7 ms, pages 45 ms), the API was never late and no CPU was taken by the host. But
+single calls on `conversations` took 3.5 s and 1.9 s, Chat's state saves up to 222 ms, runs waited 2.8 s in the queue (p95), and the
+slowest simple question took 5.9 s. The other three machines showed none of this.
+
+So writes waited while reads didn't, which fits commits waiting for that machine's disk. **It isn't proved:** commits weren't timed. The load
+harness now times one small commit a second and records what the database waits for when it is slow. No limit changes, and a miss is still a miss.
+
+### Live Chat in the remaining M3 checks · 2026-12-30
+
+Restart, rollback, deletion and restore, two servers and browser Voice ran with live Chat off until now. From the sixth build they run with it
+on, as production answers. They must pass again on the final M3A candidate.

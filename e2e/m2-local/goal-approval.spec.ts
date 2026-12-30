@@ -35,7 +35,7 @@ test("approve the waiting action", async ({ page }) => {
   await signIn(page, input.reviewer)
   await page.goto(`/runs/${input.run}`)
   await expect(approve(page)).toBeEnabled({ timeout: 180_000 })
-  const shown = await page.locator("main").innerText()
+  const shown = await page.getByRole("main").innerText()
   let posts = 0
   page.on("request", (r) => { if (r.method() === "POST" && /\/(approve|resume)$/.test(new URL(r.url()).pathname)) posts++ })
   const settled = page.waitForEvent("requestfinished", { predicate: (r) => /\/(approve|resume)$/.test(new URL(r.url()).pathname) })
@@ -45,7 +45,7 @@ test("approve the waiting action", async ({ page }) => {
   await approve(page).click()
   const answer = await Promise.race([settled, failed])
   await page.waitForTimeout(1_000)
-  write({ clicks: 1, posts, answer, shownBefore: shown.slice(0, 3000), shownAfter: (await page.locator("main").innerText()).slice(0, 3000) })
+  write({ clicks: 1, posts, answer, shownBefore: shown.slice(0, 3000), shownAfter: (await page.getByRole("main").innerText()).slice(0, 3000) })
   expect(posts).toBe(1)
 })
 
@@ -58,7 +58,7 @@ async function decide(page: Page, button: "Reject") {
   })
   await page.goto(`/runs/${input.run}`)
   const control = page.getByRole("button", { name: button, exact: true })
-  await expect(page.locator("main")).toContainText("Waiting for approval", { timeout: 180_000 })
+  await expect(page.getByRole("main")).toContainText("Waiting for approval", { timeout: 180_000 })
   await expect(control).toBeEnabled({ timeout: 60_000 })
   await control.click()
   if (button === "Reject") {
@@ -77,9 +77,9 @@ test("the requester cannot approve their own run, then the reviewer rejects it",
   const mine = await own.newPage()
   await signIn(mine, input.requester)
   await mine.goto(`/runs/${input.run}`)
-  await expect(mine.locator("main")).toContainText("Waiting for approval", { timeout: 180_000 })
+  await expect(mine.getByRole("main")).toContainText("Waiting for approval", { timeout: 180_000 })
   await expect(mine.getByRole("button", { name: "Reject", exact: true })).toBeEnabled({ timeout: 60_000 })
-  const self = { approveButtons: await approve(mine).count(), shown: (await mine.locator("main").innerText()).slice(0, 3000) }
+  const self = { approveButtons: await approve(mine).count(), shown: (await mine.getByRole("main").innerText()).slice(0, 3000) }
   write({ self })
   await own.close()
   const context = await browser.newContext()
@@ -100,14 +100,14 @@ test("run and Goal pages show the run rejected", async ({ browser }) => {
     await expect(page.getByRole("heading", { level: 1, name: input.statement })).toBeVisible({ timeout: 180_000 })
     await expect(page.getByRole("list", { name: "What happened with this run" })).toHaveCount(1, { timeout: 60_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
-    const goal = await page.locator("main").innerText()
+    const goal = await page.getByRole("main").innerText()
     const goalLinksRun = (await page.locator(`a[href*="${input.run}"]`).count()) > 0
     await page.goto(`/runs/${input.run}`)
-    await expect(page.locator("main")).toContainText(/cancelled|rejected|not approved/i, { timeout: 180_000 })
+    await expect(page.getByRole("main")).toContainText(/cancelled|rejected|not approved/i, { timeout: 180_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     const decisionButtons = (await approve(page).count()) + (await page.getByRole("button", { name: "Reject", exact: true }).count())
       + (await page.getByRole("button", { name: "Run again", exact: true }).count())
-    seen[role] = { run: (await page.locator("main").innerText()).slice(0, 5000), goal: goal.slice(0, 6000), decisionButtons, goalLinksRun }
+    seen[role] = { run: (await page.getByRole("main").innerText()).slice(0, 5000), goal: goal.slice(0, 6000), decisionButtons, goalLinksRun }
     write({ seen })
     await context.close()
   }
@@ -121,14 +121,14 @@ test("run and Goal pages show the run waiting", async ({ browser }) => {
     const page = await context.newPage()
     await signIn(page, input[role])
     await page.goto(`/runs/${input.run}`)
-    await expect(page.locator("main")).toContainText("Waiting for approval", { timeout: 180_000 })
+    await expect(page.getByRole("main")).toContainText("Waiting for approval", { timeout: 180_000 })
     if (role === "reviewer") await expect(approve(page)).toBeEnabled({ timeout: 60_000 })
-    const run = await page.locator("main").innerText()
+    const run = await page.getByRole("main").innerText()
     await page.goto(`/goals/${input.goal}`)
     await expect(page.getByRole("heading", { level: 1, name: input.statement })).toBeVisible({ timeout: 180_000 })
     await expect(page.getByRole("list", { name: "What happened with this run" })).toHaveCount(1, { timeout: 60_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
-    const goal = await page.locator("main").innerText()
+    const goal = await page.getByRole("main").innerText()
     const goalLinksRun = (await page.locator(`a[href*="${input.run}"]`).count()) > 0
     seen[role] = { run: run.slice(0, 3000), goal: goal.slice(0, 6000), goalLinksRun }
     write({ agrees: false, seen })
@@ -149,12 +149,12 @@ test("run and Goal pages show the final state", async ({ browser }) => {
     await page.goto(`/runs/${input.run}`)
     await expect(page.getByRole("region", { name: "What the run reported" })).toBeVisible({ timeout: 180_000 })
     const approveButtons = await approve(page).count()
-    const run = await page.locator("main").innerText()
+    const run = await page.getByRole("main").innerText()
     await page.goto(`/goals/${input.goal}`)
     await expect(page.getByRole("heading", { level: 1, name: input.statement })).toBeVisible({ timeout: 180_000 })
     await expect(page.getByRole("list", { name: "What happened with this run" })).toHaveCount(1, { timeout: 60_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
-    const goal = await page.locator("main").innerText()
+    const goal = await page.getByRole("main").innerText()
     const goalLinksRun = (await page.locator(`a[href*="${input.run}"]`).count()) > 0
     seen[role] = { run: run.slice(0, 5000), goal: goal.slice(0, 6000), approveButtons, goalLinksRun }
     write({ agrees: false, seen })
@@ -302,13 +302,13 @@ test("read the ended run on the run, Goal and Chat pages", async ({ browser }) =
     await page.goto(`/goals/${input.goal}`)
     await expect(page.getByRole("list", { name: "What happened with this run" }).first()).toBeVisible({ timeout: 180_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
-    shown.goal = (await page.locator("main").innerText()).slice(0, 6000)
+    shown.goal = (await page.getByRole("main").innerText()).slice(0, 6000)
     await page.goto(`/runs/${input.run}`)
-    await expect(page.locator("main")).toHaveCount(1) // While the page streams in, a hidden copy can exist for a moment.
-    await expect(page.locator("main")).toContainText("SLA Rescue", { timeout: 180_000 })
+    await expect(page.getByRole("main")).toHaveCount(1) // While the page streams in, a hidden copy can exist for a moment.
+    await expect(page.getByRole("main")).toContainText("SLA Rescue", { timeout: 180_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     await page.waitForTimeout(2_000)
-    shown.run = (await page.locator("main").innerText()).slice(0, 6000)
+    shown.run = (await page.getByRole("main").innerText()).slice(0, 6000)
     shown.approveButtons = await approve(page).count()
     if (role === "requester") {
       await openChat(page)
@@ -330,10 +330,10 @@ test("read a workflow run on the run and Chat pages", async ({ browser }) => {
     const page = await context.newPage()
     await signIn(page, input[role])
     await page.goto(`/runs/${input.run}`)
-    await expect(page.locator("main")).toContainText(/2 steps/, { timeout: 180_000 })
+    await expect(page.getByRole("main")).toContainText(/2 steps/, { timeout: 180_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     await page.waitForTimeout(2_000)
-    const shown: Record<string, unknown> = { run: (await page.locator("main").innerText()).slice(0, 6000) }
+    const shown: Record<string, unknown> = { run: (await page.getByRole("main").innerText()).slice(0, 6000) }
     if (role === "requester") {
       await openChat(page)
       shown.chat = await say(page, input.ask)
@@ -345,7 +345,7 @@ test("read a workflow run on the run and Chat pages", async ({ browser }) => {
 })
 
 async function openSteps(page: Page) {
-  await expect(page.locator("main")).toContainText(/2 steps/, { timeout: 180_000 })
+  await expect(page.getByRole("main")).toContainText(/2 steps/, { timeout: 180_000 })
   // Retrying lives with the recorded steps, which start folded.
   await page.locator("summary", { hasText: "Step details" }).click()
   await page.getByRole("button", { name: "Expand all" }).click()
@@ -366,7 +366,7 @@ test("retry the step that failed", async ({ page, browser }) => {
   await openSteps(page)
   const retry = page.getByRole("button", { name: "Retry step" })
   const offered = await retry.count()
-  if (!offered) write({ offered, shown: (await page.locator("main").innerText()).slice(0, 6000) })
+  if (!offered) write({ offered, shown: (await page.getByRole("main").innerText()).slice(0, 6000) })
   await expect(retry).toHaveCount(1)
   let posts = 0
   page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/steps/")) posts++ })
@@ -374,7 +374,7 @@ test("retry the step that failed", async ({ page, browser }) => {
   await retry.click()
   const answer = await answered
   await page.waitForTimeout(2_000)
-  write({ offered, requesterOffered, posts, status: answer.status(), shown: (await page.locator("main").innerText()).slice(0, 6000) })
+  write({ offered, requesterOffered, posts, status: answer.status(), shown: (await page.getByRole("main").innerText()).slice(0, 6000) })
 })
 
 test("the Goal, run and approval pages from another workspace", async ({ browser }) => {
@@ -444,7 +444,7 @@ test("the customer connects, sets a goal, chooses and starts", async ({ page }) 
   await hostedKeyEntry(page)
   await signIn(page, input.requester)
   const seen: Record<string, unknown> = {}
-  const main = async () => (await page.locator("main").innerText()).slice(0, 6000)
+  const main = async () => (await page.getByRole("main").innerText()).slice(0, 6000)
 
   // Connect the service desk, and say which workspace and client it may change tickets in.
   await page.goto("/connectors")
@@ -526,7 +526,7 @@ test("the customer connects, sets a goal, chooses and starts", async ({ page }) 
   answers.push(await panel.getByText(/^Ticket 4242 will be set/).innerText())
   write(seen)
 
-  await expect(page.locator("main")).toContainText("The ticket to change was confirmed (current)") // The page now holds the plan with this ticket.
+  await expect(page.getByRole("main")).toContainText("The ticket to change was confirmed (current)") // The page now holds the plan with this ticket.
   await page.getByRole("button", { name: "Start ready steps" }).click()
   await page.getByRole("button", { name: "Start steps" }).click()
   await expect(page.getByTestId("objective-execution")).toBeVisible({ timeout: 60_000 })
