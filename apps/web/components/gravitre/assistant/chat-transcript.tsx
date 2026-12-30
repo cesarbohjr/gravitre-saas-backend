@@ -55,6 +55,7 @@ import {
   shouldShowDayDivider,
 } from "@/lib/chat-message-time"
 import { ReadAloudButton } from "@/components/gravitre/assistant/read-aloud-button"
+import { LiveVoiceTurnRow } from "@/components/gravitre/assistant/live-voice-turn"
 import { GravitreChatAvatar } from "@/components/gravitre/assistant/gravitre-chat-avatar"
 
 function extractToolInvocations(message: UIMessage): ToolInvocation[] {
@@ -492,6 +493,7 @@ export function ChatTranscript({
             </div>
           </div>
         ) : null}
+        <LiveVoiceTurnRow conversationId={conversationId} assistantLabel={assistantLabel} />
       </div>
     </TooltipProvider>
   )

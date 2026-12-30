@@ -9,14 +9,19 @@ Synthetic: no Deepgram, no ElevenLabs, no model.
 """
 from __future__ import annotations
 
+import asyncio
+import uuid
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pipecat.frames.frames import (
     InterimTranscriptionFrame,
     LLMContextFrame,
+    OutputTransportMessageUrgentFrame,
+    ProposedUserStartedSpeakingFrame,
+    ProposedUserStoppedSpeakingFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
@@ -27,7 +32,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
 )
-from pipecat.processors.frame_processor import FrameDirection
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.tests.utils import SleepFrame, run_test
 from pipecat.turns.user_start.external_user_turn_start_strategy import (
     ExternalUserTurnStartStrategy,
@@ -45,7 +50,7 @@ from app.services.pipecat_voice.cognitive_llm import (
     VOICE_NO_VOLUNTEERED_DATA_NOTE,
     GravitreCognitiveLLMService,
 )
-from app.services.pipecat_voice.llm_context_utils import messages_from_context
+from app.services.pipecat_voice.llm_context_utils import bind_turn_words, messages_from_context, turn_from_context
 from app.services.pipecat_voice.speculative_generation import (
     SpeculativeGenerationCoordinator,
 )
@@ -56,6 +61,7 @@ from app.services.pipecat_voice.utterance_gate import (
     average_word_confidence,
     is_non_utterance,
 )
+from app.services.pipecat_voice.voice_audio_origin import VoicePipelineSession
 from tests.support.fake_supabase import FakeSupabase
 
 ORG = "00000000-0000-4000-8000-0000000000a1"
@@ -134,6 +140,7 @@ def _pipeline(conv: str) -> tuple[Pipeline, GravitreCognitiveLLMService]:
     if "empty_user_turn" in getattr(LLMUserAggregatorParams, "__dataclass_fields__", {}):
         params["empty_user_turn"] = None
     user_agg, _assistant_agg = LLMContextAggregatorPair(LLMContext(), user_params=LLMUserAggregatorParams(**params))
+    bind_turn_words(user_agg)
     pipeline = Pipeline(
         [UtteranceGateProcessor(app_settings=SETTINGS, org_id=ORG), TextTurnKickProcessor(), user_agg, llm]
     )
@@ -334,3 +341,150 @@ def test_gate_is_wired_ahead_of_every_transcript_reader_and_silence_is_never_ans
     assert listing.index("stt,") < gate < listing.index("TranscriptRelayProcessor(")
     assert gate < listing.index("speculative,") < listing.index("user_agg,")
     assert 'user_params_kwargs["empty_user_turn"] = None' in source
+
+
+async def _seconds_to_answer(frames: list[Any]) -> float:
+    """From the words reaching the turn strategy the product uses to the brain being asked."""
+    from app.services.pipecat_voice.text_turn_kick import TypedTextStopStrategy
+
+    asked: list[float] = []
+    loop = asyncio.get_running_loop()
+
+    class _Clocked(_Brain):
+        def execute_task_streaming(self, **kwargs: Any):
+            asked.append(loop.time())
+            return super().execute_task_streaming(**kwargs)
+
+    with patch(f"{__name__}.ExternalUserTurnStopStrategy", TypedTextStopStrategy):
+        pipeline, _llm = _pipeline(str(uuid.uuid4()))
+    sent: list[float] = []
+
+    class _Sent(FrameProcessor):
+        async def process_frame(self, frame: Any, direction: FrameDirection) -> None:
+            await super().process_frame(frame, direction)
+            if isinstance(frame, TranscriptionFrame):
+                sent.append(loop.time())
+            await self.push_frame(frame, direction)
+
+    with patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=_Clocked()):
+        await run_test(Pipeline([_Sent(), pipeline]), frames_to_send=[SleepFrame(sleep=0.05), *frames, SleepFrame(sleep=TURN_SETTLE_S)])
+    assert len(asked) == 1, "the words were not answered exactly once"
+    return asked[0] - sent[-1]
+
+
+@pytest.mark.asyncio
+async def test_typed_words_are_answered_without_waiting_for_more(db: FakeSupabase) -> None:
+    typed = [TranscriptionFrame(text="Hey there", user_id="browser", timestamp="", finalized=True)]
+    assert await _seconds_to_answer(typed) < 0.4  # The wait for more speech is half a second.
+
+
+@pytest.mark.asyncio
+async def test_words_heard_after_the_stop_still_wait_for_the_rest(db: FakeSupabase) -> None:
+    late = [UserStartedSpeakingFrame(), UserStoppedSpeakingFrame(), SleepFrame(sleep=0.05),
+            TranscriptionFrame(text="Hey there", user_id="flux", timestamp="", finalized=True)]
+    assert await _seconds_to_answer(late) >= 0.4
+
+
+def _typed(text: str) -> TranscriptionFrame:
+    return TranscriptionFrame(text=text, user_id="browser", timestamp="", finalized=True)
+
+
+def _flux(text: str) -> TranscriptionFrame:
+    return TranscriptionFrame(text=text, user_id="flux", timestamp="", finalized=True)
+
+
+async def _asked(frames: list[Any], *, session: Any = None, before: Any = None, told: list[dict] | None = None) -> list[str]:
+    """What the brain was asked, one entry a turn, with the turn strategies the product uses."""
+    from app.services.pipecat_voice.backchannel_turn_strategy import BackchannelAwareUserTurnStartStrategy
+    from app.services.pipecat_voice.text_turn_kick import TypedTextStopStrategy
+
+    brain, start = _Brain(), BackchannelAwareUserTurnStartStrategy(gravitre_settings=SETTINGS, voice_session=session)
+    with (patch(f"{__name__}.ExternalUserTurnStopStrategy", TypedTextStopStrategy),
+          patch(f"{__name__}.ExternalUserTurnStartStrategy", lambda: start)):
+        pipeline, llm = _pipeline(str(uuid.uuid4()))
+    if session is not None:
+        llm._voice_session = lambda: session  # type: ignore[method-assign]
+    if before:
+        before(start)
+    with patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=brain):
+        down, _up = await run_test(pipeline, frames_to_send=[SleepFrame(sleep=0.05), *frames, SleepFrame(sleep=TURN_SETTLE_S)])
+    if told is not None:
+        told += [f.message for f in down if isinstance(f, OutputTransportMessageUrgentFrame) and str(f.message.get("type")).startswith("assistant_turn.")]
+    return [str(c["query"]) for c in brain.calls]
+
+
+@pytest.mark.asyncio
+async def test_lines_typed_together_are_each_answered(db: FakeSupabase) -> None:
+    asked = await _asked([_typed("What is waiting for me?"), _typed("Which tickets are late?"), SleepFrame(sleep=0.3), _typed("Who is on call today?")])
+    assert asked == ["What is waiting for me?", "Which tickets are late?", "Who is on call today?"]
+
+
+@pytest.mark.asyncio
+async def test_the_same_line_twice_never_joins_the_next_question(db: FakeSupabase) -> None:
+    asked = await _asked([_typed("Which tickets are late?"), _typed("Which tickets are late?"), SleepFrame(sleep=0.3), _typed("Who is on call today?")])
+    assert set(asked) == {"Which tickets are late?", "Who is on call today?"} and asked[-1] == "Who is on call today?"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gap", [0.0, 0.3, 1.2])
+async def test_a_line_typed_while_speaking_leaves_the_spoken_request_whole(db: FakeSupabase, gap: float) -> None:
+    asked = await _asked([
+        ProposedUserStartedSpeakingFrame(), SleepFrame(sleep=0.05), InterimTranscriptionFrame(text="email sarah", user_id="flux", timestamp=""),
+        SleepFrame(sleep=0.05), _typed("Which tickets are late?"), SleepFrame(sleep=gap), _flux("Email Sarah the deck"),
+        ProposedUserStoppedSpeakingFrame(), SleepFrame(sleep=TURN_SETTLE_S), _typed("Who is on call today?")])
+    assert asked == ["Which tickets are late?", "Email Sarah the deck", "Who is on call today?"]
+
+
+@pytest.mark.asyncio
+async def test_a_murmur_cut_across_by_a_typed_line_is_not_a_question(db: FakeSupabase) -> None:
+    asked = await _asked([ProposedUserStartedSpeakingFrame(), SleepFrame(sleep=0.05), _typed("Which tickets are late?"), SleepFrame(sleep=0.2),
+                          _flux("got it"), ProposedUserStoppedSpeakingFrame(), SleepFrame(sleep=TURN_SETTLE_S), _typed("Who is on call today?")])
+    assert asked == ["Which tickets are late?", "Who is on call today?"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["yes", "okay", "Which tickets are late?"])
+@pytest.mark.parametrize("held", ["_held_thinking", "_held_speech_stop", "_held_pause", "_held_aside", "_held_wordless"])
+async def test_a_typed_answer_is_never_taken_for_a_murmur(db: FakeSupabase, answer: str, held: str) -> None:
+    def murmured(start: Any) -> None:  # "okay", said while the assistant was thinking.
+        start._held_turn, start._held_text = True, "okay"
+        setattr(start, held, True)
+
+    assert await _asked([_typed(answer)], before=murmured) == [answer]
+
+
+@pytest.mark.asyncio
+async def test_the_bots_own_words_typed_back_are_an_answer_and_heard_back_are_an_echo(db: FakeSupabase) -> None:
+    words, told = "start the goal reduce SLA breaches by 20 percent this quarter", []
+    session = VoicePipelineSession()
+    session.note_bot_speech(f"Do you want me to {words}?")
+    assert await _asked([_typed(words)], session=session, told=told) == [words]
+    assert [(m["type"], m["user_text"]) for m in told] == [("assistant_turn.complete", words)] and session.typed_lines == []
+    # The same words from the microphone are the bot's own voice. The page is told not to wait for an answer.
+    context, frames = LLMContext([{"role": "user", "content": words}]), []
+    _pipe, llm = _pipeline(str(uuid.uuid4()))
+    llm._voice_session = lambda: session  # type: ignore[method-assign]
+    llm.push_frame = AsyncMock(side_effect=lambda f, *_a, **_k: frames.append(f))  # type: ignore[method-assign]
+    frame = LLMContextFrame(context=context)
+    frame.gravitre_asked = words
+    await llm.process_frame(frame, FrameDirection.DOWNSTREAM)
+    assert [f.message for f in frames if isinstance(f, OutputTransportMessageUrgentFrame)] == [{"type": "assistant_turn.ended", "user_text": words}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said,stops", [("Stop, cancel it", True), ("Email Sarah the deck", False)])
+async def test_a_stop_said_across_a_typed_line_stops_the_work_at_once(db: FakeSupabase, said: str, stops: bool) -> None:
+    session = VoicePipelineSession()
+    session.cancel_turn_work = MagicMock()  # type: ignore[method-assign]
+    await _asked([ProposedUserStartedSpeakingFrame(), SleepFrame(sleep=0.05), _typed("Which tickets are late?"), SleepFrame(sleep=0.2),
+                  _flux(said), ProposedUserStoppedSpeakingFrame()],
+                 session=session, before=lambda start: setattr(start, "_assistant_thinking", lambda: True))
+    assert session.cancel_turn_work.called is stops
+
+
+def test_a_turn_answers_the_words_it_was_started_for() -> None:
+    first, second, reply = ({"role": "user", "content": "One?"}, {"role": "user", "content": "Two?"}, {"role": "assistant", "content": "First answer."})
+    assert turn_from_context(LLMContext([first, second]), "One?") == ("One?", [])
+    assert turn_from_context(LLMContext([first, second]), "Two?") == ("Two?", [first])
+    assert turn_from_context(LLMContext([first, second, reply]), "Two?") == ("Two?", [first, reply])
+    assert turn_from_context(LLMContext([first, reply]), None) == ("", [first, reply])

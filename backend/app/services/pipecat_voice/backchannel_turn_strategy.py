@@ -61,6 +61,7 @@ from pipecat.turns.user_start.external_user_turn_start_strategy import (
 
 from app.services.pipecat_voice.conversational_turn_controller_v2 import ConversationalTurnControllerV2, TurnAction
 from app.core.logging import get_logger
+from app.services.pipecat_voice.text_turn_kick import is_typed
 from app.services.pipecat_voice.backchannel_classifier import (
     BackchannelClassification,
     InterruptIntent,
@@ -226,6 +227,9 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
         self._wordless_hold_task = None
         # The pending classification is being resolved by a final transcript.
         self._resolved_on_final = False
+        # Speech began and its final words haven't come. When a typed line takes the turn meanwhile, those words get their own.
+        self._speech_open = False
+        self._speech_waiting = False
         # Latest interim text of the pending utterance (finals go to _buffer_text).
         self._interim_text = ""
         self._interim_at = 0.0
@@ -304,6 +308,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                 note_stop()
 
         if isinstance(frame, ProposedUserStartedSpeakingFrame):
+            self._speech_open, self._speech_waiting = True, False
             note_start = getattr(self._voice_session, "note_user_turn_start", None)
             if callable(note_start):
                 note_start()
@@ -350,6 +355,16 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                 return await super().process_frame(frame)
             await self._begin_pending_classification(thinking=thinking)
             return ProcessFrameResult.STOP
+
+        if is_typed(frame):
+            await self._take_typed_line(str(frame.text or ""))
+            return ProcessFrameResult.CONTINUE
+
+        if isinstance(frame, TranscriptionFrame):
+            waiting, self._speech_open, self._speech_waiting = self._speech_waiting, False, False
+            if waiting and not self._pending:
+                await self._take_words_that_waited(str(frame.text or ""))
+                return ProcessFrameResult.CONTINUE
 
         if isinstance(frame, TranscriptionFrame) and self._held_turn and not self._pending:
             # The aggregator has already appended this text; drop it again
@@ -413,16 +428,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                     # here: queued behind this transcript it would reach the
                     # LLM after the new turn's context and flush it.
                     self._held_thinking = False
-                    escalated_intent = classify_interrupt_intent(self._held_text)
-                    if escalated_intent in _CANCELS_RUNNING_WORK:
-                        # The stop must not wait behind the work it stops: the
-                        # running turn's token is cancelled now, before this
-                        # transcript is queued, so a write of that work still
-                        # on its way to the provider is refused and the turn
-                        # ends at once. A new request leaves the work running.
-                        cancel_work = getattr(self._voice_session, "cancel_turn_work", None)
-                        if callable(cancel_work):
-                            cancel_work(f"held_{escalated_intent.value}")
+                    self._cancel_work_they_stopped(self._held_text)
                     note = getattr(self._voice_session, "note_held_speech_escalated", None)
                     if callable(note):
                         note()
@@ -548,6 +554,39 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             return await super().process_frame(frame)
 
         return ProcessFrameResult.CONTINUE
+
+    async def _take_typed_line(self, text: str) -> None:
+        """A typed line is a question, whole when it arrives: never a murmur, an echo, or part of what is being said.
+
+        Two sent together arrive after both of their turn signals, so the second finds no turn open and gets its own.
+        """
+        self._held_turn = self._held_wordless = self._held_aside = self._held_pause = self._held_speech_stop = False
+        self._held_text = ""
+        typed = getattr(self._voice_session, "typed_lines", None)
+        if isinstance(typed, list):
+            typed.append(text.strip())  # So the brain doesn't take their words for the bot's own voice.
+        await self._cancel_wordless_hold()
+        self._speech_waiting = self._speech_open
+        await self.trigger_user_turn_started(enable_interruptions=False, enable_user_speaking_frames=False)
+
+    async def _take_words_that_waited(self, text: str) -> None:
+        """What was being said when a typed line was answered: its own turn now, never glued to the next question."""
+        expects_answer = bool(self._voice_session is not None and self._voice_session.expects_answer())
+        if self._is_bot_echo(text) or (not expects_answer and is_backchannel(classify_user_utterance(text))):
+            await self.trigger_reset_aggregation()
+            return
+        if self._assistant_thinking():
+            self._cancel_work_they_stopped(text)
+        await self.trigger_user_turn_started(enable_interruptions=False, enable_user_speaking_frames=False)
+
+    def _cancel_work_they_stopped(self, text: str) -> None:
+        """The stop must not wait behind the work it stops: the running turn's token is cancelled now, before this
+        transcript is queued, so a write of that work still on its way to the provider is refused and the turn ends at
+        once. A new request leaves the work running."""
+        intent = classify_interrupt_intent(text)
+        cancel_work = getattr(self._voice_session, "cancel_turn_work", None)
+        if intent in _CANCELS_RUNNING_WORK and callable(cancel_work):
+            cancel_work(f"held_{intent.value}")
 
     def _is_bot_echo(self, text: str) -> bool:
         probe = getattr(self._voice_session, "is_echo_of_bot", None)

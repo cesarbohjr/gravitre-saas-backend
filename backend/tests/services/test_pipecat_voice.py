@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app.services.pipecat_voice.cognitive_llm import _messages_from_context
+from app.services.pipecat_voice.llm_context_utils import messages_from_context as _messages_from_context
 from app.services.pipecat_voice.json_audio_serializer import GravitreJsonAudioSerializer
 
 

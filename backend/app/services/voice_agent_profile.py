@@ -86,8 +86,8 @@ def resolve_effective_voice(
     Precedence is the live session's, unchanged: agent ``voice_id``, then agent
     ``voice_key``, then the requested voice, then the configured default. An
     explicit ``voice_profile.voice_id`` is an opaque, case-sensitive provider
-    handle and is used verbatim, except a retiring voice whose replacement the
-    owner configured (``current_voice_id``); everything else resolves through the preset
+    handle and is used verbatim, except a voice the provider removed
+    (``current_voice_id``); everything else resolves through the preset
     mapping (``resolve_voice_id``). Catalogue discovery filters never alter this.
 
     A ``voice_id`` stored under the camelCase ``voiceProfile`` alias keeps its

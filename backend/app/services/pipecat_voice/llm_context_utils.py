@@ -54,6 +54,32 @@ def messages_from_context(context: Any) -> tuple[str, list[dict[str, Any]]]:
     return "", history
 
 
+def bind_turn_words(user_aggregator: Any) -> None:
+    """Each turn carries its own words. The context is one shared object, so a turn read after a second question arrived would
+    answer that one, twice, and never its own."""
+    make = user_aggregator._get_context_frame
+
+    def frame_with_words() -> Any:
+        frame = make()
+        frame.gravitre_asked = messages_from_context(frame.context)[0]
+        return frame
+
+    user_aggregator._get_context_frame = frame_with_words
+
+
+def turn_from_context(context: Any, asked: str | None) -> tuple[str, list[dict[str, Any]]]:
+    """The words this turn was started for, and what came before them. A question asked since is a turn of its own."""
+    text, history = messages_from_context(context)
+    if not asked or text == asked:
+        return text, history
+    messages = [*history, {"role": "user", "content": text}] if text else history
+    at = next((i for i in range(len(messages) - 1, -1, -1) if messages[i] == {"role": "user", "content": asked}), None)
+    if at is None:
+        return text, history
+    # A reply that ended meanwhile is stored after the question it didn't answer: still part of what came before.
+    return asked, messages[:at] + [m for m in messages[at + 1 :] if m["role"] == "assistant"]
+
+
 def _norm(text: str) -> str:
     import re
 

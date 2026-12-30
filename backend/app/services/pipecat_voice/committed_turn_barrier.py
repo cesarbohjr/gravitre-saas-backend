@@ -28,6 +28,8 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from app.services.pipecat_voice.text_turn_kick import is_typed
+
 
 class CommittedTurnBarrierProcessor(FrameProcessor):
     """Never promote probable-EOT into an aggregator-owned committed user turn."""
@@ -134,6 +136,10 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
             if self._evidence is not None:
                 self._evidence.stop()
             self._dispatch_note("stop_forwarded", frame)
+            await self.push_frame(frame, direction)
+            return
+
+        if is_typed(frame):  # Says nothing about speech that may still be going on.
             await self.push_frame(frame, direction)
             return
 

@@ -83,12 +83,22 @@ describe("connecting the Pipecat voice session sends no text turn", () => {
     expect(ready).not.toMatch(/submitFinalTranscript|runSessionTurn/)
   })
 
-  it("the only text frame the hook sends is an explicit submitFinalTranscript call", () => {
+  it("the only text frame the hook sends is an explicit submitTyped call", () => {
     const textSends = hook.match(/type: "text"/g) || []
     expect(textSends).toHaveLength(1)
-    const submit = blockAfter(hook, "submitFinalTranscript: async (text: string, opts?: { speculative?: boolean }) => {")
+    const submit = blockAfter(hook, "const submitTyped = (text: string, anyway = false): boolean => {")
     expect(submit).toMatch(/ws\.send\(JSON\.stringify\(\{ type: "text", text: trimmed \}\)\)/)
-    expect(submit).toMatch(/if \(!trimmed\) return/)
+    expect(submit).toMatch(/if \(!trimmed \|\|[^\n]*\) return false/)
+    // Inside the hook only submitFinalTranscript calls it, so nothing the session does by itself can.
+    expect(hook.match(/submitTyped\(/g)).toHaveLength(1)
+    expect(blockAfter(hook, "submitFinalTranscript: async (text: string, opts?: { speculative?: boolean }) => {")).toMatch(/submitTyped\(text, true\)/)
+  })
+
+  it("the workspace sends Voice only what the person submitted in the composer", () => {
+    expect(workspace.match(/submitTyped\(/g)).toHaveLength(1)
+    expect(workspace.match(/askVoiceRef\.current\?\.\(/g)).toHaveLength(1)
+    expect(blockAfter(workspace, "const submitPrompt = useCallback(")).toMatch(/askVoiceRef\.current\?\.\(effectivePrompt\)/)
+    expect(workspace).not.toMatch(/submitFinalTranscript/)
   })
 })
 

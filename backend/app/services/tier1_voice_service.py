@@ -40,12 +40,13 @@ def reset_elevenlabs_http_client_for_tests() -> None:
         _elevenlabs_client = None
 
 # Shortcut keys (env-overridable). Full library is voice_library_service.
-# Default product voice is Sarah (warmer / more natural than Rachel demo).
+# The default is Talia. "sarah" and "eric" stay as the names people's choices were saved under: the provider removed those two
+# voices at the end of 2026, and the owner chose Talia and Eddie in their place.
 DEFAULT_VOICES: dict[str, dict[str, str]] = {
     "sarah": {
-        "id": "EXAVITQu4vr4xnSDxMaL",
-        "label": "Sarah",
-        "description": "Soft, reassuring, natural conversational",
+        "id": "OZ0L6eISlOejga3XjDFt",
+        "label": "Talia",
+        "description": "The standard voice, in place of Sarah",
     },
     "rachel": {
         "id": "21m00Tcm4TlvDq8ikWAM",
@@ -63,9 +64,9 @@ DEFAULT_VOICES: dict[str, dict[str, str]] = {
         "description": "Conversational male",
     },
     "eric": {
-        "id": "cjVigY5qzO86Huf0OWal",
-        "label": "Eric",
-        "description": "Friendly midwestern American",
+        "id": "l7kNoIfnJKPg7779LI2t",
+        "label": "Eddie",
+        "description": "In place of Eric",
     },
 }
 
@@ -334,20 +335,14 @@ def _resolved_voices(settings: Settings) -> dict[str, dict[str, str]]:
     return out
 
 
-# The provider removes these after 2026-12-31. It suggests Talia (OZ0L6eISlOejga3XjDFt) for Sarah and Eddie
-# (l7kNoIfnJKPg7779LI2t) for Eric. Neither has been heard or tried on our account, so neither is chosen here.
-RETIRING_VOICES = ("sarah", "eric")
+# Voices the provider removed, and the name that now speaks for each.
+RETIRED_VOICES = {"EXAVITQu4vr4xnSDxMaL": "sarah", "cjVigY5qzO86Huf0OWal": "eric"}
 
 
 def current_voice_id(settings: Settings, voice_id: str) -> str:
-    """A retiring voice saved by its id speaks with the replacement the owner configured for its name.
-
-    The saved choice isn't changed. With no replacement configured, or for any other voice, it is the same id.
-    """
-    for key in RETIRING_VOICES:
-        if voice_id == DEFAULT_VOICES[key]["id"]:
-            return _resolved_voices(settings)[key]["id"]
-    return voice_id
+    """The voice that speaks for a saved id: its replacement if the provider removed it, else the same one. The saved choice isn't changed."""
+    key = RETIRED_VOICES.get(voice_id)
+    return _resolved_voices(settings)[key]["id"] if key else voice_id
 
 
 def resolve_voice_id(settings: Settings, voice_key: str | None) -> tuple[str, str]:
@@ -369,14 +364,14 @@ def _resolve_synthesis_voice(
 
     ``exact_voice_id`` marks ``voice_key`` as an opaque, case-sensitive provider
     voice id: it is sent verbatim and never read as a preset name or replaced
-    by the default. Without it, resolution is ``resolve_voice_id`` as before.
+    by the default, unless the provider removed that voice. Without it, resolution is ``resolve_voice_id`` as before.
     """
     if not exact_voice_id:
         return resolve_voice_id(settings, voice_key)
     exact = (voice_key or "").strip()
     if not exact:
         raise VoiceProviderError("voice ID is required", status_code=400, error_class="validation")
-    return exact, exact
+    return exact, current_voice_id(settings, exact)
 
 
 def synthesize_speech(

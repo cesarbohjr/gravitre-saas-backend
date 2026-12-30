@@ -145,9 +145,10 @@ class TranscriptRelayProcessor(FrameProcessor):
             "type": "transcript",
             "text": text,
             "final": True,
-            "user_id": str(getattr(frame, "user_id", None) or ""),
+            "user_id": user_id,
         }
-        reason = classify_non_turn_final(text, self._voice_session)
+        # What they typed is always answered, so it's never marked as talk in passing.
+        reason = None if user_id == "browser" else classify_non_turn_final(text, self._voice_session)
         if reason is not None:
             message["backchannel"] = True
             message["turn_taking"] = reason

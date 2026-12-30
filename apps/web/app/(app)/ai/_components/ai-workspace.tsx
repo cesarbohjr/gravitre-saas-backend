@@ -59,6 +59,7 @@ import { endChatPerf, startChatPerf } from "@/lib/chat-performance"
 import { parseContextSources, type ContextSourcesSummary } from "@/lib/context-sources"
 import { isAiConversationRoute } from "@/lib/page-family"
 import { OrgContextPill } from "@/components/gravitre/assistant/org-context-pill"
+import { chatOnlyChoice, liveVoiceTurn } from "@/lib/voice-live-turn"
 import { buildConversationTranscript, mergeTranscriptWithLiveMessages } from "@/lib/conversation-transcript"
 import { uiMessageText } from "@/lib/chat-messages"
 import { messageCreatedAt } from "@/lib/chat-message-time"
@@ -144,7 +145,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { usePreferredPersona } from "@/hooks/use-preferred-persona"
-import { resolveChatPersonaLabel } from "@/lib/chat-personas"
+import { DEFAULT_CHAT_PERSONA_KEY, resolveChatPersonaLabel } from "@/lib/chat-personas"
 import { useAsyncJob, type AgentJob } from "@/hooks/use-async-job"
 import {
   buildOperatorJobPayload,
@@ -494,6 +495,7 @@ export function AiWorkspace({
   const activeConversationIdRef = useRef<string | null>(activeConversationId)
   const stopVoiceForSwitchRef = useRef<(() => void) | null>(null)
   const hushVoiceRef = useRef<(() => void) | null>(null)
+  const askVoiceRef = useRef<((text: string) => boolean) | null>(null)
   const { mutate: mutateSwrKey } = useSWRConfig()
   const conversationTitleRef = useRef(conversationTitle)
   const submitLockRef = useRef(false)
@@ -1827,6 +1829,11 @@ export function AiWorkspace({
       setConnectedFileAttachments([])
 
       if (engine === "chat") {
+        // While Voice is open, what they type is answered like what they say: aloud, and as text.
+        if (attachments.length === 0 && askVoiceRef.current?.(effectivePrompt)) {
+          setSessionBusy(false)
+          return
+        }
         await runChat(effectivePrompt, attachments)
         return
       }
@@ -2098,7 +2105,8 @@ export function AiWorkspace({
         role: m.role,
         content: uiMessageText(m),
       })),
-    onUserFinal: (_text) => {
+    onUserFinal: (text) => {
+      liveVoiceTurn.set({ conversationId: activeConversationIdRef.current, said: text, answer: "" })
       modalityRef.current = "voice"
       setModality("voice")
       setDuplexVoiceError(undefined)
@@ -2106,6 +2114,10 @@ export function AiWorkspace({
       // outside the live session, so the session's own barge-in can't silence it.
       if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
       voiceAudioRecoveryOwnsTurnRef.current = false
+    },
+    onAssistantDelta: (answer) => {
+      const turn = liveVoiceTurn.now()
+      if (turn) liveVoiceTurn.set({ ...turn, answer })
     },
     onSpeechInterrupted: () => {
       if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
@@ -2117,6 +2129,8 @@ export function AiWorkspace({
       if (!id) return
       if (!activeConversationIdRef.current) {
         activeConversationIdRef.current = id
+        const turn = liveVoiceTurn.now()
+        if (turn) liveVoiceTurn.set({ ...turn, conversationId: id })
         // Nothing is stored under it yet, so it isn't "missing". Dropping it put what they typed next in another conversation,
         // without what they had just heard.
         pendingConversationIdsRef.current.add(id)
@@ -2126,6 +2140,7 @@ export function AiWorkspace({
       }
     },
     onTurnComplete: (result) => {
+      liveVoiceTurn.set(result.next ? { conversationId: activeConversationIdRef.current, said: result.next, answer: "" } : null)
       if (result.cancelled && !result.assistantText.trim()) return
       if (!voiceTurnBelongsToActiveConversation(result.conversationId, activeConversationIdRef.current)) {
         // This turn ran in a conversation the person has left. Its reply belongs there, not in
@@ -2282,6 +2297,21 @@ export function AiWorkspace({
   hushVoiceRef.current = () => {
     if (voiceDuplex.presence === "speaking") void voiceDuplex.bargeIn()
   }
+  askVoiceRef.current = (text) =>
+    voiceDuplex.isActive &&
+    !chatOnlyChoice({
+      mode: chatMode,
+      department: selectedDepartment,
+      responseStyle: preferredPersona,
+      defaultStyle: DEFAULT_CHAT_PERSONA_KEY,
+      selected: pageContextRef.current.selected,
+      scopedAgent: Boolean(agentScope),
+    }) &&
+    voiceDuplex.submitTyped(text)
+  useEffect(() => {
+    if (!duplexIsActive) liveVoiceTurn.set(null)
+    return () => liveVoiceTurn.set(null)
+  }, [duplexIsActive])
   useEffect(() => {
     if (modality !== "voice") {
       stopAgentVoice()

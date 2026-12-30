@@ -27,7 +27,7 @@ def test_raw_voice_id_preserves_case():
 def test_alias_is_case_insensitive():
     key, voice_id = resolve_voice_id(_settings(), "SARAH")
     assert key == "sarah"
-    assert voice_id == "EXAVITQu4vr4xnSDxMaL"
+    assert voice_id == "OZ0L6eISlOejga3XjDFt"
 
 
 def test_elevenlabs_batch_payload_and_case_sensitive_voice_id():

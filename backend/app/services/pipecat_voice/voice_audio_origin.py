@@ -116,6 +116,7 @@ class VoicePipelineSession:
     answer_expected: Any = None
     # (monotonic time, text) of what the bot recently said, newest last.
     recent_bot_speech: list[tuple[float, str]] = field(default_factory=list)
+    typed_lines: list[str] = field(default_factory=list)  # Typed, and not yet taken up by a turn.
     # Increases once per answered user turn. Outbound audio and the
     # interruption event carry it, so the browser can drop the cancelled
     # reply's late frames by identity instead of by a timer.

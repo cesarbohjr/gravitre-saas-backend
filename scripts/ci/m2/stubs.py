@@ -134,12 +134,14 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         return None, {"name": "assistant_objective_progress", "arguments": {"objectiveId": named[1]}}
     if named and low.startswith("start") and "assistant_start_goal" in tools:
         return None, {"name": "assistant_start_goal", "arguments": {"query": spoken, "objectiveId": named[1]}}
-    if re.match(r"(no,? |actually,? )?start my goal", low) and "assistant_start_goal" in tools:
+    if re.match(r"((no|actually|um|so|wait),? )*start my goal", low) and "assistant_start_goal" in tools:
         return None, {"name": "assistant_start_goal", "arguments": {"query": spoken}}
     if low.startswith("how did my workflow") and "assistant_workflow_runs" in tools:
         return None, {"name": "assistant_workflow_runs", "arguments": {"limit": 1}}
     if "how is my goal" in low and "assistant_objective_progress" in tools:
         return None, {"name": "assistant_objective_progress", "arguments": {}}
+    if low == "yes":  # The product answers a yes to a question it asked. This one follows none.
+        return "Nothing is waiting for a yes. What would you like to do?", None
     # The Play's own analysis step: it proposes nothing extra. The live path leaves the app's tools out when the app is down.
     if "freshservice_tickets_get" in tools or low.startswith("investigate why the ticket is stalled"):
         return "The ticket is close to its deadline.", None

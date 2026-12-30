@@ -43,7 +43,7 @@ from app.services.pipecat_voice.backchannel_classifier import (
     is_resume_request,
     is_syntactically_incomplete,
 )
-from app.services.pipecat_voice.llm_context_utils import messages_from_context as _messages_from_context
+from app.services.pipecat_voice.llm_context_utils import turn_from_context
 from app.services.pipecat_voice.low_usage_route import (
     CURRENT,
     LOCAL,
@@ -593,6 +593,7 @@ class GravitreCognitiveLLMService(LLMService):
         # The carried text is an unfinished fragment the user went on from
         # (voice_incomplete_turn_hold_v1): it is always joined, never replaced.
         self._carry_is_fragment = False
+        self._turn_told = False  # The page was told this turn is over.
         # Some of this turn's answer was already handed to the TTS.
         self._answer_spoken = False
         # The governed Goal read the answer-first scheduler is holding, if any.
@@ -872,6 +873,7 @@ class GravitreCognitiveLLMService(LLMService):
                 session.bind_turn_work(turn_work)
             self._task_progress = {"request": "", "running": {}, "done": [], "answer": ""}
             self._turn_request_stored = False
+            self._turn_told = False
             self._turn_active = True
             if session is not None:
                 session.work_active = True
@@ -883,7 +885,7 @@ class GravitreCognitiveLLMService(LLMService):
                 usage = TurnUsage(is_cancelled=lambda work=turn_work: work.cancelled)
                 self._turn_usage = usage
                 with bound_turn_cancellation(turn_work), bound_turn_usage(usage):
-                    await self._run_gravitre_turn(frame.context)
+                    await self._run_gravitre_turn(frame.context, getattr(frame, "gravitre_asked", None))
             except _TurnYieldedToUser as yielded:
                 # Nothing of the fragment was said or shown. It is answered
                 # together with what the user says next, as one request.
@@ -961,6 +963,10 @@ class GravitreCognitiveLLMService(LLMService):
                 # is closed after it, never in the middle of it.
                 await self._await_aside()
                 self._turn_active = False
+                asked = getattr(frame, "gravitre_asked", None)
+                if asked and not self._turn_told:  # It ended without an answer of its own. The page mustn't go on waiting for one.
+                    await self.push_frame(OutputTransportMessageUrgentFrame(
+                        message={"type": "assistant_turn.ended", "user_text": asked}))
                 end = LLMFullResponseEndFrame()
                 setattr(end, "gravitre_reply_id", self._reply_id)
                 await self.push_frame(end)
@@ -1183,12 +1189,14 @@ class GravitreCognitiveLLMService(LLMService):
             self._conversation_id = persisted_id
             if reporter is not None:
                 reporter.mark_turn_persisted(conversation_id=persisted_id, assistant_message_id=assistant_id)
+        self._turn_told = True
         await self.push_frame(
             OutputTransportMessageUrgentFrame(
                 message={
                     "type": "assistant_turn.complete",
                     "turn_id": str(assistant_id or ""),
                     "conversation_id": self._conversation_id,
+                    "user_text": user_text,
                     "text": text,
                 }
             )
@@ -1394,7 +1402,7 @@ class GravitreCognitiveLLMService(LLMService):
             return True
         return any(e.get("status") in (STATUS_STARTED, STATUS_COMPLETED, STATUS_UNCERTAIN) for e in effects)
 
-    async def _run_gravitre_turn(self, context: Any) -> None:
+    async def _run_gravitre_turn(self, context: Any, words: str | None = None) -> None:
         from app.operators.agent_intelligence import get_agent_intelligence
         from app.services.composer_failure_triggers import (
             VOICE_TURN_FAILURE_MESSAGE,
@@ -1417,7 +1425,8 @@ class GravitreCognitiveLLMService(LLMService):
                 if self._speculative_coordinator is not None:
                     self._speculative_coordinator.cancel()
                 raise
-        user_text, history = _messages_from_context(context)
+        user_text, history = turn_from_context(context, words)
+        asked = user_text  # As they said it: later steps may join it to an unanswered question or tidy its spelling.
         self._dispatch_note("context_decoded", has_user_text=bool(user_text), history_count=len(history))
         if not user_text:
             return
@@ -1426,7 +1435,11 @@ class GravitreCognitiveLLMService(LLMService):
             logger.info("pipecat_voice_filler_turn_skipped org_id=%s", self._org_id)
             return
         session = self._voice_session()
-        if session is not None and session.is_echo_of_bot(user_text, strict=True):
+        typed_lines = getattr(session, "typed_lines", None)
+        typed = isinstance(typed_lines, list) and user_text in typed_lines
+        if typed:
+            typed_lines.remove(user_text)
+        if session is not None and not typed and session.is_echo_of_bot(user_text, strict=True):
             # The mic picked up Gravitre's own voice. Answering it would
             # restart the reply from the beginning. Checked before anything is
             # stored, and any carried request stays carried for the next turn.
@@ -1661,6 +1674,10 @@ class GravitreCognitiveLLMService(LLMService):
                 logger.info("pipecat_voice_guardrail_blocked org_id=%s kind=%s", self._org_id, blocked.kind)
                 # The refusal is this turn's answer.
                 await self._speak_narration(blocked.spoken, kind=ANSWER)
+                self._turn_told = True
+                await self.push_frame(OutputTransportMessageUrgentFrame(message={
+                    "type": "assistant_turn.complete", "turn_id": "", "conversation_id": self._conversation_id,
+                    "user_text": asked, "text": blocked.spoken}))
                 return True
             return False
         # `normalize_spoken_text` forces sentence-terminal punctuation onto
@@ -2351,6 +2368,7 @@ class GravitreCognitiveLLMService(LLMService):
             # cannot use socket close as a turn boundary. Emit an explicit completion
             # marker after the final assistant text has been flushed so the live UI can
             # commit this turn immediately without requiring the Talk orb to unmount.
+            self._turn_told = True
             await self.push_frame(
                 OutputTransportMessageUrgentFrame(
                     message={
@@ -2358,6 +2376,8 @@ class GravitreCognitiveLLMService(LLMService):
                         "reply_id": self._reply_id,
                         "connection_token": session.connection_token if session is not None else None,
                         "turn_id": str(getattr(complete_event, "message_id", None) or ""),
+                        # Which question this answers: another one can arrive while it's being answered.
+                        "user_text": asked,
                         "conversation_id": self._conversation_id,
                         # Client text deltas remain the primary transcript because they
                         # include real narration; full_content is only a fallback when

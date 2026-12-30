@@ -5024,4 +5024,44 @@ Found by using the pages signed in, in the local synthetic workspace (master usa
 
 **Still open, listed in that test:** eight queries that need a decision or a held file: `billing/seat_context.py`, `marketplace/support.py`, `ml/retrieval_learning.py`, `agent_memory_service.py`, `agent_selector.py`, `intelligence_evaluation_service.py`, `execution_engine_runtime.py`, `workflows/repository.py`. Also 13 calls to five tables that only an old migration folder makes, or none does (`sessions`, `session_messages`, `task_executions`, `operator_prompts`, `usage_events`): the old operator pages use most of them. Whether the hosted database still has these columns or tables is not known.
 
-**Checks:** 5,191 affected backend tests and 7 on a real database; 3,476 website tests; types, lint and static checks clean. Reviewed by a separate AI reviewer started by this session (review 137): code accepted, and this entry corrected as it asked. **CI pending.**
+**Checks:** 5,191 affected backend tests and 7 on a real database; 3,476 website tests; types, lint and static checks clean. Reviewed by a separate AI reviewer started by this session (review 137): code accepted, and this entry corrected as it asked.
+
+**CI on `1b64f846eb26a3eb18d379c742b0181468a31434` (tree `ff40ec28308657db8abc824481d8f3e0801ddfa1`): all five passed**: [backend regression 52838109405](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52838109405), [static 52838109671](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52838109671), [startup 52838109374](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52838109374), [web code health 52838109391](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52838109391), [accessibility 52838109357](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52838109357).
+
+### Typing while Voice is open, one question timed three ways, and Talia and Eddie by default (fifteenth build) · 2026-12-30
+
+Requirement: M3C matched speech and typing (Master Plan M3C proof), voice consistency. Voice, Front and Core. Not an M3A candidate.
+
+**Fixed:**
+- **A question typed while Voice was open got a silent answer from Chat.** It now goes to the open Voice session and is answered aloud and as text. Voice and Chat share one engine, sign-in and approval rules, but **a Voice turn doesn't use everything chosen in Chat.** So Chat still answers, silently and as before, when there is an attachment; when Agent mode, a department, a response style other than the standard one or a selected item is in use; when Voice isn't ready or was opened for another agent; and while Voice is still answering the last question.
+- **During a Voice turn the page showed neither the words heard nor the answer until the turn ended.** Both now show as they come, and move to the conversation when the turn ends.
+- **A typed question in Voice waited a fixed half second** meant for speech still being recognised. Typed words are complete when they arrive. What is said keeps that wait.
+- **A line typed beside another, or while speaking, gets its own answer** (found by independent reviews 138 and 139, before anything was pushed). Two lines typed together, or a line typed while speaking, could lose a question, answer one twice, or show an answer under the wrong question. Each turn now carries the words it was started for, and a finished answer says which question it answers. A typed "yes" or "okay" is never taken for a murmur, nor typed words for the bot's own voice. A question that is refused, for a limit say, is shown with its refusal, and the page stops waiting. "Stop, cancel it" said across a typed line stops the running work at once.
+- **A chat started by typing while Voice was connecting** left Voice in a different, empty chat. Voice now joins the one on the screen.
+- **A stray "yes" by voice** was answered with "I haven't read you that draft yet" when there was no draft. It now gets the answer Chat gives.
+- **A hesitation inside a request** ("um, start my goal", "start start my goal") no longer hides that it's a request to start a goal. Numbers are left exactly as said: 5.5% isn't 5%. It still asks before starting anything.
+- **Talia and Eddie are now the built-in voices** where Sarah and Eric were, as the owner chose. People's saved choices aren't rewritten: the names `sarah` and `eric` and the two removed ids now speak with the replacement, including in a preview, and the owner's setting still wins. The two removed voices are no longer offered. Neither new voice has been heard from here (no paid voice test).
+
+**Measured:** `run.sh matched` asks the same question by speaking, by typing with Voice open, and by typing with Voice closed, alone and beside a busy workspace, in the real page built as production builds it. A development site draws several times slower: the same typed answer was readable after about 1,000 ms there and 150 to 170 ms on a production build, so page timings from a development site aren't used for this. Local rehearsal, six of each, every sample kept, milliseconds to the useful answer:
+
+| Asked by | Readable, alone | Heard, alone | Readable, beside busy | Heard, beside busy |
+|---|---|---|---|---|
+| Speaking, from the final words | 165 to 199 | 279 to 328 | 201 to 269 | 387 to 579 |
+| Typing, Voice open | 213 to 273 | 343 to 406 | 324 to 514 | 519 to 750 |
+| Typing, Voice closed | 293 to 351 | - | 452 to 783 | - |
+
+Other tests ran on the same machine during the busy part, which makes those slower than in an earlier rehearsal of the same journey (heard in 278 to 381 spoken and 359 to 788 typed). CI measures it on a machine of its own.
+
+Before the change a question typed with Voice open was heard after 965 to 1,009 ms on the development site and 343 to 406 on the production build after it. **Those two sites aren't a matched comparison;** the server's own hold went from about 500 ms to none.
+
+**One request, asked three ways** (`run.sh same`, 14 of 14 locally): spoken, typed with Voice open, and typed in Chat, in three identical workspaces. Each hesitates, is asked first, says no, says a stray yes, asks again, says yes, and a second person approves. The same three times: the stored run and its plan, each step and how it ended, the approval, the change sent to the app, the receipt's outcome, the charge for the run, who did what in the audit trail, and the person's own messages, with one run, one write and one charge each. Not compared: the wording of the answers (only that each asks first and the last says what happened), what each step returned, and Voice minutes. Left out of the comparison: ids and the digests made from them, times, and the timing events only one of the two records. It is now one of the recovery workflow's journeys.
+
+**Known limits:** Voice chooses how deeply to work from the question, so it may use more tools than Chat's Fast mode, and it doesn't get Chat's cross-department choice; a second question spoken while the first is being worked on isn't shown until a reload if its words are contained in the first, and the end of the first answer can show under it for a moment; a line typed just before the connection drops isn't sent again; an answer cut off by speaking shows after a reload; a yes typed in Voice to an approval seen only on the screen is read back first, which is stricter than Chat; turns typed in Voice are stored as Voice turns; an agent picked for Voice also answers what is typed; an owner setting that is itself a removed voice id is used as it is; the spoken times above leave out recognition.
+
+**Not measured:** recognising speech and its accuracy, a real model, a real voice, and any device: all are stand-ins here.
+
+**Needs the owner:** other sources say more of the voices Gravitre offers are removed on 2026-12-31 or were already changed by the provider: Adam has no suggested replacement, and Rachel and Josh may already speak with another voice. George, Daniel, Bill, Matilda and Jessica are in the same family. The provider's own table couldn't be opened from here. An agent saved with one of them may go silent, and no replacement is chosen for them.
+
+**Limits from review 140:** `VOICE_INTERRUPT_INTENTS_V1` is off by default; before it is turned on, "stop talking" over a reply must also tell the page not to wait for an answer. A murmur that ends after a typed line was answered can leave the page waiting in the same way: until the next Voice turn, typed questions go to Chat. A correction spoken across a typed line stops what is running, which may be that typed question. A refusal isn't stored, so it's gone after a reload.
+
+**Checks:** independent AI reviews 138 and 139 rejected earlier versions; review 140 accepted this one. 2,792 Voice tests and 585 on approvals and starting a goal; 3,489 website tests; types, lint and static checks clean. Journeys locally: the same request three ways 14 of 14, the timed question 7 of 7. The opening journey (11 of 11) and talking over a reply (5 of 5) ran before the last fixes and run again in CI. **CI pending.**

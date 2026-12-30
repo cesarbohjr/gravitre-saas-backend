@@ -89,6 +89,7 @@ import {
   type VoiceSessionEvent,
   type VoiceStatus,
 } from "@/lib/tier1-voice-client"
+import { pairAnswer } from "@/lib/voice-live-turn"
 
 export type DuplexLatencyStages = {
   mic_open_to_first_partial_ms?: number
@@ -128,6 +129,8 @@ export type DuplexTurnResult = {
   assistantAnswerText?: string
   conversationId: string | null
   turnId: string | null
+  /** Asked while this one was being answered, and not answered yet. */
+  next?: string
   cancelled: boolean
   events: VoiceSessionEvent[]
   latency: DuplexLatencyStages
@@ -375,6 +378,12 @@ export function useVoiceDuplexSession(options: Options) {
   const continuityLastSentRef = useRef(-Infinity)
   const acousticAcceptancePlayerOptionsRef = useRef<Pick<VoicePcmPlayerOptions, "acceptanceOutputTap" | "onAcousticTiming">>({})
   const lastUserFinalRef = useRef("")
+  // A question is being answered: from its words until the answer is complete or cut off.
+  const answeringRef = useRef(false)
+  // The agent this session was opened for, once the server has let the person in. Undefined until then.
+  const readyForAgentRef = useRef<string | null | undefined>(undefined)
+  const reopenRef = useRef<() => void>(() => {})
+  const reopenWantedRef = useRef(false)
   // Pipecat keeps one websocket alive across many turns. Completion is per turn,
   // not per socket. This guard prevents a close event from re-dispatching a turn
   // already committed by the explicit assistant_turn.complete marker.
@@ -1245,6 +1254,7 @@ export function useVoiceDuplexSession(options: Options) {
 
   const bargeIn = useCallback(async () => {
     const t0 = performance.now()
+    answeringRef.current = false
     const player = pcmPlayerRef.current
     const rendered = player ? Math.max(0, Math.round(player.playedSeconds() * 1000)) : undefined
     setPresence("interrupted")
@@ -1661,6 +1671,9 @@ export function useVoiceDuplexSession(options: Options) {
     setVoiceStatus(status)
     phase1FlagsRef.current = voiceMicPhase1FlagsFromStatus(status)
     phase2FlagsRef.current = voiceMicPhase2FlagsFromStatus(status)
+    // Either can change while the microphone is being allowed: this is what the session is opened with.
+    const agentId = optsRef.current.agentId || null
+    const joinedChat = Boolean(optsRef.current.conversationId)
     const built = await buildPipecatVoiceWsUrl({
       status,
       agentId: optsRef.current.agentId,
@@ -1774,6 +1787,8 @@ export function useVoiceDuplexSession(options: Options) {
 
       wsUrlRef.current = built.url
       const ws = new WebSocket(built.url)
+      readyForAgentRef.current = undefined
+      answeringRef.current = false
       wsRef.current = ws
       // Per-attempt state. `intentionalCloseRef` must be cleared here: a previous
       // teardown (including the one a reconnect performs) leaves it set, which would
@@ -1849,7 +1864,13 @@ export function useVoiceDuplexSession(options: Options) {
           }
           strictAudioGenerationRef.current = mode === "strict"
           const cid = typeof msg.conversation_id === "string" ? msg.conversation_id : null
+          if (!joinedChat && cid && optsRef.current.conversationId && cid !== optsRef.current.conversationId) {
+            // They typed the first message of a new chat while Voice was connecting. Join that chat instead of starting another.
+            reopenRef.current()
+            return
+          }
           if (cid) optsRef.current.onConversationId?.(cid)
+          readyForAgentRef.current = agentId
           playbackReportsEnabledRef.current = msg.playback_grounded_history_v1 === true
           stopPlaybackReportTimer()
           if (playbackReportsEnabledRef.current) {
@@ -1868,6 +1889,7 @@ export function useVoiceDuplexSession(options: Options) {
         if (kind === "error") {
           const err = serverErrorMessage(msg)
           const billing = String(msg.error_class || "") === "billing"
+          answeringRef.current = false
           // A refusal (bad token, no seat, voice off) is settled: the close that
           // follows must not be retried, or the user waits out the whole ladder
           // before seeing an answer that will not change.
@@ -1915,6 +1937,7 @@ export function useVoiceDuplexSession(options: Options) {
             dropAudioUntilRef.current = 0
             asideRef.current = null
             lastUserFinalRef.current = text
+            answeringRef.current = true
             browserAudioPlaybackStartedRef.current = false
             audioFallbackTriggeredRef.current = false
             setLatency((prev) => ({ ...prev, browser_audio_playback_started: false }))
@@ -1981,10 +2004,24 @@ export function useVoiceDuplexSession(options: Options) {
           if (assistantTextRef.current) optsRef.current.onAssistantDelta?.(assistantTextRef.current)
           return
         }
+        if (kind === "assistant_turn.ended") {
+          // That question is over without an answer: an echo, a cut-off, or half a request that waits for the rest.
+          const over = pairAnswer({ asked: String(msg.user_text || ""), last: lastUserFinalRef.current, streamed: "", full: "", shown: false })
+          if (over?.earlier) return // The one they asked since is still to be answered.
+          answeringRef.current = false
+          return
+        }
         if (kind === "assistant_turn.complete") {
-          if (pipecatTurnCompletionDispatchedRef.current) return
           const fallbackText = String(msg.text || "").trim()
-          const assistantText = assistantTextRef.current.trim() || fallbackText
+          const pair = pairAnswer({
+            asked: String(msg.user_text || ""),
+            last: lastUserFinalRef.current,
+            streamed: assistantTextRef.current.trim(),
+            full: fallbackText,
+            shown: pipecatTurnCompletionDispatchedRef.current,
+          })
+          if (!pair) return
+          answeringRef.current = pair.earlier
           const turnId = String(msg.turn_id || "").trim() || null
           const completedConversationId =
             typeof msg.conversation_id === "string" && msg.conversation_id.trim()
@@ -1995,11 +2032,14 @@ export function useVoiceDuplexSession(options: Options) {
             optsRef.current.onConversationId?.(completedConversationId)
           }
           turnIdRef.current = turnId
-          pipecatTurnCompletionDispatchedRef.current = true
+          pipecatTurnCompletionDispatchedRef.current = !pair.earlier
+          const answerText = pair.earlier ? pair.answer : assistantAnswerTextRef.current.trim() || fallbackText
+          if (pair.earlier) assistantTextRef.current = assistantAnswerTextRef.current = ""
           optsRef.current.onTurnComplete?.({
-            userText: lastUserFinalRef.current,
-            assistantText,
-            assistantAnswerText: assistantAnswerTextRef.current.trim() || fallbackText,
+            userText: pair.said,
+            assistantText: pair.answer,
+            assistantAnswerText: answerText,
+            ...(pair.earlier ? { next: lastUserFinalRef.current } : {}),
             conversationId: completedConversationId,
             turnId,
             cancelled: false,
@@ -2071,6 +2111,7 @@ export function useVoiceDuplexSession(options: Options) {
           return
         }
         if (kind === "speech.interrupted") {
+          answeringRef.current = false
           // The server only sends this for a real barge-in. Drop the audio
           // already queued here (up to the jitter lead) so the bot stops the
           // moment the user cuts in, not after the buffer drains.
@@ -2428,6 +2469,10 @@ export function useVoiceDuplexSession(options: Options) {
       )
     } finally {
       startingRef.current = false
+      if (reopenWantedRef.current) {
+        reopenWantedRef.current = false
+        reopenRef.current()
+      }
     }
   }, [handleDeepgramMessage, options.enabled, options.forceHttpDuplex, setupVoiceMicrophone, startMicTelemetry, startPipecat, teardownMic, liveMicLevels])
 
@@ -2436,6 +2481,7 @@ export function useVoiceDuplexSession(options: Options) {
     // failure handler sees a session nobody is waiting on and neither retries nor
     // toasts. This is the user-initiated half of the interrupted-toast fix.
     sessionWantedRef.current = false
+    reopenWantedRef.current = false
     clearPendingFinal()
     startupEpochRef.current += 1
     reconnectAttemptRef.current = 0
@@ -2453,6 +2499,33 @@ export function useVoiceDuplexSession(options: Options) {
     else void start()
   }, [start, stop])
 
+  reopenRef.current = () => {
+    stop()
+    if (startingRef.current) reopenWantedRef.current = true // Unless they stop or leave before that start is over.
+    else void start()
+  }
+
+  /**
+   * Ask in this session by typing. False when it can't take the question now: it isn't ready, it's still answering the last one,
+   * or it was opened for another agent. Nothing was sent, so ask another way.
+   */
+  const submitTyped = (text: string, anyway = false): boolean => {
+    const trimmed = text.trim()
+    const ws = wsRef.current
+    if (!trimmed || orchestrationRef.current !== "pipecat" || ws?.readyState !== WebSocket.OPEN) return false
+    if (!anyway && (readyForAgentRef.current !== (optsRef.current.agentId || null) || answeringRef.current)) return false
+    answeringRef.current = true
+    pipecatTurnCompletionDispatchedRef.current = false
+    ws.send(JSON.stringify({ type: "text", text: trimmed }))
+    lastUserFinalRef.current = trimmed
+    optsRef.current.onUserFinal?.(trimmed)
+    setPresence("thinking")
+    assistantTextRef.current = ""
+    assistantAnswerTextRef.current = ""
+    speechMutedRef.current = false
+    return true
+  }
+
   const stopPlaybackRef = useRef(stopPlayback)
   stopPlaybackRef.current = stopPlayback
 
@@ -2462,6 +2535,7 @@ export function useVoiceDuplexSession(options: Options) {
   useEffect(() => {
     return () => {
       // Unmount is deliberate: no retry, no toast on the way out.
+      reopenWantedRef.current = false
       sessionWantedRef.current = false
       clearPendingFinal()
       startupEpochRef.current += 1
@@ -2493,21 +2567,11 @@ export function useVoiceDuplexSession(options: Options) {
     toggle,
     bargeIn,
     resumeBlockedPlayback,
+    submitTyped,
     /** Inject a finalized utterance (tests / recovery). */
     submitFinalTranscript: async (text: string, opts?: { speculative?: boolean }) => {
       if (orchestrationRef.current === "pipecat") {
-        const ws = wsRef.current
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          const trimmed = text.trim()
-          if (!trimmed) return
-          lastUserFinalRef.current = trimmed
-          optsRef.current.onUserFinal?.(trimmed)
-          setPresence("thinking")
-          assistantTextRef.current = ""
-          assistantAnswerTextRef.current = ""
-          speechMutedRef.current = false
-          ws.send(JSON.stringify({ type: "text", text: trimmed }))
-        }
+        submitTyped(text, true)
         return
       }
       await runSessionTurn(text, opts)

@@ -5,7 +5,7 @@
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
 # its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers | talk | opening | overtalk [N]
+# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers | talk | opening | overtalk [N] | matched [N] | same
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -97,7 +97,7 @@ sudo chmod -R g+w "$j/src/apps/web" "$j/out" "$j/home"
 sudo find "$j/out" "$j/home" -type d -exec chmod 2770 {} +
 
 nodebin=$(dirname "$(command -v node)")
-if [[ $1 == recovery || $1 == joined || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback || $1 == talk || $1 == opening || $1 == overtalk ]]; then
+if [[ $1 == recovery || $1 == joined || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback || $1 == talk || $1 == opening || $1 == overtalk || $1 == matched ]]; then
   eval "$(python - "$d/config/local.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))
@@ -107,13 +107,19 @@ for name, key in [("SB_URL", "API_URL"), ("SB_ANON", "ANON_KEY"), ("SB_SERVICE",
 PY
 )"
   # The isolated-acceptance flag routes same-origin /auth/v1 to the local issuer under the unchanged CSP.
-  sudo -u m2web env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
+  web() { local mode=$1; shift; sudo -u m2web env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
     SUPABASE_URL="$SB_URL" SUPABASE_ANON_KEY="$SB_ANON" SUPABASE_SERVICE_ROLE_KEY="$SB_SERVICE" SUPABASE_JWT_SECRET="$SB_JWT" \
-    PUBLIC_APP_URL=http://localhost:3000 NODE_ENV=development NEXT_TELEMETRY_DISABLED=1 \
+    PUBLIC_APP_URL=http://localhost:3000 NODE_ENV="$mode" NODE_OPTIONS=--max-old-space-size=7000 NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_SUPABASE_URL="$SB_URL" SUPABASE_PROJECT_URL="$SB_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$SB_ANON" \
     NEXT_PUBLIC_SUPABASE_AUTH_URL=http://localhost:3000 FASTAPI_BASE_URL=http://127.0.0.1:8000 \
     BILLING_ACCEPTANCE_ISOLATED=1 NEXT_PUBLIC_PLAYWRIGHT_E2E=1 PLAYWRIGHT_E2E=1 NEXT_PUBLIC_APP_URL=http://localhost:3000 NEXT_PUBLIC_VOICE_WS_BASE=wss://localhost:8443 \
-    bash -c 'umask 007; cd "$1/src/apps/web" && exec node node_modules/next/dist/bin/next dev --port 3000' _ "$j" >"$j/web.log" 2>&1 &
+    bash -c 'umask 007; cd "$1/src/apps/web" && exec node node_modules/next/dist/bin/next "${@:2}"' _ "$j" "$@"; }
+  if [[ $1 == matched ]]; then  # Its times are the page's own, and a development site draws several times slower.
+    web production build >"$j/web.log" 2>&1 || { tail -n 40 "$j/web.log"; echo 'The web app did not build'; exit 1; }
+    web production start --port 3000 >>"$j/web.log" 2>&1 &
+  else
+    web development dev --port 3000 >"$j/web.log" 2>&1 &
+  fi
   curl -fsS --noproxy '*' -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors --max-time 180 http://localhost:3000/login || {
     tail -n 40 "$j/web.log"; echo 'The web app did not start'; exit 1; }
 fi

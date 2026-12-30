@@ -17,9 +17,6 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
-from pipecat.turns.user_stop.external_user_turn_stop_strategy import (
-    ExternalUserTurnStopStrategy,
-)
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.core.logging import get_logger
@@ -39,6 +36,7 @@ from app.services.pipecat_voice.json_audio_serializer import (
     ReplyAudioStampProcessor,
 )
 from app.services.pipecat_voice.krisp_factory import build_krisp_viva_input_filter
+from app.services.pipecat_voice.llm_context_utils import bind_turn_words
 from app.services.pipecat_voice.onset_hold import (
     OnsetHoldGate,
     SpeechOnsetDetector,
@@ -53,7 +51,7 @@ from app.services.pipecat_voice.spoken_text_tap import (
     SpokenTextTapProcessor,
 )
 from app.services.pipecat_voice.stt_factory import STT_FLUX, build_pipecat_stt
-from app.services.pipecat_voice.text_turn_kick import TextTurnKickProcessor
+from app.services.pipecat_voice.text_turn_kick import TextTurnKickProcessor, TypedTextStopStrategy
 from app.services.pipecat_voice.transcript_relay import TranscriptRelayProcessor
 from app.services.pipecat_voice.tts_warmup import warm_elevenlabs_tts_connection
 from app.services.pipecat_voice.utterance_gate import UtteranceGateProcessor
@@ -429,7 +427,7 @@ def build_pipecat_voice_task(
                     on_classification=note_classification,
                 )
             ],
-            stop=[ExternalUserTurnStopStrategy()],
+            stop=[TypedTextStopStrategy()],
         )
     if "empty_user_turn" in getattr(LLMUserAggregatorParams, "__dataclass_fields__", {}):
         # Pipecat's empty-turn recovery runs the LLM for a user turn with no
@@ -442,6 +440,7 @@ def build_pipecat_voice_task(
         context,
         user_params=LLMUserAggregatorParams(**user_params_kwargs),
     )
+    bind_turn_words(user_agg)
 
     # voice_onset_hold_v1 (Flux only): hold the reply on local speech onset;
     # the backchannel strategy's words decide whether it is cut or released.

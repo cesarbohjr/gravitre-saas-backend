@@ -219,7 +219,7 @@ class Stack:
                "VOICE_PIPECAT_ENABLED": "true",
                "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK),
                # What Voice says first is off unless the browser reports what it played.
-               **({"M2_OPENING": "1", "VOICE_PLAYBACK_GROUNDED_HISTORY_V1": "true"} if sys.argv[1] in ("opening", "overtalk") else {}),
+               **({"M2_OPENING": "1", "VOICE_PLAYBACK_GROUNDED_HISTORY_V1": "true"} if sys.argv[1] in ("opening", "overtalk", "matched") else {}),
                **({"M2_TAKE_TURNS": "1"} if sys.argv[1] == "overtalk" else {}),
                **({"M2_TWO_STEP_PLAY": "1"} if sys.argv[1] == TWO_STEP else {}), **changed}
         self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=tree / "backend",
@@ -531,13 +531,13 @@ def browser(case: dict, phase: str, run: str, *, background: bool = False):
                                   **({"outsider": {k: case["outsider"][k] for k in ("email", "password")}, "ownGoal": case["ownGoal"],
                                       "ownOrg": case["ownOrg"], "otherOrg": case["otherOrg"]} if phase == "outsider" else {}),
                                   **({"outsider": {k: case["outsider"][k] for k in ("email", "password")},
-                                      "conversation": case["conversation"]} if phase == "talk" else {"conversation": case["conversation"]} if phase == "overtalk" else {})}))
+                                      "conversation": case["conversation"]} if phase == "talk" else {"conversation": case["conversation"], "useful": case.get("useful", "")} if phase in ("overtalk", "matched") else {})}))
     config.chmod(0o600)
     for made in ("json", "ready", "go"):
         (OUT / f"web-{phase}.{made}").unlink(missing_ok=True)
     proc = subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test", "-c", "playwright.m2-local.config.ts",
                              "--output", str(OUT / "playwright")], cwd=ROOT,
-                            env={**os.environ, "M2_BROWSER": str(config), **({"M2_TALK": "1"} if phase in ("talk", "opening", "overtalk") else {})},
+                            env={**os.environ, "M2_BROWSER": str(config), **({"M2_TALK": "1"} if phase in ("talk", "opening", "overtalk", "matched") else {})},
                             stdout=(OUT / f"browser-{phase}.log").open("w"), stderr=subprocess.STDOUT,
                             **as_user("M2_BROWSER_USER", config))
     if background:
@@ -1120,10 +1120,12 @@ class OpenVoice:
         except websockets.ConnectionClosed:
             pass
 
-    def turn(self, text: str | None = None, wait: float = 45) -> dict:
-        """Say it (None: the words the connection opened with) and collect the answer, or the refusal and the close."""
+    def turn(self, text: str | None = None, wait: float = 45, *, typed: bool = False) -> dict:
+        """Say it, or type it (None: the words the connection opened with), and collect the answer, or the refusal and the close."""
         mark, began = 0 if text is None else len(self.messages), time.time()
-        if text is not None:
+        if typed:
+            self.ws.send(json.dumps({"type": "text", "text": text}))
+        elif text is not None:
             http.post(f"{STUB}/_m2/say", json={"conversation": f"{self.conversation}:next", "text": text})
         while time.time() < began + wait and not self.closed_at:
             new = self.messages[mark:]
@@ -2452,6 +2454,14 @@ def main() -> None:
             import overtalk
 
             overtalk.overtalk(int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        elif sys.argv[1] == "matched":
+            import matched
+
+            matched.matched(int(sys.argv[2]) if len(sys.argv) > 2 else 15)
+        elif sys.argv[1] == "same":
+            import same
+
+            same.same()
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:

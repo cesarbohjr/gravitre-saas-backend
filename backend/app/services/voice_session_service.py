@@ -75,7 +75,7 @@ def warm_perceive_tts_cache(settings: Settings, *, voice_key: str | None = None)
     texts = sorted(_standing_draft_texts())
     if not texts:
         return False
-    # Same voice as before (the named voice, else Sarah), held as its provider id.
+    # Same voice as before (the named voice, else the default), held as its provider id.
     _key, resolved_voice = resolve_voice_id(settings, voice_key or "sarah")
     model = "eleven_flash_v2_5"
     fmt = "mp3_44100_128"

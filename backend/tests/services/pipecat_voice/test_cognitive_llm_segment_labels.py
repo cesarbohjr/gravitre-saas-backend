@@ -68,6 +68,7 @@ def _run(events: list[Any], *, delay_s: float = 0.0, ack_s: float = 0.05, guard:
         "app.services.shared_turn_preparation.guard_spoken_turn", new=guard or AsyncMock(return_value=None)
     ), patch("app.services.shared_turn_preparation.build_turn_system_prompt", return_value=""):
         asyncio.run(service._run_gravitre_turn(_FakeContext()))
+    extras["over"] = [m for m in messages if m.get("type") == "assistant_turn.complete"]
     return [m for m in messages if m.get("type") == "assistant_text"], extras
 
 
@@ -94,9 +95,11 @@ def test_ack_is_filler_tool_narration_is_progress_and_text_is_answer() -> None:
 
 def test_spoken_refusal_is_the_answer() -> None:
     guard = AsyncMock(side_effect=TurnGuardrailBlocked("budget_exceeded"))
-    deltas, _ = _run([], guard=guard)
+    deltas, extras = _run([], guard=guard)
     assert [m["kind"] for m in deltas] == ["answer"]
     assert deltas[0]["delta"].strip() == TurnGuardrailBlocked("budget_exceeded").spoken
+    # And the page is told which question that was, so it stops waiting.
+    assert [(m["user_text"], m["text"]) for m in extras["over"]] == [(DEEP_TEXT, TurnGuardrailBlocked("budget_exceeded").spoken)]
 
 
 def test_socket_history_drops_spoken_filler_and_rewrites_follow_the_store() -> None:

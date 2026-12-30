@@ -8,6 +8,8 @@
 # was heard stays in the chat. Both with live Chat on, as production answers. The build this workflow last ran on, the second: a yes answers only the question that was asked, running work is never offered twice, and one ticket journey joins Voice, Chat and Web. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 # M3A candidate, fifth and final: one build, every M3A proof, live Chat on (docs/delivery/m1-gap-ledger.md).
 # Thirteenth build: Voice joins a long conversation once per message (docs/delivery/m1-gap-ledger.md). Not an M3A candidate.
+# Fifteenth build: a question typed while Voice is open is answered aloud, and matched times one question spoken, typed in Voice and typed,
+# alone and beside a busy workspace, on the site as it's built for production. Not an M3A candidate.
 name: M3 voice in the browser
 on:
   push:
@@ -23,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [talk, opening, overtalk]
+        journey: [talk, opening, overtalk, matched]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

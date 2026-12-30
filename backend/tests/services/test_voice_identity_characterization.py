@@ -25,11 +25,11 @@ import pytest
 
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
 
-SARAH = "EXAVITQu4vr4xnSDxMaL"
+SARAH = "OZ0L6eISlOejga3XjDFt"  # Talia, in place of the voice the provider removed
 RACHEL = "21m00Tcm4TlvDq8ikWAM"
 ADAM = "pNInz6obpgDQGcFmaJgB"
 JOSH = "TxGEqnHWrfWFTfGW9XjX"
-ERIC = "cjVigY5qzO86Huf0OWal"
+ERIC = "l7kNoIfnJKPg7779LI2t"  # Eddie
 OVERRIDE = "OverrideCaseSensitive123"
 CUSTOM = "AbC123def456GHI789"  # 18 chars: a raw, case-sensitive provider id
 SHORT = "CustomShort"  # 11 chars: below the raw-id length threshold

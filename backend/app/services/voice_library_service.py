@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 
 from app.config import Settings
-from app.services.tier1_voice_service import VoiceProviderError, _raise_upstream
+from app.services.tier1_voice_service import RETIRED_VOICES, VoiceProviderError, _raise_upstream
 
 # Structured personality metadata layered onto ElevenLabs shared voices.
 # Keys match / can extend ElevenLabs voice_id when live API returns them.
@@ -53,8 +53,9 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
         "languages": ["en"],
         "models": ["eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_multilingual_v2"],
     },
-    "EXAVITQu4vr4xnSDxMaL": {  # Sarah
+    "OZ0L6eISlOejga3XjDFt": {  # Talia, in place of Sarah. The description was Sarah's
         "key": "sarah",
+        "name": "Talia",
         "descriptor": "Soft, reassuring, customer-facing",
         "tone": "warm",
         "energy": "gentle",
@@ -165,8 +166,9 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
         "languages": ["en"],
         "models": ["eleven_flash_v2_5", "eleven_v3"],
     },
-    "cjVigY5qzO86Huf0OWal": {  # Eric
+    "l7kNoIfnJKPg7779LI2t": {  # Eddie, in place of Eric
         "key": "eric",
+        "name": "Eddie",
         "descriptor": "Friendly midwestern American",
         "tone": "friendly",
         "energy": "warm",
@@ -228,7 +230,7 @@ def _fallback_library() -> list[dict[str, Any]]:
             {
                 "voice_id": voice_id,
                 "key": meta["key"],
-                "name": meta["key"].title(),
+                "name": (meta.get("name") or meta["key"].title()),
                 "source": "preset_library",
                 "preview_url": None,
                 "language_flag": "en" if "en" in meta["languages"] else meta["languages"][0],
@@ -276,7 +278,7 @@ def fetch_elevenlabs_shared_voices(settings: Settings) -> list[dict[str, Any]]:
 
     for raw in data.get("voices") or []:
         vid = str(raw.get("voice_id") or "")
-        if not vid:
+        if not vid or vid in RETIRED_VOICES:
             continue
         labels = raw.get("labels") or {}
         mult = _sharing_multiplier_fields(raw if isinstance(raw, dict) else {})
@@ -367,7 +369,7 @@ def audit_curated_voice_multipliers(settings: Settings) -> dict[str, Any]:
                         {
                             "voice_id": voice_id,
                             "key": meta["key"],
-                            "name": meta["key"].title(),
+                            "name": (meta.get("name") or meta["key"].title()),
                             "found": False,
                             "has_credit_multiplier": None,
                             "sharing_rate": None,
@@ -383,7 +385,7 @@ def audit_curated_voice_multipliers(settings: Settings) -> dict[str, Any]:
                 {
                     "voice_id": voice_id,
                     "key": meta["key"],
-                    "name": str(raw.get("name") or meta["key"].title()),
+                    "name": str(raw.get("name") or (meta.get("name") or meta["key"].title())),
                     "found": True,
                     "is_default_shortcut": meta["key"] in {"rachel", "adam", "josh"},
                     "archetype": meta.get("archetype"),

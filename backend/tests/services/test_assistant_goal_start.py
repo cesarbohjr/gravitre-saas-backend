@@ -56,6 +56,29 @@ def test_an_unreadable_unknown_or_ambiguous_goal_is_never_guessed(world):
     assert resolve() == {"error": starts.WHICH_GOAL}
 
 
+@pytest.mark.parametrize("said", [
+    "Um, so, start my goal, uh, reduce, um, SLA SLA breaches by 20 percent this quarter", "start reduce reduce SLA breaches by, hmm, 20% this quarter"])
+def test_hesitating_or_repeating_a_word_still_names_the_goal(world, said):
+    assert resolve(said)["objectiveId"] == GOAL
+
+
+def test_hesitation_never_turns_one_goal_into_another(world):
+    assert resolve("start my goal, um, reduce SLA breaches by 25% this quarter") == {"error": starts.WHICH_GOAL}
+    assert resolve("start my goal, reduce breaches, um, by 20% this quarter") == {"error": starts.WHICH_GOAL}
+    world.goals = [{"objectiveId": GOAL, "statement": "Reduce wait times", "status": "active"}]
+    assert resolve("start my goal reduce ER wait times") == {"error": starts.WHICH_GOAL}
+
+
+@pytest.mark.parametrize("saved,said", [
+    ("Grow revenue by 5% this quarter", "start my goal grow revenue by 5.5% this quarter"),
+    ("Grow revenue by 5.5% this quarter", "start my goal grow revenue by 5% this quarter"),
+    ("Launch by 1/1/2027", "start my goal launch by 1/2027")])
+def test_a_repeated_digit_is_part_of_the_number(world, saved, said):
+    world.goals = [{"objectiveId": GOAL, "statement": saved, "status": "active"}]
+    assert resolve(said) == {"error": starts.WHICH_GOAL}
+    assert resolve(f"start my goal {saved}").get("error") != starts.WHICH_GOAL
+
+
 @pytest.mark.parametrize("change", [{"plan": None}, {"status": "archived"}])
 def test_a_goal_without_a_startable_plan_is_refused(world, change):
     world.goal.update(change)

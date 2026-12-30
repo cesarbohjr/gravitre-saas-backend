@@ -29,8 +29,13 @@ def as_said(text: Any) -> str:
     return re.sub(r"\s*%|\bper cent\b", lambda m: " percent" if "%" in m[0] else "percent", str(text or ""), flags=re.IGNORECASE)
 
 
+_HESITATIONS = frozenset({"uh", "uhh", "um", "umm", "uhm", "erm", "hmm"})  # Not "er": a goal can be about the ER.
+
+
 def _words(text: Any) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", as_said(text).lower()))
+    """The words of a name, without "um" and with a word said twice in a row counted once, as people say it aloud. Never a number: 5.5% isn't 5%."""
+    said = [w for w in re.findall(r"[a-z0-9]+", as_said(text).lower()) if w not in _HESITATIONS]
+    return " ".join(w for i, w in enumerate(said) if i == 0 or w != said[i - 1] or not w.isalpha())
 
 
 def resolve_goal_to_start(

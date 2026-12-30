@@ -19,7 +19,7 @@ from app.services.pipecat_voice.transcript_relay import (
 from app.services.pipecat_voice.voice_audio_origin import VoicePipelineSession
 
 
-async def _relay(text: str, session: VoicePipelineSession | None) -> dict:
+async def _relay(text: str, session: VoicePipelineSession | None, who: str = "u") -> dict:
     relay = TranscriptRelayProcessor(voice_session=session)
     await BaseObject.setup(relay, TaskManager())
     pushed: list[Frame] = []
@@ -29,7 +29,7 @@ async def _relay(text: str, session: VoicePipelineSession | None) -> dict:
 
     relay.push_frame = _capture  # type: ignore[method-assign]
     await relay.process_frame(
-        TranscriptionFrame(user_id="u", text=text, timestamp="t"), FrameDirection.DOWNSTREAM
+        TranscriptionFrame(user_id=who, text=text, timestamp="t"), FrameDirection.DOWNSTREAM
     )
     return next(
         f.message
@@ -116,3 +116,9 @@ def test_classifier_survives_a_broken_session():
             raise RuntimeError("boom")
 
     assert classify_non_turn_final("yeah", _Broken()) is None
+
+
+@pytest.mark.asyncio
+async def test_typed_words_over_bot_speech_are_a_question_and_not_talk_in_passing():
+    msg = await _relay("yeah", _speaking_session(), who="browser")
+    assert "backchannel" not in msg
