@@ -4552,7 +4552,7 @@ one waits for it, and so does one asked for without "new", "another" or a quoted
 running waits for it, on purpose; a workflow goal the model rewords can be asked about again; an unrelated figure can pass when it equals
 a value of the waiting action that has no words of its own.
 
-### M3C, the retiring default voices · 2026-12-30 · IMPLEMENTED in development; production needs the owner's choice
+### M3C, the retiring default voices · 2026-12-30 · IMPLEMENTED in development; production configured later the same day, see the last entry
 
 The provider's help page, read through search results because its site can't be reached from here, says its Default voices stop being
 available after 31 December 2026, and suggests Talia for Sarah and Eddie for Eric. They aren't strict replacements.
@@ -4892,7 +4892,7 @@ rollback run that passed came after that review.
 52790610942, web 52790610868, accessibility 52790610950. No backend file changed, so the backend checks weren't started. Times there, ms, p50 / p95 / worst: speech reported to silence
 70 / 82 / 99; first useful sound 558 / 825 / 886, **over the p50 target of 500 on that machine**, against 690 / 801 / 853 sent the old way.
 
-### Final M3A candidate, the rule before the run · 2026-12-30 · PENDING
+### Final M3A candidate `b8a2892c`, the rule before the run · 2026-12-30 · RUN, NOT PASSED (result below)
 
 The commit that adds this entry is the candidate. Its product code is the twelfth build's, apart from comments that start every check on one commit. One run, no selective reporting.
 
@@ -4903,3 +4903,67 @@ The commit that adds this entry is the candidate. Its product code is the twelft
 - **Then** an independent review of this exact commit.
 
 A miss is kept and M3A stays open. The full hour and split hosts stay deferred, not passed. The run uses standard public-repository runners, at no extra cost.
+
+### Final M3A candidate `b8a2892c` · 2026-12-30 · NOT PASSED: one of four machines misses the 1.50× limit
+
+Commit `b8a2892c34e0765b830edc765edf411ae949ef38`, tree `59ac10ea80573702d3f6a51e3f61c2e5297c8514`. Live Chat on, original workload and limits, one run, nothing rerun.
+
+**1. The four machines.** [52814955047](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52814955047), artifacts 18271502992, 18271189503, 18270713730, 18272430756. The quiet workspace's page reads, p95 in ms.
+
+| Machine | Processor | Idle to burst p95 | Ratio, limit 1.50 | p99 idle / burst | Slowest approval to first step | API memory, MB |
+|---|---|---|---|---|---|---|
+| 1 | EPYC 9V74 | 27 to 35 | 1.30 | 30 / 54 | 0.29 s | 1,478 |
+| 2 | Xeon 6973P | 31 to 40 | 1.29 | 33 / 66 | 0.16 s | 1,438 |
+| 3 | EPYC 7763 | 33 to 54 | **1.64, missed** | 36 / 77 | 0.18 s | 1,394 |
+| 4 | Xeon 6975P | 26 to 33 | 1.27 | 29 / 63 | 0.14 s | 1,330 |
+
+The saved ratios are rounded to two places. The API's own timings, which start later, give 1.3016, 1.2766, 1.6062 and 1.2327. The other 19 checks passed on machine 3
+and all 20 on the others. Three passes don't cancel a miss: the short gate stays **open**.
+
+**2. Before and after, against `0d95fd0a`: passed.** 18 of 18 measures faster on the comparator's rule. It lists charge faults for the older build on all four machines and none for this one.
+
+**3. The other 11 workflows on this commit: jobs passed.** Backend 52814955264, engineering part only: 25,035 general and 14 partner-billing cases, none skipped; four live-provider cases stay deferred, `production_accepted` is false.
+Startup 52814955066, static 52814955172, web 52814955116, accessibility 52814955035, Voice to Web 52814955079 (13 of 13), browser Voice 52814955096 (3 of 3), restart 52814955123, rollback 52814955037 (17 checks),
+deletion and restore 52814955155, two servers 52814955081. The M3 ones ran with live Chat on.
+Voice there, ms, p50 / p95 / worst: silence 71 / 80 / 124; first useful sound 609 / 797 / 830, **over the 500 p50 target**. These are stand-ins, not a device.
+
+**4. What the evidence says about the miss.** With the busy workspace active, the slowest tenth of reads waits longer at every layer, on every machine. Machine 3 has the same pattern, larger.
+
+| Slowest tenth of reads | Machine 1 | Machine 2 | Machine 3 | Machine 4 |
+|---|---|---|---|---|
+| Mean total, ms | 27 to 38 | 30 to 42 | 33 to 56 | 26 to 37 |
+| Growth | 1.43 | 1.37 | **1.73** | 1.43 |
+| Database wait per call, ms | 1.2 to 1.8 | 1.4 to 2.1 | 1.5 to 2.8 | 1.1 to 1.8 |
+| The comparator's own turns, burst over idle p95 (not the scored measure) | 1.56, 1.66 | 1.42, 1.47 | 2.07, 2.07 | 1.43, 1.42 |
+
+So machine 3's miss wasn't a fluke, and machine 1's 1.30 isn't a comfortable pass. On machine 3 the database's own processor time barely moved (1.66 to 1.74 ms), which fits short bursts of waiting across the API and the path to the database. It doesn't show which one starts it.
+Commits stayed quick there (1.4 ms p95), so a slow disk doesn't explain it. The earlier 3.72 s approval start didn't recur. Machine 1's commits took up to 202 ms in its burst with a slowest start of 0.29 s; that doesn't prove the earlier cause.
+
+*By processor*, 36 scored machines: trials 23 to 25 and commits `0d93752f`, `b7967c42`, `7ef02673`, `fbcf837f`, `f0cc196a`, `b8a2892c`. Trial 26 is left out: its scored runs used the rejected page server.
+
+| Processor | Met 1.50 | Missed | Range |
+|---|---|---|---|
+| EPYC 7763 | 0 | 9 | 1.64 to 1.88 |
+| EPYC 9V74 | 5 | 4 | 1.27 to 2.00 |
+| EPYC 9V45 | 3 | 1 | 1.32 to 1.54 |
+| Xeon 6975P | 10 | 0 | 1.21 to 1.45 |
+| Xeon 6973P | 1 | 1 | 1.29 and 1.54 |
+| Xeon 8573C | 0 | 2 | 1.61 and 1.76 |
+
+Missing the limit is associated with the processor. These are different builds, only two of the nine 7763 misses are on recent ones, and the 9V74 has both passed and missed, so the processor alone doesn't decide it. The runner's processor can't be chosen.
+**This doesn't excuse the miss** and nothing is subtracted: a busy workspace slowing a quiet one is what the limit is for.
+
+**5. Independent verdicts (review 135, an AI reviewer started by this session), on this commit.** The rule was applied as written; its corrections to this entry are made.
+
+- **M3A NOT PASSED:** the 1.50 limit; the 43 findings, whose evidence is for `fbcf837f` and none of which is closed; independent acceptance. The hour, split hosts and real delivery stay deferred, not passed.
+- **M3B NOT PASSED:** needs a qualified M3A baseline, a matched comparison against it, and acceptance of all its criteria on one commit.
+- **M3C NOT PASSED:** first useful sound over target; one joined, matched speech and typing qualification, loaded and unloaded, isn't done; qualified M3A and M3B. Device and live-voice checks stay deferred.
+
+**6. Next.** Load testing stops here. No change for this limit until the owner has seen this.
+
+### The retiring default voices, production · 2026-12-30 · CONFIGURED by the owner; spoken result not checked
+
+The owner reports that production now uses Talia for Sarah and Eddie for Eric, both ids verified, the ElevenLabs model unchanged, no paid voice test and no M3 code promoted. Checked from here, read-only: the public health page answers `ok` on
+`922630c6bf7695f976b39eec12ce94452cf7cc99`, whose only difference from `557be844` is one line of `backend/Dockerfile`. `main` and `development` didn't move.
+
+**Still open.** That build applies the settings to a voice chosen by name or by default, not to an agent that saved the old voice's own id; `development` covers those but isn't released. Whether any such agent exists hasn't been counted. Nobody has confirmed how the new voices sound in Gravitre.
