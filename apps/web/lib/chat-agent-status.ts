@@ -68,9 +68,15 @@ export function deriveAgentStatusLabel(input: AgentStatusInput): string {
     return cleaned.endsWith("…") || cleaned.endsWith("...") ? cleaned : `${cleaned}…`
   }
 
+  const busy = input.isStreaming || input.isBusy
   if (input.pendingTask?.status === "awaiting_confirm") {
-    return suffix("Preparing something for your approval")
+    // Once nothing is running, it is the person's turn, not Gravitre's.
+    return suffix(busy ? "Preparing something for your approval" : "Waiting for your approval")
   }
+
+  // The step under way says more than a general phase. An unmapped name isn't wording, so it waits its turn below.
+  const step = busy ? specificToolStatus(input.activeToolName, input.connectedIntegrations) : null
+  if (step && step !== input.activeToolName) return suffix(step)
 
   if (input.userStatusLabel?.trim()) {
     const fromUser = sanitizeUserActivityLabel(input.userStatusLabel, {
@@ -127,6 +133,6 @@ export function voiceActivityLabel(label: string | null | undefined): string | n
   if (!text) return null
   const bare = text.replace(/[.…]+$/, "").trim()
   if (/^(done|completed?|finished|task completed|all set)$/i.test(bare)) return null
-  if (/^running the requested action$/i.test(bare)) return null
+  if (/^(running the requested action|waiting for your approval)$/i.test(bare)) return null
   return text
 }

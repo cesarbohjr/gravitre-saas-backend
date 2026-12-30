@@ -12,6 +12,7 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -50,6 +51,7 @@ from app.services.connector_chat_routing import (
 )
 from app.services.react_write_gate import materialize_react_write_approval_turn, pending_write_from_react
 from app.operators.assistant_sse import (
+    REGISTRY_TO_ASSISTANT_DISPLAY,
     format_react_tool_output,
     sse_intelligence_metadata,
     sse_knowledge_base_tool,
@@ -2548,7 +2550,7 @@ class AgentIntelligence:
             gateway.action == "shortcut"
             and (gateway.answer or "").strip()
             and gateway.confidence is not None
-            and not loop_trace.operator_task
+            and (not loop_trace.operator_task or gateway.candidate_id == "goal_status")
         ):
             response_text = str(gateway.answer)
             gateway_task_state = gateway_state
@@ -2630,6 +2632,23 @@ class AgentIntelligence:
                     registry_tool_name="assistant_connector_status",
                     tool_args={"org_id": org_id},
                 )
+            goal_progress = (gateway.extras or {}).get("goal_progress") if gateway.candidate_id == "goal_status" else None
+            shortcut_tool_results: list[dict[str, Any]] = []
+            if isinstance(goal_progress, dict):
+                read_tool = "assistant_objective_progress"
+                asked_with = {"objectiveId": goal_progress.get("objectiveId")}
+                observation = {"success": True, "result": goal_progress}
+                for ev in (
+                    sse_react_tool_start(call_id=message_id, registry_tool_name=read_tool, tool_args=asked_with),
+                    sse_react_tool_complete(call_id=message_id, registry_tool_name=read_tool, observation=observation),
+                ):
+                    yield replace(ev, is_the_answer=True)
+                shortcut_tool_results.append({
+                    "name": read_tool,
+                    "displayName": REGISTRY_TO_ASSISTANT_DISPLAY.get(read_tool) or read_tool,
+                    "input": asked_with,
+                    "output": format_react_tool_output(read_tool, observation),
+                })
             _mark("shortcut_composer_start")
             packed = await _composed_reply(response_text, kind="shortcut")
             _mark("shortcut_composer_end")
@@ -2677,6 +2696,18 @@ class AgentIntelligence:
                         resource_id=conversation_id,
                         metadata={"category": category, "outcome_kind": "conversational_reply"},
                     )
+            if shortcut_tool_results and conversation_id:
+                # The model's own use of this read leaves a record too. No message text.
+                submit_audit_off_loop(
+                    write_audit_event,
+                    client,
+                    org_id=org_id,
+                    actor_id=user_id,
+                    action="intent_gateway.goal_status.completed",
+                    resource_type="conversation",
+                    resource_id=conversation_id,
+                    metadata={"objective_id": goal_progress.get("objectiveId"), "current_status": goal_progress.get("currentStatus")},
+                )
             if gateway.candidate_id == "connector_status" and conversation_id:
                 # Phase 2 probe evidence (Nexus ruling 3, 2447452bc): what the
                 # status lookup returned, so the answer can be checked against
@@ -2700,7 +2731,7 @@ class AgentIntelligence:
                 )
             yield AssistantStreamComplete(
                 full_content=response_text,
-                tool_results=[],
+                tool_results=shortcut_tool_results,
                 react_result=None,
                 model=f"intent_gateway:{gateway.candidate_id}",
                 message_id=message_id,

@@ -22,6 +22,8 @@ class AssistantStreamEvent:
 
     sse_type: str
     payload: dict[str, Any] = field(default_factory=dict)
+    # Set on a tool's events when the text that follows is that result in words, so Voice doesn't say it twice. Never sent.
+    is_the_answer: bool = False
 
 
 @dataclass(frozen=True)

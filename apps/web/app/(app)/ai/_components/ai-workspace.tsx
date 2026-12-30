@@ -2465,12 +2465,13 @@ export function AiWorkspace({
     (lastMessage?.role === "user" || lastAssistantEmpty)
 
   const activeToolName = useMemo(() => {
-    const lastAssistant = [...messages].reverse().find((row) => row.role === "assistant")
-    if (!lastAssistant?.parts) return null
-    for (const part of lastAssistant.parts) {
+    // Only the reply being written: a stopped earlier turn can keep an unfinished tool forever.
+    const reply = messages[messages.length - 1]
+    if (reply?.role !== "assistant" || !reply.parts) return null
+    for (const part of reply.parts) {
       const row = part as { type?: string; toolName?: string; state?: string }
       if (!row.type?.startsWith("tool-") && row.type !== "dynamic-tool") continue
-      if (row.state === "output-available") continue
+      if (row.state?.startsWith("output-")) continue // Finished, whether it worked or not.
       return row.toolName || row.type?.replace(/^tool-/, "") || null
     }
     return null

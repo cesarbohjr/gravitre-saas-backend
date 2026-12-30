@@ -28,12 +28,15 @@ speculative read-warm, retrieve_plan_gate, pack-common orch, connector mapper.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
 from app.services.operator_task_intent import is_operator_task_shaped
+
+logger = logging.getLogger(__name__)
 
 # One threshold. Candidates do not get a private bar.
 INTENT_GATEWAY_THRESHOLD = 0.92
@@ -429,6 +432,33 @@ async def _propose_connector_status(ctx: GatewayContext) -> CandidateVerdict | N
     )
 
 
+async def _propose_goal_status(ctx: GatewayContext) -> GatewayDecision | None:
+    """A plain question about one named Goal, answered from its record. Every other question about it is the model's."""
+    from app.services.goal_status_reply_service import goal_asked_about, goal_status_answer
+    from app.services.pending_reply_classifier import has_pending_family
+
+    if goal_asked_about(ctx.message) is None or ctx.client is None or has_pending_family(ctx.task_state):
+        return None
+    from app.core.io_pool import run_io
+    from app.services.cost_attribution import attribution_fields
+
+    try:
+        answered = await run_io(
+            goal_status_answer, ctx.message, client=ctx.client, org_id=str(ctx.org_id or ""), user_id=ctx.user_id,
+            conversation_id=ctx.conversation_id, turn_id=attribution_fields().get("turn_id"),
+            environment_name=ctx.environment_name, spoken=ctx.spoken_mode,
+        )
+    except Exception as exc:  # noqa: BLE001 - the model can still ask for the same read
+        logger.warning("goal_status_answer_failed org_id=%s error_type=%s", ctx.org_id, type(exc).__name__)
+        return None
+    if answered is None:
+        return None
+    return GatewayDecision(
+        action="shortcut", reason="candidate_accepted", candidate_id="goal_status", confidence=_MATCH_CONFIDENCE,
+        answer=answered[0], extras={"goal_progress": answered[1]},
+    )
+
+
 async def _propose_meta_capability(ctx: GatewayContext) -> CandidateVerdict | None:
     from app.services.pending_reply_classifier import has_pending_family
     from app.services.unified_turn_pending_live import resolve_unified_live_meta_capability_reply
@@ -550,6 +580,9 @@ async def evaluate_intent_gateway(ctx: GatewayContext) -> GatewayDecision:
             answer=hold.answer,
             extras=hold.extras,
         )
+    goal = await _propose_goal_status(ctx)
+    if goal is not None:
+        return goal
     if is_operator_task_shaped(text):
         status = await _propose_connector_status(ctx)
         if status is not None and (status.answer or "").strip():

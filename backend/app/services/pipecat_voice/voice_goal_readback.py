@@ -113,7 +113,10 @@ def _run_line(run: Any) -> str | None:
     stop = run.get("stopReason")
     if isinstance(stop, dict) and isinstance(stop.get("message"), str) and stop["message"]:
         return f"Its latest run {'was approved but ' if approval == 'approved' else ''}didn't finish. {stop['message']}"
-    said = {"completed": "has finished", "running": "is still running", "failed": "failed"}.get(str(status))
+    if status == "awaiting_approval":
+        return "Its latest run is paused until someone approves the next step."
+    said = {"completed": "has finished", "running": "is still running", "failed": "failed", "paused": "is paused",
+            "cancelled": "was cancelled", "partial_success": "only partly finished"}.get(str(status))
     if said is None:
         return None
     return f"Its latest run was approved and {said}." if approval == "approved" else f"Its latest run {said}."

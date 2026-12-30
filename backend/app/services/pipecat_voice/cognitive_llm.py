@@ -549,6 +549,8 @@ class GravitreCognitiveLLMService(LLMService):
         # What a previous connection's work did while the user was away
         # (voice_connection_recovery), said once at the start of the next turn.
         self._recovery_line: str | None = None
+        # True once this connection has really read whether a write waits for a "yes".
+        self._pending_known = False
         self._recovery_marker: dict[str, Any] | None = None
         #: Set by the pipeline on connect: prepare_connection_recovery() running.
         self.recovery_task: asyncio.Task[Any] | None = None
@@ -1243,6 +1245,7 @@ class GravitreCognitiveLLMService(LLMService):
             logger.debug("pipecat_voice_recovery_read_failed error=%s", exc)
             return
         self._note_pending_approval(state, read_back=False)
+        self._pending_known = isinstance(state, dict) and not state.get("_unavailable")
         outcome = classify_recovery(state)
         logger.info(
             "pipecat_voice_connection_recovery conversation_id=%s outcome=%s undelivered=%s",
@@ -1872,6 +1875,8 @@ class GravitreCognitiveLLMService(LLMService):
         # A governed Goal result held by answer-first (voice_goal_readback):
         # said just before the answer instead of being dropped by it.
         governed_line: str | None = None
+        # The Goal read's own words, when the text that follows is exactly them: said once, and not a claim to hold back.
+        said_from_record: str | None = None
         # voice_goal_claim_gate_v1: answer text goes out a sentence at a time and
         # an unsupported affirmative Goal claim is dropped from every channel.
         claim_gate = (
@@ -2014,7 +2019,7 @@ class GravitreCognitiveLLMService(LLMService):
                     tool_names_by_call_id[call_id] = tool_name
                     tool_call_started_at[call_id] = time.perf_counter()
                     self._task_progress.setdefault("running", {})[call_id] = tool_name
-                if tool_name and tool_name not in narrated_tool_starts:
+                if tool_name and tool_name not in narrated_tool_starts and not event.is_the_answer:
                     narrated_tool_starts.add(tool_name)
                     if not skip_spoken_tool_progress(tool_name):
                         await self._flush_client_text(client_text_filter)
@@ -2040,6 +2045,9 @@ class GravitreCognitiveLLMService(LLMService):
                 else:
                     narration = narrate_tool_completed(tool_name, payload.get("output"))
                 self._note_tool_result(call_id, tool_name, narration, payload.get("output"))
+                if event.is_the_answer and narration and is_goal_progress_tool(tool_name):
+                    said_from_record = narration
+                    continue
                 if narration and not skip_spoken_tool_progress(tool_name):
                     await self._flush_client_text(client_text_filter)
                     if self._answer_first is None and _reports_write_outcome(tool_name, payload.get("output")):
@@ -2097,7 +2105,10 @@ class GravitreCognitiveLLMService(LLMService):
             delta = str(payload.get("delta") or payload.get("textDelta") or "")
             if not delta:
                 continue
-            if claim_gate is not None:
+            from_record = said_from_record is not None and said_from_record.startswith(delta)
+            if from_record:
+                said_from_record = said_from_record[len(delta):]
+            elif claim_gate is not None:
                 # Before the transcript, speech and the aside's running answer see it.
                 delta = claim_gate.feed(delta)
                 if not delta:

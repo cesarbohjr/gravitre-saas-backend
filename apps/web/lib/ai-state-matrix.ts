@@ -61,6 +61,9 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   createWorkflow: "Creating a workflow",
   execute_workflow: "Executing the workflow",
   executeWorkflow: "Executing the workflow",
+  getObjectiveProgress: "Checking your goal’s progress",
+  startGoal: "Preparing your goal for approval",
+  estimateDependencyImpact: "Checking what this would affect",
 }
 
 const KERNEL_TOKEN = /CognitiveTurnKernel|\bpre-ACT\b|\bkernel\b|cognitive_turn_kernel/i
