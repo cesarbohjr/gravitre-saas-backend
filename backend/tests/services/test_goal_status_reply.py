@@ -71,6 +71,13 @@ def test_anything_more_or_less_than_one_named_goal_is_left_to_the_model(records,
     assert _answer(message) is None
 
 
+@pytest.mark.parametrize("saved,said", [("Cut churn by 15% this year", "cut churn by 15 percent this year"),
+                                        ("Cut churn by 15 percent", "cut churn by 15 per cent"), ("Cut churn by 15 %", "Cut churn by 15%")])
+def test_a_percentage_is_the_same_spoken_or_written(records, saved, said):
+    records.goals = [{**SLA, "statement": saved}, SALES]
+    assert _answer(f"How is my goal {said} doing?")[1]["objectiveId"] == SLA["objectiveId"]
+
+
 def test_an_unnamed_question_is_answered_only_when_there_is_one_goal(records):
     records.goals = [SALES]
     assert _answer("How is my goal doing?")[1]["objectiveId"] == SALES["objectiveId"]

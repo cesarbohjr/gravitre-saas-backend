@@ -44,6 +44,51 @@ UNGROUNDED_FALLBACK = (
 )
 
 
+_FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_RECORD_KEY = re.compile(r"(?i)^[0-9a-f]{8}-[0-9a-f-]{27}$")
+
+
+def figures_in(value: Any) -> set[str]:
+    """Every figure written in ``value``, whichever way it is punctuated. Record keys aren't figures."""
+    if isinstance(value, dict):
+        return set().union(*(figures_in(v) for v in value.values()))
+    if isinstance(value, (list, tuple)):
+        return set().union(*(figures_in(v) for v in value))
+    if value is None or isinstance(value, bool) or _RECORD_KEY.match(str(value).strip()):
+        return set()
+    return {f.replace(",", "") for f in _FIGURE.findall(str(value))}
+
+
+def _texts_in(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _texts_in(item)]
+    if isinstance(value, (list, tuple)):
+        return [text for item in value for text in _texts_in(item)]
+    return [] if value is None or isinstance(value, bool) or _RECORD_KEY.match(str(value).strip()) else [str(value)]
+
+
+def words_awaiting_yes(task_state: dict[str, Any] | None) -> list[str]:
+    """What the action a person is being asked to approve is made of: its names and values."""
+    from app.services.approval_expectation import pending_approval_from_state
+
+    if not pending_approval_from_state(task_state):
+        return []
+    params = (task_state or {})["pending_task"].get("params") or {}
+    return _texts_in([params.get("args"), *(params.get(k) for k in (
+        "goal_name", "task", "agent_name", "agent_purpose", "assignment_task", "workflow_name", "workflow_goal", "workflow_trigger"))])
+
+
+def only_repeats_the_question(text: str, asked: list[str]) -> bool:
+    """True when every figure in ``text`` belongs to the action awaiting a yes: "Start Win 20 deals?" reports nothing."""
+    if not asked or not figures_in(text) <= figures_in(asked):
+        return False
+    rest = " ".join(text.split())
+    for own in sorted(asked, key=len, reverse=True):
+        if claimed_record_counts(own):
+            rest = re.sub(re.escape(" ".join(own.split())), " ", rest, flags=re.IGNORECASE)
+    return not claimed_record_counts(rest)
+
+
 def extract_provider_result_evidence(envelope: dict[str, Any] | None) -> dict[str, Any] | None:
     env = envelope if isinstance(envelope, dict) else {}
     data = env.get("data") if isinstance(env.get("data"), dict) else {}

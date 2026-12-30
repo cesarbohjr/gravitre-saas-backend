@@ -8,6 +8,8 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
     journey.py revoked       access is removed while the action waits, with Web, Chat and Voice open; and a control
     journey.py recovery      the integrated journey, killed after the provider applied the write
     journey.py reconnect     Voice drops while the Goal waits for approval, comes back, then Web approves
+    journey.py joined        ask by Voice, correct it, lose the connection, come back, type, approve in Web, wait for a slow app,
+                             and read the same finished run everywhere
     journey.py normal N      N uninterrupted runs for the timing baseline (approval over the same route)
 
     journey.py unavailable   the connector is down, or its access was revoked, when the approved action runs; and a control
@@ -48,12 +50,14 @@ import random
 import re
 import shutil
 import signal
+import socket
 import statistics
 import struct
 import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -373,15 +377,17 @@ def heard(since: float, conversation: str) -> list[dict]:
     return [e for e in events if e["at"] >= since and e.get("conversation") == conversation]
 
 
-async def _speak(case: dict, text: str, *, wait: float, drop_when=None) -> dict:
+async def _speak(case: dict, text: str, *, wait: float, drop_when=None, first=None, between=None) -> dict:
+    """``first`` is said before ``text`` on the same connection: a "Yes" answers only a question heard there."""
     conversation, began = case["conversation"], time.time()
-    http.post(f"{STUB}/_m2/say", json={"conversation": conversation, "text": text})
+    http.post(f"{STUB}/_m2/say", json={"conversation": conversation, "text": first or text})
+    earlier: dict = {}
     messages: list[dict] = []
     dropped_at = None
     async with websockets.connect(voice_url(case, conversation), additional_headers={"Authorization": "Bearer " + case["requester"]["token"]},
                                   max_size=None, proxy=None) as ws:
-        first = json.loads(await asyncio.wait_for(ws.recv(), 60))
-        assert first["type"] == "session.ready", first
+        ready = json.loads(await asyncio.wait_for(ws.recv(), 60))
+        assert ready["type"] == "session.ready", ready
 
         async def listen():
             async for raw in ws:
@@ -395,8 +401,22 @@ async def _speak(case: dict, text: str, *, wait: float, drop_when=None) -> dict:
                 await ws.send(json.dumps({"type": "audio", "pcm16_b64": PCM}))
                 await asyncio.sleep(0.02)
 
+        async def quiet() -> bool:
+            """The answer has ended and its last words have played out."""
+            ended = [m["at"] for m in messages if m["type"] == "assistant_turn.complete"]
+            audio = [e["at"] for e in heard(began, conversation) if e["event"] == "first_audio_frame_ready"]
+            return bool(ended and audio) and time.time() - max(ended[-1], audio[-1]) > 2.5
+
         tasks = [asyncio.create_task(listen()), asyncio.create_task(microphone())]
         try:
+            if first:
+                deadline = time.time() + wait
+                while time.time() < deadline and not await quiet():
+                    await asyncio.sleep(0.1)
+                earlier = {"asked": one_answer(messages, heard(began, conversation)), "between": await asyncio.to_thread(between) if between else None}
+                messages.clear()
+                began = time.time()
+                http.post(f"{STUB}/_m2/say", json={"conversation": f"{conversation}:next", "text": text})
             deadline = time.time() + wait
             while time.time() < deadline:
                 await asyncio.sleep(0.1)
@@ -404,9 +424,7 @@ async def _speak(case: dict, text: str, *, wait: float, drop_when=None) -> dict:
                     dropped_at = time.time()
                     ws.transport.abort()  # the network goes away: no close message, nothing more is heard
                     break
-                ended = [m["at"] for m in messages if m["type"] == "assistant_turn.complete"]
-                audio = [e["at"] for e in heard(began, conversation) if e["event"] == "first_audio_frame_ready"]
-                if ended and audio and time.time() - max(ended[-1], audio[-1]) > 2.5:  # let the last words play out
+                if await quiet():
                     break
         finally:
             for task in tasks:
@@ -417,10 +435,14 @@ async def _speak(case: dict, text: str, *, wait: float, drop_when=None) -> dict:
     audio = [e for e in events if e["event"] == "first_audio_frame_ready"]
     # The acknowledgement ("One moment.") is spoken first; the outcome is the sentence that says it.
     outcome = next((e["at"] for e in audio if OUTCOME in e["text"]), None)
-    return {"said": text, "opened_at": began, "conversation": first.get("conversation_id"), "dropped_at": dropped_at,
+    return {**earlier, **one_answer(messages, events), "said": text, "opened_at": began, "conversation": ready.get("conversation_id"), "dropped_at": dropped_at,
             "accepted_at": accepted, "first_audio_at": audio[0]["at"] if audio else None,
-            "outcome_audio_at": outcome,
-            "spoken": " ".join(e["text"] for e in audio),
+            "outcome_audio_at": outcome}
+
+
+def one_answer(messages: list[dict], events: list[dict]) -> dict:
+    """What one answer said."""
+    return {"spoken": " ".join(e["text"] for e in events if e["event"] == "first_audio_frame_ready"),
             # What this socket itself delivered. "spoken" is the server's log for the whole conversation, so after a
             # drop it can also hold words the lost connection was still producing.
             "delivered": "".join(m.get("delta", "") for m in messages if m["type"] == "assistant_text"),
@@ -428,8 +450,8 @@ async def _speak(case: dict, text: str, *, wait: float, drop_when=None) -> dict:
             "messages": [m["type"] for m in messages if m["type"] != "audio"]}
 
 
-def speak(case: dict, text: str, *, wait: float = 60, drop_when=None) -> dict:
-    turn = asyncio.run(_speak(case, text, wait=wait, drop_when=drop_when))
+def speak(case: dict, text: str, *, wait: float = 60, drop_when=None, first=None, between=None) -> dict:
+    turn = asyncio.run(_speak(case, text, wait=wait, drop_when=drop_when, first=first, between=between))
     print("VOICE", json.dumps({k: turn[k] for k in ("said", "spoken", "errors", "messages")})[:900], flush=True)
     return turn
 
@@ -477,10 +499,8 @@ def first_step_started(run: str) -> float | None:
 
 
 def start_from_voice(case: dict) -> dict:
-    asked = speak(case, START)
-    before = runs_of(case)
-    confirmed = speak(case, "Yes")
-    return {"asked": asked, "runs_before_yes": before, "confirmed": confirmed, "runs": runs_of(case)}
+    confirmed = speak(case, "Yes", first=START, between=lambda: runs_of(case))
+    return {"asked": confirmed["asked"], "runs_before_yes": confirmed["between"], "confirmed": confirmed, "runs": runs_of(case)}
 
 
 def until(what: str, seconds: float, test, every: float = 0.25):
@@ -635,10 +655,10 @@ def reconnect(stack: Stack) -> None:
     case = saved_goal()
     reset_ticket()
     server = stack.api.pid
-    asked = speak(case, START)
-    check("voice_asks_before_starting", not runs_of(case) and "start the goal" in asked["spoken"].lower(), asked)
     # The connection is lost as soon as the run is saved. How much of the reply had arrived by then varies.
-    dropped = speak(case, "Yes", drop_when=lambda: any(r["status"] == "pending_approval" for r in runs_of(case)))
+    dropped = speak(case, "Yes", first=START, between=lambda: runs_of(case),
+                    drop_when=lambda: any(r["status"] == "pending_approval" for r in runs_of(case)))
+    check("voice_asks_before_starting", not dropped["between"] and "start the goal" in dropped["asked"]["spoken"].lower(), dropped)
     runs = runs_of(case)
     check("connection_lost_with_one_waiting_run", dropped["dropped_at"] and len(runs) == 1
           and runs[0]["status"] == "pending_approval", [dropped, runs])
@@ -670,7 +690,8 @@ def reconnect(stack: Stack) -> None:
           and STATEMENT.lower().replace("%", " percent") in back["delivered"].lower().replace("%", " percent"), back)
     unchanged("same_goal_and_run_after_reconnect_and_no_write", back)
     # Unsure whether it started, the person asks again.
-    again = [speak(case, START), speak(case, "Yes")]
+    confirmed = speak(case, "Yes", first=START)
+    again = [confirmed["asked"], confirmed]
     check("asking_again_reaches_the_same_run", "already started" in again[1]["delivered"].lower(), again)
     unchanged("asking_again_starts_nothing_new", again)
     waiting = browser(case, "waiting", run)
@@ -706,6 +727,113 @@ def reconnect(stack: Stack) -> None:
           and STATEMENT.lower().replace("%", " percent") in final["delivered"].lower().replace("%", " percent"), EVIDENCE["surfaces"])
     check("nothing_changed_after_readback", writes_of(case) == writes and receipts_of(case) == receipts
           and [r["run_id"] for r in runs_of(case)] == [run] and stack.api.pid == server and stack.api.poll() is None)
+
+
+# ---------------------------------------------------------------- everything a person does with one ticket, joined
+def joined(stack: Stack) -> None:
+    """Ask by Voice, correct it, lose the connection before answering, come back, carry on by typing, approve in Web, wait
+    for a slow app, and read the same finished run everywhere."""
+    case = saved_goal()
+    use_up_the_allowance(case)
+    reset_ticket()
+    other = call("POST", "/api/goals/objectives", case["requester"], org=case["org"],
+                 body={"statement": OWN_GOAL, "definitionConfirmed": True}).json()["objectiveId"]
+    call("POST", f"/api/goals/objectives/{other}/replan", case["requester"], org=case["org"], body={})
+    EVIDENCE["ids"] = {k: case[k] for k in ("goal", "revision", "org", "conversation")} | {"otherGoal": other}
+    heard_as = lambda text: text.lower().replace("%", " percent")  # noqa: E731
+
+    def nothing_yet(name: str, *detail) -> None:
+        check(name, not runs_of(case) and not writes_of(case) and not receipts_of(case) and not approvals_of(case)
+              and not any(charges_of(case).values()), [runs_of(case), charges_of(case), *detail])
+
+    line = OpenVoice({**case, "first": f"Start my goal: {heard_as(OWN_GOAL)}"}, case["requester"], case["conversation"])
+    asked = line.turn()
+    check("voice_names_the_goal_it_would_start", f"start the goal {heard_as(OWN_GOAL)}" in heard_as(asked["delivered"]), asked)
+    corrected = line.turn(f"No, start my goal {heard_as(SAID)} instead")
+    check("a_correction_asks_about_the_other_goal", f"start the goal {heard_as(STATEMENT)}" in heard_as(corrected["delivered"])
+          and heard_as(OWN_GOAL) not in heard_as(corrected["delivered"]), corrected)
+    nothing_yet("asking_and_correcting_started_nothing", asked, corrected)
+
+    line.ws.socket.shutdown(socket.SHUT_RDWR)  # The network goes away before the answer.
+    until("the connection to end", 30, lambda: line.closed_at)
+    back = OpenVoice({**case, "first": "Yes"}, case["requester"], case["conversation"])
+    again = back.turn()
+    check("a_yes_on_a_new_connection_hears_the_question_again", again["complete_s"] and f"start the goal {heard_as(STATEMENT)}" in heard_as(again["delivered"]), again)
+    nothing_yet("that_yes_started_nothing", again)
+    confirmed = back.turn("Yes")
+    runs = runs_of(case)
+    check("one_run_of_the_corrected_goal_waits_for_approval", len(runs) == 1 and runs[0]["status"] == "pending_approval"
+          and "waiting for approval" in confirmed["delivered"], [runs, confirmed])
+    run, charged = runs[0]["run_id"], charges_of(case)
+    EVIDENCE["ids"]["run"] = run
+
+    def linked(goal: str) -> list[str]:
+        found = call("GET", f"/api/goals/objectives/{goal}/progress", case["requester"], org=case["org"]).json().get("linkedRecords") or {}
+        return [r["runId"] for r in found.get("runs") or []]
+
+    check("the_run_belongs_to_the_corrected_goal_only", linked(case["goal"]) == [run] and not linked(other), [linked(case["goal"]), linked(other)])
+
+    def typed(text: str) -> dict:
+        began = time.time()
+        answer = ask_chat(case, case["requester"], text, case["conversation"])
+        return {"status": answer.status_code, "text": answer.text, "seconds": round(time.time() - began, 2)}
+
+    waiting = typed(ASK)
+    kept = rows("SELECT role, content FROM conversation_messages WHERE conversation_id=%s ORDER BY created_at, role DESC", case["conversation"])
+    said = [heard_as(m["content"]) for m in kept if m["role"] == "user"]
+    questions = [m for m in kept if m["role"] == "assistant" and "start the goal" in heard_as(m["content"])]
+    check("typed_and_spoken_turns_are_one_conversation", waiting["status"] == 200 and WAITING in waiting["text"]
+          and said == [heard_as(x) for x in (f"Start my goal: {OWN_GOAL}", f"No, start my goal {SAID} instead", "Yes", "Yes", ASK)]
+          and len(questions) == 3, [kept, waiting])
+    web = {"waiting": browser(case, "waiting", run)}
+    check("web_shows_the_same_run_waiting", web["waiting"]["agrees"], web["waiting"])
+    own = call("POST", f"/api/approvals/{run}/approve", case["requester"], org=case["org"], body={}, ok=None)
+    check("the_person_who_asked_cannot_approve", own.status_code == 403 and not writes_of(case), own.text[:300])
+
+    http.post(f"{STUB}/_m2/hold", json={"armed": True, "slow": True})
+    page = browser(case, "approve", run, background=True)
+    until("the app to be slow", 420, lambda: page.poll() not in (None, 0) and 1 / 0 or http.get(f"{STUB}/_m2/state").json()["held"])
+    slow_from = time.time()
+    with ThreadPoolExecutor(2) as pool:
+        chat, voice = pool.submit(typed, ASK), pool.submit(back.turn, ASK)
+        during = {"chat": chat.result(), "voice": voice.result()}
+    status_during = runs_of(case)[0]["status"]
+    http.post(f"{STUB}/_m2/hold", json={"armed": False})
+    during["slow_s"] = round(time.time() - slow_from, 2)
+    check("while_the_app_is_slow_nobody_says_it_is_done", status_during == "running" and all(
+        "is still running" in text and OUTCOME not in text for text in (during["chat"]["text"], during["voice"]["delivered"])), [status_during, during])
+
+    done = until("the run", 180, lambda: next((r for r in runs_of(case) if r["status"] in STOPPED), None))
+    if page.wait(300):
+        raise SystemExit("FIRST_BREAK: browser approve failed (joined)")
+    web["approve"] = json.loads((OUT / "web-approve.json").read_text())
+    decided = datetime.fromisoformat(approvals_of(case)[0]["row"]["created_at"]).timestamp()
+    EVIDENCE["timing"] = {
+        "voice": {name: {k: turn[k] for k in ("answer_s", "complete_s")} for name, turn in {
+            "asked": asked, "corrected": corrected, "asked_again": again, "confirmed": confirmed, "while_slow": during["voice"]}.items()},
+        "chat_s": {"waiting": waiting["seconds"], "while_slow": during["chat"]["seconds"]},
+        "approval_to_first_step_s": round(first_step_started(run) - decided, 2), "approval_to_finished_s": round(done["completed_at"] - decided, 2),
+        "of_which_the_app_was_held_s": during["slow_s"]}
+    print("TIMING", json.dumps(EVIDENCE["timing"]), flush=True)
+    check("one_web_approval_by_the_reviewer", web["approve"]["posts"] == 1
+          and [a["row"]["approver_id"] for a in approvals_of(case)] == [case["reviewer"]["id"]], web["approve"])
+    final = {"voice": back.turn(ASK), "chat": typed(ASK), "web": browser(case, "outcome", run)}
+    writes, receipts = writes_of(case), receipts_of(case)
+    check("one_change_one_receipt_one_charge", done["run_id"] == run and done["status"] == "completed" and len(runs_of(case)) == 1
+          and [w["body"].get("status") for w in writes] == [4] and fixture()["ticket"]["ticket"]["status"] == 4
+          and [(r["status"], r["committed"], r["run_id"]) for r in receipts] == [("completed", True, run)]
+          and charges_of(case) == charged and all(len(c) == 1 for c in charged.values()), [done, writes, receipts, charged, charges_of(case)])
+    check("voice_chat_and_web_say_the_same_result", OUTCOME in final["voice"]["delivered"] and OUTCOME in final["chat"]["text"]
+          and all("Run finished" in final["web"][r]["goal"] and "Completed" in final["web"][r]["run"] for r in ("reviewer", "requester")), final)
+
+    repeated = [back.turn(START), back.turn("Yes")]
+    late = call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=case["org"], body={}, ok=None)
+    back.close()
+    check("asking_and_approving_again_changes_nothing", "already started" in repeated[1]["delivered"].lower() and late.status_code == 400
+          and [r["run_id"] for r in runs_of(case)] == [run] and writes_of(case) == writes and receipts_of(case) == receipts
+          and charges_of(case) == charged, [repeated, late.text[:300]])
+    EVIDENCE["surfaces"] = {"asked": asked, "corrected": corrected, "after_reconnect": again, "confirmed": confirmed, "typed": waiting,
+                            "while_slow": during, "final": final, "repeated": repeated, "web": web}
 
 
 # ---------------------------------------------------------------- a reviewer says no
@@ -772,7 +900,8 @@ def denial(stack: Stack) -> None:
           for s in pages["seen"].values()), pages)
 
     # The same request again, in the same conversation.
-    again = [speak(case, START), speak(case, "Yes")]
+    confirmed = speak(case, "Yes", first=START)
+    again = [confirmed["asked"], confirmed]
     EVIDENCE["surfaces"]["voice_again"] = [a["delivered"] for a in again]
     undone("asking_again_starts_nothing", "cancelled", "rejected", again)
     check("voice_says_why_it_did_not_start", "wasn't approved" in again[1]["delivered"].replace("\u2019", "'")
@@ -980,7 +1109,11 @@ class OpenVoice:
                 break
             time.sleep(0.1)
         new = self.messages[mark:]
+        useful = [m["at"] for m in new if m["type"] == "assistant_text" and m.get("kind") == "answer" and m.get("delta", "").strip()]
+        ended = [m["at"] for m in new if m["type"] == "assistant_turn.complete"]
         out = {"said": text, "delivered": "".join(m.get("delta", "") for m in new if m["type"] == "assistant_text"),
+               # From the words reaching the microphone: filler doesn't count as an answer.
+               "answer_s": round(useful[0] - began, 2) if useful else None, "complete_s": round(ended[-1] - began, 2) if ended else None,
                "audio_messages": sum(m["type"] == "audio" for m in new),
                "errors": [{k: v for k, v in m.items() if k != "at"} for m in new if m["type"] == "error"],
                "closed": self.closed_at is not None, "close_code": self.close_code}
@@ -2282,7 +2415,7 @@ def main() -> None:
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:
-            {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "denial": lambda: denial(stack),
+            {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "joined": lambda: joined(stack), "denial": lambda: denial(stack),
              "revoked": lambda: revoked(stack), "sync": sync,
              "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack), "partial": lambda: partial(stack), TWO_STEP: lambda: goal_partial(stack), "outsider": lambda: outsider(stack),
              "customer": lambda: customer(stack), "hands-on": lambda: hands_on(stack), "restart": lambda: restart(stack)}[sys.argv[1]]()

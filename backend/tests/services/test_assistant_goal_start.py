@@ -1,4 +1,5 @@
 """Voice and chat may ask to start one saved Goal; they never start it unconfirmed or approve it."""
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -6,11 +7,16 @@ import pytest
 from fastapi import HTTPException
 
 from app.services import assistant_goal_start as starts
-from app.services.conversational_execution_service import ConversationalExecutionService
+from app.services.approval_expectation import APPROVAL_REVISION_STALE, bind_expected_approval, pending_approval_from_state
+from app.services.conversational_execution_service import ConversationalExecutionService, ExecutionResult
+from app.services.conversation_state_service import ConversationStateService
 from app.services.react_write_gate import (
-    WRITE_APPROVAL_REQUIRED, block_react_write_execution, materialize_react_write_approval_turn,
+    WRITE_APPROVAL_REQUIRED, block_react_write_execution, materialize_react_write_approval_turn, same_work,
+    stage_platform_write,
 )
+from app.services.pending_write_revision import apply_staged_write_revision
 from app.services.tool_registry import get_tool_registry
+from app.services.unified_turn_reasoning_service import UnifiedTurnShadowResult, apply_unified_turn_live
 
 GOAL, OTHER, REVISION = (f"00000000-0000-4000-8000-00000000000{n}" for n in (1, 2, 3))
 NAME = "Reduce SLA breaches by 20% this quarter"
@@ -144,3 +150,337 @@ async def test_the_answer_never_calls_a_start_an_outcome(monkeypatch, status, st
     result = await ConversationalExecutionService(SimpleNamespace())._start_goal(
         "org", "user", {"objective_id": GOAL, "revision_id": REVISION, "goal_name": NAME}, MagicMock())
     assert result.success and not result.outcome_verified and expected in result.body
+
+
+class Saved:
+    """A conversation's saved state."""
+
+    def __init__(self, **state):
+        self.state = state
+
+    async def update_task_state(self, _conversation, _org, patch, **_kw):
+        self.state = ConversationStateService._merge_task_state(self.state, patch)
+
+    async def update_task_state_from(self, conversation, org, build, **_kw):
+        patch = build(dict(self.state))
+        if patch:
+            await self.update_task_state(conversation, org, patch)
+
+    async def get_task_state(self, *_a, **_kw):
+        return dict(self.state)
+
+    @property
+    def waiting(self):
+        return self.state["pending_task"]
+
+
+OTHER_NAME = "Cut churn by 15% this year"
+
+
+@pytest.fixture
+def asked(world, monkeypatch):
+    """The first Goal waits for a yes, and there is a second one."""
+    world.goals = [*world.goals, {"objectiveId": OTHER, "statement": OTHER_NAME, "status": "active"}]
+    monkeypatch.setattr(starts, "authorize_objective_read", lambda *a: {
+        **world.goal, "objective": next(g["statement"] for g in world.goals if g["objectiveId"] == a[3])})
+    params = {"objective_id": GOAL, "revision_id": "old", "goal_name": NAME, "approval_action_id": "first",
+              "environment_name": "production"}
+    saved = Saved(pending_task={"type": "start_goal", "status": "awaiting_confirm", "params": params}, clarified_params=params)
+    monkeypatch.setattr("app.services.conversation_state_service.get_conversation_state_service", lambda *_a: saved)
+    return saved
+
+
+def correct(saved, message):
+    return apply_staged_write_revision(message, saved.state, org_id="org", conversation_id="c", client=MagicMock(), user_id="user")
+
+
+@pytest.mark.parametrize("message", [
+    "No, start my goal cut churn by 15 percent this year instead.", "Actually I meant Cut churn by 15% this year"])
+async def test_a_correction_asks_about_the_other_goal_and_starts_nothing(asked, message):
+    text, state = await correct(asked, message)
+    assert OTHER_NAME in text and NAME not in text and "**yes**" in text
+    params = asked.waiting["params"]
+    assert (params["objective_id"], params["revision_id"], params["goal_name"]) == (OTHER, REVISION, OTHER_NAME)
+    assert params["approval_action_id"] not in ("", "first") and asked.state["clarified_params"] == params
+    assert state["pending_task"] == asked.waiting
+
+
+async def test_taking_one_back_and_naming_another_is_a_correction(asked):
+    text, _ = await correct(asked, f"Don't start that, start my goal {OTHER_NAME}")
+    assert OTHER_NAME in text and asked.waiting["params"]["objective_id"] == OTHER
+
+
+@pytest.mark.parametrize("message", ["No, start the other one", f"No, not {NAME}, start {OTHER_NAME}"])
+async def test_a_correction_that_names_no_single_goal_takes_the_first_one_back(asked, message):
+    text, _ = await correct(asked, message)
+    assert text == starts.WHICH_GOAL and asked.waiting is None
+
+
+@pytest.mark.parametrize("message", ["Yes", "Yes, start it", f"Start my goal: {NAME}", "What does that goal change?",
+    f"How is my goal {OTHER_NAME} doing?", "Wait, how is this goal doing?", "Actually, what does that goal change?", "Actually yes, start it",
+    f"What happens if I start {OTHER_NAME} instead?", f"No, I meant how is my goal {OTHER_NAME} doing?",
+    f"Tell me about {OTHER_NAME} instead", "Yes, start it instead of waiting", "Don't worry, start it"])
+async def test_anything_else_leaves_the_question_as_it_was(asked, message):
+    before = dict(asked.waiting)
+    assert await correct(asked, message) is None and asked.waiting == before
+
+
+async def test_the_same_correction_with_the_live_path_off(asked, monkeypatch):
+    service = ConversationalExecutionService(SimpleNamespace())
+    monkeypatch.setattr(service, "_state", asked)
+    turn = await service.process_turn(
+        org_id="org", user_id="user", conversation_id="c", message=f"No, start {OTHER_NAME}", understanding={},
+        classification={}, task_state=asked.state, client=MagicMock())
+    assert turn["dialogue_mode"] == "confirm" and OTHER_NAME in turn["message"] and NAME not in turn["message"]
+    assert turn["pending_task"] == asked.waiting and asked.waiting["params"]["approval_action_id"] != "first"
+
+
+async def test_a_yes_to_the_first_question_does_not_start_the_second_goal(asked, monkeypatch):
+    start = AsyncMock()
+    monkeypatch.setattr(ConversationalExecutionService, "_start_goal", start)
+    service = ConversationalExecutionService(SimpleNamespace())
+    monkeypatch.setattr(service, "_state", asked)
+    await correct(asked, f"No, start {OTHER_NAME}")
+    with bind_expected_approval("first"):
+        result = await service.execute_task(
+            org_id="org", user_id="user", conversation_id="c", task_type="start_goal",
+            clarified={"objective_id": GOAL, "revision_id": "old"}, client=MagicMock(), classification={})
+    assert not result.success and result.error_code == APPROVAL_REVISION_STALE and asked.waiting["status"] == "awaiting_confirm"
+    start.assert_not_awaited()
+
+
+@pytest.mark.parametrize("message", [
+    "Don't start it, I'll start it myself later", "Don't start it.", "Don't start it, thanks", "No, don't start it", "Do not start that goal"])
+async def test_saying_dont_start_it_drops_the_question_even_when_nothing_replaces_it(asked, message):
+    text, _ = await correct(asked, message)
+    assert text == "Okay, I won't start that goal." and asked.waiting is None
+
+
+async def test_a_yes_to_a_question_taken_back_meanwhile_starts_nothing(asked, monkeypatch):
+    start = AsyncMock()
+    monkeypatch.setattr(ConversationalExecutionService, "_start_goal", start)
+    service = ConversationalExecutionService(SimpleNamespace())
+    monkeypatch.setattr(service, "_state", asked)
+    await correct(asked, "No, start the other one")
+    with bind_expected_approval("first"):
+        result = await service.execute_task(
+            org_id="org", user_id="user", conversation_id="c", task_type="start_goal",
+            clarified={"objective_id": GOAL, "revision_id": "old"}, client=MagicMock(), classification={})
+    assert result.error_code == APPROVAL_REVISION_STALE and asked.waiting is None
+    start.assert_not_awaited()
+
+
+def voice(monkeypatch, saved, task_type, ran):
+    """Say something on a connection that heard ``heard``: a spoken yes is tied to the question read back."""
+    monkeypatch.setattr(ConversationalExecutionService, "_" + task_type, ran)
+    service = ConversationalExecutionService(SimpleNamespace())
+    monkeypatch.setattr(service, "_state", saved)
+    monkeypatch.setattr(service, "resolve_task_type", lambda *_a, **_kw: task_type)
+    monkeypatch.setattr("app.services.pending_reply_classifier.classify_pending_reply", AsyncMock(return_value="confirm"))
+
+    async def say(message, heard):
+        with bind_expected_approval(heard):
+            return await service.process_turn(
+                org_id="org", user_id="user", conversation_id="c", message=message, understanding={},
+                classification={}, task_state=saved.state, client=MagicMock())
+    return say
+
+
+TASKS = {
+    "create_agent": {"agent_name": "Ada", "agent_purpose": "triage"},
+    "create_workflow": {"workflow_goal": "send a weekly report", "workflow_name": "Weekly"},
+    "execute_workflow": {"workflow_id": "w", "workflow_name": "Weekly report"},
+}
+
+
+@pytest.mark.parametrize("bound", [True, False])
+@pytest.mark.parametrize("may_have_run", [False, True])
+@pytest.mark.parametrize("task_type", TASKS)
+async def test_talking_about_running_work_never_offers_or_starts_it_again(monkeypatch, task_type, may_have_run, bound):
+    claim = {"type": task_type, "status": "executing", "params": TASKS[task_type],
+             "claimed_at": "2020-01-01T00:00:00+00:00" if may_have_run else datetime.now(UTC).isoformat(),
+             "main_call_started_at": "2020-01-01T00:00:00+00:00"}
+    saved = Saved(pending_task=claim, clarified_params=TASKS[task_type])
+    run = AsyncMock()
+    say = voice(monkeypatch, saved, task_type, run)
+    noun = "agent" if task_type == "create_agent" else "workflow"
+    for message in ("yes please", "what's happening with it?", f"Did you create the {noun}?", f"Please create that {noun} now",
+                    f"Create a new {noun} for billing", 'Create an agent called "Ada"' if noun == "agent" else "Create a workflow",
+                    f'Did you create the "Weekly" {noun}?' if noun == "workflow" else "Is Ada there?", "yes"):
+        await say(message, "" if bound else None)
+    run.assert_not_awaited()
+    assert saved.waiting == claim
+    if not may_have_run:
+        said = await say("cancel it", None)
+        assert "already running" in said["message"] and saved.waiting == claim
+
+
+@pytest.mark.parametrize("may_have_run", [False, True])
+@pytest.mark.parametrize("task_type,message,expected", [
+    ("create_agent", 'Create an agent called "Bob" for billing', "Bob"),
+    ("create_assignment", "Create an assignment to call Bob about renewal", "Bob"),
+    ("create_workflow", 'Create a workflow "send invoices"', "send invoices"),
+])
+async def test_a_new_request_is_still_heard_while_other_work_runs(monkeypatch, task_type, message, expected, may_have_run):
+    old = {**TASKS, "create_assignment": {"assignment_task": "file the report", "environment_name": "production"}}[task_type]
+    claim = {"type": task_type, "status": "executing", "params": old, "main_call_started_at": "2020-01-01T00:00:00+00:00",
+             "claimed_at": "2020-01-01T00:00:00+00:00" if may_have_run else datetime.now(UTC).isoformat()}
+    saved = Saved(pending_task=claim, clarified_params=old)
+    monkeypatch.setattr("app.services.conversational_execution_service._assignment_jobs_since", lambda *_a: [{"id": "job"}])
+    asked = await voice(monkeypatch, saved, task_type, AsyncMock())(message, None)
+    assert expected in asked["message"] and saved.waiting["status"] == "awaiting_confirm"
+
+
+@pytest.mark.parametrize("may_have_run", [False, True])
+@pytest.mark.parametrize("tool,task_type", [("assistant_execute_workflow", "execute_workflow"), ("assistant_create_workflow", "create_workflow")])
+async def test_the_model_cannot_offer_running_work_again(monkeypatch, tool, task_type, may_have_run):
+    claim = {"type": task_type, "status": "executing", "params": TASKS[task_type], "main_call_started_at": "2020-01-01T00:00:00+00:00",
+             "claimed_at": "2020-01-01T00:00:00+00:00" if may_have_run else datetime.now(UTC).isoformat()}
+    saved = Saved(pending_task=claim, clarified_params=TASKS[task_type])
+    monkeypatch.setattr("app.services.conversation_state_service.get_conversation_state_service", lambda *_a: saved)
+    monkeypatch.setattr("app.services.react_write_gate._resolve_workflow_for_approval", lambda *_a, workflow_id, **_kw: {
+        "id": workflow_id, "name": "Weekly report"})
+
+    async def propose(**args):
+        call = {"tool": tool, "args": args, "result": {"pending_approval": True, "error_code": WRITE_APPROVAL_REQUIRED}}
+        return await materialize_react_write_approval_turn(
+            settings=None, org_id="org", conversation_id="c", client=MagicMock(),
+            react_result=SimpleNamespace(tool_calls=[call]), message="yes please", task_state=saved.state)
+
+    same, other = {
+        "execute_workflow": ({"workflowId": "w"}, {"workflowId": "w2"}),
+        "create_workflow": ({"goal": "Send a weekly report", "name": "Weekly"}, {"goal": "send invoices", "name": "Invoices"}),
+    }[task_type]
+    turn = await propose(**same)
+    assert turn["dialogue_mode"] == "answer" and saved.waiting == claim
+    turn = await propose(**other)
+    assert turn["dialogue_mode"] == "confirm" and saved.waiting["status"] == "awaiting_confirm"
+
+
+@pytest.mark.parametrize("no", ["cancel it", "Don't do it."])
+@pytest.mark.parametrize("task_type", TASKS)
+async def test_a_typed_yes_after_a_refusal_never_runs_what_was_refused(monkeypatch, task_type, no):
+    saved = Saved(pending_task=None, clarified_params={})
+    await stage_platform_write(saved, "c", "org", task_type, TASKS[task_type], client=None)
+    run = AsyncMock()
+    say = voice(monkeypatch, saved, task_type, run)
+    monkeypatch.setattr("app.services.pending_reply_classifier.classify_pending_reply", AsyncMock(return_value="cancel"))
+    assert "No problem" in (await say(no, None))["message"] and saved.waiting is None
+    await say("yes", None)
+    run.assert_not_awaited()
+
+
+def test_the_same_task_for_another_agent_is_other_work():
+    task = {"task": "Summarise tickets", "agent_id": "a1"}
+    assert same_work("run_agent_task", dict(task), task) and not same_work("run_agent_task", {**task, "agent_id": "a2"}, task)
+
+
+async def test_asking_again_never_replaces_a_task_another_device_restarted():
+    old, now = ({"type": "create_agent", "status": "executing", "claimed_at": at, "params": {}} for at in ("2020", "2026"))
+    saved = Saved(pending_task=now, clarified_params={})
+    await stage_platform_write(saved, "c", "org", "create_agent", {}, client=None, only_over=old)
+    assert saved.waiting == now
+
+
+def heard(saved):
+    waiting = pending_approval_from_state(saved.state)
+    return waiting.approval_action_id if waiting else ""
+
+
+async def test_a_spoken_yes_runs_an_installed_workflow_once(monkeypatch):
+    from app.services import retrieve_plan_gate as gate
+
+    saved = Saved(pending_task=None, clarified_params={})
+    monkeypatch.setattr("app.services.conversation_state_service.get_conversation_state_service", lambda *_a: saved)
+    run = AsyncMock(return_value=ExecutionResult(
+        success=True, entity_type="workflow_run", entity_id="r", result_url="/runs/r", title="Weekly report", body="Started."))
+    say = voice(monkeypatch, saved, "execute_workflow", run)
+    plan = gate.RetrievedPlan(
+        kind="installed_workflow", user_message="I'll run your existing workflow **Weekly report**. Reply **yes**.",
+        dialogue_mode="confirm", source="test", pending_type="execute_workflow", pending_status="awaiting_confirm",
+        params={"workflow_id": "w", "workflow_name": "Weekly report"})
+    await gate.stage_retrieved_plan_turn(
+        plan, org_id="org", conversation_id="c", message="run weekly report", task_state=saved.state, client=None, settings=None)
+    assert heard(saved) and saved.state["recent_user_messages"] == ["run weekly report"]
+    await say("yes", heard(saved))
+    run.assert_awaited_once()
+
+
+async def test_a_question_saved_without_an_identity_is_asked_again_then_runs(monkeypatch):
+    saved = Saved(clarified_params={"workflow_id": "w"}, pending_task={
+        "type": "execute_workflow", "status": "awaiting_confirm", "params": {"workflow_id": "w", "workflow_name": "Weekly report"}})
+    run = AsyncMock(return_value=ExecutionResult(
+        success=True, entity_type="workflow_run", entity_id="r", result_url="/runs/r", title="Weekly report", body="Started."))
+    say = voice(monkeypatch, saved, "execute_workflow", run)
+    assert (await say("yes", heard(saved)))["dialogue_mode"] == "confirm"
+    run.assert_not_awaited()
+    await say("yes", heard(saved))
+    run.assert_awaited_once()
+
+
+@pytest.mark.parametrize("may_have_run", [False, True])
+async def test_a_claim_that_ran_out_is_asked_about_again_unless_it_may_have_run(monkeypatch, may_have_run):
+    saved = Saved(clarified_params={"workflow_id": "w"}, pending_task={
+        "type": "execute_workflow", "status": "executing", "claimed_at": "2020-01-01T00:00:00+00:00",
+        "params": {"workflow_id": "w", "approval_action_id": "first"},
+        **({"main_call_started_at": "2020-01-01T00:00:00+00:00"} if may_have_run else {})})
+    run = AsyncMock(return_value=ExecutionResult(
+        success=True, entity_type="workflow_run", entity_id="r", result_url="/runs/r", title="Weekly report", body="Started."))
+    say = voice(monkeypatch, saved, "execute_workflow", run)
+    first = await say("yes", heard(saved))  # Nothing was read back: this yes may answer something else.
+    run.assert_not_awaited()
+    assert (first["dialogue_mode"] == "confirm") is not may_have_run
+    await say("yes", heard(saved))
+    assert run.await_count == (0 if may_have_run else 1)
+
+
+async def test_a_yes_never_starts_a_goal_another_running_task_replaced(asked, monkeypatch):
+    start = AsyncMock()
+    monkeypatch.setattr(ConversationalExecutionService, "_start_goal", start)
+    service = ConversationalExecutionService(SimpleNamespace())
+    monkeypatch.setattr(service, "_state", asked)
+    running = {"type": "create_workflow", "status": "executing", "claimed_at": "2020-01-01T00:00:00+00:00", "params": {}}
+    for heard_id in ("", "first"):
+        asked.state["pending_task"] = dict(running)
+        with bind_expected_approval(heard_id):
+            result = await service.execute_task(
+                org_id="org", user_id="user", conversation_id="c", task_type="start_goal",
+                clarified={"objective_id": GOAL, "revision_id": "old"}, client=MagicMock(), classification={})
+        assert result.error_code == APPROVAL_REVISION_STALE and asked.waiting == running
+    start.assert_not_awaited()
+
+
+async def test_what_the_assistant_asks_itself_can_be_answered_by_voice(monkeypatch):
+    """Ask, yes, created once: a spoken yes is tied to the question read back, so every question needs an identity."""
+    saved = Saved(pending_task=None, clarified_params={})
+    create = AsyncMock(return_value=ExecutionResult(
+        success=True, entity_type="agent", entity_id="a", result_url="/agents/a", title="Ada", body="Created."))
+    say = voice(monkeypatch, saved, "create_agent", create)
+    saved.state["clarified_params"] = {"agent_name": "Ada", "agent_purpose": "triage"}
+    asked = await say("yes", "")  # Nothing was read back yet: this yes is answered with the question.
+    assert "Ada" in asked["message"] and asked["dialogue_mode"] == "confirm"
+    create.assert_not_awaited()
+    done = await say("yes", pending_approval_from_state(saved.state).approval_action_id)
+    assert "couldn't complete" not in done["message"]
+    create.assert_awaited_once()
+
+
+
+@pytest.mark.parametrize("query,named", [(OTHER_NAME, True), ("some other goal", False)])
+async def test_the_live_path_asks_the_same_question_and_pins_the_plan(asked, monkeypatch, query, named):
+    proposed = UnifiedTurnShadowResult(
+        outcome_kind="connector_tool_proposal", tool_name="assistant_start_goal", tool_invoke_action="assistant.start_goal",
+        tool_arguments={"query": query}, requires_write_approval=True, model="test")
+    live = "app.services.unified_turn_reasoning_service"
+    monkeypatch.setattr(f"{live}.run_unified_turn_shadow", AsyncMock(return_value=proposed))
+    monkeypatch.setattr(f"{live}._record_turn", AsyncMock())
+    turn = await apply_unified_turn_live(
+        org_id="org", user_id="user", conversation_id="c", message=f"Start my goal {query}", task_state={}, conversation_history=[],
+        connected_integrations=[], client=MagicMock(), settings=MagicMock(unified_turn_live_enabled=True, openai_api_key="x"))
+    assert turn["stop_pipeline"]
+    if named:
+        params = asked.waiting["params"]
+        assert OTHER_NAME in turn["message"] and turn["workflow_status"] == "awaiting_confirm"
+        assert asked.waiting["type"] == "start_goal" and (params["objective_id"], params["revision_id"]) == (OTHER, REVISION)
+    else:
+        assert starts.WHICH_GOAL in turn["message"] and asked.waiting is None

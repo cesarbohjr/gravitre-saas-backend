@@ -4313,3 +4313,61 @@ The same burst, builds taking turns on one local machine, every chat answered:
 Fewer database calls is proved. Faster isn't: the ranges overlap, turn 3's low ratio comes from a slower quiet period, and Chat itself is no quicker. Memory is about the same (1,173 to 1,199 MB). Nothing here says whether machine 3 would now pass.
 
 **Decision, 2026-12-30.** The founder directed M3B and M3C engineering to start while M3A stays **open**. The 1.50× limit isn't waived. M3 can't be certified until one exact final commit passes the short gate on all four machines, the two-server check, the recovery and safety checks with live Chat on, the full regression and independent review.
+
+### M3B and M3C, first build `e62b16d6` · 2026-12-30 · INTEGRATED and TESTED, phases still OPEN
+
+Commit `e62b16d64f67a08dfcd4a05a02ab9f613a00369f`, tree `5cb98c62c2c202422d149e51245b7e25234b9e8d`. All nine checks passed on it:
+
+| Check | Run |
+|---|---|
+| Backend regression (12 parts) | 52681130822 |
+| Backend static, startup | 52681130741, 52681130703 |
+| Web regression and build | 52681130687 |
+| Accessibility | 52681130712 |
+| Voice to Web journeys (12) | 52681130834 |
+| Voice in the browser | 52681130719 |
+| Two servers (37 checks) | 52681130796 |
+| Speed scorecard (7 checks) | 52681130821 |
+
+What it adds: a plain question about a Goal is answered from its saved record; Chat repeats fewer database reads; Voice can open
+with one update for people who turn that on; Chat's progress words follow the saved state.
+
+Scorecard, synthetic, one machine, live Chat on, 20 tries of each question, none lost. Median / p95 in seconds; calls are medians:
+
+| Question | First useful, alone | Complete, alone | First useful, beside a busy workspace | Model calls | Database calls |
+|---|---|---|---|---|---|
+| How is my Goal doing? | 0.061 / 0.067 | 0.509 / 0.515 | 0.099 / 0.105 | 1 | 47 |
+| Simple | 1.533 / 1.552 | 2.056 / 2.075 | 1.576 / 1.618 | 5 | 124 |
+| Needs documents | 3.621 / 3.637 | 4.092 / 4.114 | 3.722 / 3.746 | 10 | 204 |
+| Voice, needs documents (useful audio, server side) | 2.281 / 2.301 | 3.635 / 3.655 | 2.304 / 2.407 | 5 | |
+
+The document question in this scorecard is a new one, so its row isn't comparable with earlier scorecards. The Goal question used to
+take the document route. Beside a busy workspace it is 1.6 times slower, by 0.04 s; this lane has no agreed limit and isn't the
+quiet-workspace check, which stays where `f0cc196a` left it: NOT PASSED.
+
+Still open for M3B and M3C: the joined ticket journey, the simple and document questions' remaining model calls, a measured business
+signal for the Voice opening, real microphone, speaker and device results. These runs cover this commit only, not anything after it. Nothing here closes a finding or certifies a phase.
+
+### M3B and M3C, second build: one joined ticket journey · 2026-12-30 · IMPLEMENTED, shared checks pending
+
+The commit that adds this entry. New journey `joined` in `m2-voice-web-recovery.yml`, live Chat on: ask by Voice for the wrong Goal,
+correct it, lose the connection, hear the question again, say yes, carry on typing, approve on the Web while the ticket app is slow,
+and read the same finished run everywhere. Before the push it passed 15 of 15 locally with live Chat on and off, with a script in
+place of the web pages; the real browser result will be recorded here when its run ends.
+
+Faults the journey and the reviews found, fixed here:
+
+- The guard against made-up numbers hid Gravitre's own approval questions when they held a figure.
+- "No, start the other one" repeated the old question or got stuck; a refused or replaced Goal kept waiting.
+- A spoken yes now needs the exact question it answers. A typed yes with nothing waiting is asked first, so it can't create what was cancelled.
+- Work that is running, or may have run, is never offered again, so a later yes can't start it twice.
+- A question repeated after reconnecting is now saved and ended like any other turn.
+- Four more small switches got a full-size touch area on phones; not yet looked at on a phone-sized screen.
+
+Reviews 110 to 116, by a separate AI reviewer started by this session: 110 to 115 rejected, 116 accepted with one line to change,
+applied as given.
+
+Limits recorded, none of which runs anything without another yes: an unrelated figure equal to one in the waiting action can pass;
+old details can carry into a new request; "Did you create the assignment?" can offer one; a second run of the same workflow, or a new
+workflow described without quotes, waits for the first; a workflow goal reworded by the model can be asked about again; an apostrophe
+can be read as a quote.

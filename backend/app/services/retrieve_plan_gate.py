@@ -411,22 +411,16 @@ async def stage_retrieved_plan_turn(
     # MSP enrich / installed workflow
     params = dict(retrieved.params or {})
     plan_id = str(params.get("plan_id") or "").strip()
-    await state.update_task_state(
-        conversation_id,
-        org_id,
-        {
-            "clarified_params": params,
-            "pending_task": {
-                "type": retrieved.pending_type or "create_workflow",
-                "status": retrieved.pending_status or "awaiting_confirm",
-                "params": params,
-            },
-            **({"execution_plan_id": plan_id} if plan_id else {}),
-            "recent_user_messages": [message or ""],
-        },
-        client=client,
+    from app.services.react_write_gate import already_in_hand, stage_platform_write
+
+    held = await already_in_hand(
+        state, conversation_id, org_id, retrieved.pending_type or "create_workflow", params, client=client)
+    if held is not None:
+        return held
+    refreshed = await stage_platform_write(
+        state, conversation_id, org_id, retrieved.pending_type or "create_workflow", params, client=client,
+        also={**({"execution_plan_id": plan_id} if plan_id else {}), "recent_user_messages": [message or ""]},
     )
-    refreshed = await state.get_task_state(conversation_id, org_id, client=client)
     return {
         "stop_pipeline": True,
         "dialogue_mode": retrieved.dialogue_mode or "confirm",

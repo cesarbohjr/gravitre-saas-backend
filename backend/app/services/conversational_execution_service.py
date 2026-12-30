@@ -329,7 +329,16 @@ class ConversationalExecutionService:
 
     @staticmethod
     def is_decline(message: str) -> bool:
-        return bool(DECLINE_PATTERN.match(message.strip()))
+        from app.services.pending_write_revision import says_not_to
+
+        return bool(DECLINE_PATTERN.match(message.strip())) or says_not_to(message)
+
+    @staticmethod
+    def _asks_to_create(message: str) -> bool:
+        from app.services.action_intent import action_intent_text
+
+        fresh = action_intent_text(message)
+        return any(pattern.search(fresh) for pattern in (ASSIGNMENT_CREATE, AGENT_CREATE, WORKFLOW_CREATE))
 
     def resolve_task_type(
         self,
@@ -348,10 +357,7 @@ class ConversationalExecutionService:
         if terminal and not self.is_confirmation(message):
             # A finished create is conversation history, not a new approval.
             # Only an explicit new create request may start another one.
-            from app.services.action_intent import action_intent_text
-
-            fresh = action_intent_text(message)
-            if not any(pattern.search(fresh) for pattern in (ASSIGNMENT_CREATE, AGENT_CREATE, WORKFLOW_CREATE)):
+            if not self._asks_to_create(message):
                 return None
         from app.services.pending_write_resume import (
             should_resume_frozen_write,
@@ -545,6 +551,42 @@ class ConversationalExecutionService:
 
         pending_early = task_state.get("pending_task") if isinstance(task_state.get("pending_task"), dict) else {}
         pending_status = str(pending_early.get("status") or "")
+        if pending_early.get("type") == task_type and pending_status in {"executing", "verifying"} and not self.is_confirmation(message):
+            # Work that is running, or may have run, is never offered again: its record would be lost.
+            from app.services.react_write_gate import same_work
+
+            held = await self.work_in_hand(
+                pending_early, client=client, org_id=org_id, user_id=user_id, conversation_id=conversation_id)
+            # Only what this message changes in the saved details can make it other work: "create that agent" changes nothing.
+            theirs = safe_normalize_stored_dict(pending_early, key="params")
+            ours = {**theirs, **safe_normalize_stored_dict(task_state, key="clarified_params")}
+            another = self._asks_to_create(message) and not same_work(
+                task_type, self.extract_param_updates(message, task_type, ours), theirs)
+            if held is not None and held.error_code == "WRITE_IN_FLIGHT" and self.is_decline(message):
+                return {
+                    "stop_pipeline": True, "dialogue_mode": "answer", "task_state": task_state,
+                    "message": "That's already running, so I can't take it back from here.",
+                }
+            if held is not None and not another and not self.is_decline(message):
+                return None
+        if task_type == "start_goal":
+            from app.services.pending_write_revision import change_goal_to_start
+
+            other = await change_goal_to_start(
+                message, task_state, org_id=org_id, conversation_id=conversation_id, client=client,
+                settings=self.settings, user_id=user_id,
+            )
+            if other is not None:
+                question, refreshed = other
+                pending = refreshed.get("pending_task")
+                return {
+                    "stop_pipeline": True,
+                    "dialogue_mode": "confirm" if pending else "clarifying",
+                    "message": question,
+                    "task_state": refreshed,
+                    "pending_task": pending,
+                }
+
         # Shared 7-way classifier for platform collecting / confirm — before param dump.
         if pending_status in {"collecting", "awaiting_confirm"}:
             from app.services.pending_reply_classifier import (
@@ -697,8 +739,20 @@ class ConversationalExecutionService:
         if not self.params_ready(task_type, clarified):
             return None
 
+        from app.services.approval_expectation import approval_revision_id, expected_approval
+
         awaiting = (task_state.get("pending_task") or {}).get("status") == "awaiting_confirm"
-        if self.is_confirmation(message) or awaiting and message.strip().lower() in {"confirm", "create"}:
+        # A yes can't answer a question that hasn't been asked, or was taken back: ask it. A spoken yes
+        # is tied to what was read back, so its question must also carry the identity it was asked with.
+        unasked = not pending_early or pending_status == "cancelled" or expected_approval() is not None and pending_status not in _ALREADY_RUN_STATUSES and not (
+            awaiting and approval_revision_id(pending_early))
+        if expected_approval() is not None and pending_early.get("type") == task_type and pending_status == "executing" and _lease_expired(
+                pending_early.get("claimed_at")):
+            # That claim ran out. If it provably never ran, ask again: this yes may answer something else.
+            unasked = await self._expired_claim_unresolved(
+                client, pending_early, task_type=task_type, org_id=org_id, user_id=user_id, conversation_id=conversation_id,
+            ) is None
+        if not unasked and (self.is_confirmation(message) or awaiting and message.strip().lower() in {"confirm", "create"}):
             execution = await self.execute_task(
                 org_id=org_id,
                 user_id=user_id,
@@ -735,18 +789,22 @@ class ConversationalExecutionService:
                 "task_state": refreshed,
             }
 
-        await self._state.update_task_state(
-            conversation_id,
-            org_id,
-            {"clarified_params": clarified, "pending_task": {"type": task_type, "status": "awaiting_confirm", "params": clarified}},
+        from app.services.react_write_gate import stage_platform_write
+
+        refreshed = await stage_platform_write(
+            self._state, conversation_id, org_id, task_type, clarified, client=client,
+            only_over=pending_early if pending_status == "executing" and not updates else None,
         )
-        refreshed = await self._state.get_task_state(conversation_id, org_id, client=client)
+        held = await self.work_in_hand(
+            refreshed.get("pending_task") or {}, client=client, org_id=org_id, user_id=user_id, conversation_id=conversation_id)
+        if held is not None:  # Another device restarted it since this turn read it, so nothing was asked.
+            return {"stop_pipeline": True, "dialogue_mode": "answer", "message": held.body, "task_state": refreshed}
         return {
             "stop_pipeline": True,
             "dialogue_mode": "confirm",
             "message": self.build_confirm_message(task_type, clarified),
             "task_state": refreshed,
-            "pending_task": {"type": task_type, "status": "awaiting_confirm", "params": clarified},
+            "pending_task": refreshed.get("pending_task"),
         }
 
     async def execute_confirmed_task(
@@ -782,6 +840,17 @@ class ConversationalExecutionService:
             client=client,
             classification=classification or {},
         )
+
+    @classmethod
+    async def work_in_hand(
+        cls, claim: dict[str, Any], *, client: Any, org_id: str, user_id: str, conversation_id: str,
+    ) -> ExecutionResult | None:
+        """What to say about work that is running or may have run; None when it isn't, or provably never started."""
+        if claim.get("status") not in {"executing", "verifying"}:
+            return None
+        return await cls._expired_claim_unresolved(
+            client, claim, task_type=str(claim.get("type") or ""), org_id=org_id, user_id=user_id, conversation_id=conversation_id,
+        ) or cls._replay_if_already_run(claim, conversation_id=conversation_id)
 
     @staticmethod
     def _replay_if_already_run(
@@ -941,6 +1010,17 @@ class ConversationalExecutionService:
             replay = self._replay_if_already_run(pending, conversation_id=conversation_id)
             if replay is not None:
                 return replay
+        from app.services.approval_expectation import APPROVAL_REVISION_STALE, approval_mismatch_reason, expected_approval
+
+        if expected_approval() is not None and (
+                pending.get("status") != "awaiting_confirm" or approval_mismatch_reason(pending) is not None):
+            # The question this yes answered was taken back, or another one is waiting now.
+            noun, url, _, _ = _RAISED_TASK_COPY.get(task_type, _RAISED_TASK_COPY["default"])
+            return ExecutionResult(
+                success=False, entity_type=task_type, entity_id="", result_url=url, title=f"{noun} not started",
+                body="That changed after I asked you, so nothing was started. Ask me again to hear what's waiting now.",
+                error_code=APPROVAL_REVISION_STALE,
+            )
         # Claim before running so a second "yes" cannot create a second agent,
         # workflow or run while this one is in flight.
         claimed_at = datetime.now(timezone.utc)
@@ -1240,8 +1320,9 @@ class ConversationalExecutionService:
                 return winner
         return not_claimed
 
+    @staticmethod
     async def _expired_claim_unresolved(
-        self, client: Any, pending: dict[str, Any], *, task_type: str, org_id: str,
+        client: Any, pending: dict[str, Any], *, task_type: str, org_id: str,
         user_id: str, conversation_id: str,
     ) -> ExecutionResult | None:
         """After the lease, block a re-run unless the first attempt provably did not run.

@@ -58,6 +58,7 @@ from app.operators.assistant_sse import (
     sse_react_tool_complete,
     sse_react_tool_start,
 )
+from app.services.provider_result_grounding import words_awaiting_yes
 from app.services.response_composer import (
     adopt_model_delta,
     compose_reply_events,
@@ -2077,6 +2078,7 @@ class AgentIntelligence:
                 env["data"] = dict(data) if isinstance(data, dict) else {"text": draft}
             else:
                 env = {"success": True, "data": {"text": draft}}
+            env["words_awaiting_yes"] = words_awaiting_yes(state)
             _boot_cognitive_trace(state or _canonical_task_state)
             turn_id = ""
             if _cognitive_trace_builder is not None:

@@ -514,6 +514,66 @@ async def _change_recipient(
     return text, refreshed
 
 
+_ASKS_TO_START_RE = re.compile(r"\b(?:start|meant|instead)\b", re.IGNORECASE)
+_TAKES_BACK_RE = re.compile(r"^\W*(?:no|nope|not)\b|\b(?:meant|instead|other|different)\b", re.IGNORECASE)
+_ASKS_ABOUT_RE = re.compile(
+    r"^\W*(?:(?:no|wait|actually|sorry|oh|ok|okay|and|so|but|i\s+meant)\b\W*)*"
+    r"(?:how|what|why|when|where|who|which|is|are|was|were|does|do|did|has|have|should|(?:can|could|will|would)(?!\s+(?:you|we|i)\b)|(?:tell|show)\s+me)\b"
+    r"(?!\s+i\s+meant?\b)", re.IGNORECASE)
+_PLAIN_DROP_RE = re.compile(
+    r"^\W*(?:(?:no|wait|actually)\W+)?(?:please\s+)?(?:don['’]?t|do\s+not)\s+(?:start|do|run|begin)\s+(?:it|that|this)"
+    r"(?:\s+(?:one|goal|yet|now))*\W*(?:please|thanks|thank\s+you)?\W*$", re.IGNORECASE)
+_YES_RE = re.compile(r"^\W*(?:yes|yeah|yep|yup|sure)\b", re.IGNORECASE)
+_DROPS_IT_THEN_RE = re.compile(r"^\W*(?:no\W+)?(?:(?:don['’]?t|do\s+not)\s+(?:start|do|run|begin)|cancel|stop)\b[^,.;]*[,.;]\s*(?=\S)", re.IGNORECASE)
+_STOPS_RE = re.compile(r"\b(?:don['’]?t|do\s+not|never|stop|cancel)\b", re.IGNORECASE)
+
+
+def says_not_to(message: str) -> bool:
+    """"Don't start it": a plain no to whatever is waiting."""
+    return bool(_PLAIN_DROP_RE.match(message or ""))
+
+
+async def change_goal_to_start(
+    message: str, task_state: dict[str, Any] | None, *, org_id: str, conversation_id: str,
+    client: Any, settings: Any, user_id: str | None,
+) -> tuple[str, dict[str, Any]] | None:
+    """"No, start my goal X" while another Goal waits for a yes: ask about X instead. Nothing starts here."""
+    from app.core.io_pool import run_io
+    from app.services.assistant_goal_start import WHICH_GOAL, resolve_goal_to_start
+    from app.services.conversation_state_service import get_conversation_state_service
+    from app.services.conversational_execution_service import ConversationalExecutionService
+    from app.services.react_write_gate import stage_platform_write
+
+    pending = safe_normalize_stored_dict(task_state or {}, key="pending_task")
+    if pending.get("type") != "start_goal" or pending.get("status") != "awaiting_confirm":
+        return None
+    if says_not_to(message):
+        state = get_conversation_state_service(settings) if settings else get_conversation_state_service()
+        await state.update_task_state(conversation_id, org_id, {"pending_task": None, "clarified_params": {}}, client=client)
+        return "Okay, I won't start that goal.", await state.get_task_state(conversation_id, org_id, client=client)
+    dropped = _DROPS_IT_THEN_RE.match(message or "")  # "Don't start that, start my goal X"
+    message = (message or "")[dropped.end():] if dropped else message or ""
+    if not _ASKS_TO_START_RE.search(message) or _STOPS_RE.search(message) or _ASKS_ABOUT_RE.search(message):
+        return None
+    params = safe_normalize_stored_dict(pending, key="params")
+    environment = str(params.get("environment_name") or "production")
+    goal = await run_io(lambda: resolve_goal_to_start(
+        client, org_id=org_id, environment_name=environment, actor_id=user_id, query=message))
+    if goal.get("objectiveId") and str(goal["objectiveId"]) == str(params.get("objective_id")):
+        return None
+    replaces = bool(_TAKES_BACK_RE.search(message)) and not _YES_RE.search(message)
+    if goal.get("error") == WHICH_GOAL and not dropped and not replaces:
+        return None
+    state = get_conversation_state_service(settings) if settings else get_conversation_state_service()
+    if goal.get("error"):  # The Goal that was waiting is taken back all the same.
+        await state.update_task_state(conversation_id, org_id, {"pending_task": None, "clarified_params": {}}, client=client)
+        answer = "Okay, I won't start that goal." if goal["error"] == WHICH_GOAL and not replaces else goal["error"]
+        return answer, await state.get_task_state(conversation_id, org_id, client=client)
+    params = {**params, "objective_id": goal["objectiveId"], "revision_id": goal["revisionId"], "goal_name": goal["statement"]}
+    refreshed = await stage_platform_write(state, conversation_id, org_id, "start_goal", params, client=client)
+    return ConversationalExecutionService(settings).build_confirm_message("start_goal", params), refreshed
+
+
 async def apply_staged_write_revision(
     message: str,
     task_state: dict[str, Any] | None,
@@ -539,6 +599,11 @@ async def apply_staged_write_revision(
 
     if not conversation_id or not org_id:
         return None
+    other = await change_goal_to_start(
+        message, task_state, org_id=org_id, conversation_id=conversation_id, client=client, settings=settings, user_id=user_id,
+    )
+    if other is not None:
+        return other
     revision = revise_pending_write(message, task_state)
     if revision is None:
         return await _change_recipient(

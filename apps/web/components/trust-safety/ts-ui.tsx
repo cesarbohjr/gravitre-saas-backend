@@ -83,6 +83,7 @@ export function Switch({ on, label, onToggle, disabled, busy }: { on: boolean; l
       disabled={disabled}
       aria-disabled={busy || undefined}
       className={`ts-sw${on ? " on" : ""}`}
+      data-compact-control
       onClick={() => {
         if (!busy) onToggle()
       }}

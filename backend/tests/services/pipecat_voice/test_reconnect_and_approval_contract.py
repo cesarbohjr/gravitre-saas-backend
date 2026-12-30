@@ -549,6 +549,31 @@ def test_reconnect_during_readback_rereads_before_approving() -> None:
     assert len(h.calls) == 1 and seen[-1].approval_action_id == "appr-A"
 
 
+def test_a_goal_asked_about_on_a_lost_connection_is_named_again_before_a_yes_starts_it() -> None:
+    h = _Harness(True, conversation_id=CONV)
+    staged = {"pending_task": {"type": "start_goal", "status": "awaiting_confirm", "params": {
+        "objective_id": "g", "revision_id": "r", "goal_name": "Cut churn", "approval_action_id": "ask-1"}}}
+    seen = _staging_stream(h, [staged])
+
+    async def _script() -> None:
+        await h.turn("yes")
+        assert h.calls == [], "nobody on this connection heard which Goal"
+        await h.turn("yes", "yes")
+
+    with patch(
+        "app.services.pipecat_voice.cognitive_llm.load_revision_task_state", new=AsyncMock(return_value=staged)
+    ), patch("app.services.pipecat_voice.cognitive_llm.confirmation_hold_seconds", return_value=0.0):
+        h.run(_script)
+    asked = "Before I start anything, here's what I have. I'll start the goal Cut churn."
+    assert asked in h.spoken_client_text()
+    # The question is a turn of its own: kept with the conversation, and ended, so the browser shows it.
+    messages = [getattr(c.args[0], "message", None) or {} for c in h.service.push_frame.await_args_list]
+    ended = [m for m in messages if m.get("type") == "assistant_turn.complete"]
+    assert ended[0]["text"].startswith(asked)
+    assert [p["user_text"] for p in h.persisted if p["assistant_text"].startswith(asked)] == ["yes"]
+    assert len(h.calls) == 1 and seen[-1].approval_action_id == "ask-1"
+
+
 def test_cancel_then_a_later_yes_approves_nothing() -> None:
     h = _Harness(True, conversation_id=CONV)
     state = _FakeStateService(_email("awaiting_confirm", "appr-A"))

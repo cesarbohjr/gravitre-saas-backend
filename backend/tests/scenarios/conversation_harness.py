@@ -33,6 +33,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+# Loaded before any test runs: first loaded inside another test's patch, it would keep that test's store.
+import app.services.conversation_memory_engine  # noqa: E402,F401
+
 ORG = "00000000-0000-4000-8000-00000000a001"
 USER = "00000000-0000-4000-8000-00000000c001"
 

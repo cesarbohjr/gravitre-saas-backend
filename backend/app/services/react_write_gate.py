@@ -12,6 +12,7 @@ destructive / requires_approval flags) — not a name-pattern early-return that 
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from app.services.chat_connector_models import ConnectorActionPlan
 from app.services.catalog_write_authority import (
@@ -77,6 +78,8 @@ PLATFORM_WRITE_TOOLS = frozenset(
 
 PLATFORM_PENDING_TASK_TYPES = frozenset(
     {
+        "create_agent",
+        "create_assignment",
         "create_workflow",
         "execute_workflow",
         "run_agent_task",
@@ -667,6 +670,66 @@ def _resolve_agent_for_approval(
     return _resolve_agent_for_task(client, org_id, task, agent_id=agent_id)
 
 
+_WHAT_IT_ACTS_ON = {
+    "create_agent": ("agent_name", "agent_purpose"),
+    "create_assignment": ("assignment_task",),
+    "create_workflow": ("workflow_name", "workflow_goal"),
+    "execute_workflow": ("workflow_id",),
+    "run_agent_task": ("task",),
+    "start_goal": ("objective_id",),
+}
+
+
+def same_work(task_type: str, params: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether two requests of one type act on the same thing. When they can't be compared, they count as the same."""
+    if task_type == "run_agent_task" and str(params.get("agent_id") or "") != str(other.get("agent_id") or ""):
+        return False
+    keys = _WHAT_IT_ACTS_ON.get(task_type, ())
+    ours, theirs = ([" ".join(str(row.get(key) or "").split()).casefold() for key in keys] for row in (params, other))
+    for mine, its in zip(ours, theirs):
+        if mine and its:
+            return mine in theirs  # A running workflow asked about by name: quoted words are read as the goal.
+    return True
+
+
+async def already_in_hand(
+    state: Any, conversation_id: str, org_id: str, task_type: str, params: dict[str, Any], *, client: Any,
+) -> dict[str, Any] | None:
+    """The turn to give instead of asking, when this same work is running or may have run. Its record is never replaced."""
+    from app.services.conversational_execution_service import ConversationalExecutionService
+
+    saved = await state.get_task_state(conversation_id, org_id, client=client)
+    claim = safe_normalize_stored_dict(saved, key="pending_task")
+    if claim.get("type") != task_type or not same_work(task_type, params, safe_normalize_stored_dict(claim, key="params")):
+        return None
+    held = await ConversationalExecutionService.work_in_hand(
+        claim, client=client, org_id=org_id, user_id=str(claim.get("actor_id") or ""), conversation_id=conversation_id)
+    if held is None:
+        return None
+    return {
+        "stop_pipeline": True, "dialogue_mode": "answer", "message": held.body, "task_state": saved,
+        "pending_task": claim, "block_fabrication": True,
+    }
+
+
+async def stage_platform_write(
+    state: Any, conversation_id: str, org_id: str, task_type: str, params: dict[str, Any], *, client: Any,
+    also: dict[str, Any] | None = None, only_over: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Save a platform write that waits for a yes. Each question has its own identity, so a yes answers only the one asked."""
+    params = {**params, "approval_action_id": str(uuid4())}
+    staged = {"clarified_params": params, "pending_task": {"type": task_type, "status": "awaiting_confirm", "params": params}}
+    if only_over is None:
+        await state.update_task_state(conversation_id, org_id, {**staged, **(also or {})}, client=client)
+    else:  # Replace that task only: another device may have restarted it since it was read.
+        await state.update_task_state_from(
+            conversation_id, org_id,
+            lambda now: {**staged, **(also or {})} if now.get("pending_task") == only_over else None, client=client)
+    saved = await state.get_task_state(conversation_id, org_id, client=client)
+    # A read that failed comes back empty. The question is still asked; its yes is checked against the saved state.
+    return saved if saved.get("pending_task") else {**saved, **staged}
+
+
 async def materialize_react_platform_write_approval_turn(
     *,
     settings: Any,
@@ -755,6 +818,10 @@ async def materialize_react_platform_write_approval_turn(
             query=str(args.get("query") or message or ""),
         )
         if goal.get("error"):
+            # Asking for another Goal takes back the one that was waiting, so a later "yes" can't start it.
+            waiting = safe_normalize_stored_dict(await state.get_task_state(conversation_id, org_id, client=client), key="pending_task")
+            if waiting.get("type") == "start_goal" and waiting.get("status") == "awaiting_confirm":
+                await state.update_task_state(conversation_id, org_id, {"pending_task": None, "clarified_params": {}}, client=client)
             return {
                 "stop_pipeline": True,
                 "dialogue_mode": "clarify",
@@ -811,20 +878,10 @@ async def materialize_react_platform_write_approval_turn(
             "Reply **yes** to start, or **no** to cancel."
         )
 
-    await state.update_task_state(
-        conversation_id,
-        org_id,
-        {
-            "clarified_params": clarified,
-            "pending_task": {
-                "type": task_type,
-                "status": "awaiting_confirm",
-                "params": clarified,
-            },
-        },
-        client=client,
-    )
-    refreshed = await state.get_task_state(conversation_id, org_id, client=client)
+    held = await already_in_hand(state, conversation_id, org_id, task_type, clarified, client=client)
+    if held is not None:
+        return held
+    refreshed = await stage_platform_write(state, conversation_id, org_id, task_type, clarified, client=client)
     return {
         "stop_pipeline": True,
         "dialogue_mode": "confirm",

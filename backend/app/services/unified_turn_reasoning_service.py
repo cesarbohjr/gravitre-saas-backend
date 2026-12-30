@@ -2761,23 +2761,14 @@ async def apply_unified_turn_live(
         from app.services.conversation_state_service import get_conversation_state_service
 
         state = get_conversation_state_service(active)
-        pending_params = dict(enrich_plan)
-        await state.update_task_state(
-            conversation_id,
-            org_id,
-            {
-                "clarified_params": pending_params,
-                "pending_task": {
-                    "type": "create_workflow",
-                    "status": "awaiting_confirm",
-                    "params": pending_params,
-                },
-                "recent_user_messages": [message or ""],
-            },
-            client=client,
-        )
-        refreshed = await state.get_task_state(
-            conversation_id, org_id, client=client
+        from app.services.react_write_gate import already_in_hand, stage_platform_write
+
+        held = await already_in_hand(state, conversation_id, org_id, "create_workflow", dict(enrich_plan), client=client)
+        if held is not None:
+            return held
+        refreshed = await stage_platform_write(
+            state, conversation_id, org_id, "create_workflow", dict(enrich_plan), client=client,
+            also={"recent_user_messages": [message or ""]},
         )
         confirm_message = format_pack_common_msp_enrich_confirm_message(enrich_plan)
         result.outcome_kind = "confirmation_request"
@@ -3132,8 +3123,42 @@ async def apply_unified_turn_live(
                     result=hold,
                 )
                 return _unified_live_turn_payload(hold, task_state)
-        from app.services.react_write_gate import plan_from_react_tool_call
+        from app.services.react_write_gate import (
+            PLATFORM_WRITE_TOOLS,
+            WRITE_APPROVAL_REQUIRED,
+            materialize_react_write_approval_turn,
+            plan_from_react_tool_call,
+        )
         from app.services.tool_registry import get_tool_registry
+
+        if result.tool_name in PLATFORM_WRITE_TOOLS and result.requires_write_approval and conversation_id:
+            # The same question the tool loop asks: it names what will run and pins it, so "yes" runs exactly that.
+            asked = {"tool": result.tool_name, "args": dict(result.tool_arguments or {}), "result": {
+                "pending_approval": True, "error_code": WRITE_APPROVAL_REQUIRED, "action": result.tool_invoke_action}}
+            turn = await materialize_react_write_approval_turn(
+                settings=active, org_id=org_id, conversation_id=conversation_id, client=client,
+                react_result=SimpleNamespace(tool_calls=[asked]), message=message or "", task_state=task_state,
+                environment_name=environment_name, actor_id=user_id,
+            )
+            if turn is not None:
+                confirming = turn["dialogue_mode"] == "confirm"
+                result.live_served = True
+                result.outcome_kind = "confirmation_request" if confirming else "clarifying_question"
+                result.user_message = await _maybe_prepend_mixed_social_ack(
+                    message=message, body=turn["message"], task_state=task_state, org_id=org_id,
+                    settings=active, user_id=user_id, client=client,
+                )
+                await _record_turn(
+                    client=client, org_id=org_id, actor_id=user_id, conversation_id=conversation_id, result=result,
+                )
+                return {
+                    **turn,
+                    "message": finalize_user_facing_message(result.user_message, context="unified_turn_live_approval"),
+                    "answer_explanation": "Unified turn live (write approval)",
+                    "model": result.model or "unified_turn_live",
+                    "unified_outcome_kind": result.outcome_kind,
+                    **({"workflow_status": "awaiting_confirm"} if confirming else {}),
+                }
 
         registry = get_tool_registry()
         from app.services.chat_write_intent import evaluate_connector_tool_proposal

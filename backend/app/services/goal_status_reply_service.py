@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.assistant_goal_start import as_said
 from app.services.objective_progress_read import _LIST_LIMIT
 
 _OPENING = r"(?:(?:hey|hi|hello|ok|okay|so|please)[,!.]?\s+)*"
@@ -26,7 +27,7 @@ _LONGEST = 600
 
 def _plain(text: Any) -> str:
     """Case, quotes, spacing and closing punctuation don't make it another Goal."""
-    words = re.sub(r"[\"'“”‘’`]", "", str(text or "")).casefold()
+    words = re.sub(r"[\"'“”‘’`]", "", as_said(text)).casefold()
     return " ".join(words.split()).strip(" .!?:,")
 
 

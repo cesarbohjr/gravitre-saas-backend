@@ -801,6 +801,7 @@ function AbilityView({
               aria-checked={on}
               aria-label={`${on ? "Turn off" : "Turn on"} ${ability.label}`}
               className={on ? "ic-sw on" : "ic-sw"}
+              data-compact-control
               disabled={!isAdmin || saving}
               onClick={() => onAbilityChange(id, { mode, enabled: !on })}
             >

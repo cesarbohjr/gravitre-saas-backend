@@ -1097,7 +1097,7 @@ class GravitreCognitiveLLMService(LLMService):
         with contextlib.suppress(ValueError, RuntimeError):
             reset_expected_approval(token)
 
-    async def _approval_expectation_for_yes(self) -> Any:
+    async def _approval_expectation_for_yes(self, user_text: str) -> Any:
         """Which approval version a bare "yes" answers.
 
         Returns its id when this connection read that version back; ``""``
@@ -1124,11 +1124,11 @@ class GravitreCognitiveLLMService(LLMService):
             return ""
         if session.approval_read_back_id == current.approval_action_id:
             return current.approval_action_id
-        if await self._reread_pending_approval(state):
+        if await self._reread_pending_approval(state, user_text):
             return _REREAD_APPROVAL
         return ""
 
-    async def _reread_pending_approval(self, state: dict[str, Any]) -> bool:
+    async def _reread_pending_approval(self, state: dict[str, Any], user_text: str) -> bool:
         """Read the staged version back before anything is approved; it becomes the one a "yes" answers."""
         from app.services.approval_expectation import pending_approval_from_state
         from app.services.chat_connector_execution_service import ChatConnectorExecutionService
@@ -1139,9 +1139,15 @@ class GravitreCognitiveLLMService(LLMService):
         params = pending.get("params") if isinstance(pending.get("params"), dict) else {}
         if approval is None or not params:
             return False
+        from app.services.conversational_execution_service import ConversationalExecutionService
+        from app.services.react_write_gate import PLATFORM_PENDING_TASK_TYPES
+
+        starts = pending.get("type") in PLATFORM_PENDING_TASK_TYPES
         try:
-            plan = ChatConnectorExecutionService.plan_from_dict(params)
-            prompt = format_write_approval_message(plan)
+            if starts:
+                prompt = ConversationalExecutionService(self._app_settings).build_confirm_message(pending["type"], params)
+            else:
+                prompt = format_write_approval_message(ChatConnectorExecutionService.plan_from_dict(params))
         except Exception as exc:  # noqa: BLE001
             logger.warning("pipecat_voice_approval_reread_failed error=%s", exc)
             return False
@@ -1152,13 +1158,41 @@ class GravitreCognitiveLLMService(LLMService):
             "pipecat_voice_approval_reread conversation_id=%s reason=not_read_back_here",
             self._conversation_id,
         )
-        await self._speak_narration_now(f"Before I send anything, here's what I have. {prompt}", kind=ANSWER)
+        prompt = f"Before I {'start' if starts else 'send'} anything, here's what I have. {prompt}"
+        await self._speak_narration_now(prompt, kind=ANSWER)
         session = self._voice_session()
         if session is not None:
             session.pending_approval = approval
             session.approval_read_back_id = approval.approval_action_id
             session.approval_readback_reply_id = self._reply_id
+        await self._close_fixed_reply(user_text, prompt, model="voice_approval_reread")
         return True
+
+    async def _close_fixed_reply(self, user_text: str, text: str, *, model: str) -> None:
+        """Save a turn answered without the engine, and tell the browser it is over."""
+        reporter = self._interrupt_reporter
+        if reporter is not None:
+            await reporter.flush_bookkeeping()
+        persisted_id, assistant_id = await asyncio.to_thread(
+            self._persist_completed_voice_turn,
+            user_text=user_text,
+            assistant_text=text,
+            complete_event=AssistantStreamComplete(full_content=text, tool_results=[], react_result=None, model=model),
+        )
+        if persisted_id:
+            self._conversation_id = persisted_id
+            if reporter is not None:
+                reporter.mark_turn_persisted(conversation_id=persisted_id, assistant_message_id=assistant_id)
+        await self.push_frame(
+            OutputTransportMessageUrgentFrame(
+                message={
+                    "type": "assistant_turn.complete",
+                    "turn_id": str(assistant_id or ""),
+                    "conversation_id": self._conversation_id,
+                    "text": text,
+                }
+            )
+        )
 
     async def resume_paused_reply(self) -> bool:
         """"Go on" after "hold on": release held writes and say what was not heard yet.
@@ -1504,7 +1538,7 @@ class GravitreCognitiveLLMService(LLMService):
         # once before this answer (voice_connection_recovery).
         recovered = await self._say_recovery_line() if self._recovery_line else None
         if bare_yes and not carried and intent is not InterruptIntent.EXPLAIN:
-            expected = await self._approval_expectation_for_yes()
+            expected = await self._approval_expectation_for_yes(user_text)
             if expected is _REREAD_APPROVAL:
                 return
             if isinstance(expected, str):
@@ -3384,31 +3418,7 @@ class GravitreCognitiveLLMService(LLMService):
             # nothing, or (if the withdraw failed) re-reads it first.
             self._note_pending_approval({"pending_task": None}, read_back=False)
         await self._speak_narration(report)
-        complete = AssistantStreamComplete(
-            full_content=report, tool_results=[], react_result=None, model="voice_task_cancel"
-        )
-        if reporter is not None:
-            await reporter.flush_bookkeeping()
-        persisted_id, assistant_id = await asyncio.to_thread(
-            self._persist_completed_voice_turn,
-            user_text=user_text,
-            assistant_text=report,
-            complete_event=complete,
-        )
-        if persisted_id:
-            self._conversation_id = persisted_id
-            if reporter is not None:
-                reporter.mark_turn_persisted(conversation_id=persisted_id, assistant_message_id=assistant_id)
-        await self.push_frame(
-            OutputTransportMessageUrgentFrame(
-                message={
-                    "type": "assistant_turn.complete",
-                    "turn_id": str(assistant_id or ""),
-                    "conversation_id": self._conversation_id,
-                    "text": report,
-                }
-            )
-        )
+        await self._close_fixed_reply(user_text, report, model="voice_task_cancel")
 
     async def _small_lane_block_reason(self) -> str | None:
         """Agent and org-policy gate for the small lane (policy read off the loop)."""

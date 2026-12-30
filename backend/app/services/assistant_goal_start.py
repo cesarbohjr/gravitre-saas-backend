@@ -24,8 +24,13 @@ UNRESOLVED = ("An earlier start of that Goal left no run, so I can't say it's ru
               "Open it on the Goals page.")
 
 
+def as_said(text: Any) -> str:
+    """A saved "15%" is heard as "15 percent", so both are read the same way."""
+    return re.sub(r"\s*%|\bper cent\b", lambda m: " percent" if "%" in m[0] else "percent", str(text or ""), flags=re.IGNORECASE)
+
+
 def _words(text: Any) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+    return " ".join(re.findall(r"[a-z0-9]+", as_said(text).lower()))
 
 
 def resolve_goal_to_start(

@@ -72,6 +72,7 @@ export function SetSwitch({
     <button
       type="button"
       role="switch"
+      data-compact-control // Drawn small on touch screens too; its touch area is still 44px (settings-kit.css).
       aria-label={label}
       aria-checked={checked}
       disabled={disabled}

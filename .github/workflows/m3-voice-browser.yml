@@ -1,7 +1,7 @@
 # DEC-015 and DEC-016: a signed-in person talks on the real website to the real API, loses the network and comes back, and the
 # website's own Voice route passes on their turn and refuses others. Stand-in speech, disposable stack, no hosted service.
 # Second try: run 52473970870 passed its first six checks and then expected the wrong wording from that route.
-# M3B and M3C, first build: a plain question about a Goal is answered from its record, Voice can open with one update if asked to, and Chat repeats fewer reads. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
+# M3B and M3C, second build: a yes answers only the question that was asked, running work is never offered twice, and one ticket journey joins Voice, Chat and Web. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: M3 voice in the browser
 on:
   push:

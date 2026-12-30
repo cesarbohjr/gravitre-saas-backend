@@ -201,6 +201,7 @@
 
 /* Switch */
 .gv-ws .gv-switch { position: relative; width: 52px; height: 30px; border-radius: 999px; border: 0; cursor: pointer; padding: 0; flex: 0 0 auto; transition: background 0.2s ease; background: var(--gv-border-strong); }
+.gv-ws .gv-switch::before { content: ""; position: absolute; inset: -7px 0; }
 .gv-ws .gv-switch[aria-checked="true"] { background: var(--gv-brand); }
 .gv-ws .gv-switch .k { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: left 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
 .gv-ws .gv-switch[aria-checked="true"] .k { left: 25px; }

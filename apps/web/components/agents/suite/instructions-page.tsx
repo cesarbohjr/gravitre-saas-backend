@@ -564,6 +564,7 @@ export function InstructionsPage() {
                   type="button"
                   role="switch"
                   className="gv-switch"
+                  data-compact-control
                   aria-checked={enabled}
                   aria-labelledby="in-switch-label"
                   onClick={() => setEnabled((v) => !v)}
@@ -720,6 +721,7 @@ export function InstructionsPage() {
                         type="button"
                         role="switch"
                         className="gv-switch"
+                        data-compact-control
                         aria-checked={i.is_active}
                         aria-label={`${i.is_active ? "Switch off" : "Switch on"} ${i.name}`}
                         disabled={busyId === i.id}

@@ -870,9 +870,10 @@ def _postprocess_composed_text(
                     f"{_product_label(str(env.get('integration') or '')) or 'the other tool'} yet."
                 )
             )
-    from app.services.provider_result_grounding import apply_provider_result_grounding
+    from app.services.provider_result_grounding import apply_provider_result_grounding, only_repeats_the_question
 
-    text = apply_provider_result_grounding(text, env)
+    if not (resolved_kind == "clarify" and only_repeats_the_question(text, env.get("words_awaiting_yes") or [])):
+        text = apply_provider_result_grounding(text, env)
     text = align_composed_text_to_lifecycle(text, env, draft=draft)
     return text, fallback
 

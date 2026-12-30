@@ -128,7 +128,7 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         return None, {"name": "assistant_objective_progress", "arguments": {"objectiveId": named[1]}}
     if named and low.startswith("start") and "assistant_start_goal" in tools:
         return None, {"name": "assistant_start_goal", "arguments": {"query": spoken, "objectiveId": named[1]}}
-    if low.startswith("start my goal") and "assistant_start_goal" in tools:
+    if re.match(r"(no,? |actually,? )?start my goal", low) and "assistant_start_goal" in tools:
         return None, {"name": "assistant_start_goal", "arguments": {"query": spoken}}
     if low.startswith("how did my workflow") and "assistant_workflow_runs" in tools:
         return None, {"name": "assistant_workflow_runs", "arguments": {"limit": 1}}
@@ -175,6 +175,7 @@ class Model(BaseHTTPRequestHandler):
         if self.path == "/_m2/hold":
             HOLD["armed"] = bool(body["armed"])
             if HOLD["armed"]:
+                HOLD["slow"] = body.get("slow")
                 HOLD["engaged"].clear()  # So the next hold is known by its own write, not by an earlier one's.
             (HOLD["release"].clear if HOLD["armed"] else HOLD["release"].set)()
             return self.reply(200, {})
@@ -328,6 +329,8 @@ def main() -> None:
             if HOLD["armed"]:
                 HOLD["engaged"].set()
                 HOLD["release"].wait(600)
+                if HOLD.get("slow"):  # Only slow: the answer comes after all.
+                    return answer(self, status, body)
                 self.close_connection = True
                 return None
         return answer(self, status, body)

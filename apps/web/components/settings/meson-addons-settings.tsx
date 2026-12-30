@@ -152,6 +152,7 @@ export function MesonAddonsSettings({ isAdmin }: { isAdmin: boolean }) {
                 <button
                   type="button"
                   className="gv-switch"
+                  data-compact-control
                   role="switch"
                   aria-checked={voiceOn}
                   aria-labelledby="ma-voice-title"
@@ -216,6 +217,7 @@ export function MesonAddonsSettings({ isAdmin }: { isAdmin: boolean }) {
                       <button
                         type="button"
                         className="gv-switch"
+                        data-compact-control
                         role="switch"
                         aria-checked={Boolean(addon.enabled)}
                         aria-labelledby={titleId}
