@@ -441,6 +441,16 @@ def test_yes_with_nothing_read_back_approves_nothing() -> None:
     assert verdict.invoke_allowed is False and verdict.reason == "approval_not_read_back"
 
 
+def test_a_yes_with_nothing_staged_approves_nothing_and_mentions_no_draft() -> None:
+    # Asked to start a Goal, "no", then a stray "yes": there's no draft, so Voice answers it as Chat does.
+    for state in (None, {}, {"pending_task": None}):
+        with bind_expected_approval(""):
+            verdict = classify_spoken_write_approval("yes", task_state=state)
+        assert verdict.invoke_allowed is False
+        assert (verdict.decision, verdict.reason, verdict.matched) == ("confirm", "no_pending_confirmation", False)
+        assert verdict == classify_spoken_write_approval("yes", task_state=state)
+
+
 def test_unbound_confirmation_keeps_existing_behavior() -> None:
     assert expected_approval() is None
     assert classify_spoken_write_approval("yes", task_state=_email("awaiting_confirm")).invoke_allowed

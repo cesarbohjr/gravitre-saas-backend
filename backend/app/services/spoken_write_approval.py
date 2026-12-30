@@ -406,6 +406,11 @@ def classify_spoken_write_approval(
     if _mentions_unrelated_vendor(text, _pending_integration(row)):
         return _result("clarify", invoke_allowed=False, reason="unrelated_vendor_confirm", matched=True)
 
+    # Nothing is staged, so this yes answers whatever was just said, in Voice as in Chat. It approves nothing: anything staged
+    # while the turn runs is still checked against the version that was read back before it can go ahead.
+    if not pending_target and not row:
+        return _result("confirm", invoke_allowed=False, reason="no_pending_confirmation", matched=False)
+
     from app.services.approval_expectation import approval_mismatch_reason
 
     # The confirmation answers the version that was read back (bound by the
