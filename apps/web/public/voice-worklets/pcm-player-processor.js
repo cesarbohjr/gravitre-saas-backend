@@ -19,7 +19,7 @@
  * 25 ms while playing and once at each flush. The main thread turns it into the
  * played milliseconds it reports per reply to the server.
  */
-import { PcmPlayoutQueue, StreamingResampler, int16ArrayToFloat, normalizeVoicePcmRate } from "./voice-dsp.js?v=10"
+import { PcmPlayoutQueue, StreamingResampler, int16ArrayToFloat, normalizeVoicePcmRate } from "./voice-dsp.js?v=11"
 
 class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
   constructor(options) {

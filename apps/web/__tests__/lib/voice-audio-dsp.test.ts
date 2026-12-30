@@ -7,7 +7,7 @@ import {
   int16ArrayToFloat,
 } from "@/public/voice-worklets/voice-dsp.js"
 import { base64ToPcm16, createPcm16StreamDecoder, pcm16ToBase64 } from "@/lib/pipecat-voice-client"
-import { PCM_WORKLET_CANDIDATE_LEAD_S, PCM_WORKLET_CANDIDATE_MAX_LEAD_S } from "@/lib/voice-pcm-player"
+import { PCM_WORKLET_CANDIDATE_LEAD_S, PCM_WORKLET_CANDIDATE_MAX_LEAD_S, PCM_WORKLET_READY_S } from "@/lib/voice-pcm-player"
 
 function tone(freq: number, rate: number, n: number, amp = 0.5, phase0 = 0): Float32Array {
   const out = new Float32Array(n)
@@ -331,6 +331,39 @@ describe("PcmPlayoutQueue", () => {
     expect(baselineDelayed.rebufferEvents).toBeGreaterThan(0)
     expect(alternativeDelayed.rebufferEvents).toBeLessThan(baselineDelayed.rebufferEvents)
     // Do not silently promote a slower first-audio policy based on synthetic data.
+  })
+
+  it("starts at once when its reserve arrives at once, with no more gaps than waiting", () => {
+    // Audio sent as fast as it plays, up to `jitter` ms late, with the first `headStart` ms sent together.
+    const play = (seed: number, headStart: number, jitter: number, readyS?: number, bunch = 1) => {
+      const rand = () => {
+        seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5
+        return (seed >>> 0) / 4294967296
+      }
+      const q = new PcmPlayoutQueue({ sampleRate: 1000, initialLeadS: PCM_WORKLET_CANDIDATE_LEAD_S, maxLeadS: PCM_WORKLET_CANDIDATE_MAX_LEAD_S, readyS })
+      const packets: number[] = []
+      for (let sent = 0, late = 0; sent < 4000; sent += 10) {
+        late = Math.max(late, Math.max(0, sent - headStart) + rand() * jitter)
+        packets.push(Math.ceil(late / bunch) * bunch)
+      }
+      let startedAt = -1
+      for (let frame = 0, next = 0; frame < 4000; frame++) {
+        for (; packets[next] <= frame; next++) q.push(new Float32Array(10).fill(0.25), frame)
+        if (q.process(new Float32Array(1), frame).started && startedAt < 0) startedAt = frame
+      }
+      return { gaps: q.rebufferEvents, startup: startedAt - packets[0] }
+    }
+    for (let seed = 1; seed <= 60; seed++) {
+      expect(play(seed, 300, 0, PCM_WORKLET_READY_S).startup).toBe(0)
+      expect(play(seed, 0, 0).startup).toBe(PCM_WORKLET_CANDIDATE_LEAD_S * 1000)
+      for (const bunch of [1, 100]) {
+        const before = play(seed, 0, 300, undefined, bunch)
+        const late = play(seed, 300, 300, PCM_WORKLET_READY_S, bunch)
+        expect(late.gaps).toBeLessThanOrEqual(before.gaps)
+        if (bunch === 1) expect([before.gaps, late.gaps]).toEqual([0, 0])
+        expect(late.startup).toBeLessThanOrEqual(PCM_WORKLET_CANDIDATE_MAX_LEAD_S * 1000)
+      }
+    }
   })
 
   it("candidate reserve prevents deterministic real-time jitter starvation while bounding startup", () => {

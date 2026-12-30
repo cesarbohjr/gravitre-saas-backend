@@ -187,12 +187,14 @@ export class StreamingResampler {
  */
 export class PcmPlayoutQueue {
   /**
-   * @param {{ sampleRate: number, initialLeadS?: number, maxLeadS?: number, leadStepS?: number, sameReplyGapS?: number, fadeS?: number, flushFadeS?: number, adaptiveStartup?: boolean }} options
+   * @param {{ sampleRate: number, initialLeadS?: number, readyS?: number, maxLeadS?: number, leadStepS?: number, sameReplyGapS?: number, fadeS?: number, flushFadeS?: number, adaptiveStartup?: boolean }} options
    */
   constructor(options) {
     const rate = options.sampleRate
     this.sampleRate = rate
     this.initialLead = Math.round((options.initialLeadS ?? 0.12) * rate)
+    // With this much in hand a new reply needn't wait out its lead.
+    this.ready = options.readyS === undefined ? Infinity : Math.round(options.readyS * rate)
     this.maxLead = Math.round((options.maxLeadS ?? 0.32) * rate)
     this.leadStep = Math.round((options.leadStepS ?? 0.06) * rate)
     this.sameReplyGap = Math.round((options.sameReplyGapS ?? 0.4) * rate)
@@ -374,14 +376,14 @@ export class PcmPlayoutQueue {
           this.fadingOffset = 0
         }
       }
-      // Startup keeps the existing 120 ms minimum on a healthy stream.
+      // Startup keeps its minimum wait on a healthy stream, unless the full reserve is already here.
       // If packets arrive late, wait for actual playable reserve, bounded
       // by maxLead so isolated short utterances cannot remain queued forever.
       // Recovery may start immediately once its reserve is present rather
       // than adding another fixed wall-clock wait after the network gap.
       const waited = nowFrame + i - this.primeStart
       if (this.state === "priming" && this.buffered > 0 &&
-          ((this.buffered >= this.lead && (this.recovering || waited >= this.initialLead)) ||
+          ((this.buffered >= this.lead && (this.recovering || waited >= this.initialLead || this.buffered >= this.ready)) ||
            waited >= this.maxLead)) {
         this.state = "playing"
         startedFrame = nowFrame + i

@@ -16,10 +16,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMUserAggregatorParams,
 )
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
-from pipecat.transports.websocket.fastapi import (
-    FastAPIWebsocketParams,
-    FastAPIWebsocketTransport,
-)
+from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.turns.user_stop.external_user_turn_stop_strategy import (
     ExternalUserTurnStopStrategy,
 )
@@ -27,6 +24,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.core.logging import get_logger
 from app.services.pipecat_voice.access_removed_notice import AccessRemovedNoticeProcessor
+from app.services.pipecat_voice.browser_audio_pace import BrowserAudioTransport
 from app.services.pipecat_voice.committed_turn_barrier import CommittedTurnBarrierProcessor
 from app.services.pipecat_voice.turn_audio_evidence import (
     OutboundAudioEvidenceProcessor, VoiceTurnAudioEvidence,
@@ -257,7 +255,7 @@ def build_pipecat_voice_task(
         default_origin=voice_session.origin,
     )
 
-    transport = FastAPIWebsocketTransport(
+    transport = BrowserAudioTransport(
         websocket=websocket,
         params=FastAPIWebsocketParams(
             audio_in_enabled=True,

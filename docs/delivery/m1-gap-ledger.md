@@ -4790,7 +4790,7 @@ the write, and this entry was corrected.
 Goal's data and the open Run page), backend regression 52751723969, web regression and build 52751724008, M2 accessibility 52751724061, static
 52751724098, startup 52751724053.
 
-### Queued and checking in the lists too · 2026-12-30 · IMPLEMENTED, CI pending (tenth build)
+### Queued and checking in the lists too · 2026-12-30 · IMPLEMENTED, CI passed (tenth build)
 
 Closes the lists the ninth build left open. Schedules, Activity, a workflow's own page and Chat's live activity list now use the same two stages, from
 the same rule. It is asked once for a whole list, in at most two reads, only when a listed run is running, and for at most 100 running runs with fewer than 1,000 steps
@@ -4808,5 +4808,38 @@ build settings.
 **Tests.** 3,468 web tests, 225 affected backend tests, 54 real-database tests, all 17 checks of the joined journey, types and static checks clean here.
 Review 131, by a separate AI reviewer started by this session, rejected the first version: on Schedules a queued run left "Running now", and no web
 regression would have run. Review 132 accepted this one.
+**CI on `f131c3b9ddf4fc14f620fefd9c3ba2c43571a581`, tree `4d4bb299ffb27c764bbfb4cbc699fc33d4555719`: all six passed.** Voice to Web 52759738282, backend regression
+52759738407, web 52759738348, accessibility 52759738333, static 52759738325, startup 52759738317.
 **NOT RUN on this build**, for the same reason as the ninth: `ch67-isolated-postgrest`, `m1-isolated-research-qualification`, `m1-s2-scenario`,
 `m1-unattended-adaptive` (held).
+
+### Voice starts its reply without waiting to fill a reserve · 2026-12-30 · IMPLEMENTED, CI pending (eleventh build)
+
+**The cause.** The page holds 260 ms of speech before it plays a reply, so late audio leaves no gap. The server sent speech exactly as fast as it plays, so
+every reply waited those 260 ms on top of making the answer and the speech.
+
+**The fix.** The server sends the first 300 ms of each reply at once and the rest at the usual pace. The page starts as soon as it holds the same
+260 ms, or after today's wait if the audio is slower to come. The reserve isn't smaller. Speech made no faster than it plays gains nothing.
+No model, prompt or approval rule changed.
+**A limit that was there before and is slightly larger now.** The server counts a reply as over once its last audio is sent. That was 0.26 s before the page
+finished it and is now 0.30 s (0.42 s, from 0.12, in a browser without audio worklets). Words said in that last moment are taken as a new turn, not as an
+interruption.
+
+**Measured here, before and after,** same machine and journey, 30 interruptions each, every sample kept, stand-in model and speech (ms):
+
+| | Before | After | Target |
+|---|---|---|---|
+| Final words to first useful sound, p50 / p95 / worst | 560 / 672 / 868 | 329 / 461 / 516 | p50 500 |
+| Speech reported to silence, p50 / p95 / worst | 134 / 222 / 248 | 146 / 269 / 295 | p95 300 |
+| Connection lost to listening again (10), p50 / worst | 790 / 865 | 790 / 1,597 | none set |
+
+An earlier "before" run gave 564 / 781 / 792 and 94 / 272 / 276, so the interruption p95 is within what this machine already varied by;
+its worst case, 295, is higher than either. Reconnecting doesn't use this code, but its worst case rose from 865 (1,047 in the earlier run) and is recorded as it came.
+In 60 simulated networks with audio up to 300 ms late there was no gap, before or after.
+**This is not a pass of the audible-response target.** The recogniser, model and speech are stand-ins, and nothing was measured on a physical device.
+The other two browser Voice journeys passed here too: talking and coming back after a drop, 10 of 10; what Voice says first, 11 of 11.
+Four other tries, two of this journey and two of talking, stopped before Voice connected and measured nothing: the page had no Voice status yet, on a
+local development site that was still building its routes. The same journeys passed once it had settled.
+
+**Also.** Changes to the page's audio player files now start the web regression and build, and changes to how speech is sent start the Voice to Web journeys.
+Review 133, by the same separate AI reviewer, accepted this after correcting the limit above, which the first draft had wrong.

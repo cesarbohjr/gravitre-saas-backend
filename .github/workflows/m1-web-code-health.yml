@@ -21,6 +21,7 @@ on:
       - 'apps/web/components/**'
       - 'apps/web/hooks/**'
       - 'apps/web/lib/**'
+      - 'apps/web/public/voice-worklets/**'
       - 'apps/web/types/**'
       - 'apps/web/__tests__/**'
 permissions:

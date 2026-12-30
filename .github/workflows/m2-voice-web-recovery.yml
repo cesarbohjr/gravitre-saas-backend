@@ -60,6 +60,8 @@ on:
       - 'apps/web/lib/runs/run-outcome-story.ts'
       - 'apps/web/app/*/runs/**'
       - 'backend/app/routers/pipecat_voice.py'
+      - 'backend/app/services/pipecat_voice/browser_audio_pace.py'
+      - 'backend/app/services/pipecat_voice/pipeline.py'
       - 'backend/app/services/pipecat_voice/access_removed_notice.py'
       - 'backend/app/services/pipecat_voice/cognitive_llm.py'
       - 'backend/app/services/pipecat_voice/voice_connection_recovery.py'

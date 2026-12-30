@@ -34,6 +34,11 @@ export const PCM_FLUSH_FADE_S = 0.012
  */
 export const PCM_WORKLET_CANDIDATE_LEAD_S = 0.26
 export const PCM_WORKLET_CANDIDATE_MAX_LEAD_S = 0.40
+/**
+ * Speech is sent as fast as it plays, so waiting out the lead left this much in hand.
+ * A reply starts as soon as it has it: the server sends a little more at once (browser_audio_pace.py).
+ */
+export const PCM_WORKLET_READY_S = PCM_WORKLET_CANDIDATE_LEAD_S
 
 export type VoicePcmPlayerKind = "worklet" | "buffer-source"
 
@@ -132,7 +137,7 @@ export function createWorkletPcmPlayer(
     numberOfInputs: 0,
     numberOfOutputs: 1,
     outputChannelCount: [1],
-    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, initialLeadS, maxLeadS, adaptiveStartup: policy === "adaptive" },
+    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, initialLeadS, readyS: policy === "fixed" ? PCM_WORKLET_READY_S : undefined, maxLeadS, adaptiveStartup: policy === "adaptive" },
   })
   // Overlap ducking sits after the player, so it lowers what is already queued.
   let duck: ReturnType<typeof createDuckControl> | undefined
