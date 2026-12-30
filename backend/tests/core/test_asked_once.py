@@ -120,9 +120,14 @@ def over_http(db, when, change):
     def answer(asked):
         where = urlsplit(asked.url.raw_path.decode())
         table = where.path.rsplit("/", 1)[1]
-        rows = db.rows(table)
-        for column, test in parse_qsl(where.query):
+        rows, asked_for = db.rows(table), parse_qsl(where.query)
+        if table == "goals" and "goal_plans(" in dict(asked_for)["select"]:  # A goal with its own plans, as the database joins them.
+            org = dict(asked_for)["goal_plans.org_id"].removeprefix("eq.")
+            rows = [{**g, "goal_plans": [p for p in db.rows("goal_plans") if p["goal_id"] == g["id"] and p["org_id"] == org]} for g in rows]
+        for column, test in asked_for:
             op, _, wanted = test.partition(".")
+            if column.startswith("goal_plans."):
+                continue
             if op == "eq":
                 rows = [r for r in rows if str(value(r, column)).lower() == wanted.lower()]
             elif op == "in":

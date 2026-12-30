@@ -127,12 +127,14 @@ def viewer_can_approve(client: Any, org_id: str, run: dict[str, Any], viewer_id:
         return None
 
 
-def viewer_can_approve_listed(client: Any, org_id: str, runs: list[dict[str, Any]], viewer_id: str | None) -> dict[str, bool]:
+def viewer_can_approve_listed(client: Any, org_id: str, runs: list[dict[str, Any]], viewer_id: str | None,
+                              standing: tuple[str | None, dict[str, Any]] | None = None) -> dict[str, bool]:
     """For each listed run waiting to start: would the approve endpoint take this viewer's approval now?
 
     The same rules as ``/runs/{id}/approve``, with the viewer's role and the workspace's settings read once.
     For wording and controls only: it grants nothing, and that endpoint still checks for itself. A run is
     left out when the answer isn't known, so nobody is told a decision is or isn't theirs.
+    ``standing`` is the viewer's role and those settings, when this same request has just read them.
     """
     from app.auth.org_role_permissions import load_org_settings, role_holds_capability
     from app.services.run_approver_rules import role_may_approve
@@ -142,8 +144,10 @@ def viewer_can_approve_listed(client: Any, org_id: str, runs: list[dict[str, Any
     if not viewer or not waiting:
         return {}
     try:
-        role = _current_role(client, org_id, viewer)
-        capable = bool(role) and role_holds_capability(load_org_settings(client, org_id), role, "approve_writes")
+        role, settings = standing or (_current_role(client, org_id, viewer), None)
+        if settings is None:
+            settings = load_org_settings(client, org_id)
+        capable = bool(role) and role_holds_capability(settings, role, "approve_writes")
     except Exception as exc:  # noqa: BLE001 - a wording hint never fails the queue
         logger.warning("queue_viewer_approval_unknown error=%s", type(exc).__name__)
         return {}

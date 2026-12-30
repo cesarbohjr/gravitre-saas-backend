@@ -4112,8 +4112,21 @@ def list_approvals_alias(
 ) -> dict:
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
+    from app.core.asked_once import asked_once
+
+    with asked_once():
+        return _approvals_page(_user, org_id, environment_name, settings, status, priority, type)
+
+
+def _approvals_page(
+    _user: dict, org_id: str, environment_name: str, settings: Settings, status: str | None, priority: str | None, type: str | None,
+) -> dict:
+    from app.services.approvals_page import APPROVAL_COLUMNS, CHAT_TYPES, EXTENSION_TYPES, SHOWN, queued_writes, workspace_facts
+
     client = get_supabase_client(settings)
-    require_feature(get_plan_for_org(client, org_id), "approvals")
+    facts = workspace_facts(client, org_id, _user.get("user_id"))
+    require_feature(get_plan_for_org(client, org_id, billing=facts["billing"], overrides=facts["overrides"]) if facts
+                    else get_plan_for_org(client, org_id), "approvals")
 
     def _parse_time(value: str | None) -> datetime | None:
         if not value:
@@ -4125,7 +4138,7 @@ def list_approvals_alias(
 
     from app.services.org_approval_rules import load_rules_and_timezone, sla_deadline
 
-    approval_rules, org_tz, custom_sla = load_rules_and_timezone(client, org_id)
+    approval_rules, org_tz, custom_sla = load_rules_and_timezone(client, org_id, facts and facts["settings"])
 
     def _sla_fields(created_at: str | None, pri: str) -> dict[str, object]:
         started = _parse_time(created_at)
@@ -4197,7 +4210,8 @@ def list_approvals_alias(
         user_labels.update(member_labels(client, user_ids))
     from app.services.objective_review_eligibility import outdated_runs, viewer_can_approve_listed
 
-    viewer_may_approve = viewer_can_approve_listed(client, org_id, runs, _user.get("user_id"))
+    viewer_may_approve = viewer_can_approve_listed(client, org_id, runs, _user.get("user_id"),
+                                                 (facts["role"], facts["settings"]) if facts else None)
     outdated = outdated_runs(client, org_id, runs)
     approvals = []
     run_meta: dict[str, dict[str, object]] = {}
@@ -4285,51 +4299,30 @@ def list_approvals_alias(
         }
     # Chat connector writes queued for org admins (not workflow_runs).
     if not type or type in {"connector", "connector_chat", "mcp_tool"}:
-        try:
-            chat_q = (
-                client.table("approvals")
-                .select(
-                    "id, title, description, type, priority, status, requested_by, "
-                    "requested_at, reviewed_by, reviewed_at, context, run_id"
-                )
-                .eq("org_id", org_id)
-                .in_("type", ["connector_chat", "mcp_tool"])
-                .order("requested_at", desc=True)
-                .limit(50)
-            )
+        def _writes(types: list[str], most: int) -> Any:
+            waiting = (client.table("approvals").select(APPROVAL_COLUMNS).eq("org_id", org_id)
+                       .in_("type", types).order("requested_at", desc=True).limit(most))
             if history_mode:
-                chat_q = chat_q.in_("status", ["approved", "rejected"])
+                waiting = waiting.in_("status", ["approved", "rejected"])
             elif not status or status in {RUN_STATUS_PENDING_APPROVAL, "pending"}:
-                chat_q = chat_q.eq("status", "pending")
+                waiting = waiting.eq("status", "pending")
             else:
-                chat_q = chat_q.eq("status", status)
-            chat_rows = chat_q.execute().data or []
-        except Exception:  # noqa: BLE001
-            chat_rows = []
-        # Browser-extension writes share this queue: approvable here or from the overlay.
-        try:
-            ext_q = (
-                client.table("approvals")
-                .select(
-                    "id, title, description, type, priority, status, requested_by, "
-                    "requested_at, reviewed_by, reviewed_at, context, run_id"
-                )
-                .eq("org_id", org_id)
-                .in_("type", ["extension_write", "extension_workflow"])
-                .order("requested_at", desc=True)
-                .limit(50)
-            )
-            if history_mode:
-                ext_q = ext_q.in_("status", ["approved", "rejected"])
-            elif not status or status in {RUN_STATUS_PENDING_APPROVAL, "pending"}:
-                ext_q = ext_q.eq("status", "pending")
-            else:
-                ext_q = ext_q.eq("status", status)
-            ext_rows = ext_q.execute().data
-            if isinstance(ext_rows, list) and isinstance(chat_rows, list):
-                chat_rows = chat_rows + ext_rows
-        except Exception:  # noqa: BLE001
-            pass
+                waiting = waiting.eq("status", status)
+            return waiting.execute().data
+
+        chat_rows = queued_writes(_writes) if facts else None
+        if chat_rows is None:
+            try:
+                chat_rows = _writes(list(CHAT_TYPES), SHOWN) or []
+            except Exception:  # noqa: BLE001
+                chat_rows = []
+            # Browser-extension writes share this queue: approvable here or from the overlay.
+            try:
+                ext_rows = _writes(list(EXTENSION_TYPES), SHOWN)
+                if isinstance(ext_rows, list) and isinstance(chat_rows, list):
+                    chat_rows = chat_rows + ext_rows
+            except Exception:  # noqa: BLE001
+                pass
         chat_requesters = {
             str(row.get("requested_by"))
             for row in chat_rows
@@ -4418,7 +4411,8 @@ def list_approvals_alias(
     queue_states = load_states(client, org_id, [str(item.get("id") or "") for item in approvals])
     user_labels.update(member_labels(client, state_user_ids(queue_states) - set(user_labels)))
     apply_states(approvals, queue_states, user_labels)
-    enrich_decision_queue(client, org_id, approvals, run_meta=run_meta, user_labels=user_labels)
+    enrich_decision_queue(client, org_id, approvals, run_meta=run_meta, user_labels=user_labels,
+                          policies=facts and facts["policies"])
     return {"approvals": approvals}
 
 

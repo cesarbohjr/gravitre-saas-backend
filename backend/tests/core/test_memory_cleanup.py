@@ -28,7 +28,7 @@ def test_what_startup_made_is_set_aside_once_and_later_rubbish_is_still_collecte
 
 
 def test_full_cleanups_come_less_often_and_still_come(monkeypatch):
-    """Each one stops the whole server, so they are a fifth as frequent. They must still happen by themselves, or memory would only grow."""
+    """Each one stops the whole server, so they are less frequent. They must still happen by themselves, or memory would only grow."""
     rounds, full = gc.get_threshold(), []
 
     def note(phase, info):
@@ -38,7 +38,7 @@ def test_full_cleanups_come_less_often_and_still_come(monkeypatch):
     monkeypatch.setattr(memory_cleanup, "_done", False)
     try:
         memory_cleanup.set_startup_objects_aside()
-        assert gc.get_threshold() == (*rounds[:2], 5 * rounds[2])
+        assert gc.get_threshold() == (*rounds[:2], 25) and rounds[2] < 25
         gc.callbacks.append(note)
         kept = []
         for _ in range(800_000):  # What requests make: some kept for a while, some that only a cleanup can free.

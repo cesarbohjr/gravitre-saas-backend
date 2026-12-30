@@ -126,11 +126,12 @@ def load_approval_rules(client: Any, org_id: str | None) -> ApprovalRules:
     return rules_from_settings(_load_org_settings(client, str(org_id)))
 
 
-def load_rules_and_timezone(client: Any, org_id: str | None) -> tuple[ApprovalRules, str, bool]:
+def load_rules_and_timezone(client: Any, org_id: str | None, org_settings: dict[str, Any] | None = None) -> tuple[ApprovalRules, str, bool]:
     """(rules, IANA time zone, whether the org picked its own decision SLA)."""
     if client is None or not str(org_id or "").strip():
         return DEFAULT_RULES, "UTC", False
-    org_settings = _load_org_settings(client, str(org_id))
+    if org_settings is None:
+        org_settings = _load_org_settings(client, str(org_id))
     raw = org_settings.get(SETTINGS_KEY)
     custom_sla = isinstance(raw, dict) and str(raw.get("sla") or "") in SLA_CHOICES
     return rules_from_settings(org_settings), timezone_from_settings(org_settings), custom_sla

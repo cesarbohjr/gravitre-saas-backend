@@ -5,13 +5,14 @@ a million objects that live as long as the process: 175 ms on an idle machine an
 aside leaves only what requests make to look through.
 
 That still stops the server for 30 to 50 ms, about every seven seconds of a busy minute, to free some 3,500 small objects
-(measured 2026-12-29). A fifth as often keeps a few megabytes longer. The quick cleanups in between are unchanged.
+(measured 2026-12-29). Every 25 rounds instead of 10 stopped it for about half as long in all, and the process ended five
+busy bursts 10 MB larger; every 50 rounds, 25 MB larger (2026-12-30). The quick cleanups in between are unchanged.
 """
 from __future__ import annotations
 
 import gc
 
-FULL_CLEANUPS_EVERY = 50  # rounds of the cleanup before it; Python's own is 10
+FULL_CLEANUPS_EVERY = 25  # rounds of the cleanup before it; Python's own is 10
 
 _done = False
 

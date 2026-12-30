@@ -8,6 +8,8 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from postgrest.exceptions import APIError
 
+from app.core.asked_once import asked_together
+
 
 def _id(value: Any) -> str | None:
     try:
@@ -25,7 +27,32 @@ def _rows(query: Any) -> list[dict]:
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
+_MANY = 50
+
+
+def _active_environments(client: Any, org_id: str) -> list[dict] | None:
+    """The workspace's active environments, so a page asks once for both a name and an id. None: ask for the one."""
+    if not asked_together(client):
+        return None
+    rows = _rows(client.table("environments").select("id,name").eq("org_id", org_id).eq("is_active", True).limit(_MANY))
+    return rows if len(rows) < _MANY else None
+
+
+def active_environment_name(client: Any, org_id: str, environment_id: str) -> str | None:
+    listed = _active_environments(client, org_id)
+    if listed is None:
+        rows = _rows(client.table("environments").select("name").eq("org_id", org_id).eq("id", environment_id)
+                     .eq("is_active", True).limit(2))
+    else:
+        rows = [row for row in listed if row.get("id") == environment_id]
+    return rows[0].get("name") if len(rows) == 1 else None
+
+
 def active_environment_id(client: Any, org_id: str, environment_name: str) -> str | None:
+    listed = _active_environments(client, org_id)
+    if listed is not None:
+        rows = [row for row in listed if row.get("name") == environment_name]
+        return _id(rows[0].get("id")) if len(rows) == 1 else None
     rows = _rows(client.table("environments").select("id").eq("org_id", org_id)
                  .eq("name", environment_name).eq("is_active", True).limit(2))
     return _id(rows[0].get("id")) if len(rows) == 1 else None

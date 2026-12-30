@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from postgrest.exceptions import APIError
+
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.services.learning_strategy_keys import VERIFIED_PLAY_RESULT_SOURCE as VERIFIED_PLAY_RESULT_SOURCE
@@ -2054,13 +2056,28 @@ def _saved_ranking_explanation(plans: list[dict], environment: str | None) -> st
 
 
 def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
-    rows = (
-        client.table("goals").select("*").eq("org_id", org_id).eq("id", objective_id).eq("category", GOAL_CATEGORY).limit(1).execute().data
-        or []
-    )
+    from app.core.asked_once import asked_together
+
+    together, rows = asked_together(client), None
+    if together:
+        try:
+            rows = (client.table("goals").select("*,goal_plans(*)").eq("org_id", org_id).eq("id", objective_id)
+                    .eq("category", GOAL_CATEGORY).eq("goal_plans.org_id", org_id)
+                    .order("created_at", desc=True, foreign_table="goal_plans").limit(20, foreign_table="goal_plans")
+                    .limit(1).execute().data or [])
+        except APIError as exc:
+            if not str(exc.code or "").startswith("PGRST2"):  # Only: this database doesn't know the two belong together.
+                raise
+            logger.warning("goal_and_plans_asked_apart code=%s", exc.code)
+    if rows is None:
+        rows = (
+            client.table("goals").select("*").eq("org_id", org_id).eq("id", objective_id).eq("category", GOAL_CATEGORY).limit(1).execute().data
+            or []
+        )
     if not rows:
         return None
     goal = dict(rows[0])
+    came_along = goal.pop("goal_plans", None)
     query = client.table("goal_plans").select("*").eq("org_id", org_id).eq("goal_id", objective_id)
     metrics = goal.get("success_metrics") or {}
     if isinstance(metrics.get("promotion"), dict):
@@ -2070,7 +2087,10 @@ def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any
         if not root or not environment:
             return None
         query = query.eq("estimated_impact->>promotionRootId", root).eq("estimated_impact->>environmentId", environment)
-    plans = query.order("created_at", desc=True).limit(20).execute().data or []
+        came_along = None
+    plans = came_along if isinstance(came_along, list) else query.order("created_at", desc=True).limit(20).execute().data or []
+    if together:
+        goal["planRows"] = list(plans)  # A page's own runs were usually made from one of these.
     plans.sort(key=lambda p: int(((p.get("estimated_impact") or {}).get("revision") or 0)), reverse=True)
     goal["plan"] = plans[0] if plans else None
     goal["planHistory"] = [
@@ -2092,7 +2112,8 @@ def objective_progress(client: Any, org_id: str, objective_id: str, *,
         return None
     decision_at = decision_at.astimezone(timezone.utc)
     from app.plays.outcomes import list_play_business_results
-    from app.services.business_metrics_service import compute_business_metrics, workspace_play_results
+    from app.core.asked_once import asked_together
+    from app.services.business_metrics_service import aware_moment, compute_business_metrics, range_since, workspace_play_results
     from app.services.objective_outcome_receipts import credit_objective_results
 
     goal = load_objective(client, org_id, objective_id)
@@ -2104,18 +2125,26 @@ def objective_progress(client: Any, org_id: str, objective_id: str, *,
     workspace = {}
     bound = contract.get("environmentId")
     if bound:
-        from app.services.objective_execution_scope import objective_environment_id
+        from app.services.objective_execution_scope import active_environment_name, objective_environment_id
 
-        envs = (client.table("environments").select("name").eq("org_id", org_id).eq("id", bound)
-                .eq("is_active", True).limit(2).execute().data or [])
-        name = envs[0].get("name") if len(envs) == 1 else None
+        name = active_environment_name(client, org_id, bound)
         if not name or objective_environment_id(client, org_id, name, goal) != bound:
             return None
         workspace = {"environment_id": bound, "environment_name": name}
-    metrics = compute_business_metrics(client, org_id, range_key=PERIOD_RANGE.get(period, "30d"),
-                                       metric_keys=keys, decision_at=decision_at, **workspace)["metrics"]
-    rows = list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000,
-                                      **({"paginate": True} if workspace else {}))
+    range_key, together = PERIOD_RANGE.get(period, "30d"), {}
+    if workspace and asked_together(client):
+        # One window always lies inside the other, so the longer one's results hold both.
+        starts = [aware_moment(range_since(range_key, decision_at=decision_at)), aware_moment(goal.get("created_at"))]
+        if all(starts):
+            together = {"results": list_play_business_results(client, org_id, limit=5000, since=min(starts).isoformat(),
+                                                              max_limit=5000, paginate=True)}
+    metrics = compute_business_metrics(client, org_id, range_key=range_key,
+                                       metric_keys=keys, decision_at=decision_at, **workspace, **together)["metrics"]
+    if together:
+        rows = [row for row in together["results"] if (at := aware_moment(row.get("created_at"))) and at >= starts[1]]
+    else:
+        rows = list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000,
+                                          **({"paginate": True} if workspace else {}))
     all_rows = rows
     if workspace:
         rows = workspace_play_results(client, org_id, rows, **workspace)

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from app.core.asked_once import asked_again
+from app.core.asked_once import asked_again, asked_together
 from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
 from app.services.objective_execution_scope import objective_environment_id
 from app.services.run_stop_reason import stop_reasons
@@ -32,8 +32,10 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
     if not workspace or not revision or goal.get("org_id") != org or not objective or _uuid(objective) != objective:
         return None
 
+    # What a waiting run was sealed for, without the rest of its large snapshot.
+    sealed = ",sealed:definition_snapshot->_core_objective_binding" if asked_together(client) else ""
     query = (client.table("workflow_runs")
-             .select("id,org_id,parameters,triggered_by,environment,environment_id,status,approval_status,required_approvals,approver_roles")
+             .select("id,org_id,parameters,triggered_by,environment,environment_id,status,approval_status,required_approvals,approver_roles" + sealed)
              .eq("org_id", org).eq("environment", environment).eq("environment_id", workspace)
              .eq("parameters->>_core_objective_environment", workspace)
              .eq("parameters->play->>objective_id", objective))
@@ -46,9 +48,9 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
     plays = _indexed(client, "play_runs", org, {
         str(_map(_map(r.get("parameters")).get("play")).get("run_id")) for r in window
     })
-    plans = _indexed(client, "goal_plans", org, {
-        str(_map(_map(p.get("metadata")).get("objective_execution")).get("revision")) for p in plays.values()
-    })
+    wanted = {str(_map(_map(p.get("metadata")).get("objective_execution")).get("revision")) for p in plays.values()}
+    known = {p["id"]: p for p in goal.get("planRows") or [] if p.get("org_id") == org and p.get("id") in wanted}
+    plans = {**known, **_indexed(client, "goal_plans", org, wanted - set(known))}
     linked = {}
     for run in window:
         rid = run.get("id")
@@ -65,7 +67,10 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
         if viewer_id:
             linked[rid]["viewerCanApprove"] = viewer_can_approve(client, org, run, viewer_id)
 
-    for rid in outdated_runs(client, org, [run for run in window if run.get("id") in linked]):
+    listed = [run for run in window if run.get("id") in linked]
+    if sealed:
+        listed = [{**run, "definition_snapshot": {"_core_objective_binding": run["sealed"]}} if "sealed" in run else run for run in listed]
+    for rid in outdated_runs(client, org, listed):
         linked[rid]["planChanged"] = True
 
     partial = len(linked) != len(window) or len(runs) > 50

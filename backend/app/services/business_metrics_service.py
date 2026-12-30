@@ -130,11 +130,24 @@ def workspace_play_results(client: Any, org_id: str, rows: list[dict[str, Any]],
     return scoped
 
 
+def aware_moment(value: Any) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else None
+
+
 def _verified_rows(client: Any, org_id: str, range_key: str | None, *,
                    environment_id: str | None = None, environment_name: str | None = None,
-                   decision_at: datetime | None = None) -> list[dict[str, Any]]:
-    rows = list_play_business_results(client, org_id, limit=5000, since=range_since(range_key, decision_at=decision_at), max_limit=5000,
-                                      **({"paginate": True} if environment_id else {}))
+                   decision_at: datetime | None = None, results: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    since = range_since(range_key, decision_at=decision_at)
+    if results is None:
+        rows = list_play_business_results(client, org_id, limit=5000, since=since, max_limit=5000,
+                                          **({"paginate": True} if environment_id else {}))
+    else:  # The caller read a window at least this long.
+        start = datetime.fromisoformat(since) if since else None
+        rows = [row for row in results if start is None or ((at := aware_moment(row.get("created_at"))) and at >= start)]
     if environment_id:
         if not environment_name:
             return []
@@ -240,6 +253,7 @@ def compute_business_metrics(
     environment_id: str | None = None,
     environment_name: str | None = None,
     decision_at: datetime | None = None,
+    results: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     at = decision_at if decision_at is not None else datetime.now(timezone.utc)
     if at.utcoffset() is None:
@@ -248,7 +262,7 @@ def compute_business_metrics(
     defs = _definitions(client, org_id)
     since = range_since(range_key, decision_at=at)
     rows = _verified_rows(client, org_id, range_key, environment_id=environment_id, environment_name=environment_name,
-                          decision_at=at)
+                          decision_at=at, results=results)
     window = ((datetime.fromisoformat(since) if since else None), at) if environment_id else None
     by_metric: dict[str, list[dict[str, Any]]] = {}
     for row in rows:

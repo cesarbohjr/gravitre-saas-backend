@@ -345,12 +345,14 @@ def enrich_decision_queue(
     *,
     run_meta: dict[str, dict[str, Any]] | None = None,
     user_labels: dict[str, str] | None = None,
+    policies: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Attach ``policy`` and ``decisions`` to each queue item (in place, also returned).
 
     ``run_meta`` maps a workflow run id to ``{"workflow_id", "required_approvals",
     "definition_snapshot"}``.
-    ``user_labels`` maps user ids to display names already resolved by the caller.
+    ``user_labels`` maps user ids to display names already resolved by the caller, and ``policies`` is the
+    workspace's approval policies when the caller has just read them.
     """
     run_meta = run_meta or {}
     labels = dict(user_labels or {})
@@ -362,7 +364,8 @@ def enrich_decision_queue(
         for a in connector_items
     } - {""}
     hitl = _load_hitl_policies(client, org_id, hitl_ids)
-    policies = _load_approval_policies(client, org_id) if workflow_items else []
+    if policies is None or not workflow_items:
+        policies = _load_approval_policies(client, org_id) if workflow_items else []
     decisions_by_run = _load_run_decisions(client, org_id, {str(a.get("id")) for a in workflow_items})
 
     missing_names = {
