@@ -166,3 +166,39 @@ def test_only_reads_of_gravitres_own_records_are_sent_whole_and_they_are_small()
 def test_the_live_turn_sends_only_those_whole():
     source = inspect.getsource(unified_turn_reasoning_service.run_unified_turn_shadow)
     assert "if preload_n > 0:" in source and "preload_names |= STATUS_READS & {" in source
+
+
+# ---------------------------------------------------------------- a Goal read that left out which Goal
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found, given, sent", [
+    ("goal-1", {}, {"objectiveId": "goal-1"}), (None, {}, {}), (RuntimeError("down"), {}, {}), ("goal-1", {"objectiveId": "goal-2"}, {"objectiveId": "goal-2"})])
+async def test_the_goal_the_person_named_is_read_at_once(monkeypatch, found, given, sent):
+    """Without this the model was asked a second time only to copy the ID out of the list."""
+    from app.services import goal_status_reply_service
+
+    looked = MagicMock(side_effect=found) if isinstance(found, Exception) else MagicMock(return_value=found)
+    monkeypatch.setattr(goal_status_reply_service, "goal_named_in", looked)
+    ctx = ToolContext(settings=SETTINGS, client=MagicMock(), org_id="org-1", actor_id="user-1", conversation_id="c", turn_id="t")
+    handed = {"tool_name": "assistant_objective_progress", "tool_arguments": given}
+    got = await ReActEngine(settings=SETTINGS, registry=MagicMock())._with_the_goal_named(ctx, handed, "How is my goal X doing?")
+    assert got == {**handed, "tool_arguments": sent}
+    assert [(c.kwargs["org_id"], c.kwargs["user_id"], c.kwargs["turn_id"]) for c in looked.call_args_list] == ([] if given else [("org-1", "user-1", "t")])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_the_loop_reads_that_goal_and_asks_the_model_once(monkeypatch, allowed):
+    looked = MagicMock(return_value="goal-1")
+    monkeypatch.setattr("app.services.goal_status_reply_service.goal_named_in", looked)
+    streaming = ReActEngine.run_streaming
+
+    async def as_chat_runs_it(self, *, agent=None, plan_runtime=None, conversation_history=None, **given):
+        async for event in streaming(self, tool_query="How is my goal X doing?", **given):
+            if event.kind == "done":
+                return event.react_result
+
+    monkeypatch.setattr(ReActEngine, "run", as_chat_runs_it)
+    tools = ("web_search", "assistant_objective_progress") if allowed else ("web_search",)
+    result, asked = await answer("assistant_objective_progress", tools=tools, arguments={"detail": "x"})
+    assert [c["args"] for c in result.tool_calls] == ([{"detail": "x", "objectiveId": "goal-1"}] if allowed else [])
+    assert len(asked) == 1 and looked.call_count == int(allowed)

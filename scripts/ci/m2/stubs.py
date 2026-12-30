@@ -50,6 +50,12 @@ def embedded(text: str, size: int) -> list[float]:
 APPS: list[dict] = []
 
 
+def about(messages: list) -> str:
+    """What a call is for: the start of its own instructions, after the safety rules every call begins with."""
+    parts = (text_of(messages[0]).rsplit("the request is not permitted.", 1)[-1], text_of(messages[-1]).rsplit("<untrusted_input>", 1)[-1])
+    return " | ".join(" ".join(part.split())[:90] for part in parts)
+
+
 def text_of(message: dict) -> str:
     content = message.get("content")
     if isinstance(content, str):
@@ -207,7 +213,7 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(503, {"error": {"message": "the model is down"}})
         began = time.time()
         text, call = decide(body)
-        MODEL.append(entry := {"at": began, "about": text_of((body.get("messages") or [{}])[0])[:90], "tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
+        MODEL.append(entry := {"at": began, "about": about(body.get("messages") or [{}]), "tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
                       "format": bool(body.get("response_format")), "stream": bool(body.get("stream")),
                       "askers": sorted(set(re.findall(r"\(asked by the (\w+)\)", json.dumps(body.get("messages"))))),  # More than one when the request also carries an earlier question.
                       "papers": sorted(set(re.findall(r"PAPER-(?:SHARED|KEPT)", json.dumps(body.get("messages")))))})

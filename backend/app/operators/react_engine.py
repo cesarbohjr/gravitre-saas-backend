@@ -697,6 +697,8 @@ class ReActEngine:
                     # one. Of several picks, a missing one is reported below, never left out of the answer.
                     _handoff = None
                 if _handoff:
+                    if _handoff.get("tool_name") == "assistant_objective_progress" in allowed_tool_names and tool_query:
+                        _handoff = await self._with_the_goal_named(ctx, _handoff, tool_query)
                     response = fake_tool_choice_response(_handoff)
                     _log_react_llm_round(
                         org_id=getattr(ctx, "org_id", None),
@@ -1090,6 +1092,25 @@ class ReActEngine:
             for piece in chunk_text_deltas(result.answer):
                 yield ReActStreamEvent(kind="text_delta", content=piece)
         yield ReActStreamEvent(kind="done", react_result=result)
+
+    async def _with_the_goal_named(self, ctx: ToolContext, handoff: dict[str, Any], message: str) -> dict[str, Any]:
+        """The same read, for the one Goal the person named, when the choice left out which. Otherwise unchanged."""
+        given = handoff.get("tool_arguments") if isinstance(handoff.get("tool_arguments"), dict) else {}
+        if given.get("objectiveId") or given.get("objective_id"):
+            return handoff
+        from app.services.cost_attribution import attribution_fields
+        from app.services.goal_status_reply_service import goal_named_in
+
+        try:
+            goal = await run_io(
+                goal_named_in, message, client=ctx.client, org_id=ctx.org_id, user_id=ctx.actor_id,
+                conversation_id=ctx.conversation_id, turn_id=ctx.turn_id or attribution_fields().get("turn_id"),
+                environment_name=ctx.environment_name,
+            )
+        except Exception as exc:  # noqa: BLE001 - the read that was chosen still runs, and says what is wrong
+            logger.warning("goal_named_lookup_failed error=%s", type(exc).__name__)
+            return handoff
+        return {**handoff, "tool_arguments": {**given, "objectiveId": goal}} if goal else handoff
 
     @staticmethod
     def _approved_autonomous_run(ctx: ToolContext) -> bool:

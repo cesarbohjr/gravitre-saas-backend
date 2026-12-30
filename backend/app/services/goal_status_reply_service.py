@@ -23,6 +23,14 @@ _ASKED = (
         re.I | re.S),
 )
 _LONGEST = 600
+_NAMES_ONE = re.compile(r"\b(?:goal|objective) (?:(?:to|of|for|called|named) )?")
+# After the name, only how it is doing, so a longer name isn't taken for the shorter one saved.
+_THEN = r"(?:$| (?:doing|going|progressing|coming along|looking|on track|at risk|behind)\b(?! (?:and(?! (?:why|what)\b)|or|but|in|for|than|with|versus|vs|compared|against|like|as)\b))"
+_MORE_THAN_ONE = re.compile(r"\b(?:goals|objectives|others?|another|else|not|besides|except|instead|both|all|every|each|which|than|or|any|anything|everything|(?:what|how) about)\b")
+
+
+def _in_words(text: Any) -> str:
+    return " ".join(re.findall(r"[^\W_]+", as_said(text).casefold()))
 
 
 def _plain(text: Any) -> str:
@@ -52,6 +60,28 @@ def _the_one(listed: list[dict[str, Any]], name: str) -> str | None:
         return None  # The list was cut short, so another Goal may have this name.
     fits = [goal for goal in listed if not name or named(goal)]
     return str(fits[0].get("objectiveId") or "") or None if len(fits) == 1 else None
+
+
+def goal_named_in(message: str, *, client: Any, org_id: str, user_id: str | None, conversation_id: str | None,
+                  turn_id: str | None, environment_name: str) -> str | None:
+    """The ID of the one Goal the message names in full, right after "goal" or "objective". None when it isn't certain.
+
+    For a Goal read the model asked for without saying which one: this saves asking it again only to copy the ID out
+    of the list. It is no answer and no permission. The read that follows checks both again.
+    """
+    text = _in_words(message)
+    if not (_NAMES_ONE.search(text) and not _MORE_THAN_ONE.search(text) and org_id and user_id and turn_id):
+        return None
+    from app.services.objective_progress_read import assistant_objective_progress
+
+    listed = assistant_objective_progress(client, org_id=org_id, environment_name=environment_name, actor_id=user_id,
+                                          conversation_id=conversation_id, turn_id=turn_id, objective_id=None).get("objectives") or []
+    if len(listed) >= _LIST_LIMIT:
+        return None
+    named = [(goal, said) for goal in listed if (said := _in_words(goal.get("statement"))) and f" {said} " in f" {text} "]
+    if len(named) != 1 or not re.search(f"{_NAMES_ONE.pattern}{re.escape(named[0][1])}{_THEN}", text):
+        return None
+    return str(named[0][0].get("objectiveId") or "") or None
 
 
 def _next_step(progress: dict[str, Any]) -> str:

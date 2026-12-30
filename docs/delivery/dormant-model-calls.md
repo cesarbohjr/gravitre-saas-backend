@@ -1021,6 +1021,13 @@ Fixed together: domain classify is nested inside `understand()` at
 without the other, and proving them separately would have meant faking the
 caller of one to test the other.
 
+**Changed on purpose, 2026-12-30.** Conversation turns no longer make the site 9 call
+(`perceive_turn` passes `goal_from_model=False`). Its restated goal and constraints reached only an
+audit row and an advisory part of the prompt of a model that reads the message itself, and every
+long message waited about half a second for it. `modelAttempted=false` on a chat turn is now
+expected: don't restore the call because of it. Site 10, and other callers of `understand()`, are
+unchanged.
+
 Both were `get_model_router(self.settings)` inside a broad `except Exception`.
 
 **Reach, measured before fixing** (the discipline the dead-path detour bought):

@@ -184,3 +184,56 @@ def test_direct_voice_says_a_verified_result_once_and_does_not_hold_it_back(answ
 
     tb._run(service, [turn], lambda: service.process_frame(tb._frame("How is my goal doing?"), FrameDirection.DOWNSTREAM))
     assert " ".join("".join(text for _n, text in said).split()) == line
+
+
+# ---------------------------------------------------------------- a longer question that names a Goal
+def _named(message: str, **who: Any) -> str | None:
+    return replies.goal_named_in(message, **{"client": object(), "org_id": ORG, "user_id": USER, "conversation_id": CONV, "turn_id": TURN,
+                                             "environment_name": "production", **who})
+
+
+@pytest.mark.parametrize("message", [
+    "How is my goal Reduce SLA breaches and refunds doing? Check our documents too.",
+    "Using our policy, is the goal to “reduce SLA breaches and refunds” on track, and why?",
+])
+def test_the_goal_a_longer_question_names_is_found(records, message):
+    assert _named(message) == SLA["objectiveId"]
+
+
+@pytest.mark.parametrize("message", [
+    "How are SLA breaches and refunds doing? Check our documents.",  # Not said to be a Goal.
+    "Did we increase sales next month?",
+    "How is my goal Reduce SLA breaches doing? Check our documents.",  # Only part of the name.
+    "How is my goal Reduce SLA breaches and refundsful doing?",
+    "Compare my goal Reduce SLA breaches and refunds with my goal Increase sales next month.",
+    "Which goals are behind?", "",
+    "Besides my goal Reduce SLA breaches and refunds, which other goals are behind?",
+    "What goals do we have apart from the objective Reduce SLA breaches and refunds?",
+    "Compare my goal Reduce SLA breaches and refunds with Increase sales next month.",
+    "How are my goal Reduce SLA breaches and refunds and Increase sales next month doing?",
+    "Not my goal Reduce SLA breaches and refunds - the other one. How is it doing?",
+    "Is my goal Increase sales next month in Europe on track?",  # Perhaps a Goal this person can't read.
+    "How is my goal Increase sales next month doing in Europe?",
+    "How is my goal Reduce SLA breaches and refunds doing? How about the sales one?",
+    "Which one is doing worse, sales or my goal Reduce SLA breaches and refunds?",
+    "Is anything doing worse than my goal Reduce SLA breaches and refunds?",
+    "Rank everything against my goal Reduce SLA breaches and refunds",
+    "How is my goal Increase sales next month doing and the one for renewals?",
+])
+def test_the_goal_is_left_to_the_model_when_it_is_not_certain(records, message):
+    assert _named(message) is None
+
+
+def test_a_goal_whose_name_starts_like_another_is_not_guessed(records):
+    records.goals = [SLA, {**SALES, "statement": "Reduce SLA breaches and refunds by 20%"}]
+    assert _named("How is my goal reduce SLA breaches and refunds by 20 percent doing?") is None
+
+
+def test_a_list_that_was_cut_short_or_refused_names_nothing(records):
+    asked = "How is my goal Reduce SLA breaches and refunds doing?"
+    records.refused = True
+    assert _named(asked) is None
+    records.refused, records.goals = False, [SLA] + [{**SALES, "statement": f"Goal {n}"} for n in range(replies._LIST_LIMIT - 1)]
+    assert _named(asked) is None
+    before = len(records.asked)
+    assert _named(asked, user_id=None) is None and _named(asked, turn_id=None) is None and len(records.asked) == before

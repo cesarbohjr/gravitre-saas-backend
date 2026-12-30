@@ -4348,7 +4348,12 @@ quiet-workspace check, which stays where `f0cc196a` left it: NOT PASSED.
 Still open for M3B and M3C: the joined ticket journey, the simple and document questions' remaining model calls, a measured business
 signal for the Voice opening, real microphone, speaker and device results. These runs cover this commit only, not anything after it. Nothing here closes a finding or certifies a phase.
 
-### M3B and M3C, second build: one joined ticket journey · 2026-12-30 · IMPLEMENTED, shared checks pending
+### M3B and M3C, second build: one joined ticket journey · 2026-12-30 · IMPLEMENTED, browser half NOT PROVED
+
+Result on `2fd93da9` (tree `21368207`): static 52695667747, startup 52695667746, browser Voice 52695667656, web 52695667715,
+accessibility 52695667755 and backend 52695667671 passed. In Voice to Web 52695667669 the `joined` row FAILED: its eight Voice and
+typed checks passed, then the browser found no website, because `run.sh` starts it only for the rows it names and `joined` was not
+one. A setup fault, corrected in the third build. The website half of this journey has not yet passed in a real browser.
 
 The commit that adds this entry. New journey `joined` in `m2-voice-web-recovery.yml`, live Chat on: ask by Voice for the wrong Goal,
 correct it, lose the connection, hear the question again, say yes, carry on typing, approve on the Web while the ticket app is slow,
@@ -4371,3 +4376,24 @@ Limits recorded, none of which runs anything without another yes: an unrelated f
 old details can carry into a new request; "Did you create the assignment?" can offer one; a second run of the same workflow, or a new
 workflow described without quotes, waits for the first; a workflow goal reworded by the model can be asked about again; an apostrophe
 can be read as a quote.
+
+### M3B, third build: two fewer waits before a document answer · 2026-12-30 · IMPLEMENTED, shared checks pending
+
+Each model call is now labelled in the stand-in, which showed what a document question waits for. Two calls added nothing:
+
+| Removed | Why it is safe |
+|---|---|
+| Restating a long message's goal before every reply | Nothing routed on it; the model that answers reads the message itself. Voice already skipped it. |
+| Asking the model again only to copy a Goal's ID out of a list | When the message names exactly one readable Goal in full, that Goal is read at once by the same tool, with the same checks. Anything less certain goes to the model as before. |
+
+Kept on purpose: the check that the evidence is enough, and the check that the answer matches it.
+
+Local, stand-in provider, live Chat, one question at a time (3 after, 2 before): first useful text 3.80-3.83 s to 2.87-2.88 s, complete
+4.31-4.34 s to 3.37-3.39 s, model calls 10 to 8, database calls 204 to 191, same answer. The simple question is unchanged (1.6 s).
+Real-provider speed and answer quality are not measured by this. No load run was made: the M3A 1.50x gate stays NOT PASSED.
+
+Tests: 141 affected backend files, 3,631 passed; static check clean; the joined journey 15 of 15 locally with live Chat on, with a
+script in place of the web pages. Reviews 117 (rejected: it could pick one Goal when several were meant, and no test covered its use)
+and 118 (accepted, plus one suggested safeguard applied), by a separate AI reviewer started by this session.
+
+Next: the joined journey in a real browser, then the 13 partly proven findings.

@@ -11,6 +11,9 @@ low-confidence domain look identical whether the model ran or threw a TypeError.
     modelRan=true                             -> the call genuinely executes
     domainSource="llm"                        -> site 10's tier genuinely ran
 
+Since 2026-12-30 chat turns skip this call on purpose (goal_from_model=False), so
+modelAttempted=false is expected there and this check no longer applies to chat.
+
 Site 9's caller sits at agent_intelligence.py:1753, at function-body level, so it
 runs on every streaming turn past the cache and pending-clarify returns. That
 means — unlike the rewriter — this needs no exotic turn shape, only a message
