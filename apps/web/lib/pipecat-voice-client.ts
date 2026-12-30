@@ -64,6 +64,8 @@ export async function buildPipecatVoiceWsUrl(options: {
   agentId?: string | null
   conversationId?: string | null
   voice?: string | null
+  /** The person just opened Voice, so it may say what they asked to hear first. Never on a reconnect. */
+  opening?: boolean
   path?: string
 }): Promise<{ url: string; token: string; orgId: string } | { error: string }> {
   let origin: string
@@ -85,6 +87,7 @@ export async function buildPipecatVoiceWsUrl(options: {
   if (options.agentId) params.set("agent_id", options.agentId)
   if (options.conversationId) params.set("conversation_id", options.conversationId)
   if (options.voice) params.set("voice", options.voice)
+  if (options.opening) params.set("opening", "true")
 
   return {
     url: `${origin}${path}?${params.toString()}`,

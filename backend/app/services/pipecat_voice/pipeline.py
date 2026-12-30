@@ -191,6 +191,7 @@ def build_pipecat_voice_task(
     tts_service: Any | None = None,
     strict_injected_tts_generation: bool = False,
     dispatch_diagnostic_sink: Any | None = None,
+    say_opening: bool = False,
 ) -> tuple[PipelineTask, dict[str, Any]]:
     """Construct a PipelineTask for one authenticated browser WebSocket session.
 
@@ -714,6 +715,8 @@ def build_pipecat_voice_task(
                     pass
         except Exception as exc:  # noqa: BLE001
             logger.warning("pipecat_tts_warmup_hook_failed error=%s", exc)
+        if say_opening and playback_grounded:  # Without the browser's playback reports nobody knows whether it was heard.
+            opening_tasks.append(asyncio.create_task(_say_opening()))
         if idle_refresh_enabled and not idle_refresh_tasks:
             from app.services.pipecat_voice.tts_warmup import TtsIdleRefresher
 
@@ -726,6 +729,11 @@ def build_pipecat_voice_task(
                 ),
             )
             idle_refresh_tasks.append(asyncio.create_task(refresher.run()))
+
+    async def _say_opening() -> None:
+        from app.services.pipecat_voice.voice_opening import say_voice_opening
+
+        await say_voice_opening(llm, recovering=tuple(recovery_tasks))
 
     def _claim_connection() -> None:
         from app.services.pipecat_voice.voice_connection_recovery import claim_conversation
@@ -763,10 +771,11 @@ def build_pipecat_voice_task(
             llm.recovery_task = task
 
     recovery_tasks: list[asyncio.Task[Any]] = []
+    opening_tasks: list[asyncio.Task[Any]] = []
 
     @transport.event_handler("on_client_disconnected")
     async def _on_client_disconnected(_transport, _websocket):
-        voice_session.client_connected = False
+        voice_session.client_connected = False  # An opening still waiting to be heard sees this and gives its notice back.
         while idle_refresh_tasks:
             idle_refresh_tasks.pop().cancel()
         if playback_grounded:

@@ -17,10 +17,12 @@ from app.auth.dependencies import get_current_user, get_org_context, still_belon
 from app.config import Settings, get_settings
 from app.services.notification_preference_service import (
     QUIET_HOURS_KEY,
+    VOICE_OPENING_KEY,
     default_structured_preferences,
     flatten_structured_preferences,
     normalize_quiet_hours,
     structured_preferences,
+    voice_opening_mode,
 )
 
 from app.services.notification_live_bus import tell
@@ -298,6 +300,8 @@ def get_notification_preferences(
     return {
         "preferences": structured_preferences(raw),
         "quietHours": normalize_quiet_hours(raw.get(QUIET_HOURS_KEY)),
+        # Offered only where Voice can tell whether it was heard.
+        "voiceOpening": voice_opening_mode(raw.get(VOICE_OPENING_KEY)) if settings.voice_playback_grounded_history_v1 else None,
         "defaults": default_structured_preferences(),
     }
 
@@ -333,4 +337,5 @@ def update_notification_preferences(
         "ok": True,
         "preferences": structured_preferences(flat),
         "quietHours": normalize_quiet_hours(flat.get(QUIET_HOURS_KEY)),
+        "voiceOpening": voice_opening_mode(flat.get(VOICE_OPENING_KEY)),
     }

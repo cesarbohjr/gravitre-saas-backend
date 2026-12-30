@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
-import { Bell, Mail, MessageSquare, Moon, RotateCcw, TriangleAlert, Check } from "lucide-react"
+import { Bell, Mail, MessageSquare, Mic, Moon, RotateCcw, TriangleAlert, Check } from "lucide-react"
 import { connectorsApi } from "@/lib/api"
 import {
   CHANNELS,
@@ -13,6 +13,7 @@ import {
   HOURS,
   NOTIFICATION_GROUPS,
   PREFERENCES_KEY,
+  VOICE_OPENINGS,
   browserTimeZone,
   notificationPrefsApi,
   pickMatrix,
@@ -23,6 +24,7 @@ import {
   type Channel,
   type Matrix,
   type QuietHours,
+  type VoiceOpening,
 } from "@/lib/settings-api/notifications"
 import { SetError, SetHeader, SetIco, SetSkeleton, SetSwitch } from "./settings-kit"
 import { SettingsSaveBar } from "./settings-save-bar"
@@ -59,13 +61,16 @@ export function NotificationSettings(_props: { isAdmin?: boolean }) {
 
   const [draft, setDraft] = useState<Matrix>(baseline)
   const [quiet, setQuiet] = useState<QuietHours>(baselineQuiet)
+  const baselineOpening: VoiceOpening = data?.voiceOpening ?? "off"
+  const [opening, setOpening] = useState<VoiceOpening>(baselineOpening)
   const [saving, setSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<number | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   useEffect(() => setDraft(baseline), [baseline])
   useEffect(() => setQuiet(baselineQuiet), [baselineQuiet])
+  useEffect(() => setOpening(baselineOpening), [baselineOpening])
 
-  const dirty = !sameMatrix(draft, baseline) || !sameQuiet(quiet, baselineQuiet)
+  const dirty = !sameMatrix(draft, baseline) || !sameQuiet(quiet, baselineQuiet) || opening !== baselineOpening
   const slackKnown = !connectors.isLoading && !connectors.error && Boolean(connectors.data)
   const slackOn = slackKnown && slackConnected(connectors.data?.connectors)
   // Hold Slack switches only when we know Slack is not connected.
@@ -124,9 +129,11 @@ export function NotificationSettings(_props: { isAdmin?: boolean }) {
     setSaving(true)
     setSaveError(null)
     try {
-      const result = await notificationPrefsApi.save(draft, { ...quiet, timezone: zone })
+      const result = await notificationPrefsApi.save(draft, { ...quiet, timezone: zone }, data?.voiceOpening ? opening : undefined)
       await mutate(
-        result.preferences ? { ...data!, preferences: result.preferences, quietHours: result.quietHours ?? quiet } : undefined,
+        result.preferences
+          ? { ...data!, preferences: result.preferences, quietHours: result.quietHours ?? quiet, voiceOpening: data?.voiceOpening ? (result.voiceOpening ?? opening) : null }
+          : undefined,
         { revalidate: !result.preferences },
       )
       setSavedAt(Date.now())
@@ -239,6 +246,29 @@ export function NotificationSettings(_props: { isAdmin?: boolean }) {
           ) : null}
         </section>
 
+        {data?.voiceOpening ? <section className="gs-card notifications-card" aria-label="When you open Voice">
+          <div className="top">
+            <SetIco icon={Mic} tone="mute" />
+            <div>
+              <b>When you open Voice</b>
+              <span>{VOICE_OPENINGS.find((choice) => choice.value === opening)?.hint}</span>
+            </div>
+          </div>
+          <select
+            className="gs-select"
+            aria-label="What Voice says first"
+            value={opening}
+            disabled={saving}
+            onChange={(event) => setOpening(event.target.value as VoiceOpening)}
+          >
+            {VOICE_OPENINGS.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </select>
+        </section> : null}
+
         <section className="gs-card notifications-card" aria-label="Slack connection" aria-live="polite">
           {connectors.isLoading ? (
             <SetSkeleton rows={2} label="Checking the Slack connection" />
@@ -286,6 +316,7 @@ export function NotificationSettings(_props: { isAdmin?: boolean }) {
         onDiscard={() => {
           setDraft(baseline)
           setQuiet(baselineQuiet)
+          setOpening(baselineOpening)
           setSaveError(null)
         }}
         onSave={() => void save()}

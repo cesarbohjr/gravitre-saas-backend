@@ -136,6 +136,7 @@ async def pipecat_voice_ws(
     conversation_id: str | None = Query(default=None),
     voice: str | None = Query(default=None),
     org_id: str | None = Query(default=None),
+    opening: bool = Query(default=False),  # The person just opened Voice; a reconnect doesn't say this.
 ) -> None:
     """Full-duplex Pipecat session: browser JSON/PCM ↔ Deepgram ↔ Cognitive ↔ ElevenLabs.
 
@@ -353,6 +354,7 @@ async def pipecat_voice_ws(
                     stt_fallback_reason=fb_reason,
                     keyterms=keyterms or None,
                     keyterm_meta=keyterm_meta,
+                    say_opening=opening,
                 )
                 reporter = getattr(task, "gravitre_interrupt_reporter", None)
                 if reporter is not None:

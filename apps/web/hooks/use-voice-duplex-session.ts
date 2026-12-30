@@ -1669,6 +1669,7 @@ export function useVoiceDuplexSession(options: Options) {
       status,
       agentId: optsRef.current.agentId,
       conversationId: optsRef.current.conversationId,
+      opening: reconnectAttemptRef.current === 0,
     })
     if (!isCurrentStartup()) return
     if ("error" in built) {

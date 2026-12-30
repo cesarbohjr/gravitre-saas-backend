@@ -67,18 +67,30 @@ export const HOURS: string[] = Array.from({ length: 24 }, (_, h) => `${String(h)
 export const PREFERENCES_KEY = "notification-event-preferences"
 export const CONNECTORS_KEY = "/api/connectors"
 
+/** What Voice says when you open it: nothing, only that something waits, or what it is. */
+export type VoiceOpening = "off" | "neutral" | "details"
+
+export const VOICE_OPENINGS: Array<{ value: VoiceOpening; label: string; hint: string }> = [
+  { value: "off", label: "Say nothing", hint: "Voice waits for you to speak first." },
+  { value: "neutral", label: "Say that updates are waiting", hint: "Names no one and nothing, so it is safe with people nearby." },
+  { value: "details", label: "Say the most important update", hint: "For example: “Approval needed: Refund request.” Others nearby may hear it." },
+]
+
 export interface PreferencesPayload {
   preferences: Matrix
   quietHours?: QuietHours
+  /** Null where Voice can't offer it. */
+  voiceOpening?: VoiceOpening | null
   defaults?: Matrix
 }
 
 export const notificationPrefsApi = {
   get: () => fetcher<PreferencesPayload>("/api/notifications/preferences"),
-  save: (matrix: Matrix, quietHours: QuietHours) =>
-    sendJson<{ ok: boolean; preferences?: Matrix; quietHours?: QuietHours }>("/api/notifications/preferences", "PATCH", {
+  save: (matrix: Matrix, quietHours: QuietHours, voiceOpening?: VoiceOpening) =>
+    sendJson<{ ok: boolean; preferences?: Matrix; quietHours?: QuietHours; voiceOpening?: VoiceOpening }>("/api/notifications/preferences", "PATCH", {
       ...matrix,
       quiet_hours: quietHours,
+      voice_opening: voiceOpening,
     }),
 }
 

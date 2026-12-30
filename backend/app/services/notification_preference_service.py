@@ -65,6 +65,14 @@ def merge_preferences(stored: dict[str, Any] | None) -> dict[str, bool]:
     return merged
 
 
+def stored_preferences(client: Any, org_id: str, user_id: str) -> dict[str, Any]:
+    """What this person saved, as it is. Raises if it can't be read."""
+    rows = (client.table("notification_preferences").select("preferences").eq("org_id", org_id).eq("user_id", user_id)
+            .limit(1).execute().data or [])
+    raw = rows[0].get("preferences") if rows else None
+    return raw if isinstance(raw, dict) else {}
+
+
 def load_user_notification_preferences(
     client: Any,
     org_id: str,
@@ -97,7 +105,11 @@ def channel_enabled(
     event_type: str,
     channel: str,
 ) -> bool:
-    prefs = load_user_notification_preferences(client, org_id, user_id)
+    return channel_on(load_user_notification_preferences(client, org_id, user_id), event_type, channel)
+
+
+def channel_on(stored: dict[str, Any] | None, event_type: str, channel: str) -> bool:
+    prefs = merge_preferences(stored)
     key = _pref_key(_SAME_SETTING_AS.get(event_type, event_type), channel)
     # Slack only where someone switched it on, so never for an event that has no setting.
     return bool(prefs.get(key, default_preferences_payload().get(key, channel != "slack")))
@@ -141,7 +153,20 @@ def flatten_structured_preferences(
         payload[QUIET_HOURS_KEY] = validate_quiet_hours(incoming_quiet)
     elif isinstance(previous_quiet, dict):
         payload[QUIET_HOURS_KEY] = normalize_quiet_hours(previous_quiet)
+    opening = structured.get(VOICE_OPENING_KEY) if isinstance(structured, dict) else None
+    if opening is not None and opening not in VOICE_OPENING_MODES:
+        raise ValueError("Choose off, neutral or details for what Voice says first.")
+    payload[VOICE_OPENING_KEY] = opening or voice_opening_mode((stored or {}).get(VOICE_OPENING_KEY))
     return payload
+
+
+# What Voice says when the person opens it: nothing, that something waits, or what it is. Theirs to turn on.
+VOICE_OPENING_KEY = "voice_opening"
+VOICE_OPENING_MODES = ("off", "neutral", "details")
+
+
+def voice_opening_mode(raw: Any) -> str:
+    return raw if raw in VOICE_OPENING_MODES else "off"
 
 
 def default_structured_preferences() -> dict[str, dict[str, bool]]:

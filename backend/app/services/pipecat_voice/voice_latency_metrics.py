@@ -62,28 +62,36 @@ def _write(
     voice session is the only valid actor for this write; if it is missing
     or not a real user (e.g. a synthetic probe/service session), skip the
     write rather than corrupt or silently drop it.
+
+    Called on the event loop, it is saved from a worker thread and not waited for: the website's voice turn records
+    its first audio just before sending it, and an interruption is recorded while other callers are being spoken to.
     """
     if not org_id or not user_id:
         logger.debug(
             "voice_turn_latency_sample_skipped action=%s reason=missing_org_or_user_id", action
         )
         return
-    try:
-        from app.workflows.audit import write_audit_event
-        from app.workflows.repository import get_supabase_client
+    from app.workflows.audit import submit_audit_off_loop
 
-        client = get_supabase_client(settings)
-        write_audit_event(
-            client,
-            org_id,
-            user_id,
-            action,
-            "conversation",
-            conversation_id or org_id,
-            payload,
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("voice_turn_latency_sample_write_failed action=%s error=%s", action, exc)
+    def _save() -> None:
+        try:
+            from app.workflows.audit import write_audit_event
+            from app.workflows.repository import get_supabase_client
+
+            client = get_supabase_client(settings)
+            write_audit_event(
+                client,
+                org_id,
+                user_id,
+                action,
+                "conversation",
+                conversation_id or org_id,
+                payload,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("voice_turn_latency_sample_write_failed action=%s error=%s", action, exc)
+
+    submit_audit_off_loop(_save)
 
 
 def record_voice_llm_stage_sample(
