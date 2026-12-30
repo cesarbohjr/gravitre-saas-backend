@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from app.config import Settings, get_settings
 from app.core.io_pool import run_io
+from app.core.turn_read_memo import memo_read_async
 from app.core.logging import get_logger
 from app.services.learning_confidence_service import get_learning_confidence_service
 from app.services.learning_strategy_keys import learning_turn, parse_base_segment_key_from_segment
@@ -100,7 +101,7 @@ class MetaLearningService:
         )
 
         async with learning_turn(org_id, segment_key):
-            state = await self._load_segment_state(org_id, segment_key)
+            state = await self._load_segment_state(org_id, segment_key, to_change=True)
             meta_state = safe_normalize_stored_dict(state, key="meta_learning_state")
             family_bucket = safe_normalize_stored_dict(meta_state, key=family)
             entry = safe_normalize_stored_dict(family_bucket, key=key) or {
@@ -563,17 +564,23 @@ class MetaLearningService:
             priors[default_key] = SOFT_PRIOR_CENTER
         return priors
 
-    async def _load_segment_state(self, org_id: str, segment_key: str) -> dict[str, Any]:
+    async def _load_segment_state(self, org_id: str, segment_key: str, *, to_change: bool = False) -> dict[str, Any]:
+        """``to_change``: the caller adds to what it reads and saves it, so it reads it now."""
         try:
+            client = self._client()
             asked = (
-                self._client()
+                client
                 .table(TABLE)
                 .select("*")
                 .eq("org_id", org_id)
                 .eq("segment_key", segment_key)
                 .limit(1)
             )
-            rows = (await run_io(asked.execute)).data or []
+
+            async def read() -> list[dict[str, Any]]:
+                return (await run_io(asked.execute)).data or []
+
+            rows = await (read() if to_change else memo_read_async((TABLE, org_id, segment_key), client, read))
             if rows:
                 return rows[0]
         except Exception as exc:  # noqa: BLE001

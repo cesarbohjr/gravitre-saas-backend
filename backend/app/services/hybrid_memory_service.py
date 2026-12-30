@@ -7,6 +7,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.io_pool import run_io
+from app.core.turn_read_memo import memo_read_async
 from app.services.query_normalization import normalize_query
 from app.workflows.repository import get_supabase_client
 
@@ -75,21 +76,27 @@ class HybridMemoryService:
         scored.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
         return scored[:top_k]
 
+    @staticmethod
+    async def _rows_once_a_turn(table: str, org_id: str, client: Any, asked: Any) -> list[dict[str, Any]]:
+        """The same rows whatever the question is, and a turn asks twice before it answers."""
+        async def read() -> list[dict[str, Any]]:
+            return (await run_io(asked.execute)).data or []
+
+        return await memo_read_async((f"{table}:hybrid_memory", org_id), client, read)
+
     async def _query_entity_relationships(
         self,
         org_id: str,
         query: str,
         client: Any,
     ) -> list[dict[str, Any]]:
-        rows = (
-            await run_io(
-                client.table("org_entity_relationships")
-                .select("source_entity_type, source_entity_id, target_entity_type, target_entity_id, relationship_type, confidence")
-                .eq("org_id", org_id)
-                .limit(50)
-                .execute
-            )
-        ).data or []
+        asked = (
+            client.table("org_entity_relationships")
+            .select("source_entity_type, source_entity_id, target_entity_type, target_entity_id, relationship_type, confidence")
+            .eq("org_id", org_id)
+            .limit(50)
+        )
+        rows = await self._rows_once_a_turn("org_entity_relationships", org_id, client, asked)
         needle = normalize_query(query).lower()
         matches = [
             row
@@ -112,15 +119,13 @@ class HybridMemoryService:
         query: str,
         client: Any,
     ) -> list[dict[str, Any]]:
-        rows = (
-            await run_io(
-                client.table("org_glossary_terms")
-                .select("term, term_type, associated_department, status")
-                .eq("org_id", org_id)
-                .limit(100)
-                .execute
-            )
-        ).data or []
+        asked = (
+            client.table("org_glossary_terms")
+            .select("term, term_type, associated_department, status")
+            .eq("org_id", org_id)
+            .limit(100)
+        )
+        rows = await self._rows_once_a_turn("org_glossary_terms", org_id, client, asked)
         needle = normalize_query(query).lower()
         return [row for row in rows if needle and needle in str(row.get("term") or "").lower()][:10]
 

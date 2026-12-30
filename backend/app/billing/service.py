@@ -351,7 +351,7 @@ def get_org_hard_budget_override(client: Client, org_id: str) -> bool | None:
     try:
         rows = (
             client.table("org_billing")
-            .select("hard_budget_enabled")
+            .select("*")  # As get_org_billing asks, so the budget check can ask once for both.
             .eq("org_id", org_id)
             .limit(1)
             .execute()

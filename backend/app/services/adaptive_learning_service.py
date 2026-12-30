@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from app.config import Settings, get_settings
 from app.core.io_pool import run_io
+from app.core.turn_read_memo import memo_read_async
 from app.core.logging import get_logger
 from app.services.learning_confidence_service import get_learning_confidence_service
 from app.services.learning_strategy_keys import learning_turn, parse_base_segment_key_from_segment
@@ -51,18 +52,24 @@ class AdaptiveLearningService:
             return None, parts[0], None, parts[1]
         return None, None, None, None
 
-    async def load_segment_state(self, org_id: str, segment_key: str) -> dict[str, Any]:
+    async def load_segment_state(self, org_id: str, segment_key: str, *, to_change: bool = False) -> dict[str, Any]:
+        """``to_change``: the caller adds to what it reads and saves it, so it reads it now."""
         try:
-            result = await run_io(lambda: (
-                self._client()
-                .table(TABLE)
-                .select("*")
-                .eq("org_id", org_id)
-                .eq("segment_key", segment_key)
-                .limit(1)
-                .execute()
-            ))
-            rows = result.data or []
+            client = self._client()
+
+            async def read() -> list[dict[str, Any]]:
+                result = await run_io(lambda: (
+                    client
+                    .table(TABLE)
+                    .select("*")
+                    .eq("org_id", org_id)
+                    .eq("segment_key", segment_key)
+                    .limit(1)
+                    .execute()
+                ))
+                return result.data or []
+
+            rows = await (read() if to_change else memo_read_async((TABLE, org_id, segment_key), client, read))
             if rows:
                 return rows[0]
         except Exception as exc:  # noqa: BLE001
@@ -119,7 +126,7 @@ class AdaptiveLearningService:
 
     async def _count_and_save(self, org_id: str, segment_key: str, response: dict[str, Any] | None, resolved_polarity: str,
                               signal_weight: float, metadata: dict[str, Any] | None) -> dict[str, Any]:
-        state = await self.load_segment_state(org_id, segment_key)
+        state = await self.load_segment_state(org_id, segment_key, to_change=True)
         noise = self._estimate_noise(response, metadata, signal_weight)
         sample_count = int(state.get("sample_count") or 0) + 1
         positive_count = int(state.get("positive_count") or 0) + (1 if resolved_polarity == "positive" else 0)

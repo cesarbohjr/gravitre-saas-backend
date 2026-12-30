@@ -25,6 +25,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
+from app.core.asked_once import asked_once
+
 NOT_FOUND = "objective_not_found"
 MEASUREMENT_UNAVAILABLE = "measurement_unavailable"
 ACTOR_NOT_AUTHORIZED = "actor_not_authorized"
@@ -215,12 +217,13 @@ def assistant_objective_progress(
             raise ObjectiveReadRefused(NO_CURRENT_TURN)
         _require_member(client, org_id, actor_id)
         objective = str(objective_id or "").strip()
-        if not objective:
-            return {"objectives": _readable_objectives(client, org_id, environment_name), "scope": scope}
-        if not _uuid(objective):
-            # Model-supplied text never reaches the query as an id.
-            raise ObjectiveReadRefused(NOT_FOUND)
-        progress = read_objective_progress(client, org_id, environment_name, objective)
+        with asked_once():  # As the Goal page reads it. Each use of this tool starts over.
+            if not objective:
+                return {"objectives": _readable_objectives(client, org_id, environment_name), "scope": scope}
+            if not _uuid(objective):
+                # Model-supplied text never reaches the query as an id.
+                raise ObjectiveReadRefused(NOT_FOUND)
+            progress = read_objective_progress(client, org_id, environment_name, objective)
     except ObjectiveReadRefused as refused:
         return {"error": _REFUSALS[refused.code], "refusal": refused.code, "scope": scope}
     history = progress.get("planHistory") or []

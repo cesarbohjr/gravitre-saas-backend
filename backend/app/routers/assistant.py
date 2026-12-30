@@ -255,11 +255,15 @@ async def _record_assistant_billing(
     *,
     turn_id: str | None = None,
     period_at: datetime | None = None,
+    settling: dict[str, Any] | None = None,
 ) -> bool:
     """Record assistant AI credits to usage_tracking after a successful completion.
 
     Idempotent per turn (model_calls row id, else the assistant message id). On
     failure, logs billing_write_failed to guardrail_events; never raises.
+
+    ``settling`` is shared by the calls recorded one after another when a turn
+    is settled: the first reads the plan and the rest use it.
     """
     model_call_id = result.model_call_id
     if model_call_id and result.input_tokens <= 0 and result.output_tokens <= 0:
@@ -276,7 +280,9 @@ async def _record_assistant_billing(
 
                 settle_assistant_model_usage(client, org_id, model_call_id)
                 return
-            plan = get_plan_for_org(client, org_id)
+            plan = (settling or {}).get("plan") or get_plan_for_org(client, org_id)
+            if settling is not None:
+                settling["plan"] = plan
             period_start, period_end = get_current_period(period_at) if period_at else get_current_period()
             source_id = assistant_billing_source_id(model_call_id, turn_id)
             ai_meta = build_ai_usage_metadata_from_tokens(
@@ -745,6 +751,7 @@ def _build_stream(
     stream_turn_id = f"assistant:{uuid.uuid4()}"
 
     async def _bill_measured_calls(measured_calls, turn_id: str | None = None) -> None:
+        settling: dict[str, Any] = {}
         for call in measured_calls.calls:
             if call.id in billed_model_call_ids:
                 continue
@@ -755,7 +762,7 @@ def _build_stream(
                     input_tokens=call.input_tokens, output_tokens=call.output_tokens,
                     latency_ms=call.latency_ms, cost_usd=call.cost_usd,
                     model_call_id=call.id,
-                ), turn_id=turn_id, period_at=call.created_at,
+                ), turn_id=turn_id, period_at=call.created_at, settling=settling,
             )
             if result is not False:
                 billed_model_call_ids.add(call.id)

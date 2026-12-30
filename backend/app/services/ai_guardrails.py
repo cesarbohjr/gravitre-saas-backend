@@ -21,6 +21,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 from app.config import Settings
+from app.core.asked_once import asked_once
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -329,25 +330,23 @@ def enforce_budget(org_id: str | None, settings: Settings) -> None:
 
         client = get_supabase_client(settings)
         period_start, period_end = get_current_period()
-        # The override, plan and usage reads are independent round trips that
-        # sit in front of every model call (and every turn's first byte). When
-        # the gate is on globally (the default) all three are needed on almost
-        # every call, so they are issued together; the decision below reads
-        # them in the same order and with the same outcome as when they ran one
-        # after another (a read that turns out not to be needed is ignored).
-        # With the gate off globally the override usually ends it, so the plan
-        # and usage reads wait for it as before.
-        override_f = _BUDGET_POOL.submit(get_org_hard_budget_override, client, org_id)
-        if global_enabled:
-            plan_f = _BUDGET_POOL.submit(get_plan_for_org, client, org_id)
-            used_f = _BUDGET_POOL.submit(_sum_usage, client, org_id, "ai_credits", period_start, period_end)
-        else:
-            plan_f = used_f = None
-        override = override_f.result()
-        effective_enabled = override if override is not None else global_enabled
-        if not effective_enabled:
-            return
-        plan = plan_f.result() if plan_f is not None else get_plan_for_org(client, org_id)
+        # Usage is an independent round trip in front of every model call (and
+        # every turn's first byte). When the gate is on globally (the default)
+        # it is needed on almost every call, so it is issued alongside; the
+        # decision below has the same outcome as when they ran one after
+        # another (a read that turns out not to be needed is ignored).
+        # With the gate off globally the override usually ends it, so the usage
+        # read waits for it as before.
+        used_f = (_BUDGET_POOL.submit(_sum_usage, client, org_id, "ai_credits", period_start, period_end)
+                  if global_enabled else None)
+        # The override and the plan are both on the workspace's billing row: this
+        # check asks for it once. The next check asks again.
+        with asked_once():
+            override = get_org_hard_budget_override(client, org_id)
+            effective_enabled = override if override is not None else global_enabled
+            if not effective_enabled:
+                return
+            plan = get_plan_for_org(client, org_id)
         included = int(plan.get("ai_credits_included") or 0)
         if included <= 0:
             return  # unlimited / enterprise
