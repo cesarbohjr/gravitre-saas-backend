@@ -4562,7 +4562,8 @@ available after 31 December 2026, and suggests Talia for Sarah and Eddie for Eri
 - No replacement is chosen in code: nobody has heard them, and whether our account can use them hasn't been checked. With nothing set,
   the behaviour is the same as before.
 - **Not done:** choosing a voice, checking it on the account, and the production setting. If nothing is set, Voice replies with Sarah or
-  Eric can fail once the provider removes them. Rachel, Adam and Josh are older voices whose status wasn't confirmed.
+  Eric can fail once the provider removes them. The build now in production uses these settings for a voice chosen by name or by default. An agent that
+  saved Sarah's or Eric's own id keeps asking for the old voice there until a build with this change is released. Rachel, Adam and Josh are older voices whose status wasn't confirmed.
 
 ### Live Chat in every Voice to Web journey: one failure, explained · 2026-12-30
 
@@ -4849,7 +4850,7 @@ Review 133, by the same separate AI reviewer, accepted this after correcting the
 and what Voice says first, passed. Also there: first useful sound 675 / 931 / 1,064, reconnect worst 1,322. The eighth build had 125 / 166 for the silence. Passed: Voice to Web 52766833957, backend
 52766833931, web 52766833778, accessibility 52766833772, static 52766833841, startup 52766833971. The cause and the fix are in the next entry.
 
-### Voice redrew the whole conversation with every frame · 2026-12-30 · IMPLEMENTED, CI pending (twelfth build)
+### Voice redrew the whole conversation with every frame · 2026-12-30 · IMPLEMENTED, CI passed (twelfth build)
 
 **What failed.** The eleventh build's CI missed the interruption limit (312 ms at p95, limit 300). To tell its change from the machine, the journey now sends every other reply
 the way it was sent before, and reports the two apart; the product's own way alone is held to the limit. Both ways got slower with every turn: here the page was told to stop 31 to 157 ms after speech in the first
@@ -4887,3 +4888,18 @@ same message, with a tap to try again. These journeys no longer catch that.
 **Tests.** 3,472 web tests, types and lint clean here. Review 134, by a separate AI reviewer started by this session, accepted the code and corrected this entry: it found that a first claim that the rollback
 journey had passed rested on an unfinished run. The test server's fix and the
 rollback run that passed came after that review.
+**CI on `0a91759292ab7388296602eca6973242c594c19f`, tree `14879e7f8ef7f0c989b1c949b3addf42eb05e1ff`: all four passed.** M3 voice in the browser 52790610840 (three journeys), Voice to Web
+52790610942, web 52790610868, accessibility 52790610950. No backend file changed, so the backend checks weren't started. Times there, ms, p50 / p95 / worst: speech reported to silence
+70 / 82 / 99; first useful sound 558 / 825 / 886, **over the p50 target of 500 on that machine**, against 690 / 801 / 853 sent the old way.
+
+### Final M3A candidate, the rule before the run · 2026-12-30 · PENDING
+
+The commit that adds this entry is the candidate. Its product code is the twelfth build's, apart from comments that start every check on one commit. One run, no selective reporting.
+
+- **Short load:** each of four machines runs the original short profile. Every machine must be at or under 1.50 times, with every other mark met. A miss on one is a miss.
+- **Before and after** against `0d95fd0a`, by the comparator's existing rule.
+- **Safety, live Chat on:** restart, rollback (17 checks), deletion and restore, two servers, the three browser Voice journeys and all 13 Voice to Web journeys.
+- **Regression:** complete backend, startup, static, web and accessibility.
+- **Then** an independent review of this exact commit.
+
+A miss is kept and M3A stays open. The full hour and split hosts stay deferred, not passed. The run uses standard public-repository runners, at no extra cost.

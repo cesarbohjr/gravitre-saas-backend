@@ -14,6 +14,7 @@ from pipecat.transports.websocket.fastapi import FastAPIWebsocketOutputTransport
 
 # Just over the reserve the page starts at (PCM_WORKLET_READY_S in apps/web/lib/voice-pcm-player.ts). The server
 # counts a reply as over once its last audio is sent, this long before it is heard, so keep it small.
+# Measured each way in scripts/ci/m2/overtalk.py: it saves about 130 to 280 ms and doesn't slow an interruption.
 HEAD_START_S = 0.30
 
 

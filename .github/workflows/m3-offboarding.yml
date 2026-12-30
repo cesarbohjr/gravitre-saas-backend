@@ -2,7 +2,8 @@
 # not a production policy). A backup from before is restored beside it and must not bring the workspace back.
 # Disposable stack, no hosted service.
 # Run again: a former member could still open the deleted workspace for some seconds. Now nobody may.
-# M3, sixth build: with live Chat on, as production answers. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
+# Since the sixth build with live Chat on, as production answers.
+# M3A candidate, fifth and final: one build, every M3A proof, live Chat on (docs/delivery/m1-gap-ledger.md).
 name: M3 workspace deletion and restore
 on:
   push:

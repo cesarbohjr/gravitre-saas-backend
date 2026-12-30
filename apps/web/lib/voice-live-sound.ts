@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react"
 /**
  * A value that changes many times a second while someone talks. It is kept outside React state on purpose, so that only
  * the small meter showing it is redrawn. As state of the page it redrew the whole conversation with every frame, and took
- * longer with every message, which made Voice slower to stop when talked over.
+ * longer with every message, which made Voice slower to stop when talked over (scripts/ci/m2/overtalk.py measures that).
  */
 export type VoiceLive<T> = {
   now: () => T

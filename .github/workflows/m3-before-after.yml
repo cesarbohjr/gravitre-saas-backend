@@ -4,6 +4,7 @@
 # The rule was set before the run, in docs/delivery/m1-gap-ledger.md, and scripts/ci/m2/before_after.py applies it to the four machines' evidence.
 # Synthetic, not capacity, not the full hour, no page server, nothing hosted or paid.
 # M3A candidate, fourth build: the Goal and Approvals pages ask the database fewer questions, and full memory cleanups are a little less rare. One build, every M3A proof (docs/delivery/m1-gap-ledger.md).
+# M3A candidate, fifth and final: one build, every M3A proof, live Chat on (docs/delivery/m1-gap-ledger.md).
 name: M3 before and after
 on:
   push:
