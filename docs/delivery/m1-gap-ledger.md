@@ -4273,3 +4273,43 @@ In both, the number of model calls is the same. For simple text the database cal
 The rarer cleanup costs 25 to 31 MB here and the gap doesn't widen; it started 7 MB higher, and each setting ran once, in order, on a growing database. Memory grows by about 80 to 85 MB over the five bursts with **every** setting, less each time from the third on, and doesn't fall in the minute after. The objects Python's collector tracks rise once, from about 53,000 to 86,000 in the third burst with 10 or 50, and then stay level, so a steady pile-up of those doesn't explain it. Strings, buffers, caches and memory the allocator keeps aren't counted and aren't ruled out; what it is isn't known, and ten minutes can't show an hour. The comment in `memory_cleanup.py` says "a few megabytes" and is wrong. The next code change uses 25, which ended 10 MB above Python's own setting and stops the server for about half as long, and corrects the comment.
 
 **Safety and recovery on the same commit, all passed.** These ran with the default Chat settings, live path off; the load run and the scorecard had it on. [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953517) 37 of 37, [restart and crash billing](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953564) 16 of 16, [deletion and restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953522) 15 of 15, [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953610) 16 of 16 (to `20867a4b` only), [browser Voice](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953551) 10 of 10, [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953574) 12 of 12 journeys, [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953658) in 4 of 4 browsers, [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953721), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953772) and [web regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953659). The backend run says `ENGINEERING_QUALIFIED`; its overall `passed` stays false because the four provider sandbox cases wait for production. Both audit stores agree on all four machines, except the 50 scheduled source checks kept in one by design. The two-server run includes the shared notifications, with simulated devices.
+
+### M3A candidate `f0cc196a` · 2026-12-30 · NOT PASSED: one of four machines misses the 1.50× limit
+
+Commit `f0cc196abc1f469eefbfdcaa4704d8bd084b6c6e`, tree `14f54485b1bc5ab60029e717aaf7df46e02d1fd2`. Two changes together, so their effects can't be told apart in the four-machine run: Goal and Approvals ask related questions as one (17 to 11 and 15 to 8 database calls on one local database, identical answers), and full memory cleanups come every 25 rounds, not 50.
+
+**1. The four machines.** [52661693593](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693593), artifacts 18206772581, 18207735641, 18206988249, 18206039067. Read p95 in milliseconds, original workload and limits.
+
+| Machine | Processor | Quiet to burst p95 | Ratio, limit 1.50 | p99 quiet / burst | API memory, MB |
+|---|---|---|---|---|---|
+| 1 | EPYC 9V74 | 26 to 33 | 1.27 | 28 / 54 | 1,423 |
+| 2 | Xeon 6975P | 27 to 33 | 1.22 | 29 / 47 | 1,336 |
+| 3 | EPYC 9V74 | 26 to 43 | **1.65, missed** | 30 / 65 | 1,440 |
+| 4 | EPYC 9V45 | 24 to 33 | 1.38 | 36 / 46 | 1,441 |
+
+Machine 3 missed a second limit: one of 15 approved runs took 3.72 s to begin (limit 2 s; typical 0.06 s). Every other check passed on all four machines, and the separate before-and-after comparison was faster on 18 of 18 measures. Three passes don't cancel a miss: the short gate stays **open**. Load testing stopped here, as directed.
+
+**What is known about machine 3.** The baseline build was far slower there too, so the machine was slower that hour. The whole machine used 1.15 of 4 cores, the API 0.43. Memory cleanups held the API five times, 69 ms at most, much as on machine 4, which passed, so they don't explain the difference by themselves. Database writes weren't timed one by one, so a slow disk fits the late run start but isn't proved.
+
+**2. The other checks on the same commit: 11 of 12 passed.** [Backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693684) 24,672 cases and 14 partner-billing cases, none skipped (four live-provider cases stay deferred); [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693552), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693572), [web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693563), [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693589), [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693678), [deletion and restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693633), [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693599), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693719) (to `20867a4b` only), [browser Voice](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693607), [speed scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693574).
+
+**Failed: [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52661693714).** 15 steps passed, then `a_working_source_says_nothing`; the steps after it never ran. Cause: the test marks a connector active without signing it in, and the product's own once-a-minute watch rightly marked it down between the test's two lines. Reproduced locally; with the test corrected, its five source checks pass even when the watch is made to run at that moment. The correction isn't on this commit, so the check stays **failed** here until it runs again.
+
+**Still open.** Restart, rollback, deletion, two servers, browser Voice and Voice to Web ran with Chat's live path off; production has it on, so they are owed with it on before any M3A certification. API memory grew by 79 to 85 MB over five local bursts with every cleanup setting and the cause isn't known; it matters for the deferred 60-minute test. The 43 findings keep the dispositions recorded for `fbcf837f`; none is closed by this run.
+
+**3. What came next: Chat's repeated reads, checked locally only.** The change isn't on this commit. Within one question, a record already read is reused; permission, approval and billing checks still ask every time, and the change itself keeps nothing for the next question. On one local database a simple question went from 94 and 97 database reads to 78 and 81, and one that needs documents from 175 and 179 to 133 and 139. With writes, which didn't change, that is 146 and 149 calls to 130 and 133, and 256 and 259 to 213 and 220. Answers are the same.
+
+The same burst, builds taking turns on one local machine, every chat answered:
+
+| Turn | Build | Quiet to burst p95, ms | Ratio | p99 burst, ms | Useful reply p50, simple / documents, s |
+|---|---|---|---|---|---|
+| 1 | with the change | 38 to 44 | 1.158 | 55 | 2.279 / 4.145 |
+| 2 | `f0cc196a` | 40 to 51 | 1.275 | 66 | 2.280 / 4.115 |
+| 3 | with the change | 48 to 49 | 1.021 | 62 | 2.237 / 4.065 |
+| 4 | `f0cc196a` | 42 to 48 | 1.143 | 60 | 2.261 / 4.074 |
+| 5 | with the change | 37 to 44 | 1.189 | 54 | 2.215 / 4.001 |
+| 6 | `f0cc196a` | not finished: the script's 30-minute limit ended it | | | |
+
+Fewer database calls is proved. Faster isn't: the ranges overlap, turn 3's low ratio comes from a slower quiet period, and Chat itself is no quicker. Memory is about the same (1,173 to 1,199 MB). Nothing here says whether machine 3 would now pass.
+
+**Decision, 2026-12-30.** The founder directed M3B and M3C engineering to start while M3A stays **open**. The 1.50× limit isn't waived. M3 can't be certified until one exact final commit passes the short gate on all four machines, the two-server check, the recovery and safety checks with live Chat on, the full regression and independent review.
