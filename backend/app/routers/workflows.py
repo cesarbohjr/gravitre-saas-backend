@@ -5089,7 +5089,7 @@ async def get_run(
         )
     from app.services.objective_review_eligibility import outdated_runs, viewer_can_approve
 
-    from app.services.objective_run_readback import run_stage
+    from app.services.objective_run_readback import run_stages
 
     rejection = get_run_rejection(client, org_id, run_id_str) if run.get("approval_status") == "rejected" else None
     run_out = {
@@ -5097,7 +5097,7 @@ async def get_run(
         "workflowId": workflow_id_value,
         "workflowName": workflow_name or chat_name,
         "status": run.get("status"),
-        "stage": run_stage(client, org_id, run, steps),
+        "stage": run_stages(client, org_id, [run]).get(run_id_str),
         "approvalStatus": run.get("approval_status") or "not_required",
         "environment": run.get("environment") or environment_name,
         "startedAt": run.get("started_at") or run.get("created_at"),
@@ -5190,6 +5190,9 @@ def list_runs_alias(
     from app.services.decision_queue_enrichment import member_labels
 
     people = member_labels(client, {str(run["triggered_by"]) for run in rows if run.get("triggered_by")})
+    from app.services.objective_run_readback import run_stages
+
+    stages = run_stages(client, org_id, rows)
     items = []
     for run in rows:
         workflow_id_value = str(run["workflow_id"]) if run.get("workflow_id") else None
@@ -5206,6 +5209,7 @@ def list_runs_alias(
                 "workflowId": workflow_id_value,
                 "workflowName": workflow_names.get(workflow_id_value or "", "") or chat_name,
                 "status": run.get("status"),
+                "stage": stages.get(str(run["id"])),
                 "approvalStatus": run.get("approval_status") or "not_required",
                 "environment": run.get("environment") or environment_name,
                 "startedAt": run.get("started_at") or run.get("created_at"),

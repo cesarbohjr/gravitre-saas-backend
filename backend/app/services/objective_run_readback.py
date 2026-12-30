@@ -21,42 +21,40 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def run_stage(client: Any, org: str, run: dict, steps: list[dict]) -> str | None:
-    """What a run stored as "running" is doing when it isn't carrying out a step: "queued", or "verifying" its change.
+def run_stages(client: Any, org: str, runs: list[dict]) -> dict[str, str]:
+    """What each run stored as "running" is doing when it isn't carrying out a step: "queued", or "verifying" its change.
 
     Verifying: the connected app has accepted the change made by the step under way, which hasn't finished because
-    it is reading the change back. Nothing is stored and nothing is decided from this. None also when it can't be read.
+    it is reading the change back. Nothing is stored and nothing is decided from this. A run left out is only
+    running, as far as can be told; so is every run when this can't be read.
     """
-    if run.get("status") != "running":
-        return None
-    if all(step.get("status") == "pending" and not step.get("started_at") for step in steps):
-        return "queued"
-    now = [step for step in steps if step.get("status") == "running"]
-    if len(now) != 1 or not now[0].get("started_at"):
-        return None
-    try:
-        accepted = (client.table("write_invoke_idempotency").select("id").eq("org_id", org).eq("authority_run_id", run["id"])
-                    .eq("status", "completed").gte("updated_at", now[0]["started_at"]).limit(1).execute().data or [])
-    except Exception as exc:
-        logger.warning("Run stage unavailable (%s)", type(exc).__name__)
-        return None
-    return "verifying" if accepted else None
-
-
-def _stages(client: Any, org: str, runs: list[dict]) -> dict[str, str]:
-    """The stage of each running run. When it can't be read, the run is just said to be running."""
-    running = {run["id"]: run for run in runs if run.get("status") == "running"}
+    running = [str(run["id"]) for run in runs if run.get("status") == "running"][:100]  # Any more are only called running.
     if not running:
         return {}
     try:
         rows = (client.table("workflow_steps").select("run_id,status,started_at")
-                .eq("org_id", org).in_("run_id", list(running)).limit(501).execute().data or [])
-        if len(rows) > 500:
+                .eq("org_id", org).in_("run_id", running).limit(1000).execute().data or [])
+        if len(rows) >= 1000:  # Some may be missing.
             return {}
         steps: dict[str, list[dict]] = defaultdict(list)
         for row in rows:
-            steps[row["run_id"]].append(row)
-        return {rid: stage for rid, run in running.items() if (stage := run_stage(client, org, run, steps[rid]))}
+            steps[str(row["run_id"])].append(row)
+        stages, under_way = {}, {}
+        for rid in running:
+            now = [step for step in steps[rid] if step.get("status") == "running"]
+            if all(step.get("status") == "pending" and not step.get("started_at") for step in steps[rid]):
+                stages[rid] = "queued"
+            elif len(now) == 1 and _time(now[0].get("started_at")):
+                under_way[rid] = _time(now[0]["started_at"])
+        if under_way:
+            accepted = (client.table("write_invoke_idempotency").select("authority_run_id,updated_at").eq("org_id", org)
+                        .eq("status", "completed").in_("authority_run_id", list(under_way))
+                        .gte("updated_at", min(under_way.values()).isoformat()).limit(1000).execute().data or [])
+            for row in accepted:
+                rid = str(row["authority_run_id"])
+                if _time(row["updated_at"]) >= under_way[rid]:
+                    stages[rid] = "verifying"
+        return stages
     except Exception as exc:
         logger.warning("Run stages unavailable (%s)", type(exc).__name__)
         return {}
@@ -118,7 +116,7 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
     if linked:
         for rid, stop in stop_reasons(client, org, {rid: r["status"] for rid, r in linked.items()}).items():
             linked[rid]["stopReason"] = stop
-        for rid, stage in _stages(client, org, [run for run in window if run.get("id") in linked]).items():
+        for rid, stage in run_stages(client, org, [run for run in window if run.get("id") in linked]).items():
             linked[rid]["stage"] = stage
         approvals = (client.table("approvals").select("id,run_id,org_id,status").eq("org_id", org)
                      .eq("type", "workflow").in_("run_id", list(linked))
