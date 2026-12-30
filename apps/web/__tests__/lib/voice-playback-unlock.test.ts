@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import {
   ensureAudioOutputRunning,
   isResumableAudioState,
+  unlockVoicePlayback,
 } from "@/lib/voice-playback-unlock"
 
 function fakeContext(initial: string, resumeTo: string | null) {
@@ -42,5 +43,22 @@ describe("ensureAudioOutputRunning", () => {
     const ctx = fakeContext("running", null)
     await expect(ensureAudioOutputRunning(ctx)).resolves.toBe(true)
     expect(ctx.resume).not.toHaveBeenCalled()
+  })
+})
+
+describe("unlockVoicePlayback", () => {
+  it("lets Voice go on when the sound never starts", async () => {
+    const ctx = { state: "suspended", resume: vi.fn(() => new Promise<void>(() => {})), createBufferSource: vi.fn() }
+    vi.stubGlobal("window", { AudioContext: function () { return ctx } })
+    vi.useFakeTimers()
+    try {
+      const unlocked = unlockVoicePlayback()
+      await vi.advanceTimersByTimeAsync(1_500)
+      await expect(unlocked).resolves.toBe(ctx)
+      expect(ctx.createBufferSource).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 })

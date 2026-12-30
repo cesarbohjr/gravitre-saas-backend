@@ -30,6 +30,8 @@ async function signIn(page: Page, who: Person, org = { id: input.org, name: inpu
   await page.waitForFunction(() => Boolean(window.__gravitreApiFetch))
 }
 
+const SILENCE = "the click sent nothing, or nothing answered"
+
 test("approve the waiting action", async ({ page }) => {
   test.skip(input.phase !== "approve")
   await signIn(page, input.reviewer)
@@ -43,10 +45,12 @@ test("approve the waiting action", async ({ page }) => {
   const failed = page.waitForEvent("requestfailed", { predicate: (r) => /\/(approve|resume)$/.test(new URL(r.url()).pathname) })
     .then((r) => r.failure()?.errorText ?? "failed")
   await approve(page).click()
-  const answer = await Promise.race([settled, failed])
+  const silence = page.waitForTimeout(90_000).then(() => SILENCE)
+  const answer = await Promise.race([settled, failed, silence])
   await page.waitForTimeout(1_000)
   write({ clicks: 1, posts, answer, shownBefore: shown.slice(0, 3000), shownAfter: (await page.getByRole("main").innerText()).slice(0, 3000) })
   expect(posts).toBe(1)
+  expect(answer).not.toBe(SILENCE)
 })
 
 /** Press one decision on the run page and record every decision request it sends, with Core's answer. */

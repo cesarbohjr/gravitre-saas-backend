@@ -102,3 +102,43 @@ describe("getVoiceStatusDetailed — status-fetch failure fallback", () => {
     expect(result.blocked).toBe(true)
   })
 })
+
+describe("getVoiceStatusToStart", () => {
+  beforeEach(() => {
+    vi.resetModules()
+    apiFetchMock.mockReset()
+    vi.useFakeTimers()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const good = { ok: true, status: 200, json: async () => ({ pipecat_enabled: true }) }
+  async function start(wanted = () => true) {
+    const { getVoiceStatusToStart } = await import("@/lib/tier1-voice-client")
+    const outcome = getVoiceStatusToStart(wanted).then((status) => status, (error: Error) => error.message)
+    await vi.advanceTimersByTimeAsync(2_000)
+    return outcome
+  }
+
+  it("asks again when a check fails for a moment", async () => {
+    apiFetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ ok: false, status: 503 }).mockResolvedValueOnce(good)
+    expect(await start()).toEqual({ pipecat_enabled: true })
+  })
+
+  it("says Voice couldn't be reached instead of starting without an answer", async () => {
+    apiFetchMock.mockRejectedValue(new TypeError("Failed to fetch"))
+    expect(await start()).toBe("Voice couldn’t be reached. Check your connection and try again.")
+    expect(apiFetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it("says why, once, when Voice is off for them", async () => {
+    apiFetchMock.mockResolvedValue({ ok: false, status: 403 })
+    expect(await start()).toContain("turned off")
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("stops asking when they hang up", async () => {
+    apiFetchMock.mockRejectedValue(new TypeError("Failed to fetch"))
+    await start(() => false)
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+  })
+})

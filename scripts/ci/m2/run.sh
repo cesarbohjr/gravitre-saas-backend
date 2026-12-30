@@ -5,7 +5,7 @@
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
 # its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers | talk | opening
+# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers | talk | opening | overtalk [N]
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -97,7 +97,7 @@ sudo chmod -R g+w "$j/src/apps/web" "$j/out" "$j/home"
 sudo find "$j/out" "$j/home" -type d -exec chmod 2770 {} +
 
 nodebin=$(dirname "$(command -v node)")
-if [[ $1 == recovery || $1 == joined || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback || $1 == talk || $1 == opening ]]; then
+if [[ $1 == recovery || $1 == joined || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback || $1 == talk || $1 == opening || $1 == overtalk ]]; then
   eval "$(python - "$d/config/local.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))

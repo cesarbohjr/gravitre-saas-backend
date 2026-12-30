@@ -84,6 +84,8 @@ class SpokenText(audio.ScriptedFluxSTT):
         return [(0.0, "start", ""), (0.0, "interim", self.text), (750.0, "final", self.text)] if self.text else []
 
     async def _emit(self, event, text, audio_ms):
+        if OPENING:
+            note(f"speech_{event}", conversation=self.conversation)
         if event == "final":
             note("request_accepted", conversation=self.conversation, text=text)
         audio.USER_ID = self.user

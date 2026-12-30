@@ -148,6 +148,25 @@ export async function getVoiceStatusDetailed(force = false): Promise<VoiceStatus
   }
 }
 
+export const VOICE_UNREACHABLE = "Voice couldn’t be reached. Check your connection and try again."
+
+/**
+ * The status a new session starts from. An answer decides how it connects; no answer decides nothing, so a check that fails
+ * quickly is tried again, and then the person is told, instead of the session starting on the older HTTP path.
+ */
+export async function getVoiceStatusToStart(wanted: () => boolean): Promise<VoiceStatus> {
+  const began = Date.now()
+  let result = await getVoiceStatusDetailed(true)
+  for (const wait of [300, 1_000]) {
+    if (result.status || result.blocked || !wanted() || Date.now() - began > 5_000) break
+    await new Promise((resolve) => setTimeout(resolve, wait))
+    if (!wanted()) break
+    result = await getVoiceStatusDetailed(true)
+  }
+  if (!result.status) throw new Error(result.reason ?? VOICE_UNREACHABLE)
+  return result.status
+}
+
 /**
  * Same `/api/voice/tts` path used by main-chat Read aloud.
  * Returns structured ok/error so 402/billing is never silently swallowed.

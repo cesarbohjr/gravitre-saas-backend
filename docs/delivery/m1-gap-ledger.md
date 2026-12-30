@@ -4647,7 +4647,7 @@ on, as production answers. They must pass again on the final M3A candidate.
 The timeout page and the joined notice-to-conversation proof are closed as engineering checks. These safety checks must pass again on the final
 M3A candidate. None of this is a physical device.
 
-### The usability walk: every page, signed in, phone and desktop · 2026-12-30 · IMPLEMENTED, CI pending (seventh build)
+### The usability walk: every page, signed in, phone and desktop · 2026-12-30 · IMPLEMENTED (seventh build; its CI is in the next entry)
 
 A test workspace on the built website, 84 pages at phone size and the same list at desktop size. Checked on each: one heading, no
 sideways scrolling, every field and button named, no thrown errors, and whether what it says matches what is stored.
@@ -4685,3 +4685,56 @@ once; cancelling again was refused.
 separate AI reviewer started by this session rejected it: filling in missing health scores counted workspaces with nothing to measure as
 done and could keep older ones waiting. Review 127 accepted the fix. Known limits: that job re-measures empty workspaces each time and would be slow with
 several hundred of them; and if a Lite task finishes in the moment someone cancels it, the page still says cancelled, though the run is safe.
+
+### Slow sign-in checks, Voice that never connects, and talking over the reply · 2026-12-30 · IMPLEMENTED, CI pending (eighth build)
+
+**Seventh build in CI** (`9eec5ed5`, tree `ffb9d2c4`): **not all passed.**
+
+| What | Result | Run |
+|---|---|---|
+| Voice to Web journeys | **FAILED: 11 of 13 passed** | [52729328411](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52729328411) |
+| Complete backend tests | Passed | [52729328373](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52729328373) |
+| Web tests and build | Passed | [52729328319](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52729328319) |
+| Startup, static, accessibility | Passed | 52729328421, 52729328409, 52729328381 |
+
+* `timing` never ran: one downloaded package didn't match its locked checksum, so the install stopped, as it should. The other 12 jobs
+  installed the same list. NOT RUN, neither a pass nor a product failure.
+* `unavailable` passed its first two cases, then waited seven minutes in the third for a run nobody had approved.
+
+**Likely cause of the second, found and fixed.** A page asks at the start whether the person is still signed in. If the answer took more than
+five seconds, the page treated them as signed out and sent them to the sign-in page, in the middle of what they were doing. Measured here with
+that answer held for eight seconds: the approver lost the run page and couldn't approve, three times of three; with the fix they stayed and
+the one approval was sent, three times of three. CI's website builds pages as they're asked for, so slow answers happen there. That run kept
+nothing from the browser, so it isn't proved to be the same fault. The journey now keeps what the page showed. This was there before the
+seventh build.
+
+**Changed**
+
+* A slow or lost sign-in answer no longer signs anyone out while their stored session is still current. If it has expired and can't be renewed
+  in time, they still go to the sign-in page, as before. The page goes by the stored session until the answer comes, and an answer that says
+  the session isn't valid still signs them out. Nothing opens because of this: the API checks the session on every request, as before.
+* When Voice couldn't get its status, it quietly started on an older path that then heard nothing. It now tries again if the check failed
+  quickly, and otherwise says it couldn't connect.
+* Voice no longer waits without end for a device's sound to start (iPhones can leave that pending). It connects and offers "Enable sound".
+
+**Talking over the reply, on the website** (new journey `overtalk`: 30 interruptions, 10 dropped connections, live Chat, stand-in speech and model).
+All three runs here, in milliseconds. "Silence" is from speech being reported to the last sound leaving the browser. Silence and useful sound include the machine's 40 ms buffer:
+
+| | First | Second | Third |
+|---|---|---|---|
+| Silence, p95 (worst) | 227 (258) | **312 (316)** | 222 (248) |
+| Final words to first text, p50 / p95 | 190 / 324 | 204 / 377 | 209 / 315 |
+| Final words to first useful sound, p50 / p95 | 581 / 768 | 604 / 821 | 600 / 712 |
+| Connection lost to session ready again, worst of 10 | 815 | 1,047 | 865 |
+
+* The first two runs were checked without the buffer, which is added here. With it, the second is over 300 ms. The checks now count it.
+* The first run's raw file wasn't kept, so its figures can't be rechecked.
+* **Useful sound misses its 500 ms p50 target in all three.** In the first run one answer opened with "Give me a moment", which was counted as sound, so its figures are a floor;
+  fillers no longer count. The journey records this target but doesn't fail on it, so a green job isn't a pass for it.
+* Nothing of a cut reply was heard afterwards, and no run, write or receipt changed.
+* Not included: a real recogniser, model or voice, a loudspeaker or a microphone. The 300 ms check on a real device stays **NOT PASSED**. Speech
+  to text accuracy is **NOT RUN**: it needs a paid recogniser.
+
+**Tests.** 3,453 web tests, types and static checks clean here. No backend code changed. Review 128 by a separate AI reviewer started by this session
+accepted it and corrected this entry's wording. Its other notes: signing in again within seconds of a stalled check can, rarely, sign the page out
+once more; and the Voice start has no test of the whole component.

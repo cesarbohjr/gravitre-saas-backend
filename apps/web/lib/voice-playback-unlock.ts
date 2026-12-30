@@ -70,13 +70,8 @@ export function preferPlayAndRecordAudioSession(): void {
 export async function unlockVoicePlayback(): Promise<AudioContext | null> {
   const ctx = getSharedPlaybackContext()
   if (!ctx) return null
-  if (isResumableAudioState(ctx.state)) {
-    try {
-      await ctx.resume()
-    } catch {
-      return ctx
-    }
-  }
+  // Bounded: a session waiting here would look started and never connect. Without sound it still connects, and says so.
+  if (!(await ensureAudioOutputRunning(ctx))) return ctx
   // Prime output once so later Audio().play() calls are less likely to hit
   // autoplay gating after the initial user gesture.
   try {

@@ -81,6 +81,7 @@ import {
 import {
   cancelVoiceSessionTurn,
   getVoiceStatus,
+  getVoiceStatusToStart,
   mintDeepgramLiveTokenDetailed,
   postTurnTakingEvent,
   streamVoiceSessionTurn,
@@ -2288,7 +2289,9 @@ export function useVoiceDuplexSession(options: Options) {
           ? crypto.randomUUID()
           : `mic-${Date.now()}`
 
-      const status = options.forceHttpDuplex ? null : await getVoiceStatus(true)
+      const status = options.forceHttpDuplex
+        ? null
+        : await getVoiceStatusToStart(() => startupEpoch === startupEpochRef.current && sessionWantedRef.current)
       if (startupEpoch !== startupEpochRef.current || !sessionWantedRef.current) return
       voiceStatusRef.current = status
       setVoiceStatus(status)

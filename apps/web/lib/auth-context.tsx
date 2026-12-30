@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, useRef, type ReactNode } from "react"
 import { hasSupabasePublicEnv, supabaseClient } from "@/lib/supabaseClient"
-import type { User, Session } from "@supabase/supabase-js"
+import { isAuthRetryableFetchError, type User, type Session } from "@supabase/supabase-js"
 
 export interface AuthContextType {
   user: User | null
@@ -54,9 +54,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let mounted = true
 
     // Validate with Supabase before trusting local session storage.
-    withTimeout(supabaseClient.auth.getUser(), AUTH_INIT_TIMEOUT_MS)
-      .then(({ data: { user } }) => {
+    const check = supabaseClient.auth.getUser()
+    const signedOut = () => {
+      setSession(null)
+      setUser(null)
+    }
+    // A slow or lost answer isn't "signed out": sending a signed-in person to the sign-in page would lose what they were doing.
+    // Go by the stored session until the answer comes. It opens nothing by itself, because the API verifies it on every request.
+    const goByStoredSession = async () => {
+      const stored = await withTimeout(supabaseClient.auth.getSession(), AUTH_INIT_TIMEOUT_MS).catch(() => null)
+      const session = stored?.data.session
+      if (!mounted || e2eSignedOutRef.current || !session) return
+      setSession(session)
+      setUser(session.user)
+    }
+    withTimeout(check, AUTH_INIT_TIMEOUT_MS)
+      .then(({ data: { user }, error }) => {
         if (!mounted || e2eSignedOutRef.current) return
+        if (!user && isAuthRetryableFetchError(error)) return goByStoredSession()
         setUser(user ?? null)
         if (user) {
           void supabaseClient.auth.getSession().then(({ data: { session } }) => {
@@ -69,9 +84,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch((err) => {
         console.warn("[v0] Auth session check failed:", err)
-        if (!mounted) return
-        setSession(null)
-        setUser(null)
+        void check.then(({ data: { user }, error }) => {
+          if (mounted && !user && !isAuthRetryableFetchError(error)) signedOut()
+        }, () => undefined)
+        return goByStoredSession()
       })
       .finally(() => {
         if (!mounted) return
