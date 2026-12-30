@@ -295,7 +295,7 @@ class ProcessMiningService:
         since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         rows = (
             client.table("approvals")
-            .select("id, status, created_at, resolved_at, entity_type")
+            .select("id, status, created_at, reviewed_at, type")
             .eq("org_id", org_id)
             .gte("created_at", since)
             .limit(1000)
@@ -306,9 +306,9 @@ class ProcessMiningService:
         cycle_ms: list[float] = []
         by_type: Counter[str] = Counter()
         for row in rows:
-            by_type[str(row.get("entity_type") or "unknown")] += 1
+            by_type[str(row.get("type") or "unknown")] += 1
             created = row.get("created_at")
-            resolved = row.get("resolved_at")
+            resolved = row.get("reviewed_at")
             if not created or not resolved:
                 continue
             try:
@@ -336,7 +336,7 @@ class ProcessMiningService:
         since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         runs = (
             client.table("workflow_runs")
-            .select("id, status, workflow_name")
+            .select("id, status, workflows(name)")
             .eq("org_id", org_id)
             .gte("created_at", since)
             .limit(1000)
@@ -345,7 +345,7 @@ class ProcessMiningService:
             or []
         )
         if process_name:
-            runs = [r for r in runs if str(r.get("workflow_name") or "") == process_name]
+            runs = [r for r in runs if str((r.get("workflows") or {}).get("name") or "") == process_name]
         if len(runs) < MIN_RUNS:
             return {
                 "status": "insufficient_data",
@@ -380,9 +380,9 @@ class ProcessMiningService:
         since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         steps = (
             client.table("workflow_steps")
-            .select("started_at, completed_at")
+            .select("started_at, completed_at, workflow_runs!inner(workflow_id)")
             .eq("org_id", org_id)
-            .eq("workflow_id", workflow_id)
+            .eq("workflow_runs.workflow_id", workflow_id)
             .gte("created_at", since)
             .eq("status", "completed")
             .limit(2000)
@@ -544,10 +544,10 @@ class ProcessMiningService:
         since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
         rows = (
             client.table("mcp_tool_executions")
-            .select("tool_name, status, duration_ms, created_at")
+            .select("status, latency_ms, created_at, mcp_tools!inner(tool_name)")
             .eq("org_id", org_id)
             .gte("created_at", since)
-            .ilike("tool_name", f"%{connector}%")
+            .ilike("mcp_tools.tool_name", f"%{connector}%")
             .limit(500)
             .execute()
             .data
@@ -569,7 +569,7 @@ class ProcessMiningService:
                     "advisory_only": True,
                 }
             )
-        slow = [float(r.get("duration_ms") or 0) for r in rows if r.get("duration_ms")]
+        slow = [float(r.get("latency_ms") or 0) for r in rows if r.get("latency_ms")]
         if slow and mean(slow) > 5000:
             signals.append(
                 {

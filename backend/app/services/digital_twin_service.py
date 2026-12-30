@@ -43,7 +43,7 @@ class DigitalTwinService:
         )
         suggestions = (
             db.table("optimization_suggestions")
-            .select("id, title, suggestion_type, status")
+            .select("id, title:suggested_action, suggestion_type, status")
             .eq("org_id", org_id)
             .eq("status", "pending_review")
             .limit(10)

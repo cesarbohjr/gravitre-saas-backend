@@ -458,15 +458,16 @@ class AgentKnowledgeAssignmentService:
             try:
                 jobs = (
                     client.table("knowledge_sync_jobs")
-                    .select("finished_at,status")
+                    .select("completed_at,status")
                     .eq("org_id", org_id)
                     .eq("source_type", assignment.get("source_type"))
-                    .order("finished_at", desc=True)
+                    .not_.is_("completed_at", "null")
+                    .order("completed_at", desc=True)
                     .limit(1)
                     .execute()
                 )
                 if jobs.data:
-                    last_synced = jobs.data[0].get("finished_at")
+                    last_synced = jobs.data[0].get("completed_at")
             except Exception:  # noqa: BLE001
                 return "unknown"
         if not last_synced:

@@ -97,7 +97,7 @@ class KnowledgeGraphService:
         )
         signal_result = await run_io(lambda: (
             db.table("optimization_suggestions")
-            .select("id, suggestion_type, title, status, estimated_impact")
+            .select("id, suggestion_type, title:suggested_action, status, estimated_impact, evidence")
             .eq("org_id", org_id)
             .eq("status", "pending_review")
             .limit(20)
