@@ -28,9 +28,12 @@ import psycopg
 
 PACE = {"first": 0.4, "word": 0.02, "app": 0.15, "embed": 0.05}
 SIMPLE = "Write one sentence thanking a colleague for closing a ticket."
+# The question on its own is answered from the Goal's record. With more asked, or a name after it as in the load, the model and the documents are used.
+TOO = " Check our documents too."
 SLOW_APP_S = 2.0  # One provider call slower than this is named in the results.
 MIN_SAMPLES = {"p50_s": 5, "p95_s": 20, "p99_s": 100}  # As in turn_latency_trace.PERCENTILE_MIN_SAMPLES.
 ANSWERS = {"simple": re.compile(r"thank you for", re.I), "evidence": re.compile(r"approv|waiting|status|verified", re.I)}
+ANSWERS["status"] = ANSWERS["evidence"]
 
 
 def spread(values: list[float]) -> dict:
@@ -94,7 +97,8 @@ def text(case: dict, kind: str, trace: bool = True) -> dict:
     try:
         with httpx.stream("POST", j.server() + "/api/assistant/chat", timeout=30, trust_env=False,
                           headers={"Authorization": "Bearer " + case["requester"]["token"], "x-org-id": case["org"], "x-request-id": request},
-                          json={"messages": [{"role": "user", "content": case.get("ask") or (SIMPLE if kind == "simple" else j.ASK) + case.get("more", "")}],
+                          json={"messages": [{"role": "user", "content": case.get("ask") or (SIMPLE if kind == "simple" else j.ASK)
+                                             + case.get("more", TOO if kind == "evidence" else "")}],
                                 "conversation_id": str(uuid4()), "org_id": case["org"]}) as answer:
             out["status"] = answer.status_code
             for line in answer.iter_lines():
@@ -130,7 +134,7 @@ def text(case: dict, kind: str, trace: bool = True) -> dict:
 def voice(case: dict) -> dict:
     began = time.time()
     try:
-        turn = j.speak({**case, "conversation": str(uuid4())}, j.ASK, wait=30)
+        turn = j.speak({**case, "conversation": str(uuid4())}, j.ASK + TOO, wait=30)
     except Exception as lost:  # noqa: BLE001 - whatever went wrong, the attempt is counted
         return {"good": False, "status": f"{type(lost).__name__}: {lost}"[:200], "waited_for": waited_for(began, time.time())}
     audio = [e for e in j.heard(began, turn["conversation"]) if e["event"] == "first_audio_frame_ready"]
@@ -192,6 +196,7 @@ def phase(answering: dict, goals: list[dict], counts: dict) -> dict:
     """The same clock in both phases. Each kind has a lane, one after the other, so model calls belong to one attempt."""
     lanes: list[tuple[str, float, int, Callable]] = [
         ("text_simple", 4, counts["text"], lambda _n: text(answering, "simple")), ("text_evidence", 8, counts["text"], lambda _n: text(answering, "evidence")),
+        ("text_status", 4, counts["text"], lambda _n: text(answering, "status")),
         ("voice_evidence", 10, counts["voice"], lambda _n: voice(answering)), ("approved_work", 20, len(goals), lambda n: work(goals[n]))]
     out = {}
     for name, every, times, one in lanes:
@@ -293,7 +298,7 @@ def who_reads(case: dict) -> dict:
         for name, who in (("insider", insider), ("member", member)):
             quiet_model()
             began, seen = time.time(), len(logged())
-            answer = text({**case, "requester": who, "ask": f"{j.ASK[:-1]} {ending}"}, "evidence", trace=False)
+            answer = text({**case, "requester": who, "ask": f"{j.ASK[:-1]} {ending}{TOO}"}, "evidence", trace=False)
             quiet_model()
             failed = searches(logged()[seen:])
             out[f"{search}, {name}"] = {**papers(began), "answered": answer["good"], "said": answer["said"], "failed": failed, "searches_by_word_only": failed["rag dimension mismatch"]}
@@ -343,7 +348,7 @@ def speed(stack, goals: int) -> None:
     result["ask_intelligence"] = [asked(answering) for _ in range(ROUTED)]
     result["steps"]["ask_intelligence"], seen = steps(logged()[seen:]), len(logged())
     j.EVIDENCE["speed_phases"] = ["alone"]
-    seconds = 4 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 20 * goals + 3 * ROUTED + 30
+    seconds = 8 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 20 * goals + 3 * ROUTED + 30
     reads, runs = j.busy_work(loud, seconds)
     with reads, runs:
         time.sleep(3)
@@ -362,7 +367,7 @@ def speed(stack, goals: int) -> None:
     print(json.dumps(result, indent=1), flush=True)
     both = [result[p] for p in ("alone", "beside_busy")]
     j.check("every_attempt_was_counted", all(p[k]["attempts"] == n for p in both for k, n in (
-        ("text_simple", counts["text"]), ("text_evidence", counts["text"]), ("voice_evidence", counts["voice"]), ("approved_work", goals))), both)
+        ("text_simple", counts["text"]), ("text_evidence", counts["text"]), ("text_status", counts["text"]), ("voice_evidence", counts["voice"]), ("approved_work", goals))), both)
     names = ("ask_intelligence", "ask_intelligence_beside_busy")
     j.check("the_router_and_its_context_were_timed", result["still_busy_after_asks"] and all(a["status"] == 200 for n in names for a in result[n]) and all(
         result["steps"][n].get(k, {}).get(t, {}).get("n") == ROUTED for n in names for k, t in (("routing", "route_total"), ("context", "context_assembly_total"))),
@@ -373,7 +378,7 @@ def speed(stack, goals: int) -> None:
     # The questions above are the workspace owner's, which isn't what this is about. These are two ordinary members'.
     j.check("a_restricted_document_reached_only_who_may_read_it", readers_are_right(result["who_reads"]), result["who_reads"])
     j.check("every_text_and_voice_question_was_answered", all(p[k]["good"] == p[k]["attempts"] for p in both for k in (
-        "text_simple", "text_evidence", "voice_evidence")), [{k: p[k]["not_good"] for k in p} for p in both])
+        "text_simple", "text_evidence", "text_status", "voice_evidence")), [{k: p[k]["not_good"] for k in p} for p in both])
     j.check("every_approved_goal_made_one_confirmed_change", all(p["approved_work"]["good"] == goals for p in both), [p["approved_work"]["not_good"] for p in both])
     j.check("the_busy_workspace_kept_its_schedule", all(
         b["completed"] - b["unfinished_when_the_schedule_ended"] >= 0.95 * b["scheduled"] for b in result["busy"].values()), result["busy"])

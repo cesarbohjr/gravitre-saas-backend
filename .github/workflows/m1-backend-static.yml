@@ -1,5 +1,5 @@
 # Final M1 build check, one run on this commit (replaces 3a706004).
-# M3A candidate, fourth build: the Goal and Approvals pages ask the database fewer questions, and full memory cleanups are a little less rare. One build, every M3A proof (docs/delivery/m1-gap-ledger.md).
+# M3B and M3C, first build: a plain question about a Goal is answered from its record, Voice can open with one update if asked to, and Chat repeats fewer reads. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: M1 backend static checks
 on:
   push:

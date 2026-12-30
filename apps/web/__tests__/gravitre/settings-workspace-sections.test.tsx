@@ -216,11 +216,12 @@ describe("Notifications", () => {
     expect(container.querySelector('a[href="/connectors"]')?.textContent).toBe("Connect to Slack")
     expect(container.textContent).not.toContain("Someone mentions you")
     expect(container.textContent).not.toContain("Usage and billing alerts")
+    expect(byLabel("What Voice says first")).toBeNull() // This workspace's Voice can't offer it.
   })
 
   it("resets to defaults and saves with quiet hours in the person's time zone", async () => {
     mocks.swr = {
-      "notification-event-preferences": { data: { preferences: prefs, quietHours: { enabled: false, from: "20:00", to: "08:00", timezone: "UTC" } } },
+      "notification-event-preferences": { data: { preferences: prefs, quietHours: { enabled: false, from: "20:00", to: "08:00", timezone: "UTC" }, voiceOpening: "off" } },
       "/api/connectors": { data: { connectors: [{ vendor: "slack", status: "active" }] } },
     }
     mocks.savePrefs.mockResolvedValue({ ok: true, preferences: prefs })
@@ -231,11 +232,15 @@ describe("Notifications", () => {
     await click(container.querySelector('[role="switch"][aria-label="Quiet hours"]'))
     expect(container.textContent).toContain("Pacific")
     choose(byLabel("Quiet from") as HTMLSelectElement, "21:00")
+    const voice = byLabel("What Voice says first") as HTMLSelectElement
+    expect(voice.value).toBe("off")
+    choose(voice, "neutral")
     await click(button("Save changes"))
-    const [matrix, quiet] = mocks.savePrefs.mock.calls[0]
+    const [matrix, quiet, opening] = mocks.savePrefs.mock.calls[0]
     expect(matrix.run_failed).toEqual({ email_enabled: true, slack_enabled: false, bell_enabled: true })
     expect(matrix.weekly_summary).toEqual({ email_enabled: false, slack_enabled: false, bell_enabled: true })
     expect(quiet).toEqual({ enabled: true, from: "21:00", to: "08:00", timezone: "America/Los_Angeles" })
+    expect(opening).toBe("neutral")
   })
 
   it("blocks edits while loading or failed and offers retry", async () => {

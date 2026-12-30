@@ -168,3 +168,35 @@ def test_write_failure_is_swallowed_never_raises():
             tts_requested_ms=1,
         )
     # Reaching here (no exception propagated) is the assertion.
+
+
+def test_a_sample_is_saved_from_another_thread_so_audio_never_waits_for_it(monkeypatch) -> None:
+    import asyncio
+    import threading
+    import time
+
+    from app.services.pipecat_voice import voice_latency_metrics as metrics
+    from app.workflows import audit, repository
+
+    saved: list[int] = []
+    held = threading.Event()
+
+    def slow(*_a, **_k):
+        held.wait(2)
+        saved.append(threading.get_ident())
+
+    monkeypatch.setattr(repository, "get_supabase_client", lambda _s: object())
+    monkeypatch.setattr(audit, "write_audit_event", slow)
+
+    async def turn() -> float:
+        began = time.perf_counter()
+        metrics._write(object(), org_id="o", user_id="u", conversation_id=None, action="a", payload={})
+        took = time.perf_counter() - began
+        held.set()
+        while not saved:
+            await asyncio.sleep(0.01)
+        return took
+
+    assert asyncio.run(turn()) < 0.5 and saved[0] != threading.get_ident()
+    metrics._write(object(), org_id="o", user_id="u", conversation_id=None, action="a", payload={})
+    assert saved[1] == threading.get_ident()  # Off the loop it is saved before returning, as before.

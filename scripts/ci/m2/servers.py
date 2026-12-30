@@ -215,6 +215,9 @@ def a_source_stops_working(owner: dict, org: str, first: str, second: str, other
     def shown(who: dict, where: str) -> list[dict]:
         return [n for n in inbox(second, who, where)["notifications"] if n["entity_id"] == source]
 
+    # The product's own watch over connectors, once a minute or so, rightly marks this one down: nobody ever signed in to it.
+    out["connector_when_reached"] = j.rows("SELECT status FROM connectors WHERE id = %s", link)[0]["status"]
+    write("UPDATE connectors SET status = 'active' WHERE id = %s", link)
     out["working"] = [checked(first, second), saved()]
     j.check("a_working_source_says_nothing", out["working"] == [["connected", "connected"], []], out["working"])
 

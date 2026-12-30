@@ -123,13 +123,13 @@ def talk() -> None:
             and not second["errors"] and j.WAITING in second["said"], [cut, web["sockets"]])
     j.check("ending_it_ends_it", web["afterEnd"] == {"sockets": 2, "open": 0, "start": True}, web["afterEnd"])
     turn = web["turn"]
-    # This route answers through the model, as Chat does, so the same state comes in the stand-in model's words.
+    # This route shares Chat's turn, so it answers from the record too.
     j.check("the_website_route_passes_the_turn_on", turn["status"] == 200 and turn["first"] == "voice.session.accepted"
             and "x-ndjson" in turn["type"] and j.CHAT_WAITING in turn["said"], turn)
     j.EVIDENCE["limits"] = ["The microphone and the speech are simulated, and the browser is told to accept this machine's own certificate.",
                             "The website route's spoken audio isn't proved: no speech provider is configured, and its text comes without sound."]
     j.check("the_website_route_refuses_others", web["refused"]["stranger"]["status"] == 403 and web["refused"]["nobody"]["status"] == 401
-            and not any(words in r["body"] for words in (j.WAITING, j.CHAT_WAITING) for r in web["refused"].values()), web["refused"])
+            and not any(words in r["body"] for words in (j.WAITING, j.MODEL_SAID) for r in web["refused"].values()), web["refused"])
     answers = asyncio.run(knock(stranger, case["org"], conversation))
     j.check("a_stranger_is_refused_before_anything_is_said", [a["type"] for a in answers] == ["error"] and answers[0].get("error_class") == "forbidden"
             and len(sessions(conversation)) == len(before) + 2, answers)

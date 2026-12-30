@@ -2,7 +2,7 @@
 # cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect.
 # Slice 4: rejection in Web. Slice 5: access removed while the action waits.
 # Slice 6: the connected app is down, or stops answering after the write is sent. Disposable stack; no hosted service.
-# M3A candidate, fourth build: the Goal and Approvals pages ask the database fewer questions, and full memory cleanups are a little less rare. One build, every M3A proof (docs/delivery/m1-gap-ledger.md).
+# M3B and M3C, first build: a plain question about a Goal is answered from its record, Voice can open with one update if asked to, and Chat repeats fewer reads. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: M2 Voice to Web recovery journey
 on:
   push:

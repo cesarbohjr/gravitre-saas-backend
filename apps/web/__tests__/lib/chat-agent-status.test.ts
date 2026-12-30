@@ -39,7 +39,15 @@ describe("deriveAgentStatusLabel", () => {
       deriveAgentStatusLabel({
         pendingTask: { status: "awaiting_confirm" },
       }),
-    ).toBe("Preparing something for your approval…")
+    ).toBe("Waiting for your approval…")
+    expect(deriveAgentStatusLabel({ pendingTask: { status: "awaiting_confirm" }, isBusy: true })).toBe("Preparing something for your approval…")
+  })
+
+  it("names the step under way instead of a general phase, and only while it runs", () => {
+    const step = { activeToolName: "getObjectiveProgress", userStatusLabel: "Running connected tools" }
+    expect(deriveAgentStatusLabel({ ...step, isStreaming: true })).toBe("Checking your goal’s progress…")
+    expect(deriveAgentStatusLabel({ ...step, isStreaming: false })).toBe("Running connected tools…")
+    expect(deriveAgentStatusLabel({ ...step, activeToolName: "someNewTool", isBusy: true })).toBe("Running connected tools…")
   })
 
   it("fails closed while streaming with no mapped activity", () => {

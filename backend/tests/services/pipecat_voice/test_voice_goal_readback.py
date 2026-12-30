@@ -270,6 +270,10 @@ def test_no_unrecognized_revision_text_is_spoken(other):
     ({"status": "failed", "approvalStatus": "approved"}, "Its latest run was approved and failed."),
     ({"status": "completed", "approvalStatus": None}, "Its latest run has finished."),
     ({"status": "cancelled", "approvalStatus": "rejected"}, "Its latest run was not approved."),
+    ({"status": "awaiting_approval", "approvalStatus": "approved"}, "Its latest run is paused until someone approves the next step."),
+    ({"status": "paused", "approvalStatus": None}, "Its latest run is paused."),
+    ({"status": "cancelled", "approvalStatus": "approved"}, "Its latest run was approved and was cancelled."),
+    ({"status": "partial_success", "approvalStatus": None}, "Its latest run only partly finished."),
 ])
 def test_the_latest_run_is_said_apart_from_any_result(run: dict[str, Any], said: str) -> None:
     line = render_goal_progress(_read(latestRun={"runId": "r-1", **run}), conversation_id=CONV)

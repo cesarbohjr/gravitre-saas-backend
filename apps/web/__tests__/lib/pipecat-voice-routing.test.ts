@@ -30,6 +30,12 @@ describe("DEC-015 credential destination and reconnect scope", () => {
     const next = await buildPipecatVoiceWsUrl({})
     expect("url" in next && new URL(next.url).searchParams.get("access_token")).toBe("fresh-token")
   })
+  it("asks for the spoken opening only when the person has just opened Voice", async () => {
+    const opened = await buildPipecatVoiceWsUrl({ opening: true })
+    const again = await buildPipecatVoiceWsUrl({ opening: false })
+    expect("url" in opened && new URL(opened.url).searchParams.get("opening")).toBe("true")
+    expect("url" in again && new URL(again.url).searchParams.has("opening")).toBe(false)
+  })
   it.each(["wss://foreign.example.invalid", "ws://api.gravitre.app", "wss://api.gravitre.app@foreign.example.invalid", "wss://api.gravitre.app/other", "wss://api.gravitre.app?x=1", "wss://api.gravitre.app#x"])("rejects hint %s before fetching token", async hint => {
     expect(await buildPipecatVoiceWsUrl({status:status(hint)})).toHaveProperty("error")
     expect(token).not.toHaveBeenCalled()

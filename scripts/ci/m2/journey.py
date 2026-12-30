@@ -931,8 +931,9 @@ REMOVED = "You no longer have access to this workspace. Nothing was done."
 RUN_NAME = "SLA Rescue"
 CANNOT_START = "who can run work"
 WAITING = "latest run is waiting for approval"
-CHAT_WAITING = "approval status is pending_approval"  # The stand-in model, from the same progress read.
-CHAT_APPROVED = "approval status is approved"
+CHAT_WAITING, CHAT_APPROVED = WAITING, OUTCOME  # Chat answers a plain Goal question from the record, in the same words as Voice.
+CREDITED = "Verified so far|Verified and credited|Verified results were credited|Measured independently"  # Every way Chat or Voice calls a Goal's result confirmed.
+MODEL_SAID = "approval status is"  # The stand-in model's words, which must not reach the wrong person either.
 FINAL = {"completed", "failed", "cancelled", "verification_inconclusive"}
 
 
@@ -1342,7 +1343,7 @@ def completes(label: str, seen: dict, settlement: str | None) -> None:
     check(f"one_write_and_one_receipt_{label}", seen["ended"]["status"] == "completed" and seen["ticket"] == 4
           and [w["body"].get("status") for w in seen["writes"]] == [4] and [(r["status"], r["committed"], r["settlement"]) for r in seen["receipts"]]
           == [("completed", True, settlement)], seen)
-    check(f"surfaces_say_it_finished_{label}", OUTCOME in seen["voice"] and "approval status is approved" in pages(seen)["chat"]
+    check(f"surfaces_say_it_finished_{label}", OUTCOME in seen["voice"] and CHAT_APPROVED in pages(seen)["chat"]
           and all("Run finished" in seen["web"][r]["goal"] and "Completed" in seen["web"][r]["run"] for r in ("reviewer", "requester"))
           and not any(s in text for s in (UNAVAILABLE, NOT_CONNECTED, UNCONFIRMED) for text in (seen["voice"], pages(seen)["chat"])), seen)
 
@@ -1536,7 +1537,7 @@ def goal_partial(stack: Stack) -> None:
     check("the_goal_page_never_denies_the_change", all("A change may have been made" in seen["web"][r]["goal"] and "before any confirmed" not in
           seen["web"][r]["goal"] for r in ("reviewer", "requester")), {r: seen["web"][r]["goal"] for r in seen["web"]})
     check("no_surface_claims_the_goal_or_run_finished", not [k for k, v in {**said, **shown}.items() if re.search(
-        r"has finished|run finished|status is completed|All 2 steps finished|the steps finished|verified success|Verified so far", v, re.I)], [said, shown])
+        r"has finished|run finished|status is completed|All 2 steps finished|the steps finished|verified success|" + CREDITED, v, re.I)], [said, shown])
 
     # The app is back. The finished change can't be asked for again, and nothing continues until an administrator asks.
     where = "SELECT id::text, status, error_code FROM workflow_steps WHERE run_id=%s ORDER BY step_index"
@@ -1568,7 +1569,7 @@ def goal_partial(stack: Stack) -> None:
           and done["writes"] == [4] and done["receipts"] == [("completed", True)]
           and done["reads"] == [4242] and seen["retried_in_web"]["posts"] == 1, [done, seen["retried_in_web"]])
     check("it_kept_its_inputs_and_its_approval", stored() == started and done["approvals"] == [case["reviewer"]["id"]], done["approvals"])
-    check("every_surface_says_it_finished", OUTCOME in done["voice"] and "approval status is approved" in pages(done)["chat"]
+    check("every_surface_says_it_finished", OUTCOME in done["voice"] and CHAT_APPROVED in pages(done)["chat"]
           and all("Run finished" in done["web"][r]["goal"] and "All 2 steps finished." in done["web"][r]["run"] for r in ("reviewer", "requester"))
           and not any(PARTLY in text for text in pages(done).values()), pages(done))
 
@@ -1605,7 +1606,7 @@ def outsider_reads(case: dict, who: dict, own: dict, run: str) -> dict:
 def learns_nothing(case: dict, seen: dict, run: str) -> list:
     """Every answer that names the other workspace's run, what the action does, or how it stands. The Goal's ID and words are the asker's own."""
     def leaks(text: str) -> bool:
-        return any(word in text for word in (run, case["org"], case["connector"], RUN_NAME, WAITING, CHAT_WAITING))
+        return any(word in text for word in (run, case["org"], case["connector"], RUN_NAME, WAITING, MODEL_SAID))
     def body(name: str, text: str) -> str:
         """A partner's own log names the client it is linked to. Only that entry is set aside; the rest of the log is read."""
         if name != "read_audit" or seen["api"][name]["status"] != 200:
@@ -1664,7 +1665,7 @@ def outsider(stack: Stack) -> None:
           for who in ("stranger", "reviewer") for p in web[who]["pages"].values()), web)
     chats = {who: web[who]["chat"]["shown"] for who in ("stranger", "reviewer")}
     check("chat_looked_it_up_and_said_it_is_not_there", all(NO_SUCH_GOAL in shown and not any(
-          word in shown for word in (run, RUN_NAME, WAITING, CHAT_WAITING)) for shown in chats.values()), chats)
+          word in shown for word in (run, RUN_NAME, WAITING, MODEL_SAID)) for shown in chats.values()), chats)
     check("their_own_goal_opens", OWN_GOAL in web["stranger"]["own"]["main"], web["stranger"]["own"])
     check("still_waiting_for_the_right_person", not untouched(case, run) and not [a for a in audit_of(case) if a["actor"] == stranger["id"]],
           [untouched(case, run), audit_of(case)])
@@ -1716,7 +1717,8 @@ def customer(stack: Stack) -> None:
     completes("customer", done, None)
     before = done["web"]["requester"]["goal"]
     check("a_finished_run_is_not_called_a_result", "Not yet verified" in before and "Not verified yet" in before
-          and "Verified so far" not in pages(done)["chat"], [before, pages(done)["chat"], done["voice"]])
+          and "I don't have an independent measurement of SLA compliance yet" in pages(done)["chat"]
+          and not any(re.search(CREDITED, text) for text in (pages(done)["chat"], done["voice"])), [before, pages(done)["chat"], done["voice"]])
 
     early = stack.measure(case["org"], 1)
     check("nothing_is_measured_too_early", not early.get("verified"), early)
@@ -1735,7 +1737,7 @@ def customer(stack: Stack) -> None:
     goal_pages = [said["web"][r]["goal"] for r in ("reviewer", "requester")]
     check("web_shows_the_measured_result", all("100%" in g and "of 95%" in g and "Not yet verified\nof 95%" not in g for g in goal_pages), goal_pages)
     check("the_run_is_credited_with_its_verified_results", all("Evidence unavailable" not in g and re.search(r"\nVerified\n1\n", g) for g in goal_pages), goal_pages)
-    check("chat_says_the_measured_result", "Verified so far: 100" in said["web"]["requester"]["chat"]["shown"] and "95" in said["web"]["requester"]["chat"]["shown"],
+    check("chat_says_the_measured_result", "100 percent" in said["web"]["requester"]["chat"]["shown"] and "95 percent" in said["web"]["requester"]["chat"]["shown"],
           said["web"]["requester"]["chat"])
     check("voice_says_the_measured_result", "100 percent" in voice, voice)
     check("still_one_run_one_write_one_receipt", len(runs_of(case)) == 1 and len(fixture()["writes"]) == 1

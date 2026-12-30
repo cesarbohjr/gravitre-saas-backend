@@ -1,6 +1,6 @@
 # M2-16a: automated accessibility checks (axe, keyboard focus, and reflow at 320 px and 200% text) in three browser engines.
 # Local fixtures only: no backend, no hosted service. This is not a screen-reader test and doesn't stand in for one (M2-16b).
-# M3A candidate, fourth build: the Goal and Approvals pages ask the database fewer questions, and full memory cleanups are a little less rare. One build, every M3A proof (docs/delivery/m1-gap-ledger.md).
+# M3B and M3C, first build: a plain question about a Goal is answered from its record, Voice can open with one update if asked to, and Chat repeats fewer reads. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: M2 accessibility checks
 on:
   push:

@@ -365,3 +365,31 @@ def test_a_workspace_without_approvals_is_refused_either_way(world):
             except HTTPException as exc:
                 refused.append(exc.status_code)
     assert refused == [403, 403]
+
+
+def test_chat_reads_a_goal_with_fewer_questions_and_checks_membership_every_time(world, monkeypatch):
+    from contextlib import nullcontext
+
+    from app.services import objective_progress_read as progress
+
+    goal(world, 3)
+    world.put("environments", id=ENV, org_id=ORG, name="production")
+    world.put("organization_members", org_id=ORG, user_id=ME, role="member")
+    monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics", lambda *_a, **_k: {"metrics": []})
+
+    def read(which, actor=ME, org=ORG):
+        world.asked.clear()
+        found = progress.assistant_objective_progress(world.client, org_id=org, environment_name="production", actor_id=actor,
+                                                      conversation_id="c", turn_id="t", objective_id=which)
+        found["scope"].pop("readAt")
+        return found, len(world.asked)
+
+    for which in (GOAL, None):
+        with monkeypatch.context() as apart:
+            apart.setattr(progress, "asked_once", nullcontext)
+            before, many = read(which)
+        now, few = read(which)
+        assert now == before and "error" not in now and few < many
+    assert read(GOAL, YOU)[0]["refusal"] == read(GOAL, ME, OTHER)[0]["refusal"] == progress.ACTOR_NOT_AUTHORIZED
+    world.conn.execute("DELETE FROM organization_members")
+    assert read(GOAL)[0]["refusal"] == progress.ACTOR_NOT_AUTHORIZED

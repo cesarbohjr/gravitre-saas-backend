@@ -7,7 +7,7 @@
 # Second run with this: the first never searched by word, because the setting for it did not reach the server.
 # This time with production's Chat settings: every earlier run left the live Chat path off, and production has it on.
 # Now with 25 routed questions alone and 25 beside the busy workspace, enough for a p95 of each routing step; ten weren't.
-# M3A candidate, fourth build: the Goal and Approvals pages ask the database fewer questions, and full memory cleanups are a little less rare. One build, every M3A proof (docs/delivery/m1-gap-ledger.md).
+# M3B and M3C, first build: a plain question about a Goal is answered from its record, Voice can open with one update if asked to, and Chat repeats fewer reads. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: Speed scorecard
 on:
   push:
