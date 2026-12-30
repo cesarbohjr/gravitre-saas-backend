@@ -807,6 +807,9 @@ def joined(stack: Stack) -> None:
         checking = {"chat": chat.result(), "voice": voice.result()}
     checking["goal"] = call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"]).json()["linkedRecords"]["runs"]
     checking["stored"] = runs_of(case)[0]["status"]
+    checking["lists"] = {name: [(r["status"], r["stage"]) for r in call("GET", path, case["requester"], org=case["org"]).json()[key] if r["id"] == run]
+                         for name, path, key in (("runs", "/api/runs?limit=8", "runs"), ("activity", "/api/business-outcomes", "businessOutcomes"),
+                                                ("schedules", "/api/schedules", "items"))}
     time.sleep(6)  # The approver's page, already open, asks again by itself.
     http.post(f"{STUB}/_m2/hold", json={"armed": False})
     during["slow_s"] = round(time.time() - slow_from, 2)
@@ -814,7 +817,7 @@ def joined(stack: Stack) -> None:
         "is still running" in text and OUTCOME not in text for text in (during["chat"]["text"], during["voice"]["delivered"])), [status_during, during])
 
     check("while_the_change_is_checked_everyone_says_so", [(r["status"], r.get("stage")) for r in checking["goal"]] == [("running", "verifying")]
-          and all("is checking the result in the connected app" in text and OUTCOME not in text
+          and all(rows == [("running", "verifying")] for rows in checking["lists"].values()) and all("is checking the result in the connected app" in text and OUTCOME not in text
                   for text in (checking["chat"]["text"], checking["voice"]["delivered"])), checking)
 
     done = until("the run", 180, lambda: next((r for r in runs_of(case) if r["status"] in STOPPED), None))

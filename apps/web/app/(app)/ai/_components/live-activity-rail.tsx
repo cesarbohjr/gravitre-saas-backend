@@ -1,6 +1,6 @@
 "use client"
 
-import { plainLabel } from "@/lib/display-names"
+import { runStatusLabel } from "@/lib/runs/run-outcome-story"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import useSWR from "swr"
@@ -182,7 +182,7 @@ export function LiveActivityRail({
                     </div>
                     <div className="mt-1.5 flex items-center gap-1.5">
                       <Loader2 className="h-3 w-3 animate-spin text-info" aria-hidden />
-                      <span className="text-xs text-info">{plainLabel(run.status, "Running")}</span>
+                      <span className="text-xs text-info">{runStatusLabel(run.stage ?? run.status)}</span>
                     </div>
                   </Link>
                 </li>

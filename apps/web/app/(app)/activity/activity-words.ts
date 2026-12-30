@@ -20,7 +20,7 @@ const STATUS_WORDS: Record<string, string> = {
 /** The status in words. A rejection is stored as a cancelled run, so it's named for what happened. */
 export function statusWord(outcome: BusinessOutcomeDto): string {
   if (isRejected(outcome)) return "Rejected"
-  const status = low(outcome.status || outcome.lifecycleState)
+  const status = low(outcome.stage || outcome.status || outcome.lifecycleState)
   return STATUS_WORDS[status] ?? plainLabel(status)
 }
 

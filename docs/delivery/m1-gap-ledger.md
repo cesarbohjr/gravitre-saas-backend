@@ -4745,7 +4745,7 @@ interruptions: speech reported to silence p50 125, p95 166, worst 242; final wor
 p50 579, p95 675; connection lost to listening again worst 794 (10 samples). A green job here is not a pass for the 500 ms p50 useful-sound
 target, which this **misses**. The 300 ms p95 physical-device interruption check stays **NOT PASSED** (deferred).
 
-### The same words for each progress state · 2026-12-30 · IMPLEMENTED, CI pending (ninth build)
+### The same words for each progress state · 2026-12-30 · IMPLEMENTED, CI passed (ninth build)
 
 M3B asks for truthful progress in every state, on every surface. Three gaps were found and closed.
 
@@ -4773,7 +4773,7 @@ data and the approver's Run page, already open and not reloaded, all said the re
 run then finished with one change, one receipt and one charge. Queued is proved from stored rows in a real database, **not** with a run
 held in a real queue.
 
-**Still open.** Workflows, Schedules and Activity lists show the stored status, so a queued or checking run reads "Running" there. Whether a queued run
+**Still open** (the tenth build below closes the lists). Workflows, Schedules and Activity lists show the stored status, so a queued or checking run reads "Running" there. Whether a queued run
 waits on a busy app or on other work isn't told apart. If the worker stops mid-step, the last state stays shown until recovery acts on the
 run. "Gathering evidence" is a stage of a Chat turn, not of a run, and wasn't changed. No percentage or estimate was added.
 
@@ -4785,3 +4785,28 @@ The first commit isn't usable alone.
 reviewer started by this session, rejected the first version because it claimed these states from words alone; review 130
 accepted this one. After it, as it suggested, the stage read stopped loading step output, the test app sets its read hold before releasing
 the write, and this entry was corrected.
+
+**CI on `a7adb9d3` (tree `e424f000`): all six passed.** M2 Voice to Web 52751724136 (13 of 13; the joined job says "checking" in Chat, Voice, the
+Goal's data and the open Run page), backend regression 52751723969, web regression and build 52751724008, M2 accessibility 52751724061, static
+52751724098, startup 52751724053.
+
+### Queued and checking in the lists too · 2026-12-30 · IMPLEMENTED, CI pending (tenth build)
+
+Closes the lists the ninth build left open. Schedules, Activity, a workflow's own page and Chat's live activity list now use the same two stages, from
+the same rule. It is asked once for a whole list, in at most two reads, only when a listed run is running, and for at most 100 running runs with fewer than 1,000 steps
+between them; beyond that a run is only called running.
+The stage only changes what a run is called. It is still counted, grouped and filtered as running everywhere, so a queued run is found under "Running".
+The joined journey checks what the runs, Activity and Schedules pages are sent while the app's answer is held back; the pages' own wording is
+held by unit tests.
+
+**Web checks now start for far more web changes.** The web regression and build started only for some folders, so a change to Activity, Chat or the shared
+schedule rules could be pushed without it. It now starts for any change to the pages, components, hooks, shared rules, types or their tests, or the site's
+build settings.
+
+**Still open.** The small run bars on Workflows name the stored status in their tooltips. Queued isn't proved with a run held in a real queue.
+
+**Tests.** 3,468 web tests, 225 affected backend tests, 54 real-database tests, all 17 checks of the joined journey, types and static checks clean here.
+Review 131, by a separate AI reviewer started by this session, rejected the first version: on Schedules a queued run left "Running now", and no web
+regression would have run. Review 132 accepted this one.
+**NOT RUN on this build**, for the same reason as the ninth: `ch67-isolated-postgrest`, `m1-isolated-research-qualification`, `m1-s2-scenario`,
+`m1-unattended-adaptive` (held).

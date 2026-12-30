@@ -299,15 +299,30 @@ def test_a_running_run_says_when_it_is_queued_or_checking(world, steps, write, s
         world.put("workflow_steps", run_id=run, org_id=ORG, step_id=f"s{i}", step_index=i, status=status, started_at=started)
     if write:
         world.put("write_invoke_idempotency", org_id=write[0], authority_run_id=run, status=write[1], updated_at=write[2])
-    assert readback._stages(world.client, ORG, [{"id": run, "status": "running"}]) == ({run: stage} if stage else {})
+    assert readback.run_stages(world.client, ORG, [{"id": run, "status": "running"}]) == ({run: stage} if stage else {})
     world.asked.clear()
-    assert readback._stages(world.client, ORG, [{"id": run, "status": "completed"}]) == {} and not world.asked  # Nothing is read for the rest.
+    assert readback.run_stages(world.client, ORG, [{"id": run, "status": "completed"}]) == {} and not world.asked  # Nothing is read for the rest.
+
+
+def test_each_run_in_a_list_keeps_its_own_stage_and_the_list_is_read_once(world):
+    runs = {name: str(uuid4()) for name in ("queued", "checking", "later", "theirs", "done")}
+    for name, run in runs.items():
+        world.put("workflow_runs", id=run, org_id=ORG, workflow_id=FLOW, status="completed" if name == "done" else "running")
+        if name != "queued":
+            world.put("workflow_steps", run_id=run, org_id=ORG, step_id="s", step_index=0, status="running",
+                      started_at=NOW + timedelta(seconds=9) if name == "later" else NOW)
+    # After the first run's step began, but before its own: it belongs to an earlier step.
+    for name, org in (("checking", ORG), ("later", ORG), ("theirs", OTHER), ("done", ORG)):
+        world.put("write_invoke_idempotency", org_id=org, authority_run_id=runs[name], status="completed", updated_at=LATER)
+    world.asked.clear()
+    found = readback.run_stages(world.client, ORG, [{"id": r, "status": "completed" if n == "done" else "running"} for n, r in runs.items()])
+    assert found == {runs["queued"]: "queued", runs["checking"]: "verifying"} and len(world.asked) == 2
 
 
 def test_a_run_is_only_said_to_be_running_when_its_steps_cannot_be_read(world):
     world.conn.execute("REVOKE SELECT ON workflow_steps FROM reader")
     try:
-        assert readback._stages(world.client, ORG, [{"id": str(uuid4()), "status": "running"}]) == {}
+        assert readback.run_stages(world.client, ORG, [{"id": str(uuid4()), "status": "running"}]) == {}
     finally:
         world.conn.execute("GRANT SELECT ON workflow_steps TO reader")
 

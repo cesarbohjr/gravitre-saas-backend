@@ -165,15 +165,19 @@ def _task_run_items(
             )
         except Exception:  # noqa: BLE001
             return []
+    from app.services.objective_run_readback import run_stages
+
+    stages = run_stages(client, org_id, runs)
     items: list[dict[str, Any]] = []
     for run in runs:
+        stage = stages.get(str(run["id"]))
         wf_id = str(run.get("workflow_id") or "")
         run_status = str(run.get("status") or "pending")
         mapped = RUN_STATUS_TO_SCHEDULED.get(run_status, RUN_NEEDS_A_PERSON)
         wf_name = workflow_names.get(wf_id) or "workflow"
         # Prefix so blue task chips are not mistaken for purple workflow schedules.
         title = f"Run · {wf_name}"
-        subtitle_parts = [run_status.replace("_", " ")]
+        subtitle_parts = [(stage or run_status).replace("_", " ")]
         if run.get("run_type"):
             subtitle_parts.append(str(run["run_type"]))
         item: dict[str, Any] = {
@@ -184,6 +188,8 @@ def _task_run_items(
             "status": mapped,
             "workflowId": wf_id or None,
         }
+        if stage:
+            item["stage"] = stage  # What to call it. It stays with the running ones.
         if run.get("created_at"):
             item["startedAt"] = run.get("created_at")
         if run.get("completed_at"):

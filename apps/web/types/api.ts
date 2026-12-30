@@ -364,6 +364,8 @@ export interface ScheduledItem {
   title: string
   subtitle?: string
   status: ScheduledItemStatus
+  /** Task runs: what a running run is doing when it isn't carrying out a step. */
+  stage?: "queued" | "verifying" | null
   cron?: string
   nextRunAt?: string
   lastRunAt?: string

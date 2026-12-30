@@ -34,7 +34,7 @@ import {
   type ScheduleEditorInitial,
 } from "@/components/schedules/schedule-editor-dialog"
 import type { ScheduleOccurrence } from "@/lib/schedules"
-import { describeCron, formatDuration } from "@/lib/schedules"
+import { describeCron, formatDuration, itemStatusLabel } from "@/lib/schedules"
 import {
   canDeleteScheduleItem,
   canMoveScheduleItem,
@@ -49,7 +49,7 @@ import {
   scheduleMoveDescription,
   toDateTimeLocalValue,
 } from "@/lib/schedules/actions"
-import { KindBadge, formatDateTime, statusLabel, statusVariant } from "./shared"
+import { KindBadge, formatDateTime, statusVariant } from "./shared"
 
 export function ScheduleItemDialog({
   occurrence,
@@ -155,7 +155,7 @@ export function ScheduleItemDialog({
                 <div className="flex flex-wrap items-center gap-2">
                   <KindBadge kind={item.kind} />
                   <StatusBadge variant={statusVariant(item.status)} dot>
-                    {statusLabel(item.status)}
+                    {itemStatusLabel(item)}
                   </StatusBadge>
                   {item.scheduleType === "once" ? (
                     <StatusBadge variant="muted">One-time</StatusBadge>

@@ -5,8 +5,8 @@ import { cn } from "@/lib/utils"
 import { Illustration } from "@/components/gravitre/illustration"
 import { StatusBadge } from "@/components/gravitre/status-badge"
 import { CalendarClock, History } from "lucide-react"
-import { KIND_STYLES, type ScheduledItem } from "@/lib/schedules"
-import { KindBadge, formatDateTime, scheduleBoardStyle, statusLabel, statusVariant } from "./shared"
+import { KIND_STYLES, itemStatusLabel, type ScheduledItem } from "@/lib/schedules"
+import { KindBadge, formatDateTime, scheduleBoardStyle, statusVariant } from "./shared"
 
 export function ListView({
   items,
@@ -89,7 +89,7 @@ export function ListView({
 
                 <div className="flex items-center gap-2">
                   <StatusBadge variant={statusVariant(item.status)} dot>
-                    {statusLabel(item.status)}
+                    {itemStatusLabel(item)}
                   </StatusBadge>
                   {item.isSample && <StatusBadge variant="muted">Sample</StatusBadge>}
                 </div>

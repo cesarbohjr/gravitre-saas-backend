@@ -205,7 +205,7 @@ export default function WorkflowDetailPage({ params }: { params: Promise<{ id: s
                     {
                       label: "Latest run",
                       value: latestRun?.status
-                        ? runStatusLabel(String(latestRun.status))
+                        ? runStatusLabel(String(latestRun.stage ?? latestRun.status))
                         : latestLoading && !latestRuns ? null : latestRuns && !latestRun ? "No runs yet" : undefined,
                       tone: latestRun?.status === "completed" ? "green" : latestRun?.status === "failed" ? "red" : undefined,
                     },
@@ -404,7 +404,7 @@ export default function WorkflowDetailPage({ params }: { params: Promise<{ id: s
                       <div className="flex flex-wrap items-center gap-2">
                         {latestRun.status ? (
                           <StatusChip status={String(latestRun.status)}>
-                            {runStatusLabel(String(latestRun.status))}
+                            {runStatusLabel(String(latestRun.stage ?? latestRun.status))}
                           </StatusChip>
                         ) : null}
                         {latestRun.id ? (

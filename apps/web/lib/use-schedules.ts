@@ -38,6 +38,7 @@ function mapApiItem(item: ApiScheduledItem): ScheduledItem {
     title: item.title,
     subtitle: item.subtitle,
     status: item.status,
+    stage: item.stage,
     cron: item.cron,
     nextRunAt: item.nextRunAt,
     lastRunAt: item.lastRunAt,

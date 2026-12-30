@@ -40,6 +40,8 @@ export interface ScheduledItem {
   /** Secondary descriptor, e.g. cron description or status detail. */
   subtitle?: string
   status: ScheduleStatus
+  /** What to call a running run when it isn't carrying out a step. It is still counted and filtered as running. */
+  stage?: "queued" | "verifying" | null
   /** Raw cron expression for recurring workflow schedules. */
   cron?: string
   /** ISO timestamp of the next planned run, if known. */
@@ -287,6 +289,11 @@ const RUN_WORD: Record<string, string> = {
   dry_run: "Test run",
 }
 
+/** The item's state in words: a running run's stage when it is known. */
+export function itemStatusLabel(item: Pick<ScheduledItem, "status" | "stage">): string {
+  return item.stage ? RUN_STATUS_LABELS[item.stage] : STATUS_LABELS[item.status]
+}
+
 /** A run's status or type in plain words. */
 export function runWord(value: string | null | undefined): string {
   const key = (value ?? "").trim().toLowerCase().replace(/\s+/g, "_")
@@ -345,8 +352,9 @@ export function fromRun(run: Run): ScheduledItem {
     kind: "task",
     // Keep task titles distinct from purple "Workflow schedule" chips.
     title: `Run · ${name}`,
-    subtitle: [runWord(run.status), runWord(run.run_type)].filter(Boolean).join(" · ") || "Run",
+    subtitle: [runWord(run.stage ?? run.status), runWord(run.run_type)].filter(Boolean).join(" · ") || "Run",
     status: mapRunStatus(run.status),
+    stage: run.stage,
     startedAt: started,
     completedAt: completed,
     lastRunAt: completed || started,
@@ -355,7 +363,7 @@ export function fromRun(run: Run): ScheduledItem {
     durationMs: run.duration_ms ?? run.durationMs,
     error: run.error_message || run.errorMessage || run.error,
     meta: {
-      Status: runWord(run.status) || undefined,
+      Status: runWord(run.stage ?? run.status) || undefined,
       "Triggered by": runStarter(run),
       "Records processed": run.records_processed ?? run.recordsProcessed,
       Duration: formatDuration(run.duration_ms ?? run.durationMs) ?? undefined,

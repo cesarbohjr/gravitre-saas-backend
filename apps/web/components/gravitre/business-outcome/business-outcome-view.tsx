@@ -31,6 +31,8 @@ export type BusinessOutcomeDto = {
   /** Sent by the list endpoint; missing when the name could not be read. */
   workflowName?: string | null
   requestedByName?: string | null
+  /** Sent by the list endpoint: what a running run is doing when it isn't carrying out a step. */
+  stage?: "queued" | "verifying" | null
   id: string
   orgId?: string
   kind?: string

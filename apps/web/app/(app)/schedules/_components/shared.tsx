@@ -1,7 +1,7 @@
 "use client"
 
 import { cn } from "@/lib/utils"
-import { KIND_STYLES, STATUS_LABELS, type ScheduleKind, type ScheduleStatus } from "@/lib/schedules"
+import { KIND_STYLES, type ScheduleKind, type ScheduleStatus } from "@/lib/schedules"
 
 /**
  * Fixed desktop board height shared by Calendar (month/week/day), Gantt, and List
@@ -63,10 +63,6 @@ const STATUS_VARIANT: Record<ScheduleStatus, "success" | "warning" | "error" | "
 
 export function statusVariant(status: ScheduleStatus) {
   return STATUS_VARIANT[status]
-}
-
-export function statusLabel(status: ScheduleStatus) {
-  return STATUS_LABELS[status]
 }
 
 /** Legend explaining the color coding. Prefer nowrap + parent overflow-x-auto. */

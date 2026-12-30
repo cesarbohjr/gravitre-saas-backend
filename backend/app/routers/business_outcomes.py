@@ -65,6 +65,11 @@ def list_business_outcomes(
         if lifecycle_state and dto.get("lifecycleState") != lifecycle_state:
             continue
         items.append(dto)
+    from app.services.objective_run_readback import run_stages
+
+    stages = run_stages(client, org_id, items)
+    for item in items:
+        item["stage"] = stages.get(str(item.get("id")))
     _name_outcomes(client, org_id, items, {str(row["id"]): row for row in rows})
     return {"businessOutcomes": items, "count": len(items)}
 

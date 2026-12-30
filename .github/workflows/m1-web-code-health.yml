@@ -11,21 +11,18 @@ on:
       - 'apps/web/package.json'
       - 'apps/web/pnpm-lock.yaml'
       - 'apps/web/fonts/geist.ts'
+      - 'apps/web/proxy.ts'
+      - 'apps/web/next.config.mjs'
+      - 'apps/web/vitest.config.ts'
+      - 'apps/web/tsconfig.json'
       - 'apps/web/fonts/geist/**'
-      # Include the signed Goal surfaces and the shared response types they consume.
-      - 'apps/web/app/(app)/goals/**'
-      - 'apps/web/components/goals/**'
-      - 'apps/web/lib/goals/**'
-      # Run and schedule pages, and the wording a stopped run shows.
-      - 'apps/web/app/(app)/runs/**'
-      - 'apps/web/app/(app)/schedules/**'
-      - 'apps/web/lib/runs/**'
-      - 'apps/web/lib/api.ts'
-      - 'apps/web/__tests__/goals/**'
-      # These tests read evidence only this job makes, so a change to them has to run here.
-      - 'apps/web/__tests__/gravitre/**'
-      # What an approver sees before deciding.
-      - 'apps/web/components/approvals/**'
+      # Every page, component and shared rule, and their tests: a change to any of them runs the web tests and build.
+      - 'apps/web/app/**'
+      - 'apps/web/components/**'
+      - 'apps/web/hooks/**'
+      - 'apps/web/lib/**'
+      - 'apps/web/types/**'
+      - 'apps/web/__tests__/**'
 permissions:
   contents: read
 concurrency:

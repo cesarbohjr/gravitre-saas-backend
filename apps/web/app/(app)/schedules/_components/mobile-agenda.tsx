@@ -10,6 +10,7 @@ import {
   KIND_STYLES,
   kindColorVar,
   type ScheduleOccurrence,
+  itemStatusLabel,
 } from "@/lib/schedules"
 import {
   addDays,
@@ -17,7 +18,6 @@ import {
   isSameDay,
   startOfMonth,
   startOfWeek,
-  statusLabel,
   statusVariant,
 } from "./shared"
 
@@ -284,7 +284,7 @@ export function MobileAgenda({
                         </span>
                       )}
                     </div>
-                    {occurrence.item.subtitle && occurrence.item.subtitle !== statusLabel(occurrence.item.status) && (
+                    {occurrence.item.subtitle && occurrence.item.subtitle !== itemStatusLabel(occurrence.item) && (
                       <p className="mt-1 break-words text-xs text-muted-foreground">
                         {occurrence.item.subtitle}
                       </p>
@@ -293,7 +293,7 @@ export function MobileAgenda({
                       {/* A projected slot has not run, so it must not inherit the schedule's last-run state. */}
                       {!occurrence.projected ? (
                         <StatusBadge variant={statusVariant(occurrence.item.status)} dot>
-                          {statusLabel(occurrence.item.status)}
+                          {itemStatusLabel(occurrence.item)}
                         </StatusBadge>
                       ) : !past ? (
                         <StatusBadge variant="muted" dot>

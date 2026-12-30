@@ -6,7 +6,7 @@
  * Projected schedule fires are only shown in the future: a fire time that has
  * passed shows up as the run it produced, never twice.
  */
-import { buildOccurrences, formatDuration, type ScheduleOccurrence, type ScheduledItem } from "@/lib/schedules"
+import { buildOccurrences, formatDuration, itemStatusLabel, type ScheduleOccurrence, type ScheduledItem } from "@/lib/schedules"
 
 export type RunState = "running" | "scheduled" | "attention" | "failed" | "completed"
 
@@ -176,5 +176,6 @@ export function agendaLine(entry: CalendarEntry): string {
     return subtitle ?? label
   }
   if (entry.state === "attention") return (entry.occurrence.item.subtitle ?? "").split(" · ")[0] || label
+  if (entry.occurrence.item.stage) return itemStatusLabel(entry.occurrence.item)
   return duration ? `${label} · ${duration}` : label
 }
