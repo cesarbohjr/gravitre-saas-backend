@@ -32,7 +32,7 @@ async def test_perception_survives_shortcuts_and_respects_org_setting(monkeypatc
     _, sentiment, result = await perceive_turn("org-1", "I am confused", history,
         settings=settings, client=client, spoken_mode=spoken)
     dialogue.assert_awaited_once_with("org-1", settings, client=client)
-    understanding.assert_awaited_once_with("I am confused", history, "org-1", spoken_mode=spoken)
+    understanding.assert_awaited_once_with("I am confused", history, "org-1", spoken_mode=spoken, goal_from_model=False)
     assert result["already_known_from_history"] == ["it"]
     # Founder privacy decision: neither text nor spoken workspace turns
     # analyze employee sentiment, even if org-level customer tone is enabled.

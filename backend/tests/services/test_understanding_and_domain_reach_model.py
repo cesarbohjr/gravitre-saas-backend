@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import json
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.services import contextual_understanding_service as cus
@@ -202,6 +205,22 @@ async def test_understand_text_mode_still_calls_model_extract(strict, monkeypatc
 
     assert router.completions == 1, "text mode must be unaffected by the voice fix"
     assert out.get("goal") == "model goal for text"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", [True, False])
+async def test_a_conversation_turn_does_not_wait_for_a_restated_goal(strict, monkeypatch, spoken):
+    """Nothing routed on it, and the model that answers reads the message itself. The domain is still classified."""
+    router = strict(json.dumps({"goal": "not used"}))
+    domain = AsyncMock(return_value={"department_key": "support"})
+    monkeypatch.setattr(dis, "get_domain_intelligence_service", lambda *a, **k: SimpleNamespace(classify=domain))
+    monkeypatch.setattr("app.services.chat_dialogue_settings.load_chat_dialogue_settings", AsyncMock(return_value={}))
+
+    _, _, out = await cus.perceive_turn("org-1", LONG_STATEMENT, [], settings=_settings(), client=object(), spoken_mode=spoken)
+
+    assert router.completions == 0 and out["model_attempted"] is False
+    domain.assert_awaited_once()
+    assert out["domain"] == {"department_key": "support"}
 
 
 # --------------------------------------------------------------------------

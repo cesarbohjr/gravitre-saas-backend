@@ -47,7 +47,7 @@ async def perceive_turn(
         enabled=dialogue.get("sentiment_detection_enabled", True),
     )
     understanding = await get_contextual_understanding_service(settings).understand(
-        message, history, org_id, spoken_mode=spoken_mode,
+        message, history, org_id, spoken_mode=spoken_mode, goal_from_model=False,
     )
     return dialogue, sentiment, understanding
 
@@ -65,6 +65,7 @@ class ContextualUnderstandingService:
         org_id: str,
         *,
         spoken_mode: bool = False,
+        goal_from_model: bool = True,
     ) -> dict[str, Any]:
         entities = self._extract_entities_rule_based(message)
         temporal = self._extract_temporal(message)
@@ -81,8 +82,12 @@ class ContextualUnderstandingService:
         # before CognitiveTurnKernel/the final answer call, adding real seconds to
         # every spoken turn long enough to trigger it (>8 words). Rule-based goal
         # inference already runs above; for spoken_mode, accept that fallback
-        # instead of paying a second model call. Text chat is unaffected.
-        if not goal and len(message.split()) > 8 and not spoken_mode:
+        # instead of paying a second model call.
+        #
+        # A conversation turn passes goal_from_model=False in text too. There, the
+        # restated goal only reached the prompt of a model that reads the message
+        # itself, and nothing routed on it, yet every reply waited for it.
+        if not goal and len(message.split()) > 8 and not spoken_mode and goal_from_model:
             model_attempted = True
             extracted = await self._model_extract(message, entities, temporal)
             goal = extracted.get("goal")
