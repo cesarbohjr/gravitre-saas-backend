@@ -54,6 +54,10 @@ def read_run_history(client: Any, *, org_id: str, environment_name: str, workflo
     return rows, any(str(row.get("id")) not in seen for row in probe)
 
 
+# A run that is waiting, or was stopped or refused, says nothing about success.
+FINISHED_RUN_STATUSES = frozenset({"completed", "partial_success", "verification_inconclusive", "flagged_for_review", "failed"})
+
+
 def summarize_runs(rows: Iterable[dict[str, Any]], *, recent_limit: int = RECENT_RUN_LIMIT) -> dict[str, dict[str, Any]]:
     """Fold run rows into one summary per workflow id.
 
@@ -75,6 +79,7 @@ def summarize_runs(rows: Iterable[dict[str, Any]], *, recent_limit: int = RECENT
             {
                 "count": 0,
                 "completed": 0,
+                "finished": 0,
                 "lastRun": None,
                 "lastRunStatus": None,
                 "isRunning": False,
@@ -84,6 +89,8 @@ def summarize_runs(rows: Iterable[dict[str, Any]], *, recent_limit: int = RECENT
         summary["count"] += 1
         if status == "completed":
             summary["completed"] += 1
+        if status in FINISHED_RUN_STATUSES:
+            summary["finished"] += 1
         if summary["lastRun"] is None:
             summary["lastRun"] = row.get("created_at")
             summary["lastRunStatus"] = status or None

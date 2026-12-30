@@ -125,3 +125,10 @@ def test_run_history_exactly_at_ceiling_is_complete_and_past_it_is_not(monkeypat
     assert (len(exact[0]), exact[1]) == (30, False)
     over = workflow_fleet.read_run_history(_PagedRuns(_rows(31)), org_id="o", environment_name="production", workflow_ids=["wf-1"])
     assert (len(over[0]), over[1]) == (30, True)
+
+
+def test_only_finished_runs_say_anything_about_success():
+    rows = [{"workflow_id": "wf-1", "status": status, "created_at": f"2026-10-0{day}T08:00:00+00:00"}
+            for day, status in enumerate(["completed", "failed", "pending_approval", "cancelled", "rejected", "running"], start=1)]
+    summary = summarize_runs(rows)["wf-1"]
+    assert (summary["count"], summary["finished"], summary["completed"]) == (6, 2, 1)

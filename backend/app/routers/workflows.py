@@ -5577,7 +5577,8 @@ def list_workflows_route(
         if stored_rate is not None:
             success_rate: float | None = float(stored_rate or 0)
         elif derived_complete:
-            success_rate = round((int(runs.get("completed") or 0) / count) * 100, 2) if count else 0
+            finished = int(runs.get("finished") or 0)
+            success_rate = round((int(runs.get("completed") or 0) / finished) * 100, 2) if finished else (None if count else 0)
         else:
             success_rate = None
         run_count = stored_count if stored_count is not None else count
