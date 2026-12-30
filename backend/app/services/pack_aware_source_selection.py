@@ -115,7 +115,7 @@ def _fetch_signals(
     try:
         q = (
             client.table("external_signals")
-            .select("id, vendor, title, summary, signal_type, payload, detected_at, observed_at")
+            .select("id, vendor, title, signal_type, payload, detected_at")
             .eq("org_id", org_id)
             .order("detected_at", desc=True)
             .limit(_MAX_SIGNALS_PER_VENDOR * max(len(vendors), 1))

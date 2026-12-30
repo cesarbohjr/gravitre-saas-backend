@@ -136,7 +136,7 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
   const [testResult, setTestResult] = useState<Awaited<ReturnType<typeof sourcesApi.testConnection>> | null>(null)
   const [testError, setTestError] = useState<string | null>(null)
 
-  const { data: typesPayload, isLoading: typesLoading } = useSWR(
+  const { data: typesPayload, isLoading: typesLoading, error: typesError } = useSWR(
     open ? "/api/sources/types" : null,
     apiFetcher,
     { revalidateOnFocus: false }
@@ -154,12 +154,14 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
 
   const types = useMemo(() => {
     const raw = (typesPayload as { types?: DataSourceTypeDefinition[] } | undefined)?.types ?? []
-    return raw.filter((type) => {
+    const shown = raw.filter((type) => {
       if (category && type.category !== category) return false
       if (!search.trim()) return true
       const q = search.trim().toLowerCase()
       return type.name.toLowerCase().includes(q) || type.id.includes(q)
     })
+    // What can be added comes first; the rest stay listed so a search still finds them.
+    return [...shown.filter((type) => type.canConnect !== false), ...shown.filter((type) => type.canConnect === false)]
   }, [typesPayload, category, search])
 
   const categories = (typesPayload as { categories?: Array<{ id: string; label: string }> } | undefined)
@@ -198,8 +200,13 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
     if (!initialTypeId || preselectedRef.current === initialTypeId || !allTypes) return
     const match = allTypes.find((type) => type.id === initialTypeId)
     preselectedRef.current = initialTypeId
-    if (match) handleSelectType(match)
+    if (match && match.canConnect !== false) handleSelectType(match)
   }, [open, initialTypeId, allTypes])
+
+  /** Required details still empty, by name. A connection string stands in for the separate ones. */
+  const missing = (selectedType?.connectionFields ?? [])
+    .filter((field) => field.required && !(typeof config.connection_string === "string" && config.connection_string.trim()) && !String(config[field.key] ?? "").trim())
+    .map((field) => field.label)
 
   const handleTest = async () => {
     if (!selectedType) return
@@ -260,14 +267,15 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
         </div>
 
         {step === 1 && (
-          <div className="space-y-4">
+          <div className="space-y-4 px-5 pb-5">
             <div className="flex flex-col gap-3 sm:flex-row">
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search 50+ data sources..."
+                  placeholder="Search data sources"
+                  aria-label="Search data sources"
                   className="w-full rounded-md border border-border bg-secondary py-2 pl-9 pr-3 text-sm"
                 />
               </div>
@@ -300,9 +308,14 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
             </div>
 
             {typesLoading ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              <div role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden />
+                Loading data sources…
               </div>
+            ) : typesError ? (
+              <p role="alert" className="py-12 text-center text-sm text-danger-text">The list couldn&apos;t load. Close this and try again.</p>
+            ) : types.length === 0 ? (
+              <p role="status" className="py-12 text-center text-sm text-muted-foreground">Nothing matches your search.</p>
             ) : (
               <div className="grid max-h-[420px] grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3">
                 {types.map((type) => {
@@ -314,7 +327,8 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
                       key={type.id}
                       type="button"
                       onClick={() => handleSelectType(type)}
-                      className="flex items-center gap-3 rounded-[8px] border border-border bg-card p-3 text-left transition-colors hover:border-[color:var(--g-emerald)]/30 hover:bg-[color:var(--g-surface-2)]"
+                      disabled={type.canConnect === false}
+                      className="disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border disabled:hover:bg-card flex items-center gap-3 rounded-[8px] border border-border bg-card p-3 text-left transition-colors hover:border-[color:var(--g-emerald)]/30 hover:bg-[color:var(--g-surface-2)]"
                     >
                       <ConnectorIcon
                         vendor={useBrandLogo ? vendorKey : undefined}
@@ -329,7 +343,7 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
                       />
                       <div className="min-w-0">
                         <span className="block truncate text-sm font-medium text-foreground">{type.name}</span>
-                        <span className="block truncate text-[10px] text-muted-foreground">{type.categoryLabel}</span>
+                        <span className="block truncate text-[10px] text-muted-foreground">{type.canConnect === false ? "Not available yet" : type.categoryLabel}</span>
                       </div>
                     </button>
                   )
@@ -340,7 +354,7 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
         )}
 
         {step === 2 && selectedType && (
-          <div className="space-y-4">
+          <div className="max-h-[70vh] space-y-4 overflow-y-auto px-5 pb-5">
             <div>
               <label htmlFor="source-source-name" className="text-xs font-medium text-muted-foreground">
                 Source name
@@ -398,11 +412,21 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
               )
             ))}
 
+            {missing.length || !sourceName.trim() ? (
+              <p id="source-missing" className="text-xs text-muted-foreground">
+                To continue, add: {[...(sourceName.trim() ? [] : ["Source name"]), ...missing].join(", ")}.
+              </p>
+            ) : null}
+
             <div className="flex justify-end gap-2 pt-4">
               <Button variant="outline" onClick={() => setStep(1)}>
                 Back
               </Button>
-              <Button onClick={() => setStep(3)} disabled={!sourceName.trim()}>
+              <Button
+                onClick={() => setStep(3)}
+                disabled={!sourceName.trim() || missing.length > 0}
+                aria-describedby={missing.length || !sourceName.trim() ? "source-missing" : undefined}
+              >
                 Continue <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </div>
@@ -410,7 +434,7 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
         )}
 
         {step === 3 && (
-          <div className="space-y-4">
+          <div className="space-y-4 px-5 pb-5">
             {!testing && !testResult && !testError && (
               <div className="py-6 text-center">
                 <p className="mb-4 text-sm text-muted-foreground">
@@ -430,9 +454,9 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
               </div>
             )}
 
-            {testError && (
-              <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-center text-sm text-danger-text">
-                {testError}
+            {(testError || (testResult && !testResult.success)) && (
+              <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-center text-sm text-danger-text">
+                {testError ?? testResult?.message ?? "The connection test didn't pass."}
               </div>
             )}
 
@@ -446,7 +470,6 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
                   <p className="mt-1 text-xs text-muted-foreground">
                     Found {testResult.tables ?? 0} tables
                     {(testResult.records ?? 0) > 0 ? `, ~${testResult.records} records` : ""}
-                    {testResult.driverPending ? " (driver validation only)" : ""}
                   </p>
                 </div>
                 {testResult.suggestions?.length ? (
@@ -468,7 +491,7 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
               <Button variant="outline" onClick={() => setStep(2)}>
                 Back
               </Button>
-              {!testResult && !testing ? (
+              {(testError || (testResult && !testResult.success)) && !testing ? (
                 <Button variant="outline" onClick={() => void handleTest()}>
                   Retry test
                 </Button>

@@ -416,7 +416,8 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       )
     }
-    const purpose = (snake.purpose as string | undefined) ?? null
+    // An agent's description is its purpose: the table has no column of its own for it.
+    const purpose = (snake.purpose as string | undefined) ?? (snake.description as string | undefined) ?? null
     const role = (snake.role as string | undefined) ?? name
     const department = normalizeAgentDepartment(
       String(
@@ -487,7 +488,6 @@ export async function POST(request: NextRequest) {
       role,
       model: (snake.model as string | undefined) ?? "auto",
       department,
-      description: (snake.description as string | undefined) ?? purpose ?? null,
       icon,
       avatar_color: avatarColor,
       voice_profile: voiceProfile,

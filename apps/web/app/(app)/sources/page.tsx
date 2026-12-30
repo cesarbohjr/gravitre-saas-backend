@@ -45,14 +45,14 @@ const TABLE_FILTERS: Array<{ id: TableFilter; label: string }> = [
   { id: "errors", label: "Errors only" },
 ]
 
-/** The six systems the design offers; ids are source catalog type ids. */
+/** Six common systems, all ones Gravitre can connect to; ids are source catalog type ids. */
 const CONNECT_TILES: Array<{ typeId: string; name: string; kind: string; mono: string }> = [
-  { typeId: "snowflake", name: "Snowflake", kind: "Warehouse", mono: "SF" },
   { typeId: "bigquery", name: "BigQuery", kind: "Warehouse", mono: "BQ" },
   { typeId: "postgresql", name: "Postgres", kind: "Database", mono: "PG" },
-  { typeId: "redshift", name: "Redshift", kind: "Warehouse", mono: "RS" },
+  { typeId: "mysql", name: "MySQL", kind: "Database", mono: "MY" },
+  { typeId: "mongodb", name: "MongoDB", kind: "Database", mono: "MO" },
   { typeId: "google_sheets", name: "Google Sheets", kind: "Spreadsheet", mono: "GS" },
-  { typeId: "csv_upload", name: "File upload", kind: "CSV or Excel", mono: "CSV" },
+  { typeId: "hubspot", name: "HubSpot", kind: "CRM", mono: "HS" },
 ]
 
 const FILE_TYPES = new Set(["manual", "csv_upload", "csv", "parquet", "json_files", "jsonl", "file", "upload"])
@@ -97,6 +97,7 @@ function updatedLabel(at: number | null, now: number): string {
 }
 
 function statusLabel(source: Source): string {
+  if (source.canConnect === false) return "Can't connect yet"
   switch (source.status) {
     case "connected":
       return "Connected"

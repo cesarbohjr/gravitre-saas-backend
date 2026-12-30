@@ -47,7 +47,7 @@ class DepartmentSubagentService:
     def _get_agent(self, client: Any, org_id: str, agent_id: str) -> dict[str, Any]:
         rows = (
             client.table("agents")
-            .select("id,org_id,name,purpose,description,role,department,status,config,parent_agent_id")
+            .select("id,org_id,name,purpose,role,department,status,config,parent_agent_id")
             .eq("org_id", org_id)
             .eq("id", agent_id)
             .limit(1)
@@ -78,7 +78,7 @@ class DepartmentSubagentService:
             parent_id = frontier.pop(0)
             rows = (
                 client.table("agents")
-                .select("id,org_id,name,purpose,description,role,department,status,config,parent_agent_id")
+                .select("id,org_id,name,purpose,role,department,status,config,parent_agent_id")
                 .eq("org_id", org_id)
                 .eq("parent_agent_id", parent_id)
                 .order("created_at", desc=False)

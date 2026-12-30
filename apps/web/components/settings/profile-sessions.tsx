@@ -25,7 +25,7 @@ function sessionDevice(session: AuthSession): string {
 
 /** "Active sessions" card: GET /api/auth/sessions with revoke and sign out everywhere else. */
 export function ProfileSessions({ enabled }: { enabled: boolean }) {
-  const { data, error, isLoading, mutate } = useSWR<{ sessions: AuthSession[] }>(
+  const { data, error, isLoading, mutate } = useSWR<{ sessions: AuthSession[]; all_listed?: boolean }>(
     enabled ? SESSIONS_KEY : null,
     apiFetcher,
   )
@@ -34,6 +34,8 @@ export function ProfileSessions({ enabled }: { enabled: boolean }) {
   const [isRevokingAll, setIsRevokingAll] = useState(false)
   const sessions = Array.isArray(data?.sessions) ? data.sessions : []
   const others = sessions.filter((session) => !session.current)
+  // The server knows only this device: others may be signed in, so the button stays.
+  const othersUnknown = data?.all_listed === false
 
   const handleRevokeSession = async (session: AuthSession) => {
     setRevoking(session.id)
@@ -68,7 +70,7 @@ export function ProfileSessions({ enabled }: { enabled: boolean }) {
         <h3 id="profile-sessions">Active sessions</h3>
         {sessions.length > 0 ? (
           <SetPill tone="green" live>
-            {sessions.length} active
+            {othersUnknown ? "This device" : `${sessions.length} active`}
           </SetPill>
         ) : null}
       </div>
@@ -116,7 +118,12 @@ export function ProfileSessions({ enabled }: { enabled: boolean }) {
         </ul>
       )}
 
-      {others.length > 0 ? (
+      {othersUnknown ? (
+        <p className="gs-sub" style={{ marginTop: 12 }}>
+          Other devices can&apos;t be listed here, but you can still sign them out.
+        </p>
+      ) : null}
+      {others.length > 0 || othersUnknown ? (
         <button
           type="button"
           className="gs-btn line sm"
@@ -133,7 +140,7 @@ export function ProfileSessions({ enabled }: { enabled: boolean }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out all other sessions?</AlertDialogTitle>
             <AlertDialogDescription>
-              Every other browser and device signed in to your account is signed out. This device stays signed in.
+              Every other browser and device signed in to your account is signed out. It can take up to an hour. This device stays signed in.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

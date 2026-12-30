@@ -68,7 +68,7 @@ class OptimizationService:
         try:
             runs_resp = (
                 client.table("workflow_runs")
-                .select("id,status,error,last_error,duration_ms,created_at")
+                .select("id,status,duration_ms,created_at")
                 .eq("org_id", org_id)
                 .eq("workflow_id", workflow_id)
                 .limit(500)

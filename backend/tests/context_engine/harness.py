@@ -164,7 +164,7 @@ TABLES: dict[str, list[dict[str, Any]]] = {
         {"id": "wo-b", "org_id": ORG_B, "business_entity_id": "ent-b-acme", "title": "GLOBEX-WORK-ITEM",
          "status": "in_progress", "goal_id": None, "updated_at": _ago(1)},
     ],
-    "goals": [{"id": "goal-1", "org_id": ORG_A, "title": "Keep net revenue retention above 110%"}],
+    "goals": [{"id": "goal-1", "org_id": ORG_A, "objective": "Keep net revenue retention above 110%"}],
     "connectors": [
         {"org_id": ORG_A, "type": "hubspot", "vendor": "hubspot", "status": "active", "deleted_at": None},
         {"org_id": ORG_A, "type": "zendesk", "vendor": "zendesk", "status": "active", "deleted_at": _ago(1)},

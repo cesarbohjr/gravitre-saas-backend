@@ -1180,6 +1180,8 @@ export interface DataSourceTypeDefinition {
   driver: string
   connectionFields: DataSourceConnectionField[]
   oauthVendor?: string
+  /** False when this server can't connect to it yet. */
+  canConnect?: boolean
 }
 
 export interface DataSourceTypesResponse {

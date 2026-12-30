@@ -39,22 +39,22 @@ def node_reliability_for_workflow(
     if not run_ids:
         return {"workflowId": workflow_id, "nodes": [], "crossWorkflow": []}
 
-    # workflow_steps table (legacy) — step_key / name / status
+    # workflow_steps — step_id / step_name / status
     tallies: dict[str, dict[str, int]] = defaultdict(lambda: {"ok": 0, "fail": 0})
     labels: dict[str, str] = {}
     try:
         for rid in run_ids[:limit_runs]:
             steps = (
                 client.table("workflow_steps")
-                .select("id, step_key, name, status, error")
+                .select("id, step_id, step_name, status")
                 .eq("run_id", rid)
                 .execute()
             )
             for step in steps.data or []:
-                key = str(step.get("step_key") or step.get("id") or "")
+                key = str(step.get("step_id") or step.get("id") or "")
                 if not key:
                     continue
-                labels[key] = str(step.get("name") or key)
+                labels[key] = str(step.get("step_name") or key)
                 status = str(step.get("status") or "").lower()
                 if status in {"failed", "error"}:
                     tallies[key]["fail"] += 1

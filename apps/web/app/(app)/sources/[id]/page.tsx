@@ -226,7 +226,7 @@ export default function SourceDetailPage() {
             pills={
               <>
                 <HeroPill tone={status === "connected" ? "green" : status === "error" ? "red" : undefined}>
-                  {plainLabel(status)}
+                  {source.canConnect === false ? "Can't connect yet" : plainLabel(status)}
                 </HeroPill>
                 {environment ? <EnvironmentBadge environment={environment} /> : null}
                 {source.type ? (

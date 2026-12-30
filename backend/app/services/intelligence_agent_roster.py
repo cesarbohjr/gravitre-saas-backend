@@ -71,7 +71,7 @@ def load_canonical_agents(
     try:
         rows = (
             client.table("agents")
-            .select("id,name,role,department,status,description,purpose")
+            .select("id,name,role,department,status,purpose")
             .eq("org_id", org_id)
             .order("updated_at", desc=True)
             .limit(100)

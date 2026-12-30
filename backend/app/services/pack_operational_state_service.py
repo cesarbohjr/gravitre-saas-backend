@@ -35,9 +35,9 @@ def _recent_signals(client: Any, *, org_id: str, vendors: tuple[str, ...]) -> li
     try:
         query = (
             client.table("external_signals")
-            .select("id, vendor, title, summary, signal_type, observed_at")
+            .select("id, vendor, title, signal_type, detected_at")
             .eq("org_id", org_id)
-            .order("observed_at", desc=True)
+            .order("detected_at", desc=True)
             .limit(_MAX_SIGNALS)
         )
         if len(vendors) == 1:

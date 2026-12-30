@@ -247,7 +247,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     updatePayload.name = snakeBody.name.trim()
   }
   if (typeof snakeBody.description === "string") {
-    updatePayload.description = snakeBody.description
+    // Shown as the description, kept as the purpose: most databases have no other column for it.
+    updatePayload["description" in existing ? "description" : "purpose"] = snakeBody.description
   }
   if (typeof snakeBody.role === "string") {
     updatePayload.role = snakeBody.role

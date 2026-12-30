@@ -16,10 +16,18 @@ from app.config import Settings, get_settings
 from app.core.crypto import decrypt_value, encrypt_value, mask_value
 from app.core.errors import error_detail
 from app.core.logging import get_logger
-from app.data.connection_service import ConnectionTestError, config_from_encrypted_blob, discover_schema, run_connection_test
+from app.data.connection_service import (
+    ConnectionTestError,
+    can_connect,
+    cannot_connect_message,
+    config_from_encrypted_blob,
+    discover_schema,
+    run_connection_test,
+)
 from app.data.query_layer import natural_language_query, suggest_exploration_questions
 from app.data.source_registry import (
     CATEGORY_LABELS,
+    DATA_SOURCE_TYPES,
     list_source_types,
     serialize_connection_config,
     validate_connection_config,
@@ -122,12 +130,15 @@ def _serialize_source_row(
     else:
         record_count = 0
         type_id = None
+    reachable = not type_id or str(type_id).lower() not in DATA_SOURCE_TYPES or can_connect(str(type_id))
     return {
         "id": str(row["id"]),
         "name": row.get("name") or row.get("title") or "",
         "type": row.get("type"),
         "typeId": type_id,
-        "status": row.get("status") or "connected",
+        # One this server can't contact was never checked, whatever was saved.
+        "status": (row.get("status") or "connected") if reachable else "unknown",
+        "canConnect": reachable,
         "environment": row.get("environment") or environment_name,
         "tablesCount": row.get("tables_count") or metadata.get("tablesCount") if isinstance(metadata, dict) else 0,
         "recordCount": record_count,
@@ -153,7 +164,7 @@ def list_source_types_route(
     category: Annotated[str | None, Query(alias="category")] = None,
     search: Annotated[str | None, Query()] = None,
 ) -> dict:
-    items = list_source_types(category=category, search=search)  # type: ignore[arg-type]
+    items = [{**item, "canConnect": can_connect(item["id"])} for item in list_source_types(category=category, search=search)]  # type: ignore[arg-type]
     return {"types": items, "categories": [{"id": key, "label": label} for key, label in CATEGORY_LABELS.items()]}
 
 
@@ -398,6 +409,11 @@ def create_source_route(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=error_detail("; ".join(errors), "VALIDATION_ERROR"),
+        )
+    if not can_connect(type_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=error_detail(cannot_connect_message(type_id), "SOURCE_NOT_AVAILABLE"),
         )
     client = shared_service_client(settings, create_client)
     saas_errors = validate_saas_connector_link(

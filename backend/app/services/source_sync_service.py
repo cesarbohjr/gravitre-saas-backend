@@ -12,7 +12,7 @@ from app.core.db import shared_service_client
 from app.config import Settings
 from app.core.crypto import decrypt_value
 from app.core.logging import get_logger
-from app.data.connection_service import ConnectionTestError, config_from_encrypted_blob, discover_schema, run_connection_test
+from app.data.connection_service import ConnectionTestError, can_connect, cannot_connect_message, config_from_encrypted_blob, discover_schema, run_connection_test
 from app.data.source_registry import DATA_SOURCE_TYPES, get_source_type
 from app.workflows.audit import write_audit_event
 from app.core.safe_dict import safe_normalize_stored_dict
@@ -218,6 +218,9 @@ async def sync_source_row(
     type_id, config = load_source_config(settings, row)
     tables_count = int(metadata.get("tablesCount") or row.get("tables_count") or 0)
     record_count = int(metadata.get("recordCount") or 0)
+    if type_id in DATA_SOURCE_TYPES and not can_connect(type_id):
+        # Saved before these were refused. Nothing can be checked, so nothing is changed and nobody is alerted.
+        return {"success": False, "status": "unknown", "tables": tables_count, "records": record_count, "durationMs": 0, "error": cannot_connect_message(type_id)}
     status = "connected"
     before = str(row.get("status") or "")
     error_message: str | None = None

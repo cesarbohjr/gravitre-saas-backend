@@ -4,6 +4,8 @@ export interface Source {
   type: string
   category: "sql" | "nosql" | "warehouse"
   status: "connected" | "disconnected" | "error" | "syncing" | "unknown"
+  /** False when Gravitre can't connect to this kind yet, so it was never checked. */
+  canConnect?: boolean
   environment: "production" | "staging"
   lastSync: string
   lastSyncAt: number | null
@@ -143,6 +145,7 @@ export function normalizeSource(input: Record<string, unknown>): Source {
       status === "connected" || status === "disconnected" || status === "error" || status === "syncing"
         ? status
         : "unknown",
+    ...(input.canConnect === false ? { canConnect: false } : {}),
     environment: environment === "staging" ? "staging" : "production",
     lastSync: formatRelativeSync(rawLastSync),
     lastSyncAt: Number.isFinite(lastSyncMs) ? lastSyncMs : null,

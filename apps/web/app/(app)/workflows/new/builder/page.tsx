@@ -18,7 +18,7 @@ import { Illustration } from "@/components/gravitre/illustration"
 export default function NewWorkflowPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { user } = useAuth()
+  const { user, loading } = useAuth()
   const lock = useRef(false)
   const createdId = useRef<string | null>(null)
   const [name, setName] = useState("")
@@ -120,7 +120,7 @@ export default function NewWorkflowPage() {
                 />
               </div>
             </fieldset>
-            {!user ? (
+            {!user && !loading ? (
               <p role="status" className="text-sm text-muted-foreground">
                 Sign in to create a workflow.
               </p>

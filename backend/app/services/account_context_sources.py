@@ -180,8 +180,8 @@ def _read_work(client: Any, org_id: str, entity_id: str) -> list[dict[str, Any]]
 def _goal_titles(client: Any, org_id: str, goal_ids: list[str]) -> dict[str, str]:
     if not goal_ids:
         return {}
-    res = client.table("goals").select("id, title").eq("org_id", org_id).in_("id", goal_ids).execute()
-    return {str(g.get("id")): str(g.get("title") or "") for g in res.data or [] if isinstance(g, dict)}
+    res = client.table("goals").select("id, objective").eq("org_id", org_id).in_("id", goal_ids).execute()
+    return {str(g.get("id")): str(g.get("objective") or "") for g in res.data or [] if isinstance(g, dict)}
 
 
 def quote_sources(

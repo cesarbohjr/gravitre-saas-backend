@@ -2383,7 +2383,7 @@ class MesonService:
         try:
             resp = (
                 client.table("agents")
-                .select("id, name, status, role, department, capabilities, permissions, config, stats")
+                .select("id, name, status, role, department, capabilities, config, stats")
                 .eq("org_id", org_id)
                 .eq("id", entity_id)
                 .limit(1)

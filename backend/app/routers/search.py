@@ -309,7 +309,7 @@ async def search_route(
         try:
             run_query = (
                 client.table("workflow_runs")
-                .select("id, status, workflow_id, error, environment, created_at")
+                .select("id, status, workflow_id, error_message, environment, created_at")
                 .eq("org_id", org_id)
                 .eq("status", run_status)
             )
@@ -328,7 +328,7 @@ async def search_route(
                     entity_type="run",
                     title=f"Run {run.get('id')}",
                     description=f"Status: {run.get('status') or 'unknown'}",
-                    highlight=str(run.get("error") or run_status),
+                    highlight=str(run.get("error_message") or run_status),
                     url=f"/runs/{run.get('id')}",
                     metadata={"workflow_id": run.get("workflow_id"), "environment": run.get("environment")},
                     score_boost=0.2,

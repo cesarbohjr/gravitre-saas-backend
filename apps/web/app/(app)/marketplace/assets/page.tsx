@@ -559,8 +559,14 @@ function MarketplaceAssetsContent() {
               ) : null}
               <span className="flex-[1_1_20px]" />
               <span className="text-sm text-[color:var(--mp-muted)]">
-                <strong className="font-semibold text-[color:var(--mp-ink)]">{pageAssets.length}</strong> of {visibleAssets.length}{" "}
-                {visibleAssets.length === 1 ? "listing" : "listings"}
+                {data ? (
+                  <>
+                    <strong className="font-semibold text-[color:var(--mp-ink)]">{pageAssets.length}</strong> of {visibleAssets.length}{" "}
+                    {visibleAssets.length === 1 ? "listing" : "listings"}
+                  </>
+                ) : error ? null : (
+                  "Loading listings…"
+                )}
               </span>
               <label className="flex items-center gap-2 text-sm text-[color:var(--mp-muted)]">
                 Sort

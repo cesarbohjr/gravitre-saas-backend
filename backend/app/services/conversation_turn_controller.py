@@ -380,10 +380,10 @@ async def run_connector_turn(
         try:
             rows = (
                 client.table("conversation_messages")
-                .select("role, content")
+                .select("role, content, conversations!inner(org_id)")  # The workspace is on the conversation.
                 .eq("conversation_id", conversation_id)
-                .eq("org_id", org_id)
-                .order("created_at", desc=False)
+                .eq("conversations.org_id", org_id)
+                .order("created_at", desc=True)
                 .limit(48)
                 .execute()
                 .data
@@ -391,7 +391,7 @@ async def run_connector_turn(
             )
             turns = [
                 {"role": str(r.get("role") or ""), "content": str(r.get("content") or "")}
-                for r in rows
+                for r in reversed(rows)
                 if isinstance(r, dict)
             ]
         except Exception:  # noqa: BLE001

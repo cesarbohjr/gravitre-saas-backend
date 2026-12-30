@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from importlib.util import find_spec
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -303,7 +304,7 @@ async def _test_snowflake(config: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.to_thread(_run)
     except ConnectionTestError as exc:
         if exc.code == "DRIVER_MISSING":
-            return await _test_config_only("snowflake", config)
+            return _not_contacted("snowflake")
         raise
 
 
@@ -482,11 +483,31 @@ async def _test_redis(config: dict[str, Any]) -> dict[str, Any]:
         await client.aclose()
 
 
-async def _test_config_only(type_id: str, config: dict[str, Any]) -> dict[str, Any]:
-    spec = DATA_SOURCE_TYPES[type_id]
+_CONTACTED_TYPES = _POSTGRES_TYPES | _MYSQL_TYPES | frozenset(
+    {"mongodb", "bigquery", "rest_api", "graphql", "elasticsearch", "weaviate", "qdrant", "redis", "linear"}
+)
+
+
+def can_connect(type_id: str) -> bool:
+    """Whether this server really contacts this type. The others are only in the list, and are never called connected."""
+    normalized = type_id.strip().lower()
+    if normalized == "snowflake":  # Its driver is an extra that not every server has.
+        try:
+            return find_spec("snowflake.connector") is not None
+        except ModuleNotFoundError:
+            return False
+    return normalized in _CONTACTED_TYPES or (DATA_SOURCE_TYPES.get(normalized) or {}).get("driver") == "connector"
+
+
+def cannot_connect_message(type_id: str) -> str:
+    return f"Gravitre can't connect to {DATA_SOURCE_TYPES[type_id.strip().lower()]['name']} yet."
+
+
+def _not_contacted(type_id: str) -> dict[str, Any]:
+    """Nothing was contacted, so this is never a success."""
     return {
-        "success": True,
-        "message": f"{spec['name']} configuration validated (live driver: {spec['driver']})",
+        "success": False,
+        "message": cannot_connect_message(type_id),
         "tables": 0,
         "records": 0,
         "driverPending": True,
@@ -510,7 +531,7 @@ async def run_connection_test(
 
     if spec.get("driver") == "connector":
         if client is None or not org_id:
-            return await _test_config_only(normalized_id, payload)
+            return {**_not_contacted(normalized_id), "message": "Open a workspace to check this connector."}
         return await _test_saas_connector(
             normalized_id,
             payload,
@@ -563,7 +584,7 @@ async def run_connection_test(
             "records": 0,
         }
 
-    return await _test_config_only(normalized_id, payload)
+    return _not_contacted(normalized_id)
 
 
 async def discover_schema(type_id: str, config: dict[str, Any] | None) -> dict[str, Any]:

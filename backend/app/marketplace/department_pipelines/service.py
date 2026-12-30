@@ -69,7 +69,7 @@ class DepartmentPipelineService:
         try:
             rows = (
                 client.table("marketplace_installs")
-                .select("asset_slug, metadata")
+                .select("metadata")
                 .eq("org_id", org_id)
                 .execute()
                 .data
@@ -78,9 +78,6 @@ class DepartmentPipelineService:
         except Exception:  # noqa: BLE001
             return out
         for row in rows:
-            slug = str(row.get("asset_slug") or "").strip()
-            if slug:
-                out.add(slug)
             meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             for key in ("packId", "pack_id", "intelligencePackId"):
                 val = str(meta.get(key) or "").strip()

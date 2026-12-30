@@ -157,20 +157,14 @@ export default function NewAgentPage() {
     )
   }
 
-  const canProceed = () => {
-    switch (currentStep) {
-      case 1:
-        return (
-          agentPurpose.trim().length > 10 &&
-          agentName.trim().length > 0 &&
-          (!showVoiceConfigure || voiceProfileIsConfigured(voiceProfile))
-        )
-      case 2: return selectedCapabilities.length > 0 || customCapabilities.length > 0
-      case 3: return true
-      case 4: return true
-      case 5: return true
-      default: return false
-    }
+  /** What this step still needs, in words. Empty means it can go on. */
+  const missing: string[] = []
+  if (currentStep === 1) {
+    if (!agentName.trim()) missing.push("a name")
+    if (agentPurpose.trim().length <= 10) missing.push(agentPurpose.trim() ? "a little more about its tasks" : "its tasks")
+    if (showVoiceConfigure && !voiceProfileIsConfigured(voiceProfile)) missing.push("a voice")
+  } else if (currentStep === 2 && selectedCapabilities.length === 0 && customCapabilities.length === 0) {
+    missing.push("at least one skill")
   }
 
   const handleCreate = async () => {
@@ -755,6 +749,11 @@ export default function NewAgentPage() {
 
         {/* Footer. On a phone, the action-dock marker lifts the Ask Gravitre button clear of Back/Continue/Create. */}
         <div className="border-t border-divide px-[var(--np-page-pad-sm)] py-4 sm:px-[var(--np-page-pad)]" data-gravitre-mobile-action-dock>
+          {missing.length ? (
+            <p id="agent-step-missing" role="status" className="mx-auto mb-3 max-w-2xl text-right text-xs text-muted-foreground">
+              To continue, add {missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}` : missing[0]}.
+            </p>
+          ) : null}
           <div className="flex items-center justify-between max-w-2xl mx-auto">
             <Button
               variant="outline"
@@ -766,7 +765,8 @@ export default function NewAgentPage() {
             {currentStep < 5 ? (
               <Button
                 onClick={() => setCurrentStep(currentStep + 1)}
-                disabled={!canProceed()}
+                disabled={missing.length > 0}
+                aria-describedby={missing.length ? "agent-step-missing" : undefined}
                 className="gap-2"
               >
                 Continue

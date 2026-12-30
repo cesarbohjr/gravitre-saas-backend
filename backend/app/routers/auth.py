@@ -24,9 +24,11 @@ from app.core.org_state_cache import (
     org_tag,
     user_tag,
 )
+from app.core.logging import get_logger
 from app.core.supabase_response import response_error
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+logger = get_logger(__name__)
 
 
 class ProfilePreferences(BaseModel):
@@ -507,6 +509,7 @@ def list_sessions(
     except Exception:
         sessions = []
 
+    all_listed = bool(sessions)
     if not sessions:
         user_agent = request.headers.get("user-agent")
         sessions = [
@@ -520,7 +523,7 @@ def list_sessions(
                 "current": True,
             }
         ]
-    return {"sessions": sessions}
+    return {"sessions": sessions, "all_listed": all_listed}
 
 
 @router.delete("/sessions/{session_id}")
@@ -534,28 +537,36 @@ def revoke_session(
         client.schema("auth").table("sessions").delete().eq("id", session_id).eq(
             "user_id", current_user["user_id"]
         ).execute()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - never say it's signed out when it isn't
+        logger.warning("session_sign_out_failed error=%s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="That device couldn't be signed out on its own. Sign out all other sessions instead.",
+        ) from exc
     return {"ok": True}
 
 
 @router.post("/sessions/revoke-all")
 def revoke_all_sessions(
     request: Request,
-    current_user: Annotated[dict, Depends(get_current_user)],
+    _current_user: Annotated[dict, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
     """Sign out every other session; the session making the request stays signed in."""
     client = shared_service_client(settings, create_client)
-    current_session_id = _current_session_id(request, settings)
+    header = request.headers.get("authorization") or ""
     try:
-        query = client.schema("auth").table("sessions").delete().eq("user_id", current_user["user_id"])
-        if current_session_id:
-            query = query.neq("id", current_session_id)
-        query.execute()
-    except Exception:
-        pass
-    return {"ok": True, "kept_current": bool(current_session_id)}
+        if not header.lower().startswith("bearer "):
+            raise ValueError("no token")
+        # The sign-in service ends them itself, by this person's own token.
+        client.auth.admin.sign_out(header[7:].strip(), "others")
+    except Exception as exc:  # noqa: BLE001 - never say they're signed out when they aren't
+        logger.warning("other_sessions_sign_out_failed error=%s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Your other sessions couldn't be signed out. Try again.",
+        ) from exc
+    return {"ok": True, "kept_current": True}
 
 
 @router.delete("/avatar")

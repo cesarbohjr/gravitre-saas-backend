@@ -246,20 +246,33 @@ def test_sessions_mark_current_from_token_session_id(monkeypatch):
     assert result["sessions"][1]["user_agent"] == "UA2"
 
 
-def test_revoke_all_keeps_the_current_session(monkeypatch):
-    client = _Client(
-        {
-            "sessions": [
-                {"id": "s-other", "user_id": USER},
-                {"id": "s-mine", "user_id": USER},
-            ]
-        }
-    )
-    _use(monkeypatch, auth_router, client)
-    monkeypatch.setattr(auth_router, "decode_supabase_jwt", lambda *_a: {"session_id": "s-mine"})
+def test_signing_out_the_others_is_done_by_the_sign_in_service(monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr(auth_router, "shared_service_client", lambda *_a: client)
     result = auth_router.revoke_all_sessions(_request(), {"user_id": USER}, MagicMock())
     assert result == {"ok": True, "kept_current": True}
-    assert [s["id"] for s in client.store["sessions"]] == ["s-mine"]
+    client.auth.admin.sign_out.assert_called_once_with("tok", "others")
+
+
+def test_a_sign_out_that_failed_is_never_called_done(monkeypatch):
+    client = MagicMock()
+    client.auth.admin.sign_out.side_effect = RuntimeError("away")
+    client.schema.side_effect = RuntimeError("not reachable")
+    monkeypatch.setattr(auth_router, "shared_service_client", lambda *_a: client)
+    with pytest.raises(HTTPException) as every:
+        auth_router.revoke_all_sessions(_request(), {"user_id": USER}, MagicMock())
+    with pytest.raises(HTTPException) as one:
+        auth_router.revoke_session("s-other", {"user_id": USER}, MagicMock())
+    assert every.value.status_code == one.value.status_code == 503
+
+
+def test_a_list_that_could_not_be_read_says_it_is_not_all(monkeypatch):
+    client = MagicMock()
+    client.schema.side_effect = RuntimeError("not reachable")
+    monkeypatch.setattr(auth_router, "shared_service_client", lambda *_a: client)
+    monkeypatch.setattr(auth_router, "decode_supabase_jwt", lambda *_a: {"session_id": "s-mine"})
+    result = auth_router.list_sessions(_request(), {"user_id": USER}, MagicMock())
+    assert result["all_listed"] is False and [s["current"] for s in result["sessions"]] == [True]
 
 
 # ---------- organizations ----------

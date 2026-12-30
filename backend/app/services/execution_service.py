@@ -81,7 +81,7 @@ class ExecutionService:
         if definition is None:
             run_resp = (
                 client.table("workflow_runs")
-                .select("definition_snapshot,triggered_by,environment_name")
+                .select("definition_snapshot,triggered_by,environment")
                 .eq("id", run_id)
                 .eq("org_id", org_id)
                 .limit(1)
@@ -91,7 +91,7 @@ class ExecutionService:
                 row = run_resp.data[0]
                 definition = row.get("definition_snapshot") or definition
                 user_id = user_id or row.get("triggered_by")
-                environment_name = row.get("environment_name") or environment_name
+                environment_name = row.get("environment") or environment_name
 
         definition = resolve_executable_definition(
             client,

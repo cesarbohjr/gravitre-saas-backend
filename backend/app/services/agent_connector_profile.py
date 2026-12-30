@@ -136,8 +136,8 @@ def load_profile(client: Any, org_id: str, agent: dict[str, Any], *, environment
     resolve_profile(agent, org_id=org_id, connectors=[])
     # Fresh reads: no per-agent cache that can retain a revoked connection.
     try:
-        rows = (client.table("connectors").select("org_id,type,status,deleted_at,environment_name")
-                .eq("org_id", org_id).eq("environment_name", environment_name).execute().data or [])
+        rows = (client.table("connectors").select("org_id,type,status,deleted_at,environment")
+                .eq("org_id", org_id).eq("environment", environment_name).execute().data or [])
     except Exception:
         result = resolve_profile(agent, org_id=org_id, connectors=[])
         for row in result["recommendations"]:
