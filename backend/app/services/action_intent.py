@@ -42,6 +42,30 @@ def action_intent_text(message: str) -> str:
     return _QUOTED.sub(" ", ". ".join(actionable_clauses(message)))
 
 
+_PAST = (r"(?:did(?:n['’]?t)?|(?:was|were)(?:n['’]?t)?(?!\s+(?:just\s+)?(?:wondering|hoping|thinking))"
+         r"|(?:have|has|had)(?:n['’]?t)?\s+(?:you|we|i|they|he|she|it|this|that|anyone|someone|the\s+\w+\s+been))\b")
+# "How long ago did you make it?" has words before the verb. Before "was" they start a condition: "When a deal was won, create ..."
+_ASKS_ABOUT_PAST = re.compile(
+    r"^\W*(?:(?:and|so|but|ok(?:ay)?|wait|hey|hi|oh|um|also)\b\W*)*"
+    rf"(?:(?:how|why|when|where)(?:\s+exactly)?\s+|(?:how|why|when|where)\b[^.!?,]*?\b(?=did)|(?:what|who|which)\b[^.!?,]*?\b)?{_PAST}|^\W*who\s+(?:created|built|made|set\s+up)\b", re.I)
+_THEN_ASKS = re.compile(
+    r"(?:[,:–—]|\s-\s|\bif\s+not\b)\s*(?:(?:and|so|then|please|now|just|also|if\s+not|can\s+you|could\s+you)\b[,\s]*)*"
+    r"((?:create|build|make|set\s+up|stage|propose)\b.*)", re.I | re.S)
+_REALLY_ASKS = re.compile(r"\b(?:if\s+not|please|can\s+you|could\s+you)\b", re.I)
+
+
+def without_questions_about_past(message: str) -> str:
+    """"Did you create the assignment?" asks what happened. Only what is said besides it can ask for new work."""
+    kept = []
+    for part in _CLAUSE.split(message or ""):
+        if _ASKS_ABOUT_PAST.search(part):
+            then = _THEN_ASKS.search(part)  # "How did it go - create an assignment to ask Bob"
+            # "Did you create the assignment, and create the workflow?" is one question about both.
+            part = then.group(1) if then and (not part.rstrip().endswith("?") or _REALLY_ASKS.search(part)) else ""
+        kept.append(part)
+    return " ".join(filter(None, kept))
+
+
 def is_native_work_request(message: str) -> bool:
     """Explicit Gravitre work must never be fulfilled with a connected app fallback."""
     text = action_intent_text(message)

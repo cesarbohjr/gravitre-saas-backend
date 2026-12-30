@@ -30,6 +30,17 @@ describe("run outcome story", () => {
     expect(runExecutionLead("failed", steps("completed", "failed", "skipped"))).toBe(
       "Stopped when “Step 2” failed. 1 of 3 steps finished before that.",
     )
+    // An analysis the run can do without failed first; the change after it is what stopped the run.
+    const [read, analysis, change] = steps("completed", "failed", "failed")
+    expect(runExecutionLead("failed", [read, { ...analysis, optional: true }, change])).toBe(
+      "Stopped when “Step 3” failed. 1 of 3 steps finished before that.",
+    )
+    // Nothing else is marked as failed: the page doesn't know what stopped the run, and doesn't guess.
+    expect(runExecutionLead("failed", [read, { ...analysis, optional: true }])).toBe("The run failed. 1 of 2 steps finished.")
+    expect(runExecutionLead("verification_inconclusive", [read, { ...analysis, optional: true }])).toBe(
+      "1 of 2 steps finished. Gravitre couldn’t confirm the result.",
+    )
+    expect(runExecutionLead("completed", [read, { ...analysis, optional: true }])).toContain("carried on without it")
     for (const status of ["completed", "awaiting_approval", "rejected"]) {
       expect(runExecutionLead(status, steps("completed"))).not.toMatch(/verif/i)
     }

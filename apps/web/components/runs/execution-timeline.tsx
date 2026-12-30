@@ -55,6 +55,8 @@ export interface ExecutionStepView {
   startedAt: string
   logs?: string[]
   errorMessage?: string | null
+  /** An analysis the run carries on without. */
+  optional?: boolean
   inputSnapshot?: Record<string, unknown> | null
   outputSnapshot?: Record<string, unknown> | null
   isRetryable?: boolean

@@ -214,3 +214,26 @@ def test_configured_default_voice_is_respected():
     assert resolve_voice_id(_settings(elevenlabs_default_voice="josh"), None) == (
         "josh", _named_voices()["josh"]["id"]
     )
+
+
+@pytest.mark.parametrize("name,setting", [("sarah", "elevenlabs_voice_sarah"), ("eric", "elevenlabs_voice_eric")])
+def test_a_retiring_voice_saved_by_id_speaks_with_the_configured_replacement(name, setting):
+    from app.services.pipecat_voice.pipeline import resolve_voice_and_tts_model
+    from app.services.tier1_voice_service import resolve_voice_id
+
+    old, new = _named_voices()[name]["id"], "ReplacementVoice12345"
+    agent = {"voice_profile": {"voice_id": old}}
+    alias = {"voiceProfile": {"voice_id": old}}
+    for settings, spoken in ((_settings(), old), (_settings(**{setting: new}), new)):  # Nothing changes until the owner sets it.
+        assert resolve_voice_id(settings, old) == (old, spoken)  # Voice over HTTP, read aloud.
+        for saved in (agent, alias):
+            assert resolve_voice_and_tts_model(settings, agent=saved, voice_key=None)[0] == spoken  # Live Voice.
+    assert agent == {"voice_profile": {"voice_id": old}}  # The saved choice is kept.
+
+
+def test_a_voice_that_is_not_retiring_is_never_swapped_by_id():
+    from app.services.pipecat_voice.pipeline import resolve_voice_and_tts_model
+
+    changed = _settings(elevenlabs_voice_rachel="AnotherVoice12345", elevenlabs_voice_sarah="ReplacementVoice12345")
+    for saved in (_named_voices()["rachel"]["id"], "AbC123def456GHI789"):
+        assert resolve_voice_and_tts_model(changed, agent={"voice_profile": {"voice_id": saved}}, voice_key=None)[0] == saved

@@ -9,7 +9,7 @@ import { plainLabel } from "@/lib/display-names"
 
 export type StoryTone = "green" | "amber" | "red" | "neutral"
 
-export type StoryStep = { name: string; status: string }
+export type StoryStep = { name: string; status: string; /** The run carries on without it. */ optional?: boolean }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
@@ -80,7 +80,10 @@ export function runExecutionLead(status: string, rows: StoryStep[]): string {
   const finished = steps.filter((s) => isDone(s.status)).length
   const skipped = steps.filter((s) => s.status.toLowerCase() === "skipped").length
   const waitingOn = steps.find((s) => ["awaiting_approval", "pending_approval"].includes(s.status.toLowerCase()))
-  const failedStep = steps.find((s) => ["failed", "error"].includes(s.status.toLowerCase()))
+  // A run carries on past an analysis it can do without, so that isn't what stopped it.
+  const failed = steps.filter((s) => ["failed", "error"].includes(s.status.toLowerCase()))
+  const stoppedAt = failed.find((s) => !s.optional)
+  const failedStep = stoppedAt ?? failed[0]
 
   /** Only says the steps finished when every one of them did. */
   const stepsDone = !total ? "" : finished === total ? `All ${plural(total, "step")} finished. ` : `${finished} of ${plural(total, "step")} finished. `
@@ -107,8 +110,8 @@ export function runExecutionLead(status: string, rows: StoryStep[]): string {
         ? `The approval was rejected, so the run stopped. ${plural(skipped, "later step")} ${skipped === 1 ? "was" : "were"} skipped.`
         : "The approval was rejected, so the run stopped."
     case "failed":
-      return failedStep
-        ? `Stopped when “${failedStep.name}” failed. ${finished} of ${plural(total, "step")} finished before that.`
+      return stoppedAt
+        ? `Stopped when “${stoppedAt.name}” failed. ${finished} of ${plural(total, "step")} finished before that.`
         : `The run failed. ${finished} of ${plural(total, "step")} finished.`
     case "cancelled":
       return `The run was cancelled. ${finished} of ${plural(total, "step")} finished before that.`
@@ -122,8 +125,8 @@ export function runExecutionLead(status: string, rows: StoryStep[]): string {
     case "pending":
       return "Waiting to start."
     case "verification_inconclusive":
-      return failedStep
-        ? `“${failedStep.name}” couldn't be confirmed. ${finished} of ${plural(total, "step")} finished before that.`
+      return stoppedAt
+        ? `“${stoppedAt.name}” couldn't be confirmed. ${finished} of ${plural(total, "step")} finished before that.`
         : `${stepsDone}Gravitre couldn’t confirm the result.`
     case "flagged_for_review":
       return `${stepsDone}The run was flagged for a person to review.`

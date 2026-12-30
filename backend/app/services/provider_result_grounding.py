@@ -78,9 +78,15 @@ def words_awaiting_yes(task_state: dict[str, Any] | None) -> list[str]:
         "goal_name", "task", "agent_name", "agent_purpose", "assignment_task", "workflow_name", "workflow_goal", "workflow_trigger"))])
 
 
+def _belongs(sentence: str, asked: list[str]) -> bool:
+    """Each figure is one of the action's own, said with words it has there: "Revenue is 20" isn't about "Win 20 deals"."""
+    words = lambda text: set(re.findall(r"[^\W\d_]{3,}", text.casefold()))  # noqa: E731
+    return all(any(figure in figures_in(own) and (not words(own) or words(own) & words(sentence)) for own in asked) for figure in figures_in(sentence))
+
+
 def only_repeats_the_question(text: str, asked: list[str]) -> bool:
     """True when every figure in ``text`` belongs to the action awaiting a yes: "Start Win 20 deals?" reports nothing."""
-    if not asked or not figures_in(text) <= figures_in(asked):
+    if not asked or not all(_belongs(sentence, asked) for sentence in re.split(r"(?<=[.!?])\s+|\n", text)):
         return False
     rest = " ".join(text.split())
     for own in sorted(asked, key=len, reverse=True):

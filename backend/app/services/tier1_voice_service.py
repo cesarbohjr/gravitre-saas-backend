@@ -334,6 +334,22 @@ def _resolved_voices(settings: Settings) -> dict[str, dict[str, str]]:
     return out
 
 
+# The provider removes these after 2026-12-31. It suggests Talia (OZ0L6eISlOejga3XjDFt) for Sarah and Eddie
+# (l7kNoIfnJKPg7779LI2t) for Eric. Neither has been heard or tried on our account, so neither is chosen here.
+RETIRING_VOICES = ("sarah", "eric")
+
+
+def current_voice_id(settings: Settings, voice_id: str) -> str:
+    """A retiring voice saved by its id speaks with the replacement the owner configured for its name.
+
+    The saved choice isn't changed. With no replacement configured, or for any other voice, it is the same id.
+    """
+    for key in RETIRING_VOICES:
+        if voice_id == DEFAULT_VOICES[key]["id"]:
+            return _resolved_voices(settings)[key]["id"]
+    return voice_id
+
+
 def resolve_voice_id(settings: Settings, voice_key: str | None) -> tuple[str, str]:
     voices = _resolved_voices(settings)
     requested = (voice_key or settings.elevenlabs_default_voice or "sarah").strip()
@@ -341,7 +357,7 @@ def resolve_voice_id(settings: Settings, voice_key: str | None) -> tuple[str, st
     if key not in voices:
         if len(requested) >= 16:
             # ElevenLabs voice IDs are case-sensitive; never lowercase raw IDs.
-            return requested, requested
+            return requested, current_voice_id(settings, requested)
         key = "sarah"
     return key, voices[key]["id"]
 

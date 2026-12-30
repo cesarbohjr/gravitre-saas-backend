@@ -305,7 +305,8 @@ async def test_talking_about_running_work_never_offers_or_starts_it_again(monkey
     say = voice(monkeypatch, saved, task_type, run)
     noun = "agent" if task_type == "create_agent" else "workflow"
     for message in ("yes please", "what's happening with it?", f"Did you create the {noun}?", f"Please create that {noun} now",
-                    f"Create a new {noun} for billing", 'Create an agent called "Ada"' if noun == "agent" else "Create a workflow",
+                    "Create a new agent for billing" if noun == "agent" else "Create a new workflow",
+                    f"Did you create another {noun} for billing?", 'Create an agent called "Ada"' if noun == "agent" else "Create a workflow",
                     f'Did you create the "Weekly" {noun}?' if noun == "workflow" else "Is Ada there?", "yes"):
         await say(message, "" if bound else None)
     run.assert_not_awaited()
@@ -320,6 +321,7 @@ async def test_talking_about_running_work_never_offers_or_starts_it_again(monkey
     ("create_agent", 'Create an agent called "Bob" for billing', "Bob"),
     ("create_assignment", "Create an assignment to call Bob about renewal", "Bob"),
     ("create_workflow", 'Create a workflow "send invoices"', "send invoices"),
+    ("create_workflow", "Create another workflow that chases Bob's invoices", "chases Bob's invoices"),
 ])
 async def test_a_new_request_is_still_heard_while_other_work_runs(monkeypatch, task_type, message, expected, may_have_run):
     old = {**TASKS, "create_assignment": {"assignment_task": "file the report", "environment_name": "production"}}[task_type]
@@ -484,3 +486,96 @@ async def test_the_live_path_asks_the_same_question_and_pins_the_plan(asked, mon
         assert asked.waiting["type"] == "start_goal" and (params["objective_id"], params["revision_id"]) == (OTHER, REVISION)
     else:
         assert starts.WHICH_GOAL in turn["message"] and asked.waiting is None
+
+
+def said_by(monkeypatch, saved):
+    """Say something to the real task and detail reading, on one conversation."""
+    service = ConversationalExecutionService(SimpleNamespace())
+    monkeypatch.setattr(service, "_state", saved)
+    monkeypatch.setattr("app.services.pending_reply_classifier.classify_pending_reply", AsyncMock(return_value="confirm"))
+
+    async def say(message):
+        return await service.process_turn(org_id="org", user_id="user", conversation_id="c", message=message, understanding={},
+                                          classification={}, task_state=saved.state, client=MagicMock())
+    return say
+
+
+@pytest.mark.parametrize("message", [
+    "Can you create a workflow that sends a weekly report?", "Create a workflow to send a weekly report, please",
+    "Please create a workflow for the weekly report", "Create a new workflow for the weekly reports", 'Create a workflow for "the weekly report"',
+])
+async def test_running_work_said_in_other_words_is_never_offered_again(monkeypatch, message):
+    running = {"type": "create_workflow", "status": "executing", "claimed_at": datetime.now(UTC).isoformat(),
+               "params": {"workflow_goal": "send a weekly report"}}
+    saved = Saved(pending_task=dict(running), clarified_params={})
+    assert await said_by(monkeypatch, saved)(message) is None and saved.waiting == running
+
+
+@pytest.mark.parametrize("question", [
+    "Did you create the assignment?", "Did you already create an assignment to call Bob?", "Have you made the assignment yet?",
+    'Did you build an agent called "Bob" for sales?', "Was the agent you created for sales finished?", "Why did you create a workflow for billing?",
+    "Who created the workflow for billing?", "Ok, and when did we make the agent for triage?", "Hasn't anyone created that assignment?",
+    "How exactly was the workflow for billing created?", "Which workflow did you make, and when?",
+    "How long ago did you create the workflow?", "How come you didn't create the workflow?", "Why on earth did you create the workflow?",
+    "How many agents did you create for the workflow?", "Where in Gravitre did you create the assignment?",
+    "Did you create the assignment, and create the workflow?", "Did you make the agent, build the workflow and test it?",
+])
+async def test_asking_what_was_done_never_offers_to_do_it(monkeypatch, question):
+    saved = Saved(pending_task=None, clarified_params={})
+    assert await said_by(monkeypatch, saved)(question) is None and saved.waiting is None
+
+
+@pytest.mark.parametrize("message,task,holds", [
+    ("Did you create the assignment? If not, create an assignment to call Bob", "create_assignment", "call Bob"),
+    ("Create an assignment to ask whether Ann did her review", "create_assignment", "Ann did her review"),
+    ("Can you create an agent called Bob for sales?", "create_agent", "sales"),
+    ("Have the team make an assignment to call Bob", "create_assignment", "call Bob"),
+    ("Create a workflow that checks what was sold", "create_workflow", "what was sold"),
+    ("When a deal was won, create a workflow that sends a thank-you", "create_workflow", "thank-you"),
+    ("When a deal was closed create an assignment to call them", "create_assignment", "call them"),
+    ("Did you create the assignment, and if not can you create an assignment to call Bob?", "create_assignment", "call Bob"),
+    ("Was wondering if you could create an agent named Bob for sales", "create_agent", "sales"),
+    ("Was hoping you'd create a workflow that emails invoices", "create_workflow", "emails invoices"),
+    ("How did it go - create an assignment to ask Bob", "create_assignment", "ask Bob"),
+    ("Did you create the assignment, and if not create an assignment to call Bob", "create_assignment", "call Bob"),
+])
+async def test_a_request_beside_or_about_the_past_is_still_a_request(monkeypatch, message, task, holds):
+    saved = Saved(pending_task=None, clarified_params={})
+    asked = await said_by(monkeypatch, saved)(message)
+    assert saved.waiting["type"] == task and holds in asked["message"] and asked["dialogue_mode"] == "confirm"
+
+
+async def test_what_was_refused_or_finished_never_comes_back(monkeypatch):
+    saved = Saved(pending_task=None, clarified_params={})
+    say = said_by(monkeypatch, saved)
+    assert "**Ada** to help with **triage**" in (await say('Create an agent named "Ada" for triage'))["message"]
+    await say("no")
+    assert await say("What's the weather like?") is None and saved.waiting is None and saved.state["clarified_params"] == {}
+    for status in ("completed", "executed", "failed", "cancelled"):
+        old = {"agent_name": "Ada", "agent_purpose": "triage", "plan_id": "old"}
+        saved.state = {"pending_task": {"type": "create_agent", "status": status, "params": old}, "clarified_params": dict(old)}
+        await say("Create an agent named Bob")  # Not "Bob for triage".
+        assert saved.state["clarified_params"] == {"agent_name": "Bob"} and saved.waiting["status"] == "collecting"
+        assert await say("What should it do?") is None and saved.state["clarified_params"] == {"agent_name": "Bob"}
+        assert "**Bob** to help with **billing questions**" in (await say("billing questions"))["message"]
+
+
+async def test_a_waiting_question_carries_only_its_own_details():
+    saved = Saved(pending_task=None, clarified_params={"goal_name": "Old", "agent_purpose": "old"})
+    state = await stage_platform_write(saved, "c", "org", "create_agent", {"agent_name": "Ada"}, client=None)
+    assert set(state["clarified_params"]) == {"agent_name", "approval_action_id"} and "only_these_params" not in state
+
+
+@pytest.mark.parametrize("message,name,purpose", [
+    ("Create an agent called Bob's helper for sales", "Bob's helper", "sales"),
+    ("Create an agent called 'Bob's helper' to answer tickets", "Bob's helper", "answer tickets"),
+    ("Create an agent called “Ada” that sorts email", "Ada", "sorts email"),
+    ('Create an agent named Bob for the "Acme" account', "Bob", 'the "Acme" account'),
+    ('Create an agent "Ada" for a client called Acme to chase invoices', "Ada", "a client called Acme to chase invoices"),
+    ('Create an agent named "Bob" for the team called Support', "Bob", "the team called Support"),
+    ("Create an agent called Dr. Watson for triage", "Dr. Watson", "triage"),
+    ("Make an agent for Ann's team when it's busy", None, "Ann's team when it's busy"),
+])
+def test_an_apostrophe_is_not_a_quote_and_a_name_is_not_the_whole_sentence(message, name, purpose):
+    read = ConversationalExecutionService(SimpleNamespace()).extract_param_updates(message, "create_agent", {})
+    assert (read.get("agent_name"), read.get("agent_purpose")) == (name, purpose)

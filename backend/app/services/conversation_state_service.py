@@ -210,12 +210,13 @@ class ConversationStateService:
     @staticmethod
     def _merge_task_state(current: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
         merged = deepcopy(current)
+        # Details belong to one request. An empty set, or ``only_these_params``, leaves nothing of an earlier one.
+        updates = dict(updates)
+        only_these = bool(updates.pop("only_these_params", False))
         for key, value in updates.items():
             if key == "clarified_params" and isinstance(value, dict):
-                merged["clarified_params"] = {
-                    **(merged.get("clarified_params") or {}),
-                    **value,
-                }
+                kept = {} if only_these or not value else merged.get("clarified_params") or {}
+                merged["clarified_params"] = {**kept, **value}
             elif key == "rejected_options" and isinstance(value, list):
                 existing = list(merged.get("rejected_options") or [])
                 merged["rejected_options"] = list(dict.fromkeys(existing + value))

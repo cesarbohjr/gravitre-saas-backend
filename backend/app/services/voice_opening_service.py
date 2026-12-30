@@ -19,9 +19,9 @@ _MOST = 20
 _MOST_GOALS = 3  # Each is measured again before Voice opens. More than that would be a wait.
 _RUN_ENDED = {"run_completed": "completed", "scheduled_run_completed": "completed", "run_failed": "failed", "scheduled_run_failed": "failed"}
 # What needs the person comes before what is only news.
-_RANK = {"approval_needed": 0, "run_failed": 1, "scheduled_run_failed": 1, "source_attention": 2, "goal_behind_pace": 3,
-         "run_completed": 4, "scheduled_run_completed": 4}
-_STORED_AS_SYSTEM = {"source": "source_attention", "goal": "goal_behind_pace"}
+_RANK = {"approval_needed": 0, "run_failed": 1, "scheduled_run_failed": 1, "source_attention": 2, "sales_down": 3,
+         "goal_behind_pace": 4, "run_completed": 5, "scheduled_run_completed": 5}
+_STORED_AS_SYSTEM = {"source": "source_attention", "goal": "goal_behind_pace", "sales_change": "sales_down"}
 _NUMBER = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
 
@@ -33,7 +33,7 @@ class VoiceOpening:
 
 
 def _kind(row: dict[str, Any]) -> str | None:
-    """The kind of news it is. A source's or Goal's notice is stored as ``system``; other system notices aren't said."""
+    """The kind of news it is. A source's, Goal's or sales notice is stored as ``system``; other system notices aren't said."""
     kind = _STORED_AS_SYSTEM.get(str(row.get("entity_type"))) if row["type"] == "system" else row["type"]
     return kind if kind in _RANK else None
 
@@ -47,6 +47,11 @@ def _still_true(client: Any, org_id: str, user_id: str, row: dict[str, Any]) -> 
 
         return bool(row.get("entity_id")) and notice_still_true(client, org_id=org_id, user_id=user_id, goal_id=str(row["entity_id"]),
                                                                 notification_id=str(row["id"]))
+    if _kind(row) == "sales_down":
+        from app.services import sales_change_notices
+
+        return bool(row.get("entity_id")) and sales_change_notices.notice_still_true(
+            client, org_id=org_id, user_id=user_id, notification_id=str(row["id"]), entity_id=str(row["entity_id"]))
     if row.get("entity_type") == "approval" and row.get("entity_id"):
         waiting = client.table("approvals").select("status").eq("org_id", org_id).eq("id", row["entity_id"]).limit(1).execute().data or []
         return bool(waiting) and waiting[0].get("status") == "pending"
@@ -104,7 +109,8 @@ def choose_voice_opening(client: Any, *, org_id: str, user_id: str, now: datetim
         said += f"You also have {'several' if uncounted and others > 1 else _count(others)} other {'updates' if others > 1 else 'update'}. "
     # Asked only when Voice can answer it: it can look up a run. An approval's "yes" must never be loose in a conversation.
     then = ("It's on the Approvals page." if first["type"] == "approval_needed" else
-            "It's in your notifications." if _kind(first) == "source_attention" else "Do you want to know more?")
+            "It's in your notifications." if _kind(first) == "source_attention" else
+            "Want to talk about what you could do next?" if _kind(first) == "sales_down" else "Do you want to know more?")
     return VoiceOpening(said + then, (str(first["id"]),), len(title)) if title else None
 
 

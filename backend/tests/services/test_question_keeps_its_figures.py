@@ -45,6 +45,7 @@ def test_a_goal_named_after_a_count_can_be_asked_about(name):
     ("I'll set ticket 4242 to Resolved. Okay?", waiting("completed", args={"ticket_id": 4242}), "clarify"),
     ("I'll set ticket 4242 to Resolved. Okay?", None, "clarify"),
     ("You have 1111 tickets.", waiting(args={"record": KEY}), "clarify"),
+    ("Your revenue is 20 million today. Start it?", waiting(goal_name="Win 20 deals"), "clarify"),
 ])
 def test_any_other_figure_is_still_held_back(text, state, kind):
     assert shown(text, state, kind) == UNGROUNDED_FALLBACK

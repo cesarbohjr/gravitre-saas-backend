@@ -162,9 +162,10 @@ def test_the_running_scheduler_measures_goals_after_everything_else_and_survives
     monkeypatch.setattr(scheduler, "shared_service_client", lambda *_a: "db")
     monkeypatch.setattr(scheduler, "run_ops_notifications_tick", lambda _c: order.append("ops") or {})
     monkeypatch.setattr(scheduler, "run_intelligence_reports_tick", AsyncMock(side_effect=lambda *_a: order.append("reports") or 0))
+    monkeypatch.setattr(scheduler, "run_sales_change_tick", lambda c: order.append(("sales", c)) or 1 / 0)
     monkeypatch.setattr(scheduler, "run_goal_pace_tick", lambda c: order.append(("goals", c)) or 1 / 0)
     asyncio.run(scheduler._run_once(object()))
-    assert order == ["ops", "reports", ("goals", "db")]
+    assert order == ["ops", "reports", ("sales", "db"), ("goals", "db")]
 
 
 def test_no_email_until_someone_asks_for_it():

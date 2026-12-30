@@ -11,6 +11,7 @@ from app.core.logging import get_logger
 from app.services.goal_pace_notices import run_goal_pace_tick
 from app.services.intelligence_reports_service import run_intelligence_reports_tick
 from app.services.ops_notifications import run_ops_notifications_tick
+from app.services.sales_change_notices import run_sales_change_tick
 
 logger = get_logger(__name__)
 
@@ -32,6 +33,11 @@ async def _run_once(settings: Settings) -> None:
     reports = await run_intelligence_reports_tick(client, settings)
     if reports:
         logger.info("intelligence_reports_tick sent=%s", reports)
+    try:
+        sales = await asyncio.to_thread(run_sales_change_tick, client)
+        logger.info("sales_change_tick checked=%s told=%s settled=%s", sales["checked"], sales["told"], sales["settled"])
+    except Exception as exc:  # noqa: BLE001 - tried again on the next tick
+        logger.warning("sales_change_tick_failed error=%s", type(exc).__name__)
     # Last, and within its own time limit, so a slow measurement delays nothing above.
     try:
         pace = await asyncio.to_thread(run_goal_pace_tick, client)

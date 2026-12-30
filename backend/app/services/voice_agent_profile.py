@@ -86,21 +86,22 @@ def resolve_effective_voice(
     Precedence is the live session's, unchanged: agent ``voice_id``, then agent
     ``voice_key``, then the requested voice, then the configured default. An
     explicit ``voice_profile.voice_id`` is an opaque, case-sensitive provider
-    handle and is used verbatim; everything else resolves through the preset
+    handle and is used verbatim, except a retiring voice whose replacement the
+    owner configured (``current_voice_id``); everything else resolves through the preset
     mapping (``resolve_voice_id``). Catalogue discovery filters never alter this.
 
     A ``voice_id`` stored under the camelCase ``voiceProfile`` alias keeps its
     precedence but resolves through the mapping, as it always has on the live
     path; pinned by tests/services/test_voice_identity_characterization.py.
     """
-    from app.services.tier1_voice_service import resolve_voice_id
+    from app.services.tier1_voice_service import current_voice_id, resolve_voice_id
 
     profile = agent_voice_profile(agent)
     requested = resolve_session_voice(agent, requested_voice)
     _key, voice_id = resolve_voice_id(settings, requested)
     raw = agent.get("voice_profile") if isinstance(agent, dict) else None
     if isinstance(raw, dict) and raw.get("voice_id"):
-        voice_id = str(raw.get("voice_id")).strip() or voice_id
+        voice_id = current_voice_id(settings, str(raw.get("voice_id")).strip()) or voice_id
     if profile.get("voice_id"):
         resolution = "agent_id"
     elif profile.get("voice_key"):

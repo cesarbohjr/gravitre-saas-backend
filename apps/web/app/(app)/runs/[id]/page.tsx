@@ -216,6 +216,7 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       startedAt: formatTimestamp(started),
       logs: logs.length > 0 ? logs : undefined,
       errorMessage: step.errorMessage,
+      optional: step.errorCode === "agent_analysis_optional",
       inputSnapshot: step.inputSnapshot ?? null,
       outputSnapshot: step.outputSnapshot ?? null,
       isRetryable: step.isRetryable,
@@ -807,7 +808,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const headline = reportedTitle && !unfinished && !isPlaceholderTitle(reportedTitle) && !isStatusTitle(reportedTitle) && !looksLikeCode(reportedTitle) ? reportedTitle : headerTitle
 
   const statusTone = runStatusTone(run.status)
-  const storySteps = steps.map((step) => ({ name: step.name, status: step.status }))
+  const storySteps = steps.map((step) => ({ name: step.name, status: step.status, optional: step.optional }))
   const changeUnconfirmed = run.status === "verification_inconclusive" || steps.some((step) => step.unconfirmed)
   // Finishing a partly completed run repeats only what failed. A fresh run would make the finished changes again.
   // Offered only when it's the last step and everything else finished, so nothing else runs with it.

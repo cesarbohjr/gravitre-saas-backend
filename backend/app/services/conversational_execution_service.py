@@ -44,7 +44,27 @@ DECLINE_PATTERN = re.compile(
     r")\s*[.!]?\s*$",
     re.I,
 )
-QUOTED_NAME = re.compile(r'["\']([^"\']{2,80})["\']')
+# A single quote opens or closes a name only at the edge of a word: "Bob's team, when it's late" quotes nothing.
+_QUOTED_NAME = re.compile(r"""\"([^"\n]{2,80})\"|“([^”\n]{2,80})”|(?<!\w)['‘]([^"\n]{2,80}?)['’](?!\w)""")
+_AGENT_CALLED = re.compile(
+    r"\b(?:named|called)\s+(?![\"“'‘])(.+?)(?=\s+(?:for|to|that|who|which)\s|[,;!?]|(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bMrs)(?<!\bSt)\.|$)", re.I)
+_AGENT_FOR = re.compile(r"\s+(?:for|to|that|who|which)\s+(.+)$", re.I)
+_ANOTHER_WORKFLOW = re.compile(
+    r"\b(?:another|new|second|different)\b[^.!?;]*?\b(?:workflow|automation|playbook)\s+(?:that|to|for|which|called|named)\s+(\S.+)$", re.I)
+_FILLER = frozenset("a an and the that to for of in on it my our your this please workflow automation playbook which me us is be".split())
+
+
+def _main_words(text: str) -> set[str]:
+    return {re.sub(r"(?:ing|ed|es|s|e)$", "", word) if len(word) > 3 else word
+            for word in re.findall(r"\w+", text.casefold()) if word not in _FILLER}
+
+
+def _same_goal(one: str, other: str) -> bool:
+    """Said in other words it may still be the running work: then it isn't offered again."""
+    ours, theirs = _main_words(one), _main_words(other)
+    return not ours or not theirs or len(ours & theirs) * 3 >= min(len(ours), len(theirs)) * 2
+
+
 NAME_PREFIX = re.compile(
     r"^(?:call it|name it|named|it(?:'s| is)|agent name(?: is)?)\s+(.+)$",
     re.I,
@@ -335,9 +355,9 @@ class ConversationalExecutionService:
 
     @staticmethod
     def _asks_to_create(message: str) -> bool:
-        from app.services.action_intent import action_intent_text
+        from app.services.action_intent import action_intent_text, without_questions_about_past
 
-        fresh = action_intent_text(message)
+        fresh = action_intent_text(without_questions_about_past(message))
         return any(pattern.search(fresh) for pattern in (ASSIGNMENT_CREATE, AGENT_CREATE, WORKFLOW_CREATE))
 
     def resolve_task_type(
@@ -374,8 +394,9 @@ class ConversationalExecutionService:
             return None
         from app.services.chat_action_mapper import WRITE_VERBS
         from app.services.connector_semantic_registry import message_mentions_any_connector
-        from app.services.action_intent import action_intent_text, is_native_work_request
+        from app.services.action_intent import action_intent_text, is_native_work_request, without_questions_about_past
 
+        message = without_questions_about_past(message)
         intent_text = action_intent_text(message)
         if ASSIGNMENT_CREATE.search(intent_text) and (
             is_native_work_request(message) or not message_mentions_any_connector(intent_text)
@@ -408,7 +429,7 @@ class ConversationalExecutionService:
                 return "execute_workflow"
             if pending.get("type"):
                 return str(pending["type"])
-        if understanding.get("conversational_create"):
+        if understanding.get("conversational_create") and message:
             if WORKFLOW_CREATE.search(message):
                 return "create_workflow"
             return "create_agent"
@@ -438,9 +459,23 @@ class ConversationalExecutionService:
             if ASSIGNMENT_CREATE.search(message):
                 return {"assignment_task": text}
             return {}
-        quoted = QUOTED_NAME.search(text)
+        quoted = _QUOTED_NAME.search(text)
+        unquoted = _AGENT_CALLED.search(text) if quoted and task_type == "create_agent" and AGENT_CREATE.search(text) else None
+        if unquoted and unquoted.start() < quoted.start():
+            quoted = None  # An agent named Bob for the "Acme" account is called Bob.
         if quoted:
-            updates["agent_name" if task_type == "create_agent" else "workflow_goal"] = quoted.group(1).strip()
+            updates["agent_name" if task_type == "create_agent" else "workflow_goal"] = next(filter(None, quoted.groups())).strip()
+        if task_type == "create_agent" and AGENT_CREATE.search(text):
+            # The request itself, not an answer: its name and purpose are the parts it says, never the whole sentence.
+            called = None if quoted else _AGENT_CALLED.search(text)
+            if called:
+                updates["agent_name"] = called.group(1).strip()
+            purpose = _AGENT_FOR.search(text, (quoted or called or AGENT_CREATE.search(text)).end())
+            if purpose:
+                updates["agent_purpose"] = purpose.group(1).strip().rstrip(".!")
+            return {k: v for k, v in updates.items() if v}
+        if task_type == "create_agent" and text.endswith("?"):
+            return {}  # A question isn't a name or a purpose.
 
         name_match = NAME_PREFIX.match(text)
         if name_match and task_type == "create_agent" and not clarified.get("agent_name"):
@@ -560,8 +595,14 @@ class ConversationalExecutionService:
             # Only what this message changes in the saved details can make it other work: "create that agent" changes nothing.
             theirs = safe_normalize_stored_dict(pending_early, key="params")
             ours = {**theirs, **safe_normalize_stored_dict(task_state, key="clarified_params")}
-            another = self._asks_to_create(message) and not same_work(
-                task_type, self.extract_param_updates(message, task_type, ours), theirs)
+            changed = self.extract_param_updates(message, task_type, ours)
+            described = _ANOTHER_WORKFLOW.search(message) if task_type == "create_workflow" and "workflow_goal" not in changed else None
+            if described:
+                changed["workflow_goal"] = described.group(1).strip(" .!")
+            if "workflow_goal" in changed and theirs.get("workflow_goal") and _same_goal(changed["workflow_goal"], str(theirs["workflow_goal"])):
+                del changed["workflow_goal"]
+            named = task_type != "create_agent" or "agent_name" in changed  # Without a name there is nothing to ask a yes for yet.
+            another = named and self._asks_to_create(message) and not same_work(task_type, changed, theirs)
             if held is not None and held.error_code == "WRITE_IN_FLIGHT" and self.is_decline(message):
                 return {
                     "stop_pipeline": True, "dialogue_mode": "answer", "task_state": task_state,
@@ -694,6 +735,11 @@ class ConversationalExecutionService:
             merged = pending_params
             merged.update(clarified)
             clarified = merged
+        # A new request starts from what it says. One that is still being filled in, or waits for a yes, keeps its details.
+        fresh = self._asks_to_create(message) and pending_status not in {"collecting", "awaiting_confirm"}
+        if fresh:
+            clarified = {}
+            task_state = {**task_state, "clarified_params": {}}
         plan_from_state = str(task_state.get("execution_plan_id") or "").strip()
         if plan_from_state and not str(clarified.get("plan_id") or "").strip():
             clarified["plan_id"] = plan_from_state
@@ -708,6 +754,7 @@ class ConversationalExecutionService:
                 org_id,
                 {
                     "clarified_params": updates,
+                    "only_these_params": fresh,
                     "pending_task": {"type": task_type, "status": "collecting"},
                 },
             )

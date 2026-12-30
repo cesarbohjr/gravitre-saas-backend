@@ -423,3 +423,272 @@ def test_active_goals_with_a_dated_target_are_measured_in_turn(world, goals, mon
     turn = lambda: list(goals.pace._in_turn(world.client, "goals"))  # noqa: E731
     assert turn() == due[:2] and turn() == due[2:] and turn() == due[:2]
     assert next(goals.pace._in_turn(world.client, "goals")) == due[2]  # Stopped early: only what was handed out is behind it.
+
+
+def _place(org, number):
+    return f"{org[:-2]}{number}{org[-1]}"
+
+
+@pytest.fixture
+def sales(world, goals, monkeypatch):
+    """Research records made by the planner's own comparison and saved by the real audit writer."""
+    from app.services import sales_change_notices as change
+    from app.services.objective_research_evidence import Observation, recovery_proposal
+    from app.workflows import audit
+
+    world.conn.execute(re.search(r"CREATE TABLE IF NOT EXISTS public\.audit_logs \(.*?\n\);",
+                                 (MIGRATIONS / "20260424_gravitre_frontend_contract_schema.sql").read_text(), re.S).group(0)
+                       .replace("REFERENCES auth.users(id) ON DELETE SET NULL", ""))
+    world.conn.execute("""CREATE TABLE IF NOT EXISTS connectors (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, type text, status text,
+                          environment text, created_at timestamptz, deleted_at timestamptz)""")
+    world.conn.execute("GRANT SELECT, INSERT ON audit_logs TO reader; GRANT SELECT ON connectors TO reader; NOTIFY pgrst, 'reload schema'")
+    world.conn.execute("TRUNCATE audit_logs, connectors, environments")
+    for org in (ORG, OTHER):
+        for number, name in ((1, "production"), (2, "staging")):
+            world.conn.execute("INSERT INTO environments (id, org_id, name) VALUES (%s, %s, %s)", (_place(org, number), org, name))
+            world.conn.execute("INSERT INTO connectors (org_id, type, status, environment, created_at) VALUES (%s, 'hubspot', 'active', %s, %s)",
+                               (org, name, NOW - timedelta(days=90)))
+    for _ in range(100):
+        try:
+            world.client.table("audit_logs").select("id").limit(0).execute()
+            world.client.table("connectors").select("id").limit(0).execute()
+            break
+        except Exception:  # noqa: BLE001 - not reloaded yet
+            time.sleep(0.1)
+    privacy = {"mode": "standard"}
+    monkeypatch.setattr(audit, "_get_org_pii_mode", lambda *_: privacy["mode"])
+    monkeypatch.setattr(audit, "_schedule_siem_dispatch", lambda *_: None)
+    today = NOW.date()
+
+    def research(goal, before, after, *, org=ORG, days=31, age=0, currency="USD", complete=True, place=1, **also):
+        ended = today - timedelta(days=age)
+        start = today + timedelta(days=5)
+        contract = {"metricKey": "won_revenue", "unit": "currency", "direction": "increase", "definitionSource": "platform", "environmentId": "ws",
+                    "sourceSystem": "hubspot", "verificationRecipe": "crm-deal-progress",
+                    "target": {"window": {"kind": "dated", "timezone": "UTC", "start": str(start), "end": str(start + timedelta(days=days - 1))}}}
+        deals = [Observation(str(i), "c", "a", "won", "success", str(ended - timedelta(days=ago)), amount, currency)
+                 for i, (ago, amount) in enumerate(((days + 1, before), (1, after)))]
+        found = recovery_proposal(contract=contract, org=org, workspace="ws", connector="c", account="a", recipe="crm-deal-progress",
+                                  source="hubspot", observations=deals, complete=complete, as_of=ended)
+        run = str(uuid4())
+        audit.write_audit_event(world.client, org, str(uuid4()), "objective.approved_research", "workflow_run", run,
+                                {"objectiveId": goal, "environmentId": _place(org, place), "targetResearch": found, "targetProposal": None, **also})
+        world.conn.execute("UPDATE audit_logs SET created_at = %s WHERE resource_id = %s", (datetime.now(timezone.utc) - timedelta(days=age), run))
+        return found
+
+    return SimpleNamespace(change=change, research=research, tick=lambda: change.run_sales_change_tick(world.client), today=today, privacy=privacy)
+
+
+def test_a_measured_fall_in_sales_is_told_once_with_its_figures_and_said_by_voice(world, goals, sales):
+    goal = goals.add(1)
+    sales.research(goal, 1234567890.5, 802469000.25)
+    assert sales.tick() == {"checked": 1, "told": 1, "settled": 0} and sales.tick()["told"] == 0
+    day = lambda ago: sales.today - timedelta(days=ago)  # noqa: E731
+    title, body, url, user = world.conn.execute("SELECT title, body, url, user_id::text FROM notifications").fetchall()[0]
+    assert (title, url, user) == (f"HubSpot showed won sales down 35% in the 31 days to {day(1).day} {day(1):%B}, compared with the 31 days before",
+                                  f"/goals/{goal}", ME)
+    assert body == (f"802,469,000.25 USD won from {day(31)} through {day(1)}, down from 1,234,567,890.50 USD from {day(62)} through {day(32)}. "
+                    "Every won deal in both periods was counted. This doesn't show why, and it isn't a forecast.")
+    world.prefer("details")
+    assert world.choose().text == f"{title}. Want to talk about what you could do next?"
+    world.prefer("neutral")
+    assert world.choose().text == "You have one new update in your notifications."
+    world.prefer("details", bell_sales_down=False)
+    assert world.choose() is None
+
+
+@pytest.mark.parametrize("before,after,more", [
+    (100, 100, {}), (100, 140, {}), (0, 50, {}),  # Steady, up, nothing to compare with.
+    (100, 91, {}), (100, 10, {"days": 6}),  # Too small, too short.
+    (100, 10, {"complete": False}), (100, 10, {"currency": None}),  # Not every deal, or no currency.
+    (100, 10, {"age": 8}),  # Old.
+])
+def test_sales_that_held_up_or_are_uncertain_are_not_news(world, goals, sales, before, after, more):
+    sales.research(goals.add(1), before, after, **more)
+    assert sales.tick()["told"] == 0
+    assert not world.conn.execute("SELECT 1 FROM notifications").fetchall()
+
+
+def test_a_workspace_that_keeps_no_numbers_in_its_records_hears_nothing(world, goals, sales):
+    sales.privacy["mode"] = "strict"
+    sales.research(goals.add(1), 100, 50)
+    assert sales.tick() == {"checked": 0, "told": 0, "settled": 0}
+
+
+def test_a_newer_reading_decides_whether_the_fall_is_still_said(world, goals, sales):
+    goal = goals.add(1)
+    world.prefer("details")
+    sales.research(goal, 100, 50, age=2)
+    sales.tick()
+    assert world.choose()
+    # Two readings in one record that disagree: nothing certain, so it isn't said, and the notice isn't called settled.
+    other = sales.research(goal, 100, 90)
+    world.conn.execute("DELETE FROM audit_logs WHERE created_at > now() - interval '1 day'")
+    sales.research(goal, 100, 50, age=1, targetProposal=other)
+    assert world.choose() is None and sales.tick() == {"checked": 1, "told": 0, "settled": 0} and goals.unread()
+    sales.research(goal, 100, 40)  # Fell further: the new figures replace the old notice, which isn't said meanwhile.
+    assert world.choose() is None
+    assert sales.tick() == {"checked": 1, "told": 1, "settled": 1}
+    assert "down 60%" in world.choose().text and len(goals.unread()) == 1
+    sales.research(goal, 100, 120)  # Recovered. Another workspace's identical fall doesn't keep this one alive.
+    sales.research(goals.add(2), 100, 40, org=OTHER)
+    assert world.choose() is None and sales.tick()["settled"] == 1 and not goals.unread()
+
+
+def test_a_fall_is_told_only_in_its_own_workspace_while_its_goal_is_pursued(world, goals, sales, monkeypatch):
+    monkeypatch.setattr(sales.change, "_PAGE", 2)
+    mine, theirs = goals.add(1), goals.add(2, org=OTHER)
+    sales.research(mine, 100, 50, age=3)
+    for _ in range(5):  # A busy workspace doesn't hide another's.
+        sales.research(theirs, 100, 20, org=OTHER)
+    assert sales.tick()["told"] == 2
+    assert {(o, u) for o, u, _ in goals.unread()} == {(ORG, ME), (OTHER, YOU)}
+    world.prefer("details")
+    assert "down 50%" in world.choose().text
+    world.members.discard((ORG, ME))
+    assert world.choose() is None
+    world.members.add((ORG, ME))
+    world.conn.execute("UPDATE goals SET status = 'archived' WHERE id = %s", (mine,))
+    assert world.choose() is None and sales.tick()["settled"] == 1
+
+
+def test_the_planners_other_record_of_a_change_reads_the_same(sales):
+    from decimal import Decimal
+
+    from app.services.objective_observed_baseline import verified_baseline_proposal
+
+    def packet(before, after):
+        day = lambda ago: sales.today - timedelta(days=ago)  # noqa: E731
+        source = {"recipe": "crm-deal-progress", "metricKey": "won_revenue", "system": "hubspot", "recordType": "deal"}
+        rows = [{"record": str(i), "connector": "c", "decision": "success", "value": v, "evidence": {
+            "record_id": str(i), "system": "hubspot", "record_type": "deal", "stage_outcome": "won", "closedate": str(day(ago)), "amount": v,
+            "currency": "USD"}} for i, (ago, v) in enumerate(((31, before), (1, after)))]
+        return verified_baseline_proposal(source=source, observations=rows, complete=True, scope="o/w", connector="c", as_of=sales.today, contract={
+            "metricKey": "won_revenue", "direction": "increase", "measurement": {"recipe": "crm-deal-progress", "sourceSystem": "hubspot"},
+            "target": {"window": {"start": str(sales.today), "end": str(sales.today + timedelta(days=29))}}})
+
+    read = lambda *v: sales.change.sales_finding({"objectiveId": "g", "environmentId": "w", "targetProposal": packet(*v)})  # noqa: E731
+    fell, rose = read(100, 60), read(60, 100)
+    assert fell["down"] is True and fell["drop"] == Decimal("0.4") and rose["down"] is False
+
+
+def test_a_yes_to_the_sales_line_is_a_conversation_and_acting_on_it_is_an_ordinary_goal(world, goals, sales):
+    from app.services.conversation_tier import classify_conversation_tier
+    from app.services.objective_capability_composer import looks_like_objective
+    from app.services.offered_action_continuation import resolve_offered_action_turn
+
+    sales.research(goals.add(1), 100, 50)
+    sales.tick()
+    world.prefer("details")
+    heard = [{"role": "assistant", "content": world.choose().text}]
+    for reply in ("Yes", "yes please", "sure, go ahead"):
+        assert resolve_offered_action_turn(reply, task_state=None, conversation_history=heard).kind == "none"  # Starts nothing.
+    assert classify_conversation_tier("Yes", history=heard).tier == "deep"  # Answered with evidence, not small talk.
+    assert looks_like_objective("Yes, increase sales next month") and not looks_like_objective("Yes")
+
+
+def test_the_same_fall_measured_every_day_is_told_once_even_after_it_is_read(world, goals, sales):
+    world.prefer("details")
+    goal = goals.add(1)
+    for ago, after in ((4, 65), (3, 65), (2, 64), (1, 70)):
+        sales.research(goal, 100, after, age=ago)
+        assert sales.tick()["told"] == (1 if ago == 4 else 0)
+        assert "down 35%" in world.choose().text  # Unread, it is still true: said with its own dates.
+    world.conn.execute("UPDATE notifications SET is_read = true")
+    sales.research(goal, 100, 66)
+    assert sales.tick()["told"] == 0 and world.choose() is None
+    sales.research(goal, 100, 50)  # Clearly worse: news again.
+    assert world.choose() is None and sales.tick()["told"] == 1 and "down 50%" in world.choose().text
+
+
+@pytest.mark.parametrize("told_ago,told", [("30 days", 0), ("32 days", 1)])
+def test_a_fall_that_lasts_is_told_again_after_a_whole_period(world, goals, sales, told_ago, told):
+    goal = goals.add(1)
+    sales.research(goal, 100, 60, age=1)
+    sales.tick()
+    world.conn.execute("UPDATE notifications SET is_read = true, created_at = now() - %s::interval", (told_ago,))
+    sales.research(goal, 100, 60)
+    assert sales.tick()["told"] == told
+
+
+def test_an_owner_who_was_missed_is_told_and_the_others_are_not_told_twice(world, goals, sales, monkeypatch):
+    from app.services import notification_emitter as emitter
+
+    real, down = emitter.emit_notification, [True]
+    monkeypatch.setattr(emitter, "emit_notification", lambda *a, **k: None if k["user_id"] == YOU and down[0] else real(*a, **k))
+    goal = goals.add(1)
+    world.conn.execute("UPDATE organization_members SET role = 'admin' WHERE org_id = %s AND user_id = %s", (ORG, YOU))
+    sales.research(goal, 100, 60, age=1)
+    assert sales.tick()["told"] == 1  # The other person's notice couldn't be saved.
+    down[0] = False
+    sales.research(goal, 100, 60)  # The next day's figures, for the same fall.
+    assert sales.tick() == {"checked": 1, "told": 1, "settled": 0}
+    assert sales.tick() == {"checked": 1, "told": 0, "settled": 0}
+    found = world.conn.execute("SELECT user_id::text, is_read FROM notifications WHERE org_id = %s", (ORG,)).fetchall()
+    assert sorted(tuple(r.values()) if isinstance(r, dict) else tuple(r) for r in found) == sorted([(ME, False), (YOU, False)])
+
+
+def test_corrected_figures_for_the_same_days_replace_the_notice(world, goals, sales):
+    world.prefer("details")
+    goal = goals.add(1)
+    sales.research(goal, 100, 60)
+    sales.tick()
+    sales.research(goal, 100, 65)
+    assert world.choose() is None and sales.tick() == {"checked": 1, "told": 1, "settled": 1}
+    assert "down 35%" in world.choose().text
+
+
+def test_one_measurement_never_settles_another(world, goals, sales):
+    first, second = goals.add(1), goals.add(2)
+    sales.research(first, 100, 60, age=3)
+    assert sales.tick()["told"] == 1
+    sales.research(second, 100, 105, days=7)  # Another length of period.
+    sales.research(second, 100, 120, place=2)  # Another environment.
+    sales.research(second, 100, 55, age=1)  # The same measurement, for a Goal that is then stopped.
+    world.conn.execute("UPDATE goals SET status = 'archived' WHERE id = %s", (second,))
+    world.prefer("details")
+    assert sales.tick() == {"checked": 1, "told": 0, "settled": 0} and "down 40%" in world.choose().text
+    world.conn.execute("UPDATE goals SET status = 'active'")
+    assert sales.tick() == {"checked": 3, "told": 0, "settled": 0} and "down 40%" in world.choose().text
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE connectors SET status = 'disconnected'", "UPDATE connectors SET deleted_at = now()", "UPDATE connectors SET type = 'salesforce'",
+    "UPDATE connectors SET environment = 'staging'", "UPDATE connectors SET created_at = now()",  # Connected again since: maybe another account.
+    "UPDATE environments SET is_active = false", f"UPDATE connectors SET org_id = '{OTHER}'",
+    "UPDATE audit_logs SET created_at = now() - interval '8 days'",  # No longer recent.
+])
+def test_a_fall_is_not_said_once_its_source_is_gone_or_it_is_old(world, goals, sales, change):
+    world.prefer("details")
+    sales.research(goals.add(1), 100, 60, age=1)
+    assert sales.tick()["told"] == 1 and world.choose()
+    world.conn.execute(change)
+    assert world.choose() is None
+    assert sales.tick()["settled"] == 1 and not goals.unread()
+
+
+def test_a_scan_that_stopped_early_settles_nothing_it_did_not_see(world, goals, sales, monkeypatch):
+    sales.research(goals.add(1), 100, 60, age=2)
+    sales.tick()
+    monkeypatch.setattr(sales.change, "_PAGE", 1)
+    monkeypatch.setattr(sales.change, "_MOST_PAGES", 1)
+    sales.research(goals.add(2, org=OTHER), 100, 100, org=OTHER)
+    assert sales.tick()["settled"] == 0 and len(goals.unread()) == 1
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda f: f["targetResearch"]["referencePeriod"].update(endExclusive="2026-01-01", start="2025-12-01"),  # Not one after the other.
+    lambda f: f["targetResearch"]["referencePeriod"].update(start="2020-01-01"),  # Not the same length.
+    lambda f: f.pop("environmentId"),
+])
+def test_periods_that_do_not_compare_say_nothing(sales, goals, spoil):
+    row = {"objectiveId": "g", "environmentId": "e", "targetResearch": sales.research(goals.add(1), 100, 60)}
+    assert sales.change.sales_finding(row)["down"]
+    spoil(row)
+    assert sales.change.sales_finding(row) is None
+
+
+def test_a_period_that_ended_long_ago_is_not_news_however_new_its_record(world, goals, sales):
+    sales.research(goals.add(1), 100, 60, age=9)
+    world.conn.execute("UPDATE audit_logs SET created_at = now()")
+    assert sales.tick()["told"] == 0

@@ -140,7 +140,8 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         return None, {"name": "assistant_workflow_runs", "arguments": {"limit": 1}}
     if "how is my goal" in low and "assistant_objective_progress" in tools:
         return None, {"name": "assistant_objective_progress", "arguments": {}}
-    if "freshservice_tickets_get" in tools:  # The Play's own analysis step: it proposes nothing extra.
+    # The Play's own analysis step: it proposes nothing extra. The live path leaves the app's tools out when the app is down.
+    if "freshservice_tickets_get" in tools or low.startswith("investigate why the ticket is stalled"):
         return "The ticket is close to its deadline.", None
     if " goal " in f"{low} " and not any(t.startswith("assistant_objective") for t in tools):
         return "I can't look up a Goal from here.", None

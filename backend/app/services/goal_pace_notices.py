@@ -13,6 +13,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.core.logging import get_logger
+from app.services.notice_delivery import settle, tell_owners
 
 logger = get_logger(__name__)
 KIND = "goal_behind_pace"
@@ -113,7 +114,7 @@ def _check(client: Any, org_id: str, goal_id: str, now: datetime | None, done: d
         if state == "behind":
             done["told"] += _tell(client, org_id, goal, pace, done)
         elif state in ("fine", "closed"):
-            done["settled"] += _settle(client, org_id, goal_id)
+            done["settled"] += settle(client, org_id, "goal", goal_id)
     except Exception as exc:  # noqa: BLE001 - one Goal can't stop the others
         logger.warning("goal pace not checked org_id=%s goal_id=%s error=%s", org_id, goal_id, type(exc).__name__)
 
@@ -143,42 +144,9 @@ def _in_turn(client: Any, name: str) -> Iterator[tuple[str, str]]:
 
 
 def _tell(client: Any, org_id: str, goal: dict[str, Any], pace: dict[str, Any], done: dict[str, int]) -> int:
-    from app.services.notification_emitter import emit_notification
-    from app.services.ops_notifications import org_member_user_ids
-
     goal_id = str(goal["id"])
-    ids = {notice_id(org_id, goal_id, pace, user): user for user in org_member_user_ids(client, org_id, ["owner", "admin"])}
-    if not ids:
-        return 0
-    known: set[str] = set()
-    for i in range(0, len(ids), 100):
-        found = client.table("notifications").select("id").eq("org_id", org_id).in_("id", list(ids)[i:i + 100]).execute().data or []
-        known |= {str(r["id"]) for r in found}
     name = " ".join(str(goal.get("objective") or "").split())[:160] or "A Goal"
-    told = 0
-    for nid, user in ids.items():
-        if nid not in known and emit_notification(
-                client, org_id=org_id, user_id=user, event_type=KIND, title=f"Behind pace: {name}", body=_body(pace),
-                entity_ref={"entity_type": "goal", "entity_id": goal_id, "result_url": f"/goals/{goal_id}"},
-                channel_hints={"bell": True, "email": True, "slack": True},
-                email_context={"kind": "notice", "cta_label": "Open the Goal"}, delivery_id=nid):
-            told += 1
-    done["settled"] += _settle(client, org_id, goal_id, keep=set(ids))  # An earlier target or period is no longer the news.
+    told, settled = tell_owners(client, org_id, id_for=lambda user: notice_id(org_id, goal_id, pace, user), event_type=KIND, entity_type="goal",
+                                entity_id=goal_id, title=f"Behind pace: {name}", body=_body(pace), goal_id=goal_id)
+    done["settled"] += settled
     return told
-
-
-def _settle(client: Any, org_id: str, goal_id: str, *, keep: set[str] | None = None) -> int:
-    """Nobody needs to look at it any more, on any device."""
-    from app.services.notification_live_bus import tell
-
-    unread = (client.table("notifications").select("id").eq("org_id", org_id).eq("entity_type", "goal").eq("type", "system")
-              .eq("entity_id", goal_id).eq("is_read", False).limit(1000).execute().data or [])
-    old = [str(r["id"]) for r in unread if str(r["id"]) not in (keep or set())]
-    settled = 0
-    for i in range(0, len(old), 100):
-        rows = (client.table("notifications").update({"is_read": True}).eq("org_id", org_id).in_("id", old[i:i + 100])
-                .eq("is_read", False).execute().data or [])
-        for row in rows:
-            tell(org_id, str(row["user_id"]), str(row["id"]), "read")
-        settled += len(rows)
-    return settled

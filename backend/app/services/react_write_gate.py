@@ -718,7 +718,7 @@ async def stage_platform_write(
 ) -> dict[str, Any]:
     """Save a platform write that waits for a yes. Each question has its own identity, so a yes answers only the one asked."""
     params = {**params, "approval_action_id": str(uuid4())}
-    staged = {"clarified_params": params, "pending_task": {"type": task_type, "status": "awaiting_confirm", "params": params}}
+    staged = {"clarified_params": params, "only_these_params": True, "pending_task": {"type": task_type, "status": "awaiting_confirm", "params": params}}
     if only_over is None:
         await state.update_task_state(conversation_id, org_id, {**staged, **(also or {})}, client=client)
     else:  # Replace that task only: another device may have restarted it since it was read.
@@ -727,7 +727,10 @@ async def stage_platform_write(
             lambda now: {**staged, **(also or {})} if now.get("pending_task") == only_over else None, client=client)
     saved = await state.get_task_state(conversation_id, org_id, client=client)
     # A read that failed comes back empty. The question is still asked; its yes is checked against the saved state.
-    return saved if saved.get("pending_task") else {**saved, **staged}
+    if saved.get("pending_task"):
+        return saved
+    staged.pop("only_these_params")
+    return {**saved, **staged}
 
 
 async def materialize_react_platform_write_approval_turn(

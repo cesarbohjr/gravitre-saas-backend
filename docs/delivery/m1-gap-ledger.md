@@ -3625,18 +3625,18 @@ Monitoring stays on. Sentry was also forcing the slower database path: 0.43 ms o
 
 | Finding | Problem | State | Newest evidence | Owner | Missing proof or next action |
 |---|---|---|---|---|---|
-| ECO-006 | No proven list of which code paths are used | Partial | 36 of 36 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | Run the caller list on the candidate and mark the paths journeys used |
-| ECO-007 | Automated checks not inventoried: triggers, secrets, cost | Partial | 2 of 2 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Integration | List today's workflow files, required checks and owners; CH-68 is Cesar's decision |
+| ECO-006 | No proven list of which code paths are used | Partial | 36 of 36 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | [List written](#eco-006-and-dec-020-which-code-really-runs--2026-12-30--partial-neither-closed), marked with what nine synthetic journeys used. Open: real traffic, database functions, the website's callers, an owner's decision per unused module |
+| ECO-007 | Automated checks not inventoried: triggers, secrets, cost | Partial | 2 of 2 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Integration | [All 199 workflows listed](#two-partly-proven-findings-written-inventories--2026-12-30--partial-neither-closed) with triggers, secrets and required checks. Open: an owner per workflow, protected-environment settings; CH-68 is Cesar's decision |
 | ECO-008 | Two website hosts existed; need for both unproven | Deferred | None on the backend: website tests or a live check | Integration | At release: DNS, commit, traffic and cost readback; owner decides on the old host; rollback |
 | ECO-010 | Final results might not reach every consumer exactly once | Verified, synthetic | 245 of 245 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | At release: live app readback, rollback, owner approval |
-| ECO-014 | Two run tables could disagree | Partial | 271 of 271 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | [Compared again](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953572) on `fbcf837f`: 338 of 338 run copies agree. The 100 steps without a copy all belong to runs waiting for approval, and nothing reads that copy. Next: record that no change is needed, with the readers listed under DEC-007 |
-| DEC-007 | Mirrored run tables lacked a reader list and undo plan | Partial | 270 of 270 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | Same work as ECO-014. Readers of the run copy: four website routes (agent performance, workflow health, sessions, connector health). None reads the step copy |
+| ECO-014 | Two run tables could disagree | Partial | 271 of 271 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | [Compared again](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953572) on `fbcf837f`: 338 of 338 run copies agree. The 100 steps without a copy all belong to runs waiting for approval, and nothing reads that copy. [No change is needed, with the readers](#eco-014-dec-007-and-dec-019-the-copied-run-records-stay--2026-12-30--partial-none-closed). Open: release evidence and owner approval |
+| DEC-007 | Mirrored run tables lacked a reader list and undo plan | Partial | 270 of 270 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | [No change is needed, with the readers](#eco-014-dec-007-and-dec-019-the-copied-run-records-stay--2026-12-30--partial-none-closed), and the undo that exists. Open: release evidence and owner approval |
 | DEC-008 | Two audit stores might show different histories | Partial | 73 of 73 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | [Compared again](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953572) on `fbcf837f`, all four machines: every act with a person and a resource is in both stores. Only scheduled source checks, which have no person, are in one, by design. Before release: read the hosted `audit_logs` columns; release evidence and owner approval |
 | DEC-009 | Speed records lack turn links, cost and privacy approval | Decision | 9 of 9 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Cesar, then Core | May speed records carry a message ID? Then read one turn back from a real database |
-| DEC-011 | Several memory stores with unclear owners and deletion rules | Partial | 32 of 32 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Nexus | Complete the list of memory stores with owner, age limit and deletion rule |
+| DEC-011 | Several memory stores with unclear owners and deletion rules | Partial | 32 of 32 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Nexus | [List written](#two-partly-proven-findings-written-inventories--2026-12-30--partial-neither-closed) with owner lane, age limit and deletion rule. Open: approved age limits (Cesar), a check on the released database, what real traffic uses |
 | DEC-013 | Two website hosts without a named owner | Deferred | None on the backend: website tests or a live check | Integration | At release: DNS, commit, traffic and cost readback; owner decision; rollback |
 | DEC-014 | Voice provider settings not matched to the real account | Deferred | 6 of 6 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Voice | At release: read the hosted voice model first, then decide the allowed-model list (CH-43); live provider check |
-| DEC-019 | Copying results between run tables lacked reader proof | Partial | 276 of 276 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | Same work as ECO-014 |
+| DEC-019 | Copying results between run tables lacked reader proof | Partial | 276 of 276 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | Same decision as ECO-014. Open: release evidence and owner approval |
 | DEC-020 | Caller list misses calls chosen while running | Partial | 5 of 5 named cases, [backend fbcf837f](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52635953748) | Core | Same work as ECO-006 |
 
 ### M3A load, trial 18: chat-time reads off the loop · 2026-12-29 · BETTER, NOT PASSED
@@ -4377,7 +4377,7 @@ old details can carry into a new request; "Did you create the assignment?" can o
 workflow described without quotes, waits for the first; a workflow goal reworded by the model can be asked about again; an apostrophe
 can be read as a quote.
 
-### M3B, third build: two fewer waits before a document answer · 2026-12-30 · IMPLEMENTED, shared checks pending
+### M3B, third build: two fewer waits before a document answer · 2026-12-30 · IMPLEMENTED, checks passed
 
 Each model call is now labelled in the stand-in, which showed what a document question waits for. Two calls added nothing:
 
@@ -4399,9 +4399,21 @@ and 118 (accepted, plus one suggested safeguard applied), by a separate AI revie
 **Shared checks on `b94a3487`** (tree `5fbf812a`): the joined journey passed 15 of 15 with the real website and browser and live Chat on
 ([run 52699710452](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52699710452), job 163095876698): asked by Voice,
 corrected, reconnected, approved once on Web by the reviewer, and the same verified result by Voice, Chat and Web, with one change, one
-receipt and one charge. Approval to first step 0.07 s; to finished 10.5 s, of which the test held the app for 5.2 s. Eleven of the other
-twelve journeys passed; `timeout` was still running when this was written, as were the full backend tests and the speed scorecard.
-Startup and static checks passed. On `2fd93da9`, `timeout`, `timing` and `outsider` had passed too.
+receipt and one charge. Approval to first step 0.07 s; to finished 10.5 s, of which the test held the app for 5.2 s. All twelve
+other journeys passed, and so did the [full backend tests](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52699710591),
+startup and static checks. On `2fd93da9`, `timeout`, `timing` and `outsider` had passed too.
+
+[Speed scorecard 52699710305](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52699710305), same questions and stand-in
+pace as on `e62b16d6`, 20 tries each, none lost. Median / p95 in seconds, not a load or capacity result:
+
+| Question | First useful, `e62b16d6` | First useful, `b94a3487` | Beside a busy workspace | Model calls |
+|---|---|---|---|---|
+| How is my Goal doing? | 0.061 / 0.067 | 0.064 / 0.077 | 0.082 / 0.160 | 1, unchanged |
+| Simple | 1.533 / 1.552 | 1.563 / 1.729 | 1.655 / 1.855 | 5, unchanged |
+| Needs documents | 3.621 / 3.637 | 2.752 / 2.993 | 3.001 / 3.300 | 10 to 8 |
+| Voice, needs documents (useful audio, server side) | 2.281 / 2.301 | 1.872 / 2.134 | 1.965 / 2.139 | 5 to 4 |
+
+Voice's first meaningful audio is still far above the 500 ms target: NOT PASSED. Real model time isn't measured here.
 
 This proves synthetic behaviour only. No real microphone, speaker, phone or live provider was involved.
 
@@ -4440,7 +4452,7 @@ The new rule is migration `20261229160000`, which isn't on any managed database 
 Still missing: an approved age limit wherever the table says None (Cesar's decision, with the 90-day audit policy), a check of the
 same list on the released database, and proof of which stores real traffic uses.
 
-### M3C, a Goal that falls behind is said, once and only if true · 2026-12-30 · IMPLEMENTED, shared checks pending
+### M3C, a Goal that falls behind is said, once and only if true · 2026-12-30 · IMPLEMENTED, one journey's test corrected in the fifth build
 
 Until now Voice's opt-in opening had runs, approvals and sources to talk about, but no measured business news. The Goal engine already
 measures verified progress against a confirmed, dated target; nobody was told when it fell short.
@@ -4478,3 +4490,94 @@ synthetic ticket journeys with live Chat on. The November list only read the sou
 
 Two of the nine journeys ran to the end. The others stopped early because the website was simulated locally, not because of a fault in the product.
 Still missing: what real traffic uses, database functions, the website's own callers, and an owner's decision per unused module.
+
+### ECO-014, DEC-007 and DEC-019: the copied run records stay · 2026-12-30 · PARTIAL, none closed
+
+`workflow_runs` and `workflow_steps` are the record. `runs` and `run_steps` are copies for the website's older pages. **Engineering decision: change nothing.**
+
+| Who | What it does |
+|---|---|
+| `refresh_workflow_run_projection` (migration `20261116164627`) | Rewrites a run's copy and its steps. It locks the original first and copies from it, refuses a step from another workspace, and takes no status from its caller. A run's ending and its copy are saved together |
+| `trg_mirror_workflow_run_status` on `workflow_runs` | Copies a run's status the moment the original changes |
+| Agent performance, workflow health, sessions, connector health (website routes) | The only readers of the run copy: five reads in four files |
+| Nobody | Reads the step copy. The backend reads `workflow_steps` |
+| `approvals`, `council_sessions` | Point at `runs`, so it can't simply be removed |
+| `marketplace_sandbox_service.py`, `org_seed_service.py`, `demo-bootstrap.ts` | Add sample runs to demo workspaces. They write only their own samples |
+| `historical_projection_reconciliations` (migration `20261117060000`) | Repair and undo for one run at a time. Service only, previews unless told otherwise, needs an approval reference |
+
+Why nothing changes: 338 of 338 copies matched their originals on `fbcf837f`, both writers copy
+from the original and neither takes a status from its caller, and removing the copy would break four pages and two links for no gain. The copy is coarser on purpose: an outcome that couldn't be confirmed is
+stored there as failed, never as completed.
+
+Still missing for closure: the same comparison on the released database, rollback evidence and owner approval.
+
+### M3C, a fall in won sales is said, once and only if measured · 2026-12-30 · IMPLEMENTED, shared checks pending
+
+This is the Master Plan's sales example. When a Goal's approved research has compared won sales in two equal periods, owners and admins
+now get one notice in the existing inbox if they fell, and Voice can open with it for people who turned that on: "HubSpot showed won
+sales down 35% in the 31 days to 29 December, compared with the 31 days before. Want to talk about what you could do next?" The notice
+adds both amounts and all dates.
+
+- It reads the research Core already keeps, and asks no provider and no model. There is no second feed, planner or recommendation engine.
+- It gives no cause and says it isn't a forecast. A "yes" starts nothing; acting on it is an ordinary Goal with the ordinary approval.
+- Nothing is said when sales held up, fell by less than a tenth, covered fewer than 7 days, weren't fully read, had no single currency,
+  or were measured over a week ago. Nor when one record holds two readings that disagree, or for another workspace, someone removed, a
+  Goal no longer pursued, or a source disconnected (or connected again) since.
+- The same fall measured again another day isn't news, even after it was read: it is told again only after a whole period, when it
+  differs by 10 points, or when the figures for the same days were corrected.
+- Only a measurement of the same environment, system and length of period replaces a notice. A recovery marks it read everywhere.
+
+Limits: **that research runs only in the staging qualification set-up, so production customers would not get this notice yet.** Renewals
+aren't measured. In workspaces with strict privacy the figures are removed from the record, so nothing is said. A connection switched to
+another account without being made anew isn't noticed. After a recovery, a similar fall within the same period isn't told again. The
+journey from the spoken line to an approved, finished action has not been run as one; each half has its own tests.
+
+### M3C, requests understood as they were meant · 2026-12-30 · IMPLEMENTED, shared checks pending
+
+The limits recorded with the second build, tried one by one on the real code. Two were worse than recorded:
+
+| Said | Before | Now |
+|---|---|---|
+| "No" to a new agent, then "What's the weather like?" | Offered the refused agent again | Nothing is offered; what was refused is forgotten |
+| "Create an agent named Bob", after an agent Ada for triage was made | Offered Bob "for triage" | Bob only; asks what it is for |
+| "Did you create the assignment?" | Offered an assignment called that | Answered as a question. "If not, create an assignment to call Bob" still asks |
+| `Create an agent named "Ada" for triage` | Name: `Create an agent named "Ada` | Name: Ada |
+| "Create an agent called Bob's helper" | The apostrophe could be read as a quote | Read as part of the name |
+| "Create another workflow that chases invoices" while one runs | Waited for the first | Asked about on its own. The running one, said in other words, is not offered again |
+| "When a deal was won, create a workflow …" | Understood | Still understood: only a question about the past is left out |
+| "Your revenue is 20 million" while "Win 20 deals" waits for a yes | Could pass as part of the question | Held back |
+
+Every one of these still needs a yes before anything is made. Still limits: a new workflow whose main words are mostly those of the running
+one waits for it, and so does one asked for without "new", "another" or a quoted name; asking to run the same installed workflow again while it is
+running waits for it, on purpose; a workflow goal the model rewords can be asked about again; an unrelated figure can pass when it equals
+a value of the waiting action that has no words of its own.
+
+### M3C, the retiring default voices · 2026-12-30 · IMPLEMENTED in development; production needs the owner's choice
+
+The provider's help page, read through search results because its site can't be reached from here, says its Default voices stop being
+available after 31 December 2026, and suggests Talia for Sarah and Eddie for Eric. They aren't strict replacements.
+
+- The settings `ELEVENLABS_VOICE_SARAH` and `ELEVENLABS_VOICE_ERIC` already replace those voices by name. They now also cover agents that
+  saved the old voice's id. The saved choice isn't changed, and every other voice is used exactly as chosen.
+- No replacement is chosen in code: nobody has heard them, and whether our account can use them hasn't been checked. With nothing set,
+  the behaviour is the same as before.
+- **Not done:** choosing a voice, checking it on the account, and the production setting. If nothing is set, Voice replies with Sarah or
+  Eric can fail once the provider removes them. Rachel, Adam and Josh are older voices whose status wasn't confirmed.
+
+### Live Chat in every Voice to Web journey: one failure, explained · 2026-12-30
+
+On `8ead8832` (tree `2b719994`), with live Chat on for the first time in all of them, 12 of 13 journeys passed in
+[run 52702698600](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52702698600), as did the
+[full backend tests](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52702698574), startup, static and accessibility.
+
+`unavailable` FAILED at "it stopped at the write". When the ticket app goes down, the live path rightly leaves that app's tools out of the
+optional analysis. The stand-in model knew the analysis only by those tools, so it refused to answer. It now knows it by its task. Nothing
+had been sent, and Voice, Chat and the Goal said the right thing. The failure also showed a real fault: the run page said "Stopped when SLA
+Rescue analysis failed", although the run carries on past that step and stopped at the change. The page now names the step that stopped it.
+
+**Fifth build, tests and review.** Here: what Voice says first and Goal pace 98 on a real database, Goal start and figures 145, 76 other affected
+backend files 1,238 passed (9 need a real database, which CI has), run page 13, type and static checks clean. `unavailable` ran locally without real pages: every
+check that doesn't need a page passed, including "it stopped at the write". **CI still has to prove it with the pages.** Reviews 121 to 123 by a separate AI reviewer started by this session
+rejected it with eleven valid faults in all; review 124 accepted the fixes. Known limits from it: a condition with "did" and no comma ("When a
+customer didn't pay create …") isn't heard; a past question that lists several things without a question mark can still offer work; at
+2,000 or more research records in seven days, sales notices aren't settled automatically. Nothing is created without a yes.
