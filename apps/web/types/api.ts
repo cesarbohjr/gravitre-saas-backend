@@ -425,6 +425,8 @@ export interface Run {
   viewerCanApprove?: boolean | null
   /** The goal's plan changed after this waiting run was made, so an approval can't start it. */
   planChanged?: boolean
+  /** What a run stored as "running" is doing when it isn't carrying out a step. */
+  stage?: "queued" | "verifying" | null
   definitionSnapshot?: Record<string, unknown>
   definition_snapshot?: Record<string, unknown>
   result?: Record<string, unknown>

@@ -121,6 +121,8 @@ function runStatus(run: LedgerRun): string {
       if (run.viewerCanApprove === false) return "Waiting for an approver"
       if (run.viewerCanApprove === null) return "Waiting for a decision"
       return run.pendingApprovalIds.length > 1 ? `${run.pendingApprovalIds.length} decisions waiting on you` : "Waiting on you"
+    case "queued":
+      return "Queued"
     case "awaiting":
       return "Checking the result"
     case "run_finished":
@@ -358,7 +360,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
   // The Play this plan would start next, when that's certain. Core runs one at a time per Play.
   const readySteps = data?.plan.filter((step) => step.status === "ready" && step.measurementEligibility !== "advisory") ?? []
   const nextPlay = data?.confirmedInput?.playKey ?? (readySteps.length === 1 ? readySteps[0].playKey : null)
-  const openRun = runs.find((r) => ["approval", "in_progress", "awaiting", "paused"].includes(r.kind)) ?? null
+  const openRun = runs.find((r) => ["approval", "queued", "in_progress", "awaiting", "paused"].includes(r.kind)) ?? null
   const needsTicket = data && !data.confirmedInput && data.planHistory?.[0]?.reason !== "confirmed_capability_input"
     ? data.plan.find((s) => s.status === "ready" && Object.values(s.capabilityActions ?? {}).includes(TICKET_STATUS_ACTION))?.name ?? null : null
   const change = data?.confirmedInput ? ticketStatusChange(data.confirmedInput.action, data.confirmedInput.ticketId, data.confirmedInput.status) : null

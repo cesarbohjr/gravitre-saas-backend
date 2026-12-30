@@ -5089,12 +5089,15 @@ async def get_run(
         )
     from app.services.objective_review_eligibility import outdated_runs, viewer_can_approve
 
+    from app.services.objective_run_readback import run_stage
+
     rejection = get_run_rejection(client, org_id, run_id_str) if run.get("approval_status") == "rejected" else None
     run_out = {
         "id": str(run["id"]),
         "workflowId": workflow_id_value,
         "workflowName": workflow_name or chat_name,
         "status": run.get("status"),
+        "stage": run_stage(client, org_id, run, steps),
         "approvalStatus": run.get("approval_status") or "not_required",
         "environment": run.get("environment") or environment_name,
         "startedAt": run.get("started_at") or run.get("created_at"),

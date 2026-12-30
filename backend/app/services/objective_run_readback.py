@@ -21,6 +21,47 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def run_stage(client: Any, org: str, run: dict, steps: list[dict]) -> str | None:
+    """What a run stored as "running" is doing when it isn't carrying out a step: "queued", or "verifying" its change.
+
+    Verifying: the connected app has accepted the change made by the step under way, which hasn't finished because
+    it is reading the change back. Nothing is stored and nothing is decided from this. None also when it can't be read.
+    """
+    if run.get("status") != "running":
+        return None
+    if all(step.get("status") == "pending" and not step.get("started_at") for step in steps):
+        return "queued"
+    now = [step for step in steps if step.get("status") == "running"]
+    if len(now) != 1 or not now[0].get("started_at"):
+        return None
+    try:
+        accepted = (client.table("write_invoke_idempotency").select("id").eq("org_id", org).eq("authority_run_id", run["id"])
+                    .eq("status", "completed").gte("updated_at", now[0]["started_at"]).limit(1).execute().data or [])
+    except Exception as exc:
+        logger.warning("Run stage unavailable (%s)", type(exc).__name__)
+        return None
+    return "verifying" if accepted else None
+
+
+def _stages(client: Any, org: str, runs: list[dict]) -> dict[str, str]:
+    """The stage of each running run. When it can't be read, the run is just said to be running."""
+    running = {run["id"]: run for run in runs if run.get("status") == "running"}
+    if not running:
+        return {}
+    try:
+        rows = (client.table("workflow_steps").select("run_id,status,started_at")
+                .eq("org_id", org).in_("run_id", list(running)).limit(501).execute().data or [])
+        if len(rows) > 500:
+            return {}
+        steps: dict[str, list[dict]] = defaultdict(list)
+        for row in rows:
+            steps[row["run_id"]].append(row)
+        return {rid: stage for rid, run in running.items() if (stage := run_stage(client, org, run, steps[rid]))}
+    except Exception as exc:
+        logger.warning("Run stages unavailable (%s)", type(exc).__name__)
+        return {}
+
+
 def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | None,
            viewer_id: str | None = None) -> dict | None:
     from app.services.objective_capability_composer import load_objective
@@ -77,6 +118,8 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
     if linked:
         for rid, stop in stop_reasons(client, org, {rid: r["status"] for rid, r in linked.items()}).items():
             linked[rid]["stopReason"] = stop
+        for rid, stage in _stages(client, org, [run for run in window if run.get("id") in linked]).items():
+            linked[rid]["stage"] = stage
         approvals = (client.table("approvals").select("id,run_id,org_id,status").eq("org_id", org)
                      .eq("type", "workflow").in_("run_id", list(linked))
                      .order("requested_at", desc=True).limit(501).execute().data or [])

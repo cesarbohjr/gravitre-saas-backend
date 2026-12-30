@@ -190,7 +190,7 @@ def _latest_run(progress: dict[str, Any]) -> dict[str, Any]:
     if links.get("status") != "available" or progress.get("attributionStatus") != "available" or not runs:
         return {}
     return {"latestRun": {**{key: runs[0].get(key) for key in ("runId", "status", "approvalStatus")},
-                          **({"stopReason": runs[0]["stopReason"]} if runs[0].get("stopReason") else {})}}
+                          **{key: runs[0][key] for key in ("stage", "stopReason") if runs[0].get(key)}}}
 
 
 def assistant_objective_progress(

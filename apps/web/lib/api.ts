@@ -2936,6 +2936,8 @@ export type ObjectiveLinkedRun = {
   runId: string
   playRunId: string
   status: string | null
+  /** What a run stored as "running" is doing when it isn't carrying out a step. */
+  stage?: "queued" | "verifying"
   approvalStatus: string | null
   approvals: Array<{ approvalId: string; status: "approved" | "rejected" | "pending" }>
   approvalsTruncated: boolean

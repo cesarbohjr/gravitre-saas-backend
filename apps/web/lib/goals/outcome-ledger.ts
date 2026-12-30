@@ -25,6 +25,7 @@ import { countOf, measurementStatus } from "@/lib/goals/measurement-status"
 export type RunKind =
   | "approval" // a decision is waiting on a person
   | "declined" // a person rejected a decision
+  | "queued" // started, but no step has begun
   | "awaiting" // done, waiting for the source system to confirm
   | "verified" // at least one receipt-attested success
   | "verified_failure" // receipt-attested, and every attested outcome failed: no measurement
@@ -78,7 +79,8 @@ export const STOP_TITLE = {
 export const RUN_LABEL: Record<RunKind, string> = {
   approval: "Waiting for approval",
   declined: "Declined",
-  awaiting: "Awaiting confirmation",
+  awaiting: "Checking the result",
+  queued: "Queued",
   verified: "Verified success",
   verified_failure: "Verified · unsuccessful",
   evidence_unavailable: "Evidence unavailable",
@@ -100,7 +102,7 @@ const INTERRUPTED = new Set(["partial_success"])
 const AWAITING_DECISION = new Set(["pending_approval", "awaiting_approval"])
 
 function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
-  const status = String(run.status ?? "").toLowerCase()
+  const status = String(run.stage ?? run.status ?? "").toLowerCase()
   const approvalStatus = String(run.approvalStatus ?? "").toLowerCase()
   if (run.approvals.some((a) => a.status === "pending")) return "approval"
   if (effects.some((e) => e.result === "success")) return "verified"
@@ -120,7 +122,7 @@ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): R
   // Still waiting on a decision Core didn't list (more than 50 on the run).
   if ((AWAITING_DECISION.has(approvalStatus) || AWAITING_DECISION.has(status)) && !DONE.has(status)) return "approval"
   if (DONE.has(status)) return run.verifiedOutcomes === null ? "evidence_unavailable" : "run_finished"
-  return "in_progress"
+  return status === "queued" ? "queued" : "in_progress"
 }
 
 /** Core's linked runs as ledger rows, in Core's order (newest first). */
@@ -172,7 +174,7 @@ export const LEDGER_FILTERS = {
 } as const
 export type LedgerFilter = keyof typeof LEDGER_FILTERS
 
-const WAITING: RunKind[] = ["approval", "awaiting", "in_progress", "paused", "flagged"]
+const WAITING: RunKind[] = ["approval", "queued", "awaiting", "in_progress", "paused", "flagged"]
 const PROBLEMS: RunKind[] = ["failed", "interrupted", "inconclusive", "declined"]
 
 export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
@@ -375,10 +377,10 @@ export function nextAction(input: {
     }
   if (latest?.kind === "paused")
     return { kind: "check", title: "A run is paused", detail: "Nothing more happens until someone resumes it.", href: latest.href, cta: "View the run" }
-  if (latest?.kind === "in_progress" || latest?.kind === "awaiting")
+  if (latest?.kind === "queued" || latest?.kind === "in_progress" || latest?.kind === "awaiting")
     return {
       kind: "check",
-      title: latest.kind === "awaiting" ? "Gravitre is checking the result" : "A run is working now",
+      title: latest.kind === "awaiting" ? "Gravitre is checking the result" : latest.kind === "queued" ? "A run is waiting to start" : "A run is working now",
       detail: "Nothing to do yet. The result shows here once it's confirmed.",
       href: latest.href,
       cta: "View the run",
