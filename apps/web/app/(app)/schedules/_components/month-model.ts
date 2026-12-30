@@ -8,13 +8,14 @@
  */
 import { buildOccurrences, formatDuration, type ScheduleOccurrence, type ScheduledItem } from "@/lib/schedules"
 
-export type RunState = "running" | "scheduled" | "failed" | "completed"
+export type RunState = "running" | "scheduled" | "attention" | "failed" | "completed"
 
-export const RUN_STATES: RunState[] = ["running", "scheduled", "failed", "completed"]
+export const RUN_STATES: RunState[] = ["running", "scheduled", "attention", "failed", "completed"]
 
 export const RUN_STATE_LABEL: Record<RunState, string> = {
   running: "Running",
   scheduled: "Scheduled",
+  attention: "Needs you",
   failed: "Failed",
   completed: "Completed",
 }
@@ -41,6 +42,8 @@ export function runStateOf(occurrence: ScheduleOccurrence, now: Date): RunState 
     case "scheduled":
     case "enabled":
       return "scheduled"
+    case "attention":
+      return "attention"
     case "failed":
       return "failed"
     case "completed":
@@ -116,7 +119,7 @@ export function groupByDay(entries: CalendarEntry[]): Map<string, CalendarEntry[
 }
 
 export function countStates(entries: CalendarEntry[]): Record<RunState, number> {
-  const out: Record<RunState, number> = { running: 0, scheduled: 0, failed: 0, completed: 0 }
+  const out: Record<RunState, number> = { running: 0, scheduled: 0, attention: 0, failed: 0, completed: 0 }
   for (const entry of entries) out[entry.state] += 1
   return out
 }
@@ -172,5 +175,6 @@ export function agendaLine(entry: CalendarEntry): string {
     const subtitle = entry.occurrence.item.kind === "workflow" ? null : "Waiting to start"
     return subtitle ?? label
   }
+  if (entry.state === "attention") return (entry.occurrence.item.subtitle ?? "").split(" · ")[0] || label
   return duration ? `${label} · ${duration}` : label
 }

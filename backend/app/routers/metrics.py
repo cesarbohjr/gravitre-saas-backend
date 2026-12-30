@@ -125,7 +125,7 @@ def _build_dashboard_overview(client: Client, org_id: str, settings: Settings, r
     failed = int(counts["failed_runs"])
     success_rate = round((completed / (completed + failed)) * 100, 2) if (completed + failed) > 0 else None
     duration_count = int(counts["duration_count"])
-    avg_duration = round(float(counts["duration_sum_ms"]) / duration_count, 2) if duration_count else 0
+    avg_duration = round(float(counts["duration_sum_ms"]) / duration_count, 2) if duration_count else None
 
     ingestion = data.get("ingestion") if isinstance(data.get("ingestion"), dict) else {}
     rag = data.get("rag") if isinstance(data.get("rag"), dict) else {}

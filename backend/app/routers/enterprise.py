@@ -532,8 +532,8 @@ async def confirm_integration_suggestion_route(
 
 
 class IntegrationHealthResponse(BaseModel):
-    score: int
-    grade: str
+    score: int | None
+    grade: str | None
     dimensions: dict[str, Any]
     risks: list[dict[str, Any]]
     weights: dict[str, float]

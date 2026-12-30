@@ -295,3 +295,20 @@ def test_live_runs_outside_the_window_are_still_included():
     assert "run-live-old" in ids
     assert ids.count("run-00001") == 1
     assert truncated is False
+
+
+@pytest.mark.parametrize("status, shown", [
+    ("pending_approval", "attention"), ("paused", "attention"), ("verification_inconclusive", "attention"),
+    ("partial_success", "attention"), ("something_new", "attention"), ("cancelled", "stopped"), ("rejected", "stopped"),
+    ("queued", "queued"), ("verifying", "running"), ("completed", "completed"), ("failed", "failed")])
+def test_a_run_is_never_called_scheduled_or_failed_when_it_is_not(monkeypatch, status, shown):
+    from tests.services.fake_supabase_db import FakeSupabaseDB
+
+    db = FakeSupabaseDB(range_filters=True)
+    db.tables["workflow_runs"] = [{"id": "r", "org_id": "org-1", "environment": "production", "workflow_id": "wf-1",
+                                   "run_type": "execute", "status": status, "created_at": "2026-10-06T06:10:00+00:00"}]
+    monkeypatch.setattr(service_module, "workflow_names_for_ids", lambda *_a: {"wf-1": "W"})
+    [item] = service_module.list_scheduled_items(db, "org-1", "production", kinds=frozenset({"task"}),
+                                                 window_start=datetime(2026, 10, 1, tzinfo=timezone.utc),
+                                                 window_end=datetime(2026, 11, 1, tzinfo=timezone.utc))
+    assert item["status"] == shown

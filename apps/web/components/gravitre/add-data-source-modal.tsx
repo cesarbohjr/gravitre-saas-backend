@@ -84,6 +84,7 @@ function FieldInput({
   if (field.type === "textarea") {
     return (
       <textarea
+        id={`source-field-${field.key}`}
         rows={4}
         placeholder={field.placeholder}
         value={String(value ?? "")}
@@ -96,6 +97,7 @@ function FieldInput({
   if (field.type === "select" && field.options?.length) {
     return (
       <select
+        id={`source-field-${field.key}`}
         value={String(value ?? field.default ?? field.options[0]?.value ?? "")}
         onChange={(event) => onChange(event.target.value)}
         className={baseClass}
@@ -111,6 +113,7 @@ function FieldInput({
 
   return (
     <input
+      id={`source-field-${field.key}`}
       type={field.type === "password" ? "password" : field.type === "number" ? "number" : "text"}
       placeholder={field.placeholder}
       value={value === undefined || value === null ? "" : String(value)}
@@ -339,10 +342,10 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
         {step === 2 && selectedType && (
           <div className="space-y-4">
             <div>
-              <label className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="source-source-name" className="text-xs font-medium text-muted-foreground">
                 Source name
               </label>
-              <input
+              <input id="source-source-name"
                 type="text"
                 value={sourceName}
                 onChange={(event) => setSourceName(event.target.value)}
@@ -352,10 +355,10 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
 
             {selectedType.oauthVendor && linkedConnectors.length > 0 ? (
               <div>
-                <label className="text-xs font-medium text-muted-foreground">
+                <label htmlFor="source-linked-connector" className="text-xs font-medium text-muted-foreground">
                   Linked Connector *
                 </label>
-                <select
+                <select id="source-linked-connector"
                   value={String(config.connector_id ?? "")}
                   onChange={(event) => setConfig((current) => ({ ...current, connector_id: event.target.value }))}
                   className="mt-2 w-full rounded-md border border-border bg-secondary px-3 py-2 text-sm"
@@ -381,7 +384,7 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
               field.key === "connector_id" && selectedType.oauthVendor && linkedConnectors.length > 0 ? null : (
               <div key={field.key}>
                 {field.type !== "boolean" && (
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label htmlFor={`source-field-${field.key}`} className="text-xs font-medium text-muted-foreground">
                     {field.label}
                     {field.required ? " *" : ""}
                   </label>

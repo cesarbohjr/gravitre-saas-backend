@@ -4587,7 +4587,7 @@ customer didn't pay create …") isn't heard; a past question that lists several
 FAILED on a test fault: while a page streams in, a hidden copy of it exists for a moment, and the test looked at both. Its first two cases had
 passed. The tests now look only at what a person can see; a page really shown twice still fails.
 
-### M3C, what Voice says first, on the real website · 2026-12-30 · IMPLEMENTED, CI pending (sixth build)
+### M3C, what Voice says first, on the real website · 2026-12-30 · PASSED in CI (sixth build)
 
 The new journey `opening` signs in on the real website, chooses "What Voice says first" in Settings, and opens Voice six times. It passed 11 of 11 locally with live Chat on:
 
@@ -4630,3 +4630,58 @@ harness now times one small commit a second and records what the database waits 
 
 Restart, rollback, deletion and restore, two servers and browser Voice ran with live Chat off until now. From the sixth build they run with it
 on, as production answers. They must pass again on the final M3A candidate.
+
+**Sixth build in CI** (`a3773c17`, tree `794e6ae0`): everything it triggered passed.
+
+| What | Run |
+|---|---|
+| All 13 Voice to Web journeys, with `timeout` and `unavailable`, live Chat on | [52720336114](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52720336114) |
+| Browser Voice: `talk`, and `opening` on the real website | [52720336183](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52720336183) |
+| Restart under load, live Chat on | [52720336118](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52720336118) |
+| Rollback, live Chat on | [52720336120](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52720336120) |
+| Deletion and restore, live Chat on | [52720336105](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52720336105) |
+| Two servers, live Chat on | [52720336081](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52720336081) |
+| Complete backend tests | [52720336151](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52720336151) |
+| Startup, static, accessibility | 52720336122, 52720336144, 52720336101 |
+
+The timeout page and the joined notice-to-conversation proof are closed as engineering checks. These safety checks must pass again on the final
+M3A candidate. None of this is a physical device.
+
+### The usability walk: every page, signed in, phone and desktop · 2026-12-30 · IMPLEMENTED, CI pending (seventh build)
+
+A test workspace on the built website, 84 pages at phone size and the same list at desktop size. Checked on each: one heading, no
+sideways scrolling, every field and button named, no thrown errors, and whether what it says matches what is stored.
+
+**Fixed, because a page said something untrue or offered something that couldn't work:**
+
+| Where | Was | Now |
+|---|---|---|
+| Lite tasks | A run waiting for approval said "Queued"; runs that ended unconfirmed did too; a percentage was made up | The run's own state, in the same words as the run page. No percentage |
+| Lite "Assign work" | Failed with an error | Uses the same start as everywhere else: approval, one run at a time, one charge |
+| Lite "Cancel" | Its own way of stopping | The same stop as everywhere else, and never on a run that has ended |
+| Lite results | "0%" success and "0 hours" with nothing finished | "Not available"; the rate counts only finished work |
+| Schedules | Runs waiting for approval said "Scheduled"; cancelled and refused ones counted as failed | "Needs you", or left out if stopped |
+| Workflows | "0%" success when runs were only waiting or stopped | "Not available"; the rate counts only finished runs |
+| Enterprise health | Points for things never measured (75 for workflows that never ran) | "Not measured", and the score uses only what was. Workspaces with nothing to measure get no saved score and no longer hold up others |
+| Run performance | "0 ms" average and "+0%" with no runs | "Not available", no change shown |
+| Multi-agent, Models, Partners | Offered things the plan refuses | Says it isn't in the plan |
+| Trial banner | Sent people to plans in a workspace their partner pays for | Not shown there |
+| Agent and step setup | A Temperature slider connected to nothing | Removed |
+| Platform intelligence | A staff-only link shown to customers | Staff only |
+
+Also: labels tied to 37 fields, names for icon-only buttons (a new test keeps both), and checkboxes no longer stretched on phones. The four
+phone switches enlarged earlier measure 44 by 44 points or more to touch.
+
+**Changed numbers.** Enterprise health scores and workflow success rates can move, because unmeasured parts and unfinished runs no longer
+count. Saved history isn't rewritten.
+
+**Lite, proved on a local stack** with a synthetic workspace and no ticket app call: starting SLA Rescue from Lite waited for approval with all four
+steps unstarted and one charge; a second start of a workflow already waiting was refused; cancelling left it cancelled and reversed the charge
+once; cancelling again was refused.
+
+**Not covered:** a real phone, Safari, a screen reader or signed Desktop. Those keep their approved schedule.
+
+**Tests and review.** Here: 3,442 web tests, 1,400 or so affected backend tests, type and static checks clean; tests that need a real database run in CI. Review 126 by a
+separate AI reviewer started by this session rejected it: filling in missing health scores counted workspaces with nothing to measure as
+done and could keep older ones waiting. Review 127 accepted the fix. Known limits: that job re-measures empty workspaces each time and would be slow with
+several hundred of them; and if a Lite task finishes in the moment someone cancels it, the page still says cancelled, though the run is safe.

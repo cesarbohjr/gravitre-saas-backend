@@ -1,20 +1,19 @@
 """Lite mode APIs for department users."""
 from __future__ import annotations
 
-import hashlib
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from supabase import create_client
 from app.core.db import shared_service_client
 
-from app.auth.dependencies import get_current_user, get_department_context, get_org_context
+from app.auth.dependencies import get_current_user, get_department_context, get_environment_context, get_org_context
 from app.config import Settings, get_settings
 from app.core.supabase_response import response_error
-from app.workflows.execute import execute_workflow_steps
-from app.workers.workflow_dispatch import try_enqueue_workflow_run_sync
 
 router = APIRouter(prefix="/api/lite", tags=["lite"])
 
@@ -25,26 +24,21 @@ def _is_missing_table_error(error: Exception | None) -> bool:
     return "does not exist" in str(error).lower()
 
 
+_LITE_GROUPS = {
+    "queued": "pending", "pending": "pending", "approved": "pending",
+    "pending_approval": "waiting", "awaiting_approval": "waiting", "needs_approval": "waiting",
+    "running": "processing", "verifying": "processing",
+    "completed": "completed",
+    "partial_success": "review", "verification_inconclusive": "review", "flagged_for_review": "review", "paused": "review",
+    "failed": "failed", "cancelled": "cancelled", "rejected": "cancelled",
+}
+# Finished one way or another. Stopping a run, or refusing it, isn't a failure of the work.
+_SETTLED = {"completed", "partial_success", "verification_inconclusive", "flagged_for_review", "failed"}
+
+
 def _lite_status(run_status: str | None) -> str:
-    status_value = (run_status or "").lower()
-    if status_value in {"running"}:
-        return "processing"
-    if status_value in {"completed"}:
-        return "completed"
-    if status_value in {"failed", "cancelled", "rejected"}:
-        return "failed"
-    return "pending"
-
-
-def _lite_progress(run_status: str | None) -> int:
-    mapped = _lite_status(run_status)
-    if mapped == "completed":
-        return 100
-    if mapped == "failed":
-        return 100
-    if mapped == "processing":
-        return 55
-    return 10
+    """Which list a run belongs in. What it is called comes from ``run_status``, as on every other page."""
+    return _LITE_GROUPS.get((run_status or "").lower(), "review")
 
 
 def _extract_required_inputs(definition: dict[str, Any] | None) -> list[str]:
@@ -90,7 +84,7 @@ def _build_task_out(row: dict[str, Any], workflow_name: str | None) -> dict[str,
         "workflow_id": str(row.get("workflow_id") or ""),
         "workflow_name": workflow_name or "Workflow",
         "status": _lite_status(row.get("status")),
-        "progress": _lite_progress(row.get("status")),
+        "run_status": row.get("status"),
         "input_summary": _build_input_summary(row.get("parameters")),
         "created_at": row.get("created_at"),
         "completed_at": row.get("completed_at"),
@@ -318,106 +312,41 @@ def get_lite_workflows(
 
 
 @router.post("/assign")
-def assign_lite_work(
+async def assign_lite_work(
     payload: Annotated[dict, Body(...)],
     _user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     workflow_id = str(payload.get("workflow_id") or "").strip()
-    if not workflow_id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="workflow_id is required")
-
-    client = shared_service_client(settings, create_client)
-    wf_resp = (
-        client.table("workflow_defs")
-        .select("id, definition")
-        .eq("org_id", org_id)
-        .eq("id", workflow_id)
-        .limit(1)
-        .execute()
-    )
-    wf_resp_error = response_error(wf_resp)
-    if wf_resp_error:
-        raise HTTPException(status_code=500, detail=str(wf_resp_error))
-    if not wf_resp.data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+    try:
+        workflow_id = UUID(workflow_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="workflow_id is required") from exc
 
     from app.billing.entitlement_service import assert_org_can_start_work
 
-    assert_org_can_start_work(client, org_id)
-    definition = wf_resp.data[0].get("definition") or {}
-    now_iso = datetime.now(timezone.utc).isoformat()
-    run_hash = hashlib.sha256(
-        f"{org_id}:{workflow_id}:{_user['user_id']}:{now_iso}".encode("utf-8")
-    ).hexdigest()
+    await asyncio.to_thread(assert_org_can_start_work, shared_service_client(settings, create_client), org_id)
+    # The one start every surface uses: active version, approval policy, one run at a time and the run charge.
+    from app.routers.workflows import ExecuteRequest, _execute_workflow
 
-    insert_payload = {
-        "org_id": org_id,
-        "workflow_id": workflow_id,
-        "run_type": "execute",
-        "status": "running",
-        "triggered_by": _user["user_id"],
-        "definition_snapshot": definition,
-        "parameters": {
-            "inputs": payload.get("inputs") or {},
-            "notes": payload.get("notes"),
-            "lite_mode": True,
-        },
-        "run_hash": run_hash,
-        "environment": "production",
-        "trigger_type": "manual",
-        "started_at": now_iso,
-    }
-    insert_resp = client.table("workflow_runs").insert(insert_payload).execute()
-    insert_error = response_error(insert_resp)
-    if insert_error:
-        raise HTTPException(status_code=500, detail=str(insert_error))
-    if not insert_resp.data:
-        raise HTTPException(status_code=500, detail="Failed to create task")
-    run_id = str(insert_resp.data[0].get("id"))
-    wf_name = wf_resp.data[0].get("name") or "Workflow"
-    queued = try_enqueue_workflow_run_sync(
-        settings,
-        client,
-        org_id=org_id,
-        workflow_id=workflow_id,
-        run_id=run_id,
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    started = await _execute_workflow(
+        ExecuteRequest(
+            workflow_id=workflow_id,
+            parameters={**inputs, "inputs": inputs, "notes": payload.get("notes"), "lite_mode": True},
+        ),
+        _user, org_id, environment_name, settings,
     )
-    if not queued:
-        parameters = insert_payload.get("parameters") or {}
-        execute_workflow_steps(
-            settings=settings,
-            org_id=org_id,
-            user_id=_user["user_id"],
-            run_id=run_id,
-            definition=definition,
-            parameters=parameters,
-            client=client,
-            environment_name="production",
-        )
-    try:
-        from app.services.notification_emitter import emit_notification
-
-        emit_notification(
-            client,
-            org_id=org_id,
-            user_id=_user["user_id"],
-            event_type="run_started",
-            title="Task assigned",
-            body=f"“{wf_name}” is running — you will be notified when it completes.",
-            entity_ref={
-                "entity_type": "workflow_run",
-                "entity_id": run_id,
-                "result_url": f"/lite/tasks?task={run_id}",
-            },
-            channel_hints={"bell": True, "email": False},
-        )
-    except Exception:  # noqa: BLE001
-        pass
-    return {"task_id": run_id, "queued": queued, "status": "running"}
+    return {
+        "task_id": started["run_id"],
+        "queued": bool(started.get("queued")),
+        "status": started["status"],
+        "approval_required": bool(started.get("approval_required")),
+    }
 
 
 @router.get("/tasks")
@@ -550,17 +479,16 @@ def cancel_lite_task(
     if not check.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
 
-    update = (
-        client.table("workflow_runs")
-        .update({"status": "failed", "error_message": "Cancelled by user"})
-        .eq("org_id", org_id)
-        .eq("triggered_by", user_id)
-        .eq("id", task_id)
-        .execute()
+    run_status = str(check.data[0].get("status") or "")
+    if run_status not in {"queued", "running", "paused", "pending", "pending_approval", "approved"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This task has ended, or it can’t be stopped now.")
+    # The one stop every surface uses. It never changes a run that has ended, and it is recorded.
+    from app.services.agent_interrupt_service import request_interrupt
+
+    request_interrupt(
+        client, org_id=org_id, target_type="workflow_run", target_id=task_id, signal="cancel",
+        actor_id=user_id, source="ui", metadata={"surface": "lite"},
     )
-    update_err = response_error(update)
-    if update_err:
-        raise HTTPException(status_code=500, detail=str(update_err))
     return {"ok": True}
 
 
@@ -718,8 +646,8 @@ def get_lite_results(
             "summary": {
                 "period": range_value,
                 "tasks_completed": 0,
-                "success_rate": 0,
-                "avg_completion_time_hours": 0,
+                "success_rate": None,
+                "avg_completion_time_hours": None,
                 "by_workflow": [],
             },
             "recent": [],
@@ -747,8 +675,8 @@ def get_lite_results(
         }
 
     completed = [row for row in rows if row.get("status") == "completed"]
-    total = len(rows)
-    success_rate = round((len(completed) / total) * 100, 2) if total > 0 else 0
+    settled = sum(1 for row in rows if row.get("status") in _SETTLED)
+    success_rate = round((len(completed) / settled) * 100, 2) if settled else None
 
     completed_with_duration = [
         int(row.get("duration_ms") or 0)
@@ -758,7 +686,7 @@ def get_lite_results(
     avg_hours = (
         round((sum(completed_with_duration) / len(completed_with_duration)) / 3600000, 2)
         if completed_with_duration
-        else 0
+        else None
     )
 
     by_workflow_map: dict[str, int] = {}

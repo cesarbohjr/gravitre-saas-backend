@@ -14,7 +14,7 @@ import { toast } from "@/components/agents/overlays/toast"
 import { Activity, AlertTriangle, Camera, Gauge, Lightbulb, RefreshCw, ShieldAlert, Sparkles, TrendingUp } from "lucide-react"
 import { ApiRequestError, enterpriseApi, workflowsApi } from "@/lib/api"
 import { revalidateOrgRole } from "@/lib/use-org-admin"
-import type { IntegrationHealthScore, IntegrationSuggestionApplyResponse } from "@/types/api"
+import type { IntegrationHealthGrade, IntegrationSuggestionApplyResponse } from "@/types/api"
 import {
   DIMENSION_LABELS,
   healthBand,
@@ -40,7 +40,9 @@ function plainSummary(text: string): string {
     .replace(/connectors active$/, "apps working")
 }
 
-function HealthRing({ health }: { health: IntegrationHealthScore }) {
+type Scored = { score: number; grade: IntegrationHealthGrade }
+
+function HealthRing({ health }: { health: Scored }) {
   const band = healthBand(health.grade)
   const score = Math.max(0, Math.min(100, Math.round(health.score)))
   return (
@@ -132,9 +134,10 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
   const recordSnapshot = async () => {
     setBusy("snapshot")
     try {
-      await enterpriseApi.recordIntegrationHealthSnapshot(LOOKBACK_DAYS)
+      const recorded = await enterpriseApi.recordIntegrationHealthSnapshot(LOOKBACK_DAYS)
       await Promise.all([health.mutate(), history.mutate()])
-      toast.success("Health snapshot recorded")
+      if (recorded.snapshot) toast.success("Health snapshot recorded")
+      else toast.message("Nothing to record yet", { description: "There’s nothing to measure in this workspace." })
     } catch (error) {
       if (reportAdminRefusal(error, "Could not record a snapshot")) setRefusedFrom("snapshot")
     } finally {
@@ -240,8 +243,8 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
 
   const data = health.data
   // No score yet is not a bad score, so it gets neither a number nor a grade.
-  const scored = Number.isFinite(data?.score)
-  const band = data && scored ? healthBand(data.grade) : null
+  const scored: Scored | null = data && data.score != null && data.grade != null ? { score: data.score, grade: data.grade } : null
+  const band = scored ? healthBand(scored.grade) : null
   const dims = Object.entries(data?.dimensions ?? {})
   const weights = data?.weights ?? {}
   const recs = suggestions.data?.suggestions ?? []
@@ -259,7 +262,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
             Refresh
           </button>
           {canMaintain ? (
-          <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void recordSnapshot()}>
+          <button type="button" className="gs-btn line sm" disabled={!!busy || (!!data && !scored)} onClick={() => void recordSnapshot()}>
             <Camera size={15} aria-hidden />
             {busy === "snapshot" ? "Recording…" : "Record snapshot"}
           </button>
@@ -274,7 +277,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
           <SetSkeleton rows={3} label="Loading integration health" />
         ) : (
           <div className="ent-hero">
-            {scored ? <HealthRing health={data} /> : null}
+            {scored ? <HealthRing health={scored} /> : null}
             <div className="ent-hero-text">
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <h3>Integration health</h3>
@@ -304,7 +307,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
             <p className="gs-sub">None yet</p>
           ) : (
             dims.map(([key, dim], index) => {
-              const tone = scoreTone(dim.score)
+              const tone = dim.score == null ? null : scoreTone(dim.score)
               const weight = weights[key]
               return (
                 <div key={key} className="ent-dim">
@@ -313,14 +316,16 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
                       {DIMENSION_LABELS[key] ?? dim.label ?? key}
                       {weight != null ? <span className="w"> · {Math.round(weight * 100)}%</span> : null}
                     </span>
-                    <span className="gs-mono">{dim.score}</span>
+                    <span className="gs-mono">{dim.score ?? "Not measured"}</span>
                   </div>
-                  <div className="gs-track" role="presentation">
-                    <span
-                      className={tone === "green" ? undefined : tone}
-                      style={{ width: `${Math.max(0, Math.min(100, dim.score))}%`, animationDelay: `${index * 90}ms` }}
-                    />
-                  </div>
+                  {tone ? (
+                    <div className="gs-track" role="presentation">
+                      <span
+                        className={tone === "green" ? undefined : tone}
+                        style={{ width: `${Math.max(0, Math.min(100, dim.score ?? 0))}%`, animationDelay: `${index * 90}ms` }}
+                      />
+                    </div>
+                  ) : null}
                   {dim.summary ? <div className="ent-dim-sum">{plainSummary(dim.summary)}</div> : null}
                 </div>
               )

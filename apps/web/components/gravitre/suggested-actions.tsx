@@ -286,6 +286,8 @@ export function SuggestedActions({
                     {/* Expand/Collapse Button */}
                     <button
                       onClick={() => setExpandedAction(isExpanded ? null : action.id)}
+                      aria-label={isExpanded ? "Hide details" : "Show details"}
+                      aria-expanded={isExpanded}
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
                     >
                       <ChevronRight className={`h-4 w-4 transition-transform duration-200 ${isExpanded ? "rotate-90" : ""}`} />

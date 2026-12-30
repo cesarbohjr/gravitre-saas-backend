@@ -21,6 +21,7 @@ import "@/components/agents/roster/roster.css"
 import "@/components/agents/suite/agents-suite.css"
 import type { AgentDepartmentId } from "@/components/agents/fleet-v4/types"
 import { agentSwarmApi } from "@/lib/api"
+import { billingAccessTitle, isBillingAccessError } from "@/lib/billing-access-errors"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { useAuth } from "@/lib/auth-context"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
@@ -213,6 +214,9 @@ function MultiAgentRunContent() {
     return runs
   }, [runs, filter])
 
+  // Said by the server when it refuses the list. Without this, people fill in a whole run before it is refused.
+  const notInPlan = error ? isBillingAccessError(error) : false
+
   function openStart(next: SwarmStartPreset | null) {
     setPreset(next)
     setStartOpen(true)
@@ -289,7 +293,7 @@ function MultiAgentRunContent() {
                   </svg>
                   Refresh
                 </button>
-                <button type="button" className="gv-btn dark" onClick={() => openStart(null)} disabled={!orgId}>
+                <button type="button" className="gv-btn dark" onClick={() => openStart(null)} disabled={!orgId || notInPlan}>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
                     <path d="M12 5v14M5 12h14" />
                   </svg>
@@ -370,13 +374,13 @@ function MultiAgentRunContent() {
                     <button type="button" className="as-gbtn" onClick={() => selectRun(latest.id)}>
                       Open recommendation
                     </button>
-                    <button type="button" className="as-obtn" onClick={() => openStart(null)} disabled={!orgId}>
+                    <button type="button" className="as-obtn" onClick={() => openStart(null)} disabled={!orgId || notInPlan}>
                       Start another run
                     </button>
                   </div>
                 </>
               ) : !data ? (
-                <h2 id="latest-heading">{error ? "Not available right now" : "Loading your runs"}</h2>
+                <h2 id="latest-heading">{notInPlan ? billingAccessTitle(error) : error ? "Not available right now" : "Loading your runs"}</h2>
               ) : (
                 <>
                   <h2 id="latest-heading">No recommendation yet</h2>
@@ -458,7 +462,7 @@ function MultiAgentRunContent() {
               className="gv-btn dark"
               style={{ alignSelf: "flex-start", marginTop: "auto" }}
               onClick={() => openStart(null)}
-              disabled={!orgId}
+              disabled={!orgId || notInPlan}
             >
               Give the council a question
             </button>
@@ -500,7 +504,11 @@ function MultiAgentRunContent() {
               <span className="n">{data ? runs.length : ""}</span>
             </div>
             <p className="as-copy">
-              {runs.length === 0
+              {notInPlan
+                ? "Council runs need an active plan that includes them. You can still preview a question."
+                : error && !data
+                ? "Your runs couldn’t be loaded."
+                : runs.length === 0
                 ? "No runs yet. Pick a question to start."
                 : "Your latest 30 runs."}
             </p>
@@ -569,7 +577,7 @@ function MultiAgentRunContent() {
                                 Preview
                               </button>
                             )}
-                            <button type="button" className="as-gbtn sm" onClick={() => startStarter(i)} disabled={!orgId}>
+                            <button type="button" className="as-gbtn sm" onClick={() => startStarter(i)} disabled={!orgId || notInPlan}>
                               Run this
                             </button>
                           </div>

@@ -57,6 +57,8 @@ const STATUS_VARIANT: Record<ScheduleStatus, "success" | "warning" | "error" | "
   scheduled: "default",
   disabled: "muted",
   failed: "error",
+  attention: "warning",
+  stopped: "muted",
 }
 
 export function statusVariant(status: ScheduleStatus) {

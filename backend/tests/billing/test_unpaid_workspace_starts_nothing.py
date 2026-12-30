@@ -289,7 +289,7 @@ def test_a_lite_task_is_refused_before_anything_is_saved(unpaid, monkeypatch):
 
     monkeypatch.setattr(lite, "shared_service_client", lambda *_a: OneRow("workflow_defs", {"id": "w", "definition": {}}))
     with pytest.raises(HTTPException) as refused:
-        lite.assign_lite_work({"workflow_id": "w"}, USER, ORG, SimpleNamespace())
+        asyncio.run(lite.assign_lite_work({"workflow_id": RUN}, USER, ORG, "production", SimpleNamespace()))
     assert refused.value.status_code == 402
 
 

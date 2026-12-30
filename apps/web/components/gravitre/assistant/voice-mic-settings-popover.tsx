@@ -158,7 +158,7 @@ export function VoiceMicSettingsPopover({
 
         {flags.micSelector ? (
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">Input device</label>
+            <label htmlFor="mic-input-device" className="text-xs text-muted-foreground">Input device</label>
             <Select
               value={selectedDeviceId || getStoredMicDeviceId() || "default"}
               onValueChange={(v) => {
@@ -167,7 +167,7 @@ export function VoiceMicSettingsPopover({
                 onDeviceChange?.(id)
               }}
             >
-              <SelectTrigger className="h-8 text-xs">
+              <SelectTrigger id="mic-input-device" className="h-8 text-xs">
                 <SelectValue placeholder="Default microphone" />
               </SelectTrigger>
               <SelectContent>
@@ -184,12 +184,12 @@ export function VoiceMicSettingsPopover({
 
         {flags.nearFarV1 ? (
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">Mic context</label>
+            <label htmlFor="mic-mic-context" className="text-xs text-muted-foreground">Mic context</label>
             <Select
               value={profileOverride}
               onValueChange={(v) => onProfileChange?.(v as MicFieldProfile)}
             >
-              <SelectTrigger className="h-8 text-xs">
+              <SelectTrigger id="mic-mic-context" className="h-8 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

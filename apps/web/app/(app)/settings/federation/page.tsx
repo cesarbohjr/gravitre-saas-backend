@@ -5,6 +5,7 @@
  * consent, plus handoffs, connector grants and delegated tasks with them.
  * Every list and count comes from /api/federation.
  */
+import { billingAccessTitle, isBillingAccessError } from "@/lib/billing-access-errors"
 import { Suspense, useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -219,7 +220,8 @@ function FederationContent({ identity }: { identity: ApprovalWorkspaceIdentity }
   }[activity]
   const createLabel = activity === "handoffs" ? "Send handoff" : activity === "grants" ? "Propose grant" : "Delegate task"
 
-  const headerAction = isAdmin ? (
+  const notInPlan = isBillingAccessError(partnershipsError)
+  const headerAction = notInPlan ? null : isAdmin ? (
     <button type="button" className="gs-btn dark" onClick={() => setInviteOpen(true)}>
       <Plus size={16} aria-hidden />
       Invite partner
@@ -237,10 +239,10 @@ function FederationContent({ identity }: { identity: ApprovalWorkspaceIdentity }
         Reselling Gravitre and billing clients yourself? Use <Link href="/settings/clients">Clients</Link> instead.
       </SetNote>
       <div className="gs-stats">
-        <SetStat icon={Handshake} tone="green" label="Active partners" value={statsLoading ? "…" : stats.active} />
-        <SetStat icon={Inbox} label="Pending invites" value={statsLoading ? "…" : stats.pending} />
-        <SetStat icon={Send} label="Open handoffs" value={statsLoading ? "…" : stats.openHandoffs} />
-        <SetStat icon={Users} label="Partnerships" value={statsLoading ? "…" : stats.total} hint="All time" />
+        <SetStat icon={Handshake} tone="green" label="Active partners" value={statsLoading ? "…" : partnershipsError && !partnershipsData ? "—" : stats.active} />
+        <SetStat icon={Inbox} label="Pending invites" value={statsLoading ? "…" : partnershipsError && !partnershipsData ? "—" : stats.pending} />
+        <SetStat icon={Send} label="Open handoffs" value={statsLoading ? "…" : partnershipsError && !partnershipsData ? "—" : stats.openHandoffs} />
+        <SetStat icon={Users} label="Partnerships" value={statsLoading ? "…" : partnershipsError && !partnershipsData ? "—" : stats.total} hint="All time" />
       </div>
 
       {pendingInvites.length > 0 ? (
@@ -259,6 +261,15 @@ function FederationContent({ identity }: { identity: ApprovalWorkspaceIdentity }
               </div>
               <SetSkeleton rows={3} label="Loading partners" />
             </>
+          ) : notInPlan ? (
+            <div className="fd-partners-empty">
+              <PartnersTitle />
+              <div>
+                <h4>{billingAccessTitle(partnershipsError)}</h4>
+                <p>Working with another company needs an active plan that includes it.</p>
+              </div>
+              <Link href="/settings/billing" className="gs-btn line sm">See your plan</Link>
+            </div>
           ) : partnershipsError && !partnershipsData ? (
             <>
               <div style={{ padding: "16px 20px 0" }}>
@@ -313,6 +324,10 @@ function FederationContent({ identity }: { identity: ApprovalWorkspaceIdentity }
           <div role="tabpanel" aria-label={tab.label} style={{ display: "flex", flexDirection: "column", flex: 1 }}>
             {tabState.loading ? (
               <SetSkeleton rows={3} label={`Loading ${tab.label.toLowerCase()}`} />
+            ) : notInPlan ? (
+              <div className="fd-tab-empty">
+                <div className="d">Shows here once you have a plan that includes partners.</div>
+              </div>
             ) : tabState.error && tabState.count === 0 ? (
               <SetError
                 message={formatUnknownError(tabState.error, `Could not load ${tab.label.toLowerCase()}.`)}

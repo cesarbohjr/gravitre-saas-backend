@@ -216,7 +216,7 @@ export function ConnectedFilePickerDialog({ open, onOpenChange, selected, onConf
               <>
                 <div className="flex items-center gap-2">
                   {folderCapable ? (
-                    <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={goUp} disabled={crumbs.length <= 1}>
+                    <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={goUp} disabled={crumbs.length <= 1} aria-label="Up one folder">
                       <ChevronLeft className="h-4 w-4" />
                     </Button>
                   ) : null}

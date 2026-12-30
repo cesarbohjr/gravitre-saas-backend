@@ -111,8 +111,8 @@ export function AgentReferenceFoldersEditor({
         ) : (
           <div className="space-y-3">
             <div>
-              <label className="text-xs font-medium text-foreground">Cloud app</label>
-              <select
+              <label htmlFor="folder-cloud-app" className="text-xs font-medium text-foreground">Cloud app</label>
+              <select id="folder-cloud-app"
                 value={connectorId}
                 onChange={(event) => setConnectorId(event.target.value)}
                 className="mt-1 w-full rounded-md border border-border bg-secondary px-3 py-2 text-sm text-foreground"
@@ -127,8 +127,8 @@ export function AgentReferenceFoldersEditor({
             </div>
 
             <div>
-              <label className="text-xs font-medium text-foreground">Folder path</label>
-              <input
+              <label htmlFor="folder-folder-path" className="text-xs font-medium text-foreground">Folder path</label>
+              <input id="folder-folder-path"
                 type="text"
                 value={folderPath}
                 onChange={(event) => handlePathChange(event.target.value)}
@@ -141,8 +141,8 @@ export function AgentReferenceFoldersEditor({
             </div>
 
             <div>
-              <label className="text-xs font-medium text-foreground">Display label (optional)</label>
-              <input
+              <label htmlFor="folder-display-label-optional" className="text-xs font-medium text-foreground">Display label (optional)</label>
+              <input id="folder-display-label-optional"
                 type="text"
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}

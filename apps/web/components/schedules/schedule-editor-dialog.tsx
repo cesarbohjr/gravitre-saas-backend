@@ -205,9 +205,9 @@ export function ScheduleEditorDialog({
         <div className="grid gap-4 py-2">
           {!lockedWorkflowId ? (
             <div className="space-y-2">
-              <Label>Workflow</Label>
+              <Label htmlFor="schedule-workflow">Workflow</Label>
               <Select value={workflowId} onValueChange={setWorkflowId}>
-                <SelectTrigger>
+                <SelectTrigger id="schedule-workflow">
                   <SelectValue placeholder="Select workflow" />
                 </SelectTrigger>
                 <SelectContent>
@@ -233,12 +233,12 @@ export function ScheduleEditorDialog({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label>Type</Label>
+              <Label htmlFor="schedule-type">Type</Label>
               <Select
                 value={scheduleType}
                 onValueChange={(v) => setScheduleType(v as WorkflowScheduleType)}
               >
-                <SelectTrigger>
+                <SelectTrigger id="schedule-type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -248,9 +248,9 @@ export function ScheduleEditorDialog({
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Timezone</Label>
+              <Label htmlFor="schedule-timezone">Timezone</Label>
               <Select value={timezone} onValueChange={setTimezone}>
-                <SelectTrigger>
+                <SelectTrigger id="schedule-timezone">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -277,9 +277,9 @@ export function ScheduleEditorDialog({
           ) : (
             <>
               <div className="space-y-2">
-                <Label>Repeats</Label>
+                <Label htmlFor="schedule-repeats">Repeats</Label>
                 <Select value={presetId} onValueChange={handlePresetChange}>
-                  <SelectTrigger>
+                  <SelectTrigger id="schedule-repeats">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -325,12 +325,12 @@ export function ScheduleEditorDialog({
           ) : null}
 
           <div className="space-y-2">
-            <Label>Status</Label>
+            <Label htmlFor="schedule-status">Status</Label>
             <Select
               value={enabled ? "enabled" : "disabled"}
               onValueChange={(v) => setEnabled(v === "enabled")}
             >
-              <SelectTrigger>
+              <SelectTrigger id="schedule-status">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

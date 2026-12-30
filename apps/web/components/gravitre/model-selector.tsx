@@ -10,7 +10,6 @@ import {
   Gauge, 
   Clock,
   Check,
-  Settings2,
   RotateCcw,
   Info,
   ChevronRight
@@ -117,7 +116,6 @@ interface ModelSelectorProps {
   onChange: (modelId: string) => void
   inheritedFrom?: InheritanceSource
   onResetToDefault?: () => void
-  showAdvanced?: boolean
   size?: "sm" | "md"
   disabled?: boolean
   className?: string
@@ -128,13 +126,11 @@ export function ModelSelector({
   onChange,
   inheritedFrom,
   onResetToDefault,
-  showAdvanced = false,
   size = "md",
   disabled = false,
   className,
 }: ModelSelectorProps) {
   const [isOpen, setIsOpen] = useState(false)
-  const [showAdvancedPanel, setShowAdvancedPanel] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
 
   const selectedModel = models.find((m) => m.id === value) || models[0]
@@ -145,7 +141,6 @@ export function ModelSelector({
     const handleClickOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setIsOpen(false)
-        setShowAdvancedPanel(false)
       }
     }
     document.addEventListener("mousedown", handleClickOutside)
@@ -313,57 +308,6 @@ export function ModelSelector({
                 )
               })}
             </div>
-
-            {/* Advanced settings toggle */}
-            {showAdvanced && (
-              <div className="border-t border-border">
-                <button
-                  onClick={() => setShowAdvancedPanel(!showAdvancedPanel)}
-                  className="w-full flex items-center justify-between px-3 py-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Settings2 className="h-3.5 w-3.5" />
-                    Advanced settings
-                  </span>
-                  <ChevronRight className={cn(
-                    "h-3.5 w-3.5 transition-transform",
-                    showAdvancedPanel && "rotate-90"
-                  )} />
-                </button>
-
-                <AnimatePresence>
-                  {showAdvancedPanel && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: "auto", opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      className="overflow-hidden"
-                    >
-                      <div className="px-3 pb-3 space-y-3">
-                        {/* Temperature */}
-                        <div>
-                          <label className="text-xs font-medium text-muted-foreground">
-                            Temperature
-                          </label>
-                          <input
-                            type="range"
-                            min="0"
-                            max="2"
-                            step="0.1"
-                            defaultValue="0.7"
-                            className="w-full h-1.5 mt-1.5 rounded-full appearance-none bg-secondary cursor-pointer"
-                          />
-                          <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
-                            <span>Precise</span>
-                            <span>Creative</span>
-                          </div>
-                        </div>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            )}
           </motion.div>
         )}
       </AnimatePresence>

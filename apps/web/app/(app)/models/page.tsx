@@ -23,6 +23,7 @@ import { ModelsStage } from "@/components/intelligence/pages/models-stage"
 import { studioIntentById } from "@/lib/intelligence/model-catalog-display"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
+import { isBillingAccessError } from "@/lib/billing-access-errors"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -281,9 +282,11 @@ export default function ModelsPage() {
                 <RefreshCw className={cn("h-3.5 w-3.5", isValidating && "animate-spin")} aria-hidden />
                 Refresh
               </button>
-              <Link href={APP_ROUTES.intelligenceModelStudio} className={INTEL.primaryButton}>
-                New model
-              </Link>
+              {isBillingAccessError(error) ? null : (
+                <Link href={APP_ROUTES.intelligenceModelStudio} className={INTEL.primaryButton}>
+                  New model
+                </Link>
+              )}
             </div>
           }
         />

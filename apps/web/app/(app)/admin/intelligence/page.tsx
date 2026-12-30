@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAuth } from "@/lib/auth-context"
 import { intelligenceApi } from "@/lib/api"
-import { ApiError } from "@/lib/fetcher"
+import { ApiError, fetcher } from "@/lib/fetcher"
 import {
   ArrowsClockwise,
   Graph,
@@ -78,6 +78,8 @@ function TabGroup({
 
 export default function AdminIntelligencePage() {
   const { user } = useAuth()
+  // Staff only: customers who open that page are refused.
+  const { data: me } = useSWR<{ platformAdmin?: boolean }>(user ? "/api/auth/me" : null, fetcher)
   const [tab, setTab] = useState<TabKey>("overview")
   const copy = SURFACE_COPY.platformIntelligence
   const tabs = SURFACE_COPY.adminTabs
@@ -128,9 +130,11 @@ export default function AdminIntelligencePage() {
           icon={<NucleoIntelligence className="h-5 w-5" />}
           actions={
             <>
-            <Button asChild variant="outline" size="sm">
-              <Link href="/admin/commercial">Commercial accounts and founder offers</Link>
-            </Button>
+            {me?.platformAdmin ? (
+              <Button asChild variant="outline" size="sm">
+                <Link href="/admin/commercial">Commercial accounts and founder offers</Link>
+              </Button>
+            ) : null}
             <Button
               variant="outline"
               size="sm"

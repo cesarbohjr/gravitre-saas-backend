@@ -8,6 +8,8 @@ import { relativeTime } from "@/lib/agent-job-result"
 import { Icon, type IconName } from "@/lib/icons"
 import { cn } from "@/lib/utils"
 import { liteApi } from "@/lib/api"
+import { runStatusLabel } from "@/lib/runs/run-outcome-story"
+import type { LiteTask } from "@/types/api"
 import { useAuth } from "@/lib/auth-context"
 import { toast } from "@/components/agents/overlays/toast"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
@@ -15,27 +17,36 @@ import { LitePageShell } from "@/components/gravitre/lite-page-shell"
 import { HubTabs } from "@/components/gravitre/hub-tabs"
 
 const statusConfig = {
-  pending: { label: "Queued", icon: "clock", className: "" },
-  processing: { label: "Working", icon: "spinner", className: "animate-spin motion-reduce:animate-none" },
-  completed: { label: "Completed", icon: "check", className: "" },
-  failed: { label: "Failed", icon: "error", className: "" },
+  pending: { icon: "clock", className: "" },
+  waiting: { icon: "clock", className: "" },
+  processing: { icon: "spinner", className: "animate-spin motion-reduce:animate-none" },
+  completed: { icon: "check", className: "" },
+  review: { icon: "clock", className: "" },
+  failed: { icon: "error", className: "" },
+  cancelled: { icon: "error", className: "" },
 }
 
 const STATUS_TEXT: Record<string, string> = {
-  pending: "text-warning",
+  pending: "text-muted-foreground",
+  waiting: "text-warning",
+  review: "text-warning",
+  cancelled: "text-muted-foreground",
   processing: "text-success",
   completed: "text-success",
   failed: "text-destructive",
 }
 
-type TaskFilter = "all" | "pending" | "processing" | "completed" | "failed"
+type TaskFilter = "all" | LiteTask["status"]
 
 const FILTER_TABS: { id: TaskFilter; label: string }[] = [
   { id: "all", label: "All" },
+  { id: "waiting", label: "Waiting for approval" },
   { id: "pending", label: "Queued" },
-  { id: "processing", label: "Working" },
+  { id: "processing", label: "Running" },
   { id: "completed", label: "Completed" },
+  { id: "review", label: "Needs a look" },
   { id: "failed", label: "Failed" },
+  { id: "cancelled", label: "Stopped" },
 ]
 
 export default function LiteTasksPage() {
@@ -100,10 +111,8 @@ export default function LiteTasksPage() {
       {error ? <WorkSectionErrorCard title="Could not load tasks" message={error instanceof Error ? error.message : "Try again to retrieve the latest data."} onRetry={() => void mutate()} /> : null}
       <ul className="flex flex-col divide-y divide-divide overflow-hidden rounded-[16px] empty:hidden border border-divide bg-[color:var(--g-surface-1)] px-4 sm:px-5">
         {tasks.map((task) => {
-          const status = statusConfig[task.status as keyof typeof statusConfig] ?? { label: "Status not available", icon: "clock", className: "" }
-          const isActive = task.status === "processing" || task.status === "pending"
-          const showProgress = task.status === "processing" && task.progress != null && task.progress > 0
-          const progress = Math.min(100, Math.max(0, task.progress ?? 0))
+          const status = statusConfig[task.status as keyof typeof statusConfig] ?? { icon: "clock", className: "" }
+          const isActive = (["pending", "waiting", "processing"].includes(task.status) && task.run_status !== "verifying") || task.run_status === "paused"
           const timeLabel =
             task.status === "completed" && task.completed_at
               ? `Finished ${relativeTime(task.completed_at)}`
@@ -121,7 +130,7 @@ export default function LiteTasksPage() {
                   />
                   <h3 className="min-w-0 break-words font-medium text-foreground">{task.workflow_name}</h3>
                   <span className={cn("shrink-0 text-xs font-medium", STATUS_TEXT[task.status])}>
-                    {status.label}
+                    {task.run_status ? runStatusLabel(task.run_status) : "Status not available"}
                   </span>
                 </div>
                 <p className="break-words pl-6 text-sm text-muted-foreground">
@@ -133,27 +142,9 @@ export default function LiteTasksPage() {
                 {task.status === "failed" && task.error ? (
                   <p className="pl-6 text-sm text-destructive">{task.error}</p>
                 ) : null}
-                {showProgress ? (
-                  <div className="flex items-center gap-3 pl-6 pt-1">
-                    <div
-                      className="h-1 max-w-xs flex-1 overflow-hidden rounded-full bg-secondary"
-                      role="progressbar"
-                      aria-label={`${task.workflow_name} progress`}
-                      aria-valuenow={progress}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                    >
-                      <div
-                        className="h-full rounded-full bg-[color:var(--g-emerald)] transition-[width] duration-200 motion-reduce:transition-none"
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                    <span className="text-xs tabular-nums text-muted-foreground">{progress}%</span>
-                  </div>
-                ) : null}
               </div>
 
-              <div className="flex shrink-0 pl-6 sm:pl-0">
+              <div className="flex shrink-0 flex-wrap gap-2 pl-6 sm:pl-0">
                 {task.status === "completed" && (
                   <Button asChild size="sm" variant="outline">
                     <Link href="/lite/deliverables">View deliverables</Link>
@@ -164,6 +155,11 @@ export default function LiteTasksPage() {
                     <Link href="/lite/assign">Assign again</Link>
                   </Button>
                 )}
+                {task.status === "waiting" || task.status === "review" ? (
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/runs/${task.id}`}>{task.status === "waiting" ? "See what it will do" : "See what happened"}</Link>
+                  </Button>
+                ) : null}
                 {isActive && (
                   <Button
                     size="sm"

@@ -28,6 +28,8 @@ export type ScheduleStatus =
   | "completed"
   | "failed"
   | "scheduled"
+  | "attention"
+  | "stopped"
 
 export interface ScheduledItem {
   id: string
@@ -158,6 +160,8 @@ export const STATUS_LABELS: Record<ScheduleStatus, string> = {
   completed: "Completed",
   failed: "Failed",
   scheduled: "Scheduled",
+  attention: "Needs you",
+  stopped: "Stopped",
 }
 
 // ---------------------------------------------------------------------------
@@ -244,9 +248,11 @@ function mapRunStatus(status: string | undefined): ScheduleStatus {
   switch ((status || "").toLowerCase()) {
     case "running":
     case "in_progress":
+    case "verifying":
       return "running"
     case "queued":
     case "pending":
+    case "approved":
       return "queued"
     case "completed":
     case "succeeded":
@@ -255,8 +261,15 @@ function mapRunStatus(status: string | undefined): ScheduleStatus {
     case "failed":
     case "error":
       return "failed"
-    default:
+    case "cancelled":
+    case "canceled":
+    case "rejected":
+      return "stopped"
+    case "scheduled":
       return "scheduled"
+    default:
+      // Waiting for approval, paused, partly done or not confirmed: a person has something to look at.
+      return "attention"
   }
 }
 
@@ -266,6 +279,8 @@ const RUN_WORD: Record<string, string> = {
   in_progress: "Running",
   pending_approval: "Waiting for approval",
   awaiting_approval: "Waiting for approval",
+  verification_inconclusive: "Couldn’t confirm",
+  partial_success: "Partly done",
   succeeded: "Completed",
   success: "Completed",
   error: "Failed",

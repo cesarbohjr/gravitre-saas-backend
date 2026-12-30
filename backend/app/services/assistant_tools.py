@@ -450,13 +450,16 @@ def tool_analytics(
             .data
             or []
         )
+        from app.services.workflow_fleet import FINISHED_RUN_STATUSES
+
         status_counts: dict[str, int] = {}
         for row in run_rows:
             key = str(row.get("status") or "unknown")
             status_counts[key] = status_counts.get(key, 0) + 1
         total_runs = len(run_rows)
         completed = status_counts.get("completed", 0)
-        success_rate = round((completed / total_runs) * 100, 1) if total_runs else None
+        finished = sum(status_counts.get(key, 0) for key in FINISHED_RUN_STATUSES)
+        success_rate = round((completed / finished) * 100, 1) if finished else None
         payload = {
             "orgName": snapshot.get("orgName"),
             "counts": snapshot.get("counts") or {},

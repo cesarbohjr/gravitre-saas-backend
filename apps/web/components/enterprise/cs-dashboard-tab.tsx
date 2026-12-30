@@ -167,7 +167,7 @@ function ScoreRing({ score, grade }: { score: number; grade: IntegrationHealthGr
   )
 }
 
-function HealthScoreHero({ health }: { health: IntegrationHealthScore }) {
+function HealthScoreHero({ health }: { health: IntegrationHealthScore & { score: number; grade: IntegrationHealthGrade } }) {
   return (
     <Card className="relative overflow-hidden">
       <div
@@ -219,13 +219,13 @@ function DimensionCard({ name, dim, index }: { name: string; dim: IntegrationHea
           </span>
           {label}
         </span>
-        <span className="text-lg font-semibold tabular-nums text-foreground">{dim.score}</span>
+        <span className="text-lg font-semibold tabular-nums text-foreground">{dim.score ?? "Not measured"}</span>
       </div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-secondary">
         <motion.div
-          className={cn("h-full rounded-full", barColor(dim.score))}
+          className={cn("h-full rounded-full", barColor(dim.score ?? 0))}
           initial={{ width: 0 }}
-          animate={{ width: `${dim.score}%` }}
+          animate={{ width: `${dim.score ?? 0}%` }}
           transition={{ duration: 0.8, delay: index * 0.06 + 0.1, ease: "easeOut" }}
         />
       </div>
@@ -647,7 +647,9 @@ export function CsDashboardTab() {
         </div>
       </div>
 
-      {health ? <HealthScoreHero health={health} /> : null}
+      {health && health.score != null && health.grade != null ? (
+        <HealthScoreHero health={{ ...health, score: health.score, grade: health.grade }} />
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>

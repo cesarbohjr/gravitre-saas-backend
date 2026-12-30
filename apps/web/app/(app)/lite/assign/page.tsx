@@ -49,8 +49,8 @@ function LiteAssignContent() {
     }
     setSubmitting(true)
     try {
-      await liteApi.assignWork(workflowId, inputs, notes || undefined)
-      toast.success("Task assigned")
+      const started: { task_id: string; approval_required?: boolean } = await liteApi.assignWork(workflowId, inputs, notes || undefined)
+      toast.success(started.approval_required ? "Sent for approval. Nothing runs until someone approves it." : "Task started")
       router.push("/lite/tasks")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to assign task")

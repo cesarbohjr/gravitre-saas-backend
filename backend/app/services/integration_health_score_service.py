@@ -20,6 +20,9 @@ DIMENSION_WEIGHTS = {
     "approvalLatency": 0.25,
 }
 
+BACKFILL_PAGE_SIZE = 100
+BACKFILL_MAX_PAGES = 20
+
 GRADE_THRESHOLDS = (
     (85, "healthy"),
     (65, "at_risk"),
@@ -79,7 +82,7 @@ def score_connectors_live(connectors: list[dict[str, Any]]) -> dict[str, Any]:
     total = len(connectors)
     if total == 0:
         return {
-            "score": 50,
+            "score": None,
             "label": "connectorsLive",
             "activeConnectors": 0,
             "totalConnectors": 0,
@@ -113,7 +116,7 @@ def score_workflow_success(exec_runs: list[dict[str, Any]]) -> dict[str, Any]:
     total = completed + failed
     if total == 0:
         return {
-            "score": 75,
+            "score": None,
             "label": "workflowSuccessRate",
             "completedRuns": 0,
             "failedRuns": 0,
@@ -145,7 +148,7 @@ def score_agent_utilization(agent_jobs: list[dict[str, Any]]) -> dict[str, Any]:
     """Score agent task throughput vs failures/timeouts (0-100)."""
     if not agent_jobs:
         return {
-            "score": 60,
+            "score": None,
             "label": "agentUtilization",
             "completedTasks": 0,
             "failedTasks": 0,
@@ -216,7 +219,7 @@ def score_approval_latency(
                 "summary": f"{pending} runs awaiting approval",
             }
         return {
-            "score": 100,
+            "score": None,
             "label": "approvalLatency",
             "avgLatencyMinutes": None,
             "p95LatencyMinutes": None,
@@ -261,8 +264,8 @@ def grade_from_score(score: int) -> str:
 def build_risks(dimensions: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     risks: list[dict[str, Any]] = []
     for key, dim in dimensions.items():
-        dim_score = int(dim.get("score") or 0)
-        if dim_score >= 70:
+        dim_score = dim.get("score")
+        if dim_score is None or dim_score >= 70:
             continue
         risks.append(
             {
@@ -283,18 +286,22 @@ def compute_integration_health_score(
     agent_jobs: list[dict[str, Any]],
     approvals: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Compute weighted composite health score and dimension breakdown."""
+    """Compute weighted composite health score and dimension breakdown.
+
+    Only what was measured counts: a part with nothing to measure has no score, and its weight goes to the
+    others. With nothing measured at all there is no score and no grade.
+    """
     dimensions = {
         "connectorsLive": score_connectors_live(connectors),
         "workflowSuccessRate": score_workflow_success(exec_runs),
         "agentUtilization": score_agent_utilization(agent_jobs),
         "approvalLatency": score_approval_latency(exec_runs, approvals),
     }
-    overall = 0.0
-    for key, weight in DIMENSION_WEIGHTS.items():
-        overall += float(dimensions[key]["score"]) * weight
-    score = int(round(overall))
-    grade = grade_from_score(score)
+    measured = {key: weight for key, weight in DIMENSION_WEIGHTS.items() if dimensions[key]["score"] is not None}
+    score = grade = None
+    if measured:
+        score = int(round(sum(dimensions[key]["score"] * weight for key, weight in measured.items()) / sum(measured.values())))
+        grade = grade_from_score(score)
     risks = build_risks(dimensions)
     return {
         "score": score,
@@ -385,6 +392,8 @@ def record_integration_health_snapshot(
 ) -> dict[str, Any]:
     """Compute and persist a health snapshot for CS trend charts."""
     health = get_integration_health_score(client, org_id, lookback_days=lookback_days)
+    if health["score"] is None:
+        return {"snapshot": None, "health": health}
     row = {
         "org_id": org_id,
         "score": health["score"],
@@ -445,27 +454,33 @@ def list_integration_health_history(
     return [_serialize_snapshot(row) for row in rows]
 
 
-def org_ids_missing_health_snapshots(client: Any, *, limit: int = 100) -> list[str]:
-    """Return org ids with no recorded integration health snapshot."""
+def org_ids_missing_health_snapshots(client: Any, *, page: int = 0) -> tuple[list[str], bool]:
+    """Workspaces without a health snapshot in one page, newest first, and whether another page may follow."""
+    first = page * BACKFILL_PAGE_SIZE
     orgs = _select_rows(
         client,
         "organizations",
-        lambda table: table.select("id").order("created_at", desc=True).limit(limit),
+        lambda table: table.select("id").order("created_at", desc=True).order("id").range(first, first + BACKFILL_PAGE_SIZE - 1),
     )
-    if not orgs:
-        return []
-    snapshots = _select_rows(
-        client,
-        "integration_health_snapshots",
-        lambda table: table.select("org_id").order("recorded_at", desc=True).limit(max(limit * 4, 40)),
+    org_ids = [str(row["id"]) for row in orgs if row.get("id")]
+    if not org_ids:
+        return [], False
+    rows = _select_rows(
+        client, "integration_health_snapshots", lambda table: table.select("org_id").in_("org_id", org_ids).limit(1000)
     )
-    snapshot_org_ids = {str(row.get("org_id")) for row in snapshots if row.get("org_id")}
-    missing: list[str] = []
-    for row in orgs:
-        org_id = str(row.get("id") or "")
-        if org_id and org_id not in snapshot_org_ids:
-            missing.append(org_id)
-    return missing
+    known = {str(row.get("org_id")) for row in rows}
+
+    def has_one(org_id: str) -> bool:
+        # A few workspaces with long histories can fill the read above, so ask again before calling one missing.
+        found = _select_rows(
+            client, "integration_health_snapshots", lambda table: table.select("org_id").eq("org_id", org_id).limit(1)
+        )
+        return any(str(row.get("org_id")) == org_id for row in found)
+
+    missing = [org_id for org_id in org_ids if org_id not in known]
+    if len(rows) >= 1000:
+        missing = [org_id for org_id in missing if not has_one(org_id)]
+    return missing, len(orgs) == BACKFILL_PAGE_SIZE
 
 
 def backfill_missing_integration_health_snapshots(
@@ -477,11 +492,21 @@ def backfill_missing_integration_health_snapshots(
 ) -> dict[str, Any]:
     """Record first integration health snapshot for orgs that have none."""
     limit = max(1, min(limit, 100))
-    missing_org_ids = org_ids_missing_health_snapshots(client, limit=limit * 2)[:limit]
     results: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
+    not_measured = 0
 
-    for org_id in missing_org_ids:
+    def candidates():
+        for page in range(BACKFILL_MAX_PAGES):
+            missing, more = org_ids_missing_health_snapshots(client, page=page)
+            yield from missing
+            if not more:
+                return
+
+    # A workspace with nothing to measure saves nothing, so it doesn't use up the limit: the next one still gets its turn.
+    for org_id in candidates():
+        if len(results) + len(errors) >= limit:
+            break
         try:
             payload = record_integration_health_snapshot(
                 client,
@@ -491,6 +516,9 @@ def backfill_missing_integration_health_snapshots(
             )
             snapshot = payload.get("snapshot")
             health = payload.get("health") or {}
+            if health.get("score") is None:
+                not_measured += 1
+                continue
             results.append(
                 {
                     "orgId": org_id,
@@ -509,8 +537,9 @@ def backfill_missing_integration_health_snapshots(
         len(errors),
     )
     return {
-        "requested": len(missing_org_ids),
+        "requested": len(results) + len(errors) + not_measured,
         "backfilled": len(results),
+        "notMeasured": not_measured,
         "errors": errors,
         "results": results,
         "lookbackDays": lookback_days,

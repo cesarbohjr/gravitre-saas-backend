@@ -1513,13 +1513,13 @@ function AddConnectorModal({
                     )}
                     <div className="space-y-3 text-left max-w-sm mx-auto">
                       <div>
-                        <label className="text-xs text-muted-foreground">Connector name</label>
-                        <Input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 bg-secondary" />
+                        <label htmlFor="connector-connector-name" className="text-xs text-muted-foreground">Connector name</label>
+                        <Input id="connector-connector-name" value={name} onChange={(e) => setName(e.target.value)} className="mt-1 bg-secondary" />
                       </div>
                       {selectedConnectorMeta()?.requiresSubdomain && (
                         <div>
-                          <label className="text-xs text-muted-foreground">Subdomain / account</label>
-                          <Input
+                          <label htmlFor="connector-subdomain-account" className="text-xs text-muted-foreground">Subdomain / account</label>
+                          <Input id="connector-subdomain-account"
                             value={oauthSubdomain}
                             onChange={(e) => setOauthSubdomain(e.target.value)}
                             placeholder="e.g. acme"
@@ -1529,8 +1529,8 @@ function AddConnectorModal({
                       )}
                       {selectedConnectorMeta()?.requiresInstanceUrl && (
                         <div>
-                          <label className="text-xs text-muted-foreground">Your {selectedType} web address</label>
-                          <Input
+                          <label htmlFor="connector-your-web-address" className="text-xs text-muted-foreground">Your {selectedType} web address</label>
+                          <Input id="connector-your-web-address"
                             value={oauthInstanceUrl}
                             onChange={(e) => setOauthInstanceUrl(e.target.value)}
                             placeholder="https://mycompany.odoo.com"
@@ -1557,8 +1557,8 @@ function AddConnectorModal({
                       {selectedType === "GitHub" && (
                         <>
                           <div>
-                            <label className="text-xs text-muted-foreground">Owner (org or user)</label>
-                            <Input
+                            <label htmlFor="connector-owner-org-or-user" className="text-xs text-muted-foreground">Owner (org or user)</label>
+                            <Input id="connector-owner-org-or-user"
                               value={githubOwner}
                               onChange={(e) => setGithubOwner(e.target.value)}
                               placeholder="my-org"
@@ -1566,8 +1566,8 @@ function AddConnectorModal({
                             />
                           </div>
                           <div>
-                            <label className="text-xs text-muted-foreground">Repository</label>
-                            <Input
+                            <label htmlFor="connector-repository" className="text-xs text-muted-foreground">Repository</label>
+                            <Input id="connector-repository"
                               value={githubRepo}
                               onChange={(e) => setGithubRepo(e.target.value)}
                               placeholder="my-repo"
@@ -1675,10 +1675,11 @@ function AddConnectorModal({
               {/* Environment Selection */}
               {oauthStatus === "idle" && (
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-foreground">Environment</label>
-                  <div className="flex gap-2">
+                  <p className="text-sm font-medium text-foreground">Environment</p>
+                  <div className="flex gap-2" role="group" aria-label="Environment">
                     <button
                       onClick={() => pickEnvironment("staging")}
+                      aria-pressed={environment === "staging"}
                       className={cn(
                         "flex-1 rounded-lg border px-4 py-2.5 text-sm font-medium transition-all",
                         environment === "staging"
@@ -1691,6 +1692,7 @@ function AddConnectorModal({
                     </button>
                     <button
                       onClick={() => pickEnvironment("production")}
+                      aria-pressed={environment === "production"}
                       className={cn(
                         "flex-1 rounded-lg border px-4 py-2.5 text-sm font-medium transition-all",
                         environment === "production"
@@ -1778,8 +1780,8 @@ function AddConnectorModal({
               {/* Connector Name & Environment */}
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-foreground">Connector name</label>
-                  <Input
+                  <label htmlFor="connector-connector-name-2" className="text-sm font-medium text-foreground">Connector name</label>
+                  <Input id="connector-connector-name-2"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder={`my-${selectedType?.toLowerCase().replace(/\s+/g, "-")}-webhook`}
@@ -1787,10 +1789,11 @@ function AddConnectorModal({
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-foreground">Environment</label>
-                  <div className="flex gap-2">
+                  <p className="text-sm font-medium text-foreground">Environment</p>
+                  <div className="flex gap-2" role="group" aria-label="Environment">
                     <button
                       onClick={() => pickEnvironment("staging")}
+                      aria-pressed={environment === "staging"}
                       className={cn(
                         "flex-1 rounded-lg border px-4 py-2.5 text-sm font-medium transition-all",
                         environment === "staging"
@@ -1803,6 +1806,7 @@ function AddConnectorModal({
                     </button>
                     <button
                       onClick={() => pickEnvironment("production")}
+                      aria-pressed={environment === "production"}
                       className={cn(
                         "flex-1 rounded-lg border px-4 py-2.5 text-sm font-medium transition-all",
                         environment === "production"
@@ -1851,8 +1855,8 @@ function AddConnectorModal({
               {/* Configuration Form */}
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-foreground">Connector name</label>
-                  <Input
+                  <label htmlFor="connector-connector-name-3" className="text-sm font-medium text-foreground">Connector name</label>
+                  <Input id="connector-connector-name-3"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder={`my-${selectedType?.toLowerCase().replace(/\s+/g, "-")}-connector`}
@@ -1866,8 +1870,8 @@ function AddConnectorModal({
                 {selectedType === "Zendesk" && (
                   <>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Zendesk subdomain</label>
-                      <Input
+                      <label htmlFor="connector-zendesk-subdomain" className="text-sm font-medium text-foreground">Zendesk subdomain</label>
+                      <Input id="connector-zendesk-subdomain"
                         value={zendeskSubdomain}
                         onChange={(e) => setZendeskSubdomain(e.target.value)}
                         placeholder="your-company"
@@ -1876,8 +1880,8 @@ function AddConnectorModal({
                       <p className="text-xs text-muted-foreground">From your-company.zendesk.com</p>
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Agent email</label>
-                      <Input
+                      <label htmlFor="connector-agent-email" className="text-sm font-medium text-foreground">Agent email</label>
+                      <Input id="connector-agent-email"
                         value={zendeskEmail}
                         onChange={(e) => setZendeskEmail(e.target.value)}
                         placeholder="agent@company.com"
@@ -1890,8 +1894,8 @@ function AddConnectorModal({
                 {selectedType === "GitHub" && (
                   <>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Owner (org or user)</label>
-                      <Input
+                      <label htmlFor="connector-owner-org-or-user-2" className="text-sm font-medium text-foreground">Owner (org or user)</label>
+                      <Input id="connector-owner-org-or-user-2"
                         value={githubOwner}
                         onChange={(e) => setGithubOwner(e.target.value)}
                         placeholder="my-org"
@@ -1899,8 +1903,8 @@ function AddConnectorModal({
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Repository</label>
-                      <Input
+                      <label htmlFor="connector-repository-2" className="text-sm font-medium text-foreground">Repository</label>
+                      <Input id="connector-repository-2"
                         value={githubRepo}
                         onChange={(e) => setGithubRepo(e.target.value)}
                         placeholder="my-repo"
@@ -1913,8 +1917,8 @@ function AddConnectorModal({
                 {selectedType === "Odoo" && (
                   <>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Odoo URL</label>
-                      <Input
+                      <label htmlFor="connector-odoo-url" className="text-sm font-medium text-foreground">Odoo URL</label>
+                      <Input id="connector-odoo-url"
                         value={odooUrl}
                         onChange={(e) => setOdooUrl(e.target.value)}
                         placeholder="https://company.odoo.com"
@@ -1923,8 +1927,8 @@ function AddConnectorModal({
                       <p className="text-xs text-muted-foreground">Your Odoo SaaS or self-hosted base URL</p>
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Username</label>
-                      <Input
+                      <label htmlFor="connector-username" className="text-sm font-medium text-foreground">Username</label>
+                      <Input id="connector-username"
                         value={odooUsername}
                         onChange={(e) => setOdooUsername(e.target.value)}
                         placeholder="admin@company.com"
@@ -1932,8 +1936,8 @@ function AddConnectorModal({
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Database (optional)</label>
-                      <Input
+                      <label htmlFor="connector-database-optional" className="text-sm font-medium text-foreground">Database (optional)</label>
+                      <Input id="connector-database-optional"
                         value={odooDatabase}
                         onChange={(e) => setOdooDatabase(e.target.value)}
                         placeholder="company"
@@ -1961,8 +1965,8 @@ function AddConnectorModal({
                       </a>
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Table webhook URL</label>
-                      <Input
+                      <label htmlFor="connector-table-webhook-url" className="text-sm font-medium text-foreground">Table webhook URL</label>
+                      <Input id="connector-table-webhook-url"
                         value={clayWebhookUrl}
                         onChange={(e) => setClayWebhookUrl(e.target.value)}
                         placeholder="https://app.clay.com/api/v1/webhooks/..."
@@ -1973,8 +1977,8 @@ function AddConnectorModal({
                       </p>
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Table name (optional)</label>
-                      <Input
+                      <label htmlFor="connector-table-name-optional" className="text-sm font-medium text-foreground">Table name (optional)</label>
+                      <Input id="connector-table-name-optional"
                         value={clayTableName}
                         onChange={(e) => setClayTableName(e.target.value)}
                         placeholder="Lead enrichment"
@@ -2001,8 +2005,8 @@ function AddConnectorModal({
                       </a>
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Account SID (optional)</label>
-                      <Input
+                      <label htmlFor="connector-account-sid-optional" className="text-sm font-medium text-foreground">Account SID (optional)</label>
+                      <Input id="connector-account-sid-optional"
                         value={twilioAccountSid}
                         onChange={(e) => setTwilioAccountSid(e.target.value)}
                         placeholder="ACxxxxxxxx (found from your API key if blank)"
@@ -2010,8 +2014,8 @@ function AddConnectorModal({
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-foreground">Auth token (optional)</label>
-                      <Input
+                      <label htmlFor="connector-auth-token-optional" className="text-sm font-medium text-foreground">Auth token (optional)</label>
+                      <Input id="connector-auth-token-optional"
                         type="password"
                         value={twilioAuthToken}
                         onChange={(e) => setTwilioAuthToken(e.target.value)}
@@ -2023,7 +2027,7 @@ function AddConnectorModal({
                 )}
 
                 <div className="space-y-2">
-                    <label className="text-sm font-medium text-foreground flex items-center gap-2">
+                    <label htmlFor="connector-key" className="text-sm font-medium text-foreground flex items-center gap-2">
                       <Key className="h-4 w-4 text-warning" />
                       {selectedType === "Zendesk"
                         ? "API token"
@@ -2038,7 +2042,7 @@ function AddConnectorModal({
                                 : "API Key"}
                     </label>
                     <div className="relative">
-                      <Input
+                      <Input id="connector-key"
                         type={showApiKey ? "text" : "password"}
                         value={apiKey}
                         onChange={(e) => setApiKey(e.target.value)}
@@ -2062,7 +2066,7 @@ function AddConnectorModal({
                 {/* Optional API Secret for some services */}
                 {(selectedType === "Stripe" || selectedType === "AWS S3" || selectedType === "Twilio") && (
                   <div className="space-y-2">
-                    <label className="text-sm font-medium text-foreground">
+                    <label htmlFor="connector-secret" className="text-sm font-medium text-foreground">
                       {selectedType === "AWS S3"
                         ? "Secret Access Key"
                         : selectedType === "Twilio"
@@ -2070,7 +2074,7 @@ function AddConnectorModal({
                           : "API Secret"}{" "}
                       {selectedType === "Twilio" ? "" : "(Optional)"}
                     </label>
-                    <Input
+                    <Input id="connector-secret"
                       type="password"
                       value={apiSecret}
                       onChange={(e) => setApiSecret(e.target.value)}
@@ -2087,10 +2091,11 @@ function AddConnectorModal({
                 )}
 
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-foreground">Environment</label>
-                  <div className="flex gap-2">
+                  <p className="text-sm font-medium text-foreground">Environment</p>
+                  <div className="flex gap-2" role="group" aria-label="Environment">
                     <button
                       onClick={() => pickEnvironment("staging")}
+                      aria-pressed={environment === "staging"}
                       className={cn(
                         "flex-1 rounded-lg border px-4 py-2.5 text-sm font-medium transition-all",
                         environment === "staging"
@@ -2103,6 +2108,7 @@ function AddConnectorModal({
                     </button>
                     <button
                       onClick={() => pickEnvironment("production")}
+                      aria-pressed={environment === "production"}
                       className={cn(
                         "flex-1 rounded-lg border px-4 py-2.5 text-sm font-medium transition-all",
                         environment === "production"

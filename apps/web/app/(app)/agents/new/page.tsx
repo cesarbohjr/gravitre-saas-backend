@@ -410,7 +410,6 @@ export default function NewAgentPage() {
                       onChange={setAgentModel}
                       inheritedFrom="workspace"
                       onResetToDefault={() => setAgentModel("auto")}
-                      showAdvanced
                     />
                   </div>
                 </div>

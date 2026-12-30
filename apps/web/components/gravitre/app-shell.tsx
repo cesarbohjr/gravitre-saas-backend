@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, startTransition } from "react"
 import { AgentsSurfaceProvider } from "@/components/agents/overlays/agents-surface"
 import useSWR, { mutate } from "swr"
+import { mspProgramApi } from "@/lib/msp-program"
 import Link from "next/link"
 import { Sidebar } from "./sidebar"
 import { TopBar } from "./top-bar"
@@ -278,6 +279,12 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
     }
   )
 
+  // A workspace its partner pays for can't buy a plan, so don't send people to one.
+  const { data: billedByData, isLoading: billedByLoading } = useSWR(
+    user && billingStatusData?.billingStatus === "trialing" ? "msp:program:billed-by" : null,
+    () => mspProgramApi.billedBy(),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
   const { data: onboardingProgress } = useSWR<OnboardingProgress>(
     user ? "/api/onboarding" : null,
     apiFetcher,
@@ -492,7 +499,7 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
           )}
           
           {/* Trial Banner (active trial only — not after expiry) */}
-          {billingStatus === "trialing" && !trialExpired && !trialBannerDismissed && (() => {
+          {billingStatus === "trialing" && !billedByLoading && !billedByData?.billed_by && !trialExpired && !trialBannerDismissed && (() => {
             const days = trialEndsAt ? daysLeft(trialEndsAt) : null
             const urgent = days !== null && days <= 3
             const warning = days !== null && days <= 7

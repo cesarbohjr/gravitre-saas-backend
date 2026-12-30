@@ -12,16 +12,18 @@ from app.workflows.repository import list_org_workflow_schedules, workflow_names
 SCHEDULE_KINDS = frozenset({"workflow", "task", "job"})
 RUN_STATUS_TO_SCHEDULED = {
     "pending": "queued",
-    "pending_approval": "queued",
-    "awaiting_approval": "queued",
+    "queued": "queued",
     "approved": "queued",
     "running": "running",
-    "paused": "running",
+    "verifying": "running",
     "completed": "completed",
     "failed": "failed",
-    "rejected": "failed",
-    "cancelled": "failed",
+    # Refusing or stopping a run isn't a failure of the work.
+    "rejected": "stopped",
+    "cancelled": "stopped",
 }
+# Anything else has something for a person to look at: waiting for approval, paused, partly done, not confirmed.
+RUN_NEEDS_A_PERSON = "attention"
 # Runs are read in pages of RUN_PAGE_SIZE. A windowed read keeps paging until the
 # window is exhausted or RUN_WINDOW_CEILING rows have been read; hitting the
 # ceiling is reported (runsTruncated) instead of silently showing part of a month.
@@ -167,7 +169,7 @@ def _task_run_items(
     for run in runs:
         wf_id = str(run.get("workflow_id") or "")
         run_status = str(run.get("status") or "pending")
-        mapped = RUN_STATUS_TO_SCHEDULED.get(run_status, "scheduled")
+        mapped = RUN_STATUS_TO_SCHEDULED.get(run_status, RUN_NEEDS_A_PERSON)
         wf_name = workflow_names.get(wf_id) or "workflow"
         # Prefix so blue task chips are not mistaken for purple workflow schedules.
         title = f"Run · {wf_name}"

@@ -598,7 +598,7 @@ export default function MetricsPage() {
               <MetricCard
                 title="Success rate"
                 value={formatMetricValue(isLoading, overview?.successRate, (n) => `${n.toFixed(1)}%`)}
-                change={overview?.changes?.successRate ?? undefined}
+                change={overview?.successRate == null ? undefined : (overview.changes?.successRate ?? undefined)}
                 trend={overview?.trends?.successRate}
                 icon={CheckCircle2}
               />
@@ -612,7 +612,7 @@ export default function MetricsPage() {
               <MetricCard
                 title="Average time"
                 value={formatMetricValue(isLoading, overview?.avgLatency, (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`))}
-                change={overview?.changes?.avgLatency ?? undefined}
+                change={overview?.avgLatency == null ? undefined : (overview.changes?.avgLatency ?? undefined)}
                 trend={overview?.trends?.avgLatency}
                 icon={Clock}
                 lowerIsBetter

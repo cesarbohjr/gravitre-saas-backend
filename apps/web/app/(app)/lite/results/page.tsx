@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { liteApi } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
-import { plainLabel } from "@/lib/display-names"
+import { runStatusLabel } from "@/lib/runs/run-outcome-story"
 import { LitePageShell } from "@/components/gravitre/lite-page-shell"
 import { HubTabs } from "@/components/gravitre/hub-tabs"
 import { GravitreMetric } from "@/components/gravitre/nodus-product"
@@ -107,7 +107,7 @@ export default function LiteResultsPage() {
             <div key={task.id} className="py-3">
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                 <p className="min-w-0 break-words text-sm font-medium">{task.workflow_name}</p>
-                <Badge variant="outline">{plainLabel(task.status)}</Badge>
+                <Badge variant="outline">{runStatusLabel(task.run_status ?? "")}</Badge>
               </div>
               {task.input_summary ? <p className="mt-1 text-xs text-muted-foreground">{task.input_summary}</p> : null}
             </div>

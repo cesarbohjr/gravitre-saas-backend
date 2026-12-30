@@ -42,6 +42,14 @@ it("renders an unknown task status without inventing progress", () => {
   expect(container.textContent).toContain("Status not available")
   expect(container.textContent).not.toMatch(/\d+%/)
 })
+it("says a run is waiting for approval, never queued, and opens what it will do", () => {
+  state.data = { tasks: [{ id: "task", status: "waiting", run_status: "pending_approval", workflow_name: "Review", created_at: "2026-10-04T00:00:00Z" }] }
+  act(() => root.render(<LiteTasksPage />))
+  const row = container.textContent!.split("New task").at(-1)!
+  expect(row).toContain("Waiting for approval")
+  expect(row).not.toContain("Queued")
+  expect(container.querySelector('a[href="/runs/task"]')?.textContent).toBe("See what it will do")
+})
 it("prevents duplicate cancellations while the real API is pending", async () => {
   let finish!: () => void
   state.cancel.mockImplementation(() => new Promise<void>(resolve => { finish = resolve }))

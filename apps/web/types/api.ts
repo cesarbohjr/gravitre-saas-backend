@@ -830,8 +830,9 @@ export interface LiteTask {
   id: string
   workflow_id: string
   workflow_name: string
-  status: "pending" | "processing" | "completed" | "failed"
-  progress: number
+  /** The list it belongs in. What it is called comes from run_status, as on the run page. */
+  status: "pending" | "waiting" | "processing" | "completed" | "review" | "failed" | "cancelled"
+  run_status: string
   input_summary?: string
   created_at: string
   completed_at?: string
@@ -872,8 +873,8 @@ export interface LiteHomeData {
 export interface LiteResultsSummary {
   period: string
   tasks_completed: number
-  success_rate: number
-  avg_completion_time_hours: number
+  success_rate: number | null
+  avg_completion_time_hours: number | null
   by_workflow: { workflow_name: string; count: number }[]
 }
 
@@ -1734,7 +1735,8 @@ export interface EnterpriseSiemTestResult {
 export type IntegrationHealthGrade = "healthy" | "at_risk" | "critical"
 
 export interface IntegrationHealthDimension {
-  score: number
+  /** Null when there was nothing to measure. */
+  score: number | null
   label: string
   summary: string
   activeConnectors?: number
@@ -1755,8 +1757,9 @@ export interface IntegrationHealthRisk {
 }
 
 export interface IntegrationHealthScore {
-  score: number
-  grade: IntegrationHealthGrade
+  /** Null when nothing could be measured. */
+  score: number | null
+  grade: IntegrationHealthGrade | null
   dimensions: Record<string, IntegrationHealthDimension>
   risks: IntegrationHealthRisk[]
   weights: Record<string, number>

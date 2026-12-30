@@ -105,8 +105,8 @@ export function AgentKnowledgeAssignmentsPanel({ agentId }: AgentKnowledgeAssign
       <div className="rounded-xl border border-border bg-card p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1">
-            <label className="text-xs font-medium text-muted-foreground">Test retrieval</label>
-            <Input
+            <label htmlFor="knowledge-test-retrieval" className="text-xs font-medium text-muted-foreground">Test retrieval</label>
+            <Input id="knowledge-test-retrieval"
               value={testQuery}
               onChange={(event) => setTestQuery(event.target.value)}
               placeholder="Ask what this agent should know..."

@@ -376,10 +376,10 @@ function LoginPageContent() {
               {/* Email form */}
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-foreground mb-1.5">
+                  <label htmlFor="login-email" className="block text-sm font-medium text-foreground mb-1.5">
                     Email
                   </label>
-                  <input
+                  <input id="login-email"
                     type="email"
                     autoComplete="email"
                     value={email}
@@ -392,7 +392,7 @@ function LoginPageContent() {
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-sm font-medium text-foreground">
+                    <label htmlFor="login-password" className="block text-sm font-medium text-foreground">
                       Password
                     </label>
                     <Link 
@@ -403,7 +403,7 @@ function LoginPageContent() {
                     </Link>
                   </div>
                   <div className="relative">
-                    <input
+                    <input id="login-password"
                       type={showPassword ? "text" : "password"}
                       autoComplete="current-password"
                       value={password}
@@ -415,6 +415,7 @@ function LoginPageContent() {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
                       className="absolute right-3 top-1/2 -translate-y-1/2 p-2 text-muted-foreground hover:text-muted-foreground transition-colors"
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

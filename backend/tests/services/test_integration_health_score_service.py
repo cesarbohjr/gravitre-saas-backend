@@ -22,6 +22,8 @@ def _table(select_data: list | None = None) -> MagicMock:
     mock.select.return_value = mock
     mock.eq.return_value = mock
     mock.gte.return_value = mock
+    mock.in_.return_value = mock
+    mock.range.return_value = mock
     mock.order.return_value = mock
     mock.limit.return_value = mock
     mock.execute.return_value = MagicMock(data=select_data or [])
@@ -100,6 +102,22 @@ def test_compute_integration_health_score_weighted():
     assert 0 <= result["score"] <= 100
     assert result["grade"] in {"healthy", "at_risk", "critical"}
     assert len(result["dimensions"]) == 4
+
+
+def test_what_was_never_measured_gets_no_score_and_no_weight():
+    result = compute_integration_health_score(
+        connectors=[{"status": "active"}, {"status": "inactive"}], exec_runs=[], agent_jobs=[], approvals=[])
+    scores = {key: dim["score"] for key, dim in result["dimensions"].items()}
+    assert scores == {"connectorsLive": 50, "workflowSuccessRate": None, "agentUtilization": None, "approvalLatency": None}
+    assert (result["score"], [risk["dimension"] for risk in result["risks"]]) == (50, ["connectorsLive"])
+
+
+def test_an_empty_workspace_has_no_score_and_records_none():
+    client = MagicMock()
+    client.table.side_effect = lambda _name: _table([])
+    out = record_integration_health_snapshot(client, "org-1", actor_id="u")
+    assert (out["snapshot"], out["health"]["score"], out["health"]["grade"], out["health"]["risks"]) == (None, None, None, [])
+    assert "integration_health_snapshots" not in [call.args[0] for call in client.table.call_args_list]
 
 
 def test_grade_from_score_bands():
@@ -210,3 +228,18 @@ def test_backfill_missing_integration_health_snapshots(mock_record):
     assert payload["requested"] == 1
     assert payload["backfilled"] == 1
     mock_record.assert_called_once_with(client, "org-1", lookback_days=30, actor_id="user-1")
+
+
+def test_empty_workspaces_never_hold_up_a_measured_one():
+    from app.services.integration_health_score_service import backfill_missing_integration_health_snapshots
+    from tests.services.fake_supabase_db import FakeSupabaseDB
+
+    db = FakeSupabaseDB()
+    db.tables["organizations"] = [{"id": f"empty-{i}", "created_at": f"2026-12-0{i + 2}T00:00:00+00:00"} for i in range(3)]
+    db.tables["organizations"].append({"id": "old", "created_at": "2026-12-01T00:00:00+00:00"})
+    db.tables["connectors"] = [{"id": "c", "org_id": "old", "status": "active"}]
+    db.tables["integration_health_snapshots"] = []
+    out = backfill_missing_integration_health_snapshots(db, limit=1)
+    assert (out["requested"], out["backfilled"], out["notMeasured"], out["errors"]) == (4, 1, 3, [])
+    assert [row["org_id"] for row in db.tables["integration_health_snapshots"]] == ["old"]
+    assert backfill_missing_integration_health_snapshots(db, limit=1)["backfilled"] == 0

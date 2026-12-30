@@ -1624,7 +1624,7 @@ details[open] > .g-disclosure > :first-child::after {
   [data-composition] .g-primary-action { min-height: 44px; }
 }
 @media (pointer: coarse) {
-  [data-composition] button:not([data-compact-control]),
+  [data-composition] button:not([data-compact-control], [role="checkbox"], [role="radio"]),
   [data-composition] a[role="button"] { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {

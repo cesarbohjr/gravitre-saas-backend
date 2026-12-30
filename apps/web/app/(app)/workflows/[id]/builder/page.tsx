@@ -1167,6 +1167,7 @@ function DecisionSummaryToast({
         </div>
         <button
           onClick={onClose}
+          aria-label="Close"
           className="p-1 text-muted-foreground hover:text-foreground transition-colors"
         >
           <X className="h-4 w-4" />
@@ -2317,7 +2318,6 @@ function ConfigPanel({
                   onChange={(model) => onUpdate({ config: { ...node.config, model } })}
                   inheritedFrom="agent"
                   onResetToDefault={() => onUpdate({ config: { ...node.config, model: "auto" } })}
-                  showAdvanced
                   size="sm"
                 />
                 <div className="mt-2">
@@ -2607,6 +2607,7 @@ function ConfigPanel({
                 const updated = (node.outputPaths || []).filter(p => p.id !== path.id)
                 onUpdate({ outputPaths: updated })
               }}
+              aria-label={`Remove branch ${path.label || ""}`.trim()}
               className="p-1 text-muted-foreground hover:text-destructive"
             >
               <X className="h-3 w-3" />
@@ -2666,10 +2667,11 @@ function ConfigPanel({
 
     {/* Council Objective */}
     <div>
-      <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
+      <label htmlFor="council-objective" className="text-xs font-medium text-muted-foreground mb-1.5 block">
         Council objective
       </label>
       <Textarea
+        id="council-objective"
         value={node.councilConfig?.objective || ""}
         onChange={(e) => onUpdate({
           councilConfig: { ...node.councilConfig, objective: e.target.value }
@@ -2864,6 +2866,7 @@ function ConfigPanel({
                 const updated = (node.councilConfig?.outputOptions || []).filter(o => o.id !== option.id)
                 onUpdate({ councilConfig: { ...node.councilConfig, outputOptions: updated } })
               }}
+              aria-label={`Remove option ${option.label || ""}`.trim()}
               className="p-1 text-muted-foreground hover:text-destructive"
             >
               <X className="h-3 w-3" />
@@ -4930,6 +4933,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             {/* Close button */}
             <button
               onClick={closeLibraryPanel}
+              aria-label="Close step library"
               className="absolute top-2 right-2 z-10 p-1 rounded-md hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors"
             >
               <X className="h-4 w-4" />
@@ -6117,6 +6121,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                   {executionStatus !== "running" && (
                     <button
                       onClick={handleResetExecution}
+                      aria-label="Clear this run"
                       className="ml-2 p-1 rounded-md hover:bg-secondary/50 text-muted-foreground hover:text-foreground transition-colors"
                     >
                       <X className="h-4 w-4" />
@@ -6492,6 +6497,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                     <Button
                       variant="ghost"
                       size="icon"
+                      aria-label={`Settings for ${node.name}`}
                       className="h-9 w-9 text-muted-foreground hover:text-foreground"
                       onClick={(e) => {
                         e.stopPropagation()
@@ -6504,6 +6510,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                     <Button
                       variant="ghost"
                       size="icon"
+                      aria-label={`Delete ${node.name}`}
                       className="h-9 w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
                       onClick={(e) => {
                         e.stopPropagation()
@@ -6573,6 +6580,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
               <Button
                 variant="destructive"
                 size="icon"
+                aria-label="Delete the selected step"
                 className="h-11 w-11 shrink-0"
                 onClick={() => handleDeleteNode(selectedNodeId)}
               >
