@@ -46,9 +46,21 @@ test("approve the waiting action", async ({ page }) => {
     .then((r) => r.failure()?.errorText ?? "failed")
   await approve(page).click()
   const silence = page.waitForTimeout(90_000).then(() => SILENCE)
+  // What this open page calls the run until the approval is answered, without being reloaded.
+  const called: string[] = []
+  let answered = false
+  const watching = (async () => {
+    while (!answered) {
+      const now = await page.getByRole("main").innerText().catch(() => "")
+      for (const word of ["Running now", "Gravitre is checking the result in the connected app"]) if (now.includes(word) && !called.includes(word)) called.push(word)
+      await page.waitForTimeout(250)
+    }
+  })()
   const answer = await Promise.race([settled, failed, silence])
+  answered = true
+  await watching
   await page.waitForTimeout(1_000)
-  write({ clicks: 1, posts, answer, shownBefore: shown.slice(0, 3000), shownAfter: (await page.getByRole("main").innerText()).slice(0, 3000) })
+  write({ clicks: 1, posts, answer, called, shownBefore: shown.slice(0, 3000), shownAfter: (await page.getByRole("main").innerText()).slice(0, 3000) })
   expect(posts).toBe(1)
   expect(answer).not.toBe(SILENCE)
 })

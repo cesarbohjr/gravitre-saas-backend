@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, urlparse
 
 from tests.e2e import nango_freshservice_fixture_server as fixture
 
-HOLD = {"armed": False, "engaged": threading.Event(), "release": threading.Event()}
+HOLD = {"armed": False, "engaged": threading.Event(), "release": threading.Event(), "reading": threading.Event(), "read_on": threading.Event()}
 FAULT: dict = {"mode": None, "seen": [], "release": threading.Event()}
 SAY: dict[str, list[str]] = defaultdict(list)
 MODEL: list[dict] = []
@@ -166,7 +166,7 @@ class Model(BaseHTTPRequestHandler):
             words = SAY[parse_qs(url.query)["conversation"][0]]
             return self.reply(200, {"text": words.pop(0)}) if words else self.reply(404, {})
         if url.path == "/_m2/state":
-            return self.reply(200, {"held": HOLD["engaged"].is_set(), "writes": len(STATE.writes), "applied_at": TIMES,
+            return self.reply(200, {"held": HOLD["engaged"].is_set(), "reading": HOLD["reading"].is_set(), "writes": len(STATE.writes), "applied_at": TIMES,
                                     "fault": {"mode": FAULT["mode"], "seen": FAULT["seen"]},
                                     "model": MODEL, "apps": APPS, "pace": PACE})
         return self.reply(404, {})
@@ -184,7 +184,10 @@ class Model(BaseHTTPRequestHandler):
             if HOLD["armed"]:
                 HOLD["slow"] = body.get("slow")
                 HOLD["engaged"].clear()  # So the next hold is known by its own write, not by an earlier one's.
-            (HOLD["release"].clear if HOLD["armed"] else HOLD["release"].set)()
+            HOLD["reads"] = bool(body.get("reads"))  # Asking the app whether the change is there takes as long as the test needs.
+            HOLD["reading"].clear()
+            (HOLD["read_on"].clear if HOLD["reads"] else HOLD["read_on"].set)()
+            (HOLD["release"].clear if HOLD["armed"] else HOLD["release"].set)()  # Last: what follows the write must find the rest set.
             return self.reply(200, {})
         if self.path == "/_m2/fault":
             FAULT["release"].set()  # Anything still waiting on the previous fault is let go, unanswered.
@@ -340,6 +343,9 @@ def main() -> None:
                     return answer(self, status, body)
                 self.close_connection = True
                 return None
+        if self.command == "GET" and HOLD.get("reads") and "/proxy/api/v2/tickets/" in self.path:
+            HOLD["reading"].set()
+            HOLD["read_on"].wait(600)
         return answer(self, status, body)
 
     server.RequestHandlerClass._json = held

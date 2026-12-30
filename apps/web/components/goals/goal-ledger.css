@@ -95,7 +95,7 @@
 .gv-ws .gl-badge { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 999px; padding-block: 3px; font-size: 13px; font-weight: 600; max-width: 260px; background: var(--gv-subtle); color: var(--gv-text-2); border: 1px solid transparent; }
 .gv-ws .gl-badge[data-kind="verified"] { background: var(--gv-mint); color: var(--gv-brand-text); }
 .gv-ws .gl-badge[data-kind="verified_failure"], .gv-ws .gl-badge[data-kind="evidence_unavailable"], .gv-ws .gl-badge[data-kind="run_finished"] { background: var(--gv-card); border-color: var(--gv-border-strong); color: var(--gv-text-2); }
-.gv-ws .gl-badge[data-kind="awaiting"], .gv-ws .gl-badge[data-kind="in_progress"] { background: var(--gv-amber-bg); color: var(--gv-amber-text); }
+.gv-ws .gl-badge[data-kind="awaiting"], .gv-ws .gl-badge[data-kind="queued"], .gv-ws .gl-badge[data-kind="in_progress"] { background: var(--gv-amber-bg); color: var(--gv-amber-text); }
 .gv-ws .gl-badge[data-kind="approval"] { background: var(--gv-dark); color: var(--gv-on-dark); }
 .dark .gv-ws .gl-badge[data-kind="approval"] { background: var(--gv-text); color: var(--gv-canvas); }
 .gv-ws .gl-badge[data-kind="failed"], .gv-ws .gl-badge[data-kind="inconclusive"] { background: var(--gv-red-bg); color: var(--gv-red-text); }

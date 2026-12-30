@@ -44,6 +44,9 @@ CREATE TABLE environments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id
 CREATE TABLE workflow_runs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, workflow_id uuid, created_at timestamptz, required_approvals int DEFAULT 1,
     approval_status text DEFAULT 'pending_approval', status text DEFAULT 'pending_approval', triggered_by uuid, trigger_type text, environment text DEFAULT 'production',
     environment_id uuid, parameters jsonb, definition_snapshot jsonb, run_type text DEFAULT 'execute', approver_roles text[]);
+CREATE TABLE workflow_steps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid REFERENCES workflow_runs, org_id uuid, step_id text,
+    step_index int, status text, started_at timestamptz, output_snapshot jsonb);
+CREATE TABLE write_invoke_idempotency (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, authority_run_id uuid, status text, updated_at timestamptz);
 CREATE TABLE workflow_defs (id uuid PRIMARY KEY, org_id uuid, name text);
 CREATE TABLE users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), auth_user_id uuid, email text, full_name text);
 CREATE TABLE approvals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, title text, description text, type text, priority text DEFAULT 'medium',
@@ -273,6 +276,40 @@ def test_a_goals_runs_and_whether_their_plan_changed_are_the_same_either_way(wor
     assert not any("/workflow_runs" in url and "definition_snapshot&" in url.replace("%2C", "&") for url in world.asked)  # Never the whole plan.
     [shown] = apart["runs"]
     assert shown["planRevisionId"] == made_from and shown.get("planChanged") == changed
+
+
+LATER, EARLIER = NOW + timedelta(seconds=2), NOW - timedelta(seconds=2)
+
+
+@pytest.mark.parametrize("steps,write,stage", [
+    ([], None, "queued"),
+    ([("pending", None)], None, "queued"),
+    ([("completed", NOW), ("pending", None)], None, None),  # Under way, or resumed: not waiting to start.
+    ([("running", NOW)], None, None),
+    ([("running", NOW)], (ORG, "in_progress", LATER), None),  # Sent, not answered.
+    ([("running", NOW)], (ORG, "completed", EARLIER), None),  # An earlier step's change.
+    ([("running", NOW)], (OTHER, "completed", LATER), None),
+    ([("completed", NOW), ("running", NOW)], (ORG, "completed", LATER), "verifying"),
+    ([("running", NOW), ("running", NOW)], (ORG, "completed", LATER), None),  # Which one it was can't be told.
+])
+def test_a_running_run_says_when_it_is_queued_or_checking(world, steps, write, stage):
+    run = str(uuid4())
+    world.put("workflow_runs", id=run, org_id=ORG, workflow_id=FLOW, status="running", approval_status="approved")
+    for i, (status, started) in enumerate(steps):
+        world.put("workflow_steps", run_id=run, org_id=ORG, step_id=f"s{i}", step_index=i, status=status, started_at=started)
+    if write:
+        world.put("write_invoke_idempotency", org_id=write[0], authority_run_id=run, status=write[1], updated_at=write[2])
+    assert readback._stages(world.client, ORG, [{"id": run, "status": "running"}]) == ({run: stage} if stage else {})
+    world.asked.clear()
+    assert readback._stages(world.client, ORG, [{"id": run, "status": "completed"}]) == {} and not world.asked  # Nothing is read for the rest.
+
+
+def test_a_run_is_only_said_to_be_running_when_its_steps_cannot_be_read(world):
+    world.conn.execute("REVOKE SELECT ON workflow_steps FROM reader")
+    try:
+        assert readback._stages(world.client, ORG, [{"id": str(uuid4()), "status": "running"}]) == {}
+    finally:
+        world.conn.execute("GRANT SELECT ON workflow_steps TO reader")
 
 
 def page(world, viewer=ME, **asked):

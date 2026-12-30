@@ -4738,3 +4738,50 @@ All three runs here, in milliseconds. "Silence" is from speech being reported to
 **Tests.** 3,453 web tests, types and static checks clean here. No backend code changed. Review 128 by a separate AI reviewer started by this session
 accepted it and corrected this entry's wording. Its other notes: signing in again within seconds of a stalled check can, rarely, sign the page out
 once more; and the Voice start has no test of the whole component.
+
+**CI on `904d269e` (tree `83065a24`): all passed.** M2 Voice to Web 52743467218 (13 of 13, so the browser failure of the seventh build did not
+come back), M2 accessibility 52743467285, M3 voice in the browser 52743467277 (talk, opening, overtalk). Overtalk there, in milliseconds, 30
+interruptions: speech reported to silence p50 125, p95 166, worst 242; final words to first text p50 186, p95 252; final words to useful sound
+p50 579, p95 675; connection lost to listening again worst 794 (10 samples). A green job here is not a pass for the 500 ms p50 useful-sound
+target, which this **misses**. The 300 ms p95 physical-device interruption check stays **NOT PASSED** (deferred).
+
+### The same words for each progress state · 2026-12-30 · IMPLEMENTED, CI pending (ninth build)
+
+M3B asks for truthful progress in every state, on every surface. Three gaps were found and closed.
+
+* **Queued and checking couldn't be told from running.** Both are stored as `running`. An existing rule recognised "checking" only for a plan
+  with an approval step inside it, never for a run approved before it starts, which is the usual path. One read-only rule (`run_stage`) now
+  tells them apart from what is already stored. Queued: no step has begun. Checking: the connected app accepted the change made by the step under way
+  after that step began, and the step hasn't finished. When that can't be read, or two steps are under way, the run is only said to be running.
+  The Goal page, Run page, Chat and Voice all use it. The stored status, and every rule about who may do what, are unchanged.
+* **Chat and Voice left some states out.** Their shared sentence said nothing when a run was being checked, couldn't be confirmed or needed a
+  person's review. A test covers every state the database allows for a run.
+* **Web pages used different words.** The Run, Goal, Workflows, Schedules and Activity pages and the workflow builder's run notices now agree:
+
+| State | Words |
+|---|---|
+| Queued | Queued |
+| Waiting for a decision | Waiting for approval (a Goal's list of runs says who it waits on: Waiting on you, for an approver or for a decision) |
+| Executing | Running |
+| Sent, result not yet verified | Checking the result |
+| Needs a person's review | Flagged for review (Goal's list of runs: Held for review) |
+| Couldn't be verified | Couldn’t confirm (Goal page: Change not confirmed) |
+| Unable to finish | Failed, Cancelled, Rejected or Partly done (Goal page: Declined, Stopped partway) |
+
+**Proof here.** The joined journey now also holds back the app's answer when asked whether the change is there. Meanwhile Chat, Voice, the Goal's
+data and the approver's Run page, already open and not reloaded, all said the result was being checked, and the stored status was still `running`. The
+run then finished with one change, one receipt and one charge. Queued is proved from stored rows in a real database, **not** with a run
+held in a real queue.
+
+**Still open.** Workflows, Schedules and Activity lists show the stored status, so a queued or checking run reads "Running" there. Whether a queued run
+waits on a busy app or on other work isn't told apart. If the worker stops mid-step, the last state stays shown until recovery acts on the
+run. "Gathering evidence" is a stage of a Chat turn, not of a run, and wasn't changed. No percentage or estimate was added.
+
+**NOT RUN on this build.** The change went up in two pushes, the first marked `[skip ci]`, so these workflows, which its files would start, did not:
+`ch67-isolated-postgrest`, `m1-isolated-research-qualification`, `m1-s2-scenario`, `m1-signed-goal-browser`, and `m1-unattended-adaptive` (held).
+The first commit isn't usable alone.
+
+**Tests.** 3,467 web tests, 391 affected backend tests, 53 real-database tests, types and static checks clean here. Review 129, by a separate AI
+reviewer started by this session, rejected the first version because it claimed these states from words alone; review 130
+accepted this one. After it, as it suggested, the stage read stopped loading step output, the test app sets its read hold before releasing
+the write, and this entry was corrected.

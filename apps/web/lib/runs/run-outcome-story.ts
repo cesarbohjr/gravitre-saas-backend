@@ -13,13 +13,14 @@ export type StoryStep = { name: string; status: string; /** The run carries on w
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-const RUN_STATUS_LABELS: Record<string, string> = {
+/** What a run's state is called, on every page. */
+export const RUN_STATUS_LABELS: Readonly<Record<string, string>> = {
   completed: "Completed",
   partial_success: "Partly done",
   verification_inconclusive: "Couldn’t confirm",
   failed: "Failed",
   running: "Running",
-  verifying: "Verifying",
+  verifying: "Checking the result",
   queued: "Queued",
   pending: "Pending",
   paused: "Paused",

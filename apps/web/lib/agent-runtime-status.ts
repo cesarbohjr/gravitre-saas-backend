@@ -105,41 +105,6 @@ export function taskRuntimeBadgeClass(status: string): string {
   }
 }
 
-export function taskRuntimeLabel(status: string): string {
-  const key = status.trim().toLowerCase()
-  switch (key) {
-    case "running":
-    case "processing":
-      return "Running"
-    case "queued":
-      return "Queued"
-    case "completed":
-      return "Completed"
-    case "failed":
-    case "error":
-      return "Failed"
-    case "cancelled":
-      return "Cancelled"
-    case "paused":
-    case "needs_input":
-    case "needs_human_input":
-      return "Needs input"
-    case "awaiting_approval":
-    case "pending_approval":
-      return "Pending approval"
-    case "verifying":
-      return "Verifying"
-    case "verified":
-      return "Verified"
-    case "uncertain":
-      return "Needs reconciliation"
-    case "accepted":
-      return "Accepted"
-    default:
-      return status || "Unknown"
-  }
-}
-
 export function agentStatusIsLiveWork(status: AgentStatus): boolean {
   return status === "processing"
 }

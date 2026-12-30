@@ -800,10 +800,22 @@ def joined(stack: Stack) -> None:
         chat, voice = pool.submit(typed, ASK), pool.submit(back.turn, ASK)
         during = {"chat": chat.result(), "voice": voice.result()}
     status_during = runs_of(case)[0]["status"]
+    http.post(f"{STUB}/_m2/hold", json={"armed": False, "reads": True})  # The change is answered; reading it back isn't.
+    until("the app to be asked about the change", 60, lambda: http.get(f"{STUB}/_m2/state").json()["reading"])
+    with ThreadPoolExecutor(2) as pool:
+        chat, voice = pool.submit(typed, ASK), pool.submit(back.turn, ASK)
+        checking = {"chat": chat.result(), "voice": voice.result()}
+    checking["goal"] = call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"]).json()["linkedRecords"]["runs"]
+    checking["stored"] = runs_of(case)[0]["status"]
+    time.sleep(6)  # The approver's page, already open, asks again by itself.
     http.post(f"{STUB}/_m2/hold", json={"armed": False})
     during["slow_s"] = round(time.time() - slow_from, 2)
     check("while_the_app_is_slow_nobody_says_it_is_done", status_during == "running" and all(
         "is still running" in text and OUTCOME not in text for text in (during["chat"]["text"], during["voice"]["delivered"])), [status_during, during])
+
+    check("while_the_change_is_checked_everyone_says_so", [(r["status"], r.get("stage")) for r in checking["goal"]] == [("running", "verifying")]
+          and all("is checking the result in the connected app" in text and OUTCOME not in text
+                  for text in (checking["chat"]["text"], checking["voice"]["delivered"])), checking)
 
     done = until("the run", 180, lambda: next((r for r in runs_of(case) if r["status"] in STOPPED), None))
     if page.wait(300):
@@ -819,6 +831,7 @@ def joined(stack: Stack) -> None:
     print("TIMING", json.dumps(EVIDENCE["timing"]), flush=True)
     check("one_web_approval_by_the_reviewer", web["approve"]["posts"] == 1
           and [a["row"]["approver_id"] for a in approvals_of(case)] == [case["reviewer"]["id"]], web["approve"])
+    check("the_open_run_page_says_it_is_checking", web["approve"]["called"][-1:] == ["Gravitre is checking the result in the connected app"], web["approve"])
     final = {"voice": back.turn(ASK), "chat": typed(ASK), "web": browser(case, "outcome", run)}
     writes, receipts = writes_of(case), receipts_of(case)
     check("one_change_one_receipt_one_charge", done["run_id"] == run and done["status"] == "completed" and len(runs_of(case)) == 1
@@ -835,7 +848,7 @@ def joined(stack: Stack) -> None:
           and [r["run_id"] for r in runs_of(case)] == [run] and writes_of(case) == writes and receipts_of(case) == receipts
           and charges_of(case) == charged, [repeated, late.text[:300]])
     EVIDENCE["surfaces"] = {"asked": asked, "corrected": corrected, "after_reconnect": again, "confirmed": confirmed, "typed": waiting,
-                            "while_slow": during, "final": final, "repeated": repeated, "web": web}
+                            "while_slow": during, "while_checking": checking, "final": final, "repeated": repeated, "web": web}
 
 
 # ---------------------------------------------------------------- a reviewer says no

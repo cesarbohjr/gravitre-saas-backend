@@ -7,6 +7,7 @@ on reads from Core's disposable fixture).
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -274,12 +275,32 @@ def test_no_unrecognized_revision_text_is_spoken(other):
     ({"status": "paused", "approvalStatus": None}, "Its latest run is paused."),
     ({"status": "cancelled", "approvalStatus": "approved"}, "Its latest run was approved and was cancelled."),
     ({"status": "partial_success", "approvalStatus": None}, "Its latest run only partly finished."),
+    ({"status": "running", "stage": "queued", "approvalStatus": "approved"}, "Its latest run was approved and is waiting to start."),
+    ({"status": "running", "stage": "verifying", "approvalStatus": "approved"},
+     "Its latest run was approved and is checking the result in the connected app."),
+    ({"status": "running", "approvalStatus": "approved"}, "Its latest run was approved and is still running."),
+    ({"status": "verifying", "approvalStatus": "approved"}, "Its latest run was approved and is checking the result in the connected app."),
+    ({"status": "verification_inconclusive", "approvalStatus": "approved"},
+     "Its latest run was approved and ended without confirming its result, so check whether the change was made before you run it again."),
+    ({"status": "flagged_for_review", "approvalStatus": None}, "Its latest run needs a person to review it."),
 ])
 def test_the_latest_run_is_said_apart_from_any_result(run: dict[str, Any], said: str) -> None:
     line = render_goal_progress(_read(latestRun={"runId": "r-1", **run}), conversation_id=CONV)
     assert line is not None and line.startswith(said)
     assert "Nothing has been verified for this goal yet." in line  # Finished is not verified.
     assert "r-1" not in line
+
+
+def test_every_state_a_run_can_be_in_is_said() -> None:
+    # The database's own rule for this column, from the newest migration that sets it.
+    migrations = Path(__file__).parents[4] / "supabase" / "migrations"
+    rules = [m for path in sorted(migrations.glob("*.sql"))
+             for m in re.findall(r"CONSTRAINT workflow_runs_status_check\s+CHECK\s*\((.*?)\)\s*\)?;", path.read_text(), re.S)]
+    allowed = set(re.findall(r"'(\w+)'", rules[-1]))
+    assert {"running", "verifying", "verification_inconclusive"} <= allowed and "queued" not in allowed
+    for status in allowed:
+        line = render_goal_progress(_read(latestRun={"runId": "r-1", "status": status, "approvalStatus": None}), conversation_id=CONV)
+        assert line and line.startswith("Its latest run "), status
 
 
 def test_an_unknown_run_state_is_not_guessed() -> None:
@@ -297,5 +318,7 @@ def test_the_read_names_the_newest_run_the_goals_page_links() -> None:
     assert _latest_run({**links, "attributionStatus": "partial"}) == {}
     assert _latest_run({**links, "attributionStatus": "available"}) == {
         "latestRun": {"runId": "new", "status": "completed", "approvalStatus": "approved"}}
+    assert _latest_run({"linkedRecords": {"status": "available", "runs": [{**runs[0], "status": "running", "stage": "verifying"}]},
+                        "attributionStatus": "available"})["latestRun"]["stage"] == "verifying"
     assert _latest_run({"linkedRecords": {"status": "unavailable", "runs": []}}) == {}
     assert _latest_run({}) == {}

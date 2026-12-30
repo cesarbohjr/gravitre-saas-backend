@@ -16,6 +16,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { toast } from "@/components/agents/overlays/toast"
 import { ArrowLeft, ChevronRight, Download, ExternalLink, Sparkles, X } from "lucide-react"
 import { AppShell } from "@/components/gravitre/app-shell"
+import { RUN_STATUS_LABELS } from "@/lib/runs/run-outcome-story"
 import { WsPage } from "@/components/workspace/ws-page"
 import { OvPager } from "@/components/workspace/ov-pager"
 import type { BusinessOutcomeDto } from "@/components/gravitre/business-outcome/business-outcome-view"
@@ -80,7 +81,7 @@ const STATUS_OPTIONS = [
   ["completed", "Completed"],
   ["running", "Running"],
   ["partial_success", "Partly done"],
-  ["flagged_for_review", "Needs a review"],
+  ["flagged_for_review", RUN_STATUS_LABELS.flagged_for_review],
 ] as const
 
 const LIFECYCLE_OPTIONS = [
@@ -105,7 +106,7 @@ const OBJECT_DEPARTMENTS = [
 ] as const
 const OBJECT_STATUSES = [
   ["all", "All statuses"], ["identified", "Identified"], ["planned", "Planned"], ["in_progress", "In progress"],
-  ["awaiting_approval", "Awaiting approval"], ["blocked", "Blocked"], ["completed", "Completed"], ["failed", "Failed"],
+  ["awaiting_approval", RUN_STATUS_LABELS.awaiting_approval], ["blocked", "Blocked"], ["completed", "Completed"], ["failed", "Failed"],
 ] as const
 const OBJECT_PRIORITIES = [
   ["all", "All priorities"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["critical", "Critical"],

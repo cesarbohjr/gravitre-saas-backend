@@ -142,6 +142,8 @@ interface RunView {
   workflowId: string
   workflowName: string
   status: RunStatus
+  /** What to call it: the status, or what a running run is doing when it isn't carrying out a step. */
+  shownStatus: string
   environment: "production" | "staging" | string
   triggeredBy: string
   duration: string
@@ -248,6 +250,7 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       workflowId: String(rawRun.workflowId ?? rawRun.workflow_id ?? ""),
       workflowName: String(rawRun.workflowName ?? rawRun.workflow_name ?? goal ?? "Workflow run"),
       status: String(rawRun.status ?? "Not reported") as RunStatus,
+      shownStatus: String(rawRun.stage ?? rawRun.status ?? "Not reported"),
       environment: String(rawRun.environment ?? "Not reported"),
       triggeredBy: String(rawRun.triggeredBy ?? rawRun.triggered_by ?? "Unknown"),
       duration: formatDurationMs(durationMs),
@@ -372,6 +375,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
           workflowId: "",
           workflowName: "Workflow run",
           status: "pending" as RunStatus,
+          shownStatus: "pending",
           environment: "staging",
           triggeredBy: "-",
           duration: "-",
@@ -432,7 +436,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const approvalBatch = approvalMode === "batch" ? approvalBatchData?.batch : null
   const canRetry = Boolean(data && !error && isAdmin && !authLoading && run.workflowId && !run.fromGoal && canRunAgain(run.status))
   const canRetryStep = Boolean(data && !error && isAdmin && !authLoading)
-  const progress = runProgressPresentation(run.status)
+  const progress = runProgressPresentation(run.shownStatus)
 
   const { data: businessOutcomePayload, error: businessOutcomeError, isLoading: outcomeLoading, isValidating: isValidatingBusinessOutcome, mutate: refreshOutcome } =
     useSWR<{ businessOutcome?: BusinessOutcomeDto; durableEvidence?: unknown }>(
@@ -829,7 +833,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     nothingFinished: run.status === "failed" && recorded.length > 0 && !recorded.some((step) => step.status === "completed"),
   })
   const heroLead = [
-    runExecutionLead(run.status, storySteps),
+    runExecutionLead(run.shownStatus, storySteps),
     runReachedOutcome(run.status) || durableEffects.length > 0 || displayedOutcome ? check.sentence : "",
   ].filter(Boolean).join(" ")
   const artKind = runArtKind(run.status)
@@ -868,7 +872,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
           : artKind === "decision-done" ? <ApprovalsArt waiting={0} />
             : <ActivityArt failed={artKind === "timeline-failed"} open={artKind === "timeline-open"} />
       }
-      status={`${runStatusLabel(run.status)} · ${stepsDone} of ${run.stepsTotal} steps done`}
+      status={`${runStatusLabel(run.shownStatus)} · ${stepsDone} of ${run.stepsTotal} steps done`}
       tone={statusTone === "neutral" ? undefined : statusTone}
       action={{ label: traceOpen ? "Hide step details" : "See step details", onClick: () => openTrace(!traceOpen) }}
     />
@@ -1006,7 +1010,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
               <div className="ro-meta">
                 <span className={cn("ov-pill", statusTone)}>
                   <span className="ro-dot" aria-hidden />
-                  {runStatusLabel(run.status)}
+                  {runStatusLabel(run.shownStatus)}
                 </span>
                 {["production", "staging"].includes(run.environment)
                   ? <span className="au-tag">{run.environment === "production" ? "Production" : "Staging"}</span>
@@ -1286,7 +1290,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   >
                     <i style={{ width: `${progressPct}%` }} />
                   </div>
-                  {run.status === "running" && run.stepsCompleted === 0 ? (
+                  {run.shownStatus === "running" && run.stepsCompleted === 0 ? (
                     <p className="ro-note">
                       Waiting for the first step to finish. If you cancel, this step may still finish.
                     </p>

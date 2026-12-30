@@ -4219,7 +4219,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       const status = snapshot.status.toLowerCase()
       if (status === "awaiting_approval") {
         setExecutionStatus("waiting")
-        toast.message("Awaiting approval", {
+        toast.message("Waiting for approval", {
           description: "The run is waiting for someone to approve a step.",
           action: {
             label: "View run",
@@ -4230,7 +4230,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       }
       if (status === "pending_approval") {
         setExecutionStatus("waiting")
-        toast.message("Pending approval", {
+        toast.message("Waiting for approval", {
           description: "The run starts once someone approves it.",
           action: {
             label: "Open approvals",
@@ -4316,7 +4316,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
         setIsExecuting(false)
         setIsRunning(false)
         setExecutionStatus("waiting")
-        toast.message("Awaiting approval", {
+        toast.message("Waiting for approval", {
           description: "Your run was saved and queued for review.",
           action: {
             label: "Open approvals",
@@ -6009,7 +6009,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                     {executionStatus === "waiting" && (
                       <>
                         <Shield className="h-5 w-5 text-warning" />
-                        <span className="text-sm font-medium text-warning">Awaiting approval</span>
+                        <span className="text-sm font-medium text-warning">Waiting for approval</span>
                       </>
                     )}
                     {executionStatus === "cancelled" && (

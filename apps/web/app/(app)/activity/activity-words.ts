@@ -1,3 +1,4 @@
+import { RUN_STATUS_LABELS } from "@/lib/runs/run-outcome-story"
 import { looksLikeCode, plainLabel } from "@/lib/display-names"
 import { withoutIds } from "@/lib/plain-english"
 import { isStatusTitle } from "@/lib/runs/run-outcome-display"
@@ -12,11 +13,7 @@ export const isRejected = (outcome: BusinessOutcomeDto) =>
   low(outcome.status) === "rejected" || (low(outcome.status) === "cancelled" && low(outcome.sections?.approval?.status) === "rejected")
 
 const STATUS_WORDS: Record<string, string> = {
-  pending_approval: "Waiting for approval",
-  awaiting_approval: "Waiting for approval",
-  partial_success: "Partly done",
-  flagged_for_review: "Needs a review",
-  verification_inconclusive: "Couldn’t confirm",
+  ...RUN_STATUS_LABELS,
   in_progress: "Running",
 }
 

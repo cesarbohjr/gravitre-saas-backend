@@ -3,6 +3,7 @@
  * departments and canvas nodes included) and derives the counts, filters and
  * sort orders the page shows. Pure functions so the rules stay testable.
  */
+import { RUN_STATUS_LABELS } from "@/lib/runs/run-outcome-story"
 import { plainLabel } from "@/lib/display-names"
 
 export type WorkflowState = "active" | "paused" | "draft" | "error"
@@ -178,17 +179,9 @@ export function runsLabel(workflow: Pick<FleetWorkflow, "runCount" | "runStatsCo
   return workflow.runCount === 1 ? "1 run" : `${workflow.runCount.toLocaleString()} runs`
 }
 
-const RUN_STATUS_LABEL: Record<string, string> = {
-  completed: "Finished",
-  failed: "Failed",
-  running: "Running",
-  pending_approval: "Waiting for approval",
-  awaiting_approval: "Waiting for approval",
-}
-
-/** A run status in plain words. */
+/** A run status in plain words, the same ones as the run's own page. */
 export function runStatusLabel(status: string | null | undefined): string {
-  return RUN_STATUS_LABEL[String(status ?? "").toLowerCase()] ?? plainLabel(status, "Not reported")
+  return RUN_STATUS_LABELS[String(status ?? "").toLowerCase()] ?? plainLabel(status, "Not reported")
 }
 
 const STEP_TYPE_LABEL: Record<string, string> = {

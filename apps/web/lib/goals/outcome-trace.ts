@@ -79,6 +79,7 @@ function confirmed(run: LedgerRun): TraceStep {
     case "flagged":
       return { ...base, state: "waiting", text: "Held for review" }
     case "approval":
+    case "queued":
     case "in_progress":
       return { ...base, state: "waiting", text: "Not yet" }
     default:
@@ -91,7 +92,7 @@ function measured(run: LedgerRun, confirmation: TraceStep): TraceStep {
   if (run.repeatedReceipt) return { ...base, state: "skipped", text: "Not counted again" }
   if (confirmation.state === "done")
     return { ...base, state: "waiting", text: "Counts only when the goal's number is next measured" }
-  if (run.kind === "awaiting" || run.kind === "approval" || run.kind === "in_progress")
+  if (run.kind === "awaiting" || run.kind === "approval" || run.kind === "queued" || run.kind === "in_progress")
     return { ...base, state: "waiting", text: "Counts only once the change is confirmed" }
   return { ...base, state: "skipped", text: "Not counted" }
 }

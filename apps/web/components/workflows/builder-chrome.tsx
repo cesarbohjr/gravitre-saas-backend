@@ -387,7 +387,7 @@ const TRACE_STATUS: Record<TraceStatus, { label: string; dot: string }> = {
   completed: { label: "Verified", dot: "bg-[color:var(--g-emerald)]" },
   error: { label: "Failed", dot: "bg-destructive" },
   paused: { label: "Paused", dot: "bg-[color:var(--g-approval)]" },
-  waiting: { label: "Awaiting approval", dot: "bg-[color:var(--g-approval)]" },
+  waiting: { label: "Waiting for approval", dot: "bg-[color:var(--g-approval)]" },
   cancelled: { label: "Cancelled", dot: "bg-destructive" },
 }
 

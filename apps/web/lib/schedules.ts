@@ -1,3 +1,4 @@
+import { RUN_STATUS_LABELS } from "@/lib/runs/run-outcome-story"
 import cronstrue from "cronstrue"
 import { CronExpressionParser } from "cron-parser"
 import type { Run, TrainingJob, Workflow, WorkflowSchedule } from "@/types/api"
@@ -274,13 +275,9 @@ function mapRunStatus(status: string | undefined): ScheduleStatus {
 }
 
 const RUN_WORD: Record<string, string> = {
-  pending: "Waiting to start",
-  queued: "Waiting to start",
+  ...RUN_STATUS_LABELS,
+  pending: "Queued",
   in_progress: "Running",
-  pending_approval: "Waiting for approval",
-  awaiting_approval: "Waiting for approval",
-  verification_inconclusive: "Couldn’t confirm",
-  partial_success: "Partly done",
   succeeded: "Completed",
   success: "Completed",
   error: "Failed",
