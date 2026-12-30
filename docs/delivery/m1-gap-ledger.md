@@ -4397,3 +4397,38 @@ script in place of the web pages. Reviews 117 (rejected: it could pick one Goal 
 and 118 (accepted, plus one suggested safeguard applied), by a separate AI reviewer started by this session.
 
 Next: the joined journey in a real browser, then the 13 partly proven findings.
+
+### Two partly proven findings: written inventories · 2026-12-30 · PARTIAL, neither closed
+
+**ECO-007, automated checks.** All 199 workflow files are listed in
+[`eco-007-workflow-inventory-2026-12-30.json`](eco-007-workflow-inventory-2026-12-30.json) with what starts them, the names of the
+secrets they use, their machines, how often they ran and when they last did. Read from the files and from GitHub, not from memory:
+
+- Five checks are required on `main`, all in `ci.yml`: Backend (pytest), Dependency audit, Integration Smoke Test, Shared runtime
+  text/voice gate, Web (lint + typecheck + build).
+- 198 are switched on. `railway-backend-production.yml` is switched off by hand, which matters for the release steps that name it.
+- 16 run on a schedule and use stored secrets. One of them, `catalog-enrichment-nl-variance.yml`, uses the paid model key.
+- 28 haven't run since October or earlier, and 2 have never run. None is removed here: retirement needs an owner's decision.
+
+Still missing: an owner per workflow, the settings of the protected environments, and CH-68 (Cesar).
+
+**DEC-011, places that remember things.** Read from the database built by this repository's migrations and from the code that uses each table:
+
+| What is remembered | Table | Lane | Age limit | When the workspace is deleted |
+|---|---|---|---|---|
+| Facts an agent or the workspace keeps | `agent_memories` | Nexus | Expiry date when one is set; facts promoted automatically get 90 days, renewed if used | Removed |
+| Earlier versions of those facts | `agent_memory_history` | Nexus | None | Removed |
+| Suggested facts, and who promoted them | `memory_promotion_candidates`, `agent_memory_promotion_audit` | Nexus | None | Removed |
+| Company terms, frequent questions, links between records | `org_glossary_terms`, `org_query_clusters`, `org_entity_relationships` | Nexus | None | Removed |
+| Document passages for search | `rag_embeddings` | Nexus | Follows its document | Removed |
+| Matching codes for people and companies | `org_memory_entity_embeddings` | Nexus | Expiry date | Removed |
+| Chat and Voice conversations | `conversations`, `conversation_messages` | Core | None | Removed; messages go with their conversation |
+| Phone call sessions | `voice_pstn_sessions` | Voice | None | Removed |
+| Personal choices | `user_preferences`, `meson_user_preferences`, `notification_preferences`, `user_ui_preferences` | Front | None | Removed |
+| What worked and what didn't | `intelligence_learning_signals` | Nexus | None | Not linked to the workspace, so only the new deletion rule removes it |
+| What is still to be erased from caches | `memory_cache_generations`, `memory_cache_erasure_obligations` | Core | Until done | Kept on purpose; holds no content |
+
+The new rule is migration `20261229160000`, which isn't on any managed database yet. The deletion check covered it on synthetic data.
+
+Still missing: an approved age limit wherever the table says None (Cesar's decision, with the 90-day audit policy), a check of the
+same list on the released database, and proof of which stores real traffic uses.
