@@ -315,3 +315,111 @@ def test_it_waits_to_learn_whether_a_write_is_waiting_for_a_yes(monkeypatch, fin
 def test_with_nothing_to_say_the_connection_is_untouched(monkeypatch):
     voice = _voice(monkeypatch, choose=None)
     assert asyncio.run(voice.say()) is None and not voice.said and not voice.given_back and voice.session.reply_id == 0
+
+
+PACE = {"windowStart": "2026-12-01", "windowEnd": "2026-12-31", "target": 100, "currency": "USD", "measured": 10, "even": 50, "evenBy": "2026-12-15"}
+
+
+@pytest.fixture
+def goals(world, monkeypatch):
+    """Two workspaces whose Goals are measured as told here; everything about notices is real."""
+    from app.services import goal_pace_notices as pace
+
+    world.conn.execute("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO reader")
+    world.conn.execute("TRUNCATE goals, organization_members CASCADE")
+    for org, user, role in ((ORG, ME, "owner"), (ORG, YOU, "member"), (OTHER, YOU, "admin")):
+        world.conn.execute("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, %s)", (org, user, role))
+    state = {}
+
+    def measure(_c, _org, goal, **_k):
+        said, *changed = state.get(goal, ("fine",))
+        return said, {"id": goal, "objective": f"Goal {goal[-1]}"}, {**PACE, **(changed[0] if changed else {})}
+
+    monkeypatch.setattr(pace, "goal_pace", measure)
+    monkeypatch.setattr(pace, "_left_at", {"goals": None, "notices": None})
+
+    def add(number, said=None, *, org=ORG, kind="dated", status="active", category="objective"):
+        gid = f"00000000-0000-0000-0000-{number:012d}"
+        metrics = {"contract": {"target": {"value": 5, **({"window": {"kind": kind}} if kind else {})}}}
+        world.conn.execute("INSERT INTO goals (id, org_id, category, status, success_metrics) VALUES (%s, %s, %s, %s, %s)",
+                           (gid, org, category, status, __import__("json").dumps(metrics)))
+        state[gid] = said or ("fine",)
+        return gid
+
+    def unread():
+        return {(str(r[0]), str(r[1]), str(r[2])) for r in world.conn.execute(
+            "SELECT org_id, user_id, entity_id FROM notifications WHERE NOT is_read").fetchall()}
+
+    return SimpleNamespace(pace=pace, add=add, state=state, unread=unread)
+
+
+def test_the_notice_reaches_the_real_inbox_once_and_settles_only_its_own(world, goals):
+    mine, second, theirs = goals.add(1, ("behind",)), goals.add(2, ("behind",)), goals.add(3, ("behind",), org=OTHER)
+    everyone = {(ORG, ME, mine), (ORG, ME, second), (OTHER, YOU, theirs)}  # Owners and admins, never the plain member.
+    assert goals.pace.run_goal_pace_tick(world.client)["told"] == 3
+    assert goals.pace.run_goal_pace_tick(world.client)["told"] == 0
+    assert goals.unread() == everyone
+    kinds = world.conn.execute("SELECT DISTINCT type, entity_type, url FROM notifications WHERE entity_id = %s", (mine,)).fetchall()
+    assert [tuple(k) for k in kinds] == [("system", "goal", f"/goals/{mine}")]
+    # Paused, so it is no longer among the active Goals: its own waiting notice is how it is found.
+    world.conn.execute("UPDATE goals SET status = 'paused' WHERE id = %s", (mine,))
+    goals.state[mine] = ("closed",)
+    assert goals.pace.run_goal_pace_tick(world.client)["settled"] == 1 and goals.unread() == everyone - {(ORG, ME, mine)}
+
+
+def test_many_waiting_notices_do_not_keep_a_later_one_from_settling(world, goals, monkeypatch):
+    monkeypatch.setattr(goals.pace, "_PAGE", 5)
+    stuck = [goals.add(n, ("behind",)) for n in range(10, 32)]
+    for _ in range(12):
+        goals.pace.run_goal_pace_tick(world.client)
+    assert {g for _, _, g in goals.unread()} == set(stuck)
+    world.conn.execute("UPDATE goals SET status = 'paused'")
+    for g in stuck:
+        goals.state[g] = ("unknown",)
+    goals.state[stuck[7]] = ("closed",)
+    for _ in range(6):
+        goals.pace.run_goal_pace_tick(world.client)
+    assert {g for _, _, g in goals.unread()} == set(stuck) - {stuck[7]}
+
+
+def test_a_goal_behind_pace_is_said_only_while_a_new_measurement_agrees(world, goals):
+    goal = goals.add(1, ("behind",))
+    goals.pace.run_goal_pace_tick(world.client)
+    world.prefer("details")
+    said = world.choose()
+    assert said.text == "Behind pace: Goal 1. Do you want to know more?" and len(said.notification_ids) == 1
+    for changed in (("fine",), ("closed",), ("unknown",), ("behind", {"target": 200}), ("behind", {"windowEnd": "2027-01-31"})):
+        goals.state[goal] = changed
+        assert world.choose() is None
+    goals.state[goal] = ("behind",)
+    world.prefer("neutral")
+    assert world.choose().text == "You have one new update in your notifications."
+    world.prefer("details", bell_goal_behind_pace=False)
+    assert world.choose() is None  # They switched this kind off.
+
+
+def test_only_a_few_goals_are_measured_before_voice_opens(world, goals, monkeypatch):
+    for n in range(1, 7):
+        goals.add(n, ("behind",))
+    goals.pace.run_goal_pace_tick(world.client)
+    measured, real = [], goals.pace.goal_pace
+    monkeypatch.setattr(goals.pace, "goal_pace", lambda c, o, g, **k: measured.append(g) or real(c, o, g, **k))
+    world.prefer("details")
+    assert world.choose().text.split(". ")[1] == "You also have several other updates" and len(measured) == 3
+    world.prefer("neutral")
+    assert world.choose().text == "You have several new updates in your notifications."  # Three were measured, but there may be more.
+
+
+def test_other_system_notices_are_still_not_said(world):
+    world.prefer("details")
+    world.notice("system", "Your weekly summary", entity="workspace")
+    assert world.choose() is None
+
+
+def test_active_goals_with_a_dated_target_are_measured_in_turn(world, goals, monkeypatch):
+    due = [(ORG, goals.add(n)) for n in (1, 2, 3)]
+    goals.add(4, kind=None), goals.add(5, status="paused"), goals.add(6, category="other")
+    monkeypatch.setattr(goals.pace, "_PAGE", 2)
+    turn = lambda: list(goals.pace._in_turn(world.client, "goals"))  # noqa: E731
+    assert turn() == due[:2] and turn() == due[2:] and turn() == due[:2]
+    assert next(goals.pace._in_turn(world.client, "goals")) == due[2]  # Stopped early: only what was handed out is behind it.

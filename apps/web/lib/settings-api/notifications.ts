@@ -38,6 +38,10 @@ export const NOTIFICATION_GROUPS: Array<{ label: string; rows: NotificationEvent
     ],
   },
   {
+    label: "Goals",
+    rows: [{ id: "goal_behind_pace", label: "A Goal is behind pace", hint: "Measured against a target you confirmed", dot: "amber" }],
+  },
+  {
     label: "Digests",
     rows: [{ id: "weekly_summary", label: "Weekly summary", hint: "Mondays at 09:00, workspace time", dot: "ghost" }],
   },
@@ -57,6 +61,7 @@ export const FALLBACK_DEFAULTS: Matrix = {
   run_failed: { email_enabled: true, slack_enabled: false, bell_enabled: true },
   source_attention: { email_enabled: true, slack_enabled: false, bell_enabled: true },
   run_completed: { email_enabled: false, slack_enabled: false, bell_enabled: true },
+  goal_behind_pace: { email_enabled: false, slack_enabled: false, bell_enabled: true },
   weekly_summary: { email_enabled: false, slack_enabled: false, bell_enabled: true },
 }
 

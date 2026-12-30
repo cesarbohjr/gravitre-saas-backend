@@ -8,6 +8,7 @@ from supabase import create_client
 from app.config import Settings, get_settings
 from app.core.db import shared_service_client
 from app.core.logging import get_logger
+from app.services.goal_pace_notices import run_goal_pace_tick
 from app.services.intelligence_reports_service import run_intelligence_reports_tick
 from app.services.ops_notifications import run_ops_notifications_tick
 
@@ -31,6 +32,12 @@ async def _run_once(settings: Settings) -> None:
     reports = await run_intelligence_reports_tick(client, settings)
     if reports:
         logger.info("intelligence_reports_tick sent=%s", reports)
+    # Last, and within its own time limit, so a slow measurement delays nothing above.
+    try:
+        pace = await asyncio.to_thread(run_goal_pace_tick, client)
+        logger.info("goal_pace_tick checked=%s told=%s settled=%s", pace["checked"], pace["told"], pace["settled"])
+    except Exception as exc:  # noqa: BLE001 - tried again on the next tick
+        logger.warning("goal_pace_tick_failed error=%s", type(exc).__name__)
 
 
 async def _loop(interval: int, settings: Settings) -> None:

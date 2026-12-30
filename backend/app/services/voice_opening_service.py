@@ -16,10 +16,12 @@ from app.services.notification_preference_service import VOICE_OPENING_KEY, chan
 logger = get_logger(__name__)
 _FRESH = timedelta(days=7)
 _MOST = 20
+_MOST_GOALS = 3  # Each is measured again before Voice opens. More than that would be a wait.
 _RUN_ENDED = {"run_completed": "completed", "scheduled_run_completed": "completed", "run_failed": "failed", "scheduled_run_failed": "failed"}
 # What needs the person comes before what is only news.
-_RANK = {"approval_needed": 0, "run_failed": 1, "scheduled_run_failed": 1, "source_attention": 2, "run_completed": 3,
-         "scheduled_run_completed": 3}
+_RANK = {"approval_needed": 0, "run_failed": 1, "scheduled_run_failed": 1, "source_attention": 2, "goal_behind_pace": 3,
+         "run_completed": 4, "scheduled_run_completed": 4}
+_STORED_AS_SYSTEM = {"source": "source_attention", "goal": "goal_behind_pace"}
 _NUMBER = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
 
@@ -31,15 +33,20 @@ class VoiceOpening:
 
 
 def _kind(row: dict[str, Any]) -> str | None:
-    """The kind of news it is. A source's notice is stored as ``system``; other system notices aren't said."""
-    kind = "source_attention" if row["type"] == "system" and row.get("entity_type") == "source" else row["type"]
+    """The kind of news it is. A source's or Goal's notice is stored as ``system``; other system notices aren't said."""
+    kind = _STORED_AS_SYSTEM.get(str(row.get("entity_type"))) if row["type"] == "system" else row["type"]
     return kind if kind in _RANK else None
 
 
-def _still_true(client: Any, org_id: str, row: dict[str, Any]) -> bool:
+def _still_true(client: Any, org_id: str, user_id: str, row: dict[str, Any]) -> bool:
     """A notice is said only while its request or run is in the state it names. A source's is settled when the source recovers."""
     if _kind(row) == "source_attention":
         return True
+    if _kind(row) == "goal_behind_pace":
+        from app.services.goal_pace_notices import notice_still_true
+
+        return bool(row.get("entity_id")) and notice_still_true(client, org_id=org_id, user_id=user_id, goal_id=str(row["entity_id"]),
+                                                                notification_id=str(row["id"]))
     if row.get("entity_type") == "approval" and row.get("entity_id"):
         waiting = client.table("approvals").select("status").eq("org_id", org_id).eq("id", row["entity_id"]).limit(1).execute().data or []
         return bool(waiting) and waiting[0].get("status") == "pending"
@@ -77,14 +84,16 @@ def choose_voice_opening(client: Any, *, org_id: str, user_id: str, now: datetim
         read = len(rows)
         rows = [r for r in rows if _kind(r) and channel_on(preferences, _kind(r), "bell")]
         rows.sort(key=lambda r: _RANK[_kind(r)])  # Stable, so the newest of a kind stays first.
-        true = [r for r in rows if _still_true(client, org_id, r)]
+        unmeasured = {r["id"] for r in [r for r in rows if _kind(r) == "goal_behind_pace"][_MOST_GOALS:]}
+        uncounted = read == _MOST or bool(unmeasured)  # Then a number would be a guess.
+        true = [r for r in rows if r["id"] not in unmeasured and _still_true(client, org_id, user_id, r)]
     except Exception as exc:  # noqa: BLE001 - Voice opens as usual
         logger.warning("voice opening skipped org_id=%s error=%s", org_id, type(exc).__name__)
         return None
     if not true:
         return None
     if mode == "neutral":
-        number = "several" if read == _MOST and len(true) > 1 else _count(len(true))
+        number = "several" if uncounted and len(true) > 1 else _count(len(true))
         # No question: a "yes" couldn't be answered without naming what this choice keeps unsaid.
         said = f"You have {number} new {'updates' if len(true) > 1 else 'update'} in your notifications."
         return VoiceOpening(said, tuple(str(r["id"]) for r in true), len(said) // 2)
@@ -92,7 +101,7 @@ def choose_voice_opening(client: Any, *, org_id: str, user_id: str, now: datetim
     title = _plain(first["title"])
     said = f"{title}. "
     if others:
-        said += f"You also have {'several' if read == _MOST and others > 1 else _count(others)} other {'updates' if others > 1 else 'update'}. "
+        said += f"You also have {'several' if uncounted and others > 1 else _count(others)} other {'updates' if others > 1 else 'update'}. "
     # Asked only when Voice can answer it: it can look up a run. An approval's "yes" must never be loose in a conversation.
     then = ("It's on the Approvals page." if first["type"] == "approval_needed" else
             "It's in your notifications." if _kind(first) == "source_attention" else "Do you want to know more?")

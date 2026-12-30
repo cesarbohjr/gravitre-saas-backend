@@ -2,7 +2,7 @@
 # cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect.
 # Slice 4: rejection in Web. Slice 5: access removed while the action waits.
 # Slice 6: the connected app is down, or stops answering after the write is sent. Disposable stack; no hosted service.
-# M3B and M3C, third build: a document question waits for two fewer model calls, and the joined ticket journey starts the website it needs. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
+# M3B and M3C, fourth build: every journey answers with live Chat, as production does. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: M2 Voice to Web recovery journey
 on:
   push:
@@ -78,7 +78,7 @@ jobs:
         include:
           - { name: recovery, args: recovery }
           - { name: reconnect, args: reconnect }
-          - { name: joined, args: joined, chat: live }  # Production answers with the live path.
+          - { name: joined, args: joined }
           - { name: denial, args: denial }
           - { name: revoked, args: revoked }
           - { name: unavailable, args: unavailable }
@@ -120,7 +120,7 @@ jobs:
           set-host: true
       - name: Run the journey
         env:
-          M2_CHAT: ${{ matrix.chat }}
+          M2_CHAT: live  # Production answers with the live path.
         run: bash scripts/ci/m2/run.sh ${{ matrix.args }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

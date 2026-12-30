@@ -47,6 +47,7 @@ CANONICAL_EVENT_TYPES: frozenset[str] = frozenset(
         "scheduled_run_failed",
         "task_completed",
         "source_attention",
+        "goal_behind_pace",
         "weekly_summary",
         "agent_created",
         "workflow_created",
@@ -112,7 +113,7 @@ def _resolve_entity_ref(entity_ref: dict[str, Any] | None) -> dict[str, Any]:
 # Preference-only events stored under an existing notifications.type value, so
 # no constraint change is needed; channel routing still uses the event name.
 _ROW_TYPES: dict[str, str] = {
-    "source_attention": "system", "weekly_summary": "system",
+    "source_attention": "system", "weekly_summary": "system", "goal_behind_pace": "system",
     # The table refuses these names, so nobody was told that a run was cancelled, needs a look or isn't confirmed yet.
     "run_cancelled": "system", "run_flagged_for_review": "system", "run_verification_inconclusive": "system",
 }

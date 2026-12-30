@@ -18,6 +18,7 @@ PREFERENCE_EVENT_TYPES: tuple[str, ...] = (
     "scheduled_run_failed",
     "task_completed",
     "source_attention",
+    "goal_behind_pace",
     "weekly_summary",
 )
 
@@ -35,6 +36,7 @@ DEFAULT_EVENT_PREFERENCES: dict[str, dict[str, bool]] = {
     "task_completed": {"bell_enabled": True, "email_enabled": False},
     "source_attention": {"bell_enabled": True, "email_enabled": True},
     # In app only until someone opts in, so no org starts getting email it did not ask for.
+    "goal_behind_pace": {"bell_enabled": True, "email_enabled": False},
     "weekly_summary": {"bell_enabled": True, "email_enabled": False},
 }
 

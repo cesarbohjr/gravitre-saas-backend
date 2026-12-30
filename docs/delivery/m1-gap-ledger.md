@@ -4348,7 +4348,7 @@ quiet-workspace check, which stays where `f0cc196a` left it: NOT PASSED.
 Still open for M3B and M3C: the joined ticket journey, the simple and document questions' remaining model calls, a measured business
 signal for the Voice opening, real microphone, speaker and device results. These runs cover this commit only, not anything after it. Nothing here closes a finding or certifies a phase.
 
-### M3B and M3C, second build: one joined ticket journey · 2026-12-30 · IMPLEMENTED, browser half NOT PROVED
+### M3B and M3C, second build: one joined ticket journey · 2026-12-30 · IMPLEMENTED, PROVED WITH A REAL BROWSER on the third build
 
 Result on `2fd93da9` (tree `21368207`): static 52695667747, startup 52695667746, browser Voice 52695667656, web 52695667715,
 accessibility 52695667755 and backend 52695667671 passed. In Voice to Web 52695667669 the `joined` row FAILED: its eight Voice and
@@ -4396,7 +4396,14 @@ Tests: 141 affected backend files, 3,631 passed; static check clean; the joined 
 script in place of the web pages. Reviews 117 (rejected: it could pick one Goal when several were meant, and no test covered its use)
 and 118 (accepted, plus one suggested safeguard applied), by a separate AI reviewer started by this session.
 
-Next: the joined journey in a real browser, then the 13 partly proven findings.
+**Shared checks on `b94a3487`** (tree `5fbf812a`): the joined journey passed 15 of 15 with the real website and browser and live Chat on
+([run 52699710452](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52699710452), job 163095876698): asked by Voice,
+corrected, reconnected, approved once on Web by the reviewer, and the same verified result by Voice, Chat and Web, with one change, one
+receipt and one charge. Approval to first step 0.07 s; to finished 10.5 s, of which the test held the app for 5.2 s. Eleven of the other
+twelve journeys passed; `timeout` was still running when this was written, as were the full backend tests and the speed scorecard.
+Startup and static checks passed. On `2fd93da9`, `timeout`, `timing` and `outsider` had passed too.
+
+This proves synthetic behaviour only. No real microphone, speaker, phone or live provider was involved.
 
 ### Two partly proven findings: written inventories · 2026-12-30 · PARTIAL, neither closed
 
@@ -4432,3 +4439,42 @@ The new rule is migration `20261229160000`, which isn't on any managed database 
 
 Still missing: an approved age limit wherever the table says None (Cesar's decision, with the 90-day audit policy), a check of the
 same list on the released database, and proof of which stores real traffic uses.
+
+### M3C, a Goal that falls behind is said, once and only if true · 2026-12-30 · IMPLEMENTED, shared checks pending
+
+Until now Voice's opt-in opening had runs, approvals and sources to talk about, but no measured business news. The Goal engine already
+measures verified progress against a confirmed, dated target; nobody was told when it fell short.
+
+- Owners and admins now get one notice per person, target and period, in the existing inbox. Voice can say it when opened, if the person
+  turned that on. There is no second feed and no recommendation engine. Nothing is planned, approved or started.
+- It gives the verified figure, the target and what an even pace would have been by the end of yesterday. It names no cause and says it
+  isn't a forecast.
+- Nothing is said when evidence is missing, stale, contradictory, from another workspace, or for an unconfirmed target. Before speaking,
+  the Goal is measured again and the notice must still match that target and period.
+- It is marked read everywhere when the Goal catches up, stops, its period ends or its target changes.
+- Chosen here, open to change: at least 3 whole days and a quarter of the period have passed, and at least a tenth of an even pace is missing.
+
+Tests: 27 on the measurement rules, 38 on a real database through the real inbox. Nine planted faults were each caught. Review 119 rejected
+it (it could call a Goal behind when it was exactly on pace, and notices could stay unread for good); review 120 confirmed those fixes and
+asked for one more (Voice's count of updates could be too low), applied as given with its test. Both by a separate AI reviewer started by this session.
+
+Limits: this counts only results from the Goal's own work that Gravitre checked. **A drop in a company's overall sales is still not
+measured, so the Master Plan's sales-decline example isn't met.** Nothing more is said in a period after a pause, a recovery or a target
+changed and changed back. The link can say "not found" if the person has another environment open.
+
+**Cesar's decision:** the notice in the app is on by default, like the others. The Master Plan says "opt-in". Speaking it, email and Slack are off
+until someone turns them on.
+
+Same push: all 13 Voice to Web journeys now answer with live Chat, as production does. Until now only the joined one did.
+
+### ECO-006 and DEC-020: which code really runs · 2026-12-30 · PARTIAL, neither closed
+
+[`eco-006-caller-inventory-2026-12-30.json`](eco-006-caller-inventory-2026-12-30.json) lists all 1,608 backend modules and what ran in nine
+synthetic ticket journeys with live Chat on. The November list only read the source.
+
+- 978 modules had something run, 308 were loaded without anything in them running, and 322 weren't loaded. The last two are **unknown**, not unused.
+- 16 places can call the one shared executor for connected apps. The journeys used two: the workflow step and the sealed read. Nothing else called it.
+- 74 modules are imported by nothing else in the app. They are the ones to look at first; none is removed and no removal is approved.
+
+Two of the nine journeys ran to the end. The others stopped early because the website was simulated locally, not because of a fault in the product.
+Still missing: what real traffic uses, database functions, the website's own callers, and an owner's decision per unused module.
