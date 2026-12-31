@@ -5519,13 +5519,13 @@ The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only
 
 | Gate | Evidence for it | Doesn't cover | AI reviewer | Algo |
 |---|---|---|---|---|
-| M3A | [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), each at or under 1.50 (1.38, 1.26, 1.26, 1.36) with no errors; [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216820); [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), [restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | The four machines ran `0cfd142b`, not this build, which has since changed how documents are searched. AMD EPYC 7763 wasn't drawn. Hour-long and split-host load | Second look asked for | Owed |
-| M3B | [Ticket journey, Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216749); [Chat finds documents saved as the app saves them](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216820); matched comparison with `f0cc196a`, medians in a quiet workspace: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s, spoken 3.9–4.0 to 1.7–1.8 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this exact build. | Second look asked for | Owed |
-| M3C | [Browser Voice, recorded speech and a slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448671) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model | Second look asked for | Owed |
+| M3A | [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), each at or under 1.50 (1.38, 1.26, 1.26, 1.36) with no errors; [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216820); [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), [restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | The four machines ran `0cfd142b`, not this build, which has since changed how documents are searched. AMD EPYC 7763 wasn't drawn. Hour-long and split-host load | Accept, on `40c404dd` | Owed |
+| M3B | [Ticket journey, Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216749); [Chat finds documents saved as the app saves them](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216820); matched comparison with `f0cc196a`, medians in a quiet workspace: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s, spoken 3.9–4.0 to 1.7–1.8 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this exact build. | Accept, on `40c404dd` | Owed |
+| M3C | [Browser Voice, recorded speech and a slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448671) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model | Accept, on `40c404dd` | Owed |
 
 ### 148 of 150 pages opened, and what that found
 
-**The M3 candidate is unchanged: `5c6839c1`.** These fixes come after it, on `development`, and carry their own checks.
+**These fixes are now in the M3 candidate, `40c404dd` ([below](#the-candidate-with-that-fix-40c404dd)).** When this was written the candidate was `5c6839c1`, and they came after it, on `development`, and carry their own checks.
 
 148 of the web app's 150 pages were opened locally with synthetic data ([page by page](m3-page-check-2026-12-31.json)). 146 were opened four ways: as an owner and as a member, on a desktop and a phone. The two data source pages were opened two ways. All 148 answered, and none was wider than its screen. The first owner desktop pass ran `5c6839c1` itself; the others ran it with these fixes, some still uncommitted. Not opened: `/docs/[...slug]` and `/models/[id]`, which need a record this data doesn't have. Test-only and developer pages are left out, and the two files behind `/` count as one page.
 
@@ -5577,24 +5577,33 @@ AI code review 169 rejected the first version, for the shared instant answers, t
 | [Backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448688) | `76034a1c` | Passed. [On `f210f492`](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216893) it failed because a new test skipped a case that can't exist, which that gate forbids; the case was taken out of the list |
 | [Restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), [deletion and restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602), [Voice in a browser](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448671) | `76034a1c` | Passed |
 | [Phone approvals and journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52990146992) | `40c404dd` | Passed. [On `76034a1c`](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448623) two cases failed: the Goal page's loading message was in the page twice for a moment. The failed page's accessibility snapshot has it once, so a screen reader wasn't given two. The test now looks in the page's main part, requires one copy for screen readers, and requires that no second copy is left |
-| [Accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52990146930) | `40c404dd` | **Failed once, then passed on a rerun with nothing changed.** On the first try the Security page had loaded, but the test waited two minutes for all background traffic to stop. What was still open isn't known. It passed on `f210f492`, whose website is the same |
+| [Accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52990146930) | `40c404dd` | **Failed once, then passed on a rerun with nothing changed.** On the first try the test waited two minutes on the Security page for all background traffic to stop, so its accessibility scan never ran there. What was still open isn't known. The page was on screen, saying "Loading security settings"; it always does in this test, whose stand-in data leaves those settings out and answers without the network. It passed on `f210f492`, whose website is the same |
 
 **Documents reach Chat.** The scorecard now saves its documents only under `production`, as the app does. They were found by meaning and by words, and the restricted one only by the person allowed to read it.
 
 **Speed against `5c6839c1`** (medians in seconds, stand-ins, one machine each):
 
-| | `5c6839c1`, alone / busy | `40c404dd`, alone / busy |
-|---|---|---|
-| Goal status, first words | 0.066 / 0.073 | 0.083 / 0.125 |
-| Goal and documents, complete | 2.036 / 2.125 | 2.085 / 2.263 |
-| Simple question, complete | 2.046 / 2.089 | 2.109 / 2.240 |
-| Spoken plan | 2.244 / 2.255 | 2.315 / 2.436 |
-| Approval to first action | 0.064 / 0.059 | 0.075 / 0.111 |
-| The busy workspace's own page reads, p95 | 0.052 | 0.076 |
+| | `44334de0` | `5c6839c1` | `f210f492`, same application code as the candidate |
+|---|---|---|---|
+| Goal status, first words | 0.077 / 0.122 | 0.066 / 0.073 | 0.083 / 0.125 |
+| Goal and documents, complete | 2.077 / 2.189 | 2.036 / 2.125 | 2.085 / 2.263 |
+| Simple question, complete | 2.106 / 2.242 | 2.046 / 2.089 | 2.109 / 2.240 |
+| Spoken Goal question, first sound | 0.071 / 0.101 | 0.052 / 0.051 | 0.073 / 0.106 |
+| Spoken plan | 2.303 / 2.409 | 2.244 / 2.255 | 2.315 / 2.436 |
+| Approval to first action | 0.074 / 0.086 | 0.064 / 0.059 | 0.075 / 0.111 |
+| The busy workspace's own page reads, p95 | 0.073 | 0.052 | 0.076 |
 
-It's slower in every row, including the ones that search no documents, so a slower machine is the likely reason. The runs don't record their processor, so that isn't proven. Every proposed limit still holds. The four-machine test ran before the document fix and isn't being run again; whether it carries over is for Algo and Cesar.
+A slower machine is the likely reason. The rows that search no documents slowed as much, each question makes the same number of database and model calls, and the older `44334de0` was as slow, so `5c6839c1` looks like the fast one. The runs don't record their processor, so that isn't proven.
 
-**Voice on `76034a1c`:** the same Goal question by voice reached sound in 258 ms alone (p95 281), stand-ins, simulated microphone; beside a busy workspace 396 ms (p95 460). An interruption silenced the page in 70 ms (p95 81, 30 tries), simulated client. On a real device both goals stay **NOT RUN / NOT PASSED**.
+**Against the proposed limits, which aren't approved:** every time limit holds; approved work had six tries, so it was checked on medians. **The proposed "1.5 times alone beside a busy workspace" doesn't, for first words and sound (p95):** a Goal question with documents 0.101 to 0.183 s (1.81 times), Goal status 0.089 to 0.136 s (1.53), spoken first sound 0.084 to 0.201 s (2.39). These are still under a quarter of a second, and earlier builds were over 1.5 too: on `44334de0`, Goal status 1.67 and spoken first sound 1.69. The approved 1.50 limit is a separate measure, on pages.
+
+**The four-machine test** ran before the document fix and isn't being run again. The four pages it scores use no file that changed since. The chats running beside them do search documents, and found them, because that load saves them under both names; the fix adds no database call. So the result carries over by reading the code, not by measuring this build. Whether that's enough is for Algo and Cesar.
+
+**What else changed since `5c6839c1`:** 94 files, mostly the website fixes, metrics and data source errors listed above. **In the candidate, and fixed after it:** a reply that starts and never finishes leaves its page loading, and Security settings says "Off" before the settings are read.
+
+**The AI evidence reviewer accepts M3A, M3B and M3C on `40c404dd` as synthetic engineering** (fourth look), after correcting this entry. That isn't Algo's acceptance.
+
+**Voice on `76034a1c`:** the same Goal question by voice reached sound in 258 ms alone (p95 281) and 396 ms beside a busy workspace (p95 460), counted from the final words, with stand-ins and a simulated microphone. Typed with Voice open it took 312 ms and 519 ms, the second over the 500 ms goal. In the noisy recording, "Yes, uh" and "Yeah, so" were sent to a model the stand-in has no answer for: nothing started, Gravitre asked again, and a plain "Yes" started one run. What a real model would decide there isn't shown. An interruption silenced the page in 70 ms (p95 81, 30 tries), simulated client. On a real device both goals stay **NOT RUN / NOT PASSED**.
 
 ### Glean and Workato benchmark: criteria, and where Gravitre is today
 
@@ -5632,4 +5641,4 @@ It's slower in every row, including the ones that search no documents, so a slow
 
 AI code review 171 accepted the event and loop changes and rejected this section's first wording. It also found that events for a busy workflow were lost, which is now fixed as far as W4 says. Review 172 found that versions published under `default` would have stopped; they now run, and review 173 accepted it. None of these is Algo's acceptance.
 
-Found on the way: workspace search never found runs, because it asked for a column that doesn't exist and the error read as no results. A reply that started and never finished left a page loading with no end; it now stops at the request's own limit. Security settings said "Off" and "Never" before the settings had been read. All three are fixed, after the M3 candidate.
+Found on the way: workspace search never found runs, because it asked for a column that doesn't exist and the error read as no results. A reply that started and never finished left a page loading with no end; pages that read through the shared `fetcher` now stop at the request's own limit. Calls in `lib/api.ts` that read replies themselves still have no such limit. Security settings said "Off" and "Never" before the settings had been read. All three are fixed, after the M3 candidate.
