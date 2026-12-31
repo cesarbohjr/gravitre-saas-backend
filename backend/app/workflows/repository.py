@@ -523,7 +523,6 @@ def create_execute_run(
     opportunity_environment_id: str | None = None,
     approver_roles_source: str | None = None,
     ticket_run_id: str | None = None,
-    event_run_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required.
 
@@ -579,9 +578,6 @@ def create_execute_run(
         if trigger_type != "webhook" or not objective_environment_id or schedule_id or rollback_of_run_id:
             raise ValueError("Ticket admission requires a governed Objective webhook")
         row["id"] = ticket_run_id
-    if event_run_id is not None:
-        # An event has one run id, so the database refuses a second run of the same event.
-        row["id"] = event_run_id
     if schedule_id:
         row["schedule_id"] = schedule_id
     if trigger_type == "schedule":

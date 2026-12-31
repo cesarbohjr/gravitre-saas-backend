@@ -223,7 +223,7 @@ async def trigger_workflow(
         settings,
         client,
         org_id=org_id,
-        workflow_id=str(workflow.get("id") or workflow_id),
+        workflow_id=workflow_id,
         definition=definition,
         parameters=parameters,
         actor_id=triggered_by,
@@ -254,10 +254,6 @@ async def trigger_workflow(
         if run_status == "pending_approval"
         else "Workflow received; its start isn't confirmed yet"
         if run_status == "queued_unconfirmed"
-        else "Event saved; whether its run started isn't confirmed yet"
-        if outcome.get("reason") == "start_unconfirmed"
-        else "The workflow is busy. This event is saved and starts when its turn comes"
-        if run_status == "waiting"
         else "Workflow triggered successfully"
     )
     return WebhookTriggerResponse(

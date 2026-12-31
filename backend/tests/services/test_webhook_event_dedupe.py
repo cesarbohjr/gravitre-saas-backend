@@ -169,13 +169,13 @@ def test_retryable_outcome_answers_503() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_run_whose_creation_was_not_confirmed_is_asked_for_again_and_never_runs_twice() -> None:
-    """The sender's next try carries the same run id, so the database refuses it if the first one was written."""
+async def test_receipt_kept_when_run_creation_outcome_is_ambiguous() -> None:
+    """create_execute_run raised: the row may exist, so a retry is skipped, not re-run."""
     receipts = _Receipts()
-    first, ex = await _start(receipts.client(), event_id="evt-1", create_side_effect=RuntimeError("timeout after insert"))
-    assert (first["reason"], first["retryable"]) == ("start_unconfirmed", True)
-    ex.execute_workflow.assert_not_called()
-    retry, ex = await _start(receipts.client(), event_id="evt-1", create_side_effect=_Refused("workflow_runs_pkey"))
+    with pytest.raises(RuntimeError):
+        await _start(receipts.client(), event_id="evt-1", create_side_effect=RuntimeError("timeout after insert"))
+    assert ("org-1", "hubspot", "evt-1:wf-1") in receipts.keys
+    retry, ex = await _start(receipts.client(), event_id="evt-1")
     assert retry["reason"] == "duplicate_event"
     ex.execute_workflow.assert_not_called()
 
@@ -259,52 +259,3 @@ async def test_receipt_released_when_the_database_rejects_the_run_insert() -> No
     retry, ex = await _start(receipts.client(), event_id="evt-1")
     assert retry["status"] == "completed"
     ex.execute_workflow.assert_awaited_once()
-
-
-class _Refused(Exception):
-    def __init__(self, index: str) -> None:
-        self.code = "23505"
-        super().__init__(f'duplicate key value violates unique constraint "{index}"')
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("waits_for_approval", [False, True])
-async def test_an_event_for_a_busy_workflow_is_kept_for_the_senders_next_try(monkeypatch, waits_for_approval):
-    """One run of a workflow may be open at a time. The event it refused used to count as handled, so it was lost."""
-    import app.operators  # noqa: F401
-    import app.routers.workflows as workflows
-
-    receipts, busy, started = _Receipts(), [True], []
-
-    def create(**kwargs):
-        if busy[0]:
-            raise _Refused("idx_workflow_runs_active_unique")
-        started.append(kwargs)
-        raise RuntimeError("far enough")
-
-    monkeypatch.setattr(etr, "get_active_workflow_version", lambda *_a, **_k: {"id": "v", "definition": READ_ONLY})
-    monkeypatch.setattr(etr, "create_execute_run", create)
-    monkeypatch.setattr(workflows, "create_execute_run", create)
-    monkeypatch.setattr(workflows, "check_concurrency", lambda *_a, **_k: "run-open" if busy[0] else None)
-    monkeypatch.setattr("app.workflows.policy.resolve_policy", lambda *_a, **_k: (1 if waits_for_approval else 0, ["admin"]))
-    monkeypatch.setattr("app.billing.service.get_plan_for_org", lambda *_a, **_k: {})
-    monkeypatch.setattr("app.billing.entitlement_service.assert_org_can_start_work", lambda *_a, **_k: None)
-    monkeypatch.setattr("app.services.org_approval_rules.required_approvals_for_definition", lambda _c, _o, _d, n: n)
-
-    async def deliver(event_id):
-        return await start_event_triggered_run(SETTINGS, receipts.client(), org_id="org-1", workflow_id="wf-1", definition=READ_ONLY, parameters={},
-                                               actor_id="user-1", trigger_type="hubspot", source="hubspot_trigger", provider_event_id=event_id)
-
-    refused = await deliver("e1")
-    assert refused == {"workflow_id": "wf-1", "status": "failed", "reason": "workflow_busy", "retryable": True}
-    with pytest.raises(HTTPException) as answer:
-        raise_if_retryable([refused])
-    assert answer.value.status_code == 503 and receipts.keys == set()
-    # Without an id a repeat can't be recognised, so none is asked for.
-    assert await deliver(None) == {"workflow_id": "wf-1", "status": "skipped", "reason": "workflow_busy"}
-
-    busy[0] = False
-    assert (await deliver("e1"))["reason"] == "start_unconfirmed"
-    # That insert's outcome isn't known. A further try asks for the same run, which the database allows once.
-    await deliver("e1")
-    assert len({run["event_run_id"] for run in started}) == 1 and len(started) == 2

@@ -106,7 +106,6 @@ import {
   splitConversationMessages,
   type PersistedInlineTurn,
 } from "@/lib/ai-inline-turn-persistence"
-import { SEARCH_INCOMPLETE } from "@/lib/search-incomplete"
 import { agentsApi, conversationsApi, searchApi, assistantApi, authApi } from "@/lib/api"
 import { optimisticRemoveConversations } from "@/lib/conversation-history-controls"
 import {
@@ -1760,7 +1759,7 @@ export function AiWorkspace({
                 status: "completed",
                 findResults: response.results,
                 findSuggestions: response.suggestions,
-                findError: response.incomplete ? SEARCH_INCOMPLETE : null,
+                findError: null,
               }
             : turn,
         ),
@@ -1770,9 +1769,7 @@ export function AiWorkspace({
         "Search complete",
         response.results?.length
           ? `Found ${response.results.length} result${response.results.length === 1 ? "" : "s"} for your query.`
-          : response.incomplete
-            ? SEARCH_INCOMPLETE
-            : "Finished. The results are below.",
+          : "Finished. The results are below.",
       )
     } catch {
       setInlineTurns((prev) =>
@@ -3165,15 +3162,12 @@ export function AiWorkspace({
                     results={turn.findResults ?? []}
                     suggestions={turn.findSuggestions ?? []}
                     isSearching={turn.status === "running"}
-                    unfinished={Boolean(turn.findError)}
                     onSuggestionSelect={(query) => void submitPrompt(query)}
                   />
                 ) : null}
 
                 {turn.findError ? (
-                  <p role="status" className={turn.status === "failed" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
-                    {turn.findError}
-                  </p>
+                  <p className="text-sm text-destructive">{turn.findError}</p>
                 ) : null}
               </div>
             ))

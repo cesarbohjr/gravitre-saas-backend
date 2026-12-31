@@ -27,7 +27,6 @@ from pydantic import BaseModel, Field
 from supabase import create_client
 
 from app.auth.dependencies import require_admin
-from app.core.logging import get_logger
 from app.config import Settings, get_settings
 from app.core.db import shared_service_client
 from app.core.ingestion_kill_switch import ingestion_disabled
@@ -36,8 +35,6 @@ from app.services.data_residency_service import SUPPORTED_REGIONS, get_org_data_
 from app.workflows.audit import write_audit_event
 
 router = APIRouter(prefix="/insights", tags=["enterprise"])
-
-logger = get_logger(__name__)
 
 PAGE_SIZE = 1000
 MAX_ROWS = 20_000
@@ -249,65 +246,8 @@ def sync_configured(connector: dict[str, Any]) -> bool:
     return isinstance(targets, list) and bool(targets)
 
 
-def _knowledge_source_id(connector: dict[str, Any]) -> str:
-    """The document source a connector's pages are saved to."""
-    config = safe_normalize_stored_dict(connector.get("config"))
-    return str(config.get(f"{str(connector.get('type') or '').lower()}_rag_source_id") or "")
-
-
-def _indexing_of(client: Any, org_id: str, source_id: str) -> dict[str, int]:
-    """How many of a source's pages are waiting to be indexed, and how many couldn't be, by each page's latest try, however old.
-
-    Only unfinished tries are read, and then the later successes of the pages that failed. A page since removed from its
-    source, or archived there, isn't a failure."""
-    from app.services.source_lifecycle import SOURCE_DELETED_ERROR_CODE, SOURCE_EXCLUDED_ERROR_CODE
-
-    def jobs(columns: str, statuses: list[str], names: list[str] | None = None) -> Any:
-        query = client.table("rag_ingest_jobs").select(columns).eq("org_id", org_id).eq("source_id", source_id).in_("status", statuses)
-        return (query.in_("external_id", names) if names else query).order("created_at", desc=True).order("id")
-
-    latest: dict[str, dict[str, Any]] = {}
-    for start in range(0, MAX_ROWS + 1, PAGE_SIZE):
-        if start == MAX_ROWS:
-            raise RuntimeError("too many unfinished pages to count")
-        rows = jobs("id,external_id,status,error_code,created_at", ["queued", "running", "failed"]).range(start, start + PAGE_SIZE - 1).execute().data or []
-        for row in rows:
-            latest.setdefault(str(row.get("external_id") or row.get("id")), row)
-        if len(rows) < PAGE_SIZE:
-            break
-    gone = {SOURCE_DELETED_ERROR_CODE, SOURCE_EXCLUDED_ERROR_CODE}
-    failed = {name: row for name, row in latest.items() if row.get("status") == "failed" and row.get("error_code") not in gone}
-    waiting = sum(1 for row in latest.values() if row.get("status") != "failed")
-    names = [name for name, row in failed.items() if row.get("external_id")]
-    for i in range(0, len(names), 50):
-        some = names[i : i + 50]
-        done: dict[str, str] = {}
-        for start in range(0, MAX_ROWS, PAGE_SIZE):
-            rows = jobs("external_id,created_at", ["completed"], some).range(start, start + PAGE_SIZE - 1).execute().data or []
-            for row in rows:
-                done.setdefault(str(row["external_id"]), str(row.get("created_at") or ""))
-            if len(rows) < PAGE_SIZE or len(done) == len(some):
-                break
-        for name, at in done.items():
-            if at > str(failed[name].get("created_at") or ""):
-                del failed[name]
-    return {"waiting": waiting, "failed": len(failed)}
-
-
-def _indexing_by_source(client: Any, org_id: str, source_ids: list[str]) -> dict[str, dict[str, int]]:
-    """_indexing_of each source; one that couldn't be told is left out."""
-    found: dict[str, dict[str, int]] = {}
-    for source_id in source_ids:
-        try:
-            found[source_id] = _indexing_of(client, org_id, source_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("knowledge_indexing_unread org_id=%s source_id=%s error=%s", org_id, source_id, type(exc).__name__)
-    return found
-
-
 def build_knowledge_sync_overview(
     *,
-    indexing: dict[str, dict[str, int]],
     connectors: list[dict[str, Any]],
     jobs: list[dict[str, Any]],
     documents_indexed: int | None,
@@ -355,9 +295,6 @@ def build_knowledge_sync_overview(
         connector_status = str(connector.get("status") or "").lower()
         configured = sync_configured(connector)
         held = hold_reason_for(vendor)
-        pages = indexing.get(_knowledge_source_id(connector))
-        errors = (latest or {}).get("page_errors")
-        problems = len(errors) if isinstance(errors, list) else 0
         if latest_status in {"queued", "running"}:
             status = "syncing"
         elif connector_status not in LIVE_CONNECTOR_STATUSES:
@@ -367,13 +304,7 @@ def build_knowledge_sync_overview(
         elif not configured:
             status = "not_configured"
         elif latest_status == "completed":
-            # The pages were read. What is new in them can be found only once each is indexed.
-            if pages is None:
-                status = "synced"
-            elif pages["waiting"]:
-                status = "indexing"
-            else:
-                status = "incomplete" if pages["failed"] or problems else "healthy"
+            status = "healthy"
         else:
             status = "never_synced"
         last_sync = connector.get("last_sync_at") or (latest or {}).get("completed_at")
@@ -387,9 +318,6 @@ def build_knowledge_sync_overview(
                 "syncConfigured": configured,
                 "schedule": schedule_label(connector.get("sync_frequency")),
                 "docs14d": docs_by_connector.get(cid, 0),
-                "pagesWaiting": pages["waiting"] if pages else 0,
-                "pagesFailed": pages["failed"] if pages else 0,
-                "readProblems": problems if latest_status == "completed" else 0,
                 "lastSyncAt": last_sync,
                 "lastJobStatus": latest_status or None,
                 "lastError": (latest or {}).get("error_message") if latest_status == "failed" else None,
@@ -437,12 +365,11 @@ def knowledge_sync_overview(
     since = datetime.combine((now - timedelta(days=KNOWLEDGE_DAYS - 1)).date(), datetime.min.time(), tzinfo=timezone.utc)
     jobs, _truncated = _read_pages(
         lambda: client.table("knowledge_sync_jobs")
-        .select("id,connector_id,status,created_at,completed_at,pages_synced,error_message,page_errors:result->errors")
+        .select("id,connector_id,status,created_at,completed_at,pages_synced,error_message")
         .eq("org_id", org_id)
         .gte("created_at", since.isoformat())
         .order("created_at", desc=True)
     )
-    indexing = _indexing_by_source(client, org_id, [s for s in map(_knowledge_source_id, connectors) if s])
     documents_indexed: int | None
     try:
         counted = client.table("rag_documents").select("id", count="exact").eq("org_id", org_id).limit(1).execute()
@@ -459,7 +386,6 @@ def knowledge_sync_overview(
     return build_knowledge_sync_overview(
         connectors=connectors,
         jobs=jobs,
-        indexing=indexing,
         documents_indexed=documents_indexed,
         ingestion_off=ingestion_disabled(settings),
         hold_reason_for=hold_reason_for,

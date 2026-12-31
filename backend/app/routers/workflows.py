@@ -2483,7 +2483,6 @@ def _open_pending_approval_run(
     rollback_of_run_id: str | None = None,
     start: float | None = None,
     approver_roles_source: str | None = None,
-    event_run_id: str | None = None,
 ) -> dict:
     """Create a run that waits for approval. Nobody can decide it until it is fully set up."""
     with _setting_up(org_id):
@@ -2506,7 +2505,6 @@ def _open_pending_approval_run(
             rollback_of_run_id=rollback_of_run_id,
             start=start,
             approver_roles_source=approver_roles_source,
-            event_run_id=event_run_id,
         )
 
 
@@ -2530,7 +2528,6 @@ def _set_up_pending_approval_run(
     rollback_of_run_id: str | None = None,
     start: float | None = None,
     approver_roles_source: str | None = None,
-    event_run_id: str | None = None,
 ) -> dict:
     """Create a run that waits for approval: the one governed path every trigger uses.
 
@@ -2559,7 +2556,6 @@ def _set_up_pending_approval_run(
             trigger_type=trigger_type,
             schedule_id=schedule_id,
             rollback_of_run_id=rollback_of_run_id,
-            event_run_id=event_run_id,
         )
     except Exception:
         active_run_id = check_concurrency(client, org_id, workflow_id, environment_name=environment_name)

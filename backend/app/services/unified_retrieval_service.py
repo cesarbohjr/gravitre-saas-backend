@@ -165,8 +165,6 @@ class UnifiedRetrievalService:
                 filters: dict[str, Any] = {"environment": environment_name}
                 if reranking_enabled is False:
                     filters["disable_rerank"] = True
-                if params.get("changed_since"):
-                    filters["changed_since"] = params["changed_since"]
                 rows, metrics = await measure_context_stage("rag_retrieval", self.rag_service.retrieve_hybrid_rows(
                     org_id,
                     retrieval_query,
@@ -352,8 +350,7 @@ class UnifiedRetrievalService:
                 logger.debug("unified_retrieval_graph_skipped org_id=%s error=%s", org_id, exc)
 
         hybrid_fused = False
-        # Memories aren't searched by date, so a search with one leaves them out.
-        if active_scopes.knowledge and not confidence_sufficient and not params.get("changed_since"):
+        if active_scopes.knowledge and not confidence_sufficient:
             try:
                 from app.services.hybrid_memory_service import get_hybrid_memory_service
 

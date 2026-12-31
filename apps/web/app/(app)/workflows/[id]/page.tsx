@@ -18,7 +18,6 @@ import { usePublishGravitreAISelection } from "@/components/gravitre/ai-workspac
 import { Button } from "@/components/ui/button"
 import { WorkDecisionDialog } from "@/components/gravitre/work-decision-dialog"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
-import { HeldEventsNote } from "@/components/workflows/held-events-note"
 import { WorkflowPreRunPanel } from "@/components/workflows/workflow-pre-run-panel"
 import type { IntelligenceDrawerNode } from "@/components/workflows/intelligence-drawer"
 import { workflowsApi, runsApi } from "@/lib/api"
@@ -298,8 +297,6 @@ export default function WorkflowDetailPage({ params }: { params: Promise<{ id: s
                   </div>
                 </section>
               ) : null}
-
-              <HeldEventsNote workflowId={id} />
 
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
               <BandPanel title="Steps">

@@ -544,56 +544,6 @@ def trigger_connector_knowledge_sync(
     )
 
 
-def _indexing_since(client: Any, org_id: str, source_id: str, since: str) -> list[dict[str, Any]]:
-    """The pages of a source queued since then and not indexed: waiting, or failed."""
-    from app.services.source_lifecycle import SOURCE_DELETED_ERROR_CODE, SOURCE_EXCLUDED_ERROR_CODE
-
-    found: list[dict[str, Any]] = []
-    size = 1000
-    for start in range(0, 10 * size, size):
-        rows = (
-            client.table("rag_ingest_jobs").select("id,status,error_code,created_at")
-            .eq("org_id", org_id).eq("source_id", source_id).in_("status", ["queued", "running", "failed"])
-            .gte("created_at", since).order("created_at", desc=True).order("id").range(start, start + size - 1).execute().data or []
-        )
-        found += rows
-        if len(rows) < size:  # A page since removed from its source, or archived there, isn't a failure.
-            return [r for r in found if r.get("error_code") not in (SOURCE_DELETED_ERROR_CODE, SOURCE_EXCLUDED_ERROR_CODE)]
-    raise RuntimeError("too many unfinished pages to count")
-
-
-def _tell_indexing(client: Any, org_id: str, jobs: list[dict[str, Any]]) -> None:
-    """Says of each finished sync what became of the pages it queued: "completed" means only that the pages were read.
-
-    A page belongs to the last sync that started before it was queued. indexing is None when that isn't known."""
-    for job in jobs:
-        job["read_problems"] = len(errors) if isinstance(errors := job.pop("page_errors", None), list) else 0
-        job["indexing"] = None
-    finished = [j for j in jobs if j.get("status") == "completed" and j.get("ingest_jobs_queued")]
-    sources: dict[str, str] = {}
-    if finished:
-        rows = client.table("connectors").select("id,type,config").eq("org_id", org_id).in_("id", sorted({str(j["connector_id"]) for j in finished})).execute().data
-        for row in rows or []:
-            config = row.get("config") if isinstance(row.get("config"), dict) else {}
-            sources[str(row["id"])] = str(config.get(f"{str(row.get('type') or '').lower()}_rag_source_id") or "")
-    for connector_id, source_id in sources.items():
-        # Newest first. Both times are the database's own, so another clock can't move a page to the wrong sync.
-        mine = [j for j in jobs if str(j.get("connector_id")) == connector_id]
-        if not source_id:
-            continue
-        try:
-            pages = _indexing_since(client, org_id, source_id, str([j for j in mine if j in finished][-1]["created_at"]))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("knowledge_sync_indexing_unread org_id=%s error=%s", org_id, type(exc).__name__)
-            continue
-        for job in mine:
-            job_pages = [p for p in pages if str(p["created_at"]) >= str(job["created_at"])]
-            pages = [p for p in pages if str(p["created_at"]) < str(job["created_at"])]
-            if job in finished:
-                failed = sum(1 for p in job_pages if p["status"] == "failed")
-                job["indexing"] = {"waiting": len(job_pages) - failed, "failed": failed}
-
-
 def list_recent_sync_jobs(
     client: Any,
     org_id: str,
@@ -605,7 +555,7 @@ def list_recent_sync_jobs(
         client.table("knowledge_sync_jobs")
         .select(
             "id,connector_id,source_type,status,trigger_type,scheduled_at,started_at,"
-            "completed_at,pages_synced,ingest_jobs_queued,chunks_added,error_message,created_at,page_errors:result->errors"
+            "completed_at,pages_synced,ingest_jobs_queued,chunks_added,error_message,created_at"
         )
         .eq("org_id", org_id)
         .order("created_at", desc=True)
@@ -613,6 +563,5 @@ def list_recent_sync_jobs(
     )
     if connector_id:
         query = query.eq("connector_id", connector_id)
-    jobs = [dict(row) for row in query.execute().data or []]
-    _tell_indexing(client, org_id, jobs)
-    return jobs
+    result = query.execute()
+    return list(result.data or [])
