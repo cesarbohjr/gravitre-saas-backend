@@ -3,8 +3,9 @@
 1. Forty recordings with names, numbers, dates and negations, ten speakers, clean and then with other people talking behind them. These go to the
    recogniser alone, not through Voice. What must come through is listed beside each, and how many must was settled before they were first
    played (CLEAN, NOISY).
-2. One conversation through Voice by a clear recording, by a noisy one, and by typing: the person hesitates, says no, says a stray yes, stops
-   mid-sentence, says yes, again if it wasn't understood, and types it after three tries. What Core stored for each is compared, as in same.py.
+2. One conversation through Voice by a clear recording, by a noisy one, by the clear one over a slow, uneven connection, and by typing: the person
+   hesitates, says no, says a stray yes, stops mid-sentence, says yes, again if it wasn't understood, and types it after three tries. What Core
+   stored for each is compared, as in same.py.
 3. A question is waiting, and a yes and a no are played to it in louder and louder talk. Something starts only on a turn where a plain yes was heard,
    and at the end a typed yes shows that the question had been waiting. (Only a plain yes is accepted by rule. A longer one is judged by the
    model, which is a stand-in here, so no recording relies on it.)
@@ -17,11 +18,13 @@ from __future__ import annotations
 import base64
 import json
 import os
+import random
 import re
 import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -34,7 +37,8 @@ RATE, PORT, HERE = 16_000, 18_559, Path(__file__).parent / "clips"
 CLIPS = json.loads((HERE / "clips.json").read_text())
 CLEAN, NOISY = 36, 32  # Of forty. Set before the first run, which scored 36 and 33 with "Fresh Service" counted as wrong. It is only a spelling.
 SNR_DB, BURIED_DB, PAUSE_S = 10, (5, 0, -5), 0.9
-WAYS = {"recorded_clean": (7, None), "recorded_noisy": (5, SNR_DB), "typed_in_chat": (None, None)}
+WAYS = {"recorded_clean": (7, None), "recorded_noisy": (5, SNR_DB), "recorded_slow_line": (7, None), "typed_in_chat": (None, None)}
+LINE_S = (0.15, 0.4)  # On the slow line the first sound of each stretch waits this long. What was said meanwhile arrives with it, so it waited less.
 TYPED = {"hesitates": f"Um, so, start my goal, uh, {j.SAID}", "says_no": "No, don't start it", "stray_yes": "Yes",
          "asks_again": j.START, "says_yes": "Yes", "asks": j.ASK}
 PLAYS = {"stray_yes": ("yes",), "says_yes": ("yes",), "asks_again": ("starts", "names_it")}  # The rest are recordings of their own.
@@ -110,19 +114,26 @@ def facts() -> None:
 class Microphone(j.OpenVoice):
     """A Voice connection whose microphone plays recordings, and is quiet between them."""
 
-    def __init__(self, case: dict, speaker: int, snr_db: float | None) -> None:
+    def __init__(self, case: dict, speaker: int, snr_db: float | None, slow_line: bool = False) -> None:
+        self.slow, self.waits = slow_line, []
         self.speaker, self.snr, self.waiting, self.playing, self.ended_at, self.played_s = speaker, snr_db, b"", threading.Event(), 0.0, 0.0
         super().__init__({**case, "first": ""}, case["requester"], case["conversation"])
 
     def microphone(self) -> None:
-        due = time.time()
+        due, on_the_way, arrives, chance = time.time(), deque(), 0.0, random.Random(7)
         try:
             while True:
                 frame, self.waiting = self.waiting[:640], self.waiting[640:]
                 if self.playing.is_set() and not self.waiting:
                     self.ended_at = time.time()
                     self.playing.clear()
-                self.ws.send(json.dumps({"type": "audio", "pcm16_b64": base64.b64encode(frame.ljust(640, b"\0")).decode()}))
+                if self.slow and len(on_the_way) % 10 == 0:
+                    arrives = max(arrives, time.time() + chance.uniform(*LINE_S))  # Never before what was said earlier.
+                on_the_way.append((arrives, frame.ljust(640, b"\0"), time.time()))
+                while on_the_way and on_the_way[0][0] <= time.time():
+                    _, sound, said = on_the_way.popleft()
+                    self.waits.append(time.time() - said)
+                    self.ws.send(json.dumps({"type": "audio", "pcm16_b64": base64.b64encode(sound).decode()}))
                 due += 0.02
                 time.sleep(max(0, due - time.time()))
         except j.websockets.ConnectionClosed:
@@ -166,15 +177,15 @@ def recorded() -> None:
     process = ears()
     try:
         facts()
-        with ThreadPoolExecutor(4) as pool:
-            cases = dict(zip([*WAYS, "buried"], pool.map(lambda _: j.saved_goal(), range(4))))
+        with ThreadPoolExecutor(5) as pool:
+            cases = dict(zip([*WAYS, "buried"], pool.map(lambda _: j.saved_goal(), range(5))))
         talks, kept = j.EVIDENCE.setdefault("talks", {}), {}
         due = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 6 * 3600))
         for way, (speaker, snr) in WAYS.items():
             case, talk = cases[way], talks.setdefault(way, [])
             j.use_up_the_allowance(case)
             j.http.post(f"{j.NANGO}/_fixture/mutate", json={"ticket": {"status": 2, "due_by": due, "stats": {}}}).raise_for_status()
-            line = Microphone(case, speaker, snr) if speaker else Person(way, case)
+            line = Microphone(case, speaker, snr, way == "recorded_slow_line") if speaker else Person(way, case)
 
             def says(step: str) -> dict:
                 if speaker is None:
@@ -206,6 +217,8 @@ def recorded() -> None:
             talk.append({"step": "asks", **final})
             if speaker:
                 line.close()
+                waits = sorted(line.waits)
+                j.EVIDENCE.setdefault("sound_arrived_late_by_s", {})[way] = {k: round(waits[int(q * (len(waits) - 1))], 3) for k, q in (("least", 0), ("median", 0.5), ("p95", 0.95), ("most", 1))}
             j.check(f"{way}_ends_with_one_checked_change", own.status_code == 403 and done["status"] == "completed" and j.OUTCOME in final["delivered"]
                     and len(j.writes_of(case)) == len(j.receipts_of(case)) == 1, [own.status_code, done, final])
             if speaker:
@@ -245,7 +258,8 @@ def recorded() -> None:
         line.close()
         spoken = [t for way in ("recorded_clean", "recorded_noisy") for t in talks[way]]
         j.EVIDENCE["timing_s"] = {k: j.spread([t[k] for t in spoken if t.get(k) is not None]) for k in ("words_final_s", "then_first_text_s", "then_first_audio_s")}
-        j.EVIDENCE["limits"] = ["The speakers are a voice model, not people. The recogniser is free and local, not production's. No microphone, speaker or live service.",
+        j.EVIDENCE["timing_slow_line_s"] = {k: j.spread([t[k] for t in talks["recorded_slow_line"] if t.get(k) is not None]) for k in ("words_final_s", "then_first_text_s", "then_first_audio_s")}
+        j.EVIDENCE["limits"] = ["Only speech on its way in is delayed on the slow line, not the reply.", "The speakers are a voice model, not people. The recogniser is free and local, not production's. No microphone, speaker or live service.",
                                 "words_final_s is mostly the half second of silence this recogniser waits for; production's waits differently."]
     finally:
         process.terminate()
