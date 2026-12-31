@@ -5566,3 +5566,39 @@ Who may read a document is decided by the same rule as before; what its tests ex
 **What this means for M3:** M3B shouldn't be accepted on `5c6839c1` alone. The candidate should move to a build with this fix once its checks and the scorecard pass. The four-machine result isn't being run again.
 
 AI code review 169 rejected the first version, for the shared instant answers, the missing hand-offs, tests that didn't prove them, and this entry's wording. Review 170 accepted the corrected one. That isn't Algo's acceptance.
+
+### Glean and Workato benchmark: criteria, and where Gravitre is today
+
+**OPEN / NOT PASSED. No parity is claimed.** Scoring comes after M3 is accepted. This sets the criteria first, from what each vendor publishes, and records what reading Gravitre's code shows now. Nothing was run against either product. The vendor column is taken from search results for the linked pages, which can't be opened from here, so each must be confirmed before scoring. A row without a link is Gravitre's own requirement. "Missing" and "Partly" come from reading code; "Has it" means the code does it, not that the matched test has passed.
+
+**Knowledge and search (Nexus), against Glean**
+
+| # | Published behaviour | Matched synthetic test | Gravitre now |
+|---|---|---|---|
+| K1 | [Full and incremental crawls, and webhooks](https://docs.glean.com/connectors/key-terms) | A new record and a changed one are found by Chat; time from change to found is recorded | Partly. Scheduled sync stops after a connector's first finished sync, because it only picks connectors marked `active`. Whether it should repeat is Cesar's decision |
+| K2 | [Deletions follow, in minutes to hours when notified, otherwise at the next full crawl](https://docs.glean.com/connectors/crawling-deletion) | A deleted record stops being found, and an answer no longer cites it | Partly. A source deleted in Gravitre stops at once. Deletions at the provider are off, or reported without acting |
+| K3 | [Results follow each source's own permissions](https://docs.glean.com/connectors/connectors-power-glean), though [not for every connector](https://docs.glean.com/connectors/native/notion/about) | Two people with different access ask the same question | Partly. Workspace, department and agent rules apply. The provider's own permissions aren't read |
+| K4 | [Search by phrase, field, exclusion and date](https://docs.glean.com/user-guide/advanced/advanced-search-filter) | A labelled set of questions with the right document for each, including dates | Partly. By meaning and by words. The date filter is accepted and ignored |
+| K5 | Answers cite their sources | Every citation opens the passage it came from | Partly. A passage found only by its words loses its document and source |
+| K6 | Sync state is visible | Queued, indexing, searchable and failed are told apart | Partly. "Completed" can be shown while indexing is still queued. A failed search looks like no results |
+| K7 | Many sources | The sources each department test needs | Partly. Notion, Confluence, HubSpot notes and emails, solved Zendesk tickets and Workday HR policies |
+
+**Connectors and workflows (Core), against Workato**
+
+| # | Published behaviour | Matched synthetic test | Gravitre now |
+|---|---|---|---|
+| W1 | [Each save is a version; an old one can be restored](https://docs.workato.com/recipes/version-management.html) | Save twice, restore the first, compare what runs | Partly. Versions exist. Restoring from the page isn't there |
+| W2 | [A paused job finishes with the version it began with](https://docs.workato.com/recipes/start-and-stop.html) | Save v2 while v1 waits for approval; v1's steps, fields and permissions don't change | Partly. A run keeps its own copy of the steps, and a new test shows it doesn't ask for another version when it continues. An agent step still reads the agent's current settings |
+| W3 | Triggers run the published version | Save without publishing, then send the event | Fixed in this change, not yet scored. Event triggers ran the last save, so restoring an older version left events on the newer one. They now run the published version and record it. An empty published version starts nothing; a version that can't be read starts nothing, and the sender is asked to retry. If versions exist but none is published in Production (or `default`, its old name), nothing starts: a save in Staging alone, or versions never activated. That's new for events and matches a manual run. (A version published only under `default` runs on events, but by hand or on a schedule it's still refused.) Before release, count the live event workflows it would stop. A workflow with no versions at all still runs its last save |
+| W4 | [Each event is handled once, in order, and polling catches up after a stop](https://docs.workato.com/recipes/triggers.html) | Send duplicates, and events while a run is waiting | Partly. Repeats are caught. One run of a workflow may be open at a time, running or waiting for approval. An event that arrived then was lost even if the sender tried again; the sender is now asked to try again, and that try counts. One without an id is still skipped, and a run that waits longer than the sender keeps trying still loses it. If one delivery mixes events with and without ids, a retry can start the ones without again. While a run waits, every event is refused, and some senders slow down or switch off an address that keeps refusing; check each one's rule before release. Gravitre doesn't hold events in order itself |
+| W5 | Loops over a list | A list of three gives three verified results | Missing. The step passed through once and said nothing. The builder no longer offers it, and one already in a workflow says it doesn't repeat yet |
+| W6 | [Up to three retries, by choice](https://docs.workato.com/recipes/best-practices-error-handling.html); [a rerun may duplicate records](https://docs.workato.com/recipes/rerun-job.html) | An uncertain write is looked up and never sent twice | An uncertain write is looked up and not repeated. If it can't be confirmed, it stays unknown |
+| W7 | [Custom fields are read from the app](https://docs.workato.com/en/connectors/salesforce/troubleshoot-runtime.html) | Add a custom field, map it, write it, read it back | Missing. Fields come from the built-in list |
+| W8 | [Move from test to production, with optional review](https://docs.workato.com/features/environments/deployment.html) | Promote, then check who may and what changed | Partly. The route exists, without a page or its own tests. Saving in the builder publishes at once |
+| W9 | [A record of who changed what](https://docs.workato.com/features/activity-audit-log-reference.html) | Each step above leaves a record | To be checked in the scoring run |
+
+**Speed.** Where a vendor publishes a figure, it's the mark: K2's hours. Otherwise Gravitre's own limits apply. Side-by-side speed is NOT RUN.
+
+**Order of work (owner: Integration).** 1. W4: hold events for a busy workflow and run them in order. 2. K5, K6 and K4's dates. 3. W2's agent settings. 4. W7. 5. Loops that repeat, if a department test needs one. 6. K2 and K3, which need each provider's own rules. K1 waits for Cesar.
+
+AI code review 171 accepted the event and loop changes and rejected this section's first wording. It also found that events for a busy workflow were lost, which is now fixed as far as W4 says. Review 172 found that versions published under `default` would have stopped; they now run, and review 173 accepted it. None of these is Algo's acceptance.
