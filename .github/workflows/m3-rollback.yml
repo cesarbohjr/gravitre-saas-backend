@@ -1,9 +1,7 @@
-# On the build whose document search looks where the app saves documents (application code as f210f492).
-# M3: a release is taken back. This build is stopped mid-work, the previous one runs on the same database and queue, and
-# then this one comes back. Work waiting in the queue, a sent change, the audit trail, a removed person's lost access,
-# hidden email addresses and run charges must all come through. Third run: the first two never reached a real queue. Disposable stack, no hosted service, no deployment.
-# Since the sixth build with live Chat on, as production answers.
-# M3A candidate, fifth and final: one build, every M3A proof, live Chat on (docs/delivery/m1-gap-ledger.md).
+# M3, on the frozen candidate c692a10e: a release is taken back to a build that doesn't keep Staging apart from Production. scripts/release/prepare_rollback.py closes
+# waiting Staging work before that older server starts; this shows what happens without it, and that nothing of it runs or is sent
+# after it. On the frozen M3 candidate's own files. Disposable stack, no hosted service, no deployment.
+# The ordinary rollback (queue, sent change, audit, lost access, charges) runs beside it: its last pass, 52987448686, was on an app tree from before environment marks.
 name: M3 rollback
 on:
   push:
@@ -17,6 +15,11 @@ jobs:
     if: github.repository == 'cesarbohjr/gravitre-saas-backend'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [rollback, rollback-staging]
+    name: ${{ matrix.case }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -45,17 +48,19 @@ jobs:
         with:
           version: v28.5.1
           set-host: true
+      - name: Say which build this is
+        run: git rev-parse HEAD 'HEAD^{tree}' HEAD:backend/app HEAD:supabase/migrations
       # The first build with the privacy rule for teammates' email addresses and one charge per run. Builds before that rule
       # can't run on this database, so they are not somewhere to go back to.
       - name: Run the journey
-        run: bash scripts/ci/m2/run.sh rollback
+        run: bash scripts/ci/m2/run.sh ${{ matrix.case }}
         env:
           M2_CHAT: live
           M2_PREVIOUS_SHA: 20867a4b72d465da3bb807a933f453385989dc95
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m3-rollback-${{ github.sha }}
+          name: m3-${{ matrix.case }}-${{ github.sha }}
           path: m2-evidence/
           if-no-files-found: error
           retention-days: 30

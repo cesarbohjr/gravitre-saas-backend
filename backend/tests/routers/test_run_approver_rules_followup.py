@@ -88,6 +88,7 @@ def creation(monkeypatch):
             from app.services import event_triggered_runs
 
             monkeypatch.setattr(event_triggered_runs, "create_execute_run", create)
+            monkeypatch.setattr(event_triggered_runs, "get_active_workflow_version", wf.get_active_workflow_version)
             monkeypatch.setattr(policy, "resolve_policy", lambda *a, **k: state["resolution"])
             from app.billing import service as billing
 
