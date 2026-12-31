@@ -21,6 +21,7 @@ import {
   ingestBars,
   pagesLeftOut,
   sourceStatusMeta,
+  syncJobLabel,
   type KnowledgeSource,
   type KnowledgeSyncOverview,
 } from "@/lib/settings-api/enterprise"
@@ -288,11 +289,14 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                     <FileText size={16} aria-hidden style={{ color: "var(--gs-faint)" }} />
                     <div className="gs-what">
                       <b>
-                        {name} · {plainLabel(job.status, "Not reported")}
+                        {name} · {syncJobLabel(job) ?? plainLabel(job.status, "Not reported")}
                       </b>
                       <span>
                         {job.trigger_type} · {formatMoment(job.created_at) ?? ""}
-                        {job.pages_synced != null ? ` · ${job.pages_synced} pages` : ""}
+                        {job.pages_synced != null ? ` · ${job.pages_synced} pages read` : ""}
+                        {job.status === "completed" && job.indexing?.waiting ? ` · ${job.indexing.waiting} waiting to be indexed` : ""}
+                        {job.status === "completed" && job.indexing?.failed ? ` · ${job.indexing.failed} couldn't be indexed` : ""}
+                        {job.status === "completed" && job.read_problems ? ` · ${job.read_problems} problem${job.read_problems === 1 ? "" : "s"} while reading` : ""}
                         {job.error_message ? ` · ${job.error_message}` : ""}
                       </span>
                     </div>

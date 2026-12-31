@@ -26,7 +26,7 @@ from app.rag.hybrid_rerank import (
 from app.ml.learning_to_rank import get_weight_for_org
 from app.ml.source_reliability import RELIABILITY_WEIGHT, apply_reliability_adjustment, fetch_source_reliability_scores
 from app.rag.contextual_enrichment import build_document_synopsis
-from app.rag.retrieval import REACH_FTS, REACH_PARTIAL, build_fts_query, fetch_bm25_corpus, search_chunks
+from app.rag.retrieval import REACH_FTS, REACH_PARTIAL, build_fts_query, fetch_bm25_corpus, search_chunks, search_chunks_since
 from app.services.model_router import TaskType, get_model_router
 from app.services.rag_outcome_tracking import record_retrieval_outcomes
 from app.services.cache_service import get_cache_service
@@ -80,6 +80,10 @@ class RAGResponse(BaseModel):
     answer: str
     chunks: list[Chunk]
     metrics: dict[str, Any]
+
+
+def _nearest(*, changed_since: str | None, **ask: Any) -> tuple[list[dict[str, Any]], bool]:
+    return search_chunks_since(changed_since, **ask) if changed_since else (search_chunks(**ask), True)
 
 
 class RAGService:
@@ -242,6 +246,7 @@ class RAGService:
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
                 reader=reader,
+                changed_since=filters.get("changed_since"),
             )
             # Alone, this returns what has the question's words: other passages would be read as evidence. (A partial search whose
             # text index also failed ranks a slice instead, and stays marked partial.)
@@ -262,9 +267,9 @@ class RAGService:
         merge_k = candidate_k * 2
         # The vector search and the keyword corpus read are independent blocking
         # reads; run them together off the event loop.
-        semantic_rows, (bm25_corpus, keyword_reach) = await asyncio.gather(
+        (semantic_rows, whole), (bm25_corpus, keyword_reach) = await asyncio.gather(
             run_io(
-                search_chunks,
+                _nearest,
                 settings=self.settings,
                 org_id=org_id,
                 query_embedding=query_embedding,
@@ -275,6 +280,7 @@ class RAGService:
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
                 reader=reader,
+                changed_since=filters.get("changed_since"),
             ),
             run_io(
                 fetch_bm25_corpus,
@@ -291,6 +297,7 @@ class RAGService:
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
                 reader=reader,
+                changed_since=filters.get("changed_since"),
             ),
         )
         semantic_rows = [normalize_chunk_row(row) for row in semantic_rows]
@@ -383,7 +390,7 @@ class RAGService:
             # this field exists to stop.
             "keyword_reach": keyword_reach,
             # Some documents this person may read were not searched by their words.
-            "partial": keyword_reach == REACH_PARTIAL,
+            "partial": keyword_reach == REACH_PARTIAL or not whole,
             "reranked": len(reranked),
             "embedding_method": embedding_method,
             "hybrid_candidate_k": candidate_k,

@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
-from typing import Annotated, Any
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -64,14 +64,26 @@ DEPARTMENT_HINTS = (
 )
 
 
+DATE_RANGES = {"24h": 1, "7d": 7, "30d": 30, "90d": 90, "365d": 365}  # In days.
+
+
 class SearchFilters(BaseModel):
     types: list[str] | None = None
-    dateRange: str | None = None
+    # Only what changed in this time. Another value is refused: it would otherwise be answered as if it had been applied.
+    dateRange: Literal["24h", "7d", "30d", "90d", "365d"] | None = None
 
 
 class SearchRequest(BaseModel):
     query: str = Field(..., min_length=1)
     filters: SearchFilters | None = None
+
+
+def _changed_since(filters: SearchFilters | None) -> str | None:
+    """When the asked-for time began, to the minute, so that a repeated search can reuse its result."""
+    if not filters or not filters.dateRange:
+        return None
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    return (now - timedelta(days=DATE_RANGES[filters.dateRange])).isoformat()
 
 
 def _is_missing_table_error(error: Exception | None) -> bool:
@@ -229,6 +241,7 @@ async def search_route(
     )
     intent = _parse_search_intent(query)
     tokens = list(intent["tokens"])
+    since = _changed_since(body.filters)
     client = shared_service_client(settings, create_client)
     results: list[dict[str, Any]] = []
     seen_ids: set[tuple[str, str]] = set()
@@ -267,17 +280,21 @@ async def search_route(
             }
         )
 
+    def recent(request: Any, column: str = "updated_at") -> Any:
+        return request.gte(column, since) if since else request
+
     def search_table(
         table: str,
         *,
         select: str,
         columns: list[str],
         limit: int = 12,
+        changed: str = "updated_at",
         extra_eq: dict[str, Any] | None = None,
         extra_filters: list[tuple[str, str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         try:
-            request = client.table(table).select(select).eq("org_id", org_id)
+            request = recent(client.table(table).select(select).eq("org_id", org_id), changed)
             for key, op, value in extra_filters or []:
                 if op == "eq":
                     request = request.eq(key, value)
@@ -320,9 +337,9 @@ async def search_route(
             if intent["environment"]:
                 run_query = run_query.eq("environment", intent["environment"])
             if intent["today_only"]:
-                since = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-                run_query = run_query.gte("created_at", since.isoformat())
-            runs = run_query.order("created_at", desc=True).limit(12).execute()
+                midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                run_query = run_query.gte("created_at", midnight.isoformat())
+            runs = recent(run_query, "created_at").order("created_at", desc=True).limit(12).execute()
             runs_err = response_error(runs)
             if runs_err and not _is_missing_table_error(runs_err):
                 logger.warning("search run intent query failed: %s", runs_err)
@@ -345,8 +362,7 @@ async def search_route(
     if intent["connector_issue"] and _entity_type_allowed("connector", requested_types):
         try:
             connectors = (
-                client.table("connectors")
-                .select("id, name, description, vendor, type, status")
+                recent(client.table("connectors").select("id, name, description, vendor, type, status"))
                 .eq("org_id", org_id)
                 .in_("status", ["error", "degraded", "failed", "disconnected"])
                 .limit(12)
@@ -377,8 +393,7 @@ async def search_route(
         if vendor_filter:
             try:
                 workflows = (
-                    client.table("workflow_defs")
-                    .select("id, name, description, status")
+                    recent(client.table("workflow_defs").select("id, name, description, status"))
                     .eq("org_id", org_id)
                     .or_(vendor_filter)
                     .limit(12)
@@ -408,8 +423,7 @@ async def search_route(
             if vendor_filter:
                 try:
                     connectors = (
-                        client.table("connectors")
-                        .select("id, name, description, vendor, type, status")
+                        recent(client.table("connectors").select("id, name, description, vendor, type, status"))
                         .eq("org_id", org_id)
                         .or_(vendor_filter)
                         .limit(12)
@@ -440,8 +454,7 @@ async def search_route(
         if dept_filter:
             try:
                 agents = (
-                    client.table("operators")
-                    .select("id, name, description, role, status")
+                    recent(client.table("operators").select("id, name, description, role, status"))
                     .eq("org_id", org_id)
                     .or_(dept_filter)
                     .limit(12)
@@ -469,8 +482,7 @@ async def search_route(
     if "active" in query.lower() and _entity_type_allowed("agent", requested_types):
         try:
             agents = (
-                client.table("operators")
-                .select("id, name, description, role, status")
+                recent(client.table("operators").select("id, name, description, role, status"))
                 .eq("org_id", org_id)
                 .eq("status", "active")
                 .limit(12)
@@ -559,6 +571,7 @@ async def search_route(
         "workflow_runs",
         select="id, status, workflow_id, error_message",
         columns=["status", "error_message"],
+        changed="created_at",
     ):
         add_result(
             item_id=str(run.get("id") or ""),
@@ -574,6 +587,7 @@ async def search_route(
         "rag_documents",
         select="id, title, metadata, source_id",
         columns=["title"],
+        changed="document_changed_at",
     ):
         add_result(
             item_id=str(doc.get("id") or ""),
@@ -595,7 +609,7 @@ async def search_route(
             query=query,
             client=client,
             agent={"id": ""},
-            parameters={"rag_top_k": 8},
+            parameters={"rag_top_k": 8, **({"changed_since": since} if since else {})},
             scopes=RetrievalScopes(knowledge=True, org_context=False, agent_memory=False),
             environment_name=environment_name,
         )

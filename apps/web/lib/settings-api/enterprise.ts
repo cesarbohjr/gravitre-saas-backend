@@ -7,7 +7,7 @@
  */
 import { apiFetch, fetcher } from "@/lib/fetcher"
 import { extractApiErrorMessage } from "@/lib/api-error-message"
-import type { IntegrationHealthGrade } from "@/types/api"
+import type { IntegrationHealthGrade, KnowledgeSyncJob } from "@/types/api"
 
 export type EnterpriseSectionId = "command-center" | "workforce" | "cost" | "agent-roi" | "file-storage"
 
@@ -288,6 +288,15 @@ export function pagesLeftOut(source: Pick<KnowledgeSource, "pagesWaiting" | "pag
     source.readProblems ? `${source.readProblems} problem${source.readProblems === 1 ? "" : "s"} while reading` : null,
   ].filter(Boolean)
   return parts.length ? parts.join(", ") : null
+}
+
+/** What to call one sync in the history. "Completed" would read as searchable, and it only means the pages were read. */
+export function syncJobLabel(job: Pick<KnowledgeSyncJob, "status" | "ingest_jobs_queued" | "indexing" | "read_problems">): string | null {
+  if (job.status !== "completed") return null
+  if (job.indexing?.waiting) return "Indexing"
+  if (job.indexing?.failed || job.read_problems) return "Not all indexed"
+  if (!job.ingest_jobs_queued) return "Nothing new"
+  return job.indexing ? "Indexed" : "Pages read"
 }
 
 /** Bar heights for the 14 day chart: zero days get a short red stub, like the design. */
