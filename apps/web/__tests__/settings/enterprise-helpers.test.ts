@@ -10,6 +10,7 @@ import {
   parsePositiveNumber,
   recommendationLevel,
   resolveEnterpriseSection,
+  pagesLeftOut,
   sourceStatusMeta,
 } from "@/lib/settings-api/enterprise"
 
@@ -63,6 +64,10 @@ describe("enterprise settings helpers", () => {
     expect(sourceStatusMeta("healthy").cta).toBe("Sync now")
     expect(sourceStatusMeta("syncing").cta).toBeNull()
     expect(sourceStatusMeta("not_configured").label).toBe("Not set up")
+    expect(["indexing", "incomplete", "synced"].map((s) => sourceStatusMeta(s as never).tone)).not.toContain("green")
+    expect(pagesLeftOut({ pagesWaiting: 0, pagesFailed: 0 })).toBeNull()
+    expect(pagesLeftOut({ readProblems: 2 })).toBe("2 problems while reading")
+    expect(pagesLeftOut({ pagesWaiting: 12, pagesFailed: 1 })).toBe("12 pages waiting to be indexed, 1 page couldn't be indexed (a full sync tries again)")
   })
 
   it("describes the change against the previous period only when there is one", () => {

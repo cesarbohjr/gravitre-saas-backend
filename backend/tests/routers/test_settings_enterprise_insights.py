@@ -120,7 +120,7 @@ def _job(agent: str | None, days_ago: float) -> dict:
 def test_knowledge_sync_overview_aggregates_days_status_and_kill_switch():
     connectors = [
         {"id": "c1", "name": "Notion", "type": "notion", "status": "healthy",
-         "config": {"notion_sync_targets": ["p1"]}, "sync_frequency": "1h", "last_sync_at": _iso(0.1)},
+         "config": {"notion_sync_targets": ["p1"], "notion_rag_source_id": "s1"}, "sync_frequency": "1h", "last_sync_at": _iso(0.1)},
         {"id": "c2", "name": "Zendesk", "type": "zendesk", "status": "active", "config": {}, "sync_frequency": None},
         {"id": "c3", "name": "Confluence", "type": "confluence", "status": "paused", "config": {}},
         {"id": "c4", "name": "HubSpot", "type": "hubspot", "status": "active",
@@ -133,7 +133,7 @@ def test_knowledge_sync_overview_aggregates_days_status_and_kill_switch():
         {"connector_id": "c1", "status": "completed", "created_at": _iso(30), "completed_at": _iso(30), "pages_synced": 99},
     ]
     out = mod.build_knowledge_sync_overview(
-        connectors=connectors, jobs=jobs, documents_indexed=42, ingestion_off=True,
+        connectors=connectors, jobs=jobs, indexing={"s1": {"waiting": 0, "failed": 0}}, documents_indexed=42, ingestion_off=True,
         hold_reason_for=lambda _v: None, now=NOW,
     )
     assert out["ingestionDisabled"] is True
@@ -156,7 +156,7 @@ def test_knowledge_sync_overview_aggregates_days_status_and_kill_switch():
 
 def test_knowledge_sync_empty_org_has_zero_days_not_samples():
     out = mod.build_knowledge_sync_overview(
-        connectors=[], jobs=[], documents_indexed=None, ingestion_off=False,
+        connectors=[], jobs=[], indexing={}, documents_indexed=None, ingestion_off=False,
         hold_reason_for=lambda _v: None, now=NOW,
     )
     assert out["sources"] == [] and out["totalDocuments"] == 0
@@ -178,6 +178,38 @@ def test_knowledge_sync_route_reads_connectors_jobs_and_doc_count():
     assert out["ingestionDisabled"] is True
     assert out["sources"][0]["status"] == "syncing"
     assert out["documentsIndexed"] == 2
+
+
+def _page(name, status, days, code=None):
+    return {"id": f"{name}-{days}", "org_id": "org-1", "source_id": "s1", "external_id": name, "status": status, "error_code": code,
+            "created_at": (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}
+
+
+@pytest.mark.parametrize("pages, errors, missing, status, counts", [
+    ([_page("a", "completed", 1)], None, None, "healthy", (0, 0, 0)),
+    ([_page("a", "queued", 0), _page("b", "running", 0), _page("c", "completed", 0)], None, None, "indexing", (2, 0, 0)),
+    ([_page("a", "failed", 0), _page("b", "completed", 0)], None, None, "incomplete", (0, 1, 0)),
+    ([_page("a", "failed", 20), _page("b", "completed", 0)], None, None, "incomplete", (0, 1, 0)),  # However long ago.
+    ([_page("a", "queued", 20), _page("b", "completed", 0)], None, None, "indexing", (1, 0, 0)),
+    ([_page("a", "completed", 0), _page("a", "failed", 2)], None, None, "healthy", (0, 0, 0)),  # Tried again since.
+    ([_page("a", "failed", 0), _page("a", "completed", 2)], None, None, "incomplete", (0, 1, 0)),
+    ([_page("a", "failed", 0, "source_deleted")], None, None, "healthy", (0, 0, 0)),  # Removed at its source.
+    ([_page(f"p{i}", "completed", 1) for i in range(30_000)], None, None, "healthy", (0, 0, 0)),  # Finished pages aren't read.
+    ([_page("a", "completed", 0)], ["database x: 500"], None, "incomplete", (0, 0, 1)),  # Not a page.
+    ([], None, {"rag_ingest_jobs"}, "synced", (0, 0, 0)),  # Can't be told, so it isn't called healthy.
+])
+def test_a_finished_sync_is_healthy_only_once_its_pages_are_indexed(pages, errors, missing, status, counts):
+    db = _Db({
+        "connectors": [{"id": "c1", "org_id": "org-1", "name": "Notion", "type": "notion", "status": "active",
+                        "config": {"notion_sync_targets": ["x"], "notion_rag_source_id": "s1"}}],
+        "knowledge_sync_jobs": [{"org_id": "org-1", "connector_id": "c1", "status": "completed", "pages_synced": 3, "page_errors": errors,
+                                 "created_at": datetime.now(timezone.utc).isoformat()}],
+        "rag_ingest_jobs": sorted([*pages, {**_page("z", "failed", 0), "source_id": "another source"},
+                                   {**_page("y", "failed", 0), "org_id": "another workspace"}], key=lambda p: p["created_at"], reverse=True),
+    }, missing=missing)
+    with patch.object(mod, "shared_service_client", return_value=db):
+        source = mod.knowledge_sync_overview(ADMIN, SimpleNamespace(disable_ingestion=False))["sources"][0]
+    assert (source["status"], (source["pagesWaiting"], source["pagesFailed"], source["readProblems"])) == (status, counts)
 
 
 # ---------------------------------------------------------------- residency

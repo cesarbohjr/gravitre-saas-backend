@@ -19,6 +19,7 @@ import { fetcher } from "@/lib/fetcher"
 import {
   KNOWLEDGE_SYNC_KEY,
   ingestBars,
+  pagesLeftOut,
   sourceStatusMeta,
   type KnowledgeSource,
   type KnowledgeSyncOverview,
@@ -67,7 +68,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
   const syncOne = async (source: KnowledgeSource) => {
     if (!canSync) return
     const ok = await runSync(source)
-    if (ok) toast.success(`${source.name} synced`)
+    if (ok) toast.success(`${source.name} synced. New pages can be searched once they're indexed.`)
     await Promise.all([mutate(), jobs.mutate()])
   }
 
@@ -82,7 +83,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
     for (const source of syncable) {
       if (await runSync(source)) ok += 1
     }
-    toast.success(`Synced ${ok} of ${syncable.length} sources`)
+    toast.success(`Synced ${ok} of ${syncable.length} sources. New pages can be searched once they're indexed.`)
     await Promise.all([mutate(), jobs.mutate()])
   }
 
@@ -211,6 +212,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                           <div className="s">
                             {source.syncConfigured ? source.schedule : "No sync targets set"}
                             {source.lastError ? ` · ${source.lastError}` : ""}
+                            {pagesLeftOut(source) ? ` · ${pagesLeftOut(source)}` : ""}
                           </div>
                         </div>
                         <div className="gs-td">
