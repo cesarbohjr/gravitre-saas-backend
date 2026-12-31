@@ -1,3 +1,4 @@
+# Seventeenth build, 2026-12-31: the consolidated M3 candidate. Every free check runs on this one commit.
 # Final M1 build check, one run on this commit (replaces 3a706004).
 # M3B and M3C, second build: a yes answers only the question that was asked, running work is never offered twice, and one ticket journey joins Voice, Chat and Web. Not an M3A candidate (docs/delivery/m1-gap-ledger.md).
 name: M1 shared candidate web regression and build

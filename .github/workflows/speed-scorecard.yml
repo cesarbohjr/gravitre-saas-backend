@@ -1,3 +1,4 @@
+# Seventeenth build, 2026-12-31: the consolidated M3 candidate. Every free check runs on this one commit.
 # The speed scorecard: text, Voice and approved work, timed from the person's side, in a quiet workspace and then beside a
 # busy one, on the same disposable stack as the M2 journeys. Not a device, provider, capacity or acceptance result.
 # The stand-in answers embedding requests, so no retry is timed. Counts late, failed and timed-out attempts; every time is measured from when the attempt was due.

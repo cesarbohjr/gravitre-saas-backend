@@ -561,6 +561,7 @@ class GravitreCognitiveLLMService(LLMService):
         # What a previous connection's work did while the user was away
         # (voice_connection_recovery), said once at the start of the next turn.
         self._recovery_line: str | None = None
+        self._open_cancel_since: float | None = None  # "Cancel it" was said but not answered yet; the work it cancels started here.
         # True once this connection has really read whether a write waits for a "yes".
         self._pending_known = False
         self._recovery_marker: dict[str, Any] | None = None
@@ -1006,6 +1007,8 @@ class GravitreCognitiveLLMService(LLMService):
         if meant in (InterruptIntent.STOP, InterruptIntent.TASK_CANCEL):
             self._carry_user_text = None
             self._revisable_user_text = None
+            if meant is InterruptIntent.TASK_CANCEL and self._open_cancel_since is None:
+                self._open_cancel_since = self._turn_started_mono or time.monotonic()
         elif asked and meant is not InterruptIntent.SPEECH_STOP and not is_filler_only(asked) and not (
             session is not None and asked not in (getattr(session, "typed_lines", None) or []) and session.is_echo_of_bot(asked, strict=True)
         ):
@@ -1586,6 +1589,14 @@ class GravitreCognitiveLLMService(LLMService):
         # What an earlier connection's work did while the user was away, said
         # once before this answer (voice_connection_recovery).
         recovered = await self._say_recovery_line() if self._recovery_line else None
+        cancelled = None
+        if self._open_cancel_since is not None:
+            # They said "cancel it" and spoke again before it was answered: withdraw and report first, so nothing they say now can approve it.
+            cancelled = await self._report_cancelled(self._open_cancel_since)
+            await self._speak_narration_now(cancelled, kind=ANSWER)
+            if self._speculative_coordinator is not None:
+                with contextlib.suppress(Exception):
+                    self._speculative_coordinator.cancel()  # Prepared before the draft was withdrawn.
         # Judged on the words being answered: a go-ahead that replaced one they were cut off in is still a go-ahead.
         if says_go_ahead(user_text) and intent is not InterruptIntent.EXPLAIN:
             expected = await self._approval_expectation_for_yes(user_text)
@@ -1612,12 +1623,11 @@ class GravitreCognitiveLLMService(LLMService):
                 )
             )
         turn_inputs = await self.shared_turn_inputs(user_text)
-        if recovered:
+        if recovered or cancelled:
             turn_inputs = dict(turn_inputs)
-            note = (
-                "The voice connection dropped and reconnected. At the start of this reply you "
-                f"already told the user: \"{recovered}\" Do not repeat it."
-            )
+            why = "The voice connection dropped and reconnected." if recovered else "The user cancelled what you were doing before this."
+            told = " ".join(line for line in (recovered, cancelled) if line)
+            note = f"{why} At the start of this reply you already told the user: \"{told}\" Do not repeat it."
             base = str(turn_inputs.get("assistant_base_prompt") or "")
             turn_inputs["assistant_base_prompt"] = f"{base}\n\n{note}" if base else note
         if trace is not None:
@@ -1647,6 +1657,7 @@ class GravitreCognitiveLLMService(LLMService):
                     intent is not None
                     or carried
                     or recovered
+                    or cancelled
                     or bare_yes
                     or self._approval_read_back_here()
                 ),
@@ -3400,14 +3411,10 @@ class GravitreCognitiveLLMService(LLMService):
         a write that finished is reported as done, one still at the provider
         as not confirmed either way.
         """
-        from app.services.voice_barge_in_write import (
-            STATUS_BLOCKED,
-            STATUS_COMPLETED,
-            STATUS_STARTED,
-            STATUS_UNCERTAIN,
-            write_effects_since,
-        )
-
+        # Kept until it is answered, so speaking again before that doesn't lose it.
+        if self._open_cancel_since is not None:
+            since = self._open_cancel_since if since is None else min(since, self._open_cancel_since)
+        self._open_cancel_since = since if since is not None else time.monotonic()
         reporter = self._interrupt_reporter
         if reporter is not None:
             await reporter.settle_barge_in(release=False)
@@ -3422,6 +3429,7 @@ class GravitreCognitiveLLMService(LLMService):
         superseded_since = cancel_superseded_work(self._org_id, self._conversation_id, "task_cancel")
         if superseded_since is not None:
             since = superseded_since if since is None else min(since, superseded_since)
+            self._open_cancel_since = since
         if self._speculative_coordinator is not None:
             with contextlib.suppress(Exception):
                 self._speculative_coordinator.cancel()
@@ -3429,10 +3437,24 @@ class GravitreCognitiveLLMService(LLMService):
         self._carry_user_text = None
         self._revisable_user_text = None
         self._turn_was_carried = False
-        self._active_user_text = user_text
+        self._active_user_text = ""  # Kept above instead: if this is cut off, the words must not join the next request.
         self._answer_started = False
         if reporter is not None:
             reporter.begin_turn(user_text)
+
+        report = await self._report_cancelled(since)
+        await self._speak_narration(report)
+        await self._close_fixed_reply(user_text, report, model="voice_task_cancel")
+
+    async def _report_cancelled(self, since: float | None) -> str:
+        """Withdraw what still waits for approval, and say what the work cancelled had already done."""
+        from app.services.voice_barge_in_write import (
+            STATUS_BLOCKED,
+            STATUS_COMPLETED,
+            STATUS_STARTED,
+            STATUS_UNCERTAIN,
+            write_effects_since,
+        )
 
         effects: list[dict[str, Any]] = []
         if since is not None:
@@ -3474,8 +3496,8 @@ class GravitreCognitiveLLMService(LLMService):
             # Nothing staged is read back any more: a later "yes" approves
             # nothing, or (if the withdraw failed) re-reads it first.
             self._note_pending_approval({"pending_task": None}, read_back=False)
-        await self._speak_narration(report)
-        await self._close_fixed_reply(user_text, report, model="voice_task_cancel")
+        self._open_cancel_since = None
+        return report
 
     async def _small_lane_block_reason(self) -> str | None:
         """Agent and org-policy gate for the small lane (policy read off the loop)."""

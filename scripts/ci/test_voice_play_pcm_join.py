@@ -35,6 +35,7 @@ from tests.db.test_installed_sla_rescue_pg import (
 
 pytestmark = sla.requires_pg
 COMMAND = "Run the SLA rescue play for ticket forty two and ask for approval"
+HEARD = "Run the SLA rescue play for ticket 42 and ask for approval"  # A spoken record number arrives as its digits (spoken_ids.py).
 
 
 def pcm_request(patch, http, headers, path, client, settings):
@@ -83,7 +84,7 @@ def pcm_request(patch, http, headers, path, client, settings):
             try:
                 assert not is_speculative() and kw["spoken_mode"]
                 assert (kw["user_id"], kw["org_id"], kw["conversation_id"]) == (REQUESTER, ORG, conversation)
-                assert kw["query"].strip().rstrip(".").casefold() == COMMAND.casefold()
+                assert kw["query"].strip().rstrip(".").casefold() == HEARD.casefold()
                 assert audio.STATE["pcm_bytes_in"] >= audio.FINAL_AFTER_BYTES
                 committed.append(kw["conversation_id"])
                 assert len(committed) == 1

@@ -10,6 +10,7 @@ Synthetic: no Deepgram, no ElevenLabs, no model.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -448,6 +449,7 @@ async def test_someone_who_cut_in_can_cut_in_again(db: FakeSupabase) -> None:
     (0.3, "Yes start it", "and tell Sam please", ["Yes start it", "tell Sam"]),
     (0.3, "Yes go ahead", "send it", ["send it"]),
     (0.3, "cancel it", "Which tickets need me?", ["Which tickets need me?"]),
+    (0.0, "cancel it", "and tell Sam please", ["tell Sam please"]),  # Cut off while it was being answered.
 ])
 async def test_cutting_in_ends_the_old_reply_and_never_the_new_turn(
     db: FakeSupabase, stalls: float, first: str, then: str | None, answered: list[str]) -> None:
@@ -487,8 +489,26 @@ async def test_cutting_in_ends_the_old_reply_and_never_the_new_turn(
         checked.append(text)
 
     llm._approval_expectation_for_yes = _which_draft  # type: ignore[method-assign]
-    brain = _Slow()
-    with patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=brain):
+    brain, said, order = _Slow(), [], []
+    speak = llm._speak_narration_now
+
+    async def _speak(text: str, **kwargs: Any) -> Any:
+        said.append(text)
+        return await speak(text, **kwargs)
+
+    async def _withdraw() -> dict[str, Any]:
+        order.append(len(brain.calls))
+        if not stalls and len(order) == 1:
+            await asyncio.sleep(5)
+        return {"params": {"action": "messages.send"}}
+
+    llm._speak_narration_now = _speak  # type: ignore[method-assign]
+    llm._withdraw_pending_write = _withdraw  # type: ignore[method-assign]
+    if first == "cancel it" and not stalls:
+        llm._interrupt_intents_enabled = lambda: True  # type: ignore[method-assign]
+    sent = [{"action": "gmail.messages.send", "status": "completed", "started_at": time.monotonic()}]
+    with (patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=brain),
+          patch("app.services.voice_barge_in_write.write_effects_since", side_effect=lambda _o, _c, since: [e for e in sent if e["started_at"] + 0.3 >= since])):
         await run_test(pipeline, frames_to_send=[
             SleepFrame(sleep=0.05), _typed("Which tickets are late?"), SleepFrame(sleep=0.4),
             ProposedUserStartedSpeakingFrame(), SleepFrame(sleep=0.05), InterimTranscriptionFrame(text=first, user_id="flux", timestamp=""),
@@ -498,7 +518,14 @@ async def test_cutting_in_ends_the_old_reply_and_never_the_new_turn(
     # A go-ahead is always tied to the draft they heard, also after one that was cut off.
     if then:
         assert checked == (["send it"] if then == "send it" else [])
-    assert [work.cancelled for work in works] == [True, False]
+    assert works[0].cancelled and not works[-1].cancelled and len(works) == (3 if first == "cancel it" and not stalls else 2)
+    if first == "cancel it":
+        # Nobody had answered the cancel, so the next answer starts with it: the draft is withdrawn before anything new runs, and what
+        # had gone out is said, never "nothing had been sent".
+        assert order == ([1] if stalls else [1, 1]) and len(said) == 1 and "can't confirm" in said[0] and "Nothing had been sent" not in said[0]
+        assert said[0] in brain.calls[-1]["assistant_base_prompt"] and llm._open_cancel_since is None
+    else:
+        assert not order
 
 
 @pytest.mark.asyncio
@@ -585,3 +612,19 @@ def test_whatever_can_approve_a_draft_is_tied_to_the_one_they_heard(words: str) 
     if accepted.invoke_allowed or accepted.decision == "confirm":
         assert says_go_ahead(words)
     assert says_go_ahead(words) == (words not in {"yes start it", "Yes, how is my goal?", "email Sarah the deck", "no"})
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_on_a_new_connection_reaches_back_to_the_old_ones_work(db: FakeSupabase) -> None:
+    """Cut off before it is answered, a cancel is still open: with no turn before it, and with an older connection's start."""
+    for older in (None, 5.0):
+        _, llm = _pipeline(str(uuid.uuid4()))
+
+        async def _cut_off(_since: float | None) -> str:
+            raise asyncio.CancelledError
+
+        llm._report_cancelled = _cut_off  # type: ignore[method-assign]
+        with patch("app.services.pipecat_voice.voice_connection_recovery.cancel_superseded_work", return_value=older), pytest.raises(asyncio.CancelledError):
+            await llm._answer_task_cancel("cancel it", since=None if older is None else 50.0)
+        assert llm._open_cancel_since is not None and (older is None or llm._open_cancel_since == older)
+        assert not llm._active_user_text  # Never joined to the next request.
