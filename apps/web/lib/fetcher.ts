@@ -58,7 +58,7 @@ async function maybeRecoverStaleOrgAndRetry(
 
   let detail = ""
   try {
-    const payload = JSON.parse(await readWithin(response.clone(), init?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS))
+    const payload = await response.clone().json()
     detail = extractApiErrorMessage(payload) ?? ""
   } catch {
     return null
@@ -172,7 +172,7 @@ export async function apiFetch(
 
   if (response.status === 402 && typeof window !== "undefined") {
     try {
-      const payload = JSON.parse(await readWithin(response.clone(), timeoutMs)) as PlanRequiredDetail
+      const payload = (await response.clone().json()) as PlanRequiredDetail
       if (payload?.error === "plan_required") {
         emitPlanRequired(payload, { origin })
       }
@@ -316,27 +316,13 @@ function formatErrorPayload(payload: unknown): string | null {
   return extractApiErrorMessage(payload)
 }
 
-/** The reply's text. apiFetch's limit ends when a reply starts, so one that starts and never finishes needs its own. */
-async function readWithin(response: Response, timeoutMs: number): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      response.text(),
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RequestTimeoutError(timeoutMs)), timeoutMs) }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
   const response = await apiFetch(url, init)
-  const timeoutMs = init?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`
     try {
-      const payload = JSON.parse(await readWithin(response, timeoutMs))
+      const payload = await response.json()
       detail = formatErrorPayload(payload) ?? detail
       if (
         response.status === 402 &&
@@ -352,12 +338,15 @@ export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
       if (parseError instanceof PlanRequiredApiError) {
         throw parseError
       }
-      // Keep default detail when body is not JSON or never finished: the status already says what happened.
+      if (parseError instanceof RateLimitError || parseError instanceof RequestTimeoutError) {
+        throw parseError
+      }
+      // Keep default detail when body is not JSON.
     }
     throw new ApiError(detail, response.status)
   }
 
-  const text = await readWithin(response, timeoutMs)
+  const text = await response.text()
   if (!text.trim()) {
     return {} as T
   }

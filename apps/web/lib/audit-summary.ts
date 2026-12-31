@@ -56,8 +56,6 @@ const ACTION_LABELS: Record<string, string> = {
   "workflow.executed": "Workflow run started",
   "workflow.run.completed": "Workflow run completed",
   "workflow.run.failed": "Workflow run failed",
-  "workflow.event.not_started": "Workflow event couldn't start",
-  "workflow.events.discarded": "Waiting workflow events discarded",
   "agent.created": "Agent created",
   "agent.updated": "Agent updated",
   "agent.started": "Agent activated",

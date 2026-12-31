@@ -92,8 +92,6 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
   const tfa = Boolean(controls?.requireTwoFactor)
   const ip = Boolean(controls?.ipAllowlist.enabled)
   const ranges = controls?.ipAllowlist.ranges ?? []
-  // Neither on nor off until the settings have been read.
-  const unread = <span style={{ fontSize: 13, color: "#55564F" }}>{sec.error ? "Couldn't be loaded" : "Loading"}</span>
   const timeout: SessionTimeout = controls?.sessionTimeout ?? "never"
   const locked = !isAdmin || !controls
   const saving = busy != null
@@ -209,7 +207,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
         advice={controls ? advice : sec.error ? "Security settings could not be loaded." : "Loading security settings."}
         actions={next}
         tiles={[
-          { value: !controls ? "–" : tfa ? "Required" : "Off", label: "Two factor", tone: tfa ? "good" : undefined },
+          { value: tfa ? "Required" : "Off", label: "Two factor", tone: tfa ? "good" : undefined },
           { value: ssoPill.label, label: "Single sign on", tone: stage === "enabled" ? "good" : undefined },
           { value: currentRegion ?? "–", label: "Data region" },
           { value: !isAdmin || !siem.data ? "–" : forwarding ? "On" : "Off", label: "SIEM export", tone: forwarding ? "good" : undefined },
@@ -261,7 +259,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>Require two factor authentication</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Everyone confirms sign in with an authenticator app</div>
           </div>
-          {controls ? <Switch on={tfa} label="Require two factor authentication" disabled={locked} busy={saving} onToggle={toggleTfa} /> : unread}
+          <Switch on={tfa} label="Require two factor authentication" disabled={locked} busy={saving} onToggle={toggleTfa} />
         </div>
         <div className="ts-sec">
           <span className="ts-ico"><Icon name="globe" /></span>
@@ -269,7 +267,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>IP allowlist</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Only allow sign in from these networks</div>
           </div>
-          {controls ? <Switch on={ip} label="IP allowlist" disabled={locked} busy={saving} onToggle={toggleIp} /> : unread}
+          <Switch on={ip} label="IP allowlist" disabled={locked} busy={saving} onToggle={toggleIp} />
           {ip ? (
             <div className="ts-sub">
               {ranges.map((r) => (
@@ -315,10 +313,9 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>Session timeout</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Sign people out after a period of inactivity</div>
           </div>
-          <select className="ts-select sm" aria-label="Session timeout" value={controls ? timeout : ""} disabled={locked} aria-disabled={saving || undefined} onChange={(e) => {
+          <select className="ts-select sm" aria-label="Session timeout" value={timeout} disabled={locked} aria-disabled={saving || undefined} onChange={(e) => {
             if (!inFlight.current) setTimeoutValue(e.target.value as SessionTimeout)
           }}>
-            {controls ? null : <option value="">–</option>}
             {SESSION_TIMEOUT_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </div>

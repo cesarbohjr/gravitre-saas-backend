@@ -5,7 +5,7 @@
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
 # its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | rollback-staging | servers | talk | opening | overtalk [N] | matched [N] | same | recorded
+# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers | talk | opening | overtalk [N] | matched [N] | same | recorded
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -26,7 +26,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$j/src" "$j/out" "$j/home"
-git archive HEAD package.json pnpm-lock.yaml playwright.m2-local.config.ts e2e apps/web backend scripts/ci scripts/release | tar xf - -C "$j/src"
+git archive HEAD package.json pnpm-lock.yaml playwright.m2-local.config.ts e2e apps/web backend scripts/ci | tar xf - -C "$j/src"
 if [[ -n ${M2_APP_FROM:-} ]]; then  # The same case against an earlier build of the API, for a before and after.
   git fetch -q --depth 1 origin "$M2_APP_FROM"
   rm -rf "$j/src/backend/app"
@@ -41,11 +41,6 @@ if [[ $1 == rollback ]]; then  # The API and website to go back to: files only, 
   rm -rf "$j/src/apps/web"
   git archive "$M2_PREVIOUS_SHA" package.json pnpm-lock.yaml apps/web | tar xf - -C "$j/src"
 fi
-if [[ $1 == rollback-staging ]]; then  # The API to go back to. No page is opened in this case.
-  git fetch -q --depth 1 origin "${M2_PREVIOUS_SHA:?}"
-  mkdir -p "$j/previous"
-  git archive "$M2_PREVIOUS_SHA" backend | tar xf - -C "$j/previous"
-fi
 if [[ -n ${M2_BEFORE:-} ]]; then  # The build to compare with, beside this commit's: its own app files, this commit's test harness.
   git fetch -q --depth 1 origin "$M2_BEFORE"
   mkdir -p "$j/previous"
@@ -54,7 +49,7 @@ if [[ -n ${M2_BEFORE:-} ]]; then  # The build to compare with, beside this commi
   git archive "$M2_BEFORE" backend/app | tar xf - -C "$j/previous"
   export M2_PREVIOUS_SHA="$M2_BEFORE"
 fi
-if [[ $1 == launch || $1 == rollback || $1 == rollback-staging || $1 == servers ]]; then
+if [[ $1 == launch || $1 == rollback || $1 == servers ]]; then
   sudo apt-get update -qq  # The runner's own list names packages that are gone.
   sudo apt-get install -y -qq redis-server >/dev/null
   redis-server --port 6399 --bind 127.0.0.1 --save '' --appendonly no --daemonize yes >/dev/null

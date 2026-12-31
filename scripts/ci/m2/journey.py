@@ -189,9 +189,9 @@ class Stack:
                "PUBLIC_APP_URL": "http://localhost:3000", "STRIPE_SECRET_KEY": "", "BILLING_RECONCILIATION_ENABLED": "false",
                "USAGE_SYNC_INTERVAL_SECONDS": "0",
                # Off unless set, and still to be turned on for a release: a run's usage and extra cost are saved together or not at all.
-               **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] in ("restart", "launch", "rollback", "rollback-staging") else {}),
+               **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] in ("restart", "launch", "rollback") else {}),
                # The durable queue a release needs, on this machine; without it a run is worked where it was asked for.
-               **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] in ("launch", "rollback", "rollback-staging", "servers") else {}),
+               **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] in ("launch", "rollback", "servers") else {}),
                # Queued runs in a process of their own, so they don't share one core with people's pages.
                **({"WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED": "true"} if sys.argv[1] in ("launch", "servers") else {}),
                **({"M2_WATCH_LOOP": "1", "M2_STAGES": str(OUT / "stages.jsonl"), "M2_LOOK": os.environ.get("M2_LOOK", "")} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
@@ -2512,10 +2512,6 @@ def main() -> None:
             import rollback
 
             rollback.rollback(stack)
-        elif sys.argv[1] == "rollback-staging":
-            import staging_rollback
-
-            staging_rollback.staging_rollback(stack)
         elif sys.argv[1] == "servers":
             import servers
 

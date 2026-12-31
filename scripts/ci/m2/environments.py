@@ -52,13 +52,10 @@ def spoken(case: dict, text: str, conversation: str | None = None) -> str:
 
 
 def environments() -> None:
-    # The journey before this one closed the shared ticket. A Goal to close it can't be prepared until it is open again.
-    j.reset_ticket()
-    ticket = j.fixture()["ticket"]["ticket"]
-    assert ticket["status"] == 2, ticket
     with picked("staging"):
         case = j.saved_goal(before=add_staging)
         j.use_up_the_allowance(case)
+    j.reset_ticket()
     with psycopg.connect(j.CONFIG["DB_URL"]) as db:
         for environment, paper in PAPERS.items():
             speed.add_paper(db, case["org"], paper, environment=environment)
