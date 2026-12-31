@@ -22,6 +22,7 @@ function gateRun(approvalContext: Record<string, unknown> | undefined) {
       workflow_id: "wf_deal_progress",
       workflow_name: "Pipeline progression",
       status: "awaiting_approval",
+      viewerCanApprove: true,
       environment: "production",
       triggered_by: "Objective",
       started_at: "2026-12-13T07:00:00Z",

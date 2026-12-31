@@ -17,7 +17,7 @@ const base = {
   environment: "production", environmentId: ENV_ID, triggered_by: "Schedule · hourly", started_at: T(44),
 }
 const step = (id: string, name: string, stepType: string, status: string, orderIndex: number, extra = {}) => ({ id, name, stepType, status, orderIndex, ...extra })
-const pending = { run: { ...base, status: "pending_approval" }, steps: [step("stp_3", "Approve P1 reassignment", "approval", "running", 0), step("stp_4", "Assign tickets in Zendesk", "connector", "pending", 1)] }
+const pending = { run: { ...base, status: "pending_approval", viewerCanApprove: true }, steps: [step("stp_3", "Approve P1 reassignment", "approval", "running", 0), step("stp_4", "Assign tickets in Zendesk", "connector", "pending", 1)] }
 const committed = {
   run: { ...base, status: "completed", completed_at: T(1) },
   steps: [
@@ -164,7 +164,7 @@ test.describe("Keyboard only: the approval card goes before the run's status cha
     // run waiting, so the rule keyed to the waiting state never moved focus.
     const RESUME = `POST /api/workflows/runs/${RUN}/resume`
     const BATCH = `GET /api/workflows/runs/${RUN}/approval-batch`
-    const waiting = { run: { ...base, status: "awaiting_approval" }, steps: [step("stp_3", "Approve P1 reassignment", "approval", "awaiting_approval", 0), step("stp_4", "Assign tickets in Zendesk", "connector", "pending", 1)] }
+    const waiting = { run: { ...base, status: "awaiting_approval", viewerCanApprove: true }, steps: [step("stp_3", "Approve P1 reassignment", "approval", "awaiting_approval", 0), step("stp_4", "Assign tickets in Zendesk", "connector", "pending", 1)] }
     await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
     await installOverrides(page, {
       ...persona.smbOwner,

@@ -22,7 +22,7 @@ const ROLE_500 = { status: 500, body: { detail: "Role validation failed" } }
 function pendingRun() {
   return {
     run: {
-      id: RUN, workflow_id: "wf_support_routing", workflow_name: "Support escalation routing", status: "pending_approval",
+      id: RUN, workflow_id: "wf_support_routing", workflow_name: "Support escalation routing", status: "pending_approval", viewerCanApprove: true,
       environment: "production", triggered_by: "Schedule · hourly", started_at: "2026-12-08T07:00:00Z",
     },
     steps: [

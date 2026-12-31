@@ -1,5 +1,5 @@
 # The Approvals page's own interaction test at desktop and phone width: review before Approve, focus moving to the
-# details, and no decision sent by the review tap, a double tap or a held key. Local fixtures; the backend's own
+# details, and no decision sent by the review tap, a double tap or a held key; and the run page's decisions. Local fixtures; the backend's own
 # tests cover who may approve.
 name: Approvals page interactions
 on:
@@ -8,6 +8,10 @@ on:
     paths:
       - '.github/workflows/phone-approvals.yml'
       - 'e2e/front-journey/approval-unconfirmed.spec.ts'
+      - 'e2e/front-journey/run-*.spec.ts'
+      - 'e2e/front-journey/workspace-refusal-fixtures.spec.ts'
+      - 'apps/web/app/(app)/runs/**'
+      - 'apps/web/lib/runs/**'
       - 'apps/web/app/(app)/approvals/**'
       - 'apps/web/components/approvals/**'
 permissions:
@@ -16,7 +20,7 @@ jobs:
   interactions:
     if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,7 +37,7 @@ jobs:
           node node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Run the interactions
         run: |
-          node node_modules/@playwright/test/cli.js test -c playwright.front-journey.config.ts --trace off --project=desktop-chromium --project=mobile-chromium approval-unconfirmed
+          node node_modules/@playwright/test/cli.js test -c playwright.front-journey.config.ts --trace off --project=desktop-chromium --project=mobile-chromium approval-unconfirmed run-keyboard-receipt-outcome run-proposed-writes run-status-readback workspace-refusal
           git rev-parse HEAD 'HEAD^{tree}' | tee e2e/front-journey/results/source.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

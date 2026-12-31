@@ -12,13 +12,15 @@ const HARNESS_NOISE =
   /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
 const TIMEOUT = { status: 504, body: { detail: "Upstream timed out" } }
 
-function runAt(status: string) {
+/** Core works out for each viewer whether they may approve a waiting run. */
+function runAt(status: string, viewerCanApprove = true) {
   return {
     run: {
       id: RUN,
       workflow_id: "wf_support_routing",
       workflow_name: "Support escalation routing",
       status,
+      viewerCanApprove,
       environment: "production",
       triggered_by: "Schedule · hourly",
       created_by: "dana.whitfield@northwind.example",
@@ -77,7 +79,7 @@ test.describe("Run page: an unconfirmed approval decision", () => {
   test("execute approval: no answer from Core is held, announced and not offered again", async ({ page }, info) => {
     const call = `POST /api/approvals/${RUN}/approve`
     const errors = await open(page, { [`/api/runs/${RUN}`]: { body: runAt("pending_approval") }, [call]: TIMEOUT })
-    await expect(panel(page)).toContainText("This run needs an admin's approval before it can start.")
+    await expect(panel(page)).toContainText("This run needs approval before it can start. Nothing changes until someone approves it.")
     await panel(page).getByRole("button", { name: "Approve and continue" }).click()
     await expectHeld(page, call)
     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-run-approval-unconfirmed.png` })
@@ -136,9 +138,9 @@ test.describe("Run page: an unconfirmed approval decision", () => {
   })
 
   test("a member sees who can decide and gets no Approve or Reject", async ({ page }) => {
-    await installOverrides(page, { ...persona.smbMember, [`GET /api/runs/${RUN}`]: { status: 200, body: runAt("pending_approval") } })
+    await installOverrides(page, { ...persona.smbMember, [`GET /api/runs/${RUN}`]: { status: 200, body: runAt("pending_approval", false) } })
     await page.goto("/e2e/shots/run-detail")
-    await expect(page.getByText("Only workspace admins can approve or reject this run.")).toBeVisible()
+    await expect(page.getByText("Your role can't approve or reject this run. Nothing changes until someone who can decides.")).toBeVisible()
     await expect(page.getByRole("button", { name: /^(Approve|Approve and continue|Reject|Save decisions)$/ })).toHaveCount(0)
   })
 })
