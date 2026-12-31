@@ -5579,8 +5579,8 @@ AI code review 169 rejected the first version, for the shared instant answers, t
 | K2 | [Deletions follow, in minutes to hours when notified, otherwise at the next full crawl](https://docs.glean.com/connectors/crawling-deletion) | A deleted record stops being found, and an answer no longer cites it | Partly. A source deleted in Gravitre stops at once. Deletions at the provider are off, or reported without acting |
 | K3 | [Results follow each source's own permissions](https://docs.glean.com/connectors/connectors-power-glean), though [not for every connector](https://docs.glean.com/connectors/native/notion/about) | Two people with different access ask the same question | Partly. Workspace, department and agent rules apply. The provider's own permissions aren't read |
 | K4 | [Search by phrase, field, exclusion and date](https://docs.glean.com/user-guide/advanced/advanced-search-filter) | A labelled set of questions with the right document for each, including dates | Partly. By meaning and by words. The date filter is accepted and ignored |
-| K5 | Answers cite their sources | Every citation opens the passage it came from | Partly. A passage found only by its words loses its document and source |
-| K6 | Sync state is visible | Queued, indexing, searchable and failed are told apart | Partly. "Completed" can be shown while indexing is still queued. A failed search looks like no results |
+| K5 | Answers cite their sources | Every citation opens the passage it came from | Partly. A passage found only by its words now keeps its document and source. Whether every citation opens its passage hasn't been scored |
+| K6 | Sync state is visible | Queued, indexing, searchable and failed are told apart | Partly. "Completed" can be shown while indexing is still queued. A failed search now says so instead of "No matches found". Without embeddings, documents are found by their words, and Chat doesn't say that's all it did. Search by words misses two-letter words such as HR, languages written without spaces, and splits accented words |
 | K7 | Many sources | The sources each department test needs | Partly. Notion, Confluence, HubSpot notes and emails, solved Zendesk tickets and Workday HR policies |
 
 **Connectors and workflows (Core), against Workato**
@@ -5599,6 +5599,8 @@ AI code review 169 rejected the first version, for the shared instant answers, t
 
 **Speed.** Where a vendor publishes a figure, it's the mark: K2's hours. Otherwise Gravitre's own limits apply. Side-by-side speed is NOT RUN.
 
-**Order of work (owner: Integration).** 1. W4: hold events for a busy workflow and run them in order. 2. K5, K6 and K4's dates. 3. W2's agent settings. 4. W7. 5. Loops that repeat, if a department test needs one. 6. K2 and K3, which need each provider's own rules. K1 waits for Cesar.
+**Order of work (owner: Integration).** 1. W4: hold events for a busy workflow and run them in order. 2. K6's sync state and K4's dates. 3. W2's agent settings. 4. W7. 5. Loops that repeat, if a department test needs one. 6. K2 and K3, which need each provider's own rules. K1 waits for Cesar.
 
 AI code review 171 accepted the event and loop changes and rejected this section's first wording. It also found that events for a busy workflow were lost, which is now fixed as far as W4 says. Review 172 found that versions published under `default` would have stopped; they now run, and review 173 accepted it. None of these is Algo's acceptance.
+
+Found on the way: workspace search never found runs, because it asked for a column that doesn't exist and the error read as no results. Fixed.

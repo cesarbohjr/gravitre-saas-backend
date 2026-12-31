@@ -80,13 +80,15 @@ async def test_the_fallback_without_embeddings_is_limited_the_same_way(monkeypat
     def table(name):
         if name not in tables:
             made = tables[name] = MagicMock()
-            for step in ("select", "eq", "is_", "limit", "in_", "or_"):
+            for step in ("select", "eq", "is_", "limit", "in_", "or_", "text_search"):
                 getattr(made, step).return_value = made
             made.execute.return_value.data = [{"id": "shared", "department_id": None, "agent_id": None}, {"id": "agent's", "department_id": None, "agent_id": AGENT},
                                               {"id": "department's", "department_id": DEPARTMENT, "agent_id": None}] if name == "rag_sources" else BOTH
         return tables[name]
 
-    monkeypatch.setattr(rag_service, "get_supabase_client", lambda *_a, **_k: SimpleNamespace(table=table, rpc=MagicMock(side_effect=RuntimeError("no database"))))
+    client = SimpleNamespace(table=table, rpc=MagicMock(side_effect=RuntimeError("no database")))
+    monkeypatch.setattr(rag_service, "get_supabase_client", lambda *_a, **_k: client)
+    monkeypatch.setattr("app.rag.retrieval.create_client", lambda *_a, **_k: client)
     monkeypatch.setattr(rag_service, "embed_with_failover", refuse)
     monkeypatch.setattr(rag_service, "get_org_learning_profile_service", lambda *_a: SimpleNamespace(current_private_outcome_opt_in=AsyncMock(return_value=None)))
     rows, metrics = await rag_service.RAGService().retrieve_hybrid_rows("org", f"refund policy {uuid4()}", agent_id=agent, filters={"document_id": "chosen"})

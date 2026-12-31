@@ -232,6 +232,7 @@ async def search_route(
     client = shared_service_client(settings, create_client)
     results: list[dict[str, Any]] = []
     seen_ids: set[tuple[str, str]] = set()
+    unsearched: list[str] = []  # What a failure kept out, so that "no results" isn't said when it isn't known.
 
     def add_result(
         *,
@@ -297,11 +298,13 @@ async def search_route(
             response_err = response_error(response)
             if response_err and not _is_missing_table_error(response_err):
                 logger.warning("search %s query failed: %s", table, response_err)
+                unsearched.append("records")
                 return rows
             rows.extend(list(response.data or []))
             return rows
         except Exception as exc:  # noqa: BLE001
             logger.warning("search %s query failed: %s", table, exc)
+            unsearched.append("records")
             return []
 
     # Intent-first queries for natural-language prompts.
@@ -323,6 +326,7 @@ async def search_route(
             runs_err = response_error(runs)
             if runs_err and not _is_missing_table_error(runs_err):
                 logger.warning("search run intent query failed: %s", runs_err)
+                unsearched.append("records")
             for run in runs.data or []:
                 add_result(
                     item_id=str(run.get("id") or ""),
@@ -336,6 +340,7 @@ async def search_route(
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("search run intent query failed: %s", exc)
+            unsearched.append("records")
 
     if intent["connector_issue"] and _entity_type_allowed("connector", requested_types):
         try:
@@ -350,6 +355,7 @@ async def search_route(
             connectors_err = response_error(connectors)
             if connectors_err and not _is_missing_table_error(connectors_err):
                 logger.warning("search connector issue query failed: %s", connectors_err)
+                unsearched.append("records")
             for connector in connectors.data or []:
                 add_result(
                     item_id=str(connector.get("id") or ""),
@@ -363,6 +369,7 @@ async def search_route(
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("search connector issue query failed: %s", exc)
+            unsearched.append("records")
 
     vendor = intent["vendor"]
     if vendor and _entity_type_allowed("workflow", requested_types):
@@ -380,6 +387,7 @@ async def search_route(
                 workflows_err = response_error(workflows)
                 if workflows_err and not _is_missing_table_error(workflows_err):
                     logger.warning("search workflow vendor query failed: %s", workflows_err)
+                    unsearched.append("records")
                 for workflow in workflows.data or []:
                     add_result(
                         item_id=str(workflow.get("id") or ""),
@@ -393,6 +401,7 @@ async def search_route(
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("search workflow vendor query failed: %s", exc)
+                unsearched.append("records")
 
         if _entity_type_allowed("connector", requested_types):
             vendor_filter = _or_ilike(["vendor", "type", "name"], vendor)
@@ -409,6 +418,7 @@ async def search_route(
                     connectors_err = response_error(connectors)
                     if connectors_err and not _is_missing_table_error(connectors_err):
                         logger.warning("search connector vendor query failed: %s", connectors_err)
+                        unsearched.append("records")
                     for connector in connectors.data or []:
                         add_result(
                             item_id=str(connector.get("id") or ""),
@@ -422,6 +432,7 @@ async def search_route(
                         )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("search connector vendor query failed: %s", exc)
+                    unsearched.append("records")
 
     department = intent["department"]
     if department and _entity_type_allowed("agent", requested_types):
@@ -439,6 +450,7 @@ async def search_route(
                 agents_err = response_error(agents)
                 if agents_err and not _is_missing_table_error(agents_err):
                     logger.warning("search agent department query failed: %s", agents_err)
+                    unsearched.append("records")
                 for agent in agents.data or []:
                     add_result(
                         item_id=str(agent.get("id") or ""),
@@ -452,6 +464,7 @@ async def search_route(
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("search agent department query failed: %s", exc)
+                unsearched.append("records")
 
     if "active" in query.lower() and _entity_type_allowed("agent", requested_types):
         try:
@@ -466,6 +479,7 @@ async def search_route(
             agents_err = response_error(agents)
             if agents_err and not _is_missing_table_error(agents_err):
                 logger.warning("search active agents query failed: %s", agents_err)
+                unsearched.append("records")
             for agent in agents.data or []:
                 add_result(
                     item_id=str(agent.get("id") or ""),
@@ -479,6 +493,7 @@ async def search_route(
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("search active agents query failed: %s", exc)
+            unsearched.append("records")
 
     # Keyword fallback across entity tables.
     for workflow in search_table(
@@ -542,15 +557,15 @@ async def search_route(
 
     for run in search_table(
         "workflow_runs",
-        select="id, status, workflow_id, error",
-        columns=["status", "error"],
+        select="id, status, workflow_id, error_message",
+        columns=["status", "error_message"],
     ):
         add_result(
             item_id=str(run.get("id") or ""),
             entity_type="run",
             title=f"Run {run.get('id')}",
             description=f"Status: {run.get('status') or 'unknown'}",
-            highlight=str(run.get("error") or ""),
+            highlight=str(run.get("error_message") or ""),
             url=f"/runs/{run.get('id')}",
             metadata={"workflow_id": run.get("workflow_id")},
         )
@@ -584,6 +599,8 @@ async def search_route(
             scopes=RetrievalScopes(knowledge=True, org_context=False, agent_memory=False),
             environment_name=environment_name,
         )
+        if knowledge_bundle.metrics.get("fallback") or knowledge_bundle.metrics.get("partial"):
+            unsearched.append("documents")
         for chunk in knowledge_bundle.rag_sources:
             chunk_id = str(chunk.get("id") or chunk.get("source") or "")
             add_result(
@@ -597,7 +614,8 @@ async def search_route(
                 score_boost=min(float(chunk.get("score") or 0.0), 1.0) * 0.35,
             )
     except Exception as exc:  # noqa: BLE001
-        logger.debug("search unified retrieval skipped org_id=%s error=%s", org_id, exc)
+        logger.warning("search unified retrieval skipped org_id=%s error=%s", org_id, type(exc).__name__)
+        unsearched.append("documents")
 
     results.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
     limited_results = results[:50]
@@ -615,6 +633,7 @@ async def search_route(
         "results": limited_results,
         "suggestions": suggestions,
         "totalCount": len(limited_results),
+        "incomplete": bool(unsearched),
     }
 
 

@@ -31,6 +31,7 @@ import { AnimatedCounter } from "@/components/gravitre/premium-effects"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useAuth } from "@/lib/auth-context"
 import { searchApi, assistantApi } from "@/lib/api"
+import { SEARCH_INCOMPLETE } from "@/lib/search-incomplete"
 import { ensureSelectedOrg } from "@/lib/org-context"
 import { consumeAiHandoff } from "@/lib/ai-surface-handoff"
 import {
@@ -382,6 +383,7 @@ export default function ChatPage() {
   const [isSearching, setIsSearching] = useState(false)
   const [hasSearched, setHasSearched] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
+  const [incomplete, setIncomplete] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [isClearingHistory, setIsClearingHistory] = useState(false)
 
@@ -494,7 +496,8 @@ export default function ChatPage() {
       const response = await searchApi.search(effectiveQuery)
       setResults(response.results)
       setSuggestions(response.suggestions)
-      if (response.results.length === 0) {
+      setIncomplete(response.incomplete === true)
+      if (response.results.length === 0 && !response.incomplete) {
         toast.message("No matches found", {
           description: "Try a shorter query or one of the suggested prompts.",
         })
@@ -503,6 +506,7 @@ export default function ChatPage() {
     } catch (err) {
       console.error("[v0] Search failed:", err)
       setResults([])
+      setIncomplete(true)
       toast.error("Search failed")
     } finally {
       setIsSearching(false)
@@ -841,11 +845,16 @@ export default function ChatPage() {
                       ))}
                     </div>
                   )}
+                  {!isSearching && incomplete && results.length > 0 && (
+                    <p role="status" className="mb-3 text-sm text-muted-foreground">
+                      {SEARCH_INCOMPLETE}
+                    </p>
+                  )}
                   {!isSearching && results.length === 0 && (
                     <div className="rounded-[10px] border border-dashed border-divide bg-[color:var(--g-surface-2)] p-8 text-center">
-                      <p className="text-sm font-medium text-foreground mb-1">No matches found</p>
+                      <p className="text-sm font-medium text-foreground mb-1">{incomplete ? "Search didn't finish" : "No matches found"}</p>
                       <p className="text-sm text-muted-foreground mb-4">
-                        Try other words, or pick one below.
+                        {incomplete ? SEARCH_INCOMPLETE : "Try other words, or pick one below."}
                       </p>
                       <SearchSuggestionChips
                         chips={suggestionChips}

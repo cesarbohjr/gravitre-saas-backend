@@ -266,6 +266,9 @@ def fetch_bm25_corpus(
             "content": str(row.get("content") or ""),
             "score": 0.0,
             "title": title_map.get(str(row.get("document_id")), ""),
+            # Where it came from: a passage found only by its words is cited, and dropped with its document, like any other.
+            "document_id": row.get("document_id"),
+            "source_id": row.get("source_id"),
         }
         for row in rows
         if row.get("content")
