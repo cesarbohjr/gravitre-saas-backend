@@ -191,9 +191,8 @@ export async function pollWorkflowRun(
     if (isTerminalRunStatus(snapshot.status)) {
       return snapshot
     }
-    if (Date.now() - startedAt > timeoutMs) {
-      throw new Error("Workflow run polling timed out")
-    }
+    // Still going when we stop watching: that isn't a failure, so its last status is the answer.
+    if (Date.now() - startedAt > timeoutMs) return snapshot
     await sleep(intervalMs)
   }
 }

@@ -163,6 +163,8 @@ interface RunView {
   fromGoal?: boolean
   /** Core's answer on whether this person may approve the waiting run. Left out when it isn't known. */
   viewerCanApprove?: boolean
+  /** False when Core would refuse a rejection from this person, who asked for the run. */
+  viewerCanReject?: boolean
   /** Core's sentence for a cancelled run whose change was already sent. */
   cancelledAfterChange?: string
   planChanged?: boolean
@@ -278,6 +280,7 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       triggeredByName: rawRun.triggeredByName ?? null,
       rejection: rawRun.rejection ?? undefined,
       viewerCanApprove: rawRun.viewerCanApprove ?? undefined,
+      viewerCanReject: rawRun.viewerCanReject ?? undefined,
       cancelledAfterChange: rawRun.status === "cancelled" ? rawRun.stopReason?.message : undefined,
       planChanged: rawRun.planChanged === true,
       approverUnknown: rawRun.viewerCanApprove == null,
@@ -1086,7 +1089,9 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <p role="alert" tabIndex={-1} ref={accessLostRef}>{accessLost} To decide this, ask a workspace owner to add you again, or switch to another workspace.</p>
                 ) : !(canResolveGraphApproval || canResolveExecuteApproval) ? (
                   <p className="m">
-                    Your role can&apos;t approve or reject this run. Nothing changes until someone who can decides.
+                    {run.viewerCanReject === false
+                      ? "You asked for this run, and its plan goes on after either answer, so someone else has to decide this step. Nothing changes until they do."
+                      : "Your role can't approve or reject this run. Nothing changes until someone who can decides."}
                   </p>
                 ) : run.planChanged ? (
                   <p>The goal&apos;s plan changed after this request was made, so approving it can&apos;t start it. Reject it, then start the new plan from the Goal.</p>

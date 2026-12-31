@@ -608,3 +608,51 @@ def test_a_completing_call_is_judged_on_every_recorded_state_not_only_its_own(ga
         gate("batch", run, decisions=[{"itemKey": "b", "decision": "rejected"}])
     _requester_refused(exc)
     assert gate.state["applied"] is None
+
+
+@pytest.mark.parametrize("on_reject,refused", [("skip", True), ("route_upstream", True), ("fail_workflow", False)])
+def test_the_run_page_offers_a_rejection_only_where_the_server_takes_one(gate, on_reject, refused):
+    run = _gate_run(_with_on_reject(WRITE_GRAPH, on_reject))
+    steps = run.pop("steps", [])
+    assert wf._viewer_may_reject(run, steps, REQUESTER) is (not refused)
+    whole = {**run, "steps": steps}
+    if refused:
+        with pytest.raises(HTTPException):
+            wf._refuse_requester_write_approval(whole, REQUESTER, decision="rejected")
+    else:
+        wf._refuse_requester_write_approval(whole, REQUESTER, decision="rejected")
+    assert wf._viewer_may_reject(run, steps, "reviewer-2") is None  # This rule isn't about anyone else.
+    assert wf._viewer_may_reject({**run, "status": "running"}, steps, REQUESTER) is None
+
+
+def test_a_scheduled_or_repeated_start_whose_queue_never_answered_is_not_run_here_too(creation, monkeypatch):
+    from app.workers.workflow_queue import QueueAnswerUnknown
+
+    def lost(*_a, **_k):
+        raise QueueAnswerUnknown("no answer")
+
+    monkeypatch.setattr(wf, "create_execute_run", lambda **_k: {"id": "run-1"})
+    monkeypatch.setattr(wf, "resolve_policy", lambda *a, **k: (0, []))
+    for name in ("_record_workflow_run_usage", "emit_execute_created", "emit_execute_started"):
+        monkeypatch.setattr(wf, name, lambda *_a, **_k: None)
+    monkeypatch.setattr(wf, "try_enqueue_workflow_run_sync", lost)
+    monkeypatch.setattr(wf, "execute_workflow_steps", lambda **_k: pytest.fail("ran here too"))
+    said = wf._execute_workflow_with_context(
+        client=object(), settings=SimpleNamespace(), org_id="org-1", environment_name="production", workflow_id="wf-1",
+        parameters={}, actor_id="user-1", trigger_type="schedule")
+    assert (said["run_id"], said["queued"], said["start_confirmed"]) == ("run-1", True, False)
+
+
+def test_a_start_by_hand_whose_queue_never_answered_is_not_run_twice_or_called_failed(monkeypatch):
+    from app.workers.workflow_queue import QueueAnswerUnknown
+
+    async def lost(*_a, **_k):
+        raise QueueAnswerUnknown("no answer")
+
+    monkeypatch.setattr(wf, "_open_workflow_run", lambda *_a, **_k: (object(), "run-1", DEFINITION, {}, 0.0))
+    monkeypatch.setattr(wf, "try_enqueue_workflow_run", lost)
+    monkeypatch.setattr(wf, "execute_workflow_steps", lambda **_k: pytest.fail("ran here too"))
+    said = asyncio.run(wf._execute_workflow(wf.ExecuteRequest(workflow_id=uuid4(), parameters={}), {"user_id": "user-1"},
+                                            "org-1", "production", SimpleNamespace()))
+    assert (said["run_id"], said["queued"], said["start_confirmed"]) == ("run-1", True, False)
+    assert "isn't confirmed" in said["message"] and "cancel it" in said["message"]

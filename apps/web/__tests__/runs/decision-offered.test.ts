@@ -15,6 +15,12 @@ it("lets someone who isn't an approver reject a start, and a step only in a Goal
   expect(decisionOffered({ status: "awaiting_approval", viewerCanApprove: false, startedByViewer: true }, true)).toBeNull()
 })
 
+it("doesn't offer a rejection Core would refuse", () => {
+  const mine = { status: "awaiting_approval", fromGoal: true, viewerCanApprove: false, startedByViewer: true }
+  expect(decisionOffered({ ...mine, viewerCanReject: false }, true)).toBeNull()
+  expect(decisionOffered({ ...mine, viewerCanReject: true }, true)).toBe("step")
+})
+
 it("offers nothing once the run isn't waiting", () => {
   for (const status of ["running", "completed", "cancelled", "failed"])
     expect(decisionOffered({ status, viewerCanApprove: true }, true)).toBeNull()

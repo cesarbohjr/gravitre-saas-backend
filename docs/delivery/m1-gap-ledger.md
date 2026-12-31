@@ -5269,7 +5269,7 @@ Local, synthetic. CI on the pushed commit is recorded separately and decides.
 - Three database tests were corrected, none loosened. The SLA Rescue test expected one approval notice for the reviewer; since this build a stop inside a run is announced too, so it now names both, with the exact link and read state. Its query helper kept only the last ordering; it now keeps them all, as the real client does.
 - Browser journeys on this build with tracing on, all passed: Goal partly done 17, app unavailable 22, uncertain result 30, access removed 35, customer 17, outsider 17, sync 10, same action in every place 14, voice 10. One earlier traced try of "Goal partly done" failed at its third check; the same journey passed 17 of 17 traced now and untraced before.
 - Independent AI reviews 159 and 160 (started by this session, read-only): 159 rejected twice for uncertain queue and mail answers, then the last point was fixed; 160 accepted the code, including the seven removed calls.
-- **Known limits:** if the queue's answer is lost twice while a person starts a run by hand, they see a plain error. The Goal page can still offer Reject to the requester at a step where the server refuses it.
+- **Two limits named in the first version of this entry are fixed in the follow-up below:** a plain error when the queue's answer is lost while a person starts a run, and a Reject button the server would refuse.
 
 
 #### The plan's performance requirements of 2026-12-30, against the code
@@ -5278,21 +5278,21 @@ Read from the code at this build by an AI agent this session started, then check
 
 | Requirement | Where it lives | What was missing | Now |
 | --- | --- | --- | --- |
-| Workspaces take fair turns | `workers/workflow_queue.py`; the load test's "at most one run of each other workspace ahead" | Agent jobs and document ingestion are first come, first served across workspaces; no limit on how many runs one workspace may have waiting | Open for the expansion work. A waiting limit needs a product decision |
+| Workspaces take fair turns | `workers/workflow_queue.py`; the load test's "at most one run of each other workspace ahead"; `20261230180000_workspaces_take_turns.sql` | Agent jobs and document ingestion were first come, first served across workspaces | **Needed for M3, fixed.** The workspace worked on longest ago goes first, then its oldest job |
 | Pages kept apart from background work | `core/page_first.py`, `core/io_pool.py`, the separate run worker | A run start asked the database seven things twice while pages waited beside it | 36 calls to 29 |
-| Bounded connector use | Rate limit for each connection (`connectors/dispatch.py`) | One answer could run any number of reads at once | Six at a time |
-| Backpressure | 429 with a retry time; the worker takes one run at a time; the queue refuses when Redis is gone | No greatest queue length | Open, with the waiting limit above |
+| Bounded connector use | Rate limit for each connection (`connectors/dispatch.py`) | One answer could run any number of reads at once | **Needed for M3, fixed.** Six at a time |
+| Backpressure | 429 with a retry time; the worker takes one run at a time; the queue refuses when Redis is gone | An earlier version of this table said nothing limits how many runs a workspace may have waiting. That was wrong: the database allows one unfinished run per workflow (`idx_workflow_runs_active_unique`), so the limit is the number of its workflows | **Already met.** A limit per workspace would be a plan rule for Cesar. Recommended: none until real use shows a need, since turns already stop one workspace holding up another |
 | Explicit time limits | Database 120 s, model 20 to 60 s, each connector its own | The run queue's Redis calls had none | 5 s |
 | Who retries, how often, how spread | Three tries for a tool call, three for a model call, five deliveries of a run, then set aside | Connectors repeated changes below the layer that forbids it; no spreading anywhere | Fixed in this build |
 | Uncertain writes reconciled | `tool_service.write_retry_is_safe`, `write_recovery_service.py` | As above | Fixed in this build |
-| Known answers without a model | Goal status and connector status | "Did it send?" and "is it approved?" still go through a model, which reads the same records | Open, not needed for a listed limit |
+| Known answers without a model | Goal status and connector status | "Did it send?" and "is it approved?" still go through a model, which reads the same records | **Not needed for M3:** no listed limit or matched measure depends on it. For the shared foundation work |
 | Model size by need | Tool-loop answers move up a size when a change is involved | The live answer always uses the medium size | Unchanged: a smaller one needs a paid quality comparison |
-| Cache-friendly instructions | `prompt_prefix_cache.py` | Text that varies with the question sits before some fixed rules on the live answer | Open: its effect can only be measured on a live provider |
+| Cache-friendly instructions | `prompt_prefix_cache.py` | Text that varies with the question sits before some fixed rules on the live answer | **Later:** its effect shows only on a paid provider |
 | Safe reuse of context | `org_state_cache.py`, `asked_once.py`, `tier0_cache.py`, each cleared when access or sources change | "May start work" and the billing gate are remembered for 30 s, membership 20 s, and cleared at once by a change made in Gravitre. A change made directly in the database waits that long | Unchanged. Approval is checked again under the run's lock at dispatch |
 | Prepare while speech settles | `pipecat_voice/speculative_prefetch.py`, cancelled when the words change | Nothing for a listed limit | Unchanged |
 | First complete grounded phrase | `cognitive_llm.py` speaks phrase by phrase | The verified Goal status waited for the documents | Fixed in this build |
-| Voice stages measured apart | `voice_turn_trace.py` | How often a transcript changes before it is final isn't recorded | Open |
-| Warm connections | Database pool; one client for each model provider; the voice is warmed when it opens | Connector and queue calls open a new connection each time | Open: not measured against a real app |
+| Voice stages measured apart | `voice_turn_trace.py` | How often a transcript changes before it is final isn't recorded | **Post-production:** the stand-in recogniser sends set text, so a count here would say nothing |
+| Warm connections | Database pool; one client for each model provider; the voice is warmed when it opens | Connector and queue calls open a new connection each time | **Later:** a real app's connection time can't be measured with stand-ins, and approval to first action is under 0.2 s at p95 against a limit of 2 s |
 
 
 ### All 43 findings, one by one · 2026-12-31 · replaces the table of 2026-12-29
@@ -5359,3 +5359,37 @@ Read from the code at this build by an AI agent this session started, then check
 | DEC-014 | Voice settings match the real account | `services/pipecat_voice/stt_factory.py`; `7bde23a2` | 6 of 6 named cases; [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52887068752) | Retired voice IDs are replaced wherever they were saved; the voice model is unchanged | **Post-production only** | None: the rest needs the real account | Read the hosted voice model; live provider check; hear the new voices |
 | DEC-019 | Readers agree before changing copies | `services/execution_outcome.py`; `73cb4ea2`, `59053b36`, `e47ef19b` | 276 of 276 named cases; [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52887068752) | No change made; same comparison as ECO-014 | **Engineering complete** | None | Same comparison on the released database |
 | DEC-020 | Calls from website, database and workers included in the list | `../scripts/master_qa_edge_inventory.py`; `73cb4ea2` | 5 of 5 named cases; [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52887068752); [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52887068836) | Same list as ECO-006 | **Engineering complete** | None. Unknowns are listed as unknown | What real traffic uses |
+
+## 2026-12-31 — M3: what the checks on `44334de0` found, and three gaps closed before the scored run
+
+Follows the entry for `44334de0dfb65c5d36b60905729a19cd3467e2da` (tree `1bbfeba1e6384b7ca2be09fa128cf661d218e49e`). M3A, M3B and M3C stay **OPEN**. The scored four-machine comparison has not run on this code.
+
+**Three checks failed on `44334de0`. None was a product fault, and all three are kept here as failures.**
+
+| Check | What failed | Cause | Fix |
+|---|---|---|---|
+| Phone approvals, run 52936523234 | Five cases on two screen sizes | The sample runs didn't say whether the viewer may approve, which the server now sends, and expected the old wording | Samples and wording corrected in `b9d94c74ddfa3f50683a73bad4c1dec3c00cc417`. Run 52938755602 passed |
+| Backend tests, run 52936523623 | `test_tier_0_cache_still_hits_before_router` | The chat turn now has a wrapper, and the test read the wrapper's file | It reads the function inside. Two more tests that guard against an old crash were reading the wrapper as well: they passed, but could no longer fail. They are corrected too |
+| Voice to Web, run 52936523303 | The new `cancel` journey; the other 14 passed | `run.sh` didn't start the website for it | Added. No other journey has the gap |
+
+**Closed in the code**
+
+- **Workspaces take turns for agent jobs and document ingestion.** Both were first come, first served, so one workspace's backlog held up the rest. `20261230180000_workspaces_take_turns.sql` changes only the order. Proof on real PostgreSQL: `tests/db/test_workspaces_take_turns_pg.py`. Not applied to any managed database.
+- **A start by hand whose queue never answers.** The person got a plain error, which invited a second start. They now get the run, marked as not confirmed, and are told to check it before starting another. It is not run a second time. If it never reached the queue, nothing starts it: an admin cancels it, or stale-run recovery closes it when that is switched on. Both take its charge back (`20261229150000`). The Workflows list, workflow page and builder show this; Lite, operator actions and recommendations don't yet.
+- **The builder no longer says "Run failed" about a run still going after two minutes.** It says to check the run and gives its last status.
+- **Reject on the run page.** The person who asked for a Goal's run is no longer offered a rejection the server would refuse, and is told why. The server's rule is unchanged.
+
+**Browser coverage.** 36 journeys in `e2e/front-journey` were run by no check. `phone-approvals.yml` now runs them on desktop and phone sizes. They are simulated browsers, not devices.
+
+**DEC-009: a private way to follow one answer's timings, for Cesar to decide. Nothing is switched on.**
+
+The live answer path saves how long each stage took to `ai_pipeline_latency`: workspace, stage, milliseconds. Those rows can't be joined into one answer, because the path passes `message_id=None`. Document search and the older answer path can already save a message ID with their own timings; this note changes neither.
+
+- **Recommended:** a random ID made at the start of each turn and saved only on that turn's timing rows, in a column of its own. It is never derived from the message, person or conversation, and is not saved on any of them or written to logs. A row must never hold both this ID and a message ID, or the two would link. No text, name or conversation ID is added.
+- **How long:** 30 days, the shortest the cleanup allows for this table (`services/data_retention.py`). Today's setting is 365 days and covers several tables at once, so this table would need a setting of its own.
+- **What it can't do:** answer "why was this person's reply slow?" A message ID could, but it ties the timings to a stored conversation. That is the part that needs a privacy decision, so the live path keeps it empty.
+- **What remains:** a very precise time of day could still suggest which message a row belongs to. Saving the hour instead would remove that.
+
+**Independent review 161**, by a separate AI reviewer started by this session: first **REJECT**, because the new message promised that Gravitre would continue a run nothing continues; then **ACCEPT** once the words were corrected.
+
+**Speed on `44334de0`** (scorecard run 52936523328, stand-in models, one hosted machine; 164 of 164 answers good, none timed out). Medians, quiet then beside a busy workspace: useful first audio 0.071 and 0.101 s; the spoken plan's first words 2.303 and 2.409 s; approval to first action 0.074 and 0.086 s; first useful words of a Goal's status 0.077 and 0.122 s. For a question about a Goal and documents, the first words are the Goal's status; the part from the documents follows and finishes at 2.077 and 2.189 s.

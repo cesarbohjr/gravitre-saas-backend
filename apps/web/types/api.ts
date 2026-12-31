@@ -425,6 +425,8 @@ export interface Run {
   parameters?: Record<string, unknown>
   /** While a Goal run waits: whether Core would let the signed-in person approve it. `null`: not known. */
   viewerCanApprove?: boolean | null
+  /** False when Core would refuse a rejection from this person, who asked for the run. */
+  viewerCanReject?: boolean | null
   /** Why a run stopped short, when Core knows. Shown as written. */
   stopReason?: { reason: string; message: string } | null
   /** The goal's plan changed after this waiting run was made, so an approval can't start it. */
@@ -499,6 +501,9 @@ export interface ExecuteWorkflowResponse {
   status: string
   approval_required?: boolean
   queued?: boolean
+  /** False when the queue never said it had the run. `message` says what to do. */
+  start_confirmed?: boolean
+  message?: string
   steps?: Array<Record<string, unknown>>
   errors?: string[]
 }

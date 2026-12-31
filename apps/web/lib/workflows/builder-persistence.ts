@@ -149,6 +149,8 @@ export interface BuilderSaveResponse extends BuilderGraphResponse {
 
 export interface ExecuteResponse {
   run_id: string
+  /** What to do when the run's start isn't confirmed. */
+  unconfirmed?: string
   status:
     | "pending"
     | "running"
@@ -424,6 +426,7 @@ export async function executeWorkflow(
   return {
     run_id: runId,
     status: response.status as ExecuteResponse["status"],
+    unconfirmed: response.start_confirmed === false ? response.message : undefined,
     errors: Array.isArray(response.errors)
       ? response.errors.map((item) => String(item))
       : [],

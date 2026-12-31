@@ -110,7 +110,8 @@ export default function WorkflowDetailPage({ params }: { params: Promise<{ id: s
         throw new Error(
           "Couldn't confirm that the run started. Check run history before trying again.",
         )
-      toast.success("Run requested", {
+      if (result.start_confirmed === false) toast.warning("Start not confirmed", { description: result.message })
+      else toast.success("Run requested", {
         description: result.status
           ? runStatusLabel(result.status)
           : "Follow it in run history.",

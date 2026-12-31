@@ -175,7 +175,11 @@ function WorkflowFleet() {
     setBusy("run")
     try {
       const result = await workflowsApi.execute({ workflow_id: workflow.id })
-      toast.success(result?.approval_required ? `${workflow.name} is waiting for approval` : `${workflow.name} started`, {
+      if (result?.start_confirmed === false) toast.warning(`${workflow.name}: start not confirmed`, {
+        description: result.message,
+        action: { label: "Open run", onClick: () => router.push(`/runs/${result.run_id}`) },
+      })
+      else toast.success(result?.approval_required ? `${workflow.name} is waiting for approval` : `${workflow.name} started`, {
         description: result?.approval_required ? "It runs once someone approves it in Approvals." : result?.run_id ? "Follow it in Activity." : undefined,
         action: result?.run_id ? { label: "Open run", onClick: () => router.push(`/runs/${result.run_id}`) } : undefined,
       })

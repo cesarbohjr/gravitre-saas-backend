@@ -1,4 +1,4 @@
-# Twentieth build, 2026-12-31: the final M3 candidate. Every free check runs on this one build.
+# Twenty-first build, 2026-12-31: the final M3 candidate, with turns between workspaces. Every free check runs on it.
 # M3: two API servers on one database. Someone removed through one is refused by the other at once, also when the messenger
 # between them goes away and comes back, and neither server logs what people wrote. A run done by the separate worker reaches
 # each of its owner's devices once, and what is read or dismissed on one shows on the other. Disposable stack, no hosted service, no deployment.

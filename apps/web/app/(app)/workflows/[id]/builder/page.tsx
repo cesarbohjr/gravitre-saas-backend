@@ -4360,6 +4360,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
 
       const response = await executeWorkflow(id)
       setLastRunId(response.run_id)
+      if (response.unconfirmed) toast.warning("Start not confirmed", { description: response.unconfirmed })
 
       if (response.status === "pending_approval") {
         setIsExecuting(false)

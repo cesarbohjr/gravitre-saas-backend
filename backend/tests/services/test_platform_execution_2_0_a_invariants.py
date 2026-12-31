@@ -1,6 +1,7 @@
 """2.0-A cohesion invariants — compile/HMAC/lineage/Composer/time/projection."""
 from __future__ import annotations
 
+import inspect
 import ast
 from pathlib import Path
 from types import SimpleNamespace
@@ -177,7 +178,7 @@ def test_execute_task_streaming_does_not_shadow_asyncio_or_composer() -> None:
     """Greeting/operator typed chat must use module asyncio/composer (42fadd61)."""
     from app.operators.agent_intelligence import AgentIntelligence
 
-    names = AgentIntelligence.execute_task_streaming.__code__.co_varnames
+    names = inspect.unwrap(AgentIntelligence.execute_task_streaming).__code__.co_varnames
     assert "asyncio" not in names
     assert "compose_reply_events" not in names
 

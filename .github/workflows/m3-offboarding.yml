@@ -1,4 +1,4 @@
-# Twentieth build, 2026-12-31: the final M3 candidate. Every free check runs on this one build.
+# Twenty-first build, 2026-12-31: the final M3 candidate, with turns between workspaces. Every free check runs on it.
 # M3: an owner deletes a workspace that did real work. Only who did what may be left, for 90 days (a proposed default,
 # not a production policy). A backup from before is restored beside it and must not bring the workspace back.
 # Disposable stack, no hosted service.
