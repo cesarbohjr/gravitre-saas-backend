@@ -12,7 +12,7 @@ from tests.support.document_world import AGENT, ORG, OUTSIDER, QUERY
 AGENT_ROW = {"id": AGENT, "name": "Ledger", "department": "Finance", "config": {"include_department_rag": True}}
 
 
-@pytest.fixture(params=["with embeddings", "without embeddings"])
+@pytest.fixture
 def world(request, monkeypatch):
     return w.connect(monkeypatch, fallback=request.param == "without embeddings", environment="staging")
 
@@ -35,8 +35,6 @@ async def _chat(world: Any, _mp: Any, environment: str) -> Any:
 async def _agents_department(world: Any, _mp: Any, environment: str) -> Any:
     from app.services.unified_retrieval_service import RetrievalScopes
 
-    if world.fallback:
-        pytest.skip("this search is by meaning only")
     bundle = await world.unified.retrieve(org_id=ORG, query=QUERY, client=world, agent=AGENT_ROW, parameters={"include_department_rag": True},
                                           scopes=RetrievalScopes(knowledge=False, org_context=False, agent_memory=True), user_id=OUTSIDER, environment_name=environment)
     return bundle.model_dump_json()
@@ -70,7 +68,10 @@ ASKED = {
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("asked", list(ASKED))
+@pytest.mark.parametrize("world, asked", [
+    (how, asked) for how in ("with embeddings", "without embeddings") for asked in ASKED
+    if (how, asked) != ("without embeddings", "an agent's department search")  # That search is by meaning only.
+], indirect=["world"])
 async def test_from_staging_and_from_production(world, monkeypatch, asked):
     assert "shared" in w.found_in(await ASKED[asked](world, monkeypatch, "staging"))
     assert w.found_in(await ASKED[asked](world, monkeypatch, "production")) == []

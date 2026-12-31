@@ -1,4 +1,4 @@
-# Twenty-second build, second try of its test: recorded also has a slow, uneven connection. The app is the same as 5c6839c1.
+# On the build whose document search looks where the app saves documents (application code as f210f492).
 # Twenty-first build, 2026-12-31: the final M3 candidate, with turns between workspaces. Every free check runs on it.
 # DEC-015 and DEC-016: a signed-in person talks on the real website to the real API, loses the network and comes back, and the
 # website's own Voice route passes on their turn and refuses others. Stand-in speech, disposable stack, no hosted service.
