@@ -35,8 +35,10 @@ from pipecat.utils.text.base_text_aggregator import AggregationType
 
 from app.auth.dependencies import _OrgContextForbidden
 from app.core.logging import get_logger
+from app.services.approval_expectation import from_other_environment
 from app.services.conversation_tier import should_acknowledge_turn
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
+from app.services.spoken_write_approval import is_unfinished
 from app.services.pipecat_voice.backchannel_classifier import (
     InterruptIntent,
     classify_interrupt_intent,
@@ -407,12 +409,13 @@ def withdraw_unclaimed_pending_write(state: dict[str, Any]) -> dict[str, Any] | 
     "Cancel it" said over the reply must also withdraw a write that was
     waiting for approval or details; otherwise a later "yes" approves the
     draft the user just heard cancelled. A write already claimed for
-    execution is left to finish and record its outcome.
+    execution is left to finish and record its outcome, and so is one waiting
+    in another environment: it can only be dropped from there.
     """
     pending = state.get("pending_task") if isinstance(state.get("pending_task"), dict) else None
     if not pending or pending.get("execution_claim_id"):
         return None
-    if str(pending.get("status") or "") not in _WITHDRAWABLE_STATUSES:
+    if str(pending.get("status") or "") not in _WITHDRAWABLE_STATUSES or from_other_environment(pending):
         return None
     return {
         "current_plan": None,
@@ -434,6 +437,8 @@ def draft_identity(state: dict[str, Any]) -> str:
 
 
 _WITHDRAW_FAILED = "_withdraw_failed"
+_WAITS_ELSEWHERE = "_waits_elsewhere"
+WAITS_ELSEWHERE_LINE = "What's waiting in your other environment is still there. Switch back to that environment to cancel it."
 
 
 def _withdrawn_write_line(pending: dict[str, Any]) -> str:
@@ -509,6 +514,7 @@ class GravitreCognitiveLLMService(LLMService):
         conversation_id: str | None = None,
         speculative_coordinator: SpeculativeGenerationCoordinator | None = None,
         require_history_access: Callable[[], Awaitable[None]] | None = None,
+        environment_name: str = "production",
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -521,6 +527,7 @@ class GravitreCognitiveLLMService(LLMService):
         self._user_id = user_id
         self._agent = agent
         self._conversation_id = conversation_id
+        self._environment_name = environment_name
         # Voice-SLO follow-up (2026-09-05): shared with SpeculativePrefetchProcessor
         # via pipeline.py so a speculative run started on probable-EOT can be
         # adopted here at confirmed end-of-turn instead of re-running the call.
@@ -715,6 +722,7 @@ class GravitreCognitiveLLMService(LLMService):
                             user_id=self._user_id,
                             agent_id=agent_id,
                             query=user_text,
+                            environment_name=self._environment_name,
                         )
                     except Exception as exc:  # noqa: BLE001 - never make Talk unavailable
                         logger.warning("pipecat_base_prompt_build_failed org_id=%s err=%s", self._org_id, exc)
@@ -1335,6 +1343,7 @@ class GravitreCognitiveLLMService(LLMService):
         """
         from app.services.pipecat_voice.speculative_generation import load_revision_task_state
         from app.services.pipecat_voice.voice_connection_recovery import (
+            PENDING,
             UNDELIVERED_KEY,
             classify_recovery,
             recovery_line,
@@ -1360,6 +1369,8 @@ class GravitreCognitiveLLMService(LLMService):
         )
         if not outcome.should_announce:
             return
+        if outcome.kind == PENDING and from_other_environment(state.get("pending_task")):
+            return  # It can't be approved here, so don't ask for a yes.
         line = recovery_line(outcome)
         if not line:
             return
@@ -1906,6 +1917,7 @@ class GravitreCognitiveLLMService(LLMService):
                 settings=self._app_settings,
                 org_id=self._org_id,
                 user_id=self._user_id,
+                environment_name=self._environment_name,
                 query=user_text,
                 agent_id=str((self._agent or {}).get("id") or "") or None,
                 conversation_history=history or None,
@@ -1923,6 +1935,7 @@ class GravitreCognitiveLLMService(LLMService):
                 settings=self._app_settings,
                 org_id=self._org_id,
                 user_id=self._user_id,
+                environment_name=self._environment_name,
                 query=user_text,
                 agent_id=str((self._agent or {}).get("id") or "") or None,
                 conversation_history=compact_history(history) or None,
@@ -3212,6 +3225,7 @@ class GravitreCognitiveLLMService(LLMService):
                         settings=self._app_settings,
                         org_id=self._org_id,
                         user_id=self._user_id,
+                        environment_name=self._environment_name,
                         query=question,
                         agent_id=str((self._agent or {}).get("id") or "") or None,
                         conversation_history=history or None,
@@ -3524,6 +3538,8 @@ class GravitreCognitiveLLMService(LLMService):
         if withdrawn is not None and withdrawn.get(_WITHDRAW_FAILED):
             approval_status = "I couldn't confirm whether a pending approval was withdrawn."
             report = f"{report} {approval_status}" if completed or unconfirmed or blocked else approval_status
+        elif withdrawn is not None and withdrawn.get(_WAITS_ELSEWHERE):
+            report = f"{report} {WAITS_ELSEWHERE_LINE}"
         elif withdrawn is not None:
             report = f"{report} {_withdrawn_write_line(withdrawn)}"
         if withdrawn is not None:
@@ -3599,8 +3615,11 @@ class GravitreCognitiveLLMService(LLMService):
 
         def build(state: dict[str, Any]) -> dict[str, Any] | None:
             patch = withdraw_unclaimed_pending_write(state) if only is None or draft_identity(state) in only else None
+            waiting = state.get("pending_task")
             if patch is not None:
-                dropped.update(state.get("pending_task") or {})
+                dropped.update(waiting or {})
+            elif from_other_environment(waiting) and is_unfinished(waiting):
+                dropped[_WAITS_ELSEWHERE] = True
             return patch
 
         last_exc: Exception | None = None
@@ -3620,6 +3639,8 @@ class GravitreCognitiveLLMService(LLMService):
             )
             # Never "cancelled" while the draft may still be approvable (OC-3).
             return {_WITHDRAW_FAILED: True}
+        if dropped.get(_WAITS_ELSEWHERE):
+            return dropped
         if dropped:
             logger.info("pipecat_voice_task_cancel_withdrew_pending org_id=%s", self._org_id)
         return dropped or None

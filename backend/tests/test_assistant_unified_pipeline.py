@@ -109,6 +109,84 @@ async def test_chat_endpoint_uses_agent_intelligence_streaming(async_client, mon
     assert "data: [DONE]" in body
 
 
+@pytest.mark.parametrize("before", [{}, {"environment_name": "production", "clarified_params": {"goal": "check ads"}}])
+async def test_what_a_message_brings_is_kept_for_the_environment_it_was_sent_in(async_client, monkeypatch, before):
+    """The file and address in the first message after a switch are still there for the next one, and on the page that reads them back."""
+    from types import SimpleNamespace
+
+    from app.services import connected_files_service, conversation_state_service
+    from app.services.parameter_ledger import get_ledger
+    from tests.services.fake_supabase_db import FakeSupabaseDB
+
+    conversation = "00000000-0000-4000-8000-000000000001"
+    db = FakeSupabaseDB()
+    db.tables["conversations"] = [{"id": conversation, "org_id": "org-1", "user_id": "user-1", "task_state": before}]
+    service = conversation_state_service.ConversationStateService(SimpleNamespace())
+    monkeypatch.setattr(conversation_state_service, "get_supabase_client", lambda *_a: db)
+    monkeypatch.setattr(assistant_module, "get_supabase_client", lambda *_a: db)
+    monkeypatch.setattr(assistant_module, "get_conversation_state_service", lambda *_a: service)
+    monkeypatch.setattr(conversation_state_service, "get_conversation_state_service", lambda *_a: service)
+    monkeypatch.setattr(connected_files_service, "prefetch_connected_file_attachments",
+                        AsyncMock(return_value=([{"file_id": "F1", "name": "Late orders", "vendor": "google_drive"}], "")))
+    _authenticate()
+    _mock_prepare_stream(monkeypatch)
+    read = []
+
+    async def turn(**kwargs):
+        from app.services.approval_expectation import bind_environment
+
+        with bind_environment(kwargs["environment_name"]):  # As the real turn is.
+            state = await service.get_task_state(conversation, "org-1")
+            await service.update_task_state(conversation, "org-1", {"preferred_tone": "brief"})
+        read.append((state["clarified_params"], get_ledger(state).get("file_id")))
+        async for event in _fake_stream():
+            yield event
+
+    monkeypatch.setattr(assistant_module, "get_agent_intelligence", lambda: MagicMock(execute_task_streaming=turn))
+    staging = {"Authorization": "Bearer token", "x-environment": "staging"}
+    for said, files in (("Look at this file for alex@example.com", [{"vendor": "google_drive", "file_id": "F1", "name": "Late orders"}]), ("Open that file", [])):
+        resp = await async_client.post("/api/assistant/chat", headers=staging, json={
+            "messages": [{"role": "user", "content": said}], "org_id": "org-1", "tools": [], "conversation_id": conversation, "connected_file_refs": files})
+        assert resp.status_code == 200
+    assert [params for params, _ in read] == [{}, {}]
+    assert all("F1" in str(slot) for _, slot in read), read
+    path = f"/api/assistant/conversation/{conversation}/state"
+    shown = (await async_client.get(path, headers=staging)).json()["task_state"]
+    assert len(shown["recent_user_messages"]) == 2 and "F1" in str(shown["parameter_ledger"])
+    assert "F1" not in str((await async_client.get(path, headers={"Authorization": "Bearer token"})).json()["task_state"])
+
+
+async def test_continue_takes_up_only_what_was_stopped_in_the_same_environment(async_client, monkeypatch):
+    from app.services import chat_interrupt_resume_service as stopped
+
+    monkeypatch.setattr(stopped, "get_redis_client", lambda *_a: None)
+    _authenticate()
+    _mock_prepare_stream(monkeypatch)
+    asked = []
+
+    async def turn(**kwargs):
+        asked.append(str(kwargs))
+        async for event in _fake_stream():
+            yield event
+
+    monkeypatch.setattr(assistant_module, "get_agent_intelligence", lambda: MagicMock(execute_task_streaming=turn))
+    conversation = "00000000-0000-4000-8000-000000000001"
+    for here in ("production", "staging"):
+        stopped.reset_local_interrupts_for_tests()
+        stopped.store_interrupted_turn("org-1", conversation, user_text="Update the Acme deal", assistant_text="", environment_name="staging",
+                                       extra={"parameter_ledger": {"deal_id": "staging-deal-77"}})
+        resp = await async_client.post("/api/assistant/chat", headers={"Authorization": "Bearer token", "x-environment": here}, json={
+            "messages": [{"role": "user", "content": "continue"}], "org_id": "org-1", "tools": [], "conversation_id": conversation})
+        assert resp.status_code == 200
+    in_production, in_staging = asked
+    assert "Acme" not in in_production and "staging-deal-77" not in in_production
+    assert "Acme" in in_staging and "staging-deal-77" in in_staging
+    # One stopped before the mark is Production's.
+    stopped.store_interrupted_turn("org-1", conversation, user_text="Old", assistant_text="")
+    assert stopped.load_interrupted_turn("org-1", conversation) and not stopped.load_interrupted_turn("org-1", conversation, environment_name="staging")
+    stopped.reset_local_interrupts_for_tests()
+
+
 def test_standard_mode_includes_web_search_tool():
     tools = resolve_assistant_tool_names("standard", None)
     assert "search_web" in tools

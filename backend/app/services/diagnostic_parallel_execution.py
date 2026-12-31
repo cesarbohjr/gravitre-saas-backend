@@ -10,6 +10,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.connectors.action_catalog.f1_read_slice import catalog_action_key, is_f1_read_action
+from app.services.approval_expectation import current_environment
 from app.services.clarification_policy import format_not_connected_message
 from app.services.connector_semantic_registry import connector_display_name
 from app.services.execution_plan_service import (
@@ -339,7 +340,7 @@ async def try_diagnostic_parallel_read_turn(
         client=client,
         org_id=org_id,
         actor_id=actor_id,
-        environment_name="production",
+        environment_name=current_environment(),
         cognitive_invoke=True,
         plan_id=plan.plan_id,
         capability_id=plan.capability_id,

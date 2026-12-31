@@ -1244,6 +1244,7 @@ class AgentStepHandler(StepHandler):
                 parameters=context.parameters,
                 step_outputs=context.step_outputs,
                 client=context.client,
+                environment_name=context.environment_name,
             )
         )
         for part in ("source_output", "receiver_output"):

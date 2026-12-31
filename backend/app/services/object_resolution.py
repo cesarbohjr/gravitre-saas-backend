@@ -31,6 +31,7 @@ from email.utils import getaddresses
 from typing import Any, Literal
 
 from app.core.logging import get_logger
+from app.services.approval_expectation import current_environment
 
 logger = get_logger(__name__)
 
@@ -262,9 +263,9 @@ def connected_accounts(
     org_id: str,
     vendor: str,
     *,
-    environment_name: str = "production",
+    environment_name: str | None = None,
 ) -> list[Account]:
-    """Usable rows for ``vendor``, most recently updated first.
+    """Usable rows for ``vendor`` in this environment, most recently updated first.
 
     That order is the one ``get_connector_by_type`` uses, so the first row is
     the account a send goes from when none is named.
@@ -277,7 +278,7 @@ def connected_accounts(
         keys = set(connector_type_lookup_keys(vendor))
         rows = [
             r
-            for r in list_connectors(client, org_id, environment_name)
+            for r in list_connectors(client, org_id, environment_name or current_environment())
             if str(r.get("type") or "").lower() in keys
             and str(r.get("status") or "").lower() in ACTIVE_CONNECTOR_STATUSES
         ]
@@ -573,7 +574,7 @@ class _Reads:
             client=client,
             org_id=org_id,
             actor_id=attributable_read_actor_id(user_id) or "object-resolution",
-            environment_name="production",
+            environment_name=current_environment(),
             conversation_id=conversation_id or None,
         )
         self.calls = 0

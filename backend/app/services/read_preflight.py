@@ -19,6 +19,7 @@ from app.connectors.action_catalog.models import ActionSpec, ParameterSourceRule
 from app.connectors.action_catalog.registry import get_action_spec
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.approval_expectation import current_environment
 from app.services.canonical_time_resolver import TimeWindow, resolve_time_window, time_window_from_mapping
 from app.services.connector_resource_resolver import ResourceResolution, resolve_resource
 from app.services.domain_property_binding import match_resource_to_domain
@@ -196,7 +197,7 @@ def business_identity_from_context(context: dict[str, Any] | None) -> dict[str, 
         context=ctx,
         user_message=str(ctx.get("user_message") or ctx.get("message") or ""),
         client=ctx.get("client"),
-        environment_name=str(ctx.get("environment_name") or "production"),
+        environment_name=str(ctx.get("environment_name") or current_environment()),
     )
 
 
@@ -622,7 +623,7 @@ def preflight_read_action(
             org_id=org_id,
             settings=settings,
             resource_type=resource_type,
-            environment_name=str(ctx.get("environment_name") or "production"),
+            environment_name=str(ctx.get("environment_name") or current_environment()),
             conversation_context=conversation_context,
             connector_row=connector_row,
         )

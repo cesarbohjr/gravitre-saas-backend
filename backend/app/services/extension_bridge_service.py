@@ -13,6 +13,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from app.core.logging import get_logger
+from app.services.approval_expectation import environment_refusal
 from app.services.approval_notices import no_longer_waiting
 from app.services.catalog_write_authority import invoke_action_requires_write_approval
 from app.services.tool_service import invoke_tool, list_registered_actions
@@ -631,6 +632,7 @@ def _stage_extension_write_confirmation(
     action: str,
     params: dict[str, Any],
     page_url: str | None,
+    environment_name: str,
 ) -> dict[str, Any]:
     """Persist awaiting_confirm like chat pending_task — server-issued token only."""
     import secrets
@@ -649,6 +651,7 @@ def _stage_extension_write_confirmation(
         "page_url": page_url,
         "requires_approval": needs_approval,
         "source": "browser_extension",
+        "environment_name": environment_name,
     }
     row = create_contract_approval(
         client,
@@ -1094,6 +1097,9 @@ def _execute_approved_extension_row(
 ) -> dict[str, Any]:
     """Consume the staged approval once, then run it as the person who proposed it."""
     prior_context = row.get("context") if isinstance(row.get("context"), dict) else {}
+    refusal = environment_refusal(prior_context.get("environment_name"), ctx.environment_name, decision="approve")
+    if refusal:
+        raise ValueError(refusal)
     _consume_extension_pending_confirm(
         ctx.client,
         org_id=org_id,
@@ -1169,6 +1175,9 @@ def decide_extension_approval(
             ctx, row=row, pending=pending, org_id=org_id, requester_id=requester_id, reviewer_id=reviewer_id
         )
     context = safe_normalize_stored_dict(row, key="context")
+    refusal = environment_refusal(context.get("environment_name"), ctx.environment_name, decision="reject")
+    if refusal:
+        raise ValueError(refusal)
     context["status"] = "rejected"
     context.pop("confirmation_token", None)
     now = datetime.now(timezone.utc).isoformat()
@@ -1243,6 +1252,7 @@ def execute_extension_action(
             action=action,
             params=params,
             page_url=page_url,
+            environment_name=ctx.environment_name,
         )
 
     # Reads only (rare via this endpoint — enrich is the normal read path).
@@ -1380,6 +1390,7 @@ def stage_extension_workflow_execute(
         "page_url": page_url,
         "progress_steps": progress,
         "source": "browser_extension",
+        "environment_name": environment_name,
         "dialogueMode": "confirm",
     }
     row = create_contract_approval(

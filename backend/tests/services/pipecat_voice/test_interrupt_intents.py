@@ -679,6 +679,29 @@ def test_cancel_it_over_the_approval_prompt_withdraws_the_draft(status: str) -> 
     assert "Nothing had been sent" in report and "dropped the email" in report
 
 
+@pytest.mark.parametrize("here", ["production", "staging"])
+def test_cancel_it_leaves_what_waits_in_another_environment_and_says_so(here: str) -> None:
+    from app.services.approval_expectation import bind_environment
+
+    h = _Harness(True, conversation_id=CONV)
+    staged = _staged_email("awaiting_confirm", environment_name="staging")
+    state = _FakeStateService(dict(staged))
+
+    async def _script() -> None:
+        await h.barge_in_during("email Sarah the deck")
+        await h.turn("email Sarah the deck", "cancel it")
+
+    with patch(
+        "app.services.conversation_state_service.get_conversation_state_service", return_value=state
+    ), bind_environment(here):
+        h.run(_script)
+    report = h.spoken_client_text()
+    if here == "production":
+        assert state.state == staged and "waiting in your other environment is still there" in report and "dropped" not in report
+    else:
+        assert state.state["pending_task"] is None and "dropped the email" in report
+
+
 def test_cancel_it_leaves_a_write_already_claimed_for_execution() -> None:
     from app.services.pipecat_voice.cognitive_llm import withdraw_unclaimed_pending_write
 

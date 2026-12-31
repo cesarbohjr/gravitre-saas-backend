@@ -8,6 +8,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.approval_expectation import OTHER_ENVIRONMENT_MESSAGE, bound_environment, from_other_environment
 from app.services.artifact_registry_service import serialize_execution_result
 from app.services.chat_action_mapper import get_chat_action_mapper
 from app.services.chat_connector_models import ConnectorActionPlan
@@ -1340,6 +1341,19 @@ class ChatOrchestrationService:
             "pending_task": self._pending_task_payload(refreshed),
         }
 
+    @staticmethod
+    def _prepared_elsewhere(conversation_id: str, task_state: dict[str, Any]) -> dict[str, Any] | None:
+        """A plan made in another environment never runs in this one."""
+        if not from_other_environment(task_state.get("pending_task")):
+            return None
+        logger.info("chat_plan_refused_other_environment conversation_id=%s", conversation_id)
+        return {
+            "stop_pipeline": True,
+            "dialogue_mode": "answer",
+            "message": OTHER_ENVIRONMENT_MESSAGE,
+            "task_state": task_state,
+        }
+
     async def _start_execution(
         self,
         *,
@@ -1351,6 +1365,9 @@ class ChatOrchestrationService:
         client: Any,
         environment_name: str = "production",
     ) -> dict[str, Any]:
+        refused = self._prepared_elsewhere(conversation_id, task_state)
+        if refused is not None:
+            return refused
         params = safe_normalize_stored_dict(task_state, key="clarified_params")
         steps = [OrchestrationStep.from_dict(item) for item in params.get("steps") or []]
         if not steps:
@@ -1428,6 +1445,9 @@ class ChatOrchestrationService:
         client: Any,
         environment_name: str = "production",
     ) -> dict[str, Any]:
+        refused = self._prepared_elsewhere(conversation_id, task_state)
+        if refused is not None:
+            return refused
         params = safe_normalize_stored_dict(task_state, key="clarified_params")
         idx = int(params.get("current_step_index") or 0)
         steps = [OrchestrationStep.from_dict(item) for item in params.get("steps") or []]
@@ -1452,6 +1472,7 @@ class ChatOrchestrationService:
                 task_state=refreshed,
                 classification=classification,
                 client=client,
+                environment_name=environment_name,
             )
 
         plan = self._enrich_plan_with_context(step.plan, params.get("step_results") or [])
@@ -1549,6 +1570,7 @@ class ChatOrchestrationService:
                     "type": "connector_orchestration",
                     "status": "running",
                     "params": params,
+                    **({} if result.success else {"step_failed": True}),
                 },
                 **session_updates,
             },
@@ -1688,6 +1710,11 @@ class ChatOrchestrationService:
                 )
                 params["step_results"] = step_results
                 params["current_step_index"] = step_idx + 1
+                await self._state.update_task_state_from(
+                    conversation_id,
+                    org_id,
+                    lambda state: {"pending_task": {**state["pending_task"], "step_failed": True}} if state.get("pending_task") else None,
+                )
                 return {
                     "params": params,
                     "return_turn": {
@@ -1946,6 +1973,7 @@ class ChatOrchestrationService:
                     conversation_id=conversation_id,
                     goal=str(params.get("goal") or "Chat orchestration"),
                     steps=steps_for_run,
+                    environment_name=bound_environment() or "production",
                 )
                 if late_run_id:
                     run_id = late_run_id

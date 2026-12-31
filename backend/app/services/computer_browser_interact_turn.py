@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.services.approval_expectation import current_environment
 from app.services.conversational_execution_service import CONFIRM_PATTERN
 from app.services.execution_plan_service import (
     ExecutionPlan,
@@ -328,7 +329,7 @@ def _compile_interact(
         client=client,
         org_id=org_id,
         actor_id=actor_id,
-        environment_name="production",
+        environment_name=current_environment(),
         cognitive_invoke=True,
         plan_id=plan.plan_id,
         capability_id=plan.capability_id,
@@ -440,7 +441,7 @@ async def _execute_confirmed_interact(
         client=client,
         org_id=org_id,
         actor_id=actor_id,
-        environment_name="production",
+        environment_name=current_environment(),
         cognitive_invoke=True,
         plan_id=proof.plan_id,
         capability_id=proof.capability_id,

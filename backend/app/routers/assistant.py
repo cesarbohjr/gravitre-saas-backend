@@ -640,7 +640,7 @@ def _build_assistant_system_prompt(
     if agent_id:
         from app.operators.agent_intelligence import resolve_agent_record
 
-        agent = resolve_agent_record(client, org_id, agent_id)
+        agent = resolve_agent_record(client, org_id, agent_id, environment_name=environment_name)
         if agent and (query or "").strip():
             try:
                 from app.services.agent_memory_service import (
@@ -1101,6 +1101,7 @@ def _build_stream(
                 user_text=user_text,
                 assistant_text=assistant_text,
                 settings=settings,
+                environment_name=environment_name,
                 extra={
                     "tool_names": seen_tool_names
                     or [
@@ -1213,7 +1214,7 @@ def _build_stream(
         if not spoken_mode and may_be_said_again(complete.tool_results if complete else None):
             from app.services.intent_gateway import response_cache_put
 
-            response_cache_put(org_id, conversation_id, user_text, assistant_text, suggestions, user_id=user_id)
+            response_cache_put(org_id, conversation_id, user_text, assistant_text, suggestions, user_id=user_id, environment_name=environment_name)
 
         elapsed_ms = int((time.monotonic() - start_ms) * 1000)
         perf.stop("total_response")
@@ -1583,7 +1584,10 @@ async def assistant_chat(
                 user_id=user_id,
             )
         )
-        ledger_task = _background(_ingest_turn_ledger(conv_id, row_task))
+        from app.services.approval_expectation import bind_environment
+
+        with bind_environment(environment_name):  # Saved before the turn, into the notes the turn will read.
+            ledger_task = _background(_ingest_turn_ledger(conv_id, row_task))
         try:
             conv_id = await row_task
             attachment_prompt = await ledger_task
@@ -1635,7 +1639,7 @@ async def assistant_chat(
     # ensure_owned_conversation returns the id it is given, so the interrupted
     # turn is read for that id without waiting for it.
     interrupt_task = _background(
-        run_io(load_interrupted_turn, org_id, requested_conversation_id, settings=settings)
+        run_io(load_interrupted_turn, org_id, requested_conversation_id, settings=settings, environment_name=environment_name)
     )
     persona_task = _background(_load_preferred_persona())
     guard_task: asyncio.Future[None] | None = None
@@ -2024,6 +2028,7 @@ async def get_conversation_task_state(
     conversation_id: str,
     current_user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
     if not org_id:
@@ -2042,7 +2047,10 @@ async def get_conversation_task_state(
     )
     if not owned.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
-    state = await get_conversation_state_service(settings).get_task_state(conversation_id, org_id, client=client)
+    from app.services.approval_expectation import bind_environment
+
+    with bind_environment(environment_name):
+        state = await get_conversation_state_service(settings).get_task_state(conversation_id, org_id, client=client)
     from app.services.durable_work_session import reconstruct_execution_result
 
     return {
@@ -2072,7 +2080,22 @@ async def execute_conversation_task(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     if not body.confirm:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Confirmation required")
+    from app.services.approval_expectation import bind_environment
 
+    with bind_environment(environment_name):
+        return await _approve_what_is_waiting(
+            conversation_id, body.pending_action_id, str(current_user.get("user_id") or ""), org_id, environment_name, settings
+        )
+
+
+async def _approve_what_is_waiting(
+    conversation_id: str,
+    pending_action_id: str | None,
+    user_id: str,
+    org_id: str,
+    environment_name: str,
+    settings: Settings,
+) -> dict[str, Any]:
     from app.services.conversational_execution_service import get_conversational_execution_service
     from app.services.chat_connector_execution_service import get_chat_connector_execution_service
     from app.services.chat_orchestration_service import get_chat_orchestration_service
@@ -2084,14 +2107,13 @@ async def execute_conversation_task(
         .select("id")
         .eq("id", conversation_id)
         .eq("org_id", org_id)
-        .eq("user_id", str(current_user.get("user_id") or ""))
+        .eq("user_id", user_id)
         .limit(1)
         .execute()
     )
     if not owned.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
-    user_id = str(current_user.get("user_id") or "")
     state_service = get_conversation_state_service(settings)
     task_state = await state_service.get_task_state(conversation_id, org_id, client=client)
     pending = task_state.get("pending_task") if isinstance(task_state.get("pending_task"), dict) else {}
@@ -2104,7 +2126,7 @@ async def execute_conversation_task(
 
     # C04 a1: a confirm acts only on the proposal it names, and never after the
     # proposal expired. Refused before any approval check or invoke.
-    refusal = confirm_target_refusal(pending, body.pending_action_id)
+    refusal = confirm_target_refusal(pending, pending_action_id)
     if refusal:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

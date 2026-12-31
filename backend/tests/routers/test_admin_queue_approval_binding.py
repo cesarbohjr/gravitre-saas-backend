@@ -173,6 +173,33 @@ def test_admin_approval_executes_once_and_is_audited(api):
     assert api.execute.await_count == 1
 
 
+@pytest.mark.parametrize("asked_in, approver_in, runs", [("staging", "production", 0), (None, "staging", 0), ("staging", "staging", 1), ("default", "production", 1)])
+def test_a_write_is_approved_only_in_the_environment_it_was_asked_for_in(api, asked_in, approver_in, runs):
+    row = _row()
+    if asked_in:  # Rows from before this was recorded are Production's.
+        row["context"]["environment_name"] = asked_in
+    _use(api, [row])
+    app.dependency_overrides[get_environment_context] = lambda: approver_in
+    resp = TestClient(app).post(f"/api/approvals/{row['id']}/approve", json={})
+    assert resp.status_code == (200 if runs else 409) and api.execute.await_count == runs
+    assert row["status"] == ("approved" if runs else "pending")
+    if runs:
+        assert api.execute.await_args.kwargs["environment_name"] == approver_in
+
+
+@pytest.mark.parametrize("asked_in, rejected_in, done", [("staging", "production", False), (None, "staging", False), ("staging", "staging", True)])
+def test_a_write_is_rejected_only_in_the_environment_it_was_asked_for_in(api, asked_in, rejected_in, done):
+    row = _row()
+    if asked_in:
+        row["context"]["environment_name"] = asked_in
+    _use(api, [row])
+    api.monkeypatch.setattr(workflows_module, "no_longer_waiting", lambda *_a, **_k: None)
+    app.dependency_overrides[get_environment_context] = lambda: rejected_in
+    resp = TestClient(app).post(f"/api/approvals/{row['id']}/reject", json={})
+    assert resp.status_code == (200 if done else 409), resp.text
+    assert row["status"] == ("rejected" if done else "pending") and bool(row["reviewed_at"]) is done
+
+
 def test_claimed_row_is_not_executed_again(api):
     row = _row()
     row["reviewed_at"] = "2026-10-13T00:00:00Z"  # another approver's claim in flight

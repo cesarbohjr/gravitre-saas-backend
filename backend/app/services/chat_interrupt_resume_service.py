@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.connectors.constants import normalize_environment_name
 from app.core.logging import get_logger
 from app.core.redis_client import get_redis_client
 
@@ -92,6 +93,7 @@ def store_interrupted_turn(
     assistant_text: str,
     settings: Settings | None = None,
     extra: dict[str, Any] | None = None,
+    environment_name: str | None = None,
 ) -> bool:
     oid = (org_id or "").strip()
     cid = (conversation_id or "").strip() if conversation_id else ""
@@ -103,6 +105,7 @@ def store_interrupted_turn(
         "user_text": (user_text or "").strip(),
         "assistant_text": (assistant_text or "").strip(),
         "interrupted": True,
+        "environment_name": normalize_environment_name(environment_name),
     }
     sanitized = sanitize_interrupt_extra(extra)
     if sanitized:
@@ -126,7 +129,16 @@ def load_interrupted_turn(
     conversation_id: str | None,
     *,
     settings: Settings | None = None,
+    environment_name: str | None = None,
 ) -> dict[str, Any] | None:
+    """What was stopped in this environment. Its request and details aren't taken up in another; unmarked is Production."""
+    stopped = _stopped_turn(org_id, conversation_id, settings=settings)
+    if stopped and normalize_environment_name(stopped.get("environment_name")) != normalize_environment_name(environment_name):
+        return None
+    return stopped
+
+
+def _stopped_turn(org_id: str, conversation_id: str | None, *, settings: Settings | None) -> dict[str, Any] | None:
     oid = (org_id or "").strip()
     cid = (conversation_id or "").strip() if conversation_id else ""
     if not oid or not cid:

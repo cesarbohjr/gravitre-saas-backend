@@ -53,6 +53,21 @@ def test_approval_appears_in_queue(mock_client, _mock_counts):
     assert approvals[0]["title"] == "Weekly report"
 
 
+@patch("app.routers.workflows.get_approval_counts", return_value=(0, False))
+@patch("app.routers.workflows.get_supabase_client")
+def test_a_queued_write_shows_the_environment_it_is_for(mock_client, _mock_counts):
+    """Not the one it is looked at from, where it can't be approved."""
+    asked = {"a-1": "staging", "a-2": None, "a-3": "default"}
+    rows = [{"id": key, "type": "connector_chat", "status": "pending", "requested_at": "2026-06-07T10:00:00+00:00",
+             "context": {"environment_name": where} if where else {}} for key, where in asked.items()]
+    mock_client.return_value = table_client({"workflow_runs": chain_mock(data=[]), "approvals": chain_mock(data=rows)})
+    with _approvals_mocks():
+        authenticate()
+        response = client.get("/api/approvals")
+    shown = {item["id"]: item["environment"] for item in response.json()["approvals"]}
+    assert shown == {"a-1": "staging", "a-2": "production", "a-3": "production"}
+
+
 @patch("app.routers.workflows.approve_run")
 @patch("app.routers.workflows.get_supabase_client")
 def test_approve_changes_status(mock_client, mock_approve):

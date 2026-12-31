@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.approval_expectation import current_environment
 from app.services.parameter_ledger import (
     extract_complete_emails,
     get_ledger,
@@ -556,7 +557,7 @@ async def change_goal_to_start(
     if not _ASKS_TO_START_RE.search(message) or _STOPS_RE.search(message) or _ASKS_ABOUT_RE.search(message):
         return None
     params = safe_normalize_stored_dict(pending, key="params")
-    environment = str(params.get("environment_name") or "production")
+    environment = str(params.get("environment_name") or current_environment())
     goal = await run_io(lambda: resolve_goal_to_start(
         client, org_id=org_id, environment_name=environment, actor_id=user_id, query=message))
     if goal.get("objectiveId") and str(goal["objectiveId"]) == str(params.get("objective_id")):

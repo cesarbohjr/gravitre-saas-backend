@@ -354,8 +354,8 @@ def _staged_row(**over):
     return row
 
 
-def _ctx_with(row):
-    ctx = MagicMock()
+def _ctx_with(row, environment="production"):
+    ctx = MagicMock(environment_name=environment)
     ctx.client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [row]
     return ctx
 
@@ -393,7 +393,7 @@ def test_a_rejection_that_lost_to_an_approval_says_so():
         def execute(self):
             return MagicMock(data=[] if self.saving else [_staged_row()])
 
-    ctx = MagicMock()
+    ctx = MagicMock(environment_name="production")
     ctx.client.table.side_effect = lambda _name: Approvals()
     with pytest.raises(ValueError, match="already resolved"):
         decide_extension_approval(ctx, org_id="org-1", approval_id="appr-1", reviewer_id="admin-9", reviewer_is_admin=True, approve=False)
@@ -503,3 +503,57 @@ async def test_extension_chat_ignores_an_agent_from_another_org():
 
     assert captured.get("agent_id") is None
     chain.update.assert_not_called()
+
+
+@pytest.mark.parametrize("asked_in, decided_in, allowed", [
+    ("staging", "production", False), ("staging", "staging", True), (None, "staging", False), (None, "production", True)])
+@pytest.mark.parametrize("how", ["approve", "reject", "token"])
+@patch("app.services.extension_bridge_service._run_confirmed_extension_action", return_value={"success": True})
+@patch("app.services.extension_bridge_service._consume_extension_pending_confirm")
+def test_a_write_is_decided_only_in_the_environment_it_was_asked_for_in(mock_consume, mock_run, how, asked_in, decided_in, allowed):
+    """From the Approvals page or the extension's own button."""
+    from app.services import extension_bridge_service as bridge
+
+    row = _staged_row()
+    if asked_in:  # Rows from before this was recorded are Production's.
+        row["context"]["environment_name"] = asked_in
+    ctx = _ctx_with(row, decided_in)
+
+    def decide():
+        if how == "token":
+            with patch.object(bridge, "_load_extension_pending_confirm", return_value=(row, bridge._pending_from_extension_row(row))):
+                return execute_extension_action(
+                    ctx, org_id="org-1", user_id="user-1", action=None, params={}, page_url=None, confirmation_token="tok")
+        return bridge.decide_extension_approval(
+            ctx, org_id="org-1", approval_id="appr-1", reviewer_id="user-1", reviewer_is_admin=False, approve=how == "approve")
+
+    if allowed:
+        assert decide()["success"] is True
+    else:
+        with pytest.raises(ValueError, match="your other environment"):
+            decide()
+        mock_consume.assert_not_called()
+        ctx.client.table.return_value.update.assert_not_called()
+    assert mock_run.called is (allowed and how != "reject")
+
+
+@patch("app.services.extension_bridge_service.assert_extension_action", side_effect=lambda a: a)
+@patch("app.services.approval_record_service.create_contract_approval", return_value={"id": "appr-1"})
+def test_a_staged_write_records_its_environment(mock_create, _assert):
+    ctx = _ctx()
+    ctx.environment_name = "staging"
+    execute_extension_action(ctx, org_id="org-1", user_id="user-1", action="hubspot.contacts.create", params={}, page_url=None)
+    assert mock_create.call_args.kwargs["context"]["environment_name"] == "staging"
+
+
+@patch("app.workflows.policy.validate_execute_steps")
+@patch("app.workflows.schema.validate_definition")
+@patch("app.workflows.repository.get_workflow_def", return_value={"name": "Follow up"})
+@patch("app.workflows.repository.get_active_workflow_version", return_value={"definition": {"steps": [{"id": "s1", "name": "One"}]}})
+@patch("app.services.approval_record_service.create_contract_approval", return_value={"id": "appr-1"})
+def test_a_staged_workflow_records_its_environment(mock_create, *_):
+    from app.services.extension_bridge_service import stage_extension_workflow_execute
+
+    stage_extension_workflow_execute(
+        MagicMock(), org_id="org-1", user_id="user-1", workflow_id="wf-1", parameters={}, page_url=None, environment_name="staging")
+    assert mock_create.call_args.kwargs["context"]["environment_name"] == "staging"

@@ -69,12 +69,12 @@ logger = get_logger(__name__)
 PREFETCH_DEBOUNCE_S = 0.15
 
 
-def _warm_knowledge_blocking(settings: Any, org_id: str, query: str, agent_id: str | None, user_id: str | None) -> None:
+def _warm_knowledge_blocking(settings: Any, org_id: str, query: str, agent_id: str | None, user_id: str | None, environment_name: str) -> None:
     """Worker-thread knowledge warm: its own event loop, so blocking I/O stays off the voice loop."""
     from app.services.unified_retrieval_service import UnifiedRetrievalService
 
     svc = UnifiedRetrievalService(settings)
-    asyncio.run(svc.retrieve_knowledge_rows(org_id=org_id, query=query, top_k=4, agent_id=agent_id, user_id=user_id))
+    asyncio.run(svc.retrieve_knowledge_rows(org_id=org_id, query=query, top_k=4, agent_id=agent_id, user_id=user_id, environment_name=environment_name))
 
 
 def _load_dialogue_settings_blocking(org_id: str, settings: Any, client: Any) -> Any:
@@ -134,12 +134,14 @@ class SpeculativePrefetchProcessor(FrameProcessor):
         speculative_coordinator: SpeculativeGenerationCoordinator | None = None,
         durable_context_provider: Any | None = None,
         turn_inputs_provider: Any | None = None,
+        environment_name: str = "production",
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self._app_settings = app_settings
         self._org_id = org_id
         self._user_id = user_id
+        self._environment_name = environment_name
         self._agent = agent if isinstance(agent, dict) else {}
         spec_tuning = resolve_voice_speculative_tuning(app_settings)
         self._spec_tuning = spec_tuning
@@ -373,6 +375,7 @@ class SpeculativePrefetchProcessor(FrameProcessor):
                 settings=self._app_settings,
                 org_id=self._org_id,
                 user_id=self._user_id,
+                environment_name=self._environment_name,
                 query=query,
                 agent_id=str(self._agent.get("id") or "") or None,
                 conversation_id=conversation_id,
@@ -463,6 +466,7 @@ class SpeculativePrefetchProcessor(FrameProcessor):
                         query,
                         str(self._agent.get("id") or "") or None,
                         self._user_id,
+                        self._environment_name,
                     )
                     knowledge_warmed = True
                 except Exception as exc:  # noqa: BLE001

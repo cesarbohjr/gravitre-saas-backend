@@ -184,8 +184,6 @@ async def _signed_chat_audits(async_client, tmp_path, monkeypatch, *, apollo_con
     def no_embedding_provider(*a, **kw):
         raise RuntimeError("embedding provider disabled in this test")
     monkeypatch.setattr("app.rag.embedding._get_sync_openai_client", no_embedding_provider)
-    # Without an embedding, documents are looked up by their words, through a client of its own.
-    monkeypatch.setattr("app.rag.retrieval.create_client", lambda *a, **kw: db)
     outbound = _guard_outbound(monkeypatch)
     monkeypatch.setattr(assistant, "get_agent_intelligence", lambda: intel)
     intel = _make_intelligence()
@@ -282,7 +280,9 @@ async def _signed_chat_audits(async_client, tmp_path, monkeypatch, *, apollo_con
         approvals.execute.return_value.data = []
 
     for case in cases:
-        state.get_task_state.return_value = case.get("seed", {})
+        # Kept as the app keeps it: marked with the environment this chat is in.
+        seed = case.get("seed", {})
+        state.get_task_state.return_value = {**seed, "pending_task": {**seed["pending_task"], "environment_name": "synthetic"}} if seed.get("pending_task") else seed
         conv = str(uuid.uuid4())
         body = dict(messages=[dict(role="user", content=case["message"])], conversation_id=conv,
                     org_id=org, preferred_persona="default", mode=case.get("mode", "standard"))

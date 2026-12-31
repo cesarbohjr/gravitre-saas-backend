@@ -58,6 +58,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.core.logging import get_logger
+from app.services.approval_expectation import current_environment
 from app.services.object_resolution import (
     CANDIDATE_TTL_S,
     FILE_VERIFY_TTL_S,
@@ -421,7 +422,7 @@ def _scan_gmail_sync(
         client=client,
         org_id=org_id,
         actor_id=attributable_read_actor_id(user_id) or "recipient-resolution",
-        environment_name="production",
+        environment_name=current_environment(),
         cognitive_invoke=True,
         plan_id=plan.plan_id,
         capability_id=plan.capability_id,
@@ -482,7 +483,7 @@ def _scan_gmail_sync(
         client=client,
         org_id=org_id,
         actor_id=ctx.actor_id,
-        environment_name="production",
+        environment_name=current_environment(),
         conversation_id=conversation_id or None,
     )
     get_pin = {"connector_id": account.id} if account else (
@@ -854,7 +855,8 @@ async def _ground_file(
 
             connected += [
                 str(v).lower()
-                for v in list_executable_integrations(file_kwargs["client"], file_kwargs["org_id"], file_kwargs["settings"])
+                for v in list_executable_integrations(
+                    file_kwargs["client"], file_kwargs["org_id"], file_kwargs["settings"], environment_name=current_environment())
             ]
         except Exception as exc:  # noqa: BLE001
             logger.info("file_sources_unreadable error=%s", type(exc).__name__)

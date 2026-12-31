@@ -146,13 +146,14 @@ class SqlConversationState:
         return row[0]
 
     async def update_task_state_from(self, conversation_id, org_id, build, **_kwargs):
+        from app.services.approval_expectation import with_environment
         from app.services.conversation_state_service import ConversationStateService
         with self.connect() as conn:
             row = conn.execute("SELECT state FROM public.qa_chat_state WHERE id=%s AND org_id=%s FOR UPDATE",
                                (conversation_id, org_id)).fetchone()
             assert row is not None
             patch_value = build(row[0])
-            state = ConversationStateService._merge_task_state(row[0], patch_value) if patch_value else row[0]
+            state = with_environment(ConversationStateService._merge_task_state(row[0], patch_value)) if patch_value else row[0]
             conn.execute("UPDATE public.qa_chat_state SET state=%s WHERE id=%s AND org_id=%s",
                          (Jsonb(state), conversation_id, org_id))
         return state
@@ -200,7 +201,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
     # the conversation owner, which this transport does not serve).
     state = {"pending_task": {
         "type": "connector_action", "status": "awaiting_confirm",
-        "params": approved, "actor_id": ACTOR,
+        "params": approved, "actor_id": ACTOR, "environment_name": "synthetic",
     }}
     if journey == "revoked_before_dispatch":
         state["pending_task"]["status"] = "cancelled"

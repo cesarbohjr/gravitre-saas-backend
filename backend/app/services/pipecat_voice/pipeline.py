@@ -188,6 +188,7 @@ def build_pipecat_voice_task(
     strict_injected_tts_generation: bool = False,
     dispatch_diagnostic_sink: Any | None = None,
     say_opening: bool = False,
+    environment_name: str = "production",
 ) -> tuple[PipelineTask, dict[str, Any]]:
     """Construct a PipelineTask for one authenticated browser WebSocket session.
 
@@ -311,6 +312,7 @@ def build_pipecat_voice_task(
         conversation_id=conversation_id,
         speculative_coordinator=speculative_coordinator,
         require_history_access=require_history_access,
+        environment_name=environment_name,
     )
     speculative = SpeculativePrefetchProcessor(
         app_settings=settings,
@@ -322,6 +324,7 @@ def build_pipecat_voice_task(
         speculative_coordinator=speculative_coordinator,
         durable_context_provider=llm.speculative_durable_context,
         turn_inputs_provider=llm.shared_turn_inputs,
+        environment_name=environment_name,
     )
     from app.services.pipecat_voice.tts_factory import build_live_tts_service
 
@@ -632,6 +635,7 @@ def build_pipecat_voice_task(
         "cognitive_path": "CognitiveTurnKernel",
         "write_confirm_policy": "nl_yes_same_path_as_text",
         "org_id": org_id,
+        "environment": environment_name,
         "conversation_id": conversation_id,
         "tts_model": str(model),
         "tts_transport": "websocket",

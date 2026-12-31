@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from uuid import uuid4
 
+from app.services.approval_expectation import OTHER_ENVIRONMENT, OTHER_ENVIRONMENT_MESSAGE, from_other_environment
+
 SpokenWriteDecision = Literal[
     "confirm",
     "hold_commit",
@@ -34,6 +36,14 @@ _TERMINAL = frozenset(
         "failed",
     }
 )
+
+
+def is_unfinished(pending: dict[str, Any]) -> bool:
+    """Whether it may still run or be answered. A plan no app here can do, or whose step failed, is over."""
+    status = str(pending.get("status") or "").strip().lower()
+    return status not in _TERMINAL and status != "blocked" and not pending.get("step_failed")
+
+
 _IN_FLIGHT = frozenset({"executing", "claimed"})
 _AWAITING = frozenset(
     {
@@ -207,6 +217,8 @@ def format_spoken_stale(*, reason: str) -> str:
             "The draft changed after I read it to you, so I haven't sent it. "
             "Ask me to read it again, or say what to change."
         )
+    if reason == OTHER_ENVIRONMENT:
+        return OTHER_ENVIRONMENT_MESSAGE
     if reason == "approval_not_read_back":
         return "I haven't read you that draft yet, so I haven't sent it. Ask me to read it to you first."
     return "That isn't waiting on your okay anymore, so I won't run it."
@@ -236,8 +248,11 @@ def confirm_target_refusal(pending: dict[str, Any] | None, expected_pending_id: 
 
     ``pending_action_mismatch``: the confirm names a proposal other than the one
     pending now (a newer or revised proposal, or a pending task without an id).
+    ``pending_other_environment``: it was prepared in another environment.
     ``pending_expired``: the proposal waits for the user's yes past ``expires_at``.
     """
+    if from_other_environment(pending):
+        return OTHER_ENVIRONMENT
     row = pending if isinstance(pending, dict) else {}
     expected = str(expected_pending_id or "").strip()
     if expected:
@@ -254,6 +269,7 @@ def confirm_target_refusal(pending: dict[str, Any] | None, expected_pending_id: 
 
 
 CONFIRM_TARGET_REFUSAL_MESSAGES = {
+    OTHER_ENVIRONMENT: OTHER_ENVIRONMENT_MESSAGE,
     "pending_action_mismatch": "That approval is for an earlier version of this action. Review the current one and approve it again.",
     "pending_expired": "That approval has expired. Ask me to prepare the action again.",
 }

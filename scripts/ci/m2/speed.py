@@ -274,16 +274,19 @@ def documents(case: dict) -> None:
     with psycopg.connect(j.CONFIG["DB_URL"]) as db:
         db.execute("INSERT INTO departments (org_id, name) VALUES (%s, 'Payroll')", (case["org"],))
         agent = db.execute("INSERT INTO agents (org_id, name, department) VALUES (%s, 'Payroll helper', 'Payroll') RETURNING id", (case["org"],)).fetchone()[0]
-        for environment in ("production",):
-            for paper, owner in (("PAPER-SHARED", None), ("PAPER-KEPT", agent)):
-                source = db.execute("INSERT INTO rag_sources (org_id, title, type, environment, agent_id) VALUES (%s, %s, 'manual', %s, %s) RETURNING id",
-                                    (case["org"], paper, environment, owner)).fetchone()[0]
-                document = db.execute("INSERT INTO rag_documents (org_id, source_id, title, environment) VALUES (%s, %s, %s, %s) RETURNING id",
-                                      (case["org"], source, paper, environment)).fetchone()[0]
-                chunk = db.execute("INSERT INTO rag_chunks (org_id, document_id, source_id, content, chunk_index, environment) VALUES (%s, %s, %s, %s, 0, %s) RETURNING id",
-                                   (case["org"], document, source, f"{paper}: how each goal is doing is reviewed on Fridays. {j.ASK} {SIMPLE}", environment)).fetchone()[0]
-                db.execute("INSERT INTO rag_embeddings (chunk_id, org_id, embedding, model_version, environment) VALUES (%s, %s, %s::vector, 'stand-in', %s)",
-                           (chunk, case["org"], str([round(1536 ** -0.5, 6)] * 1536), environment))
+        for paper, owner in (("PAPER-SHARED", None), ("PAPER-KEPT", agent)):
+            add_paper(db, case["org"], paper, owner)
+
+
+def add_paper(db, org: str, paper: str, owner=None, environment: str = "production") -> None:
+    source = db.execute("INSERT INTO rag_sources (org_id, title, type, environment, agent_id) VALUES (%s, %s, 'manual', %s, %s) RETURNING id",
+                        (org, paper, environment, owner)).fetchone()[0]
+    document = db.execute("INSERT INTO rag_documents (org_id, source_id, title, environment) VALUES (%s, %s, %s, %s) RETURNING id",
+                          (org, source, paper, environment)).fetchone()[0]
+    chunk = db.execute("INSERT INTO rag_chunks (org_id, document_id, source_id, content, chunk_index, environment) VALUES (%s, %s, %s, %s, 0, %s) RETURNING id",
+                       (org, document, source, f"{paper}: how each goal is doing is reviewed on Fridays. {j.ASK} {SIMPLE}", environment)).fetchone()[0]
+    db.execute("INSERT INTO rag_embeddings (chunk_id, org_id, embedding, model_version, environment) VALUES (%s, %s, %s::vector, 'stand-in', %s)",
+               (chunk, org, str([round(1536 ** -0.5, 6)] * 1536), environment))
 
 
 SEARCH_FAILED = ("unified_retrieval_knowledge_skipped", "rag embedding unavailable", "rag dimension mismatch")
@@ -294,10 +297,9 @@ def searches(lines: list[str]) -> dict:
     return {k: sum(k in line for line in lines) for k in SEARCH_FAILED}
 
 
-def papers(since: float) -> dict:
+def papers(since: float, names: tuple[str, ...] = ("PAPER-SHARED", "PAPER-KEPT")) -> dict:
     """In how many requests to the model each document was, and by who had asked: "" if the request doesn't say, "a+b" if it carries both."""
     calls = [c for c in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if c["at"] >= since]
-    names = ("PAPER-SHARED", "PAPER-KEPT")
     return {**{k: sum(k in c.get("papers", []) for c in calls) for k in names},
             **{k + " by": dict(Counter("+".join(c.get("askers", [])) for c in calls if k in c.get("papers", []))) for k in names}}
 

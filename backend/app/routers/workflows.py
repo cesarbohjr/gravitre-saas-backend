@@ -34,6 +34,7 @@ from app.billing.service import (
 )
 from app.middleware.entitlements import resolve_entitlements
 from app.core.io_pool import run_io
+from app.services.approval_expectation import environment_refusal
 from app.services.approval_notices import no_longer_waiting
 from app.services.run_stop_reason import stop_reasons
 from app.services.connector_fixture_service import (
@@ -124,6 +125,7 @@ from app.workflows.repository import (
     delete_workflow_schedule,
     patch_workflow_run,
 )
+from app.connectors.constants import normalize_environment_name
 from app.connectors.repository import get_connector
 from app.operators.repository import get_operator
 from app.rag.ingest import get_source
@@ -2481,7 +2483,6 @@ def _open_pending_approval_run(
     rollback_of_run_id: str | None = None,
     start: float | None = None,
     approver_roles_source: str | None = None,
-    event_run_id: str | None = None,
 ) -> dict:
     """Create a run that waits for approval. Nobody can decide it until it is fully set up."""
     with _setting_up(org_id):
@@ -2504,7 +2505,6 @@ def _open_pending_approval_run(
             rollback_of_run_id=rollback_of_run_id,
             start=start,
             approver_roles_source=approver_roles_source,
-            event_run_id=event_run_id,
         )
 
 
@@ -2528,7 +2528,6 @@ def _set_up_pending_approval_run(
     rollback_of_run_id: str | None = None,
     start: float | None = None,
     approver_roles_source: str | None = None,
-    event_run_id: str | None = None,
 ) -> dict:
     """Create a run that waits for approval: the one governed path every trigger uses.
 
@@ -2557,7 +2556,6 @@ def _set_up_pending_approval_run(
             trigger_type=trigger_type,
             schedule_id=schedule_id,
             rollback_of_run_id=rollback_of_run_id,
-            event_run_id=event_run_id,
         )
     except Exception:
         active_run_id = check_concurrency(client, org_id, workflow_id, environment_name=environment_name)
@@ -4419,7 +4417,9 @@ def _approvals_page(
                         "conversation_id": ctx.get("conversation_id"),
                         "run_id": run_link or ctx.get("run_id"),
                     },
-                    "environment": environment_name,
+                    # MCP requests aren't kept per environment.
+                    "environment": environment_name if row.get("type") == "mcp_tool"
+                    else normalize_environment_name(ctx.get("environment_name")),
                     "sla_deadline": sla["sla_deadline"],
                     "sla_minutes_remaining": sla["sla_minutes_remaining"],
                     "sla_breached": sla["sla_breached"],
@@ -4711,6 +4711,8 @@ async def approve_run_alias(
         conversation_id = str(ctx.get("conversation_id") or "")
         if not conversation_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing conversation")
+        if refusal := environment_refusal(ctx.get("environment_name"), environment_name, decision="approve"):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
         service = get_chat_connector_execution_service(settings)
         task_state = {
             "pending_task": {
@@ -4947,6 +4949,8 @@ async def reject_run_alias(
         if str(chat_rows[0].get("status") or "") != "pending":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already resolved")
         ctx = chat_rows[0].get("context") if isinstance(chat_rows[0].get("context"), dict) else {}
+        if refusal := environment_refusal(ctx.get("environment_name"), environment_name, decision="reject"):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
         update: dict = {
             "status": "rejected",
             "reviewed_by": str(current_user.get("user_id") or ""),

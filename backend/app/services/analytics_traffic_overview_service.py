@@ -8,6 +8,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.approval_expectation import current_environment
 from app.services.clarification_policy import (
     decide_from_resource_resolution,
     format_not_connected_message,
@@ -520,7 +521,7 @@ async def _ga4_read_observation(step: ExecutionStep, ctx: dict[str, Any]) -> Exe
         client=ctx.get("client"),
         org_id=org_id,
         actor_id=actor_id,
-        environment_name="production",
+        environment_name=current_environment(),
         cognitive_invoke=True,
         plan_id=plan.plan_id,
         step_id=step.step_id,
@@ -579,7 +580,7 @@ async def _gsc_read_observation(step: ExecutionStep, ctx: dict[str, Any]) -> Exe
         client=ctx.get("client"),
         org_id=org_id,
         actor_id=actor_id,
-        environment_name="production",
+        environment_name=current_environment(),
         cognitive_invoke=True,
         plan_id=plan.plan_id,
         step_id=step.step_id,
@@ -824,6 +825,7 @@ async def try_analytics_traffic_overview_turn(
             client=client,
             org_id=org_id,
             settings=active_settings,
+            environment_name=current_environment(),
             conversation_context=task_state,
         )
     if resolution.status == "ambiguous":
@@ -900,7 +902,7 @@ async def try_analytics_traffic_overview_turn(
         client=client,
         org_id=org_id,
         actor_id=actor_id,
-        environment_name="production",
+        environment_name=current_environment(),
         cognitive_invoke=True,
         plan_id=plan.plan_id,
         capability_id="analytics.traffic_overview",
@@ -1246,7 +1248,7 @@ async def _try_breakdown_turn(
         client=client,
         org_id=org_id,
         actor_id=actor_id,
-        environment_name="production",
+        environment_name=current_environment(),
         cognitive_invoke=True,
         plan_id=plan.plan_id,
         capability_id="analytics.traffic_overview",

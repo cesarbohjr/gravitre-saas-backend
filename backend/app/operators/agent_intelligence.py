@@ -70,6 +70,7 @@ from app.services.response_composer import (
     stream_compose_reply_events,
 )
 from app.operators.react_engine import ReActEngine, ReActStatus, get_react_engine, resolve_permitted_tools
+from app.services.approval_expectation import in_its_environment
 from app.operators.said_first import keeps_what_was_said_first, told_this_turn
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
 from app.services.agent_tool_permissions import is_persisted_agent_id
@@ -1467,6 +1468,7 @@ class AgentIntelligence:
             return ""
         return "## Assigned Knowledge Packs\n" + "\n\n".join(lines[:6])
 
+    @in_its_environment
     async def execute_task(
         self,
         *,
@@ -1795,6 +1797,7 @@ class AgentIntelligence:
 
         return agent_result
 
+    @in_its_environment
     @keeps_what_was_said_first
     async def execute_task_streaming(
         self,
@@ -1917,6 +1920,17 @@ class AgentIntelligence:
             except Exception:  # noqa: BLE001
                 gateway_state = {}
                 _task_state_unreadable = True
+            from app.services.approval_expectation import OTHER_ENVIRONMENT_MESSAGE, from_other_environment
+            from app.services.spoken_write_approval import is_unfinished
+
+            waiting = (gateway_state or {}).get("pending_task")
+            if from_other_environment(waiting) and is_unfinished(waiting):
+                # Answering here could change, cancel or redo what was prepared there.
+                from app.services.pipecat_voice.low_usage_route import local_reply_events
+
+                async for event in local_reply_events(OTHER_ENVIRONMENT_MESSAGE):
+                    yield event
+                return
         _cognitive_resolution = None
         _compiled_read_ingress = False
         _canonical_task_state: dict[str, Any] = (
@@ -3876,7 +3890,7 @@ class AgentIntelligence:
         # catalog uses the same resolve_permitted_tools path as classical ReAct.
         early_agent: dict[str, Any] | None = None
         if agent_id:
-            early_agent = resolve_agent_record(client, org_id, str(agent_id))
+            early_agent = resolve_agent_record(client, org_id, str(agent_id), environment_name=environment_name)
         # A scoped agent's own response style beats request/user/org preference.
         from app.services.persona_service import agent_response_style_key
 

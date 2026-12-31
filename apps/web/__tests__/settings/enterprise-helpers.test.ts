@@ -10,9 +10,7 @@ import {
   parsePositiveNumber,
   recommendationLevel,
   resolveEnterpriseSection,
-  pagesLeftOut,
   sourceStatusMeta,
-  syncJobLabel,
 } from "@/lib/settings-api/enterprise"
 
 describe("enterprise settings helpers", () => {
@@ -65,10 +63,6 @@ describe("enterprise settings helpers", () => {
     expect(sourceStatusMeta("healthy").cta).toBe("Sync now")
     expect(sourceStatusMeta("syncing").cta).toBeNull()
     expect(sourceStatusMeta("not_configured").label).toBe("Not set up")
-    expect(["indexing", "incomplete", "synced"].map((s) => sourceStatusMeta(s as never).tone)).not.toContain("green")
-    expect(pagesLeftOut({ pagesWaiting: 0, pagesFailed: 0 })).toBeNull()
-    expect(pagesLeftOut({ readProblems: 2 })).toBe("2 problems while reading")
-    expect(pagesLeftOut({ pagesWaiting: 12, pagesFailed: 1 })).toBe("12 pages waiting to be indexed, 1 page couldn't be indexed (a full sync tries again)")
   })
 
   it("describes the change against the previous period only when there is one", () => {
@@ -94,16 +88,5 @@ describe("enterprise settings helpers", () => {
     expect(isValidDomain("")).toBe(true)
     expect(isValidDomain("https://x.com")).toBe(false)
     expect(isValidDomain("nodot")).toBe(false)
-  })
-
-  it("calls a sync indexed only when its pages are", () => {
-    const done = { status: "completed", ingest_jobs_queued: 3, read_problems: 0 }
-    expect(syncJobLabel({ ...done, indexing: { waiting: 0, failed: 0 } })).toBe("Indexed")
-    expect(syncJobLabel({ ...done, indexing: { waiting: 1, failed: 1 } })).toBe("Indexing")
-    expect(syncJobLabel({ ...done, indexing: { waiting: 0, failed: 1 } })).toBe("Not all indexed")
-    expect(syncJobLabel({ ...done, indexing: { waiting: 0, failed: 0 }, read_problems: 1 })).toBe("Not all indexed")
-    expect(syncJobLabel({ ...done, indexing: null })).toBe("Pages read")
-    expect(syncJobLabel({ ...done, ingest_jobs_queued: 0, indexing: null })).toBe("Nothing new")
-    expect(syncJobLabel({ ...done, status: "failed", indexing: null })).toBeNull()
   })
 })

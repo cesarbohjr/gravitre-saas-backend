@@ -191,6 +191,7 @@ def test_authenticated_approved_chat_routes_to_correct_execution_owner(pending_t
         "pending_task": {
             "type": pending_type,
             "status": "awaiting_confirm",
+            "environment_name": "synthetic",
             "params": {"kind": "write", "invoke_action": "hubspot.contacts.update",
                        "hitl_action_kind": "write"},
         },

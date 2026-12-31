@@ -233,7 +233,7 @@ class Model(BaseHTTPRequestHandler):
         MODEL.append(entry := {"at": began, "about": about(body.get("messages") or [{}]), "tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
                       "format": bool(body.get("response_format")), "stream": bool(body.get("stream")),
                       "askers": sorted(set(re.findall(r"\(asked by the (\w+)\)", json.dumps(body.get("messages"))))),  # More than one when the request also carries an earlier question.
-                      "papers": sorted(set(re.findall(r"PAPER-(?:SHARED|KEPT)", json.dumps(body.get("messages")))))})
+                      "papers": sorted(set(re.findall(r"PAPER-(?:SHARED|KEPT|PRODUCTION|STAGING)", json.dumps(body.get("messages")))))})
         if text is None and call is None:
             MODEL[-1]["unanswered"] = {
                 "system": text_of((body.get("messages") or [{}])[0])[-600:],

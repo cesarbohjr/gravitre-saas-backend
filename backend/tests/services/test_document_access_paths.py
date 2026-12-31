@@ -52,7 +52,7 @@ async def _voice_warm_up(world, user):
 
     from app.services.pipecat_voice.speculative_prefetch import _warm_knowledge_blocking
 
-    await asyncio.to_thread(_warm_knowledge_blocking, world.settings, ORG, QUERY, None, user)
+    await asyncio.to_thread(_warm_knowledge_blocking, world.settings, ORG, QUERY, None, user, "production")
     kept = [value for (namespace, *_), value in world.cache.kept.items() if namespace == "retrieval"]
     if world.fallback:  # Not cached; the turn searches again.
         assert kept == []
@@ -333,7 +333,10 @@ async def test_with_many_sources_a_search_by_words_names_the_ones_it_needs_and_s
     async def search(user, agent_id=None, **filters):
         """What the search by words found, and what the whole search told its caller."""
         reader = document_reader(world, ORG, user)
-        rows, reach = fetch_bm25_corpus(world.settings, ORG, query_text=QUERY, agent_id=agent_id, reader=reader, **filters)
+        if world.fallback:
+            rows, reach = world.rag._keyword_search(ORG, QUERY, 5, "default", agent_id=agent_id, reader=reader, **filters)
+        else:
+            rows, reach = fetch_bm25_corpus(world.settings, ORG, query_text=QUERY, agent_id=agent_id, reader=reader, **filters)
         _, metrics = await world.rag.retrieve_hybrid_rows(ORG, QUERY, user_id=user, agent_id=agent_id, filters=filters)
         assert metrics["keyword_reach"] == reach and metrics["partial"] is (reach == "partial")
         return found_in(rows), metrics["partial"]

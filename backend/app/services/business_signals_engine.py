@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.approval_expectation import current_environment
 from app.services.confidence_honesty import (
     CONFIDENCE_SOURCE_INSUFFICIENT,
     CONFIDENCE_SOURCE_SIGNAL_HEURISTIC,
@@ -56,7 +57,7 @@ class BusinessSignalsEngine:
 
     @staticmethod
     def _cache_key(org_id: str, department: str | None, query: str | None) -> str:
-        return f"{org_id}|{(department or 'operations').lower()}|{(query or '').strip().lower()}"
+        return f"{org_id}|{current_environment()}|{(department or 'operations').lower()}|{(query or '').strip().lower()}"
 
     async def collect_signals(
         self,
@@ -119,7 +120,7 @@ class BusinessSignalsEngine:
 
         async def _org_alerts():
             snapshot = await asyncio.to_thread(
-                lambda: get_org_context_service().get_snapshot(db_client, org_id, depth="minimal")
+                lambda: get_org_context_service().get_snapshot(db_client, org_id, environment_name=current_environment(), depth="minimal")
             )
             return list(snapshot.get("alerts") or [])[:3]
 

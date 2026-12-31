@@ -26,6 +26,7 @@ from app.services.read_preflight import (
     strip_untrusted_preflight_markers,
     verify_bound_preflight,
 )
+from app.services.approval_expectation import current_environment
 from app.services.canonical_time_resolver import TimeWindow, resolve_time_window, time_window_from_mapping
 from app.services.connector_resource_resolver import resolve_resource
 from app.services.parameter_ledger import get_ledger, ingest_message_slots
@@ -185,7 +186,7 @@ def preflight_write_action(
             org_id=org_id,
             settings=settings,
             resource_type=resource_type,
-            environment_name=str(ctx.get("environment_name") or "production"),
+            environment_name=str(ctx.get("environment_name") or current_environment()),
             conversation_context=conversation_context,
             connector_row=connector_row,
         )

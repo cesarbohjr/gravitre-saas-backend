@@ -419,6 +419,7 @@ def block_react_write_execution(
     if is_f1_write_action(invoke_action):
         from types import SimpleNamespace as _NS
 
+        from app.services.approval_expectation import current_environment
         from app.services.tool_types import ToolContext
         from app.services.write_preflight import compile_write_for_context
 
@@ -428,6 +429,7 @@ def block_react_write_execution(
                 client=client,
                 org_id=str(org_id or ""),
                 actor_id=str(user_id or ""),
+                environment_name=current_environment(),
             ),
             invoke_action=invoke_action,
             args=raw_args,

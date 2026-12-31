@@ -34,6 +34,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
+from app.services.approval_expectation import current_environment
 from app.services.operator_task_intent import is_operator_task_shaped
 
 logger = logging.getLogger(__name__)
@@ -110,11 +111,11 @@ class GatewayDecision:
     extras: dict[str, Any] = field(default_factory=dict)
 
 
-def _cache_key(org_id: str, conversation_id: str | None, question: str, user_id: str | None) -> str:
-    # Per person: an answer can come from a document that others may not read.
+def _cache_key(org_id: str, conversation_id: str | None, question: str, user_id: str | None, environment: str | None) -> str:
+    # Per person: an answer can come from a document that others may not read. And per environment.
     digest = hashlib.sha256(question.strip().lower().encode("utf-8")).hexdigest()[:16]
     conv = (conversation_id or "").strip() or "none"
-    return f"{org_id}:{conv}:{user_id or 'none'}:{digest}"
+    return f"{org_id}:{conv}:{user_id or 'none'}:{environment or current_environment()}:{digest}"
 
 
 def response_cache_eligible(question: str) -> bool:
@@ -154,10 +155,11 @@ def response_cache_put(
     suggestions: list[str] | None = None,
     *,
     user_id: str | None = None,
+    environment_name: str | None = None,
 ) -> None:
     if not response_cache_eligible(question):
         return
-    _RESPONSE_CACHE[_cache_key(org_id, conversation_id, question, user_id)] = (
+    _RESPONSE_CACHE[_cache_key(org_id, conversation_id, question, user_id, environment_name)] = (
         time.time(),
         answer,
         list(suggestions or []),
@@ -173,7 +175,7 @@ def response_cache_get(
 ) -> tuple[str, list[str]] | None:
     if not response_cache_eligible(question):
         return None
-    hit = _RESPONSE_CACHE.get(_cache_key(org_id, conversation_id, question, user_id))
+    hit = _RESPONSE_CACHE.get(_cache_key(org_id, conversation_id, question, user_id, None))
     if not hit:
         return None
     ts, content, suggestions = hit

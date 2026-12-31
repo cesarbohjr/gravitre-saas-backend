@@ -1017,18 +1017,19 @@ class ToolRegistry:
     def list_connected_integrations(
         client: Any,
         org_id: str,
-        environment_name: str = "production",
+        environment_name: str | None = None,
         *,
         force_live: bool = True,
         action_key: str | None = None,
     ) -> list[str]:
-        """Return connector types with an active, executable connection for the org."""
+        """Connector types with an active, executable connection for the org; in this turn's environment unless one is named."""
+        from app.services.approval_expectation import current_environment
         from app.services.connector_snapshot_cache import list_connected_integrations_cached
 
         return list_connected_integrations_cached(
             client,
             org_id,
-            environment_name=environment_name,
+            environment_name=environment_name or current_environment(),
             force_live=force_live,
             action_key=action_key,
         )

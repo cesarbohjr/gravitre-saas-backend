@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.services.approval_expectation import bound_environment
 from app.services.knowledge_graph_service import get_knowledge_graph_service
 from app.services.rag_service import get_rag_service
 from app.services.source_reliability_resolver import resolve_source_credibility
@@ -31,7 +32,7 @@ class AutonomousResearchService:
         gaps: list[str] = []
 
         rag = get_rag_service()
-        rag_result = await rag.query(org_id=org_id, query=topic, top_k=8 if depth == "deep" else 5, user_id=user_id)
+        rag_result = await rag.query(org_id=org_id, query=topic, top_k=8 if depth == "deep" else 5, user_id=user_id, filters={"environment": bound_environment() or "production"})
         for chunk in rag_result.chunks or []:
             findings.append(
                 {
@@ -98,6 +99,7 @@ class AutonomousResearchService:
                 snapshot = get_org_context_service().get_snapshot(
                     get_supabase_client(self.settings),
                     org_id,
+                    environment_name=bound_environment() or "production",
                     depth="standard",
                 )
                 integrations = snapshot.get("integrations") or []

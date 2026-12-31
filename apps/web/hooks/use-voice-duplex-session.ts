@@ -41,6 +41,7 @@ import {
   encodePipecatPlaybackStarted,
   inspectPcm16Energy,
   shouldUsePipecatVoice,
+  voiceSessionInEnvironment,
 } from "@/lib/pipecat-voice-client"
 import {
   microphoneErrorMessage,
@@ -1841,6 +1842,11 @@ export function useVoiceDuplexSession(options: Options) {
           msg = JSON.parse(String(ev.data)) as Record<string, unknown>
         } catch {
           return
+        }
+        if (msg.type === "session.ready" && !voiceSessionInEnvironment(msg, built.environment)) {
+          // An older server would answer from Production. End it rather than let it.
+          msg = { type: "error", error_class: "forbidden", error: "Voice can't use Staging right now, so it's off. You can still type here." }
+          ws.close(1000)
         }
         const kind = String(msg.type || "")
         const acousticSink = acousticAcceptancePlayerOptionsRef.current.onAcousticTiming

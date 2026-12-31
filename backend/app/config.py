@@ -671,8 +671,6 @@ class Settings(BaseSettings):
     connector_health_interval_seconds: int = 30
     # In-process workflow schedule dispatcher (STA-47). 0 = disabled.
     workflow_schedule_interval_seconds: int = 60
-    # How often events that waited for a busy workflow are looked at. 0 turns waiting off: the sender is asked to try again.
-    workflow_held_events_interval_seconds: int = 15
     # In-process usage-sync scheduler interval (seconds). 0 disables it (e.g. if
     # you use the GitHub Action / a Railway cron service instead).
     usage_sync_interval_seconds: int = 3600

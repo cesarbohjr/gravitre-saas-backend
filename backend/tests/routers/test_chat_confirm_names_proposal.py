@@ -46,7 +46,7 @@ def _post(pending, body):
     )
     db = _ScopedClient([{"id": "conversation-a", "org_id": "tenant-a", "user_id": "actor-a"}])
     state_service = MagicMock()
-    state_service.get_task_state = AsyncMock(return_value={"pending_task": pending})
+    state_service.get_task_state = AsyncMock(return_value={"pending_task": pending and {"environment_name": "synthetic", **pending}})
     hitl = MagicMock()
     hitl.can_approve.return_value = True
     policy_service = MagicMock()

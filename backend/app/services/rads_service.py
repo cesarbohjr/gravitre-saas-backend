@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.services.approval_expectation import bound_environment
 from app.services.ai_trust_layer import get_ai_trust_layer
 from app.services.confidence_honesty import (
     CONFIDENCE_SOURCE_HEURISTIC,
@@ -33,7 +34,7 @@ class RetrievalAugmentedDecisionService:
         user_id: str | None = None,
     ) -> dict[str, Any]:
         rag = get_rag_service()
-        rag_result = await rag.query(org_id=org_id, query=question, top_k=8, user_id=user_id)
+        rag_result = await rag.query(org_id=org_id, query=question, top_k=8, user_id=user_id, filters={"environment": bound_environment() or "production"})
         evidence = [
             {
                 "type": "rag",

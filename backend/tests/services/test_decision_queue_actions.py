@@ -215,3 +215,23 @@ def test_objective_runs_and_platform_keys_are_not_editable():
     assert dqa.editable_parameters(objective) == (None, dqa.OBJECTIVE_EDIT_REFUSAL)
     generic = {"gate_type": "execute", "request": {"play": {"objective_id": "g"}, "_x": 1, "note": "n"}}
     assert dqa.editable_parameters(generic) == ({"note": "n"}, None)
+
+
+@pytest.mark.parametrize("kind", ["connector_chat", "extension_write"])
+@pytest.mark.parametrize("asked_in, here, allowed", [("staging", ENV, False), (None, "staging", False), ("staging", "staging", True), ("default", ENV, True)])
+def test_a_queued_write_is_changed_only_in_its_environment(client, kind, asked_in, here, allowed):
+    row = client.rows("approvals", id=EXT_ID)[0]
+    context = {"environment_name": asked_in} if asked_in else {}
+    client.tables["approvals"] = [{**row, "type": kind, "context": context}]
+    if allowed:
+        assert dqa._load_request(client, ORG, here, EXT_ID)["kind"] == "queued"
+        return
+    with pytest.raises(HTTPException) as refused:
+        dqa.edit_request(client, None, org_id=ORG, environment_name=here, approval_id=EXT_ID, user_id="admin-1", parameters={"a": 1})
+    assert refused.value.status_code == 409 and "your other environment" in refused.value.detail
+    assert client.rows("approvals", id=EXT_ID)[0]["context"] == context
+
+
+def test_an_mcp_request_can_be_changed_from_either_environment(client):
+    """It is not kept per environment, so there is nothing to compare."""
+    assert dqa._load_request(client, ORG, "staging", MCP_ID)["row"]["id"] == MCP_ID

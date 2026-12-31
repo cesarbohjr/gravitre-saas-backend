@@ -15,6 +15,8 @@ from app.billing.seat_context import assert_agent_voice_use, resolve_seat_contex
 from app.billing.service import get_supabase_client
 from app.billing.voice_access import assert_voice_org_enabled
 from app.config import get_settings
+from app.connectors.constants import normalize_environment_name
+from app.services.approval_expectation import bind_environment
 from app.core.logging import get_logger
 from app.services.org_membership import (
     list_member_org_ids,
@@ -129,6 +131,12 @@ def _resolve_session_access(
     }
 
 
+async def _run_in(environment_name: str, runner: Any, task: Any) -> None:
+    """Everything the connection does belongs to the environment it was opened in."""
+    with bind_environment(environment_name):
+        await runner.run(task)
+
+
 @router.websocket("/ws")
 async def pipecat_voice_ws(
     websocket: WebSocket,
@@ -137,6 +145,7 @@ async def pipecat_voice_ws(
     voice: str | None = Query(default=None),
     org_id: str | None = Query(default=None),
     opening: bool = Query(default=False),  # The person just opened Voice; a reconnect doesn't say this.
+    environment: str | None = Query(default=None),  # The one picked in the app. A browser socket can't send it as a header.
 ) -> None:
     """Full-duplex Pipecat session: browser JSON/PCM ↔ Deepgram ↔ Cognitive ↔ ElevenLabs.
 
@@ -145,6 +154,7 @@ async def pipecat_voice_ws(
     """
     await websocket.accept()
     settings = get_settings()
+    environment_name = normalize_environment_name(environment)
     if not bool(getattr(settings, "voice_pipecat_enabled", False)):
         await websocket.send_json(
             {
@@ -262,7 +272,7 @@ async def pipecat_voice_ws(
             org_name = None
         try:
             connected = list_connected_integrations_cached(
-                client, resolved_org, force_live=False
+                client, resolved_org, environment_name=environment_name, force_live=False
             )
         except Exception:  # noqa: BLE001
             connected = []
@@ -355,6 +365,7 @@ async def pipecat_voice_ws(
                     keyterms=keyterms or None,
                     keyterm_meta=keyterm_meta,
                     say_opening=opening,
+                    environment_name=environment_name,
                 )
                 reporter = getattr(task, "gravitre_interrupt_reporter", None)
                 if reporter is not None:
@@ -375,7 +386,7 @@ async def pipecat_voice_ws(
                                 1,
                             )
 
-                    pipeline = asyncio.create_task(runner.run(task))
+                    pipeline = asyncio.create_task(_run_in(environment_name, runner, task))
                     lease = asyncio.create_task(trial_lease())
                     try:
                         done, _ = await asyncio.wait(
@@ -389,7 +400,7 @@ async def pipecat_voice_ws(
                                 running.cancel()
                         await asyncio.gather(pipeline, lease, return_exceptions=True)
                 else:
-                    await runner.run(task)
+                    await _run_in(environment_name, runner, task)
                 last_exc = None
                 break
             except HTTPException:

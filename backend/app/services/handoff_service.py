@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.config import Settings
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.approval_expectation import in_its_environment
 from app.workflows.audit import write_audit_event
 from app.workflows.repository import get_supabase_client
 from app.workflows.constants import RESOURCE_TYPE_WORKFLOW_RUN
@@ -209,6 +210,7 @@ async def run_agent_task(
     return result.to_handoff_dict()
 
 
+@in_its_environment
 async def execute_agent_step_with_handoff(
     settings: Settings,
     *,
@@ -220,6 +222,7 @@ async def execute_agent_step_with_handoff(
     parameters: dict[str, Any],
     step_outputs: dict[str, Any],
     client: Any,
+    environment_name: str | None = None,
 ) -> dict[str, Any]:
     """Run source agent; route to next_agent_id with briefing when configured (STA-18)."""
     agent_id, next_agent_id, task = resolve_step_agent_metadata(step_def)

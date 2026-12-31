@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.services.approval_expectation import current_environment
 
 WEBSITE_VENDORS = ("google_analytics", "google_search_console")
 
@@ -53,7 +54,7 @@ def website_source_readiness(
             client,
             org_id,
             settings or get_settings(),
-            environment_name="production",
+            environment_name=current_environment(),
             force_live=True,
         )
     except Exception:  # noqa: BLE001 — never fail the turn on inventory

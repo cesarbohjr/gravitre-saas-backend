@@ -10,10 +10,13 @@ from typing import Any
 from app.config import Settings, get_settings
 from app.core.io_pool import run_io
 from app.core.logging import get_logger
+from app.connectors.constants import normalize_environment_name
+from app.services.approval_expectation import bind_environment, bound_environment, from_other_environment, with_environment
 from app.services.conversation_write_guard import (
     ConversationWriteBlockedError,
     assert_conversation_create_allowed,
 )
+from app.services.spoken_write_approval import is_unfinished
 from app.workflows.repository import get_supabase_client
 from app.core.safe_dict import safe_normalize_stored_dict
 
@@ -41,6 +44,8 @@ def _patch_keys(updates: TaskStatePatch) -> list[str]:
     return sorted(updates)[:12]
 
 DEFAULT_TASK_STATE: dict[str, Any] = {
+    # Where these working notes were made. Unmarked is Production.
+    "environment_name": None,
     "clarified_params": {},
     "rejected_options": [],
     "approved_actions": [],
@@ -126,6 +131,30 @@ DEFAULT_TASK_STATE: dict[str, Any] = {
 }
 
 
+# About the person and their own words, not about what was found or planned in an environment.
+_KEPT_ACROSS_ENVIRONMENTS = (
+    "persona_override", "preferred_tone", "rejected_options", "suppressed_suggestions", "voice_expression_last", "conversation_memory",
+    "task_revision", "pending_on_hold", "pending_on_hold_task", "pending_on_hold_plan",
+)
+
+
+def notes_for_this_environment(state: dict[str, Any]) -> dict[str, Any]:
+    """The working notes this turn may use: figures read, details given and plans made in another environment aren't among them.
+
+    Nothing is put away while something there still waits or runs. The turn stops at that, and going back finds it whole.
+    """
+    here = bound_environment()
+    if not here or normalize_environment_name(state.get("environment_name")) == here:
+        return state
+    waiting = state.get("pending_task")
+    if from_other_environment(waiting) and is_unfinished(waiting):
+        return state
+    notes = {**deepcopy(DEFAULT_TASK_STATE), **{key: state[key] for key in _KEPT_ACROSS_ENVIRONMENTS if key in state}, "environment_name": here}
+    if not from_other_environment(waiting):
+        notes["pending_task"] = waiting
+    return notes
+
+
 class ConversationStateService:
     """Manages structured task state — distinct from message history and org memory."""
 
@@ -196,7 +225,7 @@ class ConversationStateService:
             # Keep the blocking round trip off the event loop.
             rows = (await run_io(query.execute)).data or []
             if rows:
-                return self._normalize_state(rows[0].get("task_state"))
+                return notes_for_this_environment(self._normalize_state(rows[0].get("task_state")))
         except Exception as exc:
             if strict:
                 raise
@@ -327,7 +356,7 @@ class ConversationStateService:
             or []
         )
         return (
-            self._normalize_state(rows[0].get("task_state"), keep_unknown=True)
+            notes_for_this_environment(self._normalize_state(rows[0].get("task_state"), keep_unknown=True))
             if rows
             else deepcopy(DEFAULT_TASK_STATE)
         )
@@ -377,7 +406,7 @@ class ConversationStateService:
                 from app.services.execution_plan_adapters import enrich_task_state_patch
 
                 updates = enrich_task_state_patch(updates, current_state=current)
-                merged = self._merge_task_state(current, updates)
+                merged = with_environment(self._merge_task_state(current, updates))
                 # Server-owned revision: ignore a revision supplied in the patch.
                 # This orders persisted snapshots for clients within this writer.
                 previous_revision = current.get("task_revision")
@@ -445,10 +474,13 @@ class ConversationStateService:
                 except Exception:  # noqa: BLE001 - non-copyable value: keep the reference
                     patch = dict(original_updates)
 
-                def replay() -> Any:
-                    return self._persist_state(
-                        conversation_id, org_id, patch, client=client, effect_record=effect_record
-                    )
+                environment = bound_environment()
+
+                async def replay() -> None:
+                    with bind_environment(environment):  # The replay runs outside the turn.
+                        await self._persist_state(
+                            conversation_id, org_id, patch, client=client, effect_record=effect_record
+                        )
 
                 if scope.defer_queued("conversation.task_state", replay):
                     return
@@ -580,7 +612,7 @@ class ConversationStateService:
                             return False
                     revision = current.get("task_revision")
                     patch = enrich_task_state_patch(updates, current_state=current)
-                    merged = {**current, **patch, "task_revision": int(revision or 0) + 1}
+                    merged = with_environment({**current, **patch, "task_revision": int(revision or 0) + 1})
                     if not isinstance(merged.get("pending_task"), dict) or merged["pending_task"].get("status") != claimed.get("status"):
                         return False
                     query = (
@@ -622,6 +654,7 @@ class ConversationStateService:
                 state = self._read_task_state_sync(conversation_id, org_id, client)
                 revision = state.get("task_revision")
                 change(state)
+                with_environment(state)
                 if current_turn_cancelled():
                     return False
                 try:

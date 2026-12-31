@@ -48,7 +48,7 @@ def _run_state(analysis: str) -> dict[str, list[dict[str, Any]]]:
     ]
     return {
         "workflow_runs": [{
-            "id": RUN_ID, "org_id": ORG, "workflow_id": WF_ID, "status": "partial_success", "run_type": "execute",
+            "id": RUN_ID, "org_id": ORG, "workflow_id": WF_ID, "status": "partial_success", "run_type": "execute", "environment": "production",
             "created_at": "2026-12-12T10:00:00Z", "completed_at": "2026-12-12T10:00:09Z", "error_message": None,
             "output": {"steps": steps}, "definition_snapshot": {"steps": [{"id": s["id"]} for s in steps]},
         }],

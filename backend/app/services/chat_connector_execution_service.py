@@ -10,6 +10,7 @@ from typing import Any
 from app.config import Settings, get_settings
 from app.connectors.action_catalog.registry import get_vendor_spec
 from app.core.logging import get_logger
+from app.services.approval_expectation import bound_environment, in_its_environment
 from app.services.artifact_registry_service import serialize_execution_result
 from app.services.conversation_state_service import get_conversation_state_service
 from app.services.conversational_execution_service import (
@@ -2139,6 +2140,7 @@ class ChatConnectorExecutionService:
                 exc,
             )
 
+    @in_its_environment
     async def execute_plan(self, **kwargs: Any) -> ExecutionResult:
         """Execute a plan under a declared write authority (see write_authority).
 
@@ -4435,6 +4437,7 @@ class ChatConnectorExecutionService:
             requested_by=user_id,
             context={
                 "conversation_id": conversation_id,
+                "environment_name": bound_environment() or "production",
                 "gate_type": "chat_connector_write",
                 "hitl_action_kind": action_kind,
                 "hitl_policy_id": getattr(hitl, "matched_policy_id", None),

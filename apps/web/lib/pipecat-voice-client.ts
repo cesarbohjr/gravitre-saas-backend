@@ -2,6 +2,7 @@
  * Pipecat voice WebSocket helpers — browser PCM ↔ server Deepgram/Cognitive/ElevenLabs.
  */
 
+import { getQuickEnvironment, normalizeEnvironment, type AppEnvironment } from "@/lib/environment-context"
 import { getAccessToken } from "@/lib/auth-context"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { PRODUCTION_API_URL } from "@/lib/public-urls"
@@ -67,7 +68,7 @@ export async function buildPipecatVoiceWsUrl(options: {
   /** The person just opened Voice, so it may say what they asked to hear first. Never on a reconnect. */
   opening?: boolean
   path?: string
-}): Promise<{ url: string; token: string; orgId: string } | { error: string }> {
+}): Promise<{ url: string; token: string; orgId: string; environment: AppEnvironment } | { error: string }> {
   let origin: string
   const path = (options.path || options.status?.pipecat_ws_path || PIPECAT_WS_PATH).trim()
   try {
@@ -81,9 +82,12 @@ export async function buildPipecatVoiceWsUrl(options: {
   if (!token) return { error: "Not signed in" }
   if (!orgId) return { error: "Organization required" }
   if (getSelectedOrgFromStorage()?.id !== orgId) return { error: "Organization changed; restart voice" }
+  // A browser socket can't send x-environment, so it goes in the address. A reconnect builds it again.
+  const environment = getQuickEnvironment()
   const params = new URLSearchParams()
   params.set("access_token", token)
   params.set("org_id", orgId)
+  params.set("environment", environment)
   if (options.agentId) params.set("agent_id", options.agentId)
   if (options.conversationId) params.set("conversation_id", options.conversationId)
   if (options.voice) params.set("voice", options.voice)
@@ -93,7 +97,13 @@ export async function buildPipecatVoiceWsUrl(options: {
     url: `${origin}${path}?${params.toString()}`,
     token,
     orgId,
+    environment,
   }
+}
+
+/** Whether the session runs in the environment that was picked. A server that doesn't say runs in Production. */
+export function voiceSessionInEnvironment(ready: Record<string, unknown>, picked: AppEnvironment): boolean {
+  return normalizeEnvironment(typeof ready.environment === "string" ? ready.environment : null) === picked
 }
 
 export function pcm16ToBase64(pcm: Int16Array): string {

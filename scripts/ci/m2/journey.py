@@ -98,6 +98,7 @@ PLAY, WRITE = "sla-rescue", "freshservice.tickets.update_status"
 RECOVERY_THRESHOLD_MINUTES, RECOVERY_INTERVAL_S = 5, 60
 http = httpx.Client(timeout=180, trust_env=False)
 EVIDENCE: dict = {"checks": {}, "timing": {}}
+WHERE = {"environment": "production"}  # What is picked in the app. Every request says it, and a Voice connection says it when it opens.
 
 
 def as_user(variable: str, *files: Path) -> dict:
@@ -129,7 +130,7 @@ def rows(query: str, *params) -> list[dict]:
 
 
 def call(method: str, path: str, who: dict, *, org: str | None = None, body=None, ok=(200, 201), headers=None):
-    head = {"Authorization": "Bearer " + who["token"], **({"x-org-id": org} if org else {}), **(headers or {})}
+    head = {"Authorization": "Bearer " + who["token"], **({"x-org-id": org} if org else {}), "x-environment": WHERE["environment"], **(headers or {})}
     response = http.request(method, server(method, path) + path, headers=head, json=body)
     if ok and response.status_code not in ok:
         raise SystemExit(f"FIRST_BREAK: {method} {path} -> {response.status_code} {response.text[:600]}")
@@ -330,7 +331,7 @@ def prepare_plan(goal: str, oid: str, connector: str, requester: dict) -> str:
     return prepared["revisionId"]
 
 
-def saved_goal() -> dict:
+def saved_goal(before=None) -> dict:
     """The M1 journey's setup over registered routes: a client owner and a separate MSP reviewer."""
     requester, reviewer = person("requester"), person("reviewer")
     msp, org = workspace(reviewer), workspace(requester)
@@ -340,6 +341,8 @@ def saved_goal() -> dict:
                 body={"client_org_id": oid, "plan_code": "node"}).json()
     call("POST", f"/api/msp/program/requests/{(link.get('client') or link)['id']}/approve", requester, org=oid,
          body={"access_level": "full", "member_user_ids": [reviewer["id"]]})
+    if before:
+        before(requester, oid)
     goal = call("POST", "/api/goals/objectives", requester, org=oid,
                 body={"statement": STATEMENT, "definitionConfirmed": True}).json()["objectiveId"]
     session = call("POST", "/api/connectors/managed-auth/freshservice/session", requester, org=oid,
@@ -371,7 +374,7 @@ PCM = base64.b64encode(struct.pack("<320h", *(round(4000 * math.sin(math.pi * i 
 
 
 def voice_url(case: dict, conversation: str) -> str:
-    return f"ws://127.0.0.1:{API_PORT}/api/voice/pipecat/ws?org_id={case['org']}&conversation_id={conversation}"
+    return f"ws://127.0.0.1:{API_PORT}/api/voice/pipecat/ws?org_id={case['org']}&conversation_id={conversation}&environment={WHERE['environment']}"
 
 
 def heard(since: float, conversation: str) -> list[dict]:
@@ -475,11 +478,11 @@ def receipts_of(case: dict) -> list[dict]:
 
 
 def use_up_the_allowance(case: dict) -> None:
-    """Earlier runs this month, so the run under test costs extra and both kinds of charge can be counted."""
+    """Earlier runs this month (the allowance is counted per environment), so the run under test costs extra and both kinds of charge can be counted."""
     with psycopg.connect(CONFIG["DB_URL"]) as db:
         db.execute("""INSERT INTO usage_tracking (org_id, environment, metric_type, quantity, period_start, period_end, idempotency_key)
-                      SELECT %s, 'production', 'workflow_runs', 1000000, d, (d + interval '1 month - 1 day')::date, 'm3-earlier-runs'
-                      FROM (SELECT date_trunc('month', now() AT TIME ZONE 'UTC')::date AS d) m""", (case["org"],))
+                      SELECT %s, %s, 'workflow_runs', 1000000, d, (d + interval '1 month - 1 day')::date, 'm3-earlier-runs'
+                      FROM (SELECT date_trunc('month', now() AT TIME ZONE 'UTC')::date AS d) m""", (case["org"], WHERE["environment"]))
 
 
 def charges_of(case: dict) -> dict:
@@ -864,6 +867,9 @@ def joined(stack: Stack) -> None:
           and charges_of(case) == charged, [repeated, late.text[:300]])
     EVIDENCE["surfaces"] = {"asked": asked, "corrected": corrected, "after_reconnect": again, "confirmed": confirmed, "typed": waiting,
                             "while_slow": during, "while_checking": checking, "final": final, "repeated": repeated, "web": web}
+    import environments
+
+    environments.environments()
 
 
 # ---------------------------------------------------------------- a reviewer says no
@@ -2526,6 +2532,10 @@ def main() -> None:
             import matched
 
             matched.matched(int(sys.argv[2]) if len(sys.argv) > 2 else 15)
+        elif sys.argv[1] == "environments":  # The last part of joined, on its own.
+            import environments
+
+            environments.environments()
         elif sys.argv[1] == "same":
             import same
 

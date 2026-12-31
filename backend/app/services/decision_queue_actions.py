@@ -15,6 +15,7 @@ from fastapi import HTTPException, status
 
 from app.auth.org_role_permissions import capability_denied_detail, has_capability
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.approval_expectation import environment_refusal
 from app.services.objective_review_eligibility import OBJECTIVE_RUN_MARKER, is_objective_run
 from app.workflows.audit import write_audit_event
 from app.workflows.policy import (
@@ -80,6 +81,11 @@ def _load_request(client: Any, org_id: str, environment_name: str, approval_id: 
         row = rows[0]
         if str(row.get("status") or "") != "pending" or row.get("reviewed_at"):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already resolved")
+        context = row.get("context") if isinstance(row.get("context"), dict) else {}
+        # An MCP request doesn't say which environment it is for.
+        refusal = None if row.get("type") == "mcp_tool" else environment_refusal(context.get("environment_name"), environment_name)
+        if refusal:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
         return {"kind": "queued", "row": row}
     runs = (
         client.table("workflow_runs")

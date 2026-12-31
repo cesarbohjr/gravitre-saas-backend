@@ -9,6 +9,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.approval_expectation import current_environment
 from app.services.conversation_state_service import get_conversation_state_service
 from app.services.entity_link_service import (
     build_connector_management_url,
@@ -1522,7 +1523,7 @@ class ConversationalExecutionService:
         job = jobs.create_job(
             client, org_id, kind="operator_task", created_by=user_id,
             create_tracking_run=True,
-            environment=str(clarified.get("environment_name") or "production"),
+            environment=str(clarified.get("environment_name") or current_environment()),
             payload={"task": brief, "context": {
                 "source": "approved_chat_assignment", "approved_brief": task,
                 **({"conversation_id": conversation_id} if conversation_id else {}),
@@ -1630,7 +1631,7 @@ class ConversationalExecutionService:
         workflow_id = str(clarified.get("workflow_id") or "").strip()
         if workflow_id and workflow_id not in query:
             query = workflow_id
-        env = str(clarified.get("environment_name") or "production")
+        env = str(clarified.get("environment_name") or current_environment())
         invoke_action = "assistant.execute_workflow"
         write_audit_event(
             client,
@@ -1758,7 +1759,7 @@ class ConversationalExecutionService:
         await _begin_main_call(progress)
         output = await start_goal(
             client, self.settings, org_id=org_id, actor_id=user_id, objective_id=goal_id, revision_id=revision,
-            environment_name=str(clarified.get("environment_name") or "production"),
+            environment_name=str(clarified.get("environment_name") or current_environment()),
         )
         _mark(progress, "returned")
         if output.get("error"):

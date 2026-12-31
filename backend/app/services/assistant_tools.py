@@ -11,7 +11,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.config import Settings
+from app.connectors.constants import connector_environment_candidates
 from app.core.logging import get_logger
+from app.services.approval_expectation import current_environment
 from app.services.model_router import TaskType, get_model_router
 from app.services.org_context_service import get_org_context_service
 from app.services.run_stop_reason import stop_reasons
@@ -162,7 +164,7 @@ async def tool_knowledge_base(
             from app.services.connector_snapshot_cache import list_connected_integrations_cached
 
             connected = list_connected_integrations_cached(
-                client, org_id, force_live=False
+                client, org_id, environment_name=environment_name, force_live=False
             )
         except Exception:  # noqa: BLE001
             connected = []
@@ -267,6 +269,7 @@ def tool_workflow_runs(
             client.table("workflow_runs")
             .select("id,workflow_id,status,run_type,created_at,completed_at,error_message")
             .eq("org_id", org_id)
+            .in_("environment", connector_environment_candidates(current_environment()))
             .order("created_at", desc=True)
             .limit(max(1, min(limit, 25)))
         )
@@ -434,14 +437,15 @@ def tool_analytics(
     *,
     user_id: str | None = None,
 ) -> dict[str, Any]:
-    cache_key = f"{org_id}:{user_id or 'org'}"
+    here = current_environment()
+    cache_key = f"{org_id}:{here}:{user_id or 'org'}"
     cached = _cache_get(_ANALYTICS_CACHE, cache_key)
     if cached is not None:
         return cached
     try:
         client = get_supabase_client(settings)
         service = get_org_context_service()
-        snapshot = service.get_snapshot(client, org_id, depth="full", user_id=user_id)
+        snapshot = service.get_snapshot(client, org_id, environment_name=here, depth="full", user_id=user_id)
         since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
         run_rows = (
             client.table("workflow_runs")

@@ -109,8 +109,6 @@ type AiFindResultsProps = {
   results: SearchResult[]
   suggestions: string[]
   isSearching: boolean
-  /** Some or all of the search failed; the caller says so. */
-  unfinished?: boolean
   onSuggestionSelect?: (query: string) => void
 }
 
@@ -118,7 +116,6 @@ export function AiFindResults({
   results,
   suggestions,
   isSearching,
-  unfinished = false,
   onSuggestionSelect,
 }: AiFindResultsProps) {
   if (isSearching) {
@@ -129,8 +126,6 @@ export function AiFindResults({
       </div>
     )
   }
-
-  if (results.length === 0 && unfinished) return null
 
   if (results.length === 0) {
     return (

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_current_user, get_org_context
+from app.auth.dependencies import get_current_user, get_environment_context, get_org_context
 from app.billing.seat_context import assert_agent_voice_use, resolve_seat_context
 from app.billing.service import get_supabase_client
 from app.billing.voice_access import assert_voice_org_enabled
@@ -704,6 +704,7 @@ async def post_session_turn(
     request: Request,
     user: Annotated[dict, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],
+    environment_name: Annotated[str, Depends(get_environment_context)] = "production",
 ) -> StreamingResponse:
     """Streaming voice turn: unified-turn reasoning + progressive TTS (SSE JSON lines)."""
     from app.services.voice_session_service import stream_voice_turn_events
@@ -831,6 +832,7 @@ async def post_session_turn(
                 turn_id=body.turn_id,
                 should_cancel=_should_cancel,
                 skip_early_perceive=False,
+                environment_name=environment_name,
             ):
                 try:
                     if await request.is_disconnected():

@@ -1287,7 +1287,7 @@ async def test_staged_write_reply_names_the_stored_proposal(connector_service, r
                 conversation_id="conv-1",
                 body=assistant.ConversationExecuteRequest(confirm=True, pending_action_id=displayed["id"]),
                 current_user={"user_id": "user-1"}, org_id="org-1",
-                environment_name="development", settings=connector_service.settings,
+                environment_name="production", settings=connector_service.settings,
             )
         assert refused.value.status_code == 409
         assert refused.value.detail["reason"] == "pending_action_mismatch"

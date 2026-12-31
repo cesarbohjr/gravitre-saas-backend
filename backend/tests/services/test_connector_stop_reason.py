@@ -126,7 +126,7 @@ def test_voice_says_a_partly_done_run_was_partly_done():
 def test_asking_for_failed_runs_includes_the_partly_done_ones(monkeypatch):
     from app.services import assistant_tools
 
-    runs = [{"id": s, "org_id": "o", "status": s} for s in ("failed", "partial_success", "completed")]
+    runs = [{"id": s, "org_id": "o", "status": s, "environment": "production"} for s in ("failed", "partial_success", "completed")]
     db = _db()
     table = db.table
     db.table = lambda name: _Table(runs) if name == "workflow_runs" else table(name)

@@ -49,7 +49,10 @@ async def _execute_governed_pending_confirm(
     if not invoke:
         return None
     try:
+        from app.services.approval_expectation import bound_environment
+
         turn = await resume_frozen_write_on_confirm(
+            environment_name=bound_environment() or "production",
             message=message,
             task_state=task_state,
             org_id=org_id,

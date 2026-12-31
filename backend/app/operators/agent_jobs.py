@@ -29,6 +29,7 @@ from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.operators.agent_run_binding import resolve_bound_run
+from app.services.approval_expectation import environment_refusal
 from app.workflows.repository import get_supabase_client
 
 logger = get_logger(__name__)
@@ -690,7 +691,8 @@ def push_job_deliverable(
     job = get_job(client, org_id, job_id)
     if not job:
         raise ValueError("Job not found")
-    blocked = delivery_block_reason(job)
+    # Approved in one environment, it isn't sent through another's connections.
+    blocked = delivery_block_reason(job) or environment_refusal(job.get("environment"), environment_name, decision="send")
     if blocked:
         raise DeliveryBlocked(blocked)
     result = _job_result(job)

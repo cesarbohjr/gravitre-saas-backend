@@ -425,6 +425,7 @@ async def stream_voice_turn_events(
     should_cancel: Callable[[], bool] | None = None,
     tts_output_format: str = "mp3_44100_128",
     skip_early_perceive: bool = False,
+    environment_name: str = "production",
 ) -> AsyncIterator[dict[str, Any]]:
     """Run unified-turn streaming + progressive TTS. Yields typed events.
 
@@ -447,6 +448,7 @@ async def stream_voice_turn_events(
         should_cancel=should_cancel,
         tts_output_format=tts_output_format,
         skip_early_perceive=skip_early_perceive,
+        environment_name=environment_name,
         _background_tasks=background,
     )
     try:
@@ -474,6 +476,7 @@ async def _stream_voice_turn_events(
     should_cancel: Callable[[], bool] | None,
     tts_output_format: str,
     skip_early_perceive: bool,
+    environment_name: str,
     _background_tasks: list[asyncio.Task[Any]],
 ) -> AsyncIterator[dict[str, Any]]:
     t_start = time.perf_counter()
@@ -792,6 +795,7 @@ async def _stream_voice_turn_events(
                 user_id=user_id,
                 agent_id=agent_id_for_turn,
                 query=text,
+                environment_name=environment_name,
             )
         except Exception as exc:  # noqa: BLE001 - never make Talk unavailable
             logger.warning("voice_http_base_prompt_build_failed org_id=%s err=%s", org_id, exc)
@@ -941,6 +945,7 @@ async def _stream_voice_turn_events(
         settings=settings,
         org_id=org_id,
         user_id=user_id,
+        environment_name=environment_name,
         query=text,
         agent_id=agent_id_for_turn,
         conversation_history=conversation_history,
