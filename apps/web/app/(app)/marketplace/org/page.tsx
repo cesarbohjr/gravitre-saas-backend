@@ -52,7 +52,7 @@ export default function OrgMarketplacePage() {
           <section className="grid grid-cols-2 gap-[var(--np-kpi-gap)] sm:grid-cols-3">
             <GravitreMetric
               label="Shared listings"
-              value={data ? assets.length : "Not reported"}
+              value={data ? assets.length : error ? "Not reported" : "…"}
               icon={<Building2 className="h-4 w-4" />}
             />
           </section>

@@ -27,7 +27,7 @@ vi.mock("swr", () => ({
 }))
 vi.mock("@/lib/api", () => ({ approvalsApi: { approve: state.approve, reject: state.reject } }))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "fixture-owner" } }) }))
-vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: true, loading: false }) }))
+vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: true, isWorkspaceAdmin: true, loading: false }) }))
 vi.mock("@/components/gravitre/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }))
 vi.mock("@/components/gravitre/ai-workspace-provider", () => ({ usePublishGravitreAISelection: vi.fn() }))
 vi.mock("@/components/intelligence/ask-gravitre-summon-button", () => ({ AskGravitreSummonButton: () => null }))

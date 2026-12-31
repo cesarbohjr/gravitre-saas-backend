@@ -99,6 +99,8 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
     spoken = re.sub(r"^Task:\s*", "", spoken).split("\n", 1)[0].strip()
     answered = bool(messages) and messages[-1].get("role") == "tool"
     low = spoken.lower()
+    if "ALREADY TOLD THEM" in json.dumps(messages):  # The Goal's record answered the first part. This is the rest.
+        return "I looked in your documents too, and they don't change that.", None
     if answered and "Full schema is now loaded for this tool" in text_of(messages[-1]):  # The live path asks for the same call again.
         again = next(m["tool_calls"][0]["function"] for m in reversed(messages) if m.get("tool_calls"))
         return None, {"name": again["name"], "arguments": json.loads(again["arguments"])}
@@ -140,6 +142,11 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         return None, {"name": "assistant_workflow_runs", "arguments": {"limit": 1}}
     if "how is my goal" in low and "assistant_objective_progress" in tools:
         return None, {"name": "assistant_objective_progress", "arguments": {}}
+    if low == "what is waiting for me?":
+        return "One request is waiting for an approver.", None
+    if low == "why?":  # It can only mean something if the request carries what Voice said first.
+        told = "Request sent for approval" in json.dumps([m for m in messages if m.get("role") != "system"])
+        return ("Because a change isn't made until someone approves it." if told else "I don't know what you mean."), None
     if low == "yes":  # The product answers a yes to a question it asked. This one follows none.
         return "Nothing is waiting for a yes. What would you like to do?", None
     # The Play's own analysis step: it proposes nothing extra. The live path leaves the app's tools out when the app is down.
@@ -286,6 +293,10 @@ def faults(handler) -> None:
             return self._json(404, {"error": {"code": "unknown_connection"}})
         if FAULT["mode"] == "down_before_write" and self.path.endswith("/activities"):
             FAULT["mode"] = "down"
+        if FAULT["seen"] and str(FAULT["mode"]).startswith("throttled") and re.search(r"/tickets/\d+$", urlparse(self.path).path):
+            seen(self)  # The write was made; checking it is refused as too many requests, twice or every time.
+            if FAULT["mode"] == "throttled_throughout" or len(FAULT["seen"]) <= 3:
+                return self._json(429, {"message": "You have exceeded the limit of requests per minute"})
         if FAULT["mode"] == "written" and re.search(r"/tickets/\d+$", urlparse(self.path).path):
             FAULT["mode"] = "down"  # This read of the applied write is the last one served.
         if FAULT["seen"] and FAULT["mode"] in ("applied_then_silent", "silent") and re.search(r"/tickets/\d+$", urlparse(self.path).path):
@@ -298,6 +309,8 @@ def faults(handler) -> None:
             return down(self)
         if mode == "down_after_write":
             FAULT["mode"] = "written"
+        if mode and mode.startswith("throttled"):
+            seen(self)
         if mode not in ("applied_then_silent", "silent"):
             return put(self)
         seen(self)

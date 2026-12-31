@@ -70,6 +70,7 @@ from app.services.response_composer import (
     stream_compose_reply_events,
 )
 from app.operators.react_engine import ReActEngine, ReActStatus, get_react_engine, resolve_permitted_tools
+from app.operators.said_first import keeps_what_was_said_first, told_this_turn
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
 from app.services.agent_tool_permissions import is_persisted_agent_id
 from app.services.assistant_availability import (
@@ -1794,6 +1795,7 @@ class AgentIntelligence:
 
         return agent_result
 
+    @keeps_what_was_said_first
     async def execute_task_streaming(
         self,
         *,
@@ -1895,7 +1897,7 @@ class AgentIntelligence:
                 "duration_ms": 0.0,
             }
         _mark("workspace_focus_resolved")
-        from app.services.intent_gateway import GatewayContext, evaluate_intent_gateway
+        from app.services.intent_gateway import GatewayContext, evaluate_intent_gateway, goal_status_said_first
         from app.services.conversation_state_service import get_conversation_state_service
 
         gateway_state: dict[str, Any] = {}
@@ -1929,20 +1931,19 @@ class AgentIntelligence:
         )
         conversational_prefix = ""
         social_ack_emitted = False
-        gateway = await evaluate_intent_gateway(
-            GatewayContext(
-                message=task_text,
-                spoken_mode=bool(spoken_mode),
-                conversation_history=conversation_history,
-                task_state=gateway_state if isinstance(gateway_state, dict) else {},
-                environment_name=environment_name,
-                org_id=org_id,
-                conversation_id=conversation_id,
-                user_id=user_id,
-                client=client,
-                settings=active_settings,
-            )
+        gateway_context = GatewayContext(
+            message=task_text,
+            spoken_mode=bool(spoken_mode),
+            conversation_history=conversation_history,
+            task_state=gateway_state if isinstance(gateway_state, dict) else {},
+            environment_name=environment_name,
+            org_id=org_id,
+            conversation_id=conversation_id,
+            user_id=user_id,
+            client=client,
+            settings=active_settings,
         )
+        gateway = await evaluate_intent_gateway(gateway_context)
         _mark("intent_gateway")
         from app.services.assistant_routing_tier import (
             RoutingControl,
@@ -2547,6 +2548,33 @@ class AgentIntelligence:
                 async for ev in _emit_compiled_operational_short_circuit(_confirm_interact):
                     yield ev
                 return
+
+        opened = None if gateway.action == "shortcut" else await goal_status_said_first(gateway_context)
+        if opened:
+            asked_first, told_first, goal_read = opened
+            opened_id, read_tool = str(uuid.uuid4()), "assistant_objective_progress"
+            asked_with = {"objectiveId": goal_read.get("objectiveId")}
+            observation = {"success": True, "result": goal_read}
+            for ev in (
+                sse_react_tool_start(call_id=opened_id, registry_tool_name=read_tool, tool_args=asked_with),
+                sse_react_tool_complete(call_id=opened_id, registry_tool_name=read_tool, observation=observation),
+            ):
+                yield replace(ev, is_the_answer=True)
+            opened_text, start_event = emit_text_start()
+            yield start_event
+            yield replace(emit_text_delta(opened_text, told_first), said_first=(told_first, {
+                "name": read_tool, "displayName": REGISTRY_TO_ASSISTANT_DISPLAY.get(read_tool) or read_tool,
+                "input": asked_with, "output": format_react_tool_output(read_tool, observation)}))
+            yield emit_text_delta(opened_text, "\n\n")
+            yield emit_text_end(opened_text)
+            _mark("said_first")
+            conversation_history = [
+                *(conversation_history or []), {"role": "user", "content": asked_first},
+                {"role": "assistant", "content": told_first, "said_this_turn": True}]
+            submit_audit_off_loop(
+                write_audit_event, client, org_id=org_id, actor_id=user_id, action="intent_gateway.goal_status.said_first",
+                resource_type="conversation", resource_id=conversation_id,
+                metadata={"objective_id": goal_read.get("objectiveId"), "current_status": goal_read.get("currentStatus")})
 
         if (
             gateway.action == "shortcut"
@@ -5742,6 +5770,8 @@ class AgentIntelligence:
                 f"{task_state['honest_pending_auth_prose']}\n"
                 "Do not invent traffic or analytics for those sources."
             )
+        if told := told_this_turn(conversation_history):
+            system_prompt = f"{system_prompt}\n\n{told}"
 
         prepared_context = await maybe_summarize_history(
             history=conversation_history or [],

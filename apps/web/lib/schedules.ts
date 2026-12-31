@@ -41,7 +41,7 @@ export interface ScheduledItem {
   subtitle?: string
   status: ScheduleStatus
   /** What to call a running run when it isn't carrying out a step. It is still counted and filtered as running. */
-  stage?: "queued" | "verifying" | null
+  stage?: "queued" | "waiting_on_app" | "verifying" | null
   /** Raw cron expression for recurring workflow schedules. */
   cron?: string
   /** ISO timestamp of the next planned run, if known. */

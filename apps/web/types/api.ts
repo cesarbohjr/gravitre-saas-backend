@@ -425,6 +425,8 @@ export interface Run {
   parameters?: Record<string, unknown>
   /** While a Goal run waits: whether Core would let the signed-in person approve it. `null`: not known. */
   viewerCanApprove?: boolean | null
+  /** Why a run stopped short, when Core knows. Shown as written. */
+  stopReason?: { reason: string; message: string } | null
   /** The goal's plan changed after this waiting run was made, so an approval can't start it. */
   planChanged?: boolean
   /** What a run stored as "running" is doing when it isn't carrying out a step. */

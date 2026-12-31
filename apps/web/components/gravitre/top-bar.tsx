@@ -49,6 +49,7 @@ import {
   setSelectedOrgInStorage,
 } from "@/lib/org-context"
 import { formatPlanPrice, getPlan } from "@/lib/plans"
+import { pausedRuns } from "@/lib/paused-runs"
 
 interface TopBarProps {
   title?: string
@@ -165,7 +166,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
   const successRate =
     typeof overviewData?.successRate === "number" ? overviewData.successRate : null
   const pendingApprovals = Array.isArray((approvalsData as { approvals?: unknown[] })?.approvals)
-    ? (approvalsData as { approvals: unknown[] }).approvals.length
+    ? (approvalsData as { approvals: unknown[] }).approvals.length + pausedRuns(approvalsData).length
     : Array.isArray(approvalsData)
       ? approvalsData.length
       : null

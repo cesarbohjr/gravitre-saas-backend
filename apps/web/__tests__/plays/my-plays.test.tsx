@@ -111,7 +111,7 @@ describe("My plays: workspace scope", () => {
   it("reads nothing until a workspace is active", () => {
     state.identity = null
     render()
-    expect(host.textContent).toContain("Select a workspace and sign in to view plays.")
+    expect(host.textContent).toContain("Sign in to view plays.")
     expect(state.keys).toEqual([])
   })
 

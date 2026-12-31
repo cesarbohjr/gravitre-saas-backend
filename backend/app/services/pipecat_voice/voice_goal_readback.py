@@ -116,7 +116,8 @@ def _run_line(run: Any) -> str | None:
     if status == "awaiting_approval":
         return "Its latest run is paused until someone approves the next step."
     said = {"completed": "has finished", "running": "is still running", "failed": "failed", "paused": "is paused",
-            "cancelled": "was cancelled", "partial_success": "only partly finished", "queued": "is waiting to start", "verifying": "is checking the result in the connected app",
+            "cancelled": "was cancelled", "partial_success": "only partly finished", "queued": "is waiting to start",
+            "waiting_on_app": "is waiting for the connected app to answer", "verifying": "is checking the result in the connected app",
             "verification_inconclusive": "ended without confirming its result, so check whether the change was made before you run it again",
             "flagged_for_review": "needs a person to review it"}.get(str(run.get("stage") or status))
     if said is None:

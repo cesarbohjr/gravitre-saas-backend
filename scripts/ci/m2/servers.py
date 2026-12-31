@@ -257,6 +257,74 @@ def a_source_stops_working(owner: dict, org: str, first: str, second: str, other
         device.close()
 
 
+def won_sales_fall(stack, owner: dict, org: str, first: str, second: str, other: tuple[dict, str]) -> None:
+    """News about the business, not about a run: approved research measured a fall. Two servers check at once, and one device is away for the second."""
+    out = j.EVIDENCE["servers"]["won_sales"] = {}
+    goal, place = str(j.uuid4()), j.rows("SELECT id::text FROM environments WHERE org_id = %s AND name = 'production'", org)[0]["id"]
+    write("INSERT INTO goals (id, org_id, objective, status) VALUES (%s, %s, 'Synthetic sales', 'active')", goal, org)
+    write("INSERT INTO connectors (org_id, name, type, status, environment, config, created_at) VALUES (%s, 'Synthetic CRM', 'hubspot', 'active', 'production', '{}', now() - interval '90 days')", org)
+    mate = joined(org, "seller")
+    laptop, phone = Device(first, owner, org), Device(second, owner, org)
+    mates, outside = Device(second, mate, org), Device(second, other[0], other[1])
+
+    def watch(*measured: object) -> dict:
+        # The stand-in connection has nothing to sign in with, so the servers' own connection check marks it broken now and then.
+        write("UPDATE connectors SET status = 'active' WHERE org_id = %s AND type = 'hubspot'", org)
+        ran = subprocess.run([j.sys.executable, str(j.HERE / "sales_watch.py"), *map(str, measured)], cwd=j.ROOT / "backend", env=stack.env,
+                             capture_output=True, text=True, timeout=120, **j.as_user("M2_API_USER"))
+        line = next((x for x in ran.stdout.splitlines() if x.startswith("CHECKED ")), None)
+        assert line, f"the check for sales exited {ran.returncode} {ran.stderr[-600:]}"
+        return json.loads(line.removeprefix("CHECKED "))
+
+    def saved() -> list[dict]:
+        return [row for row in everyone() if row["user_id"] == owner["id"]]
+
+    def everyone() -> list[dict]:
+        return j.rows("""SELECT id::text, user_id::text, title, is_read FROM notifications
+                         WHERE org_id = %s AND entity_type = 'sales_change' ORDER BY created_at, id""", org)
+
+    def shown(base: str) -> list[str]:
+        return [n["id"] for n in inbox(base, owner, org)["notifications"] if n["entity_type"] == "sales_change"]
+
+    watch(org, owner["id"], goal, place, 100000, 60000)
+    at_once = [threading.Thread(target=watch) for _ in range(2)]
+    for one in at_once:
+        one.start()
+    for one in at_once:
+        one.join()
+    j.until("both devices to hear", 10, lambda: laptop.told("new") and phone.told("new"))
+    time.sleep(1)
+    fell = saved()
+    out["a_fall"] = {"saved": fell, "laptop": list(laptop.heard), "phone": list(phone.heard), "shown": [shown(first), shown(second)]}
+    j.check("a_fall_in_sales_is_told_once_on_each_device", len(fell) == 1 and "won sales down 40%" in fell[0]["title"]
+            and laptop.told("new") == phone.told("new") == 1 and out["a_fall"]["shown"] == [[fell[0]["id"]]] * 2, out["a_fall"])
+    j.check("a_device_is_told_that_there_is_news_and_not_the_figures", all(set(said) == {"id", "change", "type"} for said in laptop.heard + phone.heard), out["a_fall"])
+
+    phone.close()
+    heard = len(phone.heard)
+    watch(org, owner["id"], goal, place, 100000, 20000)
+    j.until("the laptop to hear of the larger fall", 10, lambda: laptop.told("new") == 2)
+    back = Device(second, owner, org)
+    old, new = saved()
+    out["away"] = {"saved": [old, new], "phone": [len(phone.heard) - heard, list(back.heard)], "shown": [shown(first), shown(second)]}
+    j.check("the_device_that_was_away_finds_the_latest_and_the_old_one_is_settled", "won sales down 80%" in new["title"] and [old["is_read"], new["is_read"]] == [True, False]
+            and out["away"]["phone"] == [0, []] and out["away"]["shown"] == [[new["id"], old["id"]]] * 2, out["away"])
+
+    gone = j.http.post(f"{second}/api/notifications/{new['id']}/archive", headers={"Authorization": "Bearer " + owner["token"], "x-org-id": org}).status_code
+    j.until("the laptop to hear it was dismissed", 10, lambda: laptop.told("archived", new["id"]))
+    again = watch()
+    out["dismissed"] = {"status": gone, "checked_again": again, "shown": [shown(first), shown(second)], "laptop": list(laptop.heard)}
+    j.check("dismissed_on_one_device_it_is_gone_from_both_and_not_told_again", gone == 200 and again["told"] == 0 and out["dismissed"]["shown"] == [[old["id"]]] * 2
+            and laptop.told("new") == 2, out["dismissed"])
+    leads = {r["user_id"] for r in j.rows("SELECT user_id::text FROM organization_members WHERE org_id = %s AND role IN ('owner', 'admin')", org)}
+    out["others"] = {"member": [list(mates.heard), inbox(second, mate, org)["notifications"]], "another_workspace": list(outside.heard),
+                     "not_an_owner_or_admin": sorted({row["user_id"] for row in everyone()} - leads)}
+    j.check("only_its_owners_and_admins_hear_about_sales", out["others"] == {"member": [[], []], "another_workspace": [], "not_an_owner_or_admin": []}, out["others"])
+    for device in (laptop, back, mates, outside):
+        device.close()
+    left(org, mate)
+
+
 def only_an_operator_can_settle(owner: dict, org: str, first: str, second: str, other: tuple[dict, str]) -> None:
     """A problem in another workspace that only the platform's own people can settle: both servers look for it by themselves."""
     out = j.EVIDENCE["servers"]["an_operators_problem"] = {}
@@ -436,6 +504,7 @@ def servers(stack) -> None:
 
     bell(owner, org, first, second)
     a_source_stops_working(owner, org, first, second, (others, other))
+    won_sales_fall(stack, owner, org, first, second, (others, other))
     only_an_operator_can_settle(owner, org, first, second, (others, other))
 
     # The messenger is gone. Nothing remembered may be used, so even a removal nobody is told about counts at once.

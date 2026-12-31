@@ -186,6 +186,38 @@ def test_direct_voice_says_a_verified_result_once_and_does_not_hold_it_back(answ
     assert " ".join("".join(text for _n, text in said).split()) == line
 
 
+@pytest.mark.parametrize("answer_first", [True, False])
+@pytest.mark.parametrize("again", [True, False])
+def test_direct_voice_says_the_record_first_once_and_then_the_rest(answer_first, again):
+    from dataclasses import replace
+
+    from app.services.pipecat_voice.voice_goal_readback import render_goal_progress
+    from tests.services.pipecat_voice import test_voice_goal_readback_turn_boundary as tb
+    from pipecat.processors.frame_processor import FrameDirection
+
+    read = {**_progress(SLA, attributedToObjective={"tickets_resolved_within_sla": 3}), "scope": {"conversationId": tb.CONV, "turnId": TURN}}
+    line, rest = render_goal_progress(read, conversation_id=tb.CONV), "Your refund policy allows thirty days."
+    service, said = tb._service(answer_first)
+    heard_before_the_rest: list[str] = []
+
+    async def turn():
+        yield replace(tb._start("g1"), is_the_answer=True)
+        yield replace(tb._output("g1", {"success": True, **read}), is_the_answer=True)
+        yield replace(AssistantStreamEvent(sse_type="text-delta", payload={"delta": line}), said_first=(line, {}))
+        yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": "\n\n"})
+        heard_before_the_rest.append("".join(text for _n, text in said))
+        if again:  # The model reads the same record again: nothing new to hear.
+            yield tb._start("g2")
+            yield tb._output("g2", {"success": True, **read})
+        yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": rest})
+        yield AssistantStreamComplete(full_content=f"{line}\n\n{rest}", tool_results=[], react_result=None, model="m")
+
+    tb._run(service, [turn], lambda: service.process_frame(tb._frame("How is my goal doing? Check our documents too."), FrameDirection.DOWNSTREAM))
+    heard = " ".join("".join(text for _n, text in said).split())
+    assert heard.startswith(line) and heard.endswith(rest) and heard.count("Verified and credited") == 1 and (again or heard == f"{line} {rest}")
+    assert "Verified and credited to this goal: 3" in heard_before_the_rest[0]  # Not held back for the documents.
+
+
 # ---------------------------------------------------------------- a longer question that names a Goal
 def _named(message: str, **who: Any) -> str | None:
     return replies.goal_named_in(message, **{"client": object(), "org_id": ORG, "user_id": USER, "conversation_id": CONV, "turn_id": TURN,
@@ -237,3 +269,92 @@ def test_a_list_that_was_cut_short_or_refused_names_nothing(records):
     assert _named(asked) is None
     before = len(records.asked)
     assert _named(asked, user_id=None) is None and _named(asked, turn_id=None) is None and len(records.asked) == before
+
+
+@pytest.mark.parametrize("message", [
+    "How is my goal Increase sales next month doing? Check our documents too.", "What's the status of my goal Increase sales next month? What do our notes say about it?",
+    "How is my goal Increase sales next month doing? Also, can you look in our documents? And why is it slow?",
+])
+def test_the_opening_question_is_answered_before_the_rest(records, message):
+    asked = replies.goal_asked_first(message)
+    assert message.startswith(asked) and _answer(asked)[1]["objectiveId"] == SALES["objectiveId"]
+
+
+@pytest.mark.parametrize("message", [
+    "How is my goal Increase sales next month doing?", "Check our documents. How is my goal Increase sales next month doing?",
+    "How is my goal Increase sales next month doing? Actually, I meant the refunds one.", "How is my goal Increase sales next month doing? Start it.",
+    "How is my goal Increase sales next month doing? And the other goal?", "How is my goal Increase sales next month doing? Email the team.",
+    "How is my goal Increase sales next month doing? How about the sales one?", "How is my goal Increase sales next month doing? No, the refunds goal.",
+    "How is my goal Increase sales next month doing? What about refunds?", "How is my workflow doing? Check our documents too.", "",
+    *(f"How is my goal Increase sales next month doing? {then}" for then in (
+        "Close the ticket.", "Book a meeting with them.", "Confirm it.", "Reply to Sam.", "Yes, go ahead.", "Yes.", "Fill in the form.", "Check our documents. Ship it.",
+        "Check our documents and close the ticket.", "Check it off.")),
+])
+def test_nothing_is_said_first_when_the_rest_changes_the_question_or_asks_for_an_action(records, message):
+    assert replies.goal_asked_first(message) is None
+
+
+def test_what_was_said_first_stays_in_the_saved_answer_however_the_turn_ends():
+    from dataclasses import replace
+
+    from app.operators.said_first import keeps_what_was_said_first, told_this_turn
+
+    read, closed = {"name": "assistant_objective_progress"}, []
+
+    @keeps_what_was_said_first
+    async def turn(first: bool, rest: str):
+        try:
+            delta = AssistantStreamEvent("text-delta", {"delta": "It is waiting."})
+            yield replace(delta, said_first=("It is waiting.", read)) if first else delta
+            yield AssistantStreamComplete(full_content=rest, tool_results=[{"name": "later"}], react_result=None, model="m")
+        finally:
+            closed.append(True)
+
+    async def last(*asked):
+        return [e async for e in turn(*asked)][-1]
+
+    done = asyncio.run(last(True, "The documents agree."))
+    assert done.full_content == "It is waiting.\n\nThe documents agree." and [t["name"] for t in done.tool_results] == ["assistant_objective_progress", "later"]
+    assert asyncio.run(last(True, "")).full_content == "It is waiting."  # Stopped or failed after that: what they heard is kept.
+    plain = asyncio.run(last(False, "The documents agree."))
+    assert plain.full_content == "The documents agree." and len(plain.tool_results) == 1
+
+    async def left_early():
+        events = turn(True, "")
+        await anext(events)
+        await events.aclose()
+
+    asyncio.run(left_early())
+    assert len(closed) == 4  # Leaving early still ends the turn itself at once.
+    assert "It is waiting." in told_this_turn([{"role": "assistant", "content": "It is waiting.", "said_this_turn": True}])
+    assert told_this_turn([{"role": "assistant", "content": "An earlier turn."}]) == told_this_turn(None) == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", [True, False])
+async def test_the_shared_turn_says_the_record_before_any_model_and_keeps_going(records, intelligence, monkeypatch, spoken):  # noqa: F811
+    from app.operators import agent_intelligence
+    from app.services import conversation_state_service
+    from app.services.cost_attribution import bind_turn_attribution
+
+    class Reached(Exception):
+        pass
+
+    def next_part(*_a, **_k):
+        raise Reached
+
+    monkeypatch.setattr(agent_intelligence, "submit_audit_off_loop", lambda *_a, **_k: None)
+    monkeypatch.setattr(conversation_state_service, "get_conversation_state_service",
+                        lambda *_a: SimpleNamespace(get_task_state=AsyncMock(return_value={}), update_task_state=AsyncMock()))
+    from app.services import cognitive_loop_controller
+    monkeypatch.setattr(cognitive_loop_controller, "is_plan_without_execute_turn", next_part)  # The first thing after it.
+    bind_turn_attribution(TURN)
+    seen: list[Any] = []
+    with pytest.raises(Reached):
+        async for event in intelligence.execute_task_streaming(
+                org_id=ORG, user_id=USER, query="How is my goal Increase sales next month doing? Check our documents too.",
+                conversation_id=CONV, client=object(), spoken_mode=spoken):
+            seen.append(event)
+    said = "".join(e.payload.get("delta", "") for e in seen if e.sse_type == "text-delta")
+    assert "waiting for approval" in said and ("Approvals page" in said) is not spoken
+    assert [e.is_the_answer for e in seen if e.sse_type.startswith("tool-")] and all(e.is_the_answer for e in seen if e.sse_type.startswith("tool-"))

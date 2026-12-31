@@ -279,6 +279,8 @@ def test_no_unrecognized_revision_text_is_spoken(other):
     ({"status": "running", "stage": "verifying", "approvalStatus": "approved"},
      "Its latest run was approved and is checking the result in the connected app."),
     ({"status": "running", "approvalStatus": "approved"}, "Its latest run was approved and is still running."),
+    ({"status": "running", "stage": "waiting_on_app", "approvalStatus": "approved"},
+     "Its latest run was approved and is waiting for the connected app to answer."),
     ({"status": "verifying", "approvalStatus": "approved"}, "Its latest run was approved and is checking the result in the connected app."),
     ({"status": "verification_inconclusive", "approvalStatus": "approved"},
      "Its latest run was approved and ended without confirming its result, so check whether the change was made before you run it again."),

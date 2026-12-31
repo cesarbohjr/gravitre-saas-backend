@@ -18,6 +18,7 @@ import {
 import type { DashboardRange } from "@/lib/dashboard/types"
 import type { Agent } from "@/types/api"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import { waitingDecisions } from "@/lib/paused-runs"
 
 export type HomeDashboardData = {
   agents: Agent[]
@@ -185,7 +186,7 @@ export function useHomeDashboardData(enabled: boolean, range: DashboardRange = "
     agentStatusCounts,
     metrics: normalizeMetricsOverview(metricsRaw),
     aiOs: normalizeAiOsStatus(aiOsRaw),
-    pendingApprovals: pendingApprovalItems.length,
+    pendingApprovals: waitingDecisions(approvalsData),
     pendingApprovalItems: pendingApprovalItems.map((item) => ({
       id: item.id,
       title:

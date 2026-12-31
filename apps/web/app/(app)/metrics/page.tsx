@@ -713,8 +713,8 @@ export default function MetricsPage() {
                         Slowest at {latencySpikeTime}
                       </span>
                     </div>
-                  ) : latencyData.length === 0 ? (
-                    <span className="text-[10px] text-muted-foreground">No runs in this period</span>
+                  ) : latencyData.length === 0 && !isLoading ? (
+                    <span className="text-[10px] text-muted-foreground">No timings by hour or day for this period</span>
                   ) : null}
                 </div>
                 <div className="p-4">

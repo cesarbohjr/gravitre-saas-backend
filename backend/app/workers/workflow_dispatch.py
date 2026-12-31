@@ -8,7 +8,7 @@ from app.config import Settings
 from app.core.async_bridge import run_coro_sync
 from app.services.data_residency_service import resolve_execution_region
 from app.workers.queue import is_queue_available
-from app.workers.workflow_queue import WorkflowRunJob, enqueue_workflow_run, queue_fails_closed
+from app.workers.workflow_queue import QueueAnswerUnknown, WorkflowRunJob, enqueue_workflow_run, queue_fails_closed
 
 
 def _queue_enabled(settings: Settings) -> bool:
@@ -56,6 +56,8 @@ async def try_enqueue_workflow_run(
                 idempotency_key=idempotency_key or run_id,
             )
         )
+    except QueueAnswerUnknown:
+        raise
     except RuntimeError:
         # Redis may have kept the run and only its answer was lost, so it must not also be run here.
         if queue_fails_closed(settings):

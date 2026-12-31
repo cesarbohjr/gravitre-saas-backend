@@ -21,6 +21,7 @@ export const RUN_STATUS_LABELS: Readonly<Record<string, string>> = {
   failed: "Failed",
   running: "Running",
   verifying: "Checking the result",
+  waiting_on_app: "Waiting on the connected app",
   queued: "Queued",
   pending: "Pending",
   paused: "Paused",
@@ -48,6 +49,7 @@ export function runStatusTone(status: string): StoryTone {
       return "red"
     case "running":
     case "verifying":
+    case "waiting_on_app":
     case "queued":
     case "approved":
       return "neutral"
@@ -122,6 +124,8 @@ export function runExecutionLead(status: string, rows: StoryStep[]): string {
       return total ? `Running now. ${finished} of ${plural(total, "step")} finished so far.` : "Running now."
     case "verifying":
       return `${stepsDone}Gravitre is checking the result in the connected app.`
+    case "waiting_on_app":
+      return `${stepsDone}The change was sent. Gravitre is waiting for the connected app to answer.`
     case "queued":
     case "pending":
       return "Waiting to start."
@@ -214,7 +218,7 @@ export function noOutcomeDetail(status: string): string {
   if (["rejected", "cancelled", "failed"].includes(key)) {
     return "The run stopped before finishing, so there is no business result to check."
   }
-  if (["running", "verifying", "queued", "pending", "paused"].includes(key)) {
+  if (["running", "verifying", "waiting_on_app", "queued", "pending", "paused"].includes(key)) {
     return "A result appears once the run finishes."
   }
   return "The run finished, but it did not report a business result."

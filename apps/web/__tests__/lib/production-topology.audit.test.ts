@@ -36,6 +36,21 @@ describe("ECO-008 / DEC-013: production URL and proxy topology contracts", () =>
     expect(voiceFastApiBase()).toBe("https://internal.example.invalid")
   })
 
+  it.each(["http://localhost:8000", "http://127.0.0.1:8000", "0.0.0.0:8000", "http://[::1]:8000"])("refuses %s on a hosted site, at run time and while building", async (own) => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("FASTAPI_BASE_URL", own)
+    const config = (await import("../../next.config.mjs")).default
+    expect(backendBaseUrl()).toBe(own) // A production build on a laptop or in CI.
+    for (const env of ["production", "preview"]) {
+      vi.stubEnv("VERCEL_ENV", env)
+      expect(() => backendBaseUrl()).toThrow(/points at this machine/)
+      expect(() => voiceFastApiBase()).toThrow(/points at this machine/)
+      await expect(config.rewrites()).rejects.toThrow(/points at this machine/)
+    }
+    vi.stubEnv("FASTAPI_BASE_URL", "https://localhost-tools.example.invalid")
+    expect(backendBaseUrl()).toBe("https://localhost-tools.example.invalid")
+  })
+
   it("normalizes platform-host app URLs to the approved public domain", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://preview.vercel.app/")
     expect(publicAppUrl()).toBe(PRODUCTION_APP_URL)

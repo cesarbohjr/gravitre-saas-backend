@@ -12,6 +12,7 @@ import httpx
 
 from app.config import Settings
 from app.connectors.hubspot_oauth import load_oauth_tokens
+from app.connectors.resend import may_send_again, spread
 
 LINKEDIN_API_BASE = "https://api.linkedin.com/rest"
 TIMEOUT_SEC = 30.0
@@ -48,8 +49,8 @@ def _request(
         try:
             with httpx.Client(timeout=TIMEOUT_SEC) as client:
                 response = client.request(method, url, headers=headers, json=json_body, params=params)
-            if response.status_code in {429, 500, 502, 503} and attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, status=response.status_code):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             if response.status_code >= 400:
                 detail: Any = None
@@ -69,8 +70,8 @@ def _request(
             raise
         except httpx.HTTPError as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise LinkedInAPIError(str(exc)) from exc
     raise LinkedInAPIError(str(last_error or "LinkedIn request failed"))

@@ -1,5 +1,6 @@
 "use client"
 
+import { WorkspaceGate } from "@/components/gravitre/workspace-gate"
 import { stillLoading } from "@/lib/still-loading"
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
@@ -159,7 +160,7 @@ function TierChip({ tier }: { tier: PlayTier }) {
 }
 
 export default function PlaysPage() {
-  const { identity, loading } = useApprovalWorkspace()
+  const { identity } = useApprovalWorkspace()
   return (
     <AppShell title="Plays">
       <WsPage wide={false}>
@@ -167,7 +168,7 @@ export default function PlaysPage() {
           // A new workspace is a new board: nothing read or selected in the last one carries over.
           <PlaysBoard key={identity.key} identity={identity} />
         ) : (
-          <p className="ov-note">{loading ? "Loading your workspace…" : "Select a workspace and sign in to view plays."}</p>
+          <WorkspaceGate loading={<p className="ov-note">Loading your workspace…</p>} signedOut="Sign in to view plays." />
         )}
       </WsPage>
     </AppShell>

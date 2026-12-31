@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 from typing import Any, Callable
 
@@ -134,7 +135,7 @@ class OpenAIAdapter(ProviderAdapter):
                 logger.warning(
                     "openai retry model=%s attempt=%s error=%s", model, attempt + 1, str(exc)
                 )
-                await asyncio.sleep(sleep_for)
+                await asyncio.sleep(sleep_for + random.uniform(0, 0.25) * delay)
                 delay *= 2
 
         # Exhausted retries -> map to a typed, failover-friendly error.

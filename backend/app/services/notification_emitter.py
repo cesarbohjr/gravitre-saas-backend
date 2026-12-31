@@ -293,11 +293,13 @@ def emit_notification(
         # Core inbox effect exists. Do not repeat best-effort external channels.
         return notification_id
 
+    from app.core.asked_once import asked_once
     from app.services.notification_preference_service import channel_enabled, held_by_quiet_hours
 
-    bell_allowed = channel_enabled(client, org_id, user_id, canonical_type, "bell")
-    email_allowed = bool(hints.get("email")) and channel_enabled(client, org_id, user_id, canonical_type, "email")
-    slack_allowed = hints.get("slack", True) and channel_enabled(client, org_id, user_id, canonical_type, "slack")
+    with asked_once():  # One look at what this person chose, for every channel.
+        bell_allowed = channel_enabled(client, org_id, user_id, canonical_type, "bell")
+        email_allowed = bool(hints.get("email")) and channel_enabled(client, org_id, user_id, canonical_type, "email")
+        slack_allowed = hints.get("slack", True) and channel_enabled(client, org_id, user_id, canonical_type, "slack")
     # Quiet hours (Settings > Notifications) skip email and Slack, never the
     # inbox row above, and never urgent approvals.
     if (email_allowed or slack_allowed) and held_by_quiet_hours(

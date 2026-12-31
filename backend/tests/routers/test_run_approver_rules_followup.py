@@ -104,6 +104,18 @@ def creation(monkeypatch):
 SITES = ["manual", "context", "event"]
 
 
+def test_a_run_that_waits_is_created_with_what_may_be_approved(creation):
+    """In the same insert: a stop between two writes would leave a run waiting for approval of nothing in particular."""
+    from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY, seal_approval_scope
+
+    waits = creation("manual", policy.PolicyResolution(1, ["admin"], rules.SOURCE_POLICY))
+    assert waits["parameters"][APPROVAL_SCOPE_KEY] == seal_approval_scope(DEFINITION)
+    from app.workflows.schema import compute_run_hash
+
+    assert waits["run_hash"] == compute_run_hash(DEFINITION, {}, "v1")  # The scope isn't one of the run's inputs.
+    assert APPROVAL_SCOPE_KEY not in creation("manual", policy.PolicyResolution(0, ["admin"], rules.SOURCE_POLICY))["parameters"]
+
+
 @pytest.mark.parametrize("site", SITES)
 @pytest.mark.parametrize("required", [1, 0])  # a pending run, and one that opens without approval (F3)
 def test_every_creation_site_records_the_safe_default_source(creation, site, required):

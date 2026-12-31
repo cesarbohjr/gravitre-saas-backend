@@ -60,7 +60,7 @@ export default function MarketplaceSavedPage() {
           <section className="grid grid-cols-2 gap-[var(--np-kpi-gap)] sm:grid-cols-3">
             <GravitreMetric
               label="Saved"
-              value={data ? saves.length : "Not reported"}
+              value={data ? saves.length : error ? "Not reported" : "…"}
               hint="Listings"
               icon={<Bookmark className="h-4 w-4" />}
             />

@@ -1,5 +1,6 @@
 "use client"
 
+import { WorkspaceGate } from "@/components/gravitre/workspace-gate"
 import { saveFailureMessage } from "@/lib/write-outcome"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
@@ -191,9 +192,9 @@ const focusOnce = (node: HTMLElement | null) => { node?.focus() }
 type ApprovalsProps = { policy: PolicyState; onViewPast: () => void; onViewPolicies: () => void }
 
 export function TrustSafetyApprovals(props: ApprovalsProps) {
-  const { identity, loading, signedIn } = useApprovalWorkspace()
+  const { identity } = useApprovalWorkspace()
   if (!identity) {
-    return <p role="status">{loading ? "Restoring your approval queue…" : signedIn ? "Select a workspace to view approvals." : "Sign in to view approvals."}</p>
+    return <WorkspaceGate loading={<p role="status">Restoring your approval queue…</p>} signedOut="Sign in to view approvals." />
   }
   return <ScopedTrustSafetyApprovals key={identity.key} {...props} identity={identity} />
 }

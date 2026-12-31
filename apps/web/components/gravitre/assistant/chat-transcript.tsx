@@ -45,7 +45,7 @@ import { ClarificationMessage } from "@/components/gravitre/assistant/clarificat
 import { DialogueModeChip } from "@/components/gravitre/assistant/dialogue-mode-chip"
 import { shouldShowDialogueModeChip } from "@/lib/dialogue-mode-labels"
 import { SAFE_STATUS_FALLBACK, sanitizeUserActivityLabel } from "@/lib/ai-state-matrix"
-import { looksLikeToolJson, uiMessageText } from "@/lib/chat-messages"
+import { looksLikeToolJson, moreIsComing, uiMessageText } from "@/lib/chat-messages"
 import {
   formatMessageDayDivider,
   formatMessageExactTime,
@@ -369,6 +369,9 @@ export function ChatTranscript({
                         ) : (
                           <AssistantMarkdown>{displayText}</AssistantMarkdown>
                         )
+                      ) : null}
+                      {isStreamingAssistant && displayText.trim() && moreIsComing(message) ? (
+                        <ThinkingRow label={resolvedWaiting} active className="mt-2" />
                       ) : null}
                       {isInterruptedReply(message) && displayText.trim() ? (
                         <p className="mt-1 text-xs text-muted-foreground" data-interrupted-reply>

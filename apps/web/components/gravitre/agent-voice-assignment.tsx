@@ -236,6 +236,10 @@ export function AgentVoiceAssignment({
     })
   }
 
+  // Speed and pause settings stay: only the choice of voice goes.
+  const pickStandard = () =>
+    onChange({ ...value, voice_source: null, voice_id: null, voice_key: null, personality_attributes: {} })
+
   const runDesign = async () => {
     if (designLock.current || savingLock.current) return
     if (!description.trim()) {
@@ -698,9 +702,18 @@ export function AgentVoiceAssignment({
           </>
         ) : (
           <span className="text-xs text-muted-foreground">
-            {assigned ? "This agent has a voice. Its name shows once the library loads." : "No voice chosen yet. Pick one above and listen to it."}
+            {assigned ? "This agent has a voice. Its name shows once the library loads." : "No voice chosen, so this agent uses Gravitre’s standard voice. Pick one above to change it."}
           </span>
         )}
+        {assigned ? (
+          <button
+            type="button"
+            className="ml-auto inline-flex min-h-11 items-center text-xs font-medium text-foreground underline underline-offset-2"
+            onClick={pickStandard}
+          >
+            Use the standard voice
+          </button>
+        ) : null}
       </div>
     </div>
   )

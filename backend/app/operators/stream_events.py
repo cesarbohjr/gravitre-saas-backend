@@ -24,6 +24,8 @@ class AssistantStreamEvent:
     payload: dict[str, Any] = field(default_factory=dict)
     # Set on a tool's events when the text that follows is that result in words, so Voice doesn't say it twice. Never sent.
     is_the_answer: bool = False
+    # Set on text that answers the first part of a message before the rest is worked out: that text, and the read it came from. Never sent.
+    said_first: tuple[str, dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True)

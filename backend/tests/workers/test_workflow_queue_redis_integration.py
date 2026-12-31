@@ -107,6 +107,35 @@ async def test_duplicate_enqueue_delivers_twice():
 
 @pytest.mark.asyncio
 @requires_redis
+@pytest.mark.parametrize("kept,claimed", [(True, False), (True, True), (False, False)])
+async def test_a_job_whose_answer_was_lost_is_queued_once(monkeypatch, kept, claimed):
+    from redis.asyncio import Redis
+    from redis.exceptions import TimeoutError as NoAnswer
+
+    raw, held, asked, real = _job(), [], [], Redis.eval
+
+    async def answer_lost(self, script, *args):
+        if script != wq._ENQUEUE:
+            asked.append(script)
+            return await real(self, script, *args)
+        if kept:
+            await real(self, script, *args)
+        if claimed:
+            held.append(await wq.dequeue_workflow_run(timeout_seconds=1))
+        raise NoAnswer("Timeout reading")
+
+    monkeypatch.setattr(Redis, "eval", answer_lost)
+    await wq.enqueue_workflow_run(raw)
+    assert wq._ENQUEUE_ONCE in asked
+    monkeypatch.setattr(Redis, "eval", real)
+    receipt = held[0] if claimed else await wq.dequeue_workflow_run(timeout_seconds=1)
+    assert wq._unpack_receipt(receipt)[1] == raw
+    await wq.acknowledge_workflow_run(receipt)
+    assert await wq.dequeue_workflow_run(timeout_seconds=0) is None and wq._local_queue.empty()
+
+
+@pytest.mark.asyncio
+@requires_redis
 async def test_poison_job_moves_to_dead_after_max_attempts():
     raw = _job(attempt=2)
     from redis.asyncio import from_url

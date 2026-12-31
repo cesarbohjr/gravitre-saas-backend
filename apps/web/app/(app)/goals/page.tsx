@@ -44,6 +44,7 @@ import {
 import { cn } from "@/lib/utils"
 import "@/components/goals/goals.css"
 import type { AgentDepartmentId } from "@/components/agents/fleet-v4/types"
+import { pausedRuns } from "@/lib/paused-runs"
 
 /** Goal departments mapped to the roster's departments, for template agent counts. */
 const TEMPLATE_ROSTER_DEPT: Partial<Record<GoalTemplate["department"], AgentDepartmentId>> = {
@@ -160,7 +161,10 @@ export default function GoalsPage() {
     ([url]: readonly [string, string, string]) => apiFetcher<unknown>(url, { workspaceScope: scope }),
     { revalidateOnFocus: false, refreshInterval: 60_000, keepPreviousData: false },
   )
-  const waiting = pendingApprovals(approvalsData)
+  const waiting = [
+    ...(pendingApprovals(approvalsData) ?? []).map((a) => ({ id: a.id, href: `/approvals?id=${encodeURIComponent(a.id)}`, title: a.title, from: a.requestedBy })),
+    ...pausedRuns(approvalsData).map((r) => ({ id: r.runId, href: `/runs/${encodeURIComponent(r.runId)}`, title: `${r.name}, stopped partway`, from: null })),
+  ]
 
   const countOf = useCallback(
     (status: Tab) => allGoals.filter((g) => goalStatusOf(g) === status).length,
@@ -547,15 +551,15 @@ export default function GoalsPage() {
           </div>
 
           <aside className="gv-goals-aside" aria-label="Decisions and how goals work">
-            {waiting && waiting.length > 0 ? (
+            {waiting.length > 0 ? (
               <section className="gv-card go-rail-card go-wait" aria-labelledby="goals-waiting">
                 <p className="k">Waiting for a decision</p>
                 <h2 id="goals-waiting">{waiting.length === 1 ? "1 decision" : `${waiting.length} decisions`}</h2>
                 <ul>
                   {waiting.slice(0, 3).map((a) => (
                     <li key={a.id}>
-                      <Link href={`/approvals?id=${encodeURIComponent(a.id)}`}>{a.title || "A decision is waiting"}</Link>
-                      {a.requestedBy ? <span>From {personName(a.requestedBy)}</span> : null}
+                      <Link href={a.href}>{a.title || "A decision is waiting"}</Link>
+                      {a.from ? <span>From {personName(a.from)}</span> : null}
                     </li>
                   ))}
                 </ul>

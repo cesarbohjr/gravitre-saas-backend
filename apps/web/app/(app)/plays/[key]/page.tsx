@@ -1,5 +1,6 @@
 "use client"
 
+import { WorkspaceGate } from "@/components/gravitre/workspace-gate"
 import Link from "next/link"
 import { useRef, useState } from "react"
 import { useParams } from "next/navigation"
@@ -115,9 +116,9 @@ function formatImpact(outcomes: PlayOutcomesResponse["outcomes"]): string {
 export default function PlayDetailPage() {
   const params = useParams<{ key: string }>()
   const key = params.key
-  const { identity, loading } = useApprovalWorkspace()
+  const { identity } = useApprovalWorkspace()
   if (!identity) {
-    return <AppShell title="Play"><p className="p-5 text-sm text-muted-foreground">{loading ? "Loading your workspace…" : "Select a workspace and sign in to view this play."}</p></AppShell>
+    return <AppShell title="Play"><div className="p-5 text-sm text-muted-foreground"><WorkspaceGate loading={<p>Loading your workspace…</p>} signedOut="Sign in to view this play." /></div></AppShell>
   }
   return <ScopedPlayDetail key={JSON.stringify([key, identity.key])} playKey={key} identity={identity} />
 }

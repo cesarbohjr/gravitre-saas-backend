@@ -1,5 +1,6 @@
 "use client"
 
+import { WorkspaceGate } from "@/components/gravitre/workspace-gate"
 import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ProposedWritesPanel } from "@/components/runs/proposed-writes-panel"
 import { proposedWritesGateClosed, readProposedWrites } from "@/lib/proposed-writes"
@@ -48,6 +49,8 @@ import { useApprovalWorkspace, type ApprovalWorkspaceIdentity } from "@/lib/use-
 import { followRunOutcomeTransition, formatRunOutcomeProjection, outcomeMatchesRun, presentRunOutcomeProjection, runMatchesWorkspace, scopedDurableEffects } from "@/lib/runs/scoped-run-outcome"
 import { useAuth } from "@/lib/auth-context"
 import { useOrgAdmin } from "@/lib/use-org-admin"
+import { useMyCapability } from "@/lib/use-my-capability"
+import { decisionOffered } from "@/lib/runs/decision-offered"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { SupportReference } from "@/components/gravitre/support-reference"
 import { looksLikeCode, personName, plainLabel } from "@/lib/display-names"
@@ -160,6 +163,8 @@ interface RunView {
   fromGoal?: boolean
   /** Core's answer on whether this person may approve the waiting run. Left out when it isn't known. */
   viewerCanApprove?: boolean
+  /** Core's sentence for a cancelled run whose change was already sent. */
+  cancelledAfterChange?: string
   planChanged?: boolean
   /** A Goal run for which Core couldn't say whether this person may approve it. */
   approverUnknown?: boolean
@@ -273,8 +278,9 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       triggeredByName: rawRun.triggeredByName ?? null,
       rejection: rawRun.rejection ?? undefined,
       viewerCanApprove: rawRun.viewerCanApprove ?? undefined,
+      cancelledAfterChange: rawRun.status === "cancelled" ? rawRun.stopReason?.message : undefined,
       planChanged: rawRun.planChanged === true,
-      approverUnknown: rawRun.viewerCanApprove == null && Boolean(parameters._core_objective_environment),
+      approverUnknown: rawRun.viewerCanApprove == null,
     },
     steps,
   }
@@ -282,12 +288,12 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
 
 export default function RunDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const { identity, loading } = useApprovalWorkspace()
+  const { identity } = useApprovalWorkspace()
   if (!identity) {
     return (
       <AppShell title="Run result">
         <div className="px-[var(--np-page-pad)] py-8">
-          {loading ? <Spinner size="lg" /> : <p>Select a workspace and sign in to view this run.</p>}
+          <WorkspaceGate loading={<Spinner size="lg" />} signedOut="Sign in to view this run." />
         </div>
       </AppShell>
     )
@@ -313,7 +319,10 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     }
   }, [identity.workspace])
   const { loading: authLoading } = useAuth()
-  const { isAdmin } = useOrgAdmin()
+  const { isAdmin, isWorkspaceAdmin } = useOrgAdmin()
+  const canApproveWrites = useMyCapability("approve_writes")
+  /** The Approvals page's rule: whoever may approve changes here, not admins alone. Core still checks each decision. */
+  const mayDecide = isWorkspaceAdmin || canApproveWrites
   const [traceOpen, setTraceOpen] = useState(false)
   const traceRef = useRef<HTMLDetailsElement | null>(null)
 
@@ -415,8 +424,9 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const approverElsewhere = run.viewerCanApprove === false || Boolean(run.planChanged)
   /** Core's own words once it says this person was removed: nothing on this page can be decided after that. */
   const [accessLost, setAccessLost] = useState<string | null>(null)
-  const canResolveGraphApproval = run.status === "awaiting_approval" && isAdmin && !accessLost
-  const canResolveExecuteApproval = run.status === "pending_approval" && isAdmin && !accessLost
+  const offered = decisionOffered({ ...run, startedByViewer: run.triggeredBy === identity.userId }, mayDecide && !accessLost)
+  const canResolveGraphApproval = offered === "step"
+  const canResolveExecuteApproval = offered === "start"
 
   const { data: approvalBatchData, error: approvalBatchError, mutate: mutateApprovalBatch } = useSWR<{ batch: ApprovalBatchView | null }>(
     data && canResolveGraphApproval ? [`/api/workflows/runs/${id}/approval-batch`, identity.key] as const : null,
@@ -748,8 +758,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
 
   const handleExecuteApproval = async (decision: "approved" | "rejected", comment?: string) => {
     if (!canActInCurrentScope() || !canResolveExecuteApproval || unconfirmedDecisions.has(id)) return
-    if (!isAdmin) {
-      toast.error("Only admins can approve this run")
+    if (!mayDecide) {
+      toast.error("Your role can't approve this run")
       return
     }
     if (mutationLock.current) return
@@ -833,7 +843,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     nothingFinished: run.status === "failed" && recorded.length > 0 && !recorded.some((step) => step.status === "completed"),
   })
   const heroLead = [
-    runExecutionLead(run.shownStatus, storySteps),
+    run.cancelledAfterChange ?? runExecutionLead(run.shownStatus, storySteps),
     runReachedOutcome(run.status) || durableEffects.length > 0 || displayedOutcome ? check.sentence : "",
   ].filter(Boolean).join(" ")
   const artKind = runArtKind(run.status)
@@ -909,7 +919,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
           Retry the failed step
         </button>
       )}
-      {canRetry && !partly && !changeUnconfirmed && (
+      {canRetry && !partly && !changeUnconfirmed && !run.cancelledAfterChange && (
         <button
           type="button"
           className={cn("ov-btn sm", ["failed", "rejected", "cancelled"].includes(run.status) && !repeatsFinished && "dark")}
@@ -1066,7 +1076,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 <div className="ov-band-l">
                   <PulseDot tone="approval" size="md" label="Approval required" />
                   <h2 id="run-approval-title">
-                    {accessLost ? "You can't decide this any more" : !(canResolveGraphApproval || canResolveExecuteApproval) ? "Waiting for an admin to approve" : run.planChanged ? "This request is out of date" : approverElsewhere ? "Waiting for an approver" : run.approverUnknown ? "This run needs approval" : "Your approval is needed"}
+                    {accessLost ? "You can't decide this any more" : !(canResolveGraphApproval || canResolveExecuteApproval) ? "Waiting for an approver" : run.planChanged ? "This request is out of date" : approverElsewhere ? "Waiting for an approver" : run.approverUnknown ? "This run needs approval" : "Your approval is needed"}
                   </h2>
                 </div>
                 {awaitingStep ? <span className="note">Step: {awaitingStep.name}</span> : null}
@@ -1076,7 +1086,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <p role="alert" tabIndex={-1} ref={accessLostRef}>{accessLost} To decide this, ask a workspace owner to add you again, or switch to another workspace.</p>
                 ) : !(canResolveGraphApproval || canResolveExecuteApproval) ? (
                   <p className="m">
-                    Only workspace admins can approve or reject this run. Nothing changes until one of them decides.
+                    Your role can&apos;t approve or reject this run. Nothing changes until someone who can decides.
                   </p>
                 ) : run.planChanged ? (
                   <p>The goal&apos;s plan changed after this request was made, so approving it can&apos;t start it. Reject it, then start the new plan from the Goal.</p>
@@ -1100,7 +1110,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     </span>
                   ) : null
                 ) : (
-                  <p>This run needs an admin&apos;s approval before it can start. Nothing changes until someone approves it.</p>
+                  <p>This run needs approval before it can start. Nothing changes until someone approves it.</p>
                 )}
                 {canResolveGraphApproval && targetOffer.state === "ready" ? (
                   <label className="flex items-start gap-2">
@@ -1140,7 +1150,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 {approvalBatch ? (
                   <ApprovalBatchPanel
                     batch={approvalBatch}
-                    disabled={!isAdmin || authLoading || decisionUnconfirmed}
+                    disabled={!mayDecide || authLoading || decisionUnconfirmed}
                     approveDisabled={writesGateClosed || targetGateClosed || approverElsewhere}
                     approveDisabledReasonId={writesGateClosed ? WRITES_GATE_REASON_ID : undefined}
                     isSubmitting={isResolvingApproval}
@@ -1161,7 +1171,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       type="button"
                       className="ov-btn sm dark"
                       data-review-cta="approve"
-                      disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed || writesGateClosed || targetGateClosed}
+                      disabled={!mayDecide || authLoading || isResolvingApproval || decisionUnconfirmed || writesGateClosed || targetGateClosed}
                       aria-describedby={writesGateClosed ? WRITES_GATE_REASON_ID : undefined}
                       onClick={() => canResolveGraphApproval ? handleGraphApproval("approved") : handleExecuteApproval("approved")}
                     >
@@ -1171,7 +1181,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     <button
                       type="button"
                       className="ov-btn sm danger"
-                      disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
+                      disabled={!mayDecide || authLoading || isResolvingApproval || decisionUnconfirmed}
                       onClick={() => { setRejectReason(""); setRejectOpen(true) }}
                     >
                       <XCircle className="h-4 w-4" />

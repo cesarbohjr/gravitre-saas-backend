@@ -85,6 +85,7 @@ jobs:
           - { name: revoked, args: revoked }
           - { name: unavailable, args: unavailable }
           - { name: timeout, args: timeout }
+          - { name: cancel, args: cancel }
           - { name: partial, args: partial }
           - { name: goal-partial, args: goal-partial }
           - { name: outsider, args: outsider }

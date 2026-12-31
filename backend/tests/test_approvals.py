@@ -32,7 +32,8 @@ def test_approval_appears_in_queue(mock_client, _mock_counts):
             "workflow_id": "wf-1",
             "created_at": "2026-06-07T10:00:00+00:00",
             "required_approvals": 1,
-            "approval_status": "pending",
+            "status": "pending_approval",
+            "approval_status": "pending_approval",
             "triggered_by": "user-1",
         }
     ]

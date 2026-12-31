@@ -16,6 +16,7 @@ import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/appr
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { approveAssignment, type DemoAssignment } from "@/lib/demo-assignments"
 import type { Agent } from "@/types/api"
+import type { PausedRun } from "@/lib/paused-runs"
 
 const GREEN = "#19C37D"
 const AMBER = "#E2A33A"
@@ -45,6 +46,8 @@ export type AiNativeData = {
   /** Both the approval queue and assignments arrived (or failed), so an empty list really is empty. */
   decisionsLoaded: boolean
   approvals: PendingApproval[]
+  /** Runs stopped partway: decided on the run's page, never from here. */
+  pausedRuns?: PausedRun[]
   assignments: DemoAssignment[] | undefined
   runsThisWeek: number | null
   activeConnectors: number | null
@@ -125,6 +128,18 @@ export function buildDecisions(data: AiNativeData): Decision[] {
       why: item.description && !GENERIC_REASON.has(item.description.trim().toLowerCase()) ? item.description : NOTHING_YET,
       reviewHref: `${APP_ROUTES.approvals}?id=${encodeURIComponent(item.id)}`,
       canApprove: item.viewerCanApprove === true && !item.planChanged,
+    })
+  }
+  for (const run of data.pausedRuns ?? []) {
+    out.push({
+      id: `paused:${run.runId}`,
+      kind: "approval",
+      agent: "Workflow",
+      step: "Stopped partway",
+      title: run.name,
+      why: `${run.step ? `Waiting at “${run.step}”. ` : ""}The rest of this run waits for a decision.`,
+      reviewHref: `/runs/${encodeURIComponent(run.runId)}`,
+      canApprove: false,
     })
   }
   return out

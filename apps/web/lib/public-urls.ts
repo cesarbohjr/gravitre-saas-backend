@@ -30,12 +30,24 @@ export function publicAppUrl(): string {
   return normalizePublicUrl(process.env.NEXT_PUBLIC_APP_URL, PRODUCTION_APP_URL)
 }
 
+/**
+ * On a hosted site this machine's own address can never be the API, so a leftover local setting is refused, not used
+ * (DEC-017). VERCEL_ENV is set only by the host, so local work and CI keep their own address. next.config.mjs says the
+ * same while building, so such a site is never published.
+ */
+function refuseOwnAddress(url: string): void {
+  if (process.env.VERCEL_ENV && /^(https?:)?\/*(localhost|127\.[\d.]+|0\.0\.0\.0|\[::1?\])(?=[:/]|$)/i.test(url)) {
+    throw new Error("FASTAPI_BASE_URL points at this machine on a hosted site. Set it to the API's address, or remove it.")
+  }
+}
+
 /** Server-side backend base for /api rewrites and OAuth proxy routes — must be reachable. */
 export function backendBaseUrl(): string {
   const raw = trimUrl(process.env.FASTAPI_BASE_URL)
   if (!raw || raw.includes("api.gravitre.app")) {
     return PRODUCTION_BACKEND_URL
   }
+  refuseOwnAddress(raw)
   return raw
 }
 

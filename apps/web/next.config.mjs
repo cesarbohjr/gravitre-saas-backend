@@ -73,6 +73,10 @@ const nextConfig = {
       raw && !raw.includes("api.gravitre.app")
         ? raw
         : "https://gravitre-saas-backend-production.up.railway.app"
+    // The same rule as refuseOwnAddress in lib/public-urls.ts (DEC-017).
+    if (process.env.VERCEL_ENV && /^(https?:)?\/*(localhost|127\.[\d.]+|0\.0\.0\.0|\[::1?\])(?=[:/]|$)/i.test(backendUrl)) {
+      throw new Error("FASTAPI_BASE_URL points at this machine on a hosted site. Set it to the API's address, or remove it.")
+    }
     const resolvedBackendUrl = backendUrl || "http://localhost:8000"
 
     const supabaseProject =

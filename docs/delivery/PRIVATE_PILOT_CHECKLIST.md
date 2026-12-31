@@ -116,3 +116,31 @@ The draft does not mention the private pilot, remove any app, or change what is 
 The pilot remains **NOT OPEN**. M2 is certified only for the independently accepted synthetic engineering scope. After separately authorized deployment and before any pilot access, Front must pass both desktop screen-reader pairings, Desktop must pass signed install and update with session retention, and Voice must complete the applicable device checks under their original criteria (including 300 ms p95 for interruption). The 20-minute Voice conversation, phone app microphone and in-car audio tests are not among them: the founder moved those until after launch on 2026-12-28, and they stay NOT RUN. Keep all deferred outcomes unpassed until verified. Integration records exact-build results and obtains independent review before pilot opening. No production change, paid use, or live data is authorized by this record. See [the M2 decision](m1-gap-ledger.md#m2-certified-for-the-engineering-scope-only--2026-12-28-utc).
 
 Testers: use the [plain-language hands-on test guide](PILOT_HANDS_ON_TEST_GUIDE.md) for systems, steps, expected results, and what to record.
+
+## 7. After deployment: one list for M3 and the 43 findings
+
+What the 43 findings and M3 still need from a live system, a real device or a person. **All are NOT RUN**; the 300 ms interruption check in A10 stays recorded as **NOT PASSED**. Their criteria are unchanged. They don't hold up engineering certification; they do hold up what the "When" column says. If this list and the ledger's row-by-row list ("The 43 findings") ever differ, the ledger governs. ECO-001 is counted under ECO-002.
+
+Every finding also needs three things that this table doesn't repeat: independent review of the released build, a rollback result (A2) and Cesar's approval.
+
+Use disposable test records and test accounts. Write down the date, the version shown on `/health`, what you did and what you saw.
+
+| # | Check | How | Pass | When | Covers |
+|---|---|---|---|---|---|
+| A1 | One version everywhere | Open the web, API and worker version pages | All show the released commit; the website uses the real API address, and one signed-in request on each web address reaches it | Right after deployment | P27-01, DEC-017 |
+| A2 | Rollback | Roll back to the named build, then forward | Finished work is still there; nothing runs twice | Right after deployment | P27-01, P27-08, all release rows |
+| A3 | Restart | Restart the worker while a run is going | The website keeps answering; the run ends once; no second change | Right after deployment | P27-05, P27-08, DEC-006 |
+| A4 | Workspaces stay apart | Two test workspaces; open one's records from the other | Refused everywhere; no private text in the logs. After deleting a test workspace, none of its saved memory is left in the database | Before the pilot opens | P27-06, ECO-003, DEC-011 |
+| A5 | One real ticket | Ask for a status change on a disposable Freshservice ticket; refuse one, approve one | Refused: ticket unchanged. Approved: changed once, one receipt, one notice, one charge | Before the pilot opens | ECO-002, ECO-005, ECO-010, ECO-012, ECO-013, P27-02 to P27-04, DEC-003, DEC-005, DEC-012 |
+| A6 | Account states | Connect, let expire, then remove a test account | Ready only when it can do the action; refused in the other states | Before the pilot opens | ECO-015, DEC-004 |
+| A7 | Saved records agree | Read-only comparison of run copies and the two audit stores | Same totals and same results; read the hosted table's columns first | Before the pilot opens | ECO-014, DEC-007, DEC-008, DEC-019 |
+| A8 | Path share | Read which path a week of requests took, and why | Every hand-off has a named reason | First week | ECO-011, DEC-001, DEC-018 |
+| A9 | What real use touches | Compare a month of traffic with the list of routes, functions and modules | Each unused item has an owner's decision | First month | ECO-006, DEC-020 |
+| A10 | Voice on real devices | [Hands-on guide](PILOT_HANDS_ON_TEST_GUIDE.md), section 3, steps 1–7 (including mute, reconnect and a blocked or missing microphone) | First useful sound at most 500 ms, half the time or better; a plan within 5 seconds, half the time or better; silent within 300 ms of an interruption, 95 times in 100; words and record numbers right; new voices sound right; each spoken reply plays once, in order; another person's voice connection is refused | Before the pilot opens | ECO-004, ECO-009, P27-07, DEC-010, DEC-015, DEC-016 |
+| A11 | Hosts and workflows | Read DNS, version, traffic and cost of both website hosts, and the protected-environment settings | The owner keeps or retires the old host | First month | ECO-008, DEC-013, ECO-007 |
+| A12 | Screen readers | Hands-on guide, section 1 | Both required pairings pass. The later pairings in section 3 keep their own schedule | Before the pilot opens | FRONT |
+| A13 | Signed Desktop | Hands-on guide, section 2 | Installs and updates, and is still signed in to the same workspace and showing the same state afterwards | Before the pilot opens | FRONT |
+| A14 | One hour of load on a separate copy of the system, and two hosts | The existing load plan, unchanged limits | Every limit in every run | Deferred, NOT PASSED; Cesar sets when | M3A |
+| A15 | 20-minute Voice, phone app and in-car | Hands-on guide, section 3 | As written there | After launch | M3C |
+| A16 | An alert reaches a real inbox | Set the operator address and mail settings, cause a harmless alert | It arrives | Right after deployment | Integration |
+| A17 | Four decisions for Cesar | DEC-002: keep the older agent engine, or plan its removal ([record](dec-002-agent-engine-record-2026-12-31.md)). DEC-009: what conversation text the turn record may hold. DEC-011: how long each kind of memory is kept. DEC-014: which hosted voice models are allowed, after reading the configured one | Each decision is written in the ledger. For DEC-009, one turn is then read back from the released database | Before the pilot opens | DEC-002, DEC-009, DEC-011, DEC-014 |

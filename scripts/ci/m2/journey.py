@@ -808,6 +808,9 @@ def joined(stack: Stack) -> None:
         chat, voice = pool.submit(typed, ASK), pool.submit(back.turn, ASK)
         during = {"chat": chat.result(), "voice": voice.result()}
     status_during = runs_of(case)[0]["status"]
+    during["goal"] = [(r["status"], r.get("stage")) for r in call("GET", f"/api/goals/objectives/{case['goal']}/progress", case["requester"], org=case["org"]).json()["linkedRecords"]["runs"]]
+    during["lists"] = listed(case, run)
+    time.sleep(6)  # The approver's page, already open, asks again by itself.
     http.post(f"{STUB}/_m2/hold", json={"armed": False, "reads": True})  # The change is answered; reading it back isn't.
     until("the app to be asked about the change", 60, lambda: http.get(f"{STUB}/_m2/state").json()["reading"])
     with ThreadPoolExecutor(2) as pool:
@@ -820,7 +823,9 @@ def joined(stack: Stack) -> None:
     http.post(f"{STUB}/_m2/hold", json={"armed": False})
     during["slow_s"] = round(time.time() - slow_from, 2)
     check("while_the_app_is_slow_nobody_says_it_is_done", status_during == "running" and all(
-        "is still running" in text and OUTCOME not in text for text in (during["chat"]["text"], during["voice"]["delivered"])), [status_during, during])
+        "is waiting for the connected app to answer" in text and OUTCOME not in text for text in (during["chat"]["text"], during["voice"]["delivered"])), [status_during, during])
+    check("while_the_app_is_slow_everyone_says_what_it_waits_for", all(
+        rows == [("running", "waiting_on_app")] for rows in (during["goal"], *during["lists"].values())), during)
 
     check("while_the_change_is_checked_everyone_says_so", [(r["status"], r.get("stage")) for r in checking["goal"]] == [("running", "verifying")]
           and all(rows == [("running", "verifying")] for rows in checking["lists"].values()) and all("is checking the result in the connected app" in text and OUTCOME not in text
@@ -840,7 +845,7 @@ def joined(stack: Stack) -> None:
     print("TIMING", json.dumps(EVIDENCE["timing"]), flush=True)
     check("one_web_approval_by_the_reviewer", web["approve"]["posts"] == 1
           and [a["row"]["approver_id"] for a in approvals_of(case)] == [case["reviewer"]["id"]], web["approve"])
-    check("the_open_run_page_says_it_is_checking", web["approve"]["called"][-1:] == ["Gravitre is checking the result in the connected app"], web["approve"])
+    check("the_open_run_page_says_it_is_checking", web["approve"]["called"][-2:] == ["Gravitre is waiting for the connected app to answer", "Gravitre is checking the result in the connected app"], web["approve"])
     final = {"voice": back.turn(ASK), "chat": typed(ASK), "web": browser(case, "outcome", run)}
     writes, receipts = writes_of(case), receipts_of(case)
     check("one_change_one_receipt_one_charge", done["run_id"] == run and done["status"] == "completed" and len(runs_of(case)) == 1
@@ -1576,6 +1581,68 @@ def timeout(stack: Stack) -> None:
     check("the_run_page_names_the_step_that_failed", all(
         re.search(r"3 of 4 steps finished\. “[^”]+” failed, and the run carried on without it\.", text)
         and not re.search(r"All 4 steps finished|every step finished", text, re.I) for text in shown.values()), shown)
+
+
+CHANGE_MADE = ("The run was cancelled, but its change had already been made in the connected app. "
+               "Check the app before you run it again, so the change isn't made twice.")
+
+
+def cancel(stack: Stack) -> None:
+    """The requester cancels a waiting run, then one whose change is already on its way; then the app asks Gravitre to slow down
+    just as the change is checked."""
+    case = waiting_goal("waiting")
+    use_up_the_allowance(case)
+    before = charges_of(case)
+    stopped = browser(case, "cancel", case["run"])
+    late = call("POST", f"/api/approvals/{case['run']}/approve", case["reviewer"], org=case["org"], body={}, ok=None)
+    speak_first = speak(case, ASK)["delivered"]
+    shown = browser(case, "outcome", case["run"])
+    EVIDENCE["waiting"] = {"web": stopped, "late": [late.status_code, late.text[:300]], "voice": speak_first, "shown": shown}
+    check("cancelled_once_in_web", stopped["sent"] == [202], stopped)
+    check("a_cancelled_waiting_run_does_nothing", [(r["run_id"], r["status"]) for r in runs_of(case)] == [(case["run"], "cancelled")]
+          and late.status_code == 400 and first_step_started(case["run"]) is None and not writes_of(case) and not receipts_of(case)
+          and fixture()["ticket"]["ticket"]["status"] == 2, EVIDENCE["waiting"])
+    check("work_that_never_started_costs_nothing", all(sum(c["quantity"] for c in kept) == 0 for kept in charges_of(case).values()), [before, charges_of(case)])
+    said = {"voice": speak_first, "chat": shown["requester"]["chat"]["shown"], **{f"{r}_{p}": shown[r][p] for r in shown for p in ("goal", "run")}}
+    check("every_surface_says_it_was_cancelled", all("cancelled" in text.lower() and "already been made" not in text and OUTCOME not in text
+          for text in said.values()) and not any(shown[r]["approveButtons"] for r in shown), said)
+
+    # The change is on its way when the requester cancels: it can't be taken back, and nobody says it was.
+    case = waiting_goal("sent")
+    http.post(f"{STUB}/_m2/hold", json={"armed": True, "slow": True})
+
+    def cancelled_midway() -> None:
+        until("the app to be slow", 420, lambda: http.get(f"{STUB}/_m2/state").json()["held"])
+        EVIDENCE["cancelled_midway"] = {"web": browser(case, "cancel", case["run"]), "voice": speak(case, ASK)["delivered"]}
+        http.post(f"{STUB}/_m2/hold", json={"armed": False})
+        until("the app's answer to be stored", 60, lambda: [r for r in receipts_of(case) if r["status"] == "completed"])
+
+    seen = approve_and_read("sent", case, meanwhile=cancelled_midway)
+    midway = EVIDENCE["cancelled_midway"]
+    check("while_the_answer_is_awaited_nobody_says_nothing_changed", midway["web"]["sent"] == [202] and UNCONFIRMED in midway["voice"], midway)
+    check("one_change_and_the_run_stays_cancelled", seen["ended"]["status"] == "cancelled" and [r["status"] for r in seen["runs"]] == ["cancelled"]
+          and [w["body"].get("status") for w in seen["writes"]] == [4] and [(r["status"], r["committed"]) for r in seen["receipts"]] == [("completed", True)], seen)
+    says("sent", seen, CHANGE_MADE)
+    check("the_run_page_says_the_change_was_made", all(CHANGE_MADE in seen["web"][r]["run"] for r in ("reviewer", "requester")), seen["web"])
+
+    # Asked to slow down twice while checking its change, Gravitre waits and checks again. It never sends the change twice.
+    case = waiting_goal("throttled")
+    fault("throttled")
+    seen = approve_and_read("throttled", case)
+    check("the_check_was_slowed_down", [p["method"] for p in seen["provider"]["seen"]] == ["PUT", "GET", "GET", "GET"], seen["provider"])
+    completes("throttled", seen, None)
+
+    case = waiting_goal("throttled_throughout")
+    fault("throttled_throughout")
+    seen = approve_and_read("throttled_throughout", case)
+    check("a_check_that_never_gets_through_proves_nothing", seen["ended"]["status"] == "verification_inconclusive"
+          and [w["body"].get("status") for w in seen["writes"]] == [4] and [p["method"] for p in seen["provider"]["seen"]].count("PUT") == 1, seen)
+    # The app took the change and answered; only checking it failed. So the words are about the check, not about an app that went silent.
+    said = {**pages(seen), **{f"{r}_run": seen["web"][r]["run"] for r in ("reviewer", "requester")}}
+    ours = {k: ("without confirming its result, so check whether the change was made" if k in ("voice", "chat") else "couldn\u2019t confirm the result"
+                if k.endswith("_run") else "Checked, but not confirmed") for k in said}
+    check("every_surface_says_it_could_not_check", all(ours[k] in t and not re.search(r"has finished|run finished|verified success", t, re.I)
+          for k, t in said.items()) and all(seen["web"][r]["approveButtons"] == 0 for r in ("reviewer", "requester")), said)
 
 
 def workflow_run(case: dict, workflow: str) -> str:
@@ -2467,7 +2534,7 @@ def main() -> None:
         else:
             {"recovery": lambda: recovery(stack), "reconnect": lambda: reconnect(stack), "joined": lambda: joined(stack), "denial": lambda: denial(stack),
              "revoked": lambda: revoked(stack), "sync": sync,
-             "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack), "partial": lambda: partial(stack), TWO_STEP: lambda: goal_partial(stack), "outsider": lambda: outsider(stack),
+             "unavailable": lambda: unavailable(stack), "timeout": lambda: timeout(stack), "cancel": lambda: cancel(stack), "partial": lambda: partial(stack), TWO_STEP: lambda: goal_partial(stack), "outsider": lambda: outsider(stack),
              "customer": lambda: customer(stack), "hands-on": lambda: hands_on(stack), "restart": lambda: restart(stack)}[sys.argv[1]]()
         EVIDENCE.setdefault("result", "PASS")
     except BaseException as exc:

@@ -4,6 +4,9 @@ The read is the one the assistant's Goal tool makes, so the asker's membership a
 environment are checked again each time, and nothing is remembered. The words are Voice's, so Chat and Voice say
 the same thing. A question that asks for anything more, or that doesn't name exactly one Goal the asker may read,
 is left to the model.
+
+When such a question opens a message that goes on to ask for more ("... doing? Check our documents too."), what the
+record says is said at once and the model answers the rest, so nobody waits for the documents to hear what is known.
 """
 from __future__ import annotations
 
@@ -47,6 +50,31 @@ def goal_asked_about(message: str) -> str | None:
     for form in _ASKED:
         if asked := form.fullmatch(text):
             return _plain(asked["name"])
+    return None
+
+
+# What follows may take the question back, widen it, or ask for something to be done. Then nothing is said ahead of the model.
+_NOT_SIMPLY_MORE = re.compile(
+    r"\b(?:no|don't|actually|sorry|never ?mind|wait|hold on|scratch|mean|meant|rather|unless|if|one|goal|objective|"
+    r"start|run|launch|begin|cancel|stop|pause|resume|retry|approve|reject|send|email|post|create|make|add|update|change|set|delete|remove|assign|"
+    r"yes|yep|yeah|go ahead|do it|confirm|close|book|schedule|reply|respond|move|merge|notify|call|message|invite|share|mark|resolve|escalate|refund|pay|file|submit|"
+    r"publish|open|turn|switch|remind|apply|fix|execute|deploy|restart|reopen|sign|buy|order|fill)\b", re.I)
+# And each sentence of it must itself ask or look something up, so a request in words nobody listed isn't passed over either.
+_LOOKS_UP = re.compile(
+    r"(?:(?:and|also|then|please|now|can you|could you|would you)[, ]+)*(?:check(?! (?:\w+ )?(?:off|out|in)\b)|look|search|see|read|find|review|show|tell me|list|compare|include|explain|summari[sz]e|"
+    r"what|what's|why|when|who|who's|where|how|how's|which|is|are|was|were|has|have|does|do|did)\b", re.I)
+
+
+def goal_asked_first(message: str) -> str | None:
+    """The opening question, when it is a plain one about a Goal and the message then simply asks for more."""
+    text = str(message or "").replace("’", "'").strip()
+    if len(text) > _LONGEST:
+        return None
+    for end in re.finditer(r"[?.!]+(?=\s+\S)", text):
+        first, rest = text[:end.end()], text[end.end():]
+        if goal_asked_about(first) is not None:
+            asks = [part.strip() for part in re.split(r"[?.!;\n]+", rest) if re.search(r"\w", part)]
+            return None if not all(map(_LOOKS_UP.match, asks)) or _NOT_SIMPLY_MORE.search(rest) or _MORE_THAN_ONE.search(_in_words(rest)) else first
     return None
 
 

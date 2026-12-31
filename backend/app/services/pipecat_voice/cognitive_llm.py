@@ -2000,6 +2000,7 @@ class GravitreCognitiveLLMService(LLMService):
         governed_line: str | None = None
         # The Goal read's own words, when the text that follows is exactly them: said once, and not a claim to hold back.
         said_from_record: str | None = None
+        goal_line_said: str | None = None  # Said ahead of the rest of the answer; the same read later in the turn adds nothing.
         # voice_goal_claim_gate_v1: answer text goes out a sentence at a time and
         # an unsupported affirmative Goal claim is dropped from every channel.
         claim_gate = (
@@ -2169,7 +2170,9 @@ class GravitreCognitiveLLMService(LLMService):
                     narration = narrate_tool_completed(tool_name, payload.get("output"))
                 self._note_tool_result(call_id, tool_name, narration, payload.get("output"))
                 if event.is_the_answer and narration and is_goal_progress_tool(tool_name):
-                    said_from_record = narration
+                    said_from_record = goal_line_said = narration
+                    continue
+                if narration and narration == goal_line_said:
                     continue
                 if narration and not skip_spoken_tool_progress(tool_name):
                     await self._flush_client_text(client_text_filter)

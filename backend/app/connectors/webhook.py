@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from app.connectors.resend import spread
+
 ALLOWED_HEADER_NAMES = {
     "x-event-type",
     "x-request-id",
@@ -197,14 +199,20 @@ def send_webhook(
     retry_count: int,
     retry_backoff_ms: int,
 ) -> tuple[int, float]:
-    """Send webhook via pinned IP. Returns (status_code, response_time_ms)."""
+    """Send webhook via pinned IP. Returns (status_code, response_time_ms).
+
+    Tried again only while the receiver can't have it: after a refused or failed connection, or 429 (resend.py).
+    """
     last_error: Exception | None = None
     for attempt in range(retry_count + 1):
+        sent = False
         try:
             start = time.perf_counter()
             req_headers = dict(headers)
             req_headers.setdefault("Host", host)
             conn = _PinnedHTTPSConnection(host=host, connect_ip=connect_ip, port=443, timeout=timeout_seconds)
+            conn.connect()
+            sent = True
             conn.request("POST", path, body=payload_bytes, headers=req_headers)
             resp = conn.getresponse()
             status_code = resp.status
@@ -213,24 +221,24 @@ def send_webhook(
             elapsed_ms = (time.perf_counter() - start) * 1000
             if 300 <= status_code < 400:
                 raise ValueError("Webhook redirect not allowed")
-            if status_code >= 500 and attempt < retry_count:
-                time.sleep(retry_backoff_ms / 1000 * (attempt + 1))
+            if status_code == 429 and attempt < retry_count:
+                time.sleep(spread(retry_backoff_ms / 1000 * (attempt + 1)))
                 continue
             if status_code >= 400:
                 raise ValueError(f"Webhook HTTP {status_code}")
             return status_code, elapsed_ms
         except TimeoutError as e:
             last_error = e
-            if attempt < retry_count:
-                time.sleep(retry_backoff_ms / 1000 * (attempt + 1))
+            if attempt < retry_count and not sent:
+                time.sleep(spread(retry_backoff_ms / 1000 * (attempt + 1)))
                 continue
             raise ValueError("Webhook timeout") from e
         except OSError as e:
             last_error = e
-            if attempt < retry_count:
-                time.sleep(retry_backoff_ms / 1000 * (attempt + 1))
+            if attempt < retry_count and not sent:
+                time.sleep(spread(retry_backoff_ms / 1000 * (attempt + 1)))
                 continue
-            raise ValueError("Webhook network error") from e
+            raise ValueError("Webhook connection reset after sending; the receiver may have it" if sent else "Webhook network error") from e
     if last_error:
         raise last_error
     raise ValueError("Webhook send failed")

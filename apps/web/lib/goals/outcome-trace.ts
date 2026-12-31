@@ -62,6 +62,7 @@ function confirmed(run: LedgerRun): TraceStep {
     return { ...base, state: "stopped", text: "The connected app shows it didn't succeed", receiptId: failed.receiptId, at: failed.verifiedAt }
   }
   if (run.stopReason?.reason === "change_unconfirmed") return { ...base, state: "unknown", text: "Not confirmed. The change may or may not have been made" }
+  if (run.stopReason?.reason === "change_made") return { ...base, state: "unknown", text: "Made before the run was cancelled. Not checked" }
   switch (run.kind) {
     case "awaiting":
       return { ...base, state: "waiting", text: "Checking the connected app" }
@@ -80,6 +81,7 @@ function confirmed(run: LedgerRun): TraceStep {
       return { ...base, state: "waiting", text: "Held for review" }
     case "approval":
     case "queued":
+    case "on_app":
     case "in_progress":
       return { ...base, state: "waiting", text: "Not yet" }
     default:
@@ -92,7 +94,7 @@ function measured(run: LedgerRun, confirmation: TraceStep): TraceStep {
   if (run.repeatedReceipt) return { ...base, state: "skipped", text: "Not counted again" }
   if (confirmation.state === "done")
     return { ...base, state: "waiting", text: "Counts only when the goal's number is next measured" }
-  if (run.kind === "awaiting" || run.kind === "approval" || run.kind === "queued" || run.kind === "in_progress")
+  if (run.kind === "awaiting" || run.kind === "approval" || run.kind === "queued" || run.kind === "on_app" || run.kind === "in_progress")
     return { ...base, state: "waiting", text: "Counts only once the change is confirmed" }
   return { ...base, state: "skipped", text: "Not counted" }
 }

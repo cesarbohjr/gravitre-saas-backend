@@ -457,6 +457,36 @@ async def test_parallel_independent_reads_share_one_batch(engine: ReActEngine, t
 
 
 @pytest.mark.asyncio
+async def test_many_reads_run_a_few_at_a_time_and_keep_their_order(engine: ReActEngine, tool_ctx: ToolContext):
+    import asyncio
+
+    from app.operators.react_engine import READS_AT_ONCE
+
+    engine.registry.get_available_tools = AsyncMock(
+        return_value=[{"type": "function", "function": {"name": "hubspot_search_contacts"}}])
+    active = most = 0
+
+    async def look(*, ctx, tool_name, args):  # noqa: ANN001
+        nonlocal active, most
+        active += 1
+        most = max(most, active)
+        await asyncio.sleep(0.02 if args["query"] == "0" else 0.005)
+        active -= 1
+        return {"success": True, "tool": tool_name, "result": args["query"]}
+
+    engine.registry.execute_tool = AsyncMock(side_effect=look)
+    asked = [str(n) for n in range(15)]
+    engine.router._openai.chat.completions.create = AsyncMock(side_effect=[
+        SimpleNamespace(choices=[_choice("", tool_calls=[_tool_call("hubspot_search_contacts", '{"query":"%s"}' % n, f"c{n}") for n in asked])]),
+        SimpleNamespace(choices=[_choice("Done.")]),
+    ])
+    with patch("app.services.react_write_gate.tool_requires_user_write_approval", side_effect=lambda name, _reg, **_kw: (False, "", "", name)):
+        result = await engine.run(task="look", ctx=tool_ctx)
+    assert most == READS_AT_ONCE and engine.registry.execute_tool.await_count == len(asked)
+    assert [call["args"]["query"] for call in result.tool_calls] == asked
+
+
+@pytest.mark.asyncio
 async def test_serial_force_runs_reads_sequentially(engine: ReActEngine, tool_ctx: ToolContext):
     """Phase 2 A/B — X-Gravitre-React-Serial / contextvar disables gather."""
     import asyncio

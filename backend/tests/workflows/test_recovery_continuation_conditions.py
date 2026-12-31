@@ -434,6 +434,14 @@ def test_g_a_continuation_whose_queue_answer_was_lost_is_not_also_done_here(monk
     assert done == []
     assert srr._continue_run(MagicMock(), run, SimpleNamespace()) == "inline" and len(done) == 1
 
+    from app.workers.workflow_queue import QueueAnswerUnknown
+
+    def unknown(*_a, **_k):
+        raise QueueAnswerUnknown("not confirmed")
+
+    monkeypatch.setattr("app.workers.workflow_dispatch.try_enqueue_workflow_run_sync", unknown)
+    assert srr._continue_run(MagicMock(), run, SimpleNamespace()) == "queued_unconfirmed" and len(done) == 1  # Fail-closed or not.
+
 
 def test_g_a_queued_job_crash_is_still_finalized_as_before(monkeypatch):
     from app.workers import workflow_worker

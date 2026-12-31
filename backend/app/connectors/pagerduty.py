@@ -5,6 +5,7 @@ import time
 from typing import Any, Mapping, Sequence
 
 import httpx
+from app.connectors.resend import may_send_again, spread
 from app.core.safe_dict import safe_normalize_stored_dict
 
 PAGERDUTY_API_BASE = "https://api.pagerduty.com"
@@ -43,8 +44,8 @@ def api_request(
         try:
             with httpx.Client(timeout=TIMEOUT_SEC) as client:
                 response = client.request(method, url, headers=headers, json=json_body, params=params)
-            if response.status_code in {429, 500, 502, 503} and attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, status=response.status_code):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             if response.status_code >= 400:
                 detail: Any = None
@@ -65,14 +66,14 @@ def api_request(
             raise
         except httpx.TimeoutException as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise PagerDutyAPIError("PagerDuty API timeout") from exc
         except httpx.HTTPError as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise PagerDutyAPIError(str(exc)) from exc
     raise PagerDutyAPIError(str(last_error or "PagerDuty request failed"))

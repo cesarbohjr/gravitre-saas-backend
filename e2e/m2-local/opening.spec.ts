@@ -3,12 +3,12 @@ import { expect, test, type Page } from "@playwright/test"
 import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 
 // Driven by scripts/ci/m2/opening.py. A signed-in person asks in Settings that Voice names their news, opens Voice, loses the
-// network, opens it again, types halfway, and opens it three more times. What the page heard, said and showed is recorded;
+// network, opens it again, types halfway, asks why and about something else, opens it three more times, turns it off, and gives an agent another voice and then the standard one again. What the page heard, said and showed is recorded;
 // opening.py decides what is right.
 type Session = { ready: boolean; audio: number; played: number; playedMs: number; said: string; errors: string[]; open: boolean }
-type Input = { phase: string; org: string; orgName: string; out: string; requester: { email: string; password: string } }
+type Input = { phase: string; org: string; orgName: string; out: string; ask: string; requester: { email: string; password: string } }
 const input = JSON.parse(fs.readFileSync(process.env.M2_BROWSER ?? "", "utf-8")) as Input
-type Told = { title?: string; conversation?: string }
+type Told = { title?: string; conversation?: string; agent?: string }
 const WORD_MS = 320 // As long as the stand-in speech takes: server.py.
 const QUIET_MS = 8_000 // An opening starts well within this.
 
@@ -49,11 +49,14 @@ test("what Voice says first", async ({ page }) => {
   await loginWithPassword(page, input.requester.email, input.requester.password)
   await setSelectedOrg(page, input.org, input.orgName)
 
-  await page.goto("/settings?section=notifications")
-  await page.getByRole("combobox", { name: "What Voice says first" }).selectOption("details")
-  const answered = page.waitForResponse((r) => r.url().includes("/notifications/preferences") && r.request().method() === "PATCH")
-  await page.getByRole("button", { name: /^Save/ }).click()
-  const saved = (await answered).status()
+  const choose = async (what: "off" | "details") => {
+    await page.goto("/settings?section=notifications")
+    await page.getByRole("combobox", { name: "What Voice says first" }).selectOption(what)
+    const answered = page.waitForResponse((r) => r.url().includes("/notifications/preferences") && r.request().method() === "PATCH")
+    await page.getByRole("button", { name: /^Save/ }).click()
+    return (await answered).status()
+  }
+  const saved = await choose("details")
 
   const start = page.getByRole("button", { name: "Start voice", exact: true })
   let chat = `/ai?c=${crypto.randomUUID()}` // Nothing is there yet: the page starts a conversation of its own.
@@ -92,9 +95,11 @@ test("what Voice says first", async ({ page }) => {
   // Until they have heard the news itself, and not yet where to find it.
   await expect.poll(() => sockets[from]?.playedMs ?? 0, { timeout: 60_000, intervals: [50] }).toBeGreaterThan((title.split(/\s+/).length + 1) * WORD_MS)
   const composer = page.getByRole("textbox", { name: "Message Gravitre" })
-  await composer.fill("What is waiting for me?")
-  await composer.press("Enter")
-  await page.waitForTimeout(9_000)
+  for (const words of ["What is waiting for me?", "Why?", input.ask]) {
+    await composer.fill(words)
+    await composer.press("Enter")
+    await page.waitForTimeout(9_000)
+  }
   await end("heard", from)
   chat = `/ai?c=${(await reached("interrupted")).conversation}`
   await page.goto(chat)
@@ -113,13 +118,62 @@ test("what Voice says first", async ({ page }) => {
   await quiet("cleared")
   await reached("cleared")
   await quiet("stale")
+  await reached("stale")
+  await choose("off")
+  await quiet("off")
+  await choose("details")
 
+  const { agent } = await reached("voice")
+  const profile = async () => {
+    await page.goto(`/agents/${agent}`)
+    await page.getByRole("tab", { name: "Personality" }).click()
+    await expect(page.getByRole("button", { name: /^Preview / }).first()).toBeVisible({ timeout: 60_000 })
+  }
+  const save = async () => {
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/api/agents/${agent}`) && r.request().method() === "PATCH")
+    await page.getByRole("button", { name: "Save personality" }).click()
+    return (await answered).status()
+  }
+  const inUse = () => page.locator("div[aria-live=polite]").filter({ hasText: /^(Selected|Using)/ }).first().innerText()
+  await profile()
+  const voice: Record<string, unknown> = { before: await inUse() }
+  const other = page.locator("button[aria-pressed=false]").filter({ hasText: "Eddie" }).first()
+  await other.click()
+  voice.chosen = await save()
+  await profile()
+  await expect(page.locator("button[aria-pressed=true]").filter({ hasText: "Eddie" })).toBeVisible()
+  voice.afterReload = await inUse()
+  await reached("chosen")
+  await page.getByRole("button", { name: "Use the standard voice" }).click()
+  voice.reset = await save()
+  await profile()
+  voice.afterReset = await inUse()
+
+  // Typed: the Goal's own record answers at once, and the documents take longer. What the page says in between is what this is about.
+  await reached("two_parts")
   await page.goto(chat)
   await expect(start).toBeEnabled({ timeout: 120_000 })
-  await reached("stale")
+  await page.evaluate(() => {
+    const seen: string[][] = []
+    ;(window as unknown as { twoParts: string[][] }).twoParts = seen
+    new MutationObserver(() => {
+      const reply = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].at(-1)
+      const said = reply?.innerText ?? ""
+      if (!said.includes("Its latest run")) return
+      const now = [said.includes("in your documents too") ? "both parts" : "first part", [...(reply?.querySelectorAll<HTMLElement>("[role=status]") ?? [])].map((status) => status.innerText.trim()).filter(Boolean).join()]
+      if (now.join() !== seen.at(-1)?.join()) seen.push(now)
+    }).observe(document.body, { childList: true, subtree: true, characterData: true })
+  })
+  await composer.fill(`${input.ask} Check our documents too.`)
+  await composer.press("Enter")
+  await expect(page.locator("[data-message-id]").last()).toContainText("in your documents too", { timeout: 60_000 })
+  await page.waitForTimeout(3_000)
+  const twoParts = await page.evaluate(() => (window as unknown as { twoParts: string[][] }).twoParts)
+
+  await reached("off")
   from = sockets.length
   await start.click()
   await page.waitForTimeout(QUIET_MS)
   sessions.removed = sockets.slice(from)
-  fs.writeFileSync(input.out, JSON.stringify({ saved, sessions, reloaded }, null, 2))
+  fs.writeFileSync(input.out, JSON.stringify({ saved, sessions, reloaded, voice, twoParts }, null, 2))
 })

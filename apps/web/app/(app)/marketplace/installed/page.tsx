@@ -307,7 +307,7 @@ function InstalledContent() {
           <section className="grid grid-cols-2 gap-[var(--np-kpi-gap)] sm:grid-cols-3">
             <GravitreMetric
               label="Active installs"
-              value={data ? installed.length : "Not reported"}
+              value={data ? installed.length : error ? "Not reported" : "…"}
               icon={<Package className="h-4 w-4" />}
             />
           </section>

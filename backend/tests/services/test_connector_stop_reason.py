@@ -9,7 +9,7 @@ import pytest
 from app.services import managed_service_desk_tools as desk
 from app.services.outcome_reconciliation import ReconciliationResult
 from app.services.pipecat_voice.voice_goal_readback import _run_line
-from app.services.run_stop_reason import CHANGE_UNCONFIRMED, CONNECTOR_UNAVAILABLE, PARTLY_DONE, stop_reasons
+from app.services.run_stop_reason import CHANGE_MADE, CHANGE_UNCONFIRMED, CONNECTOR_UNAVAILABLE, PARTLY_DONE, stop_reasons
 from app.services.tool_types import ToolAuthExpiredError, ToolError, ToolValidationError
 
 SENT = "2026-12-27T05:00:00+00:00"
@@ -67,6 +67,10 @@ def _step(code):
     # Some changes were made before it stopped, with or without a receipt. An unsettled write still comes first.
     ("partial_success", [], [_step("connector_unavailable")], PARTLY_DONE),
     ("partial_success", [_receipt("completed")], [_step("connector_unavailable")], PARTLY_DONE),
+    ("cancelled", [_receipt("completed")], [], CHANGE_MADE),
+    ("cancelled", [_receipt("in_progress")], [], CHANGE_UNCONFIRMED),
+    ("cancelled", [_receipt("failed")], [], None),
+    ("cancelled", [], [], None),
     ("partial_success", [_receipt("completed"), _receipt("uncertain")], [_step("outcome_uncertain")], CHANGE_UNCONFIRMED),
     # Still running or finished: nothing to explain, whatever its receipts say.
     ("running", [_receipt("in_progress")], [], None),

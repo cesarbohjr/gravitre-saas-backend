@@ -8,6 +8,7 @@ import httpx
 
 from app.config import Settings
 from app.connectors.repository import get_decrypted_secret
+from app.connectors.resend import may_send_again, spread
 from app.core.crypto import decrypt_value
 
 SEGMENT_API_BASE = "https://api.segment.io/v1"
@@ -82,8 +83,8 @@ def _request(
                     auth=(write_key, ""),
                     headers={"Content-Type": "application/json"},
                 )
-            if response.status_code in {429, 500, 502, 503} and attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, status=response.status_code):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             if response.status_code >= 400:
                 detail: Any = None
@@ -106,8 +107,8 @@ def _request(
             raise
         except httpx.HTTPError as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise SegmentAPIError(str(exc)) from exc
     raise SegmentAPIError(str(last_error or "Segment request failed"))

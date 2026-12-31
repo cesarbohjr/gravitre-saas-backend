@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/tooltip"
 import { resolveSidebarNavIcon } from "@/components/gravitre/nodus-product/sidebar-nucleo"
 import { cycleNavFocus } from "@/lib/nav-rail-focus"
+import { waitingDecisions } from "@/lib/paused-runs"
 const sectionColors = SIDEBAR_SECTION_COLORS
 
 function sidebarLinkTestId(name: string): string {
@@ -74,8 +75,7 @@ export function Sidebar({ isOpen, onClose, navExpanded = false, onToggleExpanded
     apiFetcher,
     { revalidateOnFocus: false, dedupingInterval: 30_000 },
   )
-  const pendingApprovals =
-    approvalsData?.approvals?.filter((entry) => entry.status === "pending").length ?? 0
+  const pendingApprovals = waitingDecisions(approvalsData)
 
   // ONE shared nav shell — Lite gets progressive disclosure, not a second product tree.
   const navigation = useMemo(() => {

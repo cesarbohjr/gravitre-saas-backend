@@ -23,6 +23,16 @@ export function uiMessageText(message: UIMessage): string {
   return ""
 }
 
+/**
+ * True while a reply has given its first part and the rest is still being worked on. The server ends such a
+ * part with a blank line: its verified Goal status, before the documents are read.
+ */
+export function moreIsComing(message: UIMessage): boolean {
+  const parts = (message.parts ?? []) as Array<{ type?: string; text?: string; state?: string }>
+  const last = [...parts].reverse().find((part) => part.type === "text")
+  return last?.state === "done" && /\S[\s\S]*\n\n$/.test(last.text ?? "")
+}
+
 /** True when assistant text is a tool/envelope JSON dump that belongs on chips. */
 export function looksLikeToolJson(text: string | null | undefined): boolean {
   const raw = (text || "").trim()

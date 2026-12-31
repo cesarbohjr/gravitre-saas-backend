@@ -17,6 +17,7 @@ from typing import Any, Literal
 from app.config import Settings, get_settings
 from app.core.io_pool import run_io, run_io_to_the_end
 from app.core.logging import get_logger
+from app.operators.said_first import told_this_turn
 from app.services.agent_platform_optimizer import narrow_tools_for_turn
 from app.services.gravitre_voice import (
     apply_voice,
@@ -1196,6 +1197,8 @@ async def run_unified_turn_shadow(
                     unified_turn_knowledge_meta = kernel_meta
             except Exception as exc:  # noqa: BLE001
                 logger.warning("unified_turn_kernel_section_merge_failed error=%s", exc)
+        if told := told_this_turn(conversation_history):
+            _add_part("told_this_turn", told)
         _add_part("user_message", f"USER MESSAGE:\n{(message or '').strip()}")
         user_content = "\n\n".join(user_parts)
     else:

@@ -1,5 +1,6 @@
 "use client"
 
+import { WorkspaceGate } from "@/components/gravitre/workspace-gate"
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useSWRConfig } from "swr"
@@ -39,6 +40,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
+import { pausedRuns } from "@/lib/paused-runs"
 import { DelegateDialog, EditApproveDialog } from "@/components/approvals/decision-queue/queue-actions"
 import {
   decidedByLine,
@@ -119,9 +121,9 @@ export default function ApprovalsPage() {
 /** Exported for reuse in the Trust & Safety tabbed view. */
 
 function DecisionQueue() {
-  const { identity, loading, signedIn } = useApprovalWorkspace()
+  const { identity } = useApprovalWorkspace()
   if (!identity) {
-    return <p role="status">{loading ? "Loading approvals…" : signedIn ? "Select a workspace to view approvals." : "Sign in to view approvals."}</p>
+    return <WorkspaceGate loading={<p role="status">Loading approvals…</p>} signedOut="Sign in to view approvals." />
   }
   return <ScopedDecisionQueue key={identity.key} identity={identity} />
 }
@@ -132,7 +134,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   const searchParams = useSearchParams()
   const router = useRouter()
   const { mutate: mutateCache } = useSWRConfig()
-  const { isAdmin, loading: adminLoading } = useOrgAdmin()
+  const { isWorkspaceAdmin, loading: adminLoading } = useOrgAdmin()
   const canApproveWrites = useMyCapability("approve_writes")
   const [tab, setTab] = useState<QueueTab>("pending")
   const [query, setQuery] = useState("")
@@ -194,6 +196,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   // Snoozed requests leave "Pending decisions" until their time comes, then return on their own.
   const pending = useMemo(() => allPending.filter((a) => !isSnoozed(a, now)), [allPending, now])
   const snoozed = useMemo(() => allPending.filter((a) => isSnoozed(a, now)), [allPending, now])
+  const paused = useMemo(() => pausedRuns(pendingData), [pendingData])
   const history = useMemo(
     () =>
       historyData
@@ -327,7 +330,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
 
   const canDecide = (a: Approval) =>
     !unconfirmed.has(a.id) &&
-    (adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId))
+    (adminLoading || isWorkspaceAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId))
 
   // Core already said this person can't approve it, for example because they asked for it. Rejecting stays open to them.
   const canApprove = (a: Approval) => canDecide(a) && approveOffered(a)
@@ -568,8 +571,13 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
               <>
                 {pending.length > 0 ? <span className="gv-ping dq-ping" aria-hidden /> : null}
                 <span>
-                  <strong className={cn(pending.length > 0 && "warn")}>{summary.lead}</strong>
-                  {summary.rest}
+                  {pending.length || !paused.length ? (
+                    <>
+                      <strong className={cn(pending.length > 0 && "warn")}>{summary.lead}</strong>
+                      {summary.rest}
+                    </>
+                  ) : null}
+                  {paused.length ? ` ${paused.length === 1 ? "1 run has" : `${paused.length} runs have`} stopped partway for a decision.` : null}
                 </span>
               </>
             ) : pendingError ? (
@@ -688,6 +696,15 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
             </div>
           ) : (
             <>
+              {tab === "pending" ? paused.map((run) => (
+                <Link key={run.runId} className="gv-item dq-item" href={`/runs/${encodeURIComponent(run.runId)}`} data-paused-run="">
+                  <span className="dq-item-meta">Stopped partway</span>
+                  <span className="dq-item-t">{run.name}</span>
+                  <span className="dq-item-change">
+                    {run.step ? `Waiting at “${run.step}”. ` : ""}The rest of this run waits for a decision. Open the run to see what it has done and decide.
+                  </span>
+                </Link>
+              )) : null}
               {visible.map((a) => (
                 <RequestItem
                   key={a.id}
@@ -715,7 +732,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
                     tone="amber"
                   />
                 </div>
-              ) : waitingTabs ? (
+              ) : waitingTabs && !(tab === "pending" && paused.length) ? (
                 <div className="gv-card dq-zero">
                   <WsArt
                     src="/illustrations/moment-inbox-zero.svg"
@@ -726,7 +743,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
                   <b>Nothing to approve</b>
                   <span>Requests appear here when a run or agent needs a decision.</span>
                 </div>
-              ) : visible.length === 0 ? (
+              ) : visible.length === 0 && !waitingTabs ? (
                 <div className="gv-card dq-empty">
                   <b>{tab === "approved" ? "Nothing approved yet" : "Nothing rejected"}</b>
                   <span>
@@ -779,7 +796,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
             </div>
           ) : listLoading || linkOpen ? null : (
             <div className="gv-card dq-placeholder">
-              <b>{waitingTabs ? "Nothing is waiting" : "No request to show"}</b>
+              <b>{tab === "pending" && paused.length ? "Open a run to decide" : waitingTabs ? "Nothing is waiting" : "No request to show"}</b>
               {waitingTabs ? <Link href="/activity">See what Gravitre has done</Link> : null}
             </div>
           )}
@@ -1200,7 +1217,7 @@ function DetailPane({
           <p className="dq-lock">
             <Lock size={14} aria-hidden />
             {!(canDecide || unconfirmed)
-              ? "Only workspace admins can decide this request."
+              ? "Your role can't decide this request. Someone who can approve has to."
               : !approveOffered(a) ? cannotApproveNote(a, meId) : lockNote(a)}
             {a.editableParameters == null && a.editBlockedReason && canApprove ? ` ${a.editBlockedReason}` : ""}
           </p>

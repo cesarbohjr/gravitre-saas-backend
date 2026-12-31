@@ -10,6 +10,7 @@ CONNECTOR_UNAVAILABLE = "connector_unavailable"
 CONNECTOR_NOT_CONNECTED = "connector_not_connected"
 CHANGE_UNCONFIRMED = "change_unconfirmed"
 PARTLY_DONE = "partly_done"
+CHANGE_MADE = "change_made"
 
 # A tool's own codes when its saved connection was refused, was missing or didn't check out.
 _NOT_CONNECTED_CODES = frozenset({"auth_expired", CONNECTOR_NOT_CONNECTED})
@@ -39,6 +40,8 @@ _MESSAGES = {
                          "Gravitre didn't try it again. Check the app before you run it again."),
     PARTLY_DONE: ("Part of this run was done before it stopped. Check which steps finished before you run anything again, "
                   "so a change isn't made twice."),
+    CHANGE_MADE: ("The run was cancelled, but its change had already been made in the connected app. "
+                  "Check the app before you run it again, so the change isn't made twice."),
 }
 
 
@@ -56,7 +59,7 @@ def step_unconfirmed(step: dict[str, Any]) -> bool:
             or (code == "interrupted" and step.get("is_retryable") is not True))
 
 
-_STOPPED = frozenset({"failed", "partial_success", "verification_inconclusive", "flagged_for_review"})
+_STOPPED = frozenset({"failed", "partial_success", "verification_inconclusive", "flagged_for_review", "cancelled"})
 
 
 def stop_reasons(client: Any, org_id: str, runs: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -65,7 +68,8 @@ def stop_reasons(client: Any, org_id: str, runs: dict[str, Any]) -> dict[str, di
     Read from the run's durable write receipts and step codes. A write that was sent and never
     settled outranks everything else. "Before changing anything" is said only for a run that ended
     ``failed`` with no sent write. One whose other steps changed something ends ``partial_success``,
-    or, if that change read back wrong, still has its sent receipt.
+    or, if that change read back wrong, still has its sent receipt. Cancelling can't take back a change
+    already sent: a cancelled run says when its change was made, and has no entry when nothing was sent.
     Anything else has no entry, so the run is only called failed or stopped. A read that fails leaves
     the reasons out rather than hiding the runs themselves.
     """
@@ -97,6 +101,8 @@ def _stop_reasons(client: Any, org_id: str, runs: dict[str, Any]) -> dict[str, d
             reason = codes.pop()
         elif runs[rid] == "partial_success":
             reason = PARTLY_DONE
+        elif runs[rid] == "cancelled" and any(r.get("status") == "completed" for r in sent):
+            reason = CHANGE_MADE
         else:
             continue
         out[rid] = {"reason": reason, "message": _MESSAGES[reason]}

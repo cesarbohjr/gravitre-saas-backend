@@ -7,6 +7,7 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 // not asserted. "waiting": the same pages before the decision, for both people. "readback": what the run and Goal pages show the reviewer and the requester afterwards.
 // "reject": the requester is offered no way to approve their own run, then the reviewer rejects it. "rejected": both people read it back.
 // "outcome": what the run and Goal pages say to both people, and what Chat answers the requester, once the run has ended.
+// "cancel": the requester cancels the run on its page.
 // "run": what the run page says to both people, and what Chat answers the requester about their workflow. "retry": the administrator
 // retries the step that failed, once; the requester owns the workspace, so it is offered to them too.
 // "outsider": a stranger, and the reviewer working in another workspace, open the Goal, run and approval pages by their addresses.
@@ -16,7 +17,7 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 // control, doesn't), then uses those same pages. What they show is recorded; the journey decides what is right.
 type Person = { email: string; password: string }
 type Input = {
-  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "run" | "retry" | "outsider" | "customer"; run: string; goal: string; org: string; orgName: string; statement: string
+  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "cancel" | "run" | "retry" | "outsider" | "customer"; run: string; goal: string; org: string; orgName: string; statement: string
   change: "removed" | "viewer" | "none"; ask: string; start: string; out: string; reviewer: Person; requester: Person
   provider?: string; outsider?: Person; ownGoal?: string; ownOrg?: { id: string; name: string }; otherOrg?: { id: string; name: string }
 }
@@ -52,7 +53,7 @@ test("approve the waiting action", async ({ page }) => {
   const watching = (async () => {
     while (!answered) {
       const now = await page.getByRole("main").innerText().catch(() => "")
-      for (const word of ["Running now", "Gravitre is checking the result in the connected app"]) if (now.includes(word) && !called.includes(word)) called.push(word)
+      for (const word of ["Running now", "Gravitre is waiting for the connected app to answer", "Gravitre is checking the result in the connected app"]) if (now.includes(word) && !called.includes(word)) called.push(word)
       await page.waitForTimeout(250)
     }
   })()
@@ -103,6 +104,20 @@ test("the requester cannot approve their own run, then the reviewer rejects it",
   await signIn(page, input.reviewer)
   write({ self, reject: await decide(page, "Reject") })
   await context.close()
+})
+
+test("the requester cancels the run", async ({ page }) => {
+  test.skip(input.phase !== "cancel")
+  await signIn(page, input.requester)
+  const sent: number[] = []
+  page.on("response", (r) => { if (r.request().method() === "POST" && new URL(r.url()).pathname === "/api/agent-interrupts") sent.push(r.status()) })
+  await page.goto(`/runs/${input.run}`)
+  const control = page.getByRole("button", { name: "Cancel run", exact: true })
+  await expect(control).toBeEnabled({ timeout: 180_000 })
+  await control.click()
+  await expect.poll(() => sent.length, { timeout: 60_000 }).toBeGreaterThan(0)
+  await page.waitForTimeout(3_000)
+  write({ sent, shown: (await page.locator("body").innerText()).slice(0, 6000) })
 })
 
 test("run and Goal pages show the run rejected", async ({ browser }) => {

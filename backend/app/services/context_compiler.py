@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable, Literal
 
 from app.core.io_pool import run_io
 from app.core.logging import get_logger
+from app.operators.said_first import told_this_turn
 
 logger = get_logger(__name__)
 
@@ -623,6 +624,8 @@ async def compile_unified_reasoning_context(
     else:
         _record("compiled_task", "EXCLUDE", "empty_or_unresolved")
 
+    if told := told_this_turn(conversation_history):
+        _add_part("told_this_turn", told)
     _add_part("user_message", f"USER MESSAGE:\n{(message or '').strip()}")
     _record("user_message", "INCLUDE", "required")
 

@@ -54,6 +54,8 @@ from app.workflows.audit import write_audit_event
 
 logger = get_logger(__name__)
 
+# One answer may look in several places together, but not take most of the threads (io_pool.py) everyone shares.
+READS_AT_ONCE = 6
 DEFAULT_MAX_ITERATIONS = 10
 _NEEDS_HUMAN_PREFIX = "NEEDS_HUMAN_INPUT:"
 _OBSERVATION_MAX_CHARS = 8000
@@ -926,23 +928,22 @@ class ReActEngine:
 
                 started = time.perf_counter()
                 if parallel:
-                    observations = list(
-                        await asyncio.gather(
-                            *[
-                                self._execute_tool_call(
-                                    ctx,
-                                    tool_name,
-                                    tool_args,
-                                    allowed_tool_names=allowed_tool_names,
-                                    user_message=task,
-                                    plan_runtime=plan_runtime,
-                                    iteration=iteration,
-                                    interrupt=interrupt,
-                                )
-                                for _tc, tool_name, tool_args, _cid, _w in batch
-                            ]
-                        )
-                    )
+                    few = asyncio.Semaphore(READS_AT_ONCE)
+
+                    async def read(tool_name: str, tool_args: dict[str, Any], few: asyncio.Semaphore = few) -> Any:
+                        async with few:
+                            return await self._execute_tool_call(
+                                ctx,
+                                tool_name,
+                                tool_args,
+                                allowed_tool_names=allowed_tool_names,
+                                user_message=task,
+                                plan_runtime=plan_runtime,
+                                iteration=iteration,
+                                interrupt=interrupt,
+                            )
+
+                    observations = list(await asyncio.gather(*[read(name, args) for _tc, name, args, _cid, _w in batch]))
                 else:
                     # Single tool, or Phase-2 A/B serial baseline for multi-read batches.
                     observations = []

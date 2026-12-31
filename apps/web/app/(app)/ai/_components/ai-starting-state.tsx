@@ -7,6 +7,7 @@ import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useOptionalGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
 import { routeContextLabel } from "@/components/gravitre/ai-helper"
 import { MISSION_STAGE_ORDER } from "./ai-mission-spine"
+import { waitingDecisions } from "@/lib/paused-runs"
 
 type Starter = { text: string; hint: string }
 
@@ -34,7 +35,7 @@ export function useAiStarters(
     revalidateOnFocus: false,
     shouldRetryOnError: false,
   })
-  const pending = approvals?.approvals?.filter((a) => a.status === "pending").length ?? 0
+  const pending = waitingDecisions(approvals)
 
   const starters: Starter[] = [
     ...(selected ? [{ text: `Tell me what matters about ${selected.label}`, hint: "In context" }] : []),

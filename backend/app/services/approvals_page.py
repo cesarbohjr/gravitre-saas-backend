@@ -47,6 +47,27 @@ def workspace_facts(client: Any, org_id: str, viewer_id: str | None) -> dict[str
         return None
 
 
+def paused_partway(runs: list[dict[str, Any]], names: dict[str, str]) -> list[dict[str, Any]]:
+    """Runs that started and then stopped at an approval step of their own.
+
+    Listed apart from the requests: approving a request starts a run, and an app that doesn't know the difference must not
+    offer that here. These are decided on the run's own page, which shows what has run and what comes next.
+    """
+    shown = []
+    for run in runs:
+        params = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
+        snapshot = run.get("definition_snapshot") if isinstance(run.get("definition_snapshot"), dict) else {}
+        graph = snapshot.get("graph") if isinstance(snapshot.get("graph"), dict) else {}
+        nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
+        step = next((n.get("name") or n.get("title") for n in nodes
+                     if isinstance(n, dict) and params.get("paused_at_node") and str(n.get("id")) == str(params["paused_at_node"])), None)
+        play = params.get("play") if isinstance(params.get("play"), dict) else {}
+        shown.append({"run_id": str(run["id"]), "name": names.get(str(run.get("workflow_id") or "")) or "Workflow run", "step": step,
+                      "started_at": run.get("created_at"),
+                      "goal_id": str(play["objective_id"]) if params.get("_core_objective_environment") and play.get("objective_id") else None})
+    return shown
+
+
 def queued_writes(ask: Any) -> list[dict[str, Any]] | None:
     """Chat's and the browser extension's waiting writes. ``ask(types, most)`` is the page's own filtered question.
 

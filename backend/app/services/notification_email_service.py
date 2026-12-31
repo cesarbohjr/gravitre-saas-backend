@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.config import Settings
-from app.connectors.email import send_email_smtp
+from app.connectors.email import MailMayHaveGone, send_email_smtp
 from app.connectors.repository import get_connector_by_type, get_decrypted_secret
 from app.public_urls import PRODUCTION_APP_URL, normalize_public_url
 from app.services.branding_service import get_org_branding
@@ -265,6 +265,9 @@ def _send_email(
                 use_tls=settings.notification_smtp_use_tls,
             )
             return True
+        except MailMayHaveGone:  # Not sent again through the workspace's own mail: it could arrive twice.
+            logger.warning("platform notification email not confirmed")
+            return False
         except Exception as exc:  # noqa: BLE001
             logger.warning("platform notification email failed to=%s: %s", to_addr, exc)
 

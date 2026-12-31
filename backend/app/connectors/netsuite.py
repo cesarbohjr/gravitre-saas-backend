@@ -11,6 +11,8 @@ from urllib.parse import quote
 
 import httpx
 
+from app.connectors.resend import may_send_again, spread
+
 TIMEOUT_SEC = 30.0
 MAX_RETRIES = 2
 RETRY_BACKOFF_SEC = 1.0
@@ -76,8 +78,8 @@ def _request(
                     params=params,
                     json=json_body,
                 )
-            if response.status_code in {429, 500, 502, 503} and attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, status=response.status_code):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             if response.status_code >= 400:
                 detail: Any = None
@@ -97,14 +99,14 @@ def _request(
             raise
         except httpx.TimeoutException as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise NetSuiteAPIError("NetSuite API timeout") from exc
         except httpx.HTTPError as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again(method, path, error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise NetSuiteAPIError(str(exc)) from exc
     raise NetSuiteAPIError(str(last_error or "NetSuite request failed"))

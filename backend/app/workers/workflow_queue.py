@@ -32,6 +32,12 @@ _TURN_KEYS = (WORKFLOW_RUN_WAITING, WORKFLOW_RUN_ROUND, WORKFLOW_RUN_NEXT_ROUND,
 _current_claim: contextvars.ContextVar[str | None] = contextvars.ContextVar("workflow_queue_claim", default=None)
 WORKFLOW_RUN_DEAD = "gravitre:workflow-runs:dead"
 _local_queue: asyncio.Queue[str] = asyncio.Queue()
+# A Redis that stops answering is an error here, handled like any other, and never a wait without end.
+_ANSWERS_WITHIN = {"socket_connect_timeout": 5, "socket_timeout": 5}
+
+
+class QueueAnswerUnknown(RuntimeError):
+    """The queue may hold this run. Whoever asked must not also run it some other way."""
 
 
 @dataclass
@@ -61,11 +67,21 @@ async def enqueue_workflow_run(job: WorkflowRunJob | str) -> None:
     if redis_url and is_queue_available():
         try:
             from redis.asyncio import from_url
+            from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
 
-            client = from_url(redis_url, decode_responses=True)
-            await client.eval(_ENQUEUE, 6, *_TURN_KEYS, WORKFLOW_RUN_QUEUE, payload)
-            await client.aclose()
+            async with from_url(redis_url, decode_responses=True, **_ANSWERS_WITHIN) as client:
+                await client.ping()  # Not reached yet, or no longer: nothing was queued.
+                try:
+                    await client.eval(_ENQUEUE, 6, *_TURN_KEYS, WORKFLOW_RUN_QUEUE, payload)
+                except (RedisConnectionError, RedisTimeoutError):  # It may be there already: add it only if it isn't.
+                    try:
+                        await client.eval(_ENQUEUE_ONCE, 7, *_TURN_KEYS, WORKFLOW_RUN_QUEUE, WORKFLOW_RUN_CLAIMS, payload)
+                    except (RedisConnectionError, RedisTimeoutError) as exc:
+                        raise QueueAnswerUnknown("workflow queue enqueue not confirmed; fail-closed") from exc
             return
+        except QueueAnswerUnknown:
+            logger.warning("workflow_queue_enqueue_unknown")
+            raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("workflow_queue_enqueue_failed error=%s", str(exc))
             if queue_fails_closed(settings):
@@ -97,6 +113,16 @@ end
 # anything, new jobs join it, so they can't overtake their own workspace. A claim moves over up to 200 at a time,
 # so after such a build turns start once its backlog has moved.
 _ENQUEUE = _PLACE + "if redis.call('EXISTS', KEYS[6]) == 1 then redis.call('RPUSH', KEYS[6], ARGV[1]) else place(ARGV[1]) end"
+# The same job again, after an answer was lost: only if it isn't waiting or claimed. (Finished already, the worker skips it.)
+_ENQUEUE_ONCE = """
+local ok, sent = pcall(cjson.decode, ARGV[1])
+local its = ok and type(sent) == 'table' and type(sent.org_id) == 'string' and sent.org_id or ''
+for _, held in ipairs({redis.call('LRANGE', KEYS[1] .. its, 0, -1), redis.call('LRANGE', KEYS[6], 0, -1), redis.call('HVALS', KEYS[7])}) do
+  for _, one in ipairs(held) do
+    if one == ARGV[1] then return 0 end
+  end
+end
+""" + _ENQUEUE
 _CLAIM = _PLACE + """
 for _ = 1, 200 do
   local payload = redis.call('LPOP', KEYS[6])
@@ -205,7 +231,7 @@ async def dequeue_workflow_run(timeout_seconds: int = 5) -> str | None:
     if redis_url and is_queue_available():
         try:
             from redis.asyncio import from_url
-            async with from_url(redis_url, decode_responses=True) as client:
+            async with from_url(redis_url, decode_responses=True, **_ANSWERS_WITHIN) as client:
                 stop = time.monotonic() + max(0, timeout_seconds)
                 while True:
                     await _recover_expired_claims(client)
@@ -257,7 +283,7 @@ async def return_waiting_runs_to_one_list() -> int:
     """Release rollback step: run once, after every process of this build has stopped and before the older one starts."""
     from redis.asyncio import from_url
     moved = 0
-    async with from_url(get_settings().redis_url, decode_responses=True) as client:
+    async with from_url(get_settings().redis_url, decode_responses=True, **_ANSWERS_WITHIN) as client:
         while batch := int(await client.eval(_TO_ONE_LIST, 6, *_TURN_KEYS, WORKFLOW_RUN_QUEUE)):
             moved += batch
         await client.delete(WORKFLOW_RUN_ROUND_DONE)
@@ -269,7 +295,7 @@ async def acknowledge_workflow_run(raw: str) -> None:
     if not token:
         return  # local, explicitly non-durable development fallback
     from redis.asyncio import from_url
-    async with from_url(get_settings().redis_url, decode_responses=True) as client:
+    async with from_url(get_settings().redis_url, decode_responses=True, **_ANSWERS_WITHIN) as client:
         await client.eval(_ACK, 3, WORKFLOW_RUN_CLAIMS, WORKFLOW_RUN_LEASES, WORKFLOW_RUN_OWNERS, token, payload)
 
 
@@ -278,7 +304,7 @@ async def renew_workflow_run_claim(raw: str) -> bool:
     if not token:
         return True
     from redis.asyncio import from_url
-    async with from_url(get_settings().redis_url, decode_responses=True) as client:
+    async with from_url(get_settings().redis_url, decode_responses=True, **_ANSWERS_WITHIN) as client:
         return bool(await client.eval(_RENEW, 1, WORKFLOW_RUN_LEASES, token, workflow_queue_lease_seconds()))
 
 
@@ -321,7 +347,7 @@ async def requeue_workflow_run(raw: str) -> None:
     if not token:
         return
     from redis.asyncio import from_url
-    async with from_url(get_settings().redis_url, decode_responses=True) as client:
+    async with from_url(get_settings().redis_url, decode_responses=True, **_ANSWERS_WITHIN) as client:
         await _requeue_claim(client, token, payload)
 
 

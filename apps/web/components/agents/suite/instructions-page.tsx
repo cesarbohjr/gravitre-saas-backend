@@ -202,7 +202,7 @@ export function InstructionsPage() {
   const chosenAgent = scope === "agent" ? agentById.get(agentId) ?? null : null
   const who =
     scope === "all"
-      ? `all ${total} ${total === 1 ? "agent" : "agents"}`
+      ? total ? `all ${total} ${total === 1 ? "agent" : "agents"}` : "all your agents"
       : scope === "agent"
         ? chosenAgent
           ? chosenAgent.name

@@ -46,7 +46,7 @@ CREATE TABLE workflow_runs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_i
     environment_id uuid, parameters jsonb, definition_snapshot jsonb, run_type text DEFAULT 'execute', approver_roles text[]);
 CREATE TABLE workflow_steps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid REFERENCES workflow_runs, org_id uuid, step_id text,
     step_index int, status text, started_at timestamptz, output_snapshot jsonb);
-CREATE TABLE write_invoke_idempotency (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, authority_run_id uuid, status text, updated_at timestamptz);
+CREATE TABLE write_invoke_idempotency (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, authority_run_id uuid, status text, dispatch_committed_at timestamptz, updated_at timestamptz);
 CREATE TABLE workflow_defs (id uuid PRIMARY KEY, org_id uuid, name text);
 CREATE TABLE users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), auth_user_id uuid, email text, full_name text);
 CREATE TABLE approvals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, title text, description text, type text, priority text DEFAULT 'medium',
@@ -278,6 +278,26 @@ def test_a_goals_runs_and_whether_their_plan_changed_are_the_same_either_way(wor
     assert shown["planRevisionId"] == made_from and shown.get("planChanged") == changed
 
 
+@pytest.mark.parametrize("status,decision,listed", [
+    ("pending_approval", "pending", ["pending"]), ("awaiting_approval", "pending", ["pending"]), ("cancelled", "pending", []),
+    ("failed", "pending", []), ("cancelled", "rejected", ["rejected"]), ("completed", "approved", ["approved"]),
+])
+def test_a_run_that_ended_while_it_waited_asks_nobody_to_decide(world, status, decision, listed):
+    goal(world, 1)
+    world.put("environments", id=ENV, org_id=ORG, name="production")
+    world.conn.execute("UPDATE goal_plans SET proposed_steps = %s", [Jsonb([{"playKey": "p", "status": "ready"}])])
+    made_from = str(world.conn.execute("SELECT id FROM goal_plans").fetchone()[0])
+    run, installed, canonical = str(uuid4()), str(uuid4()), {"execution_authority": "canonical_workflow_runtime"}
+    claim = scope.ObjectivePlayClaim(ORG, ENV, YOU, GOAL, made_from, "a" * 64, "b" * 64, 0)
+    world.put("play_runs", id=claim.run_id, org_id=ORG, workflow_run_ids=[run], created_by=YOU, installation_id=installed, play_key="p",
+              metadata={"objective_id": GOAL, "objective_execution": claim.marker(), **canonical})
+    world.put("workflow_runs", id=run, org_id=ORG, workflow_id=FLOW, created_at=NOW, triggered_by=YOU, environment_id=ENV, status=status,
+              parameters={"_core_objective_environment": ENV, "play": {"objective_id": GOAL, "run_id": claim.run_id, "key": "p", "installation_id": installed, **canonical}})
+    world.put("approvals", org_id=ORG, title="t", type="workflow", run_id=run, status=decision, requested_by=YOU, requested_at=NOW)
+    [shown] = readback._links(world.client, ORG, "production", composer.load_objective(world.client, ORG, GOAL), None, ME)["runs"]
+    assert shown["status"] == status and [a["status"] for a in shown["approvals"]] == listed
+
+
 LATER, EARLIER = NOW + timedelta(seconds=2), NOW - timedelta(seconds=2)
 
 
@@ -286,19 +306,23 @@ LATER, EARLIER = NOW + timedelta(seconds=2), NOW - timedelta(seconds=2)
     ([("pending", None)], None, "queued"),
     ([("completed", NOW), ("pending", None)], None, None),  # Under way, or resumed: not waiting to start.
     ([("running", NOW)], None, None),
-    ([("running", NOW)], (ORG, "in_progress", LATER), None),  # Sent, not answered.
+    ([("running", NOW)], (ORG, "in_progress", LATER), None),  # About to be sent.
+    ([("running", NOW)], (ORG, "in_progress", LATER, LATER), "waiting_on_app"),  # Sent, not answered.
+    ([("running", NOW)], (OTHER, "in_progress", LATER, LATER), None),
+    ([("running", NOW)], (ORG, "uncertain", LATER, LATER), None),  # The app never answered: no longer waiting.
     ([("running", NOW)], (ORG, "completed", EARLIER), None),  # An earlier step's change.
     ([("running", NOW)], (OTHER, "completed", LATER), None),
     ([("completed", NOW), ("running", NOW)], (ORG, "completed", LATER), "verifying"),
     ([("running", NOW), ("running", NOW)], (ORG, "completed", LATER), None),  # Which one it was can't be told.
 ])
-def test_a_running_run_says_when_it_is_queued_or_checking(world, steps, write, stage):
+def test_a_running_run_says_when_it_is_queued_waiting_on_the_app_or_checking(world, steps, write, stage):
     run = str(uuid4())
-    world.put("workflow_runs", id=run, org_id=ORG, workflow_id=FLOW, status="running", approval_status="approved")
+    world.put("workflow_runs", id=run, org_id=ORG, workflow_id=FLOW, status="running", approval_status="approved", created_at=NOW)
     for i, (status, started) in enumerate(steps):
         world.put("workflow_steps", run_id=run, org_id=ORG, step_id=f"s{i}", step_index=i, status=status, started_at=started)
     if write:
-        world.put("write_invoke_idempotency", org_id=write[0], authority_run_id=run, status=write[1], updated_at=write[2])
+        world.put("write_invoke_idempotency", org_id=write[0], authority_run_id=run, status=write[1], updated_at=write[2],
+                  dispatch_committed_at=(write[3:] or (None,))[0])
     assert readback.run_stages(world.client, ORG, [{"id": run, "status": "running"}]) == ({run: stage} if stage else {})
     world.asked.clear()
     assert readback.run_stages(world.client, ORG, [{"id": run, "status": "completed"}]) == {} and not world.asked  # Nothing is read for the rest.
@@ -371,6 +395,36 @@ def test_the_approvals_page_shows_what_it_showed_when_asked_apart(world, monkeyp
     if not asked:
         assert len(together) == 7 and {i["sla_minutes"] for i in together} == {60}
         assert {i["viewer_can_approve"] for i in together if i["gate_type"] == "execute"} == {{ME: True, YOU: False, None: None}.get(viewer, False)}
+
+
+@pytest.mark.parametrize("asked, listed", [({}, 1), ({"status": "history"}, 0), ({"status": "pending_approval"}, 0)], ids=str)
+def test_a_run_stopped_partway_is_listed_apart_so_no_app_offers_to_approve_its_start(world, monkeypatch, asked, listed):
+    queue(world)
+    before, run, step = page(world), str(uuid4()), str(uuid4())
+    for org, id_ in ((ORG, run), (OTHER, str(uuid4()))):
+        world.put("workflow_runs", id=id_, org_id=org, workflow_id=FLOW, status="awaiting_approval", approval_status="approved", created_at=NOW,
+                  triggered_by=YOU, parameters={"paused_at_node": step}, definition_snapshot={"graph": {"nodes": [{"id": step, "name": "Manager check"}]}})
+    # Started and still going, or approved and not yet under way: neither waits for a person.
+    world.put("workflow_runs", id=str(uuid4()), org_id=ORG, workflow_id=FLOW, status="running", approval_status="approved", created_at=NOW)
+    world.put("workflow_runs", id=str(uuid4()), org_id=ORG, workflow_id=FLOW, status="pending_approval", approval_status="approved", created_at=NOW)
+    monkeypatch.setattr(workflows, "get_supabase_client", lambda _s: world.client)
+    settings = SimpleNamespace(approval_sla_minutes_high=60, approval_sla_minutes_medium=240)
+    with asked_once():
+        found = workflows._approvals_page({"user_id": ME}, ORG, "production", settings, asked.get("status"), None, None)
+    paused = found.get("paused_runs", [])
+    assert [(p["run_id"], p["name"], p["step"], p["goal_id"]) for p in paused] == [(run, "Weekly report", "Manager check", None)] * listed
+    if not asked:
+        assert run not in {i["id"] for i in found["approvals"]} and page(world) == before
+
+
+def test_many_stopped_runs_do_not_push_a_request_off_the_list(world, monkeypatch):
+    queue(world)
+    waiting = {i["id"] for i in page(world) if i["gate_type"] == "execute"}
+    assert len(waiting) == 3
+    for i in range(100):
+        world.put("workflow_runs", id=str(uuid4()), org_id=ORG, workflow_id=FLOW, status=("awaiting_approval", "pending_approval")[i % 2],
+                  approval_status="approved", created_at=NOW + timedelta(minutes=i))
+    assert {i["id"] for i in page(world) if i["gate_type"] == "execute"} == waiting
 
 
 def test_the_workspace_facts_are_this_workspaces_and_this_viewers_and_new_each_time(world):

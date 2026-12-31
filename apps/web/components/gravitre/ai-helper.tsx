@@ -19,6 +19,7 @@ import { formatGravitreAiContextLabel, gravitreHelperStatusCopy } from "@/lib/gr
 import { GRAVITRE_AI_FLOAT_ENABLED } from "@/lib/ai-workspace-flags"
 import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
 import { useAuth } from "@/lib/auth-context"
+import { waitingDecisions } from "@/lib/paused-runs"
 import {
   deriveGravitreHelperPresence,
   GRAVITRE_HELPER_PRESENCE_COPY,
@@ -102,8 +103,7 @@ export function GravitreAIHelper() {
     apiFetcher,
     { revalidateOnFocus: false, dedupingInterval: 30_000 },
   )
-  const pendingApprovals =
-    approvalsData?.approvals?.filter((entry) => entry.status === "pending").length ?? 0
+  const pendingApprovals = waitingDecisions(approvalsData)
   const routeLabel = routeContextLabel(pageContext.pathname)
   const focusOnMount = useCallback(
     (node: HTMLButtonElement | null) => {

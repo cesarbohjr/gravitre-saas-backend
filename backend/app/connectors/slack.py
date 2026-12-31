@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from app.connectors.resend import may_send_again, spread
+
 SLACK_API_BASE = "https://slack.com/api"
 TIMEOUT_SEC = 15
 MAX_RETRIES = 2
@@ -36,8 +38,8 @@ def slack_api_call(
                     response = client.get(url, headers=headers, params=params or {})
             data = response.json() if response.text else {}
             if not response.is_success:
-                if response.status_code in (429, 500, 502, 503) and attempt < MAX_RETRIES:
-                    time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+                if attempt < MAX_RETRIES and may_send_again("GET" if json_body is None else "POST", status=response.status_code):
+                    time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                     continue
                 err = data.get("error", f"http_{response.status_code}")
                 raise ValueError(f"Slack API error: {err}")
@@ -48,8 +50,8 @@ def slack_api_call(
             return data
         except httpx.TimeoutException as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < MAX_RETRIES and may_send_again("GET" if json_body is None else "POST", error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise ValueError("Slack API timeout") from exc
     if last_error:

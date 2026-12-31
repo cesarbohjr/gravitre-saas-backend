@@ -6,6 +6,7 @@ timed from when it was due, and a failed, slow or unverified attempt is counted 
 * Text is timed to the first words that answer the question, not to a spinner, an acknowledgement or "Here is what I found".
 * Voice is timed from the accepted final transcript, the nearest this scripted microphone has to the end of speech, to the
   first audio frame that answers. No speaker or real device is involved, so this can't pass a device requirement.
+* A plan asked for aloud is timed to the first words of what would be done; it then asks, and nothing starts without a yes.
 * Work is timed to the plan being ready, from approval to the first step, and from there to the result being shown as
   completed with its write confirmed. The person's own wait before approving is kept apart.
 
@@ -34,6 +35,9 @@ SLOW_APP_S = 2.0  # One provider call slower than this is named in the results.
 MIN_SAMPLES = {"p50_s": 5, "p95_s": 20, "p99_s": 100}  # As in turn_latency_trace.PERCENTILE_MIN_SAMPLES.
 ANSWERS = {"simple": re.compile(r"thank you for", re.I), "evidence": re.compile(r"approv|waiting|status|verified", re.I)}
 ANSWERS["status"] = ANSWERS["evidence"]
+# A question about a Goal and the documents has two parts. The Goal's may come first, from its record; this is when the documents' came.
+# It is reported beside the other times and changes no score. A build that answers both at once has none.
+REST = re.compile(r"in your documents too", re.I)
 
 
 def spread(values: list[float]) -> dict:
@@ -90,6 +94,16 @@ def logged() -> list[str]:
     return (j.OUT / "api.log").read_text(errors="replace").splitlines()
 
 
+def routed(since: int) -> dict:
+    """The routes' own times. The API answers first and writes its log from a queue, so the last line may be a moment behind."""
+    for _ in range(100):
+        took = steps(logged()[since:])
+        if took.get("routing", {}).get("route_total", {}).get("n", 0) >= ROUTED:
+            break
+        time.sleep(0.1)
+    return took
+
+
 def text(case: dict, kind: str, trace: bool = True) -> dict:
     request, began = f"speed-{uuid4().hex}", time.time()
     out: dict = {"useful_s": None, "complete_s": None, "first_text_s": None, "first_byte_s": None}
@@ -111,11 +125,18 @@ def text(case: dict, kind: str, trace: bool = True) -> dict:
                 event = json.loads(line[6:])
                 if event.get("type") == "error":
                     out["error"] = str(event)[:300]
+                # What the person is shown it is doing, and when.
+                doing = event.get("toolName") if event.get("type") == "tool-input-available" else ((event.get("data") or {}).get("userStatus") or {}).get("label") \
+                    if event.get("type") == "data-intelligence" else None
+                if doing:
+                    out.setdefault("shown", []).append([now, doing])
                 if event.get("type") == "text-delta" and event.get("delta"):
                     said += event["delta"]
                     out["first_text_s"] = out["first_text_s"] or now
                     if out["useful_s"] is None and ANSWERS[kind].search(said):
                         out["useful_s"] = now
+                    if kind == "evidence" and "rest_s" not in out and REST.search(said):
+                        out["rest_s"] = now
                     out["last_text_s"] = now
     except httpx.TimeoutException:
         out["status"] = "timed out"
@@ -142,9 +163,26 @@ def voice(case: dict) -> dict:
     accepted = turn["accepted_at"]
     after = lambda at: None if at is None or accepted is None else round(at - accepted, 3)  # noqa: E731
     ended = useful or time.time()
-    return {"useful_audio_s": after(useful), "first_audio_s": after(turn["first_audio_at"]), "last_audio_s": after(audio[-1]["at"] if audio else None),
+    return {"rest_audio_s": after(next((e["at"] for e in audio if REST.search(e["text"])), None)), "useful_audio_s": after(useful), "first_audio_s": after(turn["first_audio_at"]), "last_audio_s": after(audio[-1]["at"] if audio else None),
             "said": turn["spoken"][:400], "status": "answered" if useful else "no answer heard",
             "good": useful is not None and not turn["errors"], "waited_for": waited_for(accepted or began, ended)}
+
+
+def spoken_plan(case: dict) -> dict:
+    """Asked aloud to start a saved Goal, Voice says what it would do and asks first. Timed to that, not to "One moment." Nobody says yes."""
+    began = time.time()
+    try:
+        turn = j.speak({**case, "conversation": str(uuid4())}, j.START, wait=30)
+    except Exception as lost:  # noqa: BLE001 - whatever went wrong, the attempt is counted
+        return {"good": False, "status": f"{type(lost).__name__}: {lost}"[:200], "waited_for": waited_for(began, time.time())}
+    audio = [e for e in j.heard(began, turn["conversation"]) if e["event"] == "first_audio_frame_ready"]
+    plan, asked = (next((e["at"] for e in audio if said in e["text"]), None) for said in ("I'll start the goal", "Reply yes to"))
+    accepted = turn["accepted_at"]
+    after = lambda at: None if at is None or accepted is None else round(at - accepted, 3)  # noqa: E731
+    nothing_started = not j.runs_of(case)
+    return {"plan_audio_s": after(plan), "first_audio_s": after(turn["first_audio_at"]), "last_audio_s": after(asked), "said": turn["spoken"][:400],
+            "status": "a run was started" if not nothing_started else "answered" if plan and asked else "no plan heard",
+            "good": plan is not None and asked is not None and nothing_started and not turn["errors"], "waited_for": waited_for(accepted or began, plan or time.time())}
 
 
 def timeline(run: str, approved: float, seen: float) -> list:
@@ -197,7 +235,8 @@ def phase(answering: dict, goals: list[dict], counts: dict) -> dict:
     lanes: list[tuple[str, float, int, Callable]] = [
         ("text_simple", 4, counts["text"], lambda _n: text(answering, "simple")), ("text_evidence", 8, counts["text"], lambda _n: text(answering, "evidence")),
         ("text_status", 4, counts["text"], lambda _n: text(answering, "status")),
-        ("voice_evidence", 10, counts["voice"], lambda _n: voice(answering)), ("approved_work", 20, len(goals), lambda n: work(goals[n]))]
+        ("voice_evidence", 10, counts["voice"], lambda _n: voice(answering)),
+        ("voice_plan", 10, len(goals), lambda n: spoken_plan(goals[n])), ("approved_work", 20, len(goals), lambda n: work(goals[n]))]
     out = {}
     for name, every, times, one in lanes:
         began, got = time.time(), []
@@ -214,7 +253,7 @@ def phase(answering: dict, goals: list[dict], counts: dict) -> dict:
 
 
 ROUTED = 25  # Enough for a p95 (MIN_SAMPLES).
-LEGS = ("first_byte_s", "first_text_s", "useful_s", "complete_s", "first_audio_s", "useful_audio_s", "last_audio_s", "plan_ready_s", "start_s",
+LEGS = ("first_byte_s", "first_text_s", "useful_s", "complete_s", "first_audio_s", "useful_audio_s", "plan_audio_s", "last_audio_s", "rest_s", "rest_audio_s", "plan_ready_s", "start_s",
         "human_wait_s", "approval_to_first_action_s", "first_action_to_result_s", "machine_s")
 
 
@@ -346,9 +385,9 @@ def speed(stack, goals: int) -> None:
     result["steps"], seen = {"alone": steps(logged()[seen:])}, len(logged())
     # Chat and Voice answers don't go through the long router (ECO-002) or its context assembly (ECO-003). The administrators' question does.
     result["ask_intelligence"] = [asked(answering) for _ in range(ROUTED)]
-    result["steps"]["ask_intelligence"], seen = steps(logged()[seen:]), len(logged())
+    result["steps"]["ask_intelligence"], seen = routed(seen), len(logged())
     j.EVIDENCE["speed_phases"] = ["alone"]
-    seconds = 8 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 20 * goals + 3 * ROUTED + 30
+    seconds = 8 * counts["text"] + 8 * counts["text"] + 10 * counts["voice"] + 30 * goals + 3 * ROUTED + 30
     reads, runs = j.busy_work(loud, seconds)
     with reads, runs:
         time.sleep(3)
@@ -357,7 +396,7 @@ def speed(stack, goals: int) -> None:
         read = papers(began)
         # The same questions while the other workspace is busy. Its own work never takes the long router.
         asks, result["ask_intelligence_beside_busy"] = len(logged()), [asked(answering) for _ in range(ROUTED)]
-        result["steps"]["ask_intelligence_beside_busy"] = steps(logged()[asks:])
+        result["steps"]["ask_intelligence_beside_busy"] = routed(asks)
         result["still_busy_after_asks"] = time.time() < began + seconds - 3
     result["steps"]["beside_busy"] = steps(logged()[seen:asks])
     result["searches"]["beside_busy"] = {**searches(logged()[seen:asks]), **read}
@@ -367,7 +406,7 @@ def speed(stack, goals: int) -> None:
     print(json.dumps(result, indent=1), flush=True)
     both = [result[p] for p in ("alone", "beside_busy")]
     j.check("every_attempt_was_counted", all(p[k]["attempts"] == n for p in both for k, n in (
-        ("text_simple", counts["text"]), ("text_evidence", counts["text"]), ("text_status", counts["text"]), ("voice_evidence", counts["voice"]), ("approved_work", goals))), both)
+        ("text_simple", counts["text"]), ("text_evidence", counts["text"]), ("text_status", counts["text"]), ("voice_evidence", counts["voice"]), ("voice_plan", goals), ("approved_work", goals))), both)
     names = ("ask_intelligence", "ask_intelligence_beside_busy")
     j.check("the_router_and_its_context_were_timed", result["still_busy_after_asks"] and all(a["status"] == 200 for n in names for a in result[n]) and all(
         result["steps"][n].get(k, {}).get(t, {}).get("n") == ROUTED for n in names for k, t in (("routing", "route_total"), ("context", "context_assembly_total"))),
@@ -378,7 +417,11 @@ def speed(stack, goals: int) -> None:
     # The questions above are the workspace owner's, which isn't what this is about. These are two ordinary members'.
     j.check("a_restricted_document_reached_only_who_may_read_it", readers_are_right(result["who_reads"]), result["who_reads"])
     j.check("every_text_and_voice_question_was_answered", all(p[k]["good"] == p[k]["attempts"] for p in both for k in (
-        "text_simple", "text_evidence", "text_status", "voice_evidence")), [{k: p[k]["not_good"] for k in p} for p in both])
+        "text_simple", "text_evidence", "text_status", "voice_evidence", "voice_plan")), [{k: p[k]["not_good"] for k in p} for p in both])
+    # While the documents are being read the person is told so, and not that the whole question was answered.
+    waits = [a for p in j.EVIDENCE["speed_attempts"].values() for a in p["text_evidence"] if a["good"]]
+    j.check("a_wait_for_the_documents_is_shown", bool(waits) and all(any(at < a["rest_s"] and "context" in doing for at, doing in a["shown"]) for a in waits if "rest_s" in a),
+            [a.get("shown") for a in waits][:3])
     j.check("every_approved_goal_made_one_confirmed_change", all(p["approved_work"]["good"] == goals for p in both), [p["approved_work"]["not_good"] for p in both])
     j.check("the_busy_workspace_kept_its_schedule", all(
         b["completed"] - b["unfinished_when_the_schedule_ended"] >= 0.95 * b["scheduled"] for b in result["busy"].values()), result["busy"])

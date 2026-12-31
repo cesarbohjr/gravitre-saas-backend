@@ -219,13 +219,15 @@ def test_any_other_lost_claim_is_not_reported_as_awaiting_approval(current, expe
     assert status == expected
 
 
-def test_a_won_claim_still_waits_for_approval():
-    ctx = _ctx()
+def test_a_won_claim_waits_for_approval_and_each_stop_at_a_step_asks_anew():
+    asked = []
     with patch.object(rt, "call_with_resource_retry",
                       side_effect=lambda fn, c, nid, i: rt._NodeRunResult(nid, i, halt="awaiting_approval", error="{}")), \
-         patch.object(rt, "merge_run_parameters"), patch.object(rt, "try_transition_run", return_value=True):
-        status, _, _ = rt._run_graph_batches(ctx, [["read"], ["g1"]], start_batch=1)
-    assert status == rt.RUN_STATUS_AWAITING_APPROVAL
+         patch.object(rt, "merge_run_parameters"), patch.object(rt, "try_transition_run", return_value=True), \
+         patch("app.services.approval_notices.tell_paused", side_effect=lambda _c, **k: asked.append(k)):
+        for _ in range(2):  # Stopped, then stopped there again at the same step index, as after "Retry step".
+            assert rt._run_graph_batches(_ctx(), [["read"], ["g1"]], start_batch=1)[0] == rt.RUN_STATUS_AWAITING_APPROVAL
+    assert [a["gate"].split(":")[0] for a in asked] == ["g1", "g1"] and asked[0]["gate"] != asked[1]["gate"]
 
 
 # ---------------------------------------------------------------- A2: stale gate row after a reroute

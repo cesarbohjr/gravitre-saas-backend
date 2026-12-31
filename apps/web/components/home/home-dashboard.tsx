@@ -17,6 +17,7 @@ import { agentsApi, approvalsApi, metricsApi, settingsApi } from "@/lib/api"
 import { normalizeMetricsOverview } from "@/lib/dashboard/normalize-metrics"
 import { useDashboardView, type DashboardView } from "@/lib/dashboard/view-preference"
 import { useHomeReportsData, useHomeReportsLayout } from "@/hooks/use-home-reports"
+import { pausedRuns } from "@/lib/paused-runs"
 
 const QUIET = { revalidateOnFocus: false, shouldRetryOnError: false } as const
 
@@ -56,6 +57,7 @@ function useAiNativeData(enabled: boolean, hasCustomReports: boolean) {
     decisionsLoaded:
       (Boolean(approvals.data) || Boolean(approvals.error)) && (Boolean(assignments.data) || Boolean(assignments.error)),
     approvals: pending.map((a) => readApproval(a as unknown as Record<string, unknown>)),
+    pausedRuns: pausedRuns(approvals.data),
     assignments: assignments.data,
     runsThisWeek: metrics ? metrics.totalRuns ?? 0 : null,
     activeConnectors: metrics ? metrics.activeConnectors ?? 0 : null,

@@ -2937,7 +2937,7 @@ export type ObjectiveLinkedRun = {
   playRunId: string
   status: string | null
   /** What a run stored as "running" is doing when it isn't carrying out a step. */
-  stage?: "queued" | "verifying"
+  stage?: "queued" | "waiting_on_app" | "verifying"
   approvalStatus: string | null
   approvals: Array<{ approvalId: string; status: "approved" | "rejected" | "pending" }>
   approvalsTruncated: boolean
@@ -2946,7 +2946,7 @@ export type ObjectiveLinkedRun = {
   /** `null`: Core has no durable proof for this run (unknown, not a failure). */
   verifiedOutcomes: ObjectiveVerifiedEffect[] | null
   /** Why a run stopped short, when Core knows. The message is shown as written: Chat and Voice say the same words. */
-  stopReason?: { reason: "connector_unavailable" | "connector_not_connected" | "change_unconfirmed" | "partly_done"; message: string } | null
+  stopReason?: { reason: "connector_unavailable" | "connector_not_connected" | "change_unconfirmed" | "partly_done" | "change_made"; message: string } | null
 }
 
 /** The newest 50 linked runs at most. `truncated`: older runs exist and are not listed. No cursor. */

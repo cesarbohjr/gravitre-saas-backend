@@ -32,7 +32,7 @@ export type BusinessOutcomeDto = {
   workflowName?: string | null
   requestedByName?: string | null
   /** Sent by the list endpoint: what a running run is doing when it isn't carrying out a step. */
-  stage?: "queued" | "verifying" | null
+  stage?: "queued" | "waiting_on_app" | "verifying" | null
   id: string
   orgId?: string
   kind?: string

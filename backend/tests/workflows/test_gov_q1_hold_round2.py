@@ -32,6 +32,14 @@ def _gate_records(monkeypatch):
     return recorder
 
 
+@pytest.fixture(autouse=True)
+def _notices(monkeypatch):
+    """A resume also settles the approvers' notices; tested in test_approval_notices. These tests count the batch's own writes."""
+    settled = MagicMock(return_value=0)
+    monkeypatch.setattr("app.services.approval_notices.no_longer_waiting", settled)
+    return settled
+
+
 def _node(nid: str, kind: str = "connector", **extra) -> dict:
     node = {"id": nid, "node_type": kind, "name": nid}
     if kind == "connector":
@@ -614,3 +622,17 @@ def test_finalize_of_a_halt_does_not_rewrite_the_status(final):
     with patch.object(rt, "update_run") as upd, patch.object(rt, "get_run_with_steps", return_value={"steps": []}):
         rt._finalize_run(ctx, final_status=final, errors=[], run_error_message=None, rate_limited=False)
     upd.assert_not_called()
+
+
+def test_a_decided_gate_stops_asking_and_an_operators_pause_settles_nothing(_notices):
+    with patch.object(rt, "try_resume_run", return_value=True):
+        rt._claim_resume(MagicMock(), "org-1", "run-1", rt.RUN_STATUS_PAUSED)
+        _notices.assert_not_called()
+        rt._claim_resume(MagicMock(), "org-1", "run-1", rt.RUN_STATUS_AWAITING_APPROVAL)
+    assert _notices.call_args.kwargs == {"org_id": "org-1", "entity_id": "run-1"}
+
+
+def test_a_lost_claim_settles_nothing(_notices):
+    with patch.object(rt, "try_resume_run", return_value=False), pytest.raises(GraphValidationError):
+        rt._claim_resume(MagicMock(), "org-1", "run-1", rt.RUN_STATUS_AWAITING_APPROVAL)
+    _notices.assert_not_called()

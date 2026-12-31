@@ -49,6 +49,17 @@ def test_the_queue_agrees_with_the_run_page_for_every_goal_run_and_person(store)
             assert rules.viewer_can_approve_listed(store, ORG, [run], viewer)[run["id"]] is rules.viewer_can_approve(store, ORG, run, viewer)
 
 
+@pytest.mark.parametrize("status", ["pending_approval", "awaiting_approval"])
+def test_a_workflows_run_page_names_the_people_core_would_let_approve(store, status):
+    from app.routers.workflows import _viewer_may_approve
+
+    listed = {**_run("w", goal=False, status=status), "approver_roles": ["admin"]}
+    open_to_all = {**listed, "approver_roles": ["admin", "owner"], "parameters": {"_approver_roles_source": "safe_default"}}
+    assert [_viewer_may_approve(store, ORG, listed, who) for who in (REVIEWER, MEMBER, OUTSIDER)] == [True, False, False]
+    assert _viewer_may_approve(store, ORG, open_to_all, MEMBER) is True
+    assert _viewer_may_approve(store, ORG, {**listed, "status": "running"}, REVIEWER) is None
+
+
 def test_an_unknown_answer_is_left_out_and_never_fails_the_queue(store):
     assert rules.viewer_can_approve_listed(Down(), ORG, [_run()], REVIEWER) == {}
     assert rules.viewer_can_approve_listed(store, ORG, [_run()], None) == {}

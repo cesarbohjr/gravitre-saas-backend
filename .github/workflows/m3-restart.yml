@@ -1,4 +1,4 @@
-# Nineteenth build, 2026-12-31: the final M3 candidate. Every free check runs on this one commit.
+# Twentieth build, 2026-12-31: the final M3 candidate. Every free check runs on this one build.
 # M3, not a capacity test: the server is killed while one workspace is busy, others are reading, an approved write has
 # Rerun on this build: a rejection that a stopped server left half done is now finished by the sweep.
 # been sent but not recorded, and two charges are being saved. Counts writes, receipts, usage and extra cost separately.

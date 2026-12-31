@@ -7,10 +7,17 @@ import app.operators  # noqa: F401 — load routers.workflows before patch targe
 import app.routers.workflows  # noqa: F401
 
 from app.services.event_triggered_runs import _start_event_triggered_run
+from app.workers.workflow_queue import QueueAnswerUnknown
 
 
 @pytest.mark.asyncio
-async def test_auto_approved_run_uses_queue_when_enabled():
+@pytest.mark.parametrize("answer,outcome", [
+    (AsyncMock(return_value=True), {"status": "queued"}),
+    # The queue may hold it, so the sender isn't asked to send it again: that could start a second run.
+    (AsyncMock(side_effect=QueueAnswerUnknown("not confirmed")), {"status": "queued_unconfirmed", "reason": "workflow_queue_unconfirmed"}),
+    (AsyncMock(side_effect=RuntimeError("down")), {"status": "failed", "reason": "workflow_queue_unavailable", "retryable": True}),
+])
+async def test_auto_approved_run_uses_queue_when_enabled(answer, outcome):
     settings = SimpleNamespace(
         event_trigger_use_workflow_queue=True,
         policy_allowed_envs="",
@@ -26,7 +33,7 @@ async def test_auto_approved_run_uses_queue_when_enabled():
         patch("app.services.event_triggered_runs.create_execute_run", return_value={"id": "run-1"}),
         patch(
             "app.workers.workflow_dispatch.try_enqueue_workflow_run",
-            new=AsyncMock(return_value=True),
+            new=answer,
         ) as enqueue,
     ):
         out = await _start_event_triggered_run(
@@ -40,5 +47,5 @@ async def test_auto_approved_run_uses_queue_when_enabled():
             trigger_type="freshservice.ticket",
             source="freshservice_test",
         )
-    assert out == {"workflow_id": "wf-1", "run_id": "run-1", "status": "queued"}
+    assert out == {"workflow_id": "wf-1", "run_id": "run-1", **outcome}
     enqueue.assert_awaited_once()

@@ -231,3 +231,13 @@ it("resolves a key-only legacy selection through backend identity without rewrit
   expect(JSON.parse(preview![1].body)).toMatchObject({ voice: "LegacyCase", exact_voice_id: true })
   expect(changed).not.toHaveBeenCalled()
 })
+it("goes back to the standard voice and keeps the other settings", async () => {
+  const changed = vi.fn()
+  await act(async () => root.render(<AgentVoiceAssignment value={{ voice_source: "preset_library", voice_id: "v1", voice_key: "calm",
+    personality_attributes: { tone: "warm" }, turn_sensitivity: "patient", language: "en" }} onChange={changed} />))
+  await act(async () => { click("Use the standard voice") })
+  expect(changed).toHaveBeenCalledWith({ voice_source: null, voice_id: null, voice_key: null, personality_attributes: {}, turn_sensitivity: "patient", language: "en" })
+  await act(async () => root.render(<AgentVoiceAssignment value={changed.mock.calls[0][0]} onChange={changed} />))
+  expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/standard voice|Default/)
+  expect(container.textContent).not.toContain("Use the standard voice")
+})

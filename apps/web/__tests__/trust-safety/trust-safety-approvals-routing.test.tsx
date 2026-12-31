@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   swr: {} as Record<string, { data?: unknown; error?: Error }>,
   queueKeys: [] as string[],
-  admin: { isAdmin: true, loading: false },
+  admin: { isAdmin: true, isWorkspaceAdmin: true, loading: false },
   mutate: vi.fn(),
   apiFetch: vi.fn(),
   updateApprovalRules: vi.fn(),
@@ -75,7 +75,7 @@ beforeEach(() => {
   localStorage.removeItem("gravitre:selectedEnvironment")
   localStorage.setItem("gravitre:selectedOrg", JSON.stringify({ id: "workspace-a", name: "Workspace A" }))
   mocks.mutate.mockResolvedValue(undefined)
-  mocks.admin = { isAdmin: true, loading: false }
+  mocks.admin = { isAdmin: true, isWorkspaceAdmin: true, loading: false }
   container = document.createElement("div")
   document.body.append(container)
   root = createRoot(container)
@@ -127,7 +127,7 @@ describe("Approvals routing", () => {
   })
 
   it("shows routing read only to members", () => {
-    mocks.admin = { isAdmin: false, loading: false }
+    mocks.admin = { isAdmin: false, isWorkspaceAdmin: false, loading: false }
     mocks.swr = {
       "/api/approvals": { data: { approvals: [] } },
       "/api/org/role-permissions": { data: matrix(true) },
