@@ -1,4 +1,4 @@
-# Twenty-first build, 2026-12-31: the one scored run of the final M3 candidate, 0cfd142b (this commit changes only this line).
+# Twenty-second build, 2026-12-31: the one scored run on the frozen M3 candidate c692a10e, approved by Cesar (this commit changes only this line).
 # M3A: is the engine faster than the build M3 started from (0d95fd0a, certified for M2)? Same machine, database, queue, separate worker,
 # documents, clock and stand-in delays; only the API's own files differ. Each of four machines first runs the scored short profile on
 # this commit, whose marks are judged as always and can turn the job red, the 1.50x limit included. Then the two builds take turns, twice each.
