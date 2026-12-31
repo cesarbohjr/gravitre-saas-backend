@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fetcher } from "@/lib/fetcher"
 
@@ -10,11 +11,17 @@ describe("a reply that starts and never finishes", () => {
     vi.unstubAllGlobals()
   })
 
-  it.each([200, 500])("is given up on after the request's limit (%i)", async (status) => {
+  it.each([
+    [200, "Request timed out after 1 seconds"],
+    // Already refused: what happened is known, only its words are missing.
+    [402, "Request failed with status 402"],
+    [403, "Request failed with status 403"],
+    [500, "Request failed with status 500"],
+  ])("is given up on after the request's limit (%i)", async (status, says) => {
     vi.useFakeTimers()
     vi.stubGlobal("fetch", vi.fn(async () => unfinished(status)))
-    const failed = expect(fetcher("/api/settings/security", { timeoutMs: 1_000 })).rejects.toThrow("Request timed out after 1 seconds")
-    await vi.advanceTimersByTimeAsync(1_000)
+    const failed = expect(fetcher("/api/settings/security", { timeoutMs: 1_000 })).rejects.toThrow(says)
+    await vi.advanceTimersByTimeAsync(3_000) // A refusal is read more than once.
     await failed
     expect(vi.getTimerCount()).toBe(0)
   })

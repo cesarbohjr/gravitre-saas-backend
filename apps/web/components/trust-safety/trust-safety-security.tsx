@@ -92,6 +92,8 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
   const tfa = Boolean(controls?.requireTwoFactor)
   const ip = Boolean(controls?.ipAllowlist.enabled)
   const ranges = controls?.ipAllowlist.ranges ?? []
+  // Neither on nor off until the settings have been read.
+  const unread = <span style={{ fontSize: 13, color: "#55564F" }}>{sec.error ? "Couldn't be loaded" : "Loading"}</span>
   const timeout: SessionTimeout = controls?.sessionTimeout ?? "never"
   const locked = !isAdmin || !controls
   const saving = busy != null
@@ -259,7 +261,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>Require two factor authentication</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Everyone confirms sign in with an authenticator app</div>
           </div>
-          <Switch on={tfa} label="Require two factor authentication" disabled={locked} busy={saving} onToggle={toggleTfa} />
+          {controls ? <Switch on={tfa} label="Require two factor authentication" disabled={locked} busy={saving} onToggle={toggleTfa} /> : unread}
         </div>
         <div className="ts-sec">
           <span className="ts-ico"><Icon name="globe" /></span>
@@ -267,7 +269,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>IP allowlist</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Only allow sign in from these networks</div>
           </div>
-          <Switch on={ip} label="IP allowlist" disabled={locked} busy={saving} onToggle={toggleIp} />
+          {controls ? <Switch on={ip} label="IP allowlist" disabled={locked} busy={saving} onToggle={toggleIp} /> : unread}
           {ip ? (
             <div className="ts-sub">
               {ranges.map((r) => (
