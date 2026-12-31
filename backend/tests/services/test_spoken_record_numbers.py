@@ -32,6 +32,11 @@ from app.services.voice_session_service import reconstitute_spoken_identity_fiel
     ("ticket ten forty two, no, ten forty three", "ticket 1042, no, 1043"),
     ("ticket 1042, I mean ten forty three", "ticket 1042, I mean 1043"),
     ("close ticket ten forty three, not ten forty two", "close ticket 1043, not 1042"),
+    ("ticket one oh four two no wait one oh four three", "ticket 1042 no wait 1043"),
+    ("ticket ten forty two, wait, no, uh, ten forty three", "ticket 1042, wait, no, uh, 1043"),
+    # A pause for thought before the number.
+    ("close ticket um ten forty two", "close ticket um 1042"),
+    ("close ticket, uh, ten forty two, please", "close ticket, uh, 1042, please"),
 ])
 def test_a_spoken_record_number_is_written_as_the_number(heard, meant):
     assert reconstitute_spoken_identity_fields(heard) == meant
@@ -39,6 +44,13 @@ def test_a_spoken_record_number_is_written_as_the_number(heard, meant):
 
 @pytest.mark.parametrize("heard", [
     "call me at ten forty two",
+    # Left as heard, so that it is asked about: which part was meant isn't clear.
+    "close ticket ten, uh, forty two",
+    "close ticket fifteen or fifty",
+    "ticket fifty no fifteen",
+    "ticket double four two",
+    "close ticket ten forty two er ten forty three",
+    "close this ticket, ten forty two people are waiting",
     "no, ten forty two works better",  # No record was named before.
     "ticket ten forty two days late",
     "raise it by twenty five percent",

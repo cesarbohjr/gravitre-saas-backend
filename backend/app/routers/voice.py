@@ -508,6 +508,7 @@ def post_voice_preview(
         media_type=content_type,
         headers={
             "X-Voice-Preview": "1",
+            **({"X-Voice-Replaced-By": str(meta["replaced_by"])} if meta.get("replaced_by") else {}),
             "X-Voice-Latency-Ms": str(elapsed_ms),
             "X-Voice-Key": str(meta.get("voice_key") or ""),
             "Cache-Control": "no-store",

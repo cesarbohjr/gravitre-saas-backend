@@ -7,7 +7,7 @@ import { ConnectorIcon } from "@/components/gravitre/connector-icon"
 import { Button } from "@/components/ui/button"
 import { sourceTypeVendorKey } from "@/lib/brand-vendor"
 import { buildWorkflowFromSourceUrl } from "@/lib/source-workflow-handoff"
-import { formatReportedCount, type Source } from "@/lib/source-inventory"
+import { formatReportedCount, signInUnproven, SIGN_IN_NOT_CHECKED, type Source } from "@/lib/source-inventory"
 import { cn } from "@/lib/utils"
 
 function SourceHealthGauge({ health }: { health: number }) {
@@ -24,10 +24,11 @@ function SourceHealthGauge({ health }: { health: number }) {
 function SourceStatus({ source }: { source: Source }) {
   return <span className="inline-flex items-center gap-2 text-xs">
     <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full",
+      signInUnproven(source) ? "bg-warning" :
       source.status === "connected" ? "bg-[color:var(--g-brand)]" :
       source.status === "syncing" ? "bg-[color:var(--g-electric)]" :
       source.status === "error" ? "bg-destructive" : "bg-muted-foreground/50")} />
-    {source.status === "unknown" ? "Status not reported" : plainLabel(source.status)}
+    {source.status === "unknown" ? "Status not reported" : signInUnproven(source) ? SIGN_IN_NOT_CHECKED : plainLabel(source.status)}
   </span>
 }
 

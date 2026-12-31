@@ -60,11 +60,7 @@ export function departmentKey(item: PlayListItem): string {
 
 export function departmentLabel(key: string): string {
   if (key in DEPARTMENT_LABEL) return DEPARTMENT_LABEL[key]
-  return key
-    .split(/[_\s]+/)
-    .filter(Boolean)
-    .map((word, index) => (index === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word))
-    .join(" ")
+  return plainLabel(key.replace(/\s+/g, "_"))
 }
 
 export function departmentArt(key: string): string {

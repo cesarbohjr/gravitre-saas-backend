@@ -31,6 +31,8 @@ import {
   normalizeSourcesResponse,
   type Source,
   type SourceIngestionEvent,
+  signInUnproven,
+  SIGN_IN_NOT_CHECKED,
 } from "@/lib/source-inventory"
 import type { CreateSourceRequest, SourceSyncHistoryItem } from "@/types/api"
 import "@/components/workspace/ops-v4.css"
@@ -100,7 +102,7 @@ function statusLabel(source: Source): string {
   if (source.canConnect === false) return "Can't connect yet"
   switch (source.status) {
     case "connected":
-      return "Connected"
+      return signInUnproven(source) ? SIGN_IN_NOT_CHECKED : "Connected"
     case "syncing":
       return "Syncing"
     case "error":
@@ -114,6 +116,7 @@ function statusLabel(source: Source): string {
 
 function statusTone(source: Source): string | undefined {
   if (source.status === "error") return "red"
+  if (signInUnproven(source)) return "amber"
   if (source.status === "connected" || source.status === "syncing") return "green"
   if (source.status === "disconnected") return "amber"
   return undefined
@@ -274,6 +277,7 @@ export default function SourcesPage() {
       }
       const feedback = sourceSyncFeedback(await sourcesApi.sync(source.id))
       if (feedback.kind === "error") toast.error(feedback.message)
+      else if (result.signInChecked === false) toast.message(result.message ?? "It answers, but its sign-in couldn't be checked.")
       else toast.success("Reconnected. Syncing now.")
       await mutate()
     } catch {
@@ -289,7 +293,8 @@ export default function SourcesPage() {
   }
 
   const attention = sources.filter(needsAttention)
-  const connectedCount = sources.filter((s) => s.status === "connected" || s.status === "syncing").length
+  const unchecked = sources.filter(signInUnproven).length
+  const connectedCount = sources.filter((s) => s.status === "connected" || s.status === "syncing").length - unchecked
   const ingestingCount = sources.filter((s) => s.status === "syncing").length
   const tablesFound = sources.reduce((acc, s) => acc + (s.tables ?? 0), 0)
   const tableRows = sources.filter((s) =>
@@ -327,7 +332,9 @@ export default function SourcesPage() {
                         tone: "red" as const,
                         action: { label: "Show failing", onClick: showFailing },
                       }
-                    : { status: `All ${sources.length} source${sources.length === 1 ? "" : "s"} healthy`, tone: "green" as const })}
+                    : unchecked > 0
+                      ? { status: `${unchecked} of ${sources.length} source${sources.length === 1 ? "" : "s"} with a sign-in not checked`, tone: "amber" as const }
+                      : { status: `All ${sources.length} source${sources.length === 1 ? "" : "s"} healthy`, tone: "green" as const })}
             />
             <div className="ov-hero-copy">
               <div className="ov-hero-eb">

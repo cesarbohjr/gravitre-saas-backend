@@ -112,7 +112,8 @@ async def test_the_saved_sign_in_is_used_and_a_wrong_one_is_not_a_success(type_i
         return httpx.Response(200 if right else 401, json={"data": {"__typename": "Query"}})
 
     asked = _answering(monkeypatch, answer)
-    assert (await run_connection_test(type_id, config))["success"] is True
+    right = await run_connection_test(type_id, config)
+    assert (right["success"], right["signInChecked"], right["message"]) == (True, True, "The sign-in works.")
     assert asked[0].url.path == path
     wrong = await run_connection_test(type_id, {k: v.replace("k1", "k2").replace("p", "q") if k in {"api_key", "auth_header", "password"} else v for k, v in config.items()})
     assert wrong["success"] is False and "refused the sign-in" in wrong["message"]
@@ -136,14 +137,45 @@ async def test_the_saved_sign_in_is_used_and_a_wrong_one_is_not_a_success(type_i
 async def test_an_answer_that_shows_it_would_not_work_is_not_a_success(type_id, status, body, works, monkeypatch) -> None:
     _answering(monkeypatch, lambda _r: httpx.Response(status, text="<html>") if body is None else httpx.Response(status, json=body))
     key = {"rest_api": "base_url", "graphql": "endpoint"}.get(type_id, "url")
-    assert (await run_connection_test(type_id, {key: "https://x.test"}))["success"] is works
+    result = await run_connection_test(type_id, {key: "https://x.test"})
+    assert result["success"] is works and result["signInChecked"] is (works and status == 200)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("type_id", ["rest_api", "graphql", "elasticsearch", "weaviate", "qdrant"])
+async def test_an_address_open_to_everyone_says_nothing_about_the_sign_in(type_id, monkeypatch) -> None:
+    without = [200]
+    _answering(monkeypatch, lambda r: httpx.Response(200 if "authorization" in r.headers else without[0], json={"data": {"__typename": "Query"}}))
+    key = {"rest_api": "base_url", "graphql": "endpoint"}.get(type_id, "url")
+    result = await run_connection_test(type_id, {key: "https://x.test", "auth_header": "Bearer wrong", "api_key": "wrong"})
+    assert result["success"] and not result["signInChecked"] and "without a sign-in too" in result["message"]
+    for other in (404, 429, 500):  # Nor does this, and it isn't said to be open.
+        without[0] = other
+        result = await run_connection_test(type_id, {key: "https://x.test", "auth_header": "Bearer k", "api_key": "k"})
+        assert result["success"] and not result["signInChecked"] and result["message"] == "It answers, but your sign-in couldn't be checked."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("who_am_i,checked", [(200, True), (404, False), (500, False)])
+async def test_a_limited_elasticsearch_key_is_checked_by_asking_whose_it_is(who_am_i, checked, monkeypatch) -> None:
+    asked = _answering(monkeypatch, lambda r: httpx.Response(who_am_i if r.url.path == "/_security/_authenticate" else 403, json={}))
+    result = await run_connection_test("elasticsearch", {"url": "https://x.test/", "api_key": "k1"})
+    assert result["success"] and result["signInChecked"] is checked and ("couldn't be checked" in result["message"]) is not checked
+    assert [r.headers["authorization"] for r in asked] == ["ApiKey k1"] * 2
+
+
+@pytest.mark.asyncio
+async def test_an_elasticsearch_key_nobody_owns_is_refused(monkeypatch) -> None:
+    _answering(monkeypatch, lambda r: httpx.Response(401 if r.url.path == "/_security/_authenticate" else 403, json={}))
+    result = await run_connection_test("elasticsearch", {"url": "https://x.test/", "api_key": "k1"})
+    assert not result["success"] and not result["signInChecked"] and "refused the sign-in (HTTP 401)" in result["message"]
 
 
 @pytest.mark.asyncio
 async def test_the_sign_in_is_not_passed_to_another_site(monkeypatch) -> None:
     asked = _answering(monkeypatch, lambda r: httpx.Response(302, headers={"location": "https://other.test/"}) if r.url.host == "x.test" else httpx.Response(200, json={}))
     await run_connection_test("qdrant", {"url": "https://x.test", "api_key": "k1"})
-    assert [(r.url.host, "authorization" in r.headers) for r in asked] == [("x.test", True), ("other.test", False)]
+    assert [(r.url.host, "authorization" in r.headers) for r in asked][:2] == [("x.test", True), ("other.test", False)]
 
 
 @pytest.mark.asyncio

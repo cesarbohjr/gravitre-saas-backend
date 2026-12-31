@@ -81,3 +81,19 @@ it("shows failed fetch with retry without fabricating empty inventory", () => {
   act(() => [...container.querySelectorAll("button")].find(b => b.textContent === "Retry")!.click())
   expect(mocks.refresh).toHaveBeenCalled()
 })
+it("never calls a source connected while its sign-in hasn't been checked", () => {
+  Object.assign(source, { signInChecked: false })
+  act(() => root.render(<SourcesPage />))
+  act(() => container.querySelector('[data-testid="sources-compact-view"] button')!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+  const statuses = [container.querySelector('[data-testid="sources-compact-view"]')!, container.querySelector('[data-testid="sources-table-view"]')!, document.querySelector('[role="dialog"]')!]
+  for (const place of statuses) {
+    expect(place.textContent).toContain("Sign-in not checked")
+    expect(place.textContent).not.toContain("Connected")
+  }
+  const shown = container.textContent!
+  Object.assign(source, { signInChecked: undefined })
+  expect(shown).toContain("Sign-in not checked")
+  expect(shown).toContain("1 of 1 source with a sign-in not checked")
+  expect(shown).not.toContain("healthy")
+  expect([...container.querySelectorAll(".ov-stat")].find((stat) => stat.textContent?.includes("of 1"))!.textContent).toBe("0of 1Connected")
+})

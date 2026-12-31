@@ -66,6 +66,15 @@ def test_a_preview_never_plays_another_voice(settings, monkeypatch, known):
     assert asked == [GONE] and gone.value.status_code == 404
 
 
+@pytest.mark.parametrize("old,own,says", [("JBFqnCBsd6RMkjVDRZzb", "", "Eldrin"), ("EXAVITQu4vr4xnSDxMaL", "", "Talia"),
+                                          ("EXAVITQu4vr4xnSDxMaL", "OwnersOwnVoice12345", "another voice"), ("6WwXjDDEMyNmFG95zycZ", "", None)])
+def test_a_preview_of_a_retired_voice_says_whose_voice_is_heard(settings, monkeypatch, old, own, says):
+    settings.elevenlabs_voice_sarah = own
+    asked = _provider(monkeypatch, lambda _v: httpx.Response(200, content=b"sound"))
+    meta = voices.synthesize_speech(settings, text="hi", voice_key=old, exact_voice_id=True, this_voice_only=True)[2]
+    assert meta["replaced_by"] == says and asked == [meta["voice_id"]] and (says is None) == (asked == [old])
+
+
 @pytest.mark.parametrize("status,body", [(401, {"detail": "bad key"}), (402, {"detail": "quota"}), (500, {}), (404, {"detail": {"status": "model_not_found"}})])
 def test_any_other_failure_is_still_a_failure_in_the_chosen_voice(settings, monkeypatch, status, body):
     asked = _provider(monkeypatch, lambda _v: httpx.Response(status, json=body))

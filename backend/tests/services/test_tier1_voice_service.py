@@ -217,14 +217,22 @@ def test_configured_default_voice_is_respected():
 
 
 @pytest.mark.parametrize("name,old,new", [("sarah", "EXAVITQu4vr4xnSDxMaL", "OZ0L6eISlOejga3XjDFt"),
-                                          ("eric", "cjVigY5qzO86Huf0OWal", "l7kNoIfnJKPg7779LI2t")])
+                                          ("eric", "cjVigY5qzO86Huf0OWal", "l7kNoIfnJKPg7779LI2t"),
+                                          ("george", "JBFqnCBsd6RMkjVDRZzb", "6WwXjDDEMyNmFG95zycZ"),
+                                          ("daniel", "onwK4e9ZLuTAKqWW03F9", "fnYMz3F5gMEDGMWcH1ex"),
+                                          ("bill", "pqHfZKP75CvOlQylNhV4", "FrS6cKLB1wg4WYgPa9GW"),
+                                          ("matilda", "XrExE9yKIg1WjnnlVkGX", "QtY3JBOUKEB5xzrRfOKc"),
+                                          ("jessica", "cgSgspJ2msm6clMCkdW9", "g7LVvkPWALzPxOQbF6OE")])
 def test_a_removed_voice_speaks_with_its_replacement_however_it_was_saved(name, old, new):
     from app.services.pipecat_voice.pipeline import resolve_voice_and_tts_model
     from app.services.tier1_voice_service import _resolve_synthesis_voice, resolve_voice_id
 
     own = "ReplacementVoice12345"
     by_id, by_alias, by_name = {"voice_profile": {"voice_id": old}}, {"voiceProfile": {"voice_id": old}}, {"voice_profile": {"voice_key": name}}
-    for settings, spoken in ((_settings(), new), (_settings(**{f"elevenlabs_voice_{name}": own}), own)):  # The owner's setting still wins.
+    cases = [(_settings(), new)]
+    if name in {"sarah", "eric"}:  # The owner's setting still wins, unless it names the removed voice itself.
+        cases += [(_settings(**{f"elevenlabs_voice_{name}": own}), own), (_settings(**{f"elevenlabs_voice_{name}": old}), new)]
+    for settings, spoken in cases:
         assert resolve_voice_id(settings, old) == (old, spoken)  # Voice over HTTP, read aloud.
         assert _resolve_synthesis_voice(settings, old, True) == (old, spoken)  # A preview of exactly that voice.
         for saved in (by_id, by_alias, by_name):
@@ -236,8 +244,10 @@ def test_removed_voices_are_not_offered():
     from app.services.voice_library_service import _fallback_library
 
     offered = {v["voice_id"]: v["name"] for v in _fallback_library()}
-    assert (offered["OZ0L6eISlOejga3XjDFt"], offered["l7kNoIfnJKPg7779LI2t"]) == ("Talia", "Eddie")
-    assert not {"EXAVITQu4vr4xnSDxMaL", "cjVigY5qzO86Huf0OWal"} & set(offered)
+    from app.services.tier1_voice_service import RETIRED_VOICES
+
+    assert len(RETIRED_VOICES) == 7 and not set(RETIRED_VOICES) & set(offered)
+    assert [offered[new] for _name, new, _label in RETIRED_VOICES.values()] == ["Talia", "Eddie", "Eldrin", "Finley", "Wyatt", "Maisie", "Jade"]
 
 
 def test_a_voice_that_is_not_retiring_is_never_swapped_by_id():

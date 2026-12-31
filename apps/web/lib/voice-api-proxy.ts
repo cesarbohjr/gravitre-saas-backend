@@ -87,6 +87,7 @@ export async function proxyVoiceAudio(
       "content-type": upstream.headers.get("content-type") || "audio/mpeg",
       "cache-control": "no-store",
       "x-voice-latency-ms": upstream.headers.get("x-voice-latency-ms") || "",
+      "x-voice-replaced-by": upstream.headers.get("x-voice-replaced-by") || "",
     },
   })
 }

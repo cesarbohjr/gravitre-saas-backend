@@ -252,6 +252,7 @@ async def sync_source_row(
                 "recordCount": record_count,
                 "lastSyncTrigger": trigger,
                 "schemaTableCount": schema.get("tableCount", 0),
+                "signInChecked": test_result.get("signInChecked", True),
             }
         )
         if full_sync:

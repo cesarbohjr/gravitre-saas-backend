@@ -336,12 +336,22 @@ def _resolved_voices(settings: Settings) -> dict[str, dict[str, str]]:
     }
     for key, vid in overrides.items():
         if (vid or "").strip():
-            out[key]["id"] = vid.strip()
+            # An old setting may still name a voice that is gone.
+            out[key]["id"] = RETIRED_VOICES[vid.strip()][1] if vid.strip() in RETIRED_VOICES else vid.strip()
     return out
 
 
-# Voices the provider removed, and the name that now speaks for each.
-RETIRED_VOICES = {"EXAVITQu4vr4xnSDxMaL": "sarah", "cjVigY5qzO86Huf0OWal": "eric"}
+# Voices the provider removed at the end of 2026: the name each was saved under, and the voice the owner chose in its place.
+RETIRED_VOICES: dict[str, tuple[str, str, str]] = {
+    "EXAVITQu4vr4xnSDxMaL": ("sarah", "OZ0L6eISlOejga3XjDFt", "Talia"),
+    "cjVigY5qzO86Huf0OWal": ("eric", "l7kNoIfnJKPg7779LI2t", "Eddie"),
+    "JBFqnCBsd6RMkjVDRZzb": ("george", "6WwXjDDEMyNmFG95zycZ", "Eldrin"),
+    "onwK4e9ZLuTAKqWW03F9": ("daniel", "fnYMz3F5gMEDGMWcH1ex", "Finley"),
+    "pqHfZKP75CvOlQylNhV4": ("bill", "FrS6cKLB1wg4WYgPa9GW", "Wyatt"),
+    "XrExE9yKIg1WjnnlVkGX": ("matilda", "QtY3JBOUKEB5xzrRfOKc", "Maisie"),
+    "cgSgspJ2msm6clMCkdW9": ("jessica", "g7LVvkPWALzPxOQbF6OE", "Jade"),
+}
+_RETIRED_NAMES = {name: old for old, (name, _new, _label) in RETIRED_VOICES.items()}
 
 
 # Voices the provider has just said don't exist, and until when that's believed. Kept in this process only.
@@ -354,16 +364,25 @@ def _missing(voice_id: str) -> bool:
     return _MISSING_VOICES.get(voice_id, 0.0) > time.monotonic()
 
 
+def _replacement(settings: Settings, voice_id: str) -> str:
+    """The voice that took this one's place, if it was removed. The owner's setting for that name wins; any other id is left alone."""
+    if voice_id not in RETIRED_VOICES:
+        return voice_id
+    name, new, _label = RETIRED_VOICES[voice_id]
+    return _resolved_voices(settings).get(name, {}).get("id") or new
+
+
 def _lookup(settings: Settings, voice_key: str | None) -> tuple[str, str]:
     """(name or id asked for, provider id), before any missing voice is replaced."""
     voices = _resolved_voices(settings)
     requested = (voice_key or settings.elevenlabs_default_voice or "sarah").strip()
     key = requested.lower()
     if key not in voices:
+        if key in _RETIRED_NAMES:
+            return key, _replacement(settings, _RETIRED_NAMES[key])
         if len(requested) >= 16:
             # ElevenLabs voice IDs are case-sensitive; never lowercase raw IDs.
-            replaced = RETIRED_VOICES.get(requested)
-            return requested, voices[replaced]["id"] if replaced else requested
+            return requested, _replacement(settings, requested)
         key = "sarah"
     return key, voices[key]["id"]
 
@@ -384,8 +403,7 @@ def replace_missing_voice(settings: Settings, voice_id: str, provider_said: str)
 
 def current_voice_id(settings: Settings, voice_id: str, *, replace_missing: bool = True) -> str:
     """The voice that speaks for a saved id: its replacement if the provider removed it, else the same one. The saved choice isn't changed."""
-    key = RETIRED_VOICES.get(voice_id)
-    voice_id = _resolved_voices(settings)[key]["id"] if key else voice_id
+    voice_id = _replacement(settings, voice_id)
     return _lookup(settings, None)[1] if replace_missing and _missing(voice_id) else voice_id
 
 
@@ -410,6 +428,14 @@ def _resolve_synthesis_voice(
     if not exact:
         raise VoiceProviderError("voice ID is required", status_code=400, error_class="validation")
     return exact, current_voice_id(settings, exact, replace_missing=replace_missing)
+
+
+def _replaced_by(asked: str, spoken: str) -> str | None:
+    """The name of the voice that spoke in place of the exact one asked for, or None if that one spoke."""
+    if asked not in RETIRED_VOICES or spoken == asked:
+        return None
+    _name, new, label = RETIRED_VOICES[asked]
+    return label if spoken == new else "another voice"
 
 
 def synthesize_speech(
@@ -438,6 +464,7 @@ def synthesize_speech(
     if len(clean) > 5000:
         clean = clean[:5000]
     key, voice_id = _resolve_synthesis_voice(settings, voice_key, exact_voice_id, replace_missing=not this_voice_only)
+    asked = (voice_key or "").strip()
     model = (model_id or settings.elevenlabs_tts_model or "eleven_flash_v2_5").strip()
     # Prefer Flash v2.5 naming; accept legacy turbo alias.
     if model in {"eleven_turbo_v2_5", "eleven_turbo_v2"}:
@@ -475,6 +502,7 @@ def synthesize_speech(
         "voice_key": key,
         "request_id": resp.headers.get("request-id") or resp.headers.get("x-request-id"),
         "voice_id": voice_id,
+        "replaced_by": _replaced_by(asked, voice_id),
         "model": model,
         "bytes": len(resp.content),
         "content_type": "audio/mpeg",

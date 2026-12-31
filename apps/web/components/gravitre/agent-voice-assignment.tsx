@@ -60,6 +60,7 @@ export function AgentVoiceAssignment({
   const controlId = useId()
   const [libraryAttempt, setLibraryAttempt] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const [replacedBy, setReplacedBy] = useState<string | null>(null)
   const [libraryError, setLibraryError] = useState<string | null>(null)
   const [savingCustom, setSavingCustom] = useState<string | null>(null)
   const savingLock = useRef(false)
@@ -182,6 +183,7 @@ export function AgentVoiceAssignment({
       playbackLock.current = true
       setPreviewing(voiceId)
       setError(null)
+      setReplacedBy(null)
       const controller = new AbortController()
       previewRequest.current = controller
       try {
@@ -205,6 +207,7 @@ export function AgentVoiceAssignment({
         const blob = await res.blob()
         if (!mounted.current || controller.signal.aborted) return
         previewRequest.current = null
+        setReplacedBy(res.headers?.get("x-voice-replaced-by") || null)
         await playAudio(URL.createObjectURL(blob), voiceId, true)
       } catch (err) {
         if (controller.signal.aborted) return
@@ -367,6 +370,11 @@ export function AgentVoiceAssignment({
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
+        </p>
+      ) : null}
+      {replacedBy ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          The voice saved here was retired by the voice provider. You’re hearing {replacedBy}, which speaks in its place.
         </p>
       ) : null}
       <div>

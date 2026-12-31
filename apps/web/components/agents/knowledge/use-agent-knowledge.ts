@@ -1,5 +1,6 @@
 "use client"
 
+import { signInUnproven, SIGN_IN_NOT_CHECKED } from "@/lib/source-inventory"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
@@ -144,7 +145,7 @@ export function useAgentKnowledge(
       const indexing =
         status === "syncing" || status === "processing" || historyRunning
       map.set(id, {
-        status: indexing ? "syncing" : String(source.status ?? ""),
+        status: indexing ? "syncing" : signInUnproven(source) ? SIGN_IN_NOT_CHECKED : String(source.status ?? ""),
         documentCount:
           typeof source.document_count === "number"
             ? source.document_count

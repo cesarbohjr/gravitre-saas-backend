@@ -53,10 +53,10 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
         "languages": ["en"],
         "models": ["eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_multilingual_v2"],
     },
-    "OZ0L6eISlOejga3XjDFt": {  # Talia, in place of Sarah. The description was Sarah's
+    "OZ0L6eISlOejga3XjDFt": {  # Talia, in place of Sarah
         "key": "sarah",
         "name": "Talia",
-        "descriptor": "Soft, reassuring, customer-facing",
+        "descriptor": "Warm, soft guide",
         "tone": "warm",
         "energy": "gentle",
         "formality": "neutral",
@@ -96,9 +96,10 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
         "languages": ["en"],
         "models": ["eleven_flash_v2_5", "eleven_multilingual_v2", "eleven_v3"],
     },
-    "pqHfZKP75CvOlQylNhV4": {  # Bill
+    "FrS6cKLB1wg4WYgPa9GW": {  # Wyatt, in place of Bill
         "key": "bill",
-        "descriptor": "Mature, trustworthy narrator",
+        "name": "Wyatt",
+        "descriptor": "Seasoned mentor",
         "tone": "trustworthy",
         "energy": "calm",
         "formality": "neutral",
@@ -110,9 +111,10 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
         "languages": ["en"],
         "models": ["eleven_flash_v2_5", "eleven_multilingual_v2"],
     },
-    "XrExE9yKIg1WjnnlVkGX": {  # Matilda
+    "QtY3JBOUKEB5xzrRfOKc": {  # Maisie, in place of Matilda
         "key": "matilda",
-        "descriptor": "Bright, energetic, marketing-forward",
+        "name": "Maisie",
+        "descriptor": "Friendly casual neighbor",
         "tone": "upbeat",
         "energy": "high",
         "formality": "casual",
@@ -124,9 +126,10 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
         "languages": ["en"],
         "models": ["eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_v3"],
     },
-    "JBFqnCBsd6RMkjVDRZzb": {  # George
+    "6WwXjDDEMyNmFG95zycZ": {  # Eldrin, in place of George
         "key": "george",
-        "descriptor": "Warm British male, composed",
+        "name": "Eldrin",
+        "descriptor": "Crisp British baritone",
         "tone": "warm",
         "energy": "steady",
         "formality": "neutral",
@@ -138,9 +141,10 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
         "languages": ["en"],
         "models": ["eleven_flash_v2_5", "eleven_multilingual_v2"],
     },
-    "onwK4e9ZLuTAKqWW03F9": {  # Daniel
+    "fnYMz3F5gMEDGMWcH1ex": {  # Finley, in place of Daniel
         "key": "daniel",
-        "descriptor": "Crisp British newsreader",
+        "name": "Finley",
+        "descriptor": "Articulate anchor",
         "tone": "crisp",
         "energy": "measured",
         "formality": "formal",
@@ -152,9 +156,10 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
         "languages": ["en"],
         "models": ["eleven_flash_v2_5", "eleven_multilingual_v2", "eleven_v3"],
     },
-    "cgSgspJ2msm6clMCkdW9": {  # Jessica
+    "g7LVvkPWALzPxOQbF6OE": {  # Jade, in place of Jessica
         "key": "jessica",
-        "descriptor": "Expressive American, lively",
+        "name": "Jade",
+        "descriptor": "Upbeat and natural",
         "tone": "expressive",
         "energy": "high",
         "formality": "casual",
@@ -169,7 +174,7 @@ CURATED_VOICE_META: dict[str, dict[str, Any]] = {
     "l7kNoIfnJKPg7779LI2t": {  # Eddie, in place of Eric
         "key": "eric",
         "name": "Eddie",
-        "descriptor": "Friendly midwestern American",
+        "descriptor": "Natural and helpful",
         "tone": "friendly",
         "energy": "warm",
         "formality": "casual",

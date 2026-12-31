@@ -16,16 +16,17 @@ _WORD = "(?:" + "|".join(_VALUES) + ")"
 _SCALE = "(?:hundred|thousand)"
 _RUN = rf"{_WORD}(?:(?:[\s-]+{_SCALE})?(?:[\s-]+and)?[\s-]+{_WORD})*(?:[\s-]+{_SCALE})?\b"
 _SAID_NUMBER = r"[\s,]+(?:number|no\.|id|#)"
+_HESITATES = r"(?:(?:um+|uh+|erm?|hmm+)[\s,]+)*"  # Before the number only: in the middle ("ten, uh, forty two") it may be a new start.
 # "Ticket" and "incident" name a record by themselves. The others are verbs or common words too ("order two monitors",
 # "in case one of them", "the invoice twelve fifty"), so they need "number" after them.
-_RECORD = rf"\b(?:(?:ticket|incident)(?:{_SAID_NUMBER})?|(?:case|request|invoice|order|issue|record|deal){_SAID_NUMBER})\s+"
+_RECORD = rf"\b(?:(?:ticket|incident)(?:{_SAID_NUMBER})?|(?:case|request|invoice|order|issue|record|deal){_SAID_NUMBER})(?:\s+|[\s,]+(?=um|uh|er|hmm)){_HESITATES}"
 _KNOWN = "INC|REQ|RITM|CHG|PRB|TKT"
 _SPELLED = "|".join(r"[\s.-]+".join(prefix) for prefix in _KNOWN.split("|"))
 _DASH = r"[\s-]+dash"
 _PREFIX = rf"(?:\b(?:{_SPELLED})\.?(?:{_DASH})?[\s-]+|\b(?:[A-Z][\s.-]+){{1,5}}[A-Z]\.?{_DASH}\s+)"
 # What may come next. A list of what may, not of what may not: any other word could be what the last number counts.
 _GOES_ON = "please|is|isn't|was|wasn't|has|hasn't|and|or|with|for|to|from|as|because|but|if|so|then|now|today|again"
-_CORRECTS = "no|not|sorry|actually|i mean|i meant|make that|rather"
+_CORRECTS = "no|not|sorry|actually|i mean|i meant|make that|rather|wait"
 _ENDS = rf"(?=\s*$|\s*[,;:](?!\s*(?:{_WORD}|\d))|\s*[.!?)\"]|\s+(?:{_CORRECTS})\b|\s+(?:{_GOES_ON})\b(?![\s,]+(?:{_WORD}|\d)))"
 _NAMES_A_RECORD = re.compile(
     rf"(?i)(?:\b(?:ticket|incident|case|request|invoice|order|issue|record|deal)s?(?:{_SAID_NUMBER}){{0,2}}(?:[\s,]*#?\d+[\s,.]+(?:{_CORRECTS}))?"
@@ -99,4 +100,4 @@ def spoken_record_numbers(text: str) -> str:
     text = re.sub(rf"(?P<lead>{_PREFIX})(?:(?P<run>(?i:{_RUN}))|(?P<digits>\d{{3,}})\b)(?i:{_ENDS})", spelled, text)
     text = re.sub(rf"(?i)(?P<lead>{_RECORD})(?P<run>{_RUN}){_ENDS}", after, text)
     # Only right after a record's number: anywhere else "no, ten thirty" is a time.
-    return re.sub(rf"(?i)(?P<lead>{_RECORD}#?\d{{2,}}[\s,.]+(?:{_CORRECTS})[\s,]+(?:ticket\s+)?)(?P<run>{_RUN}){_ENDS}", after, text)
+    return re.sub(rf"(?i)(?P<lead>{_RECORD}#?\d{{2,}}(?:[\s,.]+(?:{_CORRECTS})){{1,2}}[\s,]+{_HESITATES}(?:ticket\s+)?)(?P<run>{_RUN}){_ENDS}", after, text)

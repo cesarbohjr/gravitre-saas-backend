@@ -524,6 +524,8 @@ export interface Connector {
 export type SourceStatus = "active" | "inactive" | "syncing" | "error"
 
 export interface Source {
+  /** False when no check has shown yet that its sign-in works. */
+  signInChecked?: boolean
   id: string
   name: string
   type: string
@@ -1191,6 +1193,8 @@ export interface DataSourceTypesResponse {
 
 export interface DataSourceTestResponse {
   success: boolean
+  /** False when it answered in a way that says nothing about the sign-in. */
+  signInChecked?: boolean
   message?: string
   tables?: number
   records?: number

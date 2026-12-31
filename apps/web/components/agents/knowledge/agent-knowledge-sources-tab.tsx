@@ -1,5 +1,6 @@
 "use client"
 
+import { signInUnproven, SIGN_IN_NOT_CHECKED } from "@/lib/source-inventory"
 import { useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { Input } from "@/components/ui/input"
@@ -239,7 +240,7 @@ export function AgentKnowledgeSourcesTab({
                 title={String(source.name ?? "Source")}
                 description={String(source.description ?? "")}
                 sourceType="rag_source"
-                status={String(source.status ?? "unknown")}
+                status={signInUnproven(source) ? SIGN_IN_NOT_CHECKED : String(source.status ?? "unknown")}
                 meta={String(source.type ?? "")}
                 ingestion={workspace.sourceIngestionById.get(String(source.id))}
                 detailHref={`/sources/${encodeURIComponent(String(source.id))}/agents`}

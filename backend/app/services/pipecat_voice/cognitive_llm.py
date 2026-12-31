@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable
@@ -120,6 +121,8 @@ logger = get_logger(__name__)
 
 # How often a streaming voice turn re-checks the conversation stop marker.
 STOP_POLL_INTERVAL_S = 0.25
+# After "cancel it", a draft that appears within this belongs to the work that was cancelled; one that appears later is new.
+CANCELLED_DRAFT_SETTLES_S = 3.0
 # A new turn waits this long at most for the interrupted reply to be ended. It takes a few milliseconds.
 CUT_OFF_WAIT_S = 0.5
 
@@ -422,6 +425,14 @@ def withdraw_unclaimed_pending_write(state: dict[str, Any]) -> dict[str, Any] | 
     }
 
 
+def draft_identity(state: dict[str, Any]) -> str:
+    """Which draft waits for approval, "" for none: a new one or a changed one is another."""
+    pending = state.get("pending_task")
+    if not isinstance(pending, dict) or not pending:
+        return ""
+    return json.dumps([pending.get("type"), pending.get("id"), pending.get("params")], sort_keys=True, default=str)
+
+
 _WITHDRAW_FAILED = "_withdraw_failed"
 
 
@@ -562,6 +573,8 @@ class GravitreCognitiveLLMService(LLMService):
         # (voice_connection_recovery), said once at the start of the next turn.
         self._recovery_line: str | None = None
         self._open_cancel_since: float | None = None  # "Cancel it" was said but not answered yet; the work it cancels started here.
+        self._cancel_said_at = 0.0
+        self._cancelled_drafts: list[asyncio.Task[str | None]] = []  # What was waiting for approval each time they said it.
         # True once this connection has really read whether a write waits for a "yes".
         self._pending_known = False
         self._recovery_marker: dict[str, Any] | None = None
@@ -1009,10 +1022,21 @@ class GravitreCognitiveLLMService(LLMService):
             self._revisable_user_text = None
             if meant is InterruptIntent.TASK_CANCEL and self._open_cancel_since is None:
                 self._open_cancel_since = self._turn_started_mono or time.monotonic()
+            if meant is InterruptIntent.TASK_CANCEL:
+                self._note_cancelled_draft()
         elif asked and meant is not InterruptIntent.SPEECH_STOP and not is_filler_only(asked) and not (
             session is not None and asked not in (getattr(session, "typed_lines", None) or []) and session.is_echo_of_bot(asked, strict=True)
         ):
             self._carry_user_text = f"{self._carry_user_text or ''} {asked}".strip()
+
+    def _note_cancelled_draft(self) -> None:
+        """Remember what waits for approval as they say "cancel": a draft made later, in Chat perhaps, isn't what they meant."""
+        async def _waiting() -> str | None:
+            state = await load_revision_task_state(self._app_settings, org_id=self._org_id, conversation_id=self._conversation_id)
+            return None if not isinstance(state, dict) or state.get("_unavailable") else draft_identity(state)
+
+        self._cancel_said_at = time.monotonic()
+        self._cancelled_drafts.append(asyncio.create_task(_waiting()))
 
     async def _end_for_removed_access(self) -> None:
         """The speaker is no longer in this workspace: say so, and end the session once it was heard.
@@ -3415,6 +3439,7 @@ class GravitreCognitiveLLMService(LLMService):
         if self._open_cancel_since is not None:
             since = self._open_cancel_since if since is None else min(since, self._open_cancel_since)
         self._open_cancel_since = since if since is not None else time.monotonic()
+        self._note_cancelled_draft()
         reporter = self._interrupt_reporter
         if reporter is not None:
             await reporter.settle_barge_in(release=False)
@@ -3460,7 +3485,8 @@ class GravitreCognitiveLLMService(LLMService):
         if since is not None:
             deadline = time.monotonic() + TASK_CANCEL_SETTLE_WAIT_S
             while True:
-                effects = write_effects_since(self._org_id, self._conversation_id, since)
+                # Up to a moment after they said it: what starts later was asked for since.
+                effects = [e for e in write_effects_since(self._org_id, self._conversation_id, since) if e["started_at"] <= self._cancel_said_at + 1.0]
                 if not any(e["status"] == STATUS_STARTED for e in effects) or time.monotonic() >= deadline:
                     break
                 await asyncio.sleep(0.1)
@@ -3486,7 +3512,12 @@ class GravitreCognitiveLLMService(LLMService):
             self._conversation_id,
             [(e["action"], e["status"]) for e in effects],
         )
-        withdrawn = await self._withdraw_pending_write()
+        noted = await asyncio.gather(*(asyncio.shield(task) for task in self._cancelled_drafts), return_exceptions=True)
+        # Withdraw whatever waits if it couldn't be read, or if they only just said it: the work they cancelled may have been saving
+        # its draft at that moment. Nothing is sent by mistake that way.
+        just_said = time.monotonic() - self._cancel_said_at < CANCELLED_DRAFT_SETTLES_S
+        only = None if just_said or any(not isinstance(draft, str) for draft in noted) else {draft for draft in noted if draft}
+        withdrawn = await self._withdraw_pending_write(only)
         if withdrawn is not None and withdrawn.get(_WITHDRAW_FAILED):
             approval_status = "I couldn't confirm whether a pending approval was withdrawn."
             report = f"{report} {approval_status}" if completed or unconfirmed or blocked else approval_status
@@ -3497,6 +3528,7 @@ class GravitreCognitiveLLMService(LLMService):
             # nothing, or (if the withdraw failed) re-reads it first.
             self._note_pending_approval({"pending_task": None}, read_back=False)
         self._open_cancel_since = None
+        self._cancelled_drafts = []
         return report
 
     async def _small_lane_block_reason(self) -> str | None:
@@ -3554,8 +3586,8 @@ class GravitreCognitiveLLMService(LLMService):
             return None
         return str(decision.answer).strip()
 
-    async def _withdraw_pending_write(self) -> dict[str, Any] | None:
-        """Drop a staged write still awaiting the user; return it, or None."""
+    async def _withdraw_pending_write(self, only: set[str] | None = None) -> dict[str, Any] | None:
+        """Drop a staged write still awaiting the user; return it, or None. ``only``: these drafts, never a newer one."""
         if not self._conversation_id:
             return None
         from app.services.conversation_state_service import get_conversation_state_service
@@ -3563,7 +3595,7 @@ class GravitreCognitiveLLMService(LLMService):
         dropped: dict[str, Any] = {}
 
         def build(state: dict[str, Any]) -> dict[str, Any] | None:
-            patch = withdraw_unclaimed_pending_write(state)
+            patch = withdraw_unclaimed_pending_write(state) if only is None or draft_identity(state) in only else None
             if patch is not None:
                 dropped.update(state.get("pending_task") or {})
             return patch

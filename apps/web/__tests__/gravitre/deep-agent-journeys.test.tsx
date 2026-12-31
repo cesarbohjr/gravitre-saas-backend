@@ -397,6 +397,13 @@ it("exposes remaining available sources instead of silently truncating at 24", (
   click("Show more sources (1 remaining)")
   expect(container.textContent).toContain("Source 24")
 })
+it("never offers a source as connected while its sign-in hasn't been checked", () => {
+  const ws = workspace()
+  ws.orgSources = [{ id: "s1", name: "Orders API", type: "REST API", status: "connected", signInChecked: false }] as AgentKnowledgeState["orgSources"]
+  act(() => root.render(<AgentKnowledgeSourcesTab workspace={ws} agentId="agent" agentName="Research" />))
+  expect(container.textContent).toContain("Sign-in not checked")
+  expect(container.textContent).not.toContain("Connected")
+})
 it("shows a pack fetch error without inventing an empty catalog", () => {
   state.error = new Error("Offline")
   act(() =>

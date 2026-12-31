@@ -86,6 +86,7 @@ export default function SourceDetailPage() {
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [testSucceeded, setTestSucceeded] = useState(false)
+  const [testUnproven, setTestUnproven] = useState(false)
   const [testMessage, setTestMessage] = useState<string | null>(null)
 
   const { data, error, isLoading, mutate } = useSWR(
@@ -146,8 +147,10 @@ export default function SourceDetailPage() {
       setTestingConnection(true)
       setTestMessage(null)
       setTestSucceeded(false)
+      setTestUnproven(false)
       const result = await sourcesApi.testExisting(sourceId)
-      setTestSucceeded(result.success === true)
+      setTestSucceeded(result.success === true && result.signInChecked !== false)
+      setTestUnproven(result.success === true && result.signInChecked === false)
       setTestMessage(result.message ?? (result.success ? "Connection successful" : "Connection failed"))
       if (!result.success) toast.error(result.message ?? "Connection test failed")
     } catch (err) {
@@ -225,8 +228,8 @@ export default function SourceDetailPage() {
             title={name}
             pills={
               <>
-                <HeroPill tone={status === "connected" ? "green" : status === "error" ? "red" : undefined}>
-                  {source.canConnect === false ? "Can't connect yet" : plainLabel(status)}
+                <HeroPill tone={status === "connected" ? (source.signInChecked === false ? "amber" : "green") : status === "error" ? "red" : undefined}>
+                  {source.canConnect === false ? "Can't connect yet" : status === "connected" && source.signInChecked === false ? "Sign-in not checked" : plainLabel(status)}
                 </HeroPill>
                 {environment ? <EnvironmentBadge environment={environment} /> : null}
                 {source.type ? (
@@ -260,7 +263,7 @@ export default function SourceDetailPage() {
           {error ? <WorkSectionErrorCard title="Couldn't refresh this source" message="You're seeing the last loaded details." onRetry={() => void mutate()} /> : null}
 
           {testMessage ? (
-            <div role="status" className={cn("border-l-2 p-3 text-sm", testSucceeded ? "border-[color:var(--g-brand)] text-[color:var(--g-brand-active)]" : "border-destructive text-destructive")}>
+            <div role="status" className={cn("border-l-2 p-3 text-sm", testSucceeded ? "border-[color:var(--g-brand)] text-[color:var(--g-brand-active)]" : testUnproven ? "border-warning text-foreground" : "border-destructive text-destructive")}>
               {testMessage}
             </div>
           ) : null}

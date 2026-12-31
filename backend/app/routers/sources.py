@@ -139,6 +139,8 @@ def _serialize_source_row(
         # One this server can't contact was never checked, whatever was saved.
         "status": (row.get("status") or "connected") if reachable else "unknown",
         "canConnect": reachable,
+        # False until a check has shown that its sign-in works. Older sources don't say.
+        "signInChecked": metadata.get("signInChecked") if isinstance(metadata, dict) else None,
         "environment": row.get("environment") or environment_name,
         "tablesCount": row.get("tables_count") or metadata.get("tablesCount") if isinstance(metadata, dict) else 0,
         "recordCount": record_count,
@@ -208,6 +210,7 @@ async def test_source_connection_route(
         return {
             "success": bool(result.get("success")),
             "message": result.get("message"),
+            "signInChecked": result.get("signInChecked", True),
             "tables": result.get("tables", 0),
             "records": result.get("records", 0),
             "driverPending": result.get("driverPending", False),
@@ -436,6 +439,8 @@ def create_source_route(
         "tablesCount": 0,
         "syncIntervalSeconds": DEFAULT_SYNC_INTERVAL_SECONDS,
     }
+    if (DATA_SOURCE_TYPES.get(type_id) or {}).get("driver") != "connector":  # Those were just looked up. The first check settles the others.
+        metadata["signInChecked"] = False
     row = {
         "org_id": org_id,
         "title": body.name,
@@ -496,6 +501,8 @@ async def update_source_route(
             merged["connection_string"] = body.connection_string
         config = serialize_connection_config(type_id, merged)
         payload["connection_string_encrypted"] = encrypt_value(json.dumps(config), settings.encryption_key)
+        if isinstance(metadata, dict) and existing:
+            payload["metadata"] = {**metadata, "signInChecked": False}  # What was checked is not what is saved now.
     client = shared_service_client(settings, create_client)
     updated = (
         client.table("rag_sources")

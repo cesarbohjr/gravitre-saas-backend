@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { PlayListItem } from "@/lib/api"
 import {
   blockerText,
+  departmentLabel,
   filterPlays,
   installationBody,
   ladder,
@@ -82,6 +83,14 @@ function play(overrides: {
       : null,
   }
 }
+
+describe("department names on Plays", () => {
+  it("reads every stored spelling as words, with short forms in capitals", () => {
+    expect(["people-it", "revenue-operations", "customer_success", "service desk", "", "msp"].map(departmentLabel)).toEqual([
+      "People IT", "Revenue operations", "Customer success", "Service desk", "Cross department", "Service desk",
+    ])
+  })
+})
 
 describe("Plays board model", () => {
   const plays = [

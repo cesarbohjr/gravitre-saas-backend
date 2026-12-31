@@ -115,6 +115,16 @@ it("handles rejected voice previews without an unhandled promise", async () => {
       ?.disabled,
   ).toBe(false)
 })
+it("says whose voice is heard when the saved one was retired, and nothing otherwise", async () => {
+  await render()
+  const preview = () => act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Preview Calm"]')!.click())
+  state.fetch.mockResolvedValueOnce({ ok: true, headers: new Headers({ "x-voice-replaced-by": "Eldrin" }), blob: async () => new Blob(["audio"]) })
+  await preview()
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("You’re hearing Eldrin")
+  await act(async () => click("Stop preview"))
+  await preview()
+  expect(container.textContent).not.toContain("You’re hearing")
+})
 it("keeps preview pending for audio playback and cleans it up on unmount", async () => {
   await render()
   await act(async () =>

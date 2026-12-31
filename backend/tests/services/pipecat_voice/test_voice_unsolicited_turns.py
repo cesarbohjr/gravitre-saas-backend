@@ -496,7 +496,7 @@ async def test_cutting_in_ends_the_old_reply_and_never_the_new_turn(
         said.append(text)
         return await speak(text, **kwargs)
 
-    async def _withdraw() -> dict[str, Any]:
+    async def _withdraw(_only: set[str] | None = None) -> dict[str, Any]:
         order.append(len(brain.calls))
         if not stalls and len(order) == 1:
             await asyncio.sleep(5)
@@ -628,3 +628,43 @@ async def test_a_cancel_on_a_new_connection_reaches_back_to_the_old_ones_work(db
             await llm._answer_task_cancel("cancel it", since=None if older is None else 50.0)
         assert llm._open_cancel_since is not None and (older is None or llm._open_cancel_since == older)
         assert not llm._active_user_text  # Never joined to the next request.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("when_said", "later", "waited", "withdrawn"), [
+    ("draft-1", "draft-1", 60, True),  # The one they meant.
+    ("draft-1", "draft-2", 60, False),  # Made in Chat since, for something else.
+    ("draft-1", "draft-1 changed", 60, False),  # Changed since: they haven't cancelled this one.
+    ("", "draft-2", 60, False),
+    ("", "draft-1", 1, True),  # The cancelled work was just saving it.
+    (None, "draft-1", 60, True),  # What was waiting couldn't be read: nothing may be sent by mistake.
+])
+async def test_an_unanswered_cancel_withdraws_only_what_was_waiting_when_it_was_said(
+    db: FakeSupabase, when_said: str | None, later: str, waited: int, withdrawn: bool) -> None:
+    def _state(draft: str) -> dict[str, Any]:
+        return {"pending_task": {"type": "connector_action", "status": "awaiting_confirm", "params": {"approval_action_id": draft}}} if draft else {}
+
+    now = {} if when_said is None else _state(when_said)
+
+    class _States:
+        async def get_task_state(self, *_a: Any, **_k: Any) -> dict[str, Any]:
+            if when_said is None:
+                raise RuntimeError("down")
+            return dict(now)
+
+        async def update_task_state_from(self, _conv: str, _org: str, build: Any, **_k: Any) -> None:
+            now.update(build(dict(now)) or {})
+
+    _, llm = _pipeline(str(uuid.uuid4()))
+    newer = {"action": "slack.chat.post_message", "status": "completed", "started_at": time.monotonic() + 30}  # Sent from Chat since.
+    with (patch("app.services.conversation_state_service.get_conversation_state_service", return_value=_States()),
+          patch("app.services.voice_barge_in_write.write_effects_since", return_value=[newer])):
+        llm._carry_unstarted("cancel it")
+        await asyncio.gather(*llm._cancelled_drafts)
+        now.clear()
+        now.update(_state(later))
+        llm._cancel_said_at -= waited
+        report = await llm._report_cancelled(llm._open_cancel_since)
+    assert (now.get("pending_task") is None) == withdrawn
+    assert ("dropped" in report) == withdrawn and "slack" not in report
+    assert llm._open_cancel_since is None and not llm._cancelled_drafts

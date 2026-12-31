@@ -7,6 +7,7 @@ import {
   Activity,
   ArrowRight,
   Check,
+  CircleAlert,
   Cloud,
   Database,
   FileText,
@@ -207,6 +208,8 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
   const missing = (selectedType?.connectionFields ?? [])
     .filter((field) => field.required && !(typeof config.connection_string === "string" && config.connection_string.trim()) && !String(config[field.key] ?? "").trim())
     .map((field) => field.label)
+
+  const signInUnproven = testResult?.success === true && testResult.signInChecked === false
 
   const handleTest = async () => {
     if (!selectedType) return
@@ -467,12 +470,17 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
             )}
 
             {testResult?.success && (
-              <div className="rounded-lg border border-success/30 bg-success/10 p-4">
-                <div className="text-center">
-                  <Check className="mx-auto mb-2 h-8 w-8 text-success" />
-                  <p className="text-sm font-medium text-success-text">
+              <div className={cn("rounded-lg border p-4", signInUnproven ? "border-warning/30 bg-warning/10" : "border-success/30 bg-success/10")}>
+                <div className="text-center" role="status">
+                  {signInUnproven ? <CircleAlert className="mx-auto mb-2 h-8 w-8 text-warning" aria-hidden /> : <Check className="mx-auto mb-2 h-8 w-8 text-success" />}
+                  <p className={cn("text-sm font-medium", signInUnproven ? "text-foreground" : "text-success-text")}>
                     {testResult.message ?? "Connection successful"}
                   </p>
+                  {signInUnproven ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      You can still add it. It shows as “Sign-in not checked” until a check gets through.
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-xs text-muted-foreground">
                     Found {testResult.tables ?? 0} tables
                     {(testResult.records ?? 0) > 0 ? `, ~${testResult.records} records` : ""}

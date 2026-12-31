@@ -6,6 +6,8 @@ export interface Source {
   status: "connected" | "disconnected" | "error" | "syncing" | "unknown"
   /** False when Gravitre can't connect to this kind yet, so it was never checked. */
   canConnect?: boolean
+  /** False when no check has shown yet that its sign-in works. */
+  signInChecked?: boolean
   environment: "production" | "staging"
   lastSync: string
   lastSyncAt: number | null
@@ -26,6 +28,12 @@ export interface Source {
   connectorId?: string
   /** Up to 7 most recent sync outcomes from the audit trail, oldest first. */
   recentSyncs: SourceSyncPoint[]
+}
+
+/** It answers, but nothing has shown that its sign-in works, so it is never called connected. */
+export const SIGN_IN_NOT_CHECKED = "Sign-in not checked"
+export function signInUnproven(source: { status?: string; signInChecked?: boolean }): boolean {
+  return source.status === "connected" && source.signInChecked === false
 }
 
 export interface SourceSyncPoint {
@@ -146,6 +154,7 @@ export function normalizeSource(input: Record<string, unknown>): Source {
         ? status
         : "unknown",
     ...(input.canConnect === false ? { canConnect: false } : {}),
+    ...(input.signInChecked === false ? { signInChecked: false } : {}),
     environment: environment === "staging" ? "staging" : "production",
     lastSync: formatRelativeSync(rawLastSync),
     lastSyncAt: Number.isFinite(lastSyncMs) ? lastSyncMs : null,

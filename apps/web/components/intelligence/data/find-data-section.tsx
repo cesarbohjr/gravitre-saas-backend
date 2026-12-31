@@ -7,6 +7,7 @@
  * the org's knowledge entities, then saved as a training reference for a model.
  * Only provider metadata is read; nothing is downloaded.
  */
+import { agentDisplayName } from "@/lib/agents-roster"
 import { useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -166,7 +167,7 @@ export function FindDataSection({
   const targets = useMemo(
     () => [
       ...models.map((m) => ({ value: `model:${m.id}`, type: "model" as const, id: m.id, label: m.name || "Untitled model" })),
-      ...agents.map((a) => ({ value: `agent:${a.id}`, type: "agent" as const, id: String(a.id), label: a.name || a.role || "Untitled agent" })),
+      ...agents.map((a) => ({ value: `agent:${a.id}`, type: "agent" as const, id: String(a.id), label: agentDisplayName(a.name || a.role, "Untitled agent") })),
     ],
     [models, agents],
   )

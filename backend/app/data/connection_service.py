@@ -465,7 +465,10 @@ def _http_authorization(type_id: str, config: dict[str, Any]) -> str:
 
 
 async def _test_http_url(config: dict[str, Any], *, type_id: str) -> dict[str, Any]:
-    """Ask something harmless that needs the sign-in, so a wrong key is found now and not at the first question."""
+    """Ask something harmless that needs the sign-in, so a wrong key is found now and not at the first question.
+
+    ``signInChecked`` is false when it answers but that says nothing about the sign-in. It is never called verified then.
+    """
     key = {"rest_api": "base_url", "graphql": "endpoint"}.get(type_id, "url")
     url = str(config.get(key) or "").strip()
     if not url:
@@ -479,15 +482,25 @@ async def _test_http_url(config: dict[str, Any], *, type_id: str) -> dict[str, A
         raise ConnectionTestError("The key or password has a character that can't be sent, such as a curly quote. Copy it again.")
     headers = {"Authorization": authorization} if authorization else {}
     async with httpx.AsyncClient(timeout=_CONNECTION_TIMEOUT_SEC, follow_redirects=True) as client:
-        if type_id == "graphql":
-            response = await client.post(url, headers=headers, json={"query": "{ __typename }"})
-        else:
-            response = await client.get(url, headers=headers)
+        async def ask(sent: dict[str, str], address: str = url) -> httpx.Response:
+            return await (client.post(address, headers=sent, json={"query": "{ __typename }"}) if type_id == "graphql" else client.get(address, headers=sent))
+
+        response = await ask(headers)
+        checked, open_to_all = 200 <= response.status_code < 300, False
+        try:
+            if checked and authorization:  # An address open to everyone accepts a wrong key too.
+                without = (await ask({})).status_code
+                checked, open_to_all = without in {401, 403, 407}, 200 <= without < 300
+            elif response.status_code == 403 and authorization and type_id == "elasticsearch":  # This one says who a key belongs to, whatever it may read.
+                whose = await ask(headers, url.rstrip("/") + "/_security/_authenticate")
+                checked, response = whose.status_code == 200, whose if whose.status_code == 401 else response
+        except httpx.HTTPError:
+            checked = False
     code = response.status_code
     success, message = 200 <= code < 300, f"HTTP {code}"
     if code == 403 and type_id in {"rest_api", "elasticsearch"}:
         # A good key limited to some indices or routes gets this at the address itself, so it proves nothing about the key.
-        success, message = True, "It answers, but doesn't open this address itself (HTTP 403). The sign-in couldn't be checked."
+        success, message = True, "The sign-in works." if checked else "It answers, but doesn't open this address itself (HTTP 403). The sign-in couldn't be checked."
     elif code in {401, 403, 407}:
         message = f"It refused the sign-in (HTTP {code}). Check the key or password." if authorization else f"It needs a sign-in (HTTP {code}). Add one and test again."
     elif code >= 500:
@@ -503,7 +516,9 @@ async def _test_http_url(config: dict[str, Any], *, type_id: str) -> dict[str, A
             body = None
         if not isinstance(body, dict) or not body.get("data"):
             success, message = False, "This address answered, but not as a GraphQL endpoint, or it refused the question."
-    return {"success": success, "statusCode": code, "message": message, "tables": 0, "records": 0}
+    if success and 200 <= code < 300:
+        message = "It answers." if not authorization else "The sign-in works." if checked else "It answers, but it does so without a sign-in too, so yours couldn't be checked." if open_to_all else "It answers, but your sign-in couldn't be checked."
+    return {"success": success, "statusCode": code, "message": message, "signInChecked": success and checked, "tables": 0, "records": 0}
 
 
 async def _test_redis(config: dict[str, Any]) -> dict[str, Any]:
