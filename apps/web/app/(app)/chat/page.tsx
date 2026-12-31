@@ -12,6 +12,7 @@ import { useMotionPrefs, hoverLift, pressScale } from "@/lib/animations"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,6 +32,7 @@ import { AnimatedCounter } from "@/components/gravitre/premium-effects"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useAuth } from "@/lib/auth-context"
 import { searchApi, assistantApi } from "@/lib/api"
+import { SEARCH_INCOMPLETE } from "@/lib/search-incomplete"
 import { ensureSelectedOrg } from "@/lib/org-context"
 import { consumeAiHandoff } from "@/lib/ai-surface-handoff"
 import {
@@ -47,6 +49,16 @@ import {
 import { consumeFocusSearchAfterNav } from "@/lib/work-page-shortcuts"
 import type { SearchResult, SearchHistoryItem } from "@/types/api"
 import { toast } from "@/components/agents/overlays/toast"
+
+const ANY_TIME = "any"
+const DATE_RANGES = [
+  { value: ANY_TIME, label: "Any time" },
+  { value: "24h", label: "Last 24 hours" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "30d", label: "Last 30 days" },
+  { value: "90d", label: "Last 90 days" },
+  { value: "365d", label: "Last 12 months" },
+]
 
 const CHIP_STAGGER_S = 0.08
 
@@ -373,6 +385,8 @@ export default function ChatPage() {
   }, [])
   useWorkPageShortcut("focus-search", focusSearchInput)
   const [query, setQuery] = useState("")
+  const [dateRange, setDateRange] = useState(ANY_TIME)
+  const latestSearch = useRef(0) // A changed date can start a search before the last one has answered.
   const [debouncedQuery, setDebouncedQuery] = useState("")
   const [typeaheadOpen, setTypeaheadOpen] = useState(false)
   const [activeTypeaheadIndex, setActiveTypeaheadIndex] = useState(-1)
@@ -382,6 +396,7 @@ export default function ChatPage() {
   const [isSearching, setIsSearching] = useState(false)
   const [hasSearched, setHasSearched] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
+  const [incomplete, setIncomplete] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [isClearingHistory, setIsClearingHistory] = useState(false)
 
@@ -480,7 +495,7 @@ export default function ChatPage() {
     return () => window.clearInterval(timer)
   }, [query, inputFocused, searchPlaceholders])
 
-  const handleSearch = async (nextQuery?: string) => {
+  const handleSearch = async (nextQuery?: string, range: string = dateRange) => {
     if (!user) {
       toast.error("Sign in to search")
       return
@@ -490,22 +505,27 @@ export default function ChatPage() {
     setQuery(effectiveQuery)
     setHasSearched(true)
     setIsSearching(true)
+    const mine = ++latestSearch.current
     try {
-      const response = await searchApi.search(effectiveQuery)
+      const response = await searchApi.search(effectiveQuery, range === ANY_TIME ? undefined : { dateRange: range })
+      if (mine !== latestSearch.current) return
       setResults(response.results)
       setSuggestions(response.suggestions)
-      if (response.results.length === 0) {
+      setIncomplete(response.incomplete === true)
+      if (response.results.length === 0 && !response.incomplete) {
         toast.message("No matches found", {
-          description: "Try a shorter query or one of the suggested prompts.",
+          description: range === ANY_TIME ? "Try a shorter query or one of the suggested prompts." : "Try a longer time, or other words.",
         })
       }
       await mutateHistory()
     } catch (err) {
+      if (mine !== latestSearch.current) return
       console.error("[v0] Search failed:", err)
       setResults([])
+      setIncomplete(true)
       toast.error("Search failed")
     } finally {
-      setIsSearching(false)
+      if (mine === latestSearch.current) setIsSearching(false)
     }
   }
 
@@ -546,7 +566,14 @@ export default function ChatPage() {
     void handleSearch(sample)
   }
 
+  const handleDateRange = (range: string) => {
+    setDateRange(range)
+    if (hasSearched && query.trim()) void handleSearch(undefined, range)
+  }
+
   const handleNewSearch = () => {
+    latestSearch.current += 1
+    setIsSearching(false)
     setHasSearched(false)
     setResults([])
     setSuggestions([])
@@ -676,6 +703,23 @@ export default function ChatPage() {
             )}
           </Button>
         </div>
+        {user && (
+          <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+            <span id="search-when">When</span>
+            <Select value={dateRange} onValueChange={handleDateRange}>
+              <SelectTrigger size="sm" aria-labelledby="search-when" className="text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DATE_RANGES.map((range) => (
+                  <SelectItem key={range.value} value={range.value}>
+                    {range.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         {user && suggestions.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-2">
             {suggestions.map((suggestion) => (
@@ -841,11 +885,16 @@ export default function ChatPage() {
                       ))}
                     </div>
                   )}
+                  {!isSearching && incomplete && results.length > 0 && (
+                    <p role="status" className="mb-3 text-sm text-muted-foreground">
+                      {SEARCH_INCOMPLETE}
+                    </p>
+                  )}
                   {!isSearching && results.length === 0 && (
                     <div className="rounded-[10px] border border-dashed border-divide bg-[color:var(--g-surface-2)] p-8 text-center">
-                      <p className="text-sm font-medium text-foreground mb-1">No matches found</p>
+                      <p className="text-sm font-medium text-foreground mb-1">{incomplete ? "Search didn't finish" : "No matches found"}</p>
                       <p className="text-sm text-muted-foreground mb-4">
-                        Try other words, or pick one below.
+                        {incomplete ? SEARCH_INCOMPLETE : dateRange === ANY_TIME ? "Try other words, or pick one below." : "Nothing found from that time. Try a longer time, or other words."}
                       </p>
                       <SearchSuggestionChips
                         chips={suggestionChips}

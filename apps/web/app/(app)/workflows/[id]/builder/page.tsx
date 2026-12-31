@@ -423,7 +423,7 @@ const nodeTypeConfig: Record<NodeType, { icon: typeof Bot; color: string; label:
   if: { icon: Split, color: NODE_ICON_FRAME, label: "IF" },
   switch: { icon: GitBranch, color: NODE_ICON_FRAME, label: "Switch" },
   merge: { icon: GitMerge, color: NODE_ICON_FRAME, label: "Merge" },
-  loop: { icon: Repeat, color: NODE_ICON_FRAME, label: "Loop" },
+  loop: { icon: Repeat, color: NODE_ICON_FRAME, label: "Loop (doesn't repeat yet)" },
   }
 
 function getNodeTypeConfig(type: string) {
@@ -5432,15 +5432,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                       addNode("merge", "Merge", "Wait for upstream paths then continue")
                     }
                   />
-                  <LibraryItem
-                    name="Loop"
-                    description="Iterate a collection"
-                    icon={Repeat}
-                    nodeType="loop"
-                    onAdd={() =>
-                      addNode("loop", "Loop", "Iterate items (max iterations guarded)")
-                    }
-                  />
+                  {/* No Loop: a run passes through it once. Ones already in a workflow stay, and say so. */}
                 </div>
               )}
             </div>

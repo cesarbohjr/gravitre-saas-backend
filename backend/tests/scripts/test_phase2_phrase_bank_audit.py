@@ -184,6 +184,8 @@ async def _signed_chat_audits(async_client, tmp_path, monkeypatch, *, apollo_con
     def no_embedding_provider(*a, **kw):
         raise RuntimeError("embedding provider disabled in this test")
     monkeypatch.setattr("app.rag.embedding._get_sync_openai_client", no_embedding_provider)
+    # Without an embedding, documents are looked up by their words, through a client of its own.
+    monkeypatch.setattr("app.rag.retrieval.create_client", lambda *a, **kw: db)
     outbound = _guard_outbound(monkeypatch)
     monkeypatch.setattr(assistant, "get_agent_intelligence", lambda: intel)
     intel = _make_intelligence()

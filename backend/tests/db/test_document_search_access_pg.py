@@ -17,6 +17,7 @@ from tests.support import document_world
 
 pytestmark = requires_pg
 NEWER = "20261230190000_document_search_environment.sql"
+DATES = "20261230210000_document_search_dates.sql"
 
 
 def _text(value: Any) -> str:
@@ -49,6 +50,9 @@ class _Read:
 
     def in_(self, column: str, values: Any) -> "_Read":
         return self._and(f"{self._column(column)}::text = ANY (ARRAY[{','.join(map(_text, values))}]::text[])")
+
+    def gte(self, column: str, value: Any) -> "_Read":
+        return self._and(f"{self._column(column)} >= {_text(value)}::timestamptz")
 
     def is_(self, column: str, _null: str) -> "_Read":
         return self._and(f"{self._column(column)} IS NULL")
@@ -98,7 +102,7 @@ class Database:
             return f"ARRAY[{','.join(map(_text, v))}]::uuid[]" if isinstance(v, list) else str(v) if isinstance(v, int) else _text(v)
 
         call = f"public.{name}({', '.join(f'{k} => {value(k, v)}' for k, v in params.items())})"
-        sql = f"SELECT {call};" if name == "rag_reader" else f"SELECT coalesce(jsonb_agg(to_jsonb(r)), '[]') FROM {call} r;"
+        sql = f"SELECT {call};" if name in ("rag_reader", "rag_search_since") else f"SELECT coalesce(jsonb_agg(to_jsonb(r)), '[]') FROM {call} r;"
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=json.loads(self.rule.pg.value(sql)), error=None))
 
 
@@ -108,6 +112,8 @@ def database():
         rule = Rule(pg, False)
         rule.migrate()
         rule.migrate((MIGRATIONS / NEWER).read_text())
+        pg.psql("ALTER TABLE public.rag_documents ADD COLUMN created_at timestamptz NOT NULL DEFAULT '2020-01-01', ADD COLUMN metadata jsonb;")
+        rule.migrate((MIGRATIONS / DATES).read_text())
         pg.psql("ALTER TABLE public.rag_chunks ADD COLUMN created_at timestamptz DEFAULT now();"
                 "UPDATE public.rag_chunks SET content = 'Our refund policy, from ' || content;")
         yield Database(rule)
@@ -194,3 +200,86 @@ async def test_chat_reads_the_documents_of_the_environment_the_person_is_in(sear
     text, _meta, _rows = await chat._retrieve_org_rag(org_id=ORG, query="refund policy", agent=None, settings=get_settings(), user_id=NOBODYS, environment_name=environment)
     assert f"from {found} text" in text
     assert f"from {missing} text" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user", [ADMIN, FINANCE, NOBODYS, OUTSIDER, None], ids=["admin", "authorized", "unauthorized", "another workspace", "no person"])
+@pytest.mark.parametrize("ask", [{}, {"agent_id": A_LABEL}, {"department_id": D_FINANCE}, {"source_id": BY_AGENT}, {"environment": "staging"}], ids=lambda a: ",".join(a) or "everything")
+async def test_a_date_opens_nothing_and_a_date_before_everything_hides_nothing(search, saved_in_the_app, user, ask):
+    """rag_search_since repeats rag_search's rule; this is what keeps the two alike."""
+    assert await search(user, filters={**ask, "changed_since": "2000-01-01T00:00:00+00:00"}) == await search(user, filters=ask)
+    assert await search(user, filters={**ask, "changed_since": "2100-01-01T00:00:00+00:00"}) == set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("metadata", [
+    {"notion_last_edited_time": "2026-12-20T10:00:00.000Z"}, {"confluence_version_created_at": "2026-12-20T10:00:00Z"}, {"zendesk_updated_at": "2026-12-20T10:00:00Z"},
+    {"hubspot_lastmodified": "2026-12-20T10:00:00Z"}, {"hubspot_lastmodified": "1797760800000"},
+])
+async def test_the_date_is_when_the_page_changed_where_it_lives(search, database, metadata):
+    """Not when it was copied here: every page is copied again by a full sync."""
+    from datetime import datetime, timezone
+
+    pg = database.rule.pg
+    when = datetime.fromtimestamp(1797760800, timezone.utc)
+    assert when.date().isoformat() == "2026-12-20"
+    pg.psql(f"UPDATE public.rag_documents SET metadata = '{json.dumps(metadata)}', created_at = '2026-12-31' WHERE source_id = '{SHARED}';")
+    try:
+        assert await search(NOBODYS, filters={"changed_since": "2026-12-19T00:00:00+00:00"}) == {"shared"}
+        assert await search(NOBODYS, filters={"changed_since": "2026-12-21T00:00:00+00:00"}) == set()
+    finally:
+        pg.psql("UPDATE public.rag_documents SET metadata = NULL, created_at = '2020-01-01';")
+
+
+@pytest.mark.parametrize("said", ["soon", "", "2026-02-30T00:00:00Z", "2026-99-99", "99999999999999", None])
+def test_a_page_without_a_usable_date_has_the_day_it_was_saved(database, said):
+    metadata = json.dumps({"notion_last_edited_time": said})
+    got = database.rule.pg.value(f"SELECT public.document_changed_at(jsonb_populate_record(d, jsonb_build_object('metadata', '{metadata}'::jsonb))) = d.created_at FROM public.rag_documents d LIMIT 1;")
+    assert got == "t"
+
+
+def test_each_dated_search_is_planned_for_its_own_dates(database):
+    """The plan the database would otherwise share after five calls took 14 seconds with 40,000 passages, not 0.4."""
+    assert "force_custom_plan" in database.rule.pg.value("SELECT proconfig::text FROM pg_proc WHERE proname = 'rag_search_since';")
+
+
+def test_only_the_backend_may_ask_the_database_by_date(database):
+    for role in ("anon", "authenticated"):
+        for name in ("rag_search_since(uuid,text,integer,timestamptz,uuid,uuid,text,uuid,uuid,uuid[])", "document_changed_at(public.rag_documents)"):
+            assert database.rule.pg.value(f"SELECT has_function_privilege('{role}', 'public.{name}', 'EXECUTE');") == "f"
+
+
+@pytest.mark.asyncio
+async def test_a_passage_is_judged_by_its_own_source_with_a_date_or_without(search, database):
+    """The app gives a passage its document's source. If they ever differ, the passage's own decides."""
+    pg = database.rule.pg
+    pg.psql(f"UPDATE public.rag_chunks SET source_id = '{BY_AGENT}' WHERE source_id = '{SHARED}';")
+    try:
+        for filters in ({}, {"changed_since": "2000-01-01T00:00:00+00:00"}):
+            assert "shared" not in await search(NOBODYS, filters=filters)
+            assert "shared" in await search(FINANCE, filters=filters)
+    finally:
+        pg.psql(f"UPDATE public.rag_chunks c SET source_id = d.source_id FROM public.rag_documents d WHERE d.id = c.document_id AND c.content LIKE '%from shared text';")
+
+
+def test_among_very_many_passages_the_nearest_are_taken_and_too_few_is_said(database):
+    """Above 5,000 passages they aren't all compared."""
+    pg, org = database.rule.pg, "99999999-0000-4000-8000-000000000001"
+    pg.psql(f"""
+        INSERT INTO public.rag_sources (id, org_id, title, environment, access) VALUES ('{org}', '{org}', 'many', 'production', 'workspace');
+        WITH d AS (INSERT INTO public.rag_documents (org_id, source_id, title, environment, is_active, created_at)
+                   SELECT '{org}', '{org}', 'many', 'production', true, CASE WHEN g <= 5001 THEN '2026-12-20'::timestamptz ELSE '2020-01-01' END FROM generate_series(1, 5600) g RETURNING id),
+             c AS (INSERT INTO public.rag_chunks (org_id, document_id, source_id, content, environment) SELECT '{org}', id, '{org}', 'x', 'production' FROM d RETURNING id)
+        INSERT INTO public.rag_embeddings (chunk_id, org_id, embedding, environment) SELECT id, '{org}', '{database.rule.query}', 'production' FROM c;""")
+
+    def ask(top_k: int, since: str) -> dict:
+        return json.loads(pg.value(f"SELECT public.rag_search_since('{org}', '{database.rule.query}', {top_k}, '{since}');"))
+
+    try:
+        assert (lambda got: (len(got["rows"]), got["complete"]))(ask(8, "2026-12-01")) == (8, True)
+        assert ask(400, "2026-12-01")["complete"] is (len(ask(400, "2026-12-01")["rows"]) == 400)
+        assert ask(401, "2026-12-01")["complete"] is False
+        assert ask(8, "2027-01-01") == {"rows": [], "complete": True}
+        assert ask(8, "2026-12-01")["rows"][0].keys() == {"chunk_id", "content", "source_id", "document_id", "chunk_index", "score", "source_title", "document_title"}
+    finally:
+        pg.psql(f"DELETE FROM public.rag_sources WHERE id = '{org}';")

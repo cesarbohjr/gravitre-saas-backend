@@ -31,7 +31,7 @@ REACH_PARTIAL = "partial"  # more restricted sources than one search can name; s
 REACH_EMPTY = "empty"  # the scope resolved to no sources at all
 
 
-def search_chunks(
+def _search(
     settings: Settings,
     org_id: str,
     query_embedding: list[float],
@@ -42,8 +42,9 @@ def search_chunks(
     department_id: str | None = None,
     agent_id: str | None = None,
     reader: DocumentReader = SHARED_ONLY,
-) -> list[dict]:
-    """Run vector search for org; return list of chunk dicts with score and titles.
+    changed_since: str | None = None,
+) -> tuple[list[dict], bool]:
+    """The rows, and whether the search was whole.
 
     reader is what the person who will see the result may read. Without one, shared documents only."""
     department_id, agent_id = search_limits(department_id, agent_id)
@@ -64,8 +65,21 @@ def search_chunks(
         "p_agent_id": agent_id,
         "p_readable_source_ids": list(reader.readable),
     }
+    if changed_since:
+        found = client.rpc("rag_search_since", {**payload, "p_since": changed_since}).execute().data
+        return list(found["rows"]), bool(found["complete"])
     r = client.rpc("rag_search", payload).execute()
-    return list(r.data) if r.data else []
+    return list(r.data or []), True
+
+
+def search_chunks(*args: Any, **kwargs: Any) -> list[dict]:
+    """Run vector search for org; return list of chunk dicts with score and titles."""
+    return _search(*args, **kwargs)[0]
+
+
+def search_chunks_since(changed_since: str, *args: Any, **kwargs: Any) -> tuple[list[dict], bool]:
+    """The same among documents changed since then, and whether it was whole: among very many it may find too few from that time."""
+    return _search(*args, **kwargs, changed_since=changed_since)
 
 
 def _resolve_source_ids_for_scope(
@@ -116,6 +130,7 @@ def fetch_bm25_corpus(
     agent_id: str | None = None,
     reader: DocumentReader = SHARED_ONLY,
     limit: int = 500,
+    changed_since: str | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Load org-scoped chunk text for BM25 ranking, plus how much of it we got.
 
@@ -182,6 +197,8 @@ def fetch_bm25_corpus(
             builder = builder.eq("source_id", source_id)
         if document_id:
             builder = builder.eq("document_id", document_id)
+        if changed_since:
+            builder = builder.gte("rag_documents.document_changed_at", changed_since)
         if scoped_source_ids is not None:
             builder = builder.in_("source_id", scoped_source_ids)
         return only_readable(builder, named, embedded=True)
@@ -266,6 +283,9 @@ def fetch_bm25_corpus(
             "content": str(row.get("content") or ""),
             "score": 0.0,
             "title": title_map.get(str(row.get("document_id")), ""),
+            # Where it came from: a passage found only by its words is cited, and dropped with its document, like any other.
+            "document_id": row.get("document_id"),
+            "source_id": row.get("source_id"),
         }
         for row in rows
         if row.get("content")

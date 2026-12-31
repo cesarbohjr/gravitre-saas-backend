@@ -47,6 +47,6 @@ async def test_rag_dimension_mismatch_metadata(mock_settings):
         "app.services.rag_service.embed_with_failover",
         side_effect=EmbeddingDimensionMismatchError("dimension mismatch"),
     ):
-        with patch.object(service, "_keyword_search", return_value=([{"id": "k1", "content": "x", "score": 0.5}], "fts_filtered")):
+        with patch("app.services.rag_service.fetch_bm25_corpus", return_value=([{"id": "k1", "content": "test query"}], "fts_filtered")):
             resp = await service.query("org-1", "test query")
     assert resp.metrics["embedding_method"] == "keyword_fallback_dimension_mismatch"

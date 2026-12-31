@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
-from typing import Annotated, Any
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -64,14 +64,26 @@ DEPARTMENT_HINTS = (
 )
 
 
+DATE_RANGES = {"24h": 1, "7d": 7, "30d": 30, "90d": 90, "365d": 365}  # In days.
+
+
 class SearchFilters(BaseModel):
     types: list[str] | None = None
-    dateRange: str | None = None
+    # Only what changed in this time. Another value is refused: it would otherwise be answered as if it had been applied.
+    dateRange: Literal["24h", "7d", "30d", "90d", "365d"] | None = None
 
 
 class SearchRequest(BaseModel):
     query: str = Field(..., min_length=1)
     filters: SearchFilters | None = None
+
+
+def _changed_since(filters: SearchFilters | None) -> str | None:
+    """When the asked-for time began, to the minute, so that a repeated search can reuse its result."""
+    if not filters or not filters.dateRange:
+        return None
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    return (now - timedelta(days=DATE_RANGES[filters.dateRange])).isoformat()
 
 
 def _is_missing_table_error(error: Exception | None) -> bool:
@@ -229,9 +241,11 @@ async def search_route(
     )
     intent = _parse_search_intent(query)
     tokens = list(intent["tokens"])
+    since = _changed_since(body.filters)
     client = shared_service_client(settings, create_client)
     results: list[dict[str, Any]] = []
     seen_ids: set[tuple[str, str]] = set()
+    unsearched: list[str] = []  # What a failure kept out, so that "no results" isn't said when it isn't known.
 
     def add_result(
         *,
@@ -266,17 +280,21 @@ async def search_route(
             }
         )
 
+    def recent(request: Any, column: str = "updated_at") -> Any:
+        return request.gte(column, since) if since else request
+
     def search_table(
         table: str,
         *,
         select: str,
         columns: list[str],
         limit: int = 12,
+        changed: str = "updated_at",
         extra_eq: dict[str, Any] | None = None,
         extra_filters: list[tuple[str, str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         try:
-            request = client.table(table).select(select).eq("org_id", org_id)
+            request = recent(client.table(table).select(select).eq("org_id", org_id), changed)
             for key, op, value in extra_filters or []:
                 if op == "eq":
                     request = request.eq(key, value)
@@ -297,11 +315,13 @@ async def search_route(
             response_err = response_error(response)
             if response_err and not _is_missing_table_error(response_err):
                 logger.warning("search %s query failed: %s", table, response_err)
+                unsearched.append("records")
                 return rows
             rows.extend(list(response.data or []))
             return rows
         except Exception as exc:  # noqa: BLE001
             logger.warning("search %s query failed: %s", table, exc)
+            unsearched.append("records")
             return []
 
     # Intent-first queries for natural-language prompts.
@@ -317,12 +337,13 @@ async def search_route(
             if intent["environment"]:
                 run_query = run_query.eq("environment", intent["environment"])
             if intent["today_only"]:
-                since = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-                run_query = run_query.gte("created_at", since.isoformat())
-            runs = run_query.order("created_at", desc=True).limit(12).execute()
+                midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                run_query = run_query.gte("created_at", midnight.isoformat())
+            runs = recent(run_query, "created_at").order("created_at", desc=True).limit(12).execute()
             runs_err = response_error(runs)
             if runs_err and not _is_missing_table_error(runs_err):
                 logger.warning("search run intent query failed: %s", runs_err)
+                unsearched.append("records")
             for run in runs.data or []:
                 add_result(
                     item_id=str(run.get("id") or ""),
@@ -336,12 +357,12 @@ async def search_route(
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("search run intent query failed: %s", exc)
+            unsearched.append("records")
 
     if intent["connector_issue"] and _entity_type_allowed("connector", requested_types):
         try:
             connectors = (
-                client.table("connectors")
-                .select("id, name, description, vendor, type, status")
+                recent(client.table("connectors").select("id, name, description, vendor, type, status"))
                 .eq("org_id", org_id)
                 .in_("status", ["error", "degraded", "failed", "disconnected"])
                 .limit(12)
@@ -350,6 +371,7 @@ async def search_route(
             connectors_err = response_error(connectors)
             if connectors_err and not _is_missing_table_error(connectors_err):
                 logger.warning("search connector issue query failed: %s", connectors_err)
+                unsearched.append("records")
             for connector in connectors.data or []:
                 add_result(
                     item_id=str(connector.get("id") or ""),
@@ -363,6 +385,7 @@ async def search_route(
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("search connector issue query failed: %s", exc)
+            unsearched.append("records")
 
     vendor = intent["vendor"]
     if vendor and _entity_type_allowed("workflow", requested_types):
@@ -370,8 +393,7 @@ async def search_route(
         if vendor_filter:
             try:
                 workflows = (
-                    client.table("workflow_defs")
-                    .select("id, name, description, status")
+                    recent(client.table("workflow_defs").select("id, name, description, status"))
                     .eq("org_id", org_id)
                     .or_(vendor_filter)
                     .limit(12)
@@ -380,6 +402,7 @@ async def search_route(
                 workflows_err = response_error(workflows)
                 if workflows_err and not _is_missing_table_error(workflows_err):
                     logger.warning("search workflow vendor query failed: %s", workflows_err)
+                    unsearched.append("records")
                 for workflow in workflows.data or []:
                     add_result(
                         item_id=str(workflow.get("id") or ""),
@@ -393,14 +416,14 @@ async def search_route(
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("search workflow vendor query failed: %s", exc)
+                unsearched.append("records")
 
         if _entity_type_allowed("connector", requested_types):
             vendor_filter = _or_ilike(["vendor", "type", "name"], vendor)
             if vendor_filter:
                 try:
                     connectors = (
-                        client.table("connectors")
-                        .select("id, name, description, vendor, type, status")
+                        recent(client.table("connectors").select("id, name, description, vendor, type, status"))
                         .eq("org_id", org_id)
                         .or_(vendor_filter)
                         .limit(12)
@@ -409,6 +432,7 @@ async def search_route(
                     connectors_err = response_error(connectors)
                     if connectors_err and not _is_missing_table_error(connectors_err):
                         logger.warning("search connector vendor query failed: %s", connectors_err)
+                        unsearched.append("records")
                     for connector in connectors.data or []:
                         add_result(
                             item_id=str(connector.get("id") or ""),
@@ -422,6 +446,7 @@ async def search_route(
                         )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("search connector vendor query failed: %s", exc)
+                    unsearched.append("records")
 
     department = intent["department"]
     if department and _entity_type_allowed("agent", requested_types):
@@ -429,8 +454,7 @@ async def search_route(
         if dept_filter:
             try:
                 agents = (
-                    client.table("operators")
-                    .select("id, name, description, role, status")
+                    recent(client.table("operators").select("id, name, description, role, status"))
                     .eq("org_id", org_id)
                     .or_(dept_filter)
                     .limit(12)
@@ -439,6 +463,7 @@ async def search_route(
                 agents_err = response_error(agents)
                 if agents_err and not _is_missing_table_error(agents_err):
                     logger.warning("search agent department query failed: %s", agents_err)
+                    unsearched.append("records")
                 for agent in agents.data or []:
                     add_result(
                         item_id=str(agent.get("id") or ""),
@@ -452,12 +477,12 @@ async def search_route(
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("search agent department query failed: %s", exc)
+                unsearched.append("records")
 
     if "active" in query.lower() and _entity_type_allowed("agent", requested_types):
         try:
             agents = (
-                client.table("operators")
-                .select("id, name, description, role, status")
+                recent(client.table("operators").select("id, name, description, role, status"))
                 .eq("org_id", org_id)
                 .eq("status", "active")
                 .limit(12)
@@ -466,6 +491,7 @@ async def search_route(
             agents_err = response_error(agents)
             if agents_err and not _is_missing_table_error(agents_err):
                 logger.warning("search active agents query failed: %s", agents_err)
+                unsearched.append("records")
             for agent in agents.data or []:
                 add_result(
                     item_id=str(agent.get("id") or ""),
@@ -479,6 +505,7 @@ async def search_route(
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("search active agents query failed: %s", exc)
+            unsearched.append("records")
 
     # Keyword fallback across entity tables.
     for workflow in search_table(
@@ -542,15 +569,16 @@ async def search_route(
 
     for run in search_table(
         "workflow_runs",
-        select="id, status, workflow_id, error",
-        columns=["status", "error"],
+        select="id, status, workflow_id, error_message",
+        columns=["status", "error_message"],
+        changed="created_at",
     ):
         add_result(
             item_id=str(run.get("id") or ""),
             entity_type="run",
             title=f"Run {run.get('id')}",
             description=f"Status: {run.get('status') or 'unknown'}",
-            highlight=str(run.get("error") or ""),
+            highlight=str(run.get("error_message") or ""),
             url=f"/runs/{run.get('id')}",
             metadata={"workflow_id": run.get("workflow_id")},
         )
@@ -559,6 +587,7 @@ async def search_route(
         "rag_documents",
         select="id, title, metadata, source_id",
         columns=["title"],
+        changed="document_changed_at",
     ):
         add_result(
             item_id=str(doc.get("id") or ""),
@@ -580,10 +609,12 @@ async def search_route(
             query=query,
             client=client,
             agent={"id": ""},
-            parameters={"rag_top_k": 8},
+            parameters={"rag_top_k": 8, **({"changed_since": since} if since else {})},
             scopes=RetrievalScopes(knowledge=True, org_context=False, agent_memory=False),
             environment_name=environment_name,
         )
+        if knowledge_bundle.metrics.get("fallback") or knowledge_bundle.metrics.get("partial"):
+            unsearched.append("documents")
         for chunk in knowledge_bundle.rag_sources:
             chunk_id = str(chunk.get("id") or chunk.get("source") or "")
             add_result(
@@ -597,7 +628,8 @@ async def search_route(
                 score_boost=min(float(chunk.get("score") or 0.0), 1.0) * 0.35,
             )
     except Exception as exc:  # noqa: BLE001
-        logger.debug("search unified retrieval skipped org_id=%s error=%s", org_id, exc)
+        logger.warning("search unified retrieval skipped org_id=%s error=%s", org_id, type(exc).__name__)
+        unsearched.append("documents")
 
     results.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
     limited_results = results[:50]
@@ -615,6 +647,7 @@ async def search_route(
         "results": limited_results,
         "suggestions": suggestions,
         "totalCount": len(limited_results),
+        "incomplete": bool(unsearched),
     }
 
 

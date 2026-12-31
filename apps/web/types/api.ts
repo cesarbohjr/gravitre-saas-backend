@@ -563,6 +563,8 @@ export interface SearchResponse {
   results: SearchResult[]
   suggestions: string[]
   totalCount: number
+  /** Something couldn't be searched, so results may be missing. */
+  incomplete?: boolean
 }
 
 export interface SearchHistoryItem {
@@ -2018,6 +2020,9 @@ export interface KnowledgeSyncJob {
   chunks_added?: number | null
   error_message?: string | null
   created_at?: string
+  /** Of the pages a finished sync queued, how many aren't indexed. Null when that isn't known: "completed" means only that the pages were read. */
+  indexing?: { waiting: number; failed: number } | null
+  read_problems?: number
 }
 
 export interface KnowledgeSyncJobsResponse {

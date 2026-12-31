@@ -7,13 +7,13 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.connectors.constants import connector_environment_candidates, normalize_environment_name
+from app.connectors.constants import normalize_environment_name
 from app.config import get_settings
 from app.core.logging import get_logger
 from app.rag.embedding import EmbeddingDimensionMismatchError, embed_with_failover
 from app.rag.ingest import chunk_document_text, get_source, replace_chunks_and_embeddings, upsert_document
-from app.rag.access import SHARED_ONLY, DocumentReader, document_reader, embedded_readable, for_an_address, only_readable
-from app.rag.department import resolve_department_id_for_agent, search_limits
+from app.rag.access import DocumentReader, document_reader
+from app.rag.department import resolve_department_id_for_agent
 from app.rag.hybrid_rerank import (
     bm25_rank_rows,
     cross_encoder_enabled,
@@ -26,7 +26,7 @@ from app.rag.hybrid_rerank import (
 from app.ml.learning_to_rank import get_weight_for_org
 from app.ml.source_reliability import RELIABILITY_WEIGHT, apply_reliability_adjustment, fetch_source_reliability_scores
 from app.rag.contextual_enrichment import build_document_synopsis
-from app.rag.retrieval import REACH_EMPTY, REACH_FTS, REACH_FTS_NO_MATCH, REACH_NO_TERMS, REACH_PARTIAL, _resolve_source_ids_for_scope, fetch_bm25_corpus, search_chunks
+from app.rag.retrieval import REACH_FTS, REACH_PARTIAL, build_fts_query, fetch_bm25_corpus, search_chunks, search_chunks_since
 from app.services.model_router import TaskType, get_model_router
 from app.services.rag_outcome_tracking import record_retrieval_outcomes
 from app.services.cache_service import get_cache_service
@@ -80,6 +80,10 @@ class RAGResponse(BaseModel):
     answer: str
     chunks: list[Chunk]
     metrics: dict[str, Any]
+
+
+def _nearest(*, changed_since: str | None, **ask: Any) -> tuple[list[dict[str, Any]], bool]:
+    return search_chunks_since(changed_since, **ask) if changed_since else (search_chunks(**ask), True)
 
 
 class RAGService:
@@ -232,16 +236,22 @@ class RAGService:
                     query,
                 )
             logger.info("rag embedding org_id=%s method=%s", org_id, embedding_method)
-        except EmbeddingDimensionMismatchError as exc:
-            logger.warning("rag dimension mismatch org_id=%s error=%s", org_id, str(exc))
-            keyword_rows, keyword_reach = await run_io(
-                self._keyword_search, org_id, query, top_k=top_k, environment=environment,
+        except Exception as exc:  # noqa: BLE001
+            # Without a question to compare by meaning, look for its words. Finding nothing would read as having nothing.
+            mismatch = isinstance(exc, EmbeddingDimensionMismatchError)
+            logger.warning("rag %s org_id=%s error=%s", "dimension mismatch" if mismatch else "embedding unavailable", org_id, str(exc))
+            corpus, keyword_reach = await run_io(
+                fetch_bm25_corpus, self.settings, org_id, query_text=query, environment_name=environment,
                 source_id=filters.get("source_id"), document_id=filters.get("document_id"),
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
                 reader=reader,
+                changed_since=filters.get("changed_since"),
             )
-            rows = [normalize_chunk_row(row) for row in keyword_rows[:top_k]]
+            # Alone, this returns what has the question's words: other passages would be read as evidence. (A partial search whose
+            # text index also failed ranks a slice instead, and stays marked partial.)
+            keyword_rows = bm25_rank_rows(query, corpus, top_k=top_k) if keyword_reach in {REACH_FTS, REACH_PARTIAL} and build_fts_query(query) else []
+            rows = rrf_merge([], keyword_rows, top_k=top_k)  # Scored by place, as below: a raw word score can be zero for a match.
             return rows, {
                 "top_k": top_k,
                 "semantic_candidates": 0,
@@ -249,27 +259,17 @@ class RAGService:
                 "keyword_reach": keyword_reach,
                 "partial": keyword_reach == REACH_PARTIAL,
                 "reranked": len(rows),
-                "embedding_method": "keyword_fallback_dimension_mismatch",
-                "fallback": "voyage_dimension_mismatch",
-            }
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("rag embedding unavailable org_id=%s error=%s", org_id, str(exc))
-            return [], {
-                "top_k": top_k,
-                "semantic_candidates": 0,
-                "keyword_candidates": 0,
-                "reranked": 0,
-                "embedding_method": "keyword_fallback",
-                "fallback": "embedding_unavailable",
+                "embedding_method": "keyword_fallback_dimension_mismatch" if mismatch else "keyword_fallback",
+                "fallback": "voyage_dimension_mismatch" if mismatch else "embedding_unavailable",
             }
 
         candidate_k = hybrid_candidate_k(self.settings)
         merge_k = candidate_k * 2
         # The vector search and the keyword corpus read are independent blocking
         # reads; run them together off the event loop.
-        semantic_rows, (bm25_corpus, keyword_reach) = await asyncio.gather(
+        (semantic_rows, whole), (bm25_corpus, keyword_reach) = await asyncio.gather(
             run_io(
-                search_chunks,
+                _nearest,
                 settings=self.settings,
                 org_id=org_id,
                 query_embedding=query_embedding,
@@ -280,6 +280,7 @@ class RAGService:
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
                 reader=reader,
+                changed_since=filters.get("changed_since"),
             ),
             run_io(
                 fetch_bm25_corpus,
@@ -296,6 +297,7 @@ class RAGService:
                 department_id=str(department_id) if department_id else None,
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
                 reader=reader,
+                changed_since=filters.get("changed_since"),
             ),
         )
         semantic_rows = [normalize_chunk_row(row) for row in semantic_rows]
@@ -388,7 +390,7 @@ class RAGService:
             # this field exists to stop.
             "keyword_reach": keyword_reach,
             # Some documents this person may read were not searched by their words.
-            "partial": keyword_reach == REACH_PARTIAL,
+            "partial": keyword_reach == REACH_PARTIAL or not whole,
             "reranked": len(reranked),
             "embedding_method": embedding_method,
             "hybrid_candidate_k": candidate_k,
@@ -478,7 +480,8 @@ class RAGService:
             )
         if metrics.get("fallback") == "embedding_unavailable":
             return RAGResponse(
-                answer="RAG is temporarily unavailable because embeddings are not configured.",
+                answer="Search by meaning is unavailable right now. These passages were found by their words."
+                if chunks else "Search by meaning is unavailable right now, and nothing could be found by words.",
                 chunks=chunks,
                 metrics=metrics,
             )
@@ -514,70 +517,6 @@ class RAGService:
             logger.warning("rag answer fallback org_id=%s error=%s", org_id, str(exc))
             answer_text = "I could not generate a model answer right now. Retrieved context is returned for review."
         return RAGResponse(answer=answer_text, chunks=chunks, metrics=metrics)
-
-    def _keyword_search(
-        self, org_id: str, query: str, top_k: int, environment: str, *, source_id: str | None = None,
-        document_id: str | None = None, department_id: str | None = None, agent_id: str | None = None,
-        reader: DocumentReader = SHARED_ONLY,
-    ) -> tuple[list[dict[str, Any]], str]:
-        """Legacy ilike keyword fallback when embeddings are unavailable, limited like the other two searches. With its REACH_* state."""
-        client = get_supabase_client(self.settings)
-        terms = [t for t in query.split() if len(t) > 2][:5]
-        if not terms:
-            return [], REACH_NO_TERMS
-        department_id, agent_id = search_limits(department_id, agent_id)
-        allowed = _resolve_source_ids_for_scope(client, org_id, environment, department_id=department_id, agent_id=agent_id)
-        if allowed is not None and not allowed:
-            return [], REACH_EMPTY
-        named, partial = for_an_address(client, org_id, reader, source_id=source_id, document_id=document_id, among=allowed)
-        or_filters = ",".join(f"content.ilike.%{term}%" for term in terms)
-        search = (
-            client.table("rag_chunks")
-            # Inner join so chunks of archived document versions are excluded, as
-            # rag_search does with d.is_active IS TRUE.
-            .select("id,content,document_id,source_id,chunk_index,created_at,rag_documents!inner(is_active),rag_sources!inner(deleted_at,access)")
-            .eq("org_id", org_id)
-            .in_("environment", connector_environment_candidates(environment))
-            .eq("rag_documents.is_active", True)
-            .is_("rag_sources.deleted_at", "null")
-            .or_(or_filters)
-        )
-        if source_id:
-            search = search.eq("source_id", source_id)
-        if document_id:
-            search = search.eq("document_id", document_id)
-        if allowed is not None:
-            search = search.in_("source_id", allowed)
-        found = embedded_readable(only_readable(search, named, embedded=True).limit(top_k).execute().data or [], reader)
-        doc_ids = sorted({str(row.get("document_id")) for row in found if row.get("document_id")})
-        title_map: dict[str, str] = {}
-        if doc_ids:
-            doc_resp = (
-                client.table("rag_documents")
-                .select("id,title")
-                .eq("org_id", org_id)
-                .in_("id", doc_ids)
-                .limit(len(doc_ids))
-                .execute()
-            )
-            title_map = {str(doc["id"]): str(doc.get("title") or "") for doc in (doc_resp.data or [])}
-        rows = []
-        for row in found:
-            document_id = row.get("document_id")
-            rows.append(
-                {
-                    "id": row.get("id"),
-                    "chunk_id": row.get("id"),
-                    "content": row.get("content"),
-                    "score": 0.4,
-                    "title": title_map.get(str(document_id), ""),
-                    "document_id": document_id,
-                    "source_id": row.get("source_id"),
-                    "document_title": title_map.get(str(document_id), ""),
-                    "chunk_index": row.get("chunk_index") or 0,
-                }
-            )
-        return rows, REACH_PARTIAL if partial else REACH_FTS if rows else REACH_FTS_NO_MATCH
 
     def _rrf_merge(self, semantic_rows: list[dict], keyword_rows: list[dict], top_k: int) -> list[dict]:
         return rrf_merge(semantic_rows, keyword_rows, top_k=top_k)
