@@ -7,7 +7,7 @@
  */
 import { apiFetch, fetcher } from "@/lib/fetcher"
 import { extractApiErrorMessage } from "@/lib/api-error-message"
-import type { IntegrationHealthGrade } from "@/types/api"
+import type { IntegrationHealthGrade, KnowledgeSyncJob } from "@/types/api"
 
 export type EnterpriseSectionId = "command-center" | "workforce" | "cost" | "agent-roi" | "file-storage"
 
@@ -53,7 +53,7 @@ export function movedEnterpriseSectionHref(section: string | null, legacyTab: st
 // Types for /api/enterprise/insights/*
 // ---------------------------------------------------------------------------
 
-export type KnowledgeSourceStatus = "healthy" | "syncing" | "failed" | "paused" | "not_configured" | "never_synced"
+export type KnowledgeSourceStatus = "healthy" | "syncing" | "indexing" | "incomplete" | "synced" | "failed" | "paused" | "not_configured" | "never_synced"
 
 export interface KnowledgeSource {
   connectorId: string
@@ -64,6 +64,12 @@ export interface KnowledgeSource {
   syncConfigured: boolean
   schedule: string
   docs14d: number
+  /** Read, and waiting to be indexed. An earlier version of the page can still be found. */
+  pagesWaiting?: number
+  /** Read, but couldn't be indexed. */
+  pagesFailed?: number
+  /** What the last sync couldn't read: a page, or a whole space or database. */
+  readProblems?: number
   lastSyncAt: string | null
   lastJobStatus: string | null
   lastError: string | null
@@ -256,6 +262,12 @@ export function sourceStatusMeta(status: KnowledgeSourceStatus): {
       return { label: "Healthy", tone: "green", cta: "Sync now" }
     case "syncing":
       return { label: "Syncing", tone: "blue", cta: null }
+    case "indexing":
+      return { label: "Indexing", tone: "blue", cta: "Sync now" }
+    case "incomplete":
+      return { label: "Not all indexed", tone: "amber", cta: "Sync now" }
+    case "synced":
+      return { label: "Synced", tone: "neutral", cta: "Sync now" }
     case "failed":
       return { label: "Failed", tone: "red", cta: "Retry" }
     case "paused":
@@ -265,6 +277,26 @@ export function sourceStatusMeta(status: KnowledgeSourceStatus): {
     default:
       return { label: "Not synced yet", tone: "neutral", cta: "Sync now" }
   }
+}
+
+/** What a finished sync hasn't read or indexed, or null when nothing is left out. An ordinary sync may skip a page it has read before. */
+export function pagesLeftOut(source: Pick<KnowledgeSource, "pagesWaiting" | "pagesFailed" | "readProblems">): string | null {
+  const pages = (n: number) => `${n.toLocaleString()} page${n === 1 ? "" : "s"}`
+  const parts = [
+    source.pagesWaiting ? `${pages(source.pagesWaiting)} waiting to be indexed` : null,
+    source.pagesFailed ? `${pages(source.pagesFailed)} couldn't be indexed (a full sync tries again)` : null,
+    source.readProblems ? `${source.readProblems} problem${source.readProblems === 1 ? "" : "s"} while reading` : null,
+  ].filter(Boolean)
+  return parts.length ? parts.join(", ") : null
+}
+
+/** What to call one sync in the history. "Completed" would read as searchable, and it only means the pages were read. */
+export function syncJobLabel(job: Pick<KnowledgeSyncJob, "status" | "ingest_jobs_queued" | "indexing" | "read_problems">): string | null {
+  if (job.status !== "completed") return null
+  if (job.indexing?.waiting) return "Indexing"
+  if (job.indexing?.failed || job.read_problems) return "Not all indexed"
+  if (!job.ingest_jobs_queued) return "Nothing new"
+  return job.indexing ? "Indexed" : "Pages read"
 }
 
 /** Bar heights for the 14 day chart: zero days get a short red stub, like the design. */

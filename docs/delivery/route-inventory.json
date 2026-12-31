@@ -5135,6 +5135,16 @@
     "name": "scan_workflow_failure_predictions_route"
   },
   {
+    "method": "DELETE",
+    "path": "/api/workflows/{workflow_id}/held-events",
+    "name": "discard_held_events_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/workflows/{workflow_id}/held-events",
+    "name": "held_events_route"
+  },
+  {
     "method": "GET",
     "path": "/api/workflows/{workflow_id}/nodes",
     "name": "list_workflow_nodes_route"
