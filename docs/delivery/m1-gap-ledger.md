@@ -5517,11 +5517,13 @@ The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only
 
 ### For acceptance: one page
 
+Candidate `c692a10e`. The full packet is [below](#m3-certification-packet-for-algo-c692a10e).
+
 | Gate | Evidence for it | Doesn't cover | AI reviewer | Algo |
 |---|---|---|---|---|
-| M3A | [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), each at or under 1.50 (1.38, 1.26, 1.26, 1.36) with no errors; [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216820); [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), [restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | The four machines ran `0cfd142b`, not this build, which has since changed how documents are searched. AMD EPYC 7763 wasn't drawn. Hour-long and split-host load | Accept, on `40c404dd` | Owed |
-| M3B | [Ticket journey, Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216749); [Chat finds documents saved as the app saves them](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52983216820); matched comparison with `f0cc196a`, medians in a quiet workspace: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s, spoken 3.9–4.0 to 1.7–1.8 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this exact build. | Accept, on `40c404dd` | Owed |
-| M3C | [Browser Voice, recorded speech and a slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448671) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model | Accept, on `40c404dd` | Owed |
+| M3A | [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), each at or under 1.50 (1.38, 1.26, 1.26, 1.36) with no errors; [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585494); [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), [restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | The four machines ran `0cfd142b`, not this build: carried over by comparing the code and the work done. AMD EPYC 7763 wasn't drawn. Hour-long and split-host load | Accept, by equivalence only | Owed |
+| M3B | [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585478); [corrected scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); matched comparison with `f0cc196a`: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this build | Accept | Owed |
+| M3C | [Joined typed and spoken journey, Staging and Production](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53031017940); [browser Voice, recorded speech and a slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585481) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model. **A spoken yes often needed repeating, and on the slow connection it had to be typed** | Accept | Owed |
 
 ### 148 of 150 pages opened, and what that found
 
@@ -5561,13 +5563,131 @@ The speed scorecard didn't catch it because it saved its test documents under bo
 
 Who may read a document is decided by the same rule as before; what its tests expect is unchanged, though their fixtures now follow the new rule. New migration: `20261230190000_document_search_environment.sql`, not applied to any managed database; it goes in before this backend. It changes no rows.
 
-**Still open:** Voice always works in Production, whatever the environment switch says, so someone in Staging who speaks gets production documents they may read. The same goes for research, decision support, the older answer route and the comparison turn that's off by default. Passing the environment through Voice also decides where its actions run, so it's separate work.
+**Fixed in `c692a10e`** ([packet](#m3-certification-packet-for-algo-c692a10e)). **Open when this was written:** Voice always worked in Production, whatever the environment switch said, so someone in Staging who speaks gets production documents they may read. The same goes for research, decision support, the older answer route and the comparison turn that's off by default. Passing the environment through Voice also decides where its actions run, so it's separate work.
 
 **What this means for M3:** M3B shouldn't be accepted on `5c6839c1` alone. The candidate should move to a build with this fix once its checks and the scorecard pass. The four-machine result isn't being run again.
 
 AI code review 169 rejected the first version, for the shared instant answers, the missing hand-offs, tests that didn't prove them, and this entry's wording. Review 170 accepted the corrected one. That isn't Algo's acceptance.
 
+### M3 certification packet for Algo: `c692a10e`
+
+**Candidate:** `c692a10e27e18f5719e097b085ae0e0ab9fb5541`, tree `af77537e5aec046b53c9d6afb15dd69d790ae7ee`. It is `40c404dd` plus one fix, Voice and Chat staying in the chosen environment, and nothing else. Synthetic only. **M3A, M3B and M3C are not certified: Algo's acceptance is owed.** The later expansion work on `development` isn't in it.
+
+`development` was only moved forward, never rewritten. One commit set the tree to the candidate so the free checks could run on it, and the next put the expansion work back, with the same fix.
+
+#### Gate by gate
+
+| Check | Ran on | Result | Why it counts for the candidate |
+|---|---|---|---|
+| [Static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585490), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585477), [complete backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585494), [website](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585492) | `c692a10e` | Passed | The candidate itself |
+| [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585478): recovery, reconnect, denial, revoked, unavailable, timeout, cancel, partial, goal-partial, outsider, customer, 20 normal runs, sync, same | `c692a10e` | 14 of 15 passed; `joined` failed in its own setup | The candidate itself |
+| [Voice to Web, `joined`](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53031017940), with the environment journey | `7cf369ae`: the candidate with that setup corrected | Passed, 25 of 25: 18 in the joined journey, 7 for the environments | Only that setup file and the workflow's job list differ |
+| [Browser Voice](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585481): talk, opening, interruptions, recorded speech, timing | `c692a10e` | Passed | The candidate itself |
+| [Speed scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496) | `c692a10e` | Passed, with one stall, below | The candidate itself |
+| [Restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), [deletion and restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | `76034a1c` | Passed | Credited, not rerun. The fix changes no run queue, worker, billing, migration or recovery code. Of what they use, it adds an environment check to approving a queued chat write, passes the environment to workflow agent steps, and changes Chat, which the two-server test asks one question. **Rollback is only partly covered:** the new environment marks weren't part of that run (see the release notes below). Crash recovery, approval and Chat ran again on the candidate in Voice to Web |
+| [Phone approvals and journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52990146992), [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52990146930) (second try) | `40c404dd` | Passed | Credited, not rerun. The website differs in two Voice files that open the connection. No page, style or approval screen changed |
+| [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), quiet page beside a busy workspace, limit 1.50 | `0cfd142b` | Passed: 1.3824, 1.2609, 1.2593, 1.3600, no errors | By equivalence, below. **Not a result for this exact build** |
+
+**Why `joined` failed the first time.** Its first 18 checks passed, including one change, one receipt and one charge. The new part then prepared a second Goal for the same stand-in ticket, which the first part had already closed, so Core refused: "The selected ticket already has the target status". That refusal is right and is unchanged. The setup now opens the ticket first and checks that it is open. The whole journey passed locally in CI's order, 25 of 25, before the hosted rerun, and only `joined` was run again.
+
+#### Voice and Chat stay in the chosen environment
+
+Voice always worked in Production, whatever the environment switch said. So did parts of typed Chat.
+
+| Rule | Proof |
+|---|---|
+| Documents, connected tools, plans, approvals and runs use the environment the person picked, typed or spoken | Journey, with a different document in each environment; each read path run as a Staging turn |
+| What waits for a yes keeps its environment, and only a yes given there can run it. Unmarked older work counts as Production | Journey: a spoken yes, a typed yes and the button, each from Production on Staging work. Nothing started |
+| A Staging run can't be approved from Production | Journey |
+| Back in Staging, it is asked again and starts once: one run, one checked change, one receipt, one charge | Journey |
+| An open Voice conversation keeps the environment it was opened in when the switch moves, and a reconnect checks again | Journey for the open conversation; the check after a dropped connection by tests only |
+| Notes about finished work, stopped answers, instant answers, run lists and assignments don't cross over either. An approved assignment is sent only from the environment it was made in | Tests in both directions |
+| An older server without Staging Voice is refused by the website, not used silently as Production | Website test |
+
+AI code reviews 187 to 190 each found a real gap, and each was fixed. 191 and 192 accepted the last changes. That isn't Algo's acceptance.
+
+**The AI evidence reviewer** (fifth look) accepts M3A by equivalence only, M3B, and M3C, as synthetic engineering, after correcting this packet. That isn't Algo's acceptance either.
+
+#### M3A: does the four-machine result carry over?
+
+| Part of that workload | Changed since `0cfd142b`? |
+|---|---|
+| Goal progress, Runs and Goals pages; the run queue, its turns and retries; the worker; billing | No. The agent jobs file changed, but only where an approved assignment is sent, which that load doesn't do |
+| Approvals page | Each queued chat request now shows its own environment. No database call added |
+| Approving a run | One comparison in memory, only for queued chat writes, which that load doesn't make |
+| Running a workflow | Agent steps are told their environment. No database call added |
+| The Chats beside them, 25 a minute and 50 in the scored burst, searching documents | Yes, and the work grew slightly: a simple question and a Goal status make one more database call than on `0cfd142b`. Search treats `production` and `default` as one place, and the environment is carried through. That load saved its documents under both names, so its Chats already searched and found them |
+
+Work per answer, from the scorecards, median alone and busy:
+
+| | `0cfd142b` | `f210f492` | `c692a10e` |
+|---|---|---|---|
+| Database calls: simple question | 119 / 119 | 119 / 120 | 120 / 120 |
+| Database calls: Goal and documents | 137 / 141 | 138 / 141 | 138 / 141 |
+| Database calls: Goal status | 47 / 47 | 47 / 47 | 48 / 48 |
+| Database time, alone, s: the same three | 0.207, 0.233, 0.071 | 0.180, 0.208, 0.066 | 0.167, 0.195, 0.058 |
+| Model calls: the same three | 4, 4, 1 | 4, 4, 1 | 4, 4, 1 |
+
+**What this can't show:** the timing of this exact build on those machines; the database's plan for the new environment condition under that load; the AMD EPYC 7763, which missed before and wasn't drawn. Longer turns that aren't scored were 1.55 to 2.11. Earlier misses stay in this ledger.
+
+**For Algo:** accept M3A by equivalence, or say it isn't enough. If it isn't, Cesar decides between accepting the result as measured on `0cfd142b`, and one more run of the same four-machine test on this build, on the same free runners. The 1.50 limit doesn't change either way.
+
+#### Speed on the candidate
+
+Medians in seconds, alone and beside a busy workspace, with stand-ins, one machine each:
+
+| | `f210f492` | `c692a10e` |
+|---|---|---|
+| Goal status, first words | 0.083 / 0.125 | 0.073 / 0.088 |
+| Goal and documents, first words | 0.082 / 0.160 | 0.076 / 0.159 |
+| Goal and documents, complete | 2.085 / 2.263 | 2.063 / 2.259 |
+| Simple question, complete | 2.109 / 2.240 | 2.089 / 2.239 |
+| Spoken Goal question, first sound | 0.073 / 0.106 | 0.063 / 0.087 |
+| Spoken plan | 2.315 / 2.436 | 2.290 / 2.378 |
+| Approval to first action | 0.075 / 0.111 | 0.069 / 0.065 |
+
+- **One stall beside the busy workspace.** Six of 60 typed answers took over 1.3 times their usual time. The worst took 5.9 s to its first words and 8.3 s in all. All 60 were good and none timed out. In that phase, starting runs also stalled (p95 1.24 s and p99 5.8 s, against 0.27 and 0.34 before), while 8,050 page reads mostly stayed fast (p95 0.069 s, worst 0.65 s against 0.26). Starting a run is code this fix doesn't change, and the slow answers made the usual number of database calls. That suggests writes waited and reads mostly didn't, as a pause in that machine's disk would cause and as seen once before on `f0cc196a`. Neither is timed here, so **the cause isn't proved**. It isn't being rerun for a better number.
+- **One slow spoken answer with nothing else running.** The whole spoken answer took up to 3.64 s, p95 2.59 against 1.70 on `f210f492`; its first sound was not late. The cause isn't known.
+- **The proposed limits, which aren't approved:** "1.5 times alone beside a busy workspace" is missed at p95 by Goal and documents, first words (0.614 s, 7.4 times) and whole answer (3.637 s against 2.099, 1.73 times; it was 1.10 on `f210f492`), by Goal status first words (1.88) and by spoken first sound (1.52). One answer was over the proposed 5 s and 8 s times, though p95 is within them. The approved 1.50 limit is the page measure above.
+- **Browser Voice was slower than on `76034a1c`.** From final words to sound: 359 ms alone and 576 ms busy, against 258 and 396. Typed with Voice open: 439 and 839 ms, against 312 and 519. Typed Chat with Voice off, the stand-in speech service and the browser's own playback start slowed too, and the scorecard on another machine mostly didn't, so a slower machine is likely; the processor isn't recorded. Beside a busy workspace, both are over 500 ms.
+- An interruption silenced the page in 70 ms (p95 79, worst 110, 30 tries), simulated client.
+
+#### M3B: which number is which
+
+| Kind | Build | Result |
+|---|---|---|
+| Matched improvement on the named M3A build, same machine and load | `44334de0` against `f0cc196a` | Goal status, first words: 4.4 to 4.9 s, now 0.08 to 0.10. Goal and documents, first words: 3.8 to 3.9 s, now 0.08 to 0.10; whole answer 4.3 to 4.4 s, now 2.1 to 2.2. Simple questions and approved work: no faster |
+| Current scorecard, documents saved only where the app saves them | `c692a10e` | The table above. Documents were found by meaning and by words, and the restricted one only by the person allowed to read it |
+| First useful answer, then the rest | `c692a10e` | The Goal's status comes first, at 0.08 s, and is an answer in itself. The documents part arrives at about 1.5 s. The turn isn't shown as finished until it does |
+| Whose time it is | `c692a10e` | Of a 2.06 s answer, 1.80 s is the stand-in models' fixed delay and 0.20 s is Gravitre's database time; some of it overlaps. Real model times are unknown until after deployment |
+
+#### Safety on the candidate
+
+No action started without a clear yes in the right environment. The person who asked couldn't approve. Nobody was told it was done before the result was checked. Asking and approving again changed nothing. A crash after the change, a lost connection and a silent app led to no second change, receipt or charge. Revoked people, outsiders and other customers were refused. No threshold or permission rule was loosened, and Core's refusals are unchanged. One existing test line was adjusted: a check that a list filter was used exactly once now accepts a second one, because runs are also filtered by environment, which has its own test.
+
+#### Every remaining issue
+
+| Issue | Where it goes |
+|---|---|
+| **A spoken yes is often not taken the first time** ([recorded speech](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585481)). The free recogniser writes "Yes," with a comma, and only a bare yes counts. Clean speech needed two tries and noisy speech three. On the slow connection three failed and the yes was typed. It fails safely: nothing started early, and one run started each time | **Open, for Cesar:** accept "Yes," with a comma? Recommended. How production's recogniser writes it isn't known |
+| Phone calls have no environment switch and stay in Production. Requests from MCP tools don't record an environment | Recorded limits |
+| "What changed?", platform health and analytics counts cover the whole workspace, both environments. Workflow drafts, charts and documents made in Chat are labelled Production. The revenue card always reads Production. Assignment lists show both | Recorded limits; no approved work crosses |
+| An address or channel confirmed in one environment can be suggested in the other, and must be confirmed again | Recorded limit |
+| Notes about finished work are replaced when you work in the other environment. If the same question was just asked there and the stream drops, the page could show that answer | Recorded limits |
+| Agent steps in Staging workflow runs now use Staging connections. A Staging run that relied on Production's will stop | Release note |
+| A Staging write already waiting at release has no mark and counts as Production | Release note: cancel it and prepare it again |
+| A run started by an event passes no environment to its tools | Expansion work, after M3 |
+| The server goes out before or with the website | Release note |
+| An older server, after a rollback, ignores the environment marks, so Staging work left waiting could be approved and run as Production | Release note: cancel waiting Staging work before a rollback. Not tested |
+| Migrations not applied to any managed database, `20261230190000_document_search_environment.sql` among them | Release note: they go in before this backend |
+| People testing with screen readers; the signed Desktop app | **NOT RUN / NOT PASSED** |
+| First meaningful audio at 500 ms, interruption at 300 ms, plan at 5 s, on real devices and providers | **NOT RUN / NOT PASSED**, after deployment |
+| Load for an hour and across hosts | **DEFERRED / NOT PASSED** |
+| 43-finding register, Glean and Workato, production, packaging | Separate scopes. No finding was closed here |
+
 ### The candidate with that fix: `40c404dd`
+
+**Replaced by `c692a10e`, [above](#m3-certification-packet-for-algo-c692a10e).**
 
 **Candidate now:** `40c404dd94801bcbd78bd9f235833eb19e782599`, tree `0cd2b5abdb43f6b45221028368ea24ab52420638`. It replaces `5c6839c1`. Its application code and migrations are the same as `f210f492` and `76034a1c`; those three differ only in one server test, one browser test and the first line of six workflows. Synthetic only. **M3A, M3B and M3C are not certified: Algo's acceptance is owed**, and the AI evidence reviewer's acceptance above was for `5c6839c1`.
 
@@ -5604,6 +5724,10 @@ A slower machine is the likely reason. The rows that search no documents slowed 
 **The AI evidence reviewer accepts M3A, M3B and M3C on `40c404dd` as synthetic engineering** (fourth look), after correcting this entry. That isn't Algo's acceptance.
 
 **Voice on `76034a1c`:** the same Goal question by voice reached sound in 258 ms alone (p95 281) and 396 ms beside a busy workspace (p95 460), counted from the final words, with stand-ins and a simulated microphone. Typed with Voice open it took 312 ms and 519 ms, the second over the 500 ms goal. In the noisy recording, "Yes, uh" and "Yeah, so" were sent to a model the stand-in has no answer for: nothing started, Gravitre asked again, and a plain "Yes" started one run. What a real model would decide there isn't shown. An interruption silenced the page in 70 ms (p95 81, 30 tries), simulated client. On a real device both goals stay **NOT RUN / NOT PASSED**.
+
+### Expansion work, paused until M3 is accepted
+
+It stays on `development`. Its last build before the pause, `ae030038`, passed the six checks it started: [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53006110335) · [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53006110332) · [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53006110291) · [website](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53006110227) · [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53006110259) · [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53006110212). `development` has since added the M3 environment fix; the two together have only been tested locally, so their hosted checks are owed when the expansion resumes.
 
 ### Glean and Workato benchmark: criteria, and where Gravitre is today
 
