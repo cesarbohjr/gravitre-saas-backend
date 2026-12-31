@@ -134,7 +134,7 @@ class KnowledgeGraphService:
         the same time (each was a separate classification call in front of the
         reply). Concurrent askers share one lookup and the answer is reused for
         ENTITY_IDENTIFY_TTL_S. Keyed by org, so nothing crosses tenants; an
-        error or an unknown answer is not kept.
+        error or an answer that can't be read is not kept.
         """
         key = (str(org_id), question, id(client))
         now = time.monotonic()
@@ -155,7 +155,7 @@ class KnowledgeGraphService:
             if _entity_identify_inflight.get(loop_key) is task:
                 _entity_identify_inflight.pop(loop_key, None)
         if result.get("resolution") == "llm" and result.get("entity_type") == "unknown":
-            return dict(result)  # possibly a failed call; ask again next time
+            return dict(result)  # The call failed or made no sense; ask again next time.
         if len(_entity_identify_cache) >= _ENTITY_IDENTIFY_MAX:
             _entity_identify_cache.clear()
         _entity_identify_cache[key] = (time.monotonic() + ENTITY_IDENTIFY_TTL_S, dict(result))
@@ -181,6 +181,9 @@ class KnowledgeGraphService:
                 "resolution": "org_knowledge_nodes",
             }
 
+        if await run_io(self._nothing_to_look_up, org_id, client):
+            return {"entity_type": "unknown", "entity_id": "unknown", "display_name": "", "resolution": "nothing_to_look_up"}
+
         router = get_model_router()
         prompt = (
             "Identify the primary business entity referenced in the question. "
@@ -192,6 +195,7 @@ class KnowledgeGraphService:
         )
         entity_type = "unknown"
         entity_id = "unknown"
+        resolution = "llm"
         try:
             response = await router.complete(
                 TaskType.CLASSIFICATION,
@@ -207,14 +211,30 @@ class KnowledgeGraphService:
                 parsed = json.loads(match.group(0))
                 entity_type = str(parsed.get("entity_type") or "unknown")
                 entity_id = str(parsed.get("entity_id") or "unknown")
+                if entity_type == "unknown":
+                    resolution = "llm_unknown"  # It answered: there's none.
         except Exception as exc:  # noqa: BLE001
             logger.warning("knowledge_graph_entity_identify_failed org_id=%s error=%s", org_id, exc)
         return {
             "entity_type": entity_type,
             "entity_id": entity_id,
             "display_name": "",
-            "resolution": "llm",
+            "resolution": resolution,
         }
+
+    @staticmethod
+    def _nothing_to_look_up(org_id: str, client: Any) -> bool:
+        """No relationship and no waiting suggestion: whatever the model named, both lookups after it would find nothing.
+        A new workspace is like this. If that can't be read, ask the model as before."""
+        try:
+            related = client.table("org_entity_relationships").select("source_entity_id").eq("org_id", org_id).limit(1).execute()
+            if related.data != []:
+                return False
+            waiting = client.table("optimization_suggestions").select("id").eq("org_id", org_id).eq("status", "pending_review").limit(1).execute()
+            return waiting.data == []
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("knowledge_graph_empty_check_failed org_id=%s error=%s", org_id, type(exc).__name__)
+            return False
 
     async def answer_business_question(
         self,
