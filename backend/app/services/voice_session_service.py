@@ -18,6 +18,7 @@ from typing import Any
 from app.config import Settings
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.spoken_ids import follows_a_record, spoken_record_numbers
 from app.services.pipecat_voice.spoken_formatting import split_sentence_chunks
 from app.services.tier1_voice_service import (
     VoiceProviderError,
@@ -373,6 +374,8 @@ _DIGIT_WORD_RUN = re.compile(
 
 def _collapse_digit_word_runs(text: str) -> str:
     def _replace(match: re.Match[str]) -> str:
+        if follows_a_record(text[: match.start()]):  # "Tickets one two three" are three; "ticket one oh four two one more thing" isn't 10421.
+            return match.group(0)
         digits: list[str] = []
         for token in match.group(0).split():
             mapped = _DIGIT_WORDS.get(token.lower())
@@ -388,7 +391,7 @@ def reconstitute_spoken_identity_fields(text: str) -> str:
     """Recover RFC emails and digit-word runs from ASR before planning.
 
     Does not invent identities. Email rewrite requires ``email … at … dot …``.
-    Digit-word collapse requires three or more consecutive number words.
+    Digit-word collapse requires three or more consecutive number words, or a word naming a record first (spoken_ids).
     """
     if not text:
         return text
@@ -404,7 +407,7 @@ def reconstitute_spoken_identity_fields(text: str) -> str:
             return f"email {local}@{domain}"
 
         rewritten = _SPOKEN_EMAIL.sub(_replace_email, rewritten)
-    return _collapse_digit_word_runs(rewritten)
+    return _collapse_digit_word_runs(spoken_record_numbers(rewritten))
 
 
 async def stream_voice_turn_events(

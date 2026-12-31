@@ -17,7 +17,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
     InterimTranscriptionFrame,
+    InterruptionFrame,
     LLMContextFrame,
     OutputTransportMessageUrgentFrame,
     ProposedUserStartedSpeakingFrame,
@@ -46,16 +48,18 @@ from pipecat.utils.base_object import BaseObject
 
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
 from app.services import chat_turn_cancel_service
+from app.services.pipecat_voice.backchannel_turn_strategy import BackchannelAwareUserTurnStartStrategy
 from app.services.pipecat_voice.cognitive_llm import (
     VOICE_NO_VOLUNTEERED_DATA_NOTE,
     GravitreCognitiveLLMService,
 )
+from app.services.pipecat_voice.interrupt_reporter import ElevenLabsInterruptReporter
 from app.services.pipecat_voice.llm_context_utils import bind_turn_words, messages_from_context, turn_from_context
 from app.services.pipecat_voice.speculative_generation import (
     SpeculativeGenerationCoordinator,
 )
 from app.services.pipecat_voice.speculative_prefetch import SpeculativePrefetchProcessor
-from app.services.pipecat_voice.text_turn_kick import TextTurnKickProcessor
+from app.services.pipecat_voice.text_turn_kick import TextTurnKickProcessor, TypedTextStopStrategy
 from app.services.pipecat_voice.utterance_gate import (
     UtteranceGateProcessor,
     average_word_confidence,
@@ -129,7 +133,7 @@ class _Brain:
         return _stream()
 
 
-def _pipeline(conv: str) -> tuple[Pipeline, GravitreCognitiveLLMService]:
+def _pipeline(conv: str, session: Any = None) -> tuple[Pipeline, GravitreCognitiveLLMService]:
     llm = GravitreCognitiveLLMService(app_settings=SETTINGS, org_id=ORG, user_id=USER, conversation_id=conv)
     llm._persist_completed_voice_turn = lambda **_k: (None, None)  # type: ignore[method-assign]
     params: dict[str, Any] = {
@@ -141,8 +145,13 @@ def _pipeline(conv: str) -> tuple[Pipeline, GravitreCognitiveLLMService]:
         params["empty_user_turn"] = None
     user_agg, _assistant_agg = LLMContextAggregatorPair(LLMContext(), user_params=LLMUserAggregatorParams(**params))
     bind_turn_words(user_agg)
+    after: list[Any] = []
+    if session is not None:  # The stage that ends a reply somebody talks over.
+        after = [ElevenLabsInterruptReporter(settings=SETTINGS, voice_session=session)]
+        llm._interrupt_reporter = after[0]
+        llm._voice_session = lambda: session  # type: ignore[method-assign]
     pipeline = Pipeline(
-        [UtteranceGateProcessor(app_settings=SETTINGS, org_id=ORG), TextTurnKickProcessor(), user_agg, llm]
+        [UtteranceGateProcessor(app_settings=SETTINGS, org_id=ORG), TextTurnKickProcessor(), user_agg, llm, *after]
     )
     return pipeline, llm
 
@@ -393,11 +402,9 @@ def _flux(text: str) -> TranscriptionFrame:
     return TranscriptionFrame(text=text, user_id="flux", timestamp="", finalized=True)
 
 
-async def _asked(frames: list[Any], *, session: Any = None, before: Any = None, told: list[dict] | None = None) -> list[str]:
+async def _asked(frames: list[Any], *, session: Any = None, before: Any = None, told: list[dict] | None = None,
+                 cut: list[Any] | None = None) -> list[str]:
     """What the brain was asked, one entry a turn, with the turn strategies the product uses."""
-    from app.services.pipecat_voice.backchannel_turn_strategy import BackchannelAwareUserTurnStartStrategy
-    from app.services.pipecat_voice.text_turn_kick import TypedTextStopStrategy
-
     brain, start = _Brain(), BackchannelAwareUserTurnStartStrategy(gravitre_settings=SETTINGS, voice_session=session)
     with (patch(f"{__name__}.ExternalUserTurnStopStrategy", TypedTextStopStrategy),
           patch(f"{__name__}.ExternalUserTurnStartStrategy", lambda: start)):
@@ -410,6 +417,8 @@ async def _asked(frames: list[Any], *, session: Any = None, before: Any = None, 
         down, _up = await run_test(pipeline, frames_to_send=[SleepFrame(sleep=0.05), *frames, SleepFrame(sleep=TURN_SETTLE_S)])
     if told is not None:
         told += [f.message for f in down if isinstance(f, OutputTransportMessageUrgentFrame) and str(f.message.get("type")).startswith("assistant_turn.")]
+    if cut is not None:
+        cut += [f for f in down if isinstance(f, InterruptionFrame)]
     return [str(c["query"]) for c in brain.calls]
 
 
@@ -417,6 +426,79 @@ async def _asked(frames: list[Any], *, session: Any = None, before: Any = None, 
 async def test_lines_typed_together_are_each_answered(db: FakeSupabase) -> None:
     asked = await _asked([_typed("What is waiting for me?"), _typed("Which tickets are late?"), SleepFrame(sleep=0.3), _typed("Who is on call today?")])
     assert asked == ["What is waiting for me?", "Which tickets are late?", "Who is on call today?"]
+
+
+@pytest.mark.asyncio
+async def test_someone_who_cut_in_can_cut_in_again(db: FakeSupabase) -> None:
+    """The final words cut the assistant off while the end of their turn is right behind them. Both must arrive."""
+    def cut_in(words: str) -> list[Any]:
+        return [BotStartedSpeakingFrame(), SleepFrame(sleep=0.05), ProposedUserStartedSpeakingFrame(), SleepFrame(sleep=0.05),
+                InterimTranscriptionFrame(text=words, user_id="flux", timestamp=""), SleepFrame(sleep=0.05),
+                _flux(words), ProposedUserStoppedSpeakingFrame(), SleepFrame(sleep=0.3)]
+
+    cut: list[Any] = []
+    assert await _asked([*cut_in("Yes start it"), *cut_in("Use Tuesday")], session=VoicePipelineSession(), cut=cut) == ["Yes start it", "Use Tuesday"]
+    assert len(cut) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("stalls", "first", "then", "answered"), [
+    (0.0, "Yes start it", None, ["Yes start it"]),
+    (0.7, "Yes start it", None, ["Yes start it"]),
+    (0.3, "Yes start it", "and tell Sam please", ["Yes start it", "tell Sam"]),
+    (0.3, "Yes go ahead", "send it", ["send it"]),
+    (0.3, "cancel it", "Which tickets need me?", ["Which tickets need me?"]),
+])
+async def test_cutting_in_ends_the_old_reply_and_never_the_new_turn(
+    db: FakeSupabase, stalls: float, first: str, then: str | None, answered: list[str]) -> None:
+    """The new turn starts on the same instant the old reply is cut off. The stop must reach the old one only, even when it is handled
+    late, and what they said isn't lost when they speak again before that."""
+    session, works, late = VoicePipelineSession(), [], asyncio.Event()
+    bind = session.bind_turn_work
+    session.bind_turn_work = lambda work: (works.append(work), bind(work))  # type: ignore[method-assign]
+
+    class _Slow(_Brain):
+        def execute_task_streaming(self, **kwargs: Any):
+            first, inner = not self.calls, super().execute_task_streaming(**kwargs)
+
+            async def _stream():
+                async for event in inner:
+                    yield event
+                    if first:
+                        await late.wait()  # Still being answered when they cut in.
+            return _stream()
+
+    with (patch(f"{__name__}.ExternalUserTurnStopStrategy", TypedTextStopStrategy),
+          patch(f"{__name__}.ExternalUserTurnStartStrategy", lambda: BackchannelAwareUserTurnStartStrategy(gravitre_settings=SETTINGS, voice_session=session))):
+        pipeline, llm = _pipeline(str(uuid.uuid4()), session)
+    handle = llm._interrupt_reporter._process
+
+    async def _late(frame: Any, direction: FrameDirection) -> None:
+        if isinstance(frame, InterruptionFrame) and direction == FrameDirection.DOWNSTREAM:
+            await asyncio.sleep(stalls)
+        await handle(frame, direction)
+
+    llm._interrupt_reporter._process = _late
+    more = [SleepFrame(sleep=0.1), ProposedUserStartedSpeakingFrame(), SleepFrame(sleep=0.05), InterimTranscriptionFrame(text=then, user_id="flux", timestamp=""),
+            SleepFrame(sleep=0.05), _flux(then), ProposedUserStoppedSpeakingFrame()] if then else []
+    checked: list[str] = []
+
+    async def _which_draft(text: str) -> None:
+        checked.append(text)
+
+    llm._approval_expectation_for_yes = _which_draft  # type: ignore[method-assign]
+    brain = _Slow()
+    with patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=brain):
+        await run_test(pipeline, frames_to_send=[
+            SleepFrame(sleep=0.05), _typed("Which tickets are late?"), SleepFrame(sleep=0.4),
+            ProposedUserStartedSpeakingFrame(), SleepFrame(sleep=0.05), InterimTranscriptionFrame(text=first, user_id="flux", timestamp=""),
+            SleepFrame(sleep=0.05), _flux(first), ProposedUserStoppedSpeakingFrame(), *more, SleepFrame(sleep=TURN_SETTLE_S + 2 * stalls)])
+    last = str(brain.calls[-1]["query"])
+    assert all(words in last for words in answered) and "cancel" not in last
+    # A go-ahead is always tied to the draft they heard, also after one that was cut off.
+    if then:
+        assert checked == (["send it"] if then == "send it" else [])
+    assert [work.cancelled for work in works] == [True, False]
 
 
 @pytest.mark.asyncio
@@ -488,3 +570,18 @@ def test_a_turn_answers_the_words_it_was_started_for() -> None:
     assert turn_from_context(LLMContext([first, second]), "Two?") == ("Two?", [first])
     assert turn_from_context(LLMContext([first, second, reply]), "Two?") == ("Two?", [first, reply])
     assert turn_from_context(LLMContext([first, reply]), None) == ("", [first, reply])
+
+
+@pytest.mark.parametrize("words", ["yes", "send it", "yes send the email", "Yes, please send the email.", "looks good, send it", "go ahead", "looks good send it",
+                                   "approve it", "confirm", "yes start it", "ok do it", "sure, go ahead", "Yes, how is my goal?", "email Sarah the deck", "no"])
+def test_whatever_can_approve_a_draft_is_tied_to_the_one_they_heard(words: str) -> None:
+    """If the approval rules would accept the words, Voice must first check which draft was read back."""
+    from app.services.pipecat_voice.cognitive_llm import says_go_ahead
+    from app.services.spoken_write_approval import classify_spoken_write_approval
+
+    draft = {"pending_task": {"type": "connector_write", "status": "awaiting_confirm", "params": {
+        "integration": "slack", "action": "chat.post_message", "approval_action_id": "draft-2", "pending_action_id": "draft-2"}}}
+    accepted = classify_spoken_write_approval(words, task_state=draft)
+    if accepted.invoke_allowed or accepted.decision == "confirm":
+        assert says_go_ahead(words)
+    assert says_go_ahead(words) == (words not in {"yes start it", "Yes, how is my goal?", "email Sarah the deck", "no"})

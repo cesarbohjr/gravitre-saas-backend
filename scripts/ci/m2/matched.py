@@ -93,6 +93,10 @@ def matched(times: int) -> None:
         person("type", j.ASK)  # Once before the clock, so no way of asking pays for a cold start.
         person("type", THANKS)  # Straight after it, while that one is being answered: each keeps its own answer.
         wait("both to be answered", 60, lambda: all(len(kept(text)) == 1 for text in (THANKS, THANKED)))
+        # The first timed question must not talk over the second answer. While Voice is still on the first, that line goes to Chat and is only
+        # read. Otherwise it is heard, a moment after it is saved. So wait until nothing has sounded for three seconds.
+        saved = time.time()
+        wait("both answers to be over", 60, lambda: time.time() - saved > 3 and quiet() and live()["now"] - live()["heard"][-1]["to"] > 3000)
         for when in ("alone", "beside_busy"):
             if when == "beside_busy":
                 busy = j.busy_work(loud, 34 * times + 15)  # An answer is heard out before the next question, about 13 s.
@@ -127,11 +131,26 @@ def matched(times: int) -> None:
                                              for leg in ("read_ms", "heard_ms") if way != "typed" or leg == "read_ms"} for way in WAYS}
                                 for when in ("alone", "beside_busy")}
     j.EVIDENCE["asked"], j.EVIDENCE["busy"], j.EVIDENCE["targets_ms"] = asked, still, {"useful_sound_p50": 500}
-    j.EVIDENCE["limits"] = ["Speech to words is a stand-in, so recognition and its accuracy are not measured.",
+    # Where each turn's time went, from the record the app itself keeps of every Voice turn. Its clock starts at the last word still being
+    # recognised when they speak, and at the typed line when they type, so the two aren't compared with each other or with timings_ms.
+    turns = {}
+    for row in j.rows("SELECT metadata, extract(epoch FROM created_at)*1000 AS at FROM audit_events WHERE action='runtime.turn_latency.critical_path'"
+                      " AND resource_id=%s AND metadata->>'voice_transport'='pipecat_duplex' ORDER BY created_at", conversation):
+        last = next((a for a in reversed(asked) if a["at"] < float(row["at"])), None)
+        if last and last["way"] != "typed":
+            turns.setdefault((last["when"], last["way"]), []).append(row["metadata"])
+    column = lambda records, part: {name: {k: v for k, v in spread([r[part][name] for r in records if name in r[part]]).items() if k != "all"}  # noqa: E731
+                                    for name in dict.fromkeys(n for r in records for n in r[part]) if not name.startswith("brain.")}
+    j.EVIDENCE["stages_ms"] = {f"{when}, {way}": {"reached_after": column(records, "waterfall"), "took": column(records, "stage_durations_ms")}
+                               for (when, way), records in turns.items()}
+    j.EVIDENCE["limits"] = ["stages_ms starts at the last interim words of a spoken turn, so it includes the stand-in recogniser's own delay, and at the typed line of a typed one. Don't compare them with each other or with timings_ms.",
+                            "Speech to words is a stand-in, so recognition and its accuracy are not measured.",
                             "The model and the speech are stand-ins, and sound is measured where the page hands it to the machine. Not a device or provider result."]
     j.save()
     print(json.dumps({when: {way: {leg: {k: v for k, v in got.items() if k != "all"} for leg, got in legs.items()} for way, legs in ways.items()}
                       for when, ways in j.EVIDENCE["timings_ms"].items()}, indent=1), flush=True)
+    print(json.dumps({who: {name: [v["p50"], v["p95"], v["samples"]] for name, v in got["reached_after"].items()} for who, got in j.EVIDENCE["stages_ms"].items()}, indent=1), flush=True)
+    j.check("every_voice_turn_says_where_its_time_went", len(turns) == 4 and all(len(records) == times for records in turns.values()), {str(k): len(v) for k, v in turns.items()})
     j.check("every_question_was_answered_in_every_way", len(asked) == 6 * times and all(
         a["read_ms"] is not None and (a["way"] == "typed" or a["heard_ms"] is not None) for a in asked), asked)
     j.check("the_workspace_was_busy_throughout", all(lane.last_due >= over for lane in busy), still)

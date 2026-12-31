@@ -350,6 +350,12 @@ export function AddDataSourceModal({ open, onClose, onCreate, creating, initialT
                 })}
               </div>
             )}
+            <p className="text-sm text-muted-foreground">
+              Have a file instead?{" "}
+              <Link href="/intelligence/data" className="font-medium text-primary hover:underline" onClick={resetAndClose}>
+                Upload it under Intelligence, Data
+              </Link>
+            </p>
           </div>
         )}
 

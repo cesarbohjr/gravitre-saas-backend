@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from app.data import connection_service
@@ -81,3 +82,73 @@ async def test_a_kind_said_to_be_available_is_really_contacted(type_id: str, mon
     else:
         await run_connection_test(type_id, _filled(type_id), client=object(), org_id="o1")
     assert len(contacted) == 1
+
+
+def _answering(monkeypatch, answer):
+    """The real check and the real HTTP client, with the far side answering from `answer(request)`."""
+    asked = []
+
+    def far_side(request):
+        asked.append(request)
+        return answer(request)
+
+    real = connection_service.httpx.AsyncClient
+    monkeypatch.setattr(connection_service.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(far_side), **k))
+    return asked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("type_id,config,expected,path", [
+    ("elasticsearch", {"url": "https://x.test", "api_key": "k1"}, "ApiKey k1", "/"),
+    ("elasticsearch", {"url": "https://x.test", "username": "u", "password": "p"}, "Basic dTpw", "/"),
+    ("weaviate", {"url": "https://x.test/v1/", "api_key": "k1"}, "Bearer k1", "/v1/meta"),
+    ("qdrant", {"url": "https://x.test/", "api_key": "k1"}, "Bearer k1", "/collections"),
+    ("rest_api", {"base_url": "https://x.test", "auth_header": "Token k1"}, "Token k1", "/"),
+    ("graphql", {"endpoint": "https://x.test/graphql", "auth_header": "Bearer k1"}, "Bearer k1", "/graphql"),
+])
+async def test_the_saved_sign_in_is_used_and_a_wrong_one_is_not_a_success(type_id, config, expected, path, monkeypatch) -> None:
+    def answer(request):
+        right = request.headers.get("authorization") == expected
+        return httpx.Response(200 if right else 401, json={"data": {"__typename": "Query"}})
+
+    asked = _answering(monkeypatch, answer)
+    assert (await run_connection_test(type_id, config))["success"] is True
+    assert asked[0].url.path == path
+    wrong = await run_connection_test(type_id, {k: v.replace("k1", "k2").replace("p", "q") if k in {"api_key", "auth_header", "password"} else v for k, v in config.items()})
+    assert wrong["success"] is False and "refused the sign-in" in wrong["message"]
+    none = await run_connection_test(type_id, {k: v for k, v in config.items() if k in {"url", "base_url", "endpoint"}})
+    assert none["success"] is False and "needs a sign-in" in none["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("type_id,status,body,works", [
+    ("rest_api", 404, {}, True),  # Many have nothing at their base address.
+    ("rest_api", 503, {}, False),
+    ("rest_api", 403, {}, True),  # A good key gets this where nothing is routed at the address itself.
+    ("elasticsearch", 403, {}, True),  # And one that may only read some indices.
+    ("rest_api", 401, {}, False),
+    ("qdrant", 403, {}, False),
+    ("elasticsearch", 404, {}, False),
+    ("graphql", 200, {"data": {"__typename": "Query"}}, True),
+    ("graphql", 200, {"errors": [{"message": "not signed in"}]}, False),
+    ("graphql", 200, None, False),  # A web page.
+])
+async def test_an_answer_that_shows_it_would_not_work_is_not_a_success(type_id, status, body, works, monkeypatch) -> None:
+    _answering(monkeypatch, lambda _r: httpx.Response(status, text="<html>") if body is None else httpx.Response(status, json=body))
+    key = {"rest_api": "base_url", "graphql": "endpoint"}.get(type_id, "url")
+    assert (await run_connection_test(type_id, {key: "https://x.test"}))["success"] is works
+
+
+@pytest.mark.asyncio
+async def test_the_sign_in_is_not_passed_to_another_site(monkeypatch) -> None:
+    asked = _answering(monkeypatch, lambda r: httpx.Response(302, headers={"location": "https://other.test/"}) if r.url.host == "x.test" else httpx.Response(200, json={}))
+    await run_connection_test("qdrant", {"url": "https://x.test", "api_key": "k1"})
+    assert [(r.url.host, "authorization" in r.headers) for r in asked] == [("x.test", True), ("other.test", False)]
+
+
+@pytest.mark.asyncio
+async def test_a_key_that_cannot_be_sent_says_so(monkeypatch) -> None:
+    asked = _answering(monkeypatch, lambda _r: httpx.Response(200, json={}))
+    with pytest.raises(connection_service.ConnectionTestError, match="can't be sent"):
+        await run_connection_test("qdrant", {"url": "https://x.test", "api_key": "“k1”"})
+    assert not asked

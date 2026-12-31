@@ -585,7 +585,6 @@ DATA_SOURCE_TYPES: dict[str, dict[str, Any]] = {
         connection_fields=[
             _field("base_url", "Base URL", placeholder="https://api.example.com", required=True),
             _field("auth_header", "Authorization header", type="password"),
-            _field("api_key", "API key query param name"),
         ],
         test_query="GET /",
     ),

@@ -81,6 +81,8 @@ import {
   type CouncilAgent,
   type DebateContribution,
 } from "@/lib/workflows/builder-persistence"
+import { agentDisplayName } from "@/lib/agents-roster"
+import { saveProblem } from "@/lib/workflows/save-problem"
 import { applyEnrichmentWorkflowSetup } from "@/lib/workflows/enrichment-workflow-setup"
 import { isBranchingNode, reconcileBranchTargets } from "@/lib/workflows/branch-wiring"
 import { BranchRoutingPanel, BranchTargetsEditor } from "@/components/workflows/branch-routing-panel"
@@ -3020,7 +3022,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   const orgAgents = useMemo((): BuilderOrgAgent[] => {
     return (orgAgentsData?.agents ?? []).map((agent) => ({
       id: agent.id,
-      name: agent.name,
+      name: agentDisplayName(agent.name),
       role: agent.role || undefined,
       department: agent.department || undefined,
       description: agent.description || undefined,
@@ -4142,6 +4144,10 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
     }
 
     if (persistenceLock.current || isLoadingGraph || loadError) return
+    if (nodes.length === 0) {
+      toast.info("Add a step first", { description: "Choose one under Add to canvas." })
+      return
+    }
     persistenceLock.current = true
     setIsSaving(true)
     try {
@@ -4151,13 +4157,13 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       })
       setLastSavedAt(new Date())
       toast.success("Workflow saved", {
-        description: `${result.stepCount} steps saved successfully`
+        description: `${result.stepCount} ${result.stepCount === 1 ? "step" : "steps"} saved`
       })
     } catch (err) {
       console.error("[WorkflowBuilder] Save failed:", err)
-      toast.error("Save failed", {
-        description: err instanceof Error ? err.message : "Could not save workflow"
-      })
+      const problem = saveProblem(err instanceof Error ? err.message : "Try again.", nodes)
+      if (problem.nodeId) setSelectedNodeId(problem.nodeId)
+      toast.error("The workflow wasn’t saved", { description: problem.message })
     } finally {
       persistenceLock.current = false
       setIsSaving(false)
@@ -4182,14 +4188,20 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
     }
 
     if (persistenceLock.current || isLoadingGraph || loadError) return
+    if (nodes.length === 0) {
+      toast.info("Add a step first", { description: "Choose one under Add to canvas." })
+      return
+    }
     persistenceLock.current = true
     setIsSaving(true)
+    let saved = false
     try {
       await saveBuilderGraph(id, nodes, {
         name: settingsName || workflowMeta.name,
         description: settingsDescription || workflowMeta.description,
       })
       setLastSavedAt(new Date())
+      saved = true
       const dryRun = await previewWorkflow(id)
       setPrefetchedDryRun(dryRun)
       setIntelligenceInitialTab("dryrun")
@@ -4197,9 +4209,9 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       setIntelligenceOpen(true)
     } catch (err) {
       console.error("[WorkflowBuilder] Preview save failed:", err)
-      toast.error("Preview failed", {
-        description: err instanceof Error ? err.message : "Could not save workflow before preview",
-      })
+      const problem = saveProblem(err instanceof Error ? err.message : "Try again.", nodes)
+      if (problem.nodeId) setSelectedNodeId(problem.nodeId)
+      toast.error(saved ? "The workflow is saved, but the preview failed" : "The workflow wasn’t saved, so there’s no preview", { description: problem.message })
     } finally {
       persistenceLock.current = false
       setIsSaving(false)
@@ -4211,6 +4223,10 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
     if (persistenceLock.current || isLoadingGraph || loadError) return
     if (!canPersist) {
       toast.message("Save this workflow before running it", { description: "Nothing has run." })
+      return
+    }
+    if (nodes.length === 0) {
+      toast.info("Add a step first", { description: "Choose one under Add to canvas. Nothing has run." })
       return
     }
     const finishExecution = (snapshot: RunMonitorSnapshot, runId: string) => {
@@ -4379,7 +4395,10 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       setIsExecuting(false)
       setIsRunning(false)
       setExecutionStatus("error")
-      const message = err instanceof Error ? err.message : "The run failed. Open run history to check it."
+      const failed = err instanceof Error ? err.message : "The run failed. Open run history to check it."
+      const problem = saved ? { message: failed } : saveProblem(failed, nodes)
+      if ("nodeId" in problem && problem.nodeId) setSelectedNodeId(problem.nodeId)
+      const message = problem.message
       setExecutionError(message)
       const payload =
         err instanceof ApiRequestError && err.payload && typeof err.payload === "object"
@@ -4392,7 +4411,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
         (typeof payload?.detail?.active_run_id === "string" && payload.detail.active_run_id) ||
         (typeof payload?.details?.active_run_id === "string" && payload.details.active_run_id) ||
         null
-      toast.error(saved ? "Run failed" : "Save failed", {
+      toast.error(saved ? "Run failed" : "The workflow wasn’t saved, so it didn’t run", {
         description: message,
         action: blockedId
           ? {
@@ -5002,7 +5021,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                   </div>
                   {orgAgents.length === 0 ? (
                     <p className="px-2 py-3 text-xs text-muted-foreground">
-                      No org agents yet. Create or install agents on{" "}
+                      You have no agents yet. Create or add one on{" "}
                       <Link href="/agents" className="text-info underline-offset-2 hover:underline">
                         AI Team
                       </Link>
@@ -5010,7 +5029,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                     </p>
                   ) : filteredOrgAgents.length === 0 ? (
                     <p className="px-2 py-3 text-xs text-muted-foreground">
-                      No agents match this search/filter.
+                      No agents match.
                     </p>
                   ) : (
                     <div className="space-y-0.5">
@@ -5029,7 +5048,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                   )}
                   <LibraryItem
                     name="Agent Council"
-                    description="Multi-agent debate / consensus"
+                    description="Several agents discuss it, then agree"
                     icon={Users}
                     nodeType="council"
                     onAdd={() => {
@@ -5062,7 +5081,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                     onClick={() => addNode("agent", "New Agent", "Bind an org agent in the panel")}
                   >
                     <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span className="text-xs text-muted-foreground">Blank agent node</span>
+                    <span className="text-xs text-muted-foreground">Empty step. Choose the agent later</span>
                   </button>
                   <Link
                     href="/agents/new"

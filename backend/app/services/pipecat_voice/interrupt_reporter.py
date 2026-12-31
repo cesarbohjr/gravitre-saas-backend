@@ -602,7 +602,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
             )
         return True
 
-    def _arm_stop_now(self, turn: _InterruptedTurn) -> bool:
+    def _arm_stop_now(self, turn: _InterruptedTurn, work: Any = None) -> bool:
         """Block uncommitted writes for this conversation before anything is awaited.
 
         In-process and I/O free, so it runs on the loop the moment the
@@ -610,9 +610,11 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         even while the TTS cancel or the Redis write are still in flight.
         """
         cancel_work = getattr(self._voice_session, "cancel_turn_work", None)
-        if callable(cancel_work):
-            # The interrupted turn's own token: unlike the marker below, the
-            # next turn or a reconnect never releases it.
+        # The interrupted turn's own token: unlike the marker below, the
+        # next turn or a reconnect never releases it.
+        if work is not None:
+            work.cancel("barge_in")
+        elif callable(cancel_work):
             cancel_work("barge_in")
         if not turn.org_id or not turn.conversation_id:
             return False
@@ -1081,6 +1083,14 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         return True
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        try:
+            await self._process(frame, direction)
+        finally:
+            cut_off = getattr(frame, "gravitre_cut_off", None)
+            if cut_off is not None:  # The next turn waits for this before it starts.
+                cut_off.set()
+
+    async def _process(self, frame: Frame, direction: FrameDirection) -> None:
         if isinstance(frame, BotStartedSpeakingFrame):
             self._bot_speaking = True
             if self._voice_session is not None:
@@ -1145,7 +1155,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
             # uncommitted writes of the interrupted work, and cut the
             # interrupted reply's audio off by identity.
             interrupted_turn = self._snapshot_turn()
-            self._arm_stop_now(interrupted_turn)
+            self._arm_stop_now(interrupted_turn, getattr(frame, "gravitre_cuts_off_work", None))
             interrupted_reply_id = getattr(self._voice_session, "reply_id", None)
             tts_cancel_target = self._snapshot_tts_cancel(interrupted_reply_id)
             cancel_audio = getattr(self._voice_session, "cancel_reply_audio", None)

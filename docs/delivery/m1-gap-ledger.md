@@ -5064,4 +5064,48 @@ Before the change a question typed with Voice open was heard after 965 to 1,009 
 
 **Limits from review 140:** `VOICE_INTERRUPT_INTENTS_V1` is off by default; before it is turned on, "stop talking" over a reply must also tell the page not to wait for an answer. A murmur that ends after a typed line was answered can leave the page waiting in the same way: until the next Voice turn, typed questions go to Chat. A correction spoken across a typed line stops what is running, which may be that typed question. A refusal isn't stored, so it's gone after a reload.
 
-**Checks:** independent AI reviews 138 and 139 rejected earlier versions; review 140 accepted this one. 2,792 Voice tests and 585 on approvals and starting a goal; 3,489 website tests; types, lint and static checks clean. Journeys locally: the same request three ways 14 of 14, the timed question 7 of 7. The opening journey (11 of 11) and talking over a reply (5 of 5) ran before the last fixes and run again in CI. **CI pending.**
+**Checks:** independent AI reviews 138 and 139 rejected earlier versions; review 140 accepted this one. 2,792 Voice tests and 585 on approvals and starting a goal; 3,489 website tests; types, lint and static checks clean. Journeys locally: the same request three ways 14 of 14, the timed question 7 of 7. The opening journey (11 of 11) and talking over a reply (5 of 5) ran before the last fixes and run again in CI. CI below.
+
+**CI on `6e3d7221e8e990765d9e04420929681c69256c12` (tree `e0e90475f735545129a300e4b9264662a337ea07`): all seven passed**: [backend regression 52854075960](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52854075960), [static 52854075948](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52854075948), [startup 52854075811](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52854075811), [web code health 52854075759](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52854075759), [accessibility 52854075719](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52854075719), [Voice to Web, 14 journeys 52854075667](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52854075667) with `same` and `joined`, and [browser Voice 52854075761](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52854075761): talk, opening, talking over a reply, and the matched question.
+
+Matched question in CI, on a machine of its own, 15 of each, every sample kept, p50 / p95 in milliseconds. The busy workspace kept its schedule: 5,250 page reads and 2,100 run starts, none failed or late.
+
+| Asked by | Readable, alone | Heard, alone | Readable, beside busy | Heard, beside busy |
+|---|---|---|---|---|
+| Speaking, from the final words | 144 / 268 | 281 / 452 | 201 / 269 | 419 / 552 |
+| Typing, Voice open | 216 / 238 | 360 / 434 | 368 / 468 | 575 / 714 |
+| Typing, Voice closed | 405 / 520 | - | 1,033 / 1,158 | - |
+
+Talking over a reply, 30 times: the reply went silent after 71 / 108 ms (worst 128), and the new question was usefully answered aloud after 489 / 775 ms. Reconnecting took 946 / 1,134 ms. Speech recognition, the model and the voice are stand-ins, and sound is measured where the page hands it to the machine: **not a device or provider result.** With 15 samples, p95 is the slowest one. A question typed beside a busy workspace with Voice open is heard after 575 ms at the median, over the 500 ms goal for spoken turns.
+
+### Voice cut-ins, record numbers, sources and plain words · 2026-12-31 · sixteenth build
+
+Synthetic only. M3 isn't certified by this.
+
+**Voice fixed:**
+- **Cutting in with a few words could leave the turn open for good.** The final words cut the reply off, and that threw away the "they have finished" signal right behind them. The answer waited an extra half second, the next cut-in didn't stop the reply, and the next words were added to the last ones: "Yes start it" and "Use Tuesday" became one request. The signal now survives. **The first fix alone was wrong:** the new turn then started before the old reply had been ended, and the stop ended the new turn instead, so a spoken "Yes" was lost. The matched journey caught it. A new turn now waits for the old reply to end, half a second at most. If that comes later still, the stop ends only the old turn. If they speak again during the wait, what they said goes with their next words, unless it was a stop, a cancel, a murmur or an echo. Each has a test.
+- **A go-ahead that followed one that was cut off could skip the check of which draft the person had heard** (found by independent review 144, before this was pushed; an older path had the same gap). If the draft had been changed on another device in between, it could be approved unheard. Any words the approval rules accept as a go-ahead, "yes, send the email" included, are now tied to the draft that was read back.
+- **Spoken record numbers.** "Ticket four two one one" is now read as 4211. "Ticket" and "incident" name a record by themselves; anything else needs "number", "no.", "ID" or "#". Where it isn't clear, the words are left as said.
+- **A voice the provider has removed** no longer means silence in Voice: it speaks with the default voice and says so in the log. A preview never plays another voice in its place; it says the voice isn't available any more.
+
+**Faster (ECO-002, ECO-003):** a workspace with no saved relationships no longer pays for a model call to look for names in them. The administrators' question endpoint went from 1.11 s to about 0.10 s, 15 tries each, same machine, stand-in model with a fixed 0.5 s; model calls went from 2 to 0, and from 8 to 7 for a Chat question that needs documents. An empty lookup also no longer counts as evidence from the relationship graph. This helps only workspaces without relationships.
+
+**Pages and sources fixed:**
+- Testing a data source now sends its saved sign-in, for five kinds that ignored it. A wrong key used to pass. A saved source with a wrong key will show an error at its next check.
+- The workflow builder explains what is wrong when saving, previewing or running fails, says "Add a step first" for an empty workflow, and doesn't say a preview failed when the save did.
+- Onboarding links to all apps; adding a source says where to upload a file; outcome pages show plain status words.
+
+**Where a Voice turn's time goes** is now part of the matched journey's evidence, from the record the app keeps of every turn. **Its clock starts at the last word still being recognised,** so a spoken turn includes about 740 ms of the stand-in recogniser's own delay. A real recogniser's delay isn't known.
+
+**Known limits:** the provider's real message for a missing voice is unconfirmed, and what was sent before it refused is lost once an hour for each server process; the expressive voice model has no such fallback; a restored voice can take an hour to return; a relationship added to an empty workspace may be missed for up to 30 seconds for the same question; two single digits before some words are still joined ("ticket seven one is enough" gives 71); longer runs of digits outside a record phrase can take in the next number word, as before; a REST or Elasticsearch source that answers 403 is shown as connected with a note that its sign-in couldn't be checked. With Voice still answering, a second typed line is answered in Chat, as text only. If the server takes over half a second to stop a reply, the next answer can be silent and its change can be refused. When two spoken lines are answered as one, the page is told only about the second, so it can go on waiting for the first. If they say "cancel it" and speak again before it is handled, the running work is still stopped, but nobody says what had already been sent, and a waiting draft isn't withdrawn; saying it again after another request withdraws the draft, but the reply can wrongly say nothing had been sent (next to fix). The short pause that catches "yes… wait" covers plain go-aheads only, not "yes, send the email".
+
+**Measured locally** (four of each, every sample kept, p50 / p95 ms to the useful answer heard; stand-in recogniser, model and voice; not a device or provider result):
+
+| Asked by | Alone | Beside a busy workspace |
+|---|---|---|
+| Speaking, from the final words | 257 / 308 | 338 / 400 |
+| Typing, Voice open | 298 / 314 | 400 / 499 |
+
+Talking over a reply, 4 times on a development site: silent after 68 / 77 ms. CI measures more of each on a machine of its own.
+
+**Checks:** 2,794 Voice tests, then 984 around the last Voice changes; 3,497 website tests, then 964 around the last page fixes; 588 on approvals and starting a goal; types, lint and static checks clean; journeys `matched` 8 of 8, `overtalk` and `talk` passed locally. Independent AI reviews 141 and 142 rejected earlier versions, 143 accepted, 144 rejected a later Voice change, 145 accepted its fix, and 146 accepted the longer go-aheads. CI below.

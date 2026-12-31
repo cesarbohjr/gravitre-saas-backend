@@ -10,6 +10,7 @@
 # Thirteenth build: Voice joins a long conversation once per message (docs/delivery/m1-gap-ledger.md). Not an M3A candidate.
 # Fifteenth build: a question typed while Voice is open is answered aloud, and matched times one question spoken, typed in Voice and typed,
 # alone and beside a busy workspace, on the site as it's built for production. Not an M3A candidate.
+# Sixteenth build: matched also says where each Voice turn's time went, stage by stage. Not an M3A candidate.
 name: M3 voice in the browser
 on:
   push:

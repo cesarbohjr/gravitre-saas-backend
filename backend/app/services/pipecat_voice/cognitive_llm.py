@@ -120,6 +120,8 @@ logger = get_logger(__name__)
 
 # How often a streaming voice turn re-checks the conversation stop marker.
 STOP_POLL_INTERVAL_S = 0.25
+# A new turn waits this long at most for the interrupted reply to be ended. It takes a few milliseconds.
+CUT_OFF_WAIT_S = 0.5
 
 # Appended to the voice turn's base prompt. Business context, memory and
 # history ride along on every turn; this keeps them background.
@@ -474,6 +476,15 @@ async def adopt_or_fresh(adopted: Any, fresh: Any):
             yield fresh_event
 
 
+def says_go_ahead(text: str) -> bool:
+    """Whether these words could approve what is waiting, by the rules that approve it: "yes" and also "yes, send the email"."""
+    from app.services.conversational_execution_service import CONFIRM_PATTERN
+    from app.services.spoken_write_approval import _BARE_CONFIRM, _NATURAL_CONFIRM_RE
+
+    said = (text or "").strip()
+    return is_bare_confirmation(said) or said.lower() in _BARE_CONFIRM or bool(CONFIRM_PATTERN.match(said) or _NATURAL_CONFIRM_RE.match(said))
+
+
 class GravitreCognitiveLLMService(LLMService):
     """Pipecat LLMService that delegates to Gravitre One Brain."""
 
@@ -512,6 +523,7 @@ class GravitreCognitiveLLMService(LLMService):
         self._durable_summary: str | None = None
         self._durable_load_lock = asyncio.Lock()
         self._interrupt_reporter: Any | None = None
+        self._cut_off: asyncio.Event | None = None  # Set once the last interruption has ended the reply it was for.
         # One brain, one prompt: the canonical assistant system prompt text chat
         # builds (persona, org context, agent memory). Text rebuilds it every
         # turn; voice reuses it only while it is fresh and, for an agent whose
@@ -836,6 +848,9 @@ class GravitreCognitiveLLMService(LLMService):
                     setattr(speak, "gravitre_pcm_recovery", True)
                     await self.push_frame(speak, direction)
             return
+        if isinstance(frame, InterruptionFrame) and direction == FrameDirection.DOWNSTREAM and self._interrupt_reporter is not None:
+            frame.gravitre_cut_off = self._cut_off = asyncio.Event()
+            frame.gravitre_cuts_off_work = self._turn_work  # This turn's work, however late the stop is handled.
         if isinstance(frame, LLMContextFrame):
             self._dispatch_note("context_received", provisional=bool(getattr(frame, "speculation", False)),
                                 direction=getattr(direction, "name", None), frame_id=frame.id)
@@ -852,6 +867,16 @@ class GravitreCognitiveLLMService(LLMService):
             return
         if isinstance(frame, LLMContextFrame):
             self._dispatch_note("context_accepted", frame_id=frame.id)
+            # The reply they cut off is ended by the next stage. Until it has, that would end this turn instead: a "yes" lost.
+            if self._cut_off is not None:
+                try:
+                    await asyncio.wait_for(self._cut_off.wait(), CUT_OFF_WAIT_S)
+                except TimeoutError:
+                    logger.warning("pipecat_voice_cut_off_late org_id=%s", self._org_id)
+                except asyncio.CancelledError:  # They spoke again. Nothing of this was answered, so it goes with what they say next.
+                    self._carry_unstarted(str(getattr(frame, "gravitre_asked", None) or "").strip())
+                    raise
+                self._cut_off = None
             # The reply id is bound here, on the frame that opens this reply's
             # TTS context, so its audio keeps this id however late it arrives.
             start = LLMFullResponseStartFrame()
@@ -974,6 +999,17 @@ class GravitreCognitiveLLMService(LLMService):
                 self._note_undelivered_outcome()
             return
         await self.push_frame(frame, direction)
+
+    def _carry_unstarted(self, asked: str) -> None:
+        """Keep a request whose turn was cut off before it began. A stop or cancel withdraws; a murmur or an echo asks for nothing."""
+        meant, session = classify_interrupt_intent(asked), self._voice_session()
+        if meant in (InterruptIntent.STOP, InterruptIntent.TASK_CANCEL):
+            self._carry_user_text = None
+            self._revisable_user_text = None
+        elif asked and meant is not InterruptIntent.SPEECH_STOP and not is_filler_only(asked) and not (
+            session is not None and asked not in (getattr(session, "typed_lines", None) or []) and session.is_echo_of_bot(asked, strict=True)
+        ):
+            self._carry_user_text = f"{self._carry_user_text or ''} {asked}".strip()
 
     async def _end_for_removed_access(self) -> None:
         """The speaker is no longer in this workspace: say so, and end the session once it was heard.
@@ -1430,15 +1466,15 @@ class GravitreCognitiveLLMService(LLMService):
         self._dispatch_note("context_decoded", has_user_text=bool(user_text), history_count=len(history))
         if not user_text:
             return
-        if is_filler_only(user_text):
-            # Backstop for UtteranceGateProcessor: a hesitation is not a request.
-            logger.info("pipecat_voice_filler_turn_skipped org_id=%s", self._org_id)
-            return
         session = self._voice_session()
         typed_lines = getattr(session, "typed_lines", None)
         typed = isinstance(typed_lines, list) and user_text in typed_lines
         if typed:
             typed_lines.remove(user_text)
+        if is_filler_only(user_text):
+            # Backstop for UtteranceGateProcessor: a hesitation is not a request.
+            logger.info("pipecat_voice_filler_turn_skipped org_id=%s", self._org_id)
+            return
         if session is not None and not typed and session.is_echo_of_bot(user_text, strict=True):
             # The mic picked up Gravitre's own voice. Answering it would
             # restart the reply from the beginning. Checked before anything is
@@ -1550,7 +1586,8 @@ class GravitreCognitiveLLMService(LLMService):
         # What an earlier connection's work did while the user was away, said
         # once before this answer (voice_connection_recovery).
         recovered = await self._say_recovery_line() if self._recovery_line else None
-        if bare_yes and not carried and intent is not InterruptIntent.EXPLAIN:
+        # Judged on the words being answered: a go-ahead that replaced one they were cut off in is still a go-ahead.
+        if says_go_ahead(user_text) and intent is not InterruptIntent.EXPLAIN:
             expected = await self._approval_expectation_for_yes(user_text)
             if expected is _REREAD_APPROVAL:
                 return

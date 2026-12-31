@@ -287,6 +287,14 @@ export default function WelcomePage() {
                   </p>
                 </div>
               ) : null}
+              <div className="mt-3">
+                {/* A new tab, like the apps above, so setup is still here afterwards. */}
+                <a href="/connectors" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-primary hover:underline">
+                  Don’t see yours? See every app
+                  <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span className="sr-only">(opens in a new tab)</span>
+                </a>
+              </div>
               <Button
                 variant="ghost"
                 size="default"

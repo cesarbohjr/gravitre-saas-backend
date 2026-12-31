@@ -497,7 +497,7 @@ def post_voice_preview(
     started = time.perf_counter()
     try:
         audio, content_type, meta = synthesize_speech(
-            settings, text=body.text, voice_key=body.voice, model_id=body.model,
+            settings, text=body.text, voice_key=body.voice, model_id=body.model, this_voice_only=True,
             **({"exact_voice_id": True} if body.exact_voice_id else {}),
         )
     except VoiceProviderError as exc:

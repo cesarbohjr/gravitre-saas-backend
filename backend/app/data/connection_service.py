@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 from importlib.util import find_spec
@@ -448,23 +449,61 @@ async def _test_saas_connector(
     }
 
 
-async def _test_http_url(config: dict[str, Any], *, url_key: str = "url") -> dict[str, Any]:
-    url = str(config.get(url_key) or config.get("base_url") or config.get("endpoint") or "").strip()
+def _http_authorization(type_id: str, config: dict[str, Any]) -> str:
+    """The sign-in the person typed, as this kind of source expects it. Always this header: it isn't passed on if the
+    address redirects to another site."""
+    given = {key: str(config.get(key) or "").strip() for key in ("auth_header", "api_key", "username", "password")}
+    if type_id in {"rest_api", "graphql"}:
+        return given["auth_header"]
+    if type_id == "elasticsearch":
+        if given["api_key"]:
+            return f"ApiKey {given['api_key']}"
+        if given["username"]:
+            return "Basic " + base64.b64encode(f"{given['username']}:{given['password']}".encode()).decode()
+        return ""
+    return f"Bearer {given['api_key']}" if given["api_key"] else ""
+
+
+async def _test_http_url(config: dict[str, Any], *, type_id: str) -> dict[str, Any]:
+    """Ask something harmless that needs the sign-in, so a wrong key is found now and not at the first question."""
+    key = {"rest_api": "base_url", "graphql": "endpoint"}.get(type_id, "url")
+    url = str(config.get(key) or "").strip()
     if not url:
-        raise ConnectionTestError(f"{url_key} is required")
-    headers: dict[str, str] = {}
-    auth_header = str(config.get("auth_header") or "").strip()
-    if auth_header:
-        headers["Authorization"] = auth_header
+        raise ConnectionTestError(f"{key} is required")
+    if type_id == "qdrant":  # Its first page is open to everyone.
+        url = url.rstrip("/") + "/collections"
+    elif type_id == "weaviate":
+        url = url.rstrip("/").removesuffix("/v1") + "/v1/meta"
+    authorization = _http_authorization(type_id, config)
+    if not (authorization.isascii() and authorization.isprintable()):
+        raise ConnectionTestError("The key or password has a character that can't be sent, such as a curly quote. Copy it again.")
+    headers = {"Authorization": authorization} if authorization else {}
     async with httpx.AsyncClient(timeout=_CONNECTION_TIMEOUT_SEC, follow_redirects=True) as client:
-        response = await client.get(url, headers=headers)
-    return {
-        "success": response.status_code < 500,
-        "statusCode": response.status_code,
-        "message": f"HTTP {response.status_code}",
-        "tables": 0,
-        "records": 0,
-    }
+        if type_id == "graphql":
+            response = await client.post(url, headers=headers, json={"query": "{ __typename }"})
+        else:
+            response = await client.get(url, headers=headers)
+    code = response.status_code
+    success, message = 200 <= code < 300, f"HTTP {code}"
+    if code == 403 and type_id in {"rest_api", "elasticsearch"}:
+        # A good key limited to some indices or routes gets this at the address itself, so it proves nothing about the key.
+        success, message = True, "It answers, but doesn't open this address itself (HTTP 403). The sign-in couldn't be checked."
+    elif code in {401, 403, 407}:
+        message = f"It refused the sign-in (HTTP {code}). Check the key or password." if authorization else f"It needs a sign-in (HTTP {code}). Add one and test again."
+    elif code >= 500:
+        message = f"It answered with an error of its own (HTTP {code}). Try again later."
+    elif type_id == "rest_api" and not success:  # Many have nothing at their base address.
+        success, message = True, f"It answers, but has nothing at this address itself (HTTP {code}). The sign-in couldn't be checked."
+    elif not success:
+        message = f"Nothing usable is at this address (HTTP {code}). Check it and test again."
+    elif type_id == "graphql":
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not body.get("data"):
+            success, message = False, "This address answered, but not as a GraphQL endpoint, or it refused the question."
+    return {"success": success, "statusCode": code, "message": message, "tables": 0, "records": 0}
 
 
 async def _test_redis(config: dict[str, Any]) -> dict[str, Any]:
@@ -559,8 +598,7 @@ async def run_connection_test(
         return await _test_bigquery(payload)
 
     if normalized_id in {"rest_api", "graphql", "elasticsearch", "weaviate", "qdrant"}:
-        key = "endpoint" if normalized_id == "graphql" else "url" if normalized_id != "rest_api" else "base_url"
-        return await _test_http_url(payload, url_key=key)
+        return await _test_http_url(payload, type_id=normalized_id)
 
     if normalized_id == "redis":
         return await _test_redis(payload)

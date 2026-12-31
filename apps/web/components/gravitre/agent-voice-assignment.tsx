@@ -198,7 +198,9 @@ export function AgentVoiceAssignment({
         })
         if (!res.ok)
           throw new Error(
-            "Voice preview failed. Check voice access and credits, then retry.",
+            res.status === 404
+              ? "This voice isn’t available any more. Choose another one."
+              : "Voice preview failed. Check voice access and credits, then retry.",
           )
         const blob = await res.blob()
         if (!mounted.current || controller.signal.aborted) return

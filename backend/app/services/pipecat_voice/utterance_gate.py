@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from pipecat.frames.frames import Frame, TranscriptionFrame
+from pipecat.frames.frames import Frame, ProposedUserStoppedSpeakingFrame, TranscriptionFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from app.core.logging import get_logger
@@ -156,4 +156,8 @@ class UtteranceGateProcessor(FrameProcessor):
                     None if confidence is None else round(confidence, 3),
                 )
                 return
+        if direction == FrameDirection.DOWNSTREAM and isinstance(frame, ProposedUserStoppedSpeakingFrame):
+            # The final words just ahead of it may cut the assistant off, and that empties the queues. Without this signal
+            # their turn never ends: the answer waits another half second and they can't interrupt again.
+            frame.interruptible = False
         await self.push_frame(frame, direction)

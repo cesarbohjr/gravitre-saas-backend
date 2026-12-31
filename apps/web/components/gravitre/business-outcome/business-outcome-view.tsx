@@ -458,7 +458,7 @@ export function BusinessOutcomeView({
                       <span className="text-foreground/90">
                         {step.label}
                         {step.agentName ? ` · ${step.agentName}` : ""}
-                        {step.status ? ` (${step.status})` : ""}
+                        {step.status ? ` (${plainLabel(step.status)})` : ""}
                       </span>
                       {step.summary ? <p className="mt-0.5 text-muted-foreground">{step.summary}</p> : null}
                       {step.evidenceUrl ? (
@@ -492,9 +492,9 @@ export function BusinessOutcomeView({
           ) : null}
 
           {sections.approval ? (
-            <Section title="Approval" defaultOpen={false} meta={sections.approval.status}>
+            <Section title="Approval" defaultOpen={false} meta={plainLabel(sections.approval.status)}>
               <p>
-                {sections.approval.status}
+                {plainLabel(sections.approval.status)}
                 {sections.approval.required != null
                   ? ` · ${sections.approval.received ?? 0}/${sections.approval.required}`
                   : ""}

@@ -5,13 +5,18 @@ realtime voice session (Deepgram live WS + ElevenLabs stream).
 """
 from __future__ import annotations
 
+import re
 import threading
+import time
 from collections.abc import Iterator
 from typing import Any
 
 import httpx
 
 from app.config import Settings
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 # Process-scoped ElevenLabs HTTP client — reuse TCP/TLS across TTS calls so
 # HTTP duplex TTFA does not pay a fresh connect on every speakable chunk.
@@ -339,26 +344,58 @@ def _resolved_voices(settings: Settings) -> dict[str, dict[str, str]]:
 RETIRED_VOICES = {"EXAVITQu4vr4xnSDxMaL": "sarah", "cjVigY5qzO86Huf0OWal": "eric"}
 
 
-def current_voice_id(settings: Settings, voice_id: str) -> str:
-    """The voice that speaks for a saved id: its replacement if the provider removed it, else the same one. The saved choice isn't changed."""
-    key = RETIRED_VOICES.get(voice_id)
-    return _resolved_voices(settings)[key]["id"] if key else voice_id
+# Voices the provider has just said don't exist, and until when that's believed. Kept in this process only.
+_MISSING_VOICES: dict[str, float] = {}
+_MISSING_FOR_S = 3600.0
+_NO_SUCH_VOICE = re.compile(r"voice_(?:id_)?(?:not_found|does_not_exist)|voice(?:_id| with voice_id)\s+\S+ (?:does not exist|was not found)", re.I)
 
 
-def resolve_voice_id(settings: Settings, voice_key: str | None) -> tuple[str, str]:
+def _missing(voice_id: str) -> bool:
+    return _MISSING_VOICES.get(voice_id, 0.0) > time.monotonic()
+
+
+def _lookup(settings: Settings, voice_key: str | None) -> tuple[str, str]:
+    """(name or id asked for, provider id), before any missing voice is replaced."""
     voices = _resolved_voices(settings)
     requested = (voice_key or settings.elevenlabs_default_voice or "sarah").strip()
     key = requested.lower()
     if key not in voices:
         if len(requested) >= 16:
             # ElevenLabs voice IDs are case-sensitive; never lowercase raw IDs.
-            return requested, current_voice_id(settings, requested)
+            replaced = RETIRED_VOICES.get(requested)
+            return requested, voices[replaced]["id"] if replaced else requested
         key = "sarah"
     return key, voices[key]["id"]
 
 
+def replace_missing_voice(settings: Settings, voice_id: str, provider_said: str) -> str | None:
+    """The default voice, if the provider said this one doesn't exist; None for any other failure.
+
+    Someone who picked a voice that is gone hears the default one, not silence. Their choice stays saved, and is tried
+    again an hour later.
+    """
+    default = _lookup(settings, None)[1]
+    if not _NO_SUCH_VOICE.search(provider_said or "") or voice_id == default:
+        return None
+    _MISSING_VOICES[voice_id] = time.monotonic() + _MISSING_FOR_S
+    logger.warning("voice_missing_at_provider voice_id=%s spoken_by=%s", voice_id, default)
+    return default
+
+
+def current_voice_id(settings: Settings, voice_id: str, *, replace_missing: bool = True) -> str:
+    """The voice that speaks for a saved id: its replacement if the provider removed it, else the same one. The saved choice isn't changed."""
+    key = RETIRED_VOICES.get(voice_id)
+    voice_id = _resolved_voices(settings)[key]["id"] if key else voice_id
+    return _lookup(settings, None)[1] if replace_missing and _missing(voice_id) else voice_id
+
+
+def resolve_voice_id(settings: Settings, voice_key: str | None) -> tuple[str, str]:
+    key, voice_id = _lookup(settings, voice_key)
+    return key, current_voice_id(settings, voice_id)
+
+
 def _resolve_synthesis_voice(
-    settings: Settings, voice_key: str | None, exact_voice_id: bool
+    settings: Settings, voice_key: str | None, exact_voice_id: bool, *, replace_missing: bool = True
 ) -> tuple[str, str]:
     """(key, provider voice id) for one synthesis request.
 
@@ -367,11 +404,12 @@ def _resolve_synthesis_voice(
     by the default, unless the provider removed that voice. Without it, resolution is ``resolve_voice_id`` as before.
     """
     if not exact_voice_id:
-        return resolve_voice_id(settings, voice_key)
+        key, voice_id = _lookup(settings, voice_key)
+        return key, current_voice_id(settings, voice_id, replace_missing=replace_missing)
     exact = (voice_key or "").strip()
     if not exact:
         raise VoiceProviderError("voice ID is required", status_code=400, error_class="validation")
-    return exact, current_voice_id(settings, exact)
+    return exact, current_voice_id(settings, exact, replace_missing=replace_missing)
 
 
 def synthesize_speech(
@@ -383,7 +421,9 @@ def synthesize_speech(
     expression_tier: str | None = None,
     http_client: httpx.Client | None = None,
     exact_voice_id: bool = False,
+    this_voice_only: bool = False,
 ) -> tuple[bytes, str, dict[str, Any]]:
+    """``this_voice_only``: fail if the voice is gone, rather than speak in the default one. A preview must."""
     api_key = (settings.elevenlabs_api_key or "").strip()
     if not api_key:
         raise VoiceProviderError(
@@ -397,7 +437,7 @@ def synthesize_speech(
         raise VoiceProviderError("text is required", status_code=400, error_class="validation")
     if len(clean) > 5000:
         clean = clean[:5000]
-    key, voice_id = _resolve_synthesis_voice(settings, voice_key, exact_voice_id)
+    key, voice_id = _resolve_synthesis_voice(settings, voice_key, exact_voice_id, replace_missing=not this_voice_only)
     model = (model_id or settings.elevenlabs_tts_model or "eleven_flash_v2_5").strip()
     # Prefer Flash v2.5 naming; accept legacy turbo alias.
     if model in {"eleven_turbo_v2_5", "eleven_turbo_v2"}:
@@ -417,6 +457,17 @@ def synthesize_speech(
     }
     client = http_client or _get_elevenlabs_http_client(60.0)
     resp = client.post(url, headers=headers, json=body)
+    if resp.status_code >= 400 and this_voice_only and _NO_SUCH_VOICE.search(resp.text or ""):
+        raise VoiceProviderError(
+            "This voice isn't available any more. Choose another one.",
+            status_code=404,
+            error_class="voice_gone",
+            provider="elevenlabs",
+            upstream_status=resp.status_code,
+        )
+    if resp.status_code >= 400 and (other := replace_missing_voice(settings, voice_id, resp.text)):
+        voice_id = other
+        resp = client.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format={fmt}", headers=headers, json=body)
     if resp.status_code >= 400:
         _raise_upstream("ElevenLabs", resp)
     meta = {
@@ -515,10 +566,17 @@ def synthesize_speech_stream(
         if resp.status_code >= 400:
             # Need body for classification
             _ = resp.read()
-            _raise_upstream("ElevenLabs", resp)
-        for chunk in resp.iter_bytes(chunk_size=2048):
-            if chunk:
-                yield chunk
+            if not replace_missing_voice(settings, voice_id, resp.text):
+                _raise_upstream("ElevenLabs", resp)
+        else:
+            for chunk in resp.iter_bytes(chunk_size=2048):
+                if chunk:
+                    yield chunk
+            return
+    # Nothing was spoken yet: say it once more, now in the default voice.
+    yield from synthesize_speech_stream(
+        settings, text=text, voice_key=None, model_id=model_id, output_format=output_format, expression_tier=expression_tier,
+    )
 
 
 def transcribe_audio(

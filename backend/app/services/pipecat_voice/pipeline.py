@@ -334,7 +334,7 @@ def build_pipecat_voice_task(
     if delivery_tier not in {"light", "medium", "deep"}:
         delivery_tier = ""
     tts = tts_service if tts_service is not None else build_live_tts_service(
-        api_key=el_key, voice_id=voice_id, model=str(model),
+        api_key=el_key, voice_id=voice_id, model=str(model), app_settings=settings,
         sample_rate=LIVE_VOICE_OUTPUT_SAMPLE_RATE,
         delivery_tier=(
             delivery_tier or "light"
