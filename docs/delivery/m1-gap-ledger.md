@@ -5550,6 +5550,34 @@ The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only
 - **It passes only if, on each machine by itself:** pages in quiet workspaces take at most 1.50 times as long beside a busy one; approved work starts within 2 s (p95); and every other mark holds, including queue turns, documents found and kept to the right people, right answers and error limits.
 - **It is scored once.** A miss is recorded as a miss. No machine is dropped or averaged away, and there is no second run for a better number.
 
+### Four machines on the exact candidate, [53045320702](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53045320702): PASS on each machine
+
+2026-12-31. The one run approved, scored by the rule above. On commit `f6c4f16f`: outside `docs` it differs from `c692a10e` only in the first comment line of its workflow. Application `4669fd5a`, the candidate's. Synthetic only. **Algo's acceptance is owed.**
+
+A quiet workspace's page reads, alone and beside a busy one: 960 reads each, none dropped. The slowdown is the two p95 values as saved, to the millisecond.
+
+| Machine | Processor | Alone p95 | Beside busy p95 | Slowdown, limit 1.50 | Beside busy p99 / longest | Approval to first step p95, limit 2 s: sustained / burst |
+|---|---|---|---|---|---|---|
+| 1 | Intel Xeon 6973P-C | 30 ms | 40 ms | **1.3333** | 67 / 122 ms | 104 / 131 ms |
+| 2 | Intel Xeon 6975P-C | 24 ms | 33 ms | **1.3750** | 60 / 87 ms | 99 / 117 ms |
+| 3 | Intel Xeon 6975P-C | 26 ms | 33 ms | **1.2692** | 58 / 69 ms | 101 / 119 ms |
+| 4 | Intel Xeon 6975P-C | 25 ms | 32 ms | **1.2800** | 52 / 92 ms | 99 / 112 ms |
+
+The same on every machine:
+
+- **Checks:** 20 of 20 passed. No errors in 1,860 requests.
+- **Queue:** 313 of 313 runs finished, with a worker killed mid-run. At most one run of another workspace was ahead.
+- **Documents:** all 175 Chat questions got a good answer, and each search was backed by documents. The restricted document reached only people allowed to read it.
+- **Approved work:** 36 changes, each sent once with one receipt. No charge faults. Nothing seen from another workspace.
+
+**Faster than the build M3 started from (`0d95fd0a`): PASS** by the rule set beforehand, no faults on this build. Median of eight pairs, this build's p95 as a share of the old one's: page read beside a busy workspace 0.19, idle 0.61; approval to result shown in the burst 0.20; first useful reply 0.50 to 0.71; another workspace's queued job starting in the burst 0.03.
+
+**What the pass does not show**
+
+- **The longer turns, which aren't scored, are still over 1.50 on all four machines:** 1.57 and 1.58; 1.52 and 1.61; 1.53 and 1.52; 1.59 and 1.55. In milliseconds the busy p95 was 39 to 49, against 190 to 357 for the old build. They were never the gate, but they show how much the margin depends on other work.
+- **All four processors were recent Intel Xeons.** The AMD EPYC 7763 that missed on an earlier build wasn't drawn, and no AMD machine was. The pass is for the machines drawn.
+- Earlier scored misses stay recorded. An hour-long load, split hosts and real devices stay **DEFERRED / NOT PASSED**.
+
 ### For acceptance: one page
 
 Candidate `c692a10e`. The full packet is [below](#m3-certification-packet-for-algo-c692a10e).
