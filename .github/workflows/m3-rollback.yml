@@ -1,4 +1,4 @@
-# M3: a release is taken back to a build that doesn't keep Staging apart from Production. scripts/release/prepare_rollback.py closes
+# M3, on the frozen candidate c692a10e: a release is taken back to a build that doesn't keep Staging apart from Production. scripts/release/prepare_rollback.py closes
 # waiting Staging work before that older server starts; this shows what happens without it, and that nothing of it runs or is sent
 # after it. On the frozen M3 candidate's own files. Disposable stack, no hosted service, no deployment.
 # The ordinary rollback (queue, sent change, audit, lost access, charges) runs beside it: its last pass, 52987448686, was on an app tree from before environment marks.
