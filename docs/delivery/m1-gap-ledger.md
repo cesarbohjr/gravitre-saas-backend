@@ -5461,3 +5461,55 @@ Scorecard on `0cfd142b`, 164 of 164 answers good. p50 / p95 in seconds; six atte
 | Queued run starts, burst, slowest machine | — | 0.101 / 0.186 |
 
 The 500 ms goal for first useful audio and 5 s for a spoken plan are met here with stand-ins and no speaker. The stand-in speech recogniser's own delay and a real speaker are not in them. The 300 ms interruption on a real device stays **NOT RUN / NOT PASSED**, and so does 200 ms to the first word of a simple typed answer, which stays a recorded miss.
+
+## 2026-12-31 — M3: recorded speech, two faults it found, and the current candidate
+
+**Candidate now:** `5c6839c16724d2244a68a889b75b5d95cc307a3c`, tree `0aab43272865a87d671f137d9a86df00e87dc274`. It replaces `0cfd142b`. The app differs in two backend files; the website and database are identical. `7708b7abca1ae8b7bf90653d81f6ffd63a21dbc6` adds one test and no app change. Synthetic only. **M3A, M3B and M3C are not certified.** A separate AI evidence reviewer started by this session accepted the M3A and M3B evidence and **rejected M3C**, because recorded and noisy speech had never been turned into text. This entry answers that; the reviewer hasn't yet read it, and Algo's acceptance is owed.
+
+**The ten checks the change affects passed on `5c6839c1`:** [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721432), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721433), [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721513), [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721469), [Voice in a browser and recorded speech](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721410), [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721421), [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721408), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721488), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721514), [deletion and restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721405). The website, accessibility and phone checks passed on `0cfd142b`, whose website is the same.
+
+**The four-machine result was measured on `0cfd142b`, not on this build.** One of the two changed files is on a path that run times. For all eight timed questions, the old and new code make the same decision at the same cost (independent review 162). It wasn't run again. Whether that is enough for the final gate is for Algo and Cesar.
+
+### What the recordings found
+
+- **Fixed:** a recogniser writes "How is my goal, X, doing?" The punctuation sent the question to the model: 3.6 s to the first sound instead of 0.1 s, with the same answer. It is now answered from the record. The name must still be a saved Goal's, exactly.
+- **Fixed:** an unclear yes was answered "Assistant Start Goal is still waiting". It now says "Start goal".
+- **Known limit, left alone:** the consent rule doesn't take "Yes," with a trailing comma as a yes. It asks again. It is the most common failure in these recordings: the clear speaker repeated themselves in several runs, and sometimes ended up typing it. The rule already takes a bare "Yes" with no punctuation, so taking "Yes," as well adds little risk. It is still a change to consent, so it is Cesar's decision. Recommended: yes.
+
+### What the test shows
+
+Fixed recordings are heard by a free recogniser on the runner. The speakers are a voice model. The marks were set before the first run: 36 of 40 clean, 32 of 40 with other people talking 10 dB quieter.
+
+| Forty recordings, ten speakers, to the recogniser only | Clean | Noisy |
+|---|---|---|
+| Names, numbers, dates and negations right | 38 of 40 | 35 of 40 |
+| Words wrong | 5.6% | 6.9% |
+
+The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only a spelling. **Misses, clean:** "HubSpot" twice. **Misses, noisy:** "HubSpot" twice, "Lopez" heard as "Lotus", ticket 58213 as 58230, and "refund" as "fund". Every negation came through.
+
+**The same conversation, through the real Voice connection and by typing:** a hesitation, a no, a stray yes, a pause mid-sentence, a yes. Every way ended with the same run, approval, one change, one receipt, charges and governed audit entries. Self-approval was refused each time. What was saved in the conversation is what was heard.
+
+**A question waiting under loud talk (5 dB, 0 dB, −5 dB):** something started only on a turn where a plain yes was heard. On the runner that was the third turn; locally none was heard, and a typed yes then started exactly one run. At −5 dB nothing was heard at all.
+
+**What it doesn't show:** how well production's recogniser hears (**live provider, NOT RUN**), any microphone or speaker, how the production model would judge "Yeah, that's" (the stand-in gives no judgement, so Core starts nothing), or what the product does when a recogniser says it is unsure. Results vary between runs: the noisy speaker's yes was understood on the runner and in some local runs, and misheard three times in others.
+
+### Corrections to the entry before this one
+
+**Time to first useful sound in a real browser** was left out, and it is slower than the scorecard's figure, which stops at the server. Milliseconds from the final words, p50 / p95, 15 each:
+
+| Build and machine | Spoken, alone | Spoken, busy | Typed with Voice open, alone | Typed with Voice open, busy |
+|---|---|---|---|---|
+| `44334de0` | 362 / 389 | **691** / 768 | 469 | **945** |
+| `0cfd142b` | 301 / 346 | 491 / 575 | 394 / 548 | **711** / 822 |
+| `5c6839c1` | 399 / 450 | **629** / 880 | **502** / 660 | **1,015** / 1,216 |
+
+- The Voice code barely differs between these builds; the machines do. **Bold is over the 500 ms goal.** It is met for a spoken question in a quiet workspace. Beside a busy one, with everything on one four-core machine, it was missed on two of three.
+- **From the end of speech, it isn't met:** 1,132 ms alone and 1,346 ms busy on `5c6839c1`. Of that, 742 ms is the stand-in recogniser's fixed wait, and about 390 and 600 ms are Gravitre's. Of Gravitre's part, 108 and 188 ms is the page's deliberate buffer against stutter.
+- **A question about documents alone isn't under 500 ms.** The documents part starts at about 1.5 to 1.6 s, mostly fixed stand-in model time. The quick first words are a Goal's status. Whether the goal covers such questions is Cesar's call.
+- An interruption silenced the page in 69 ms (p95 79, 30 tries), simulated client. On a real device it stays **NOT RUN / NOT PASSED**.
+
+**Phone coverage:** in the approvals and 36-journey job, 97 of 252 phone cases are skipped and 8 of 42 test files don't run at phone size, by design.
+
+**Scorecard on `5c6839c1`:** no slower than on `0cfd142b`. Medians alone / busy: Goal status first words 0.066 / 0.073 s; Goal and documents complete 2.036 / 2.125 s; spoken plan 2.244 / 2.255 s; approval to first action 0.064 / 0.059 s.
+
+**The same conversation over a slow, uneven connection** ([run 52967840137](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52967840137), recorded job, 30 checks, on `7708b7ab`): speech arrived up to 0.4 s late, 0.18 s typically, in bursts. The stored results match the typed conversation. The final words came about 0.16 s later. Only speech on its way in was delayed; there were no lost packets or long stalls. Dropped connections are covered by the reconnect tests.
