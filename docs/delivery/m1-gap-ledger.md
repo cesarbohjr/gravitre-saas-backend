@@ -5515,6 +5515,41 @@ The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only
 
 **The same conversation over a slow, uneven connection** ([run 52967840137](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52967840137), recorded job, 30 checks, on `7708b7ab`): speech arrived up to 0.4 s late, 0.18 s typically, in bursts. The stored results match the typed conversation. **On this line the spoken yes never got through:** it was heard as "Yes,", asked again three times, and then typed, so here the approval of the start came from typing. The final words came about 0.16 s later. Only speech on its way in was delayed; there were no lost packets or long stalls. Dropped connections are covered by the reconnect tests.
 
+### Going back to an older server: Staging work is closed first
+
+**Algo's first M3A gap.** 2026-12-31. The candidate's application is unchanged. This is a command run beside it, `scripts/release/prepare_rollback.py`, and its proof. **Engineering and AI review done; Algo's acceptance is owed.**
+
+**Why it's needed, shown rather than assumed.** On the older server `20867a4b`, with Staging work left waiting, a yes typed in Production started the Staging Goal, and a stopped Staging run could be retried into its agent step.
+
+**What it does, with every server stopped.** It cancels or rejects waiting Staging work: chats, approvals, runs, assignments, schedules and interrupted answers. What may already have been sent is left for a person to check, never repeated or called done. Stopped Staging runs can no longer be retried into an agent step. Then it looks again. Only if nothing is left does it hand the queue to the older server. Otherwise it exits with an error and leaves the queue where the older server can't see it.
+
+[Run 53042719323](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53042719323), on commit `170823f6`: the candidate's own application (`4669fd5a`) and migrations (`11b322b1`), plus these test files.
+
+| Case | Result |
+|---|---|
+| Staging work, 21 checks | **PASS.** Queued, approved, half-done and unconfirmed work was closed. While one schedule couldn't be turned off, the command refused and the queue stayed put. The older server then refused every try to approve, send, retry or resume it, from both environments. Nothing ran in Production, and the sent change kept its one receipt. Production's own waiting Goal still finished once. The removed reviewer stayed out. No earlier audit entry changed or went missing. Every run was charged once or given back once. Coming forward again repeated nothing |
+| Ordinary rollback, 17 checks | **PASS.** Run again because its last pass, [52987448686](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), was on an app tree from before environment marks |
+
+38 tests cover the command's own rules, static has no findings. AI review 193, by a separate reviewer started by this session, rejected it three times and then accepted it. It found stopped runs that could still be retried, and several kinds of change that may have been sent but would have been recorded as not sent.
+
+**Limits.**
+- It can't see a server that is still running, except when work comes back within five seconds. Whoever runs it stops the servers first.
+- Staging work a person starts on the older server afterwards uses Production's connections, as it does there today. Don't use Staging until the newer server is back.
+- Work prepared before environment marks existed can't be told apart from Production's, and MCP approvals record no environment in either build.
+- Schedules are turned on again, and finished assignments asked for again, by hand. A partly finished run shows as cancelled or for review; what it was is in the audit trail.
+- An agent task that had already failed part-way is still recorded as "closing it sent nothing". Closing it didn't, but the task itself may have changed something before it failed.
+- If outcome learning were on, a run closed this way would be counted a second time, as cancelled. It is off.
+- The command isn't in the candidate's own commit. It is run from `development` against the candidate's files.
+- Events held for later (`workflow_held_events`, in the paused expansion work) must be added to it before that build ships.
+
+### Four machines on the exact candidate: the rule, written before the run
+
+**Algo's second M3A gap.** Cesar approved one run on 2026-12-31, once the rollback above was proven. Free GitHub machines, no paid calls.
+
+- **What runs:** `c692a10e`'s own application, migrations and test scripts, compared with `0d95fd0a`, exactly as in [52947279770](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770). Since then each request in the test also names its environment, as the app does. Nothing else in the workload changed.
+- **It passes only if, on each machine by itself:** pages in quiet workspaces take at most 1.50 times as long beside a busy one; approved work starts within 2 s (p95); and every other mark holds, including queue turns, documents found and kept to the right people, right answers and error limits.
+- **It is scored once.** A miss is recorded as a miss. No machine is dropped or averaged away, and there is no second run for a better number.
+
 ### For acceptance: one page
 
 Candidate `c692a10e`. The full packet is [below](#m3-certification-packet-for-algo-c692a10e).
@@ -5678,7 +5713,7 @@ No action started without a clear yes in the right environment. The person who a
 | A Staging write already waiting at release has no mark and counts as Production | Release note: cancel it and prepare it again |
 | A run started by an event passes no environment to its tools | Expansion work, after M3 |
 | The server goes out before or with the website | Release note |
-| An older server, after a rollback, ignores the environment marks, so Staging work left waiting could be approved and run as Production | Release note: cancel waiting Staging work before a rollback. Not tested |
+| An older server, after a rollback, ignores the environment marks, so Staging work left waiting could be approved and run as Production | **Tested command, not a note:** [below](#going-back-to-an-older-server-staging-work-is-closed-first). It closes that work first and refuses the rollback if any is left. Algo's acceptance is owed |
 | Migrations not applied to any managed database, `20261230190000_document_search_environment.sql` among them | Release note: they go in before this backend |
 | People testing with screen readers; the signed Desktop app | **NOT RUN / NOT PASSED** |
 | First meaningful audio at 500 ms, interruption at 300 ms, plan at 5 s, on real devices and providers | **NOT RUN / NOT PASSED**, after deployment |
