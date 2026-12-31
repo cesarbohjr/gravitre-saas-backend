@@ -1,4 +1,4 @@
-# On the build whose document search looks where the app saves documents (application code as f210f492).
+# On the build whose document search looks where the app saves documents (application code as f210f492), with its goal-announcer test fixed.
 # The Approvals page's own interaction test at desktop and phone width: review before Approve, focus moving to the
 # details, and no decision sent by the review tap, a double tap or a held key; and the run page's decisions. Local fixtures; the backend's own
 # tests cover who may approve.

@@ -57,10 +57,13 @@ for (const setup of ["existing fixture (same workspace re-resolved at startup)",
       : {}
     await installOverrides(page, { ...persona.smbOwner, ...workspace, [PROGRESS]: { body, delayMs: HOLD_MS } })
     await page.goto("/e2e/shots/goal-detail")
-    const announcer = page.getByTestId("goal-announcer")
+    // In the page itself: while the page streams in, the part not yet shown can hold a second, hidden copy that nobody is read.
+    const announcer = page.getByRole("main").getByTestId("goal-announcer")
     await expect(announcer).toHaveText("Loading goal progress")
+    await expect(page.getByRole("status").filter({ hasText: "Loading goal progress" }), "read out twice").toHaveCount(1) // By role, so only what a screen reader gets.
     await expect(announcer).toHaveText(/^Goal progress loaded: /, { timeout: HOLD_MS + 10_000 })
     await page.waitForTimeout(500) // let any late re-render land before reading the record
+    await expect(page.getByTestId("goal-announcer"), "a second copy was left behind").toHaveCount(1)
     const rec = await page.evaluate(() => { const w = window as unknown as { __orgWrites: string[]; __unmountedHydrated: number }; return { writes: w.__orgWrites, unmountedHydrated: w.__unmountedHydrated } })
     expect(rec.unmountedHydrated, "a hydrated announcer was remounted").toBe(0)
     // The read was held once and released once, with the workspace each setup resolves to.
