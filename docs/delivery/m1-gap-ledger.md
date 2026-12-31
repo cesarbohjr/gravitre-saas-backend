@@ -5522,3 +5522,26 @@ The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only
 | M3A | [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), each at or under 1.50 (1.38, 1.26, 1.26, 1.36) with no errors; [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721469); restart, two servers, rollback, restore | The four machines ran `0cfd142b`, not this exact build. AMD EPYC 7763 wasn't drawn. Hour-long and split-host load | Accept | Owed |
 | M3B | [Ticket journey, Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721421); matched comparison with `f0cc196a`, medians in a quiet workspace: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s, spoken 3.9–4.0 to 1.7–1.8 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this exact build | Accept | Owed |
 | M3C | [Browser Voice and recorded speech](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721410), [slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52967840137) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model | Accept | Owed |
+
+### 148 of 150 pages opened, and what that found
+
+**The M3 candidate is unchanged: `5c6839c1`.** These fixes come after it, on `development`, and carry their own checks.
+
+148 of the web app's 150 pages were opened locally with synthetic data ([page by page](m3-page-check-2026-12-31.json)). 146 were opened four ways: as an owner and as a member, on a desktop and a phone. The two data source pages were opened two ways. All 148 answered, and none was wider than its screen. The first owner desktop pass ran `5c6839c1` itself; the others ran it with these fixes, some still uncommitted. Not opened: `/docs/[...slug]` and `/models/[id]`, which need a record this data doesn't have. Test-only and developer pages are left out, and the two files behind `/` count as one page.
+
+This shows that pages open and read correctly. It doesn't show that every button works: 51 of the 150 pages are named in a browser test file, which doesn't by itself prove their actions either.
+
+| Found | Now |
+|---|---|
+| Members were told "Nothing here yet" on Knowledge, and "Try again" on Memory and Platform intelligence, when only admins may read them | "Only workspace admins can see this" |
+| Run performance and Home showed "+100%" with no earlier period to compare | No percentage without an earlier period; runs that weren't timed no longer count as zero |
+| Home dropped the minus sign when run time fell | Shown |
+| A customer's database that was down or refused its password gave a server error on Test connection, Tables and Ask your data | A plain reason, without the driver's own words |
+| Asking for archived links could hide the current ones if it failed, and a failed refresh could hide loaded memories | What was loaded stays |
+| "Msp Service Coordinator" | "MSP Service Coordinator" on Home and Assignments. The multi-agent start and handoff dialogs still use the old form |
+| On a phone, the chat button covered what's still needed to add an agent | Clear of it |
+| Profile and Careers without a main heading, unnamed icon buttons, and the privacy page showing `**` | Fixed. No words of the policy changed |
+
+**Still open, small:** fifteen of the pages opened don't have exactly one main heading, mostly admin-only refusals. The data source pages were checked against a database that doesn't exist, so a working one's tables weren't seen here.
+
+AI code reviews 164 to 167 covered these changes. 164 and 166 found faults, which were fixed and accepted on a second look; 167 corrected this entry's wording. That isn't Algo's acceptance.

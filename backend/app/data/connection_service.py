@@ -5,6 +5,9 @@ import asyncio
 import base64
 import json
 import re
+import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib.util import find_spec
 from typing import Any
 from urllib.parse import quote_plus
@@ -36,6 +39,21 @@ class ConnectionTestError(Exception):
     def __init__(self, message: str, *, code: str = "CONNECTION_FAILED") -> None:
         super().__init__(message)
         self.code = code
+
+
+@contextmanager
+def answering(type_id: str, otherwise: str = "The source could not be reached. Check its address and sign-in.") -> Iterator[None]:
+    """A customer's source that is down or refuses us isn't our fault, and its own words can hold the address."""
+    try:
+        yield
+    except (ConnectionTestError, ImportError, NameError, AttributeError):
+        raise  # Already plain, or a fault in our own code.
+    except Exception as exc:  # noqa: BLE001 - every driver has its own errors
+        if (DATA_SOURCE_TYPES.get(type_id.strip().lower()) or {}).get("driver") == "connector":
+            raise  # Looked up in our own database, so this fault is ours.
+        where = traceback.extract_tb(exc.__traceback__)[-1]
+        logger.warning("source_did_not_answer type=%s error=%s at=%s:%s", type_id, type(exc).__name__, where.filename, where.lineno)
+        raise ConnectionTestError(otherwise) from exc
 
 
 def _postgres_dsn(config: dict[str, Any]) -> str:

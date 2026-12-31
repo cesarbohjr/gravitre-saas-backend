@@ -757,9 +757,9 @@ def _percentile(values: list[float], pct: float) -> float:
     return float(ordered[idx])
 
 
-def _pct_change(current: float, previous: float) -> float:
-    if previous == 0:
-        return 0.0 if current == 0 else 100.0
+def _pct_change(current: float, previous: float) -> float | None:
+    if previous == 0:  # Nothing earlier to compare with, so there is no percentage to give.
+        return None
     return round(((current - previous) / previous) * 100.0, 1)
 
 
@@ -840,22 +840,20 @@ def dashboard_run_stats(
         for vals in [success_buckets.get(day, [0, 0])]
     ]
     latency_trend = [
-        round(sum(values) / len(values), 1) if values else 0.0
-        for day in ordered_days
-        for values in [latency_buckets.get(day, [])]
+        round(sum(latency_buckets[day]) / len(latency_buckets[day]), 1) for day in ordered_days if day in latency_buckets
     ]
 
     return {
         "changes": {
             "totalRuns": _pct_change(current["totalRuns"], previous["totalRuns"]),
             "successRate": _pct_change(current["successRate"], previous["successRate"]),
-            "recordsProcessed": 0.0,
-            "avgLatency": _pct_change(current["avgLatency"], previous["avgLatency"]),
+            "recordsProcessed": None,  # Not measured for the earlier period, or by day.
+            "avgLatency": _pct_change(current["avgLatency"], previous["avgLatency"]) if current["avgLatency"] else None,
         },
         "trends": {
             "totalRuns": run_trend,
             "successRate": success_trend,
-            "recordsProcessed": run_trend,
+            "recordsProcessed": [],
             "avgLatency": latency_trend,
         },
     }

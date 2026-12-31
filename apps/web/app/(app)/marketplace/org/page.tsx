@@ -14,11 +14,13 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { marketplaceApi } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
+import { useOrgAdmin } from "@/lib/use-org-admin"
 import { ArrowLeft, ArrowRight, Building2, Loader2 } from "lucide-react"
 import { plainListingText } from "@/lib/marketplace-text"
 
 export default function OrgMarketplacePage() {
   const { user } = useAuth()
+  const { showAdmin } = useOrgAdmin()
 
   const { data, error, isLoading, mutate } = useSWR(
     user ? "marketplace-org-internal" : null,
@@ -76,11 +78,11 @@ export default function OrgMarketplacePage() {
               illustration="moment-welcome"
               title="Nothing shared yet"
               hint="Drafts appear here after an admin approves them."
-              action={
+              action={!showAdmin ? undefined : (
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/marketplace/org-admin">Open publish queue</Link>
                 </Button>
-              }
+              )}
             />
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">

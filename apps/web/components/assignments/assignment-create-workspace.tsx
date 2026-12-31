@@ -18,6 +18,7 @@ import {
 import { useAsyncJob } from "@/hooks/use-async-job"
 import { cn } from "@/lib/utils"
 import { toast } from "@/components/agents/overlays/toast"
+import { withDisplayNames } from "@/lib/agents-roster"
 
 const steps = [
   "Agent",
@@ -60,7 +61,7 @@ export function NewAssignmentPageContent() {
     { revalidateOnFocus: false },
   )
   const agents = useMemo(
-    () => agentRequest.data?.agents ?? [],
+    () => withDisplayNames(agentRequest.data?.agents),
     [agentRequest.data?.agents],
   )
   const connectors = connectorRequest.data?.connectors ?? []

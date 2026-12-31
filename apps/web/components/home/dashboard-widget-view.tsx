@@ -428,7 +428,7 @@ export function resolveKpiValue(
         hint:
           data.metrics.avgDuration != null
             ? data.metrics.changes.avgLatency != null
-              ? `${data.metrics.changes.avgLatency >= 0 ? "+" : ""}${Math.abs(data.metrics.changes.avgLatency)}% vs prior →`
+              ? `${data.metrics.changes.avgLatency >= 0 ? "+" : ""}${data.metrics.changes.avgLatency}% vs prior →`
               : "Mean run duration →"
             : "Waiting for runs",
         href,

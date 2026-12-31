@@ -750,7 +750,7 @@ export default function NewAgentPage() {
         {/* Footer. On a phone, the action-dock marker lifts the Ask Gravitre button clear of Back/Continue/Create. */}
         <div className="border-t border-divide px-[var(--np-page-pad-sm)] py-4 sm:px-[var(--np-page-pad)]" data-gravitre-mobile-action-dock>
           {missing.length ? (
-            <p id="agent-step-missing" role="status" className="mx-auto mb-3 max-w-2xl text-right text-xs text-muted-foreground">
+            <p id="agent-step-missing" role="status" className="mx-auto mb-3 max-w-2xl text-right text-xs text-muted-foreground max-md:pr-20 max-md:text-left">
               To continue, add {missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}` : missing[0]}.
             </p>
           ) : null}

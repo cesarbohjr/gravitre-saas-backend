@@ -21,7 +21,7 @@ import "@/components/agents/roster/roster.css"
 import "@/components/agents/suite/agents-suite.css"
 import type { AgentDepartmentId } from "@/components/agents/fleet-v4/types"
 import { agentSwarmApi } from "@/lib/api"
-import { billingAccessTitle, isBillingAccessError } from "@/lib/billing-access-errors"
+import { isBillingAccessError } from "@/lib/billing-access-errors"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { useAuth } from "@/lib/auth-context"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
@@ -380,7 +380,7 @@ function MultiAgentRunContent() {
                   </div>
                 </>
               ) : !data ? (
-                <h2 id="latest-heading">{notInPlan ? billingAccessTitle(error) : error ? "Not available right now" : "Loading your runs"}</h2>
+                <h2 id="latest-heading">{error ? "Not available right now" : "Loading your runs"}</h2>
               ) : (
                 <>
                   <h2 id="latest-heading">No recommendation yet</h2>

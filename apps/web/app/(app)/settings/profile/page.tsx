@@ -296,7 +296,7 @@ function ProfileContent({ signedIn, isAdmin }: { signedIn: boolean; isAdmin: boo
           </div>
           <div className="profile-who">
             <div className="profile-name-row">
-              <h2>{fullName}</h2>
+              <h1>{fullName}</h1>
               {serverUser?.email_confirmed ? (
                 <SetPill tone="green">
                   <BadgeCheck size={13} aria-hidden />

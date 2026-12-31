@@ -5,6 +5,7 @@ import {
   type DemoAssignment,
   inferAgentIconForRole,
 } from "@/lib/demo-assignments"
+import { agentDisplayName } from "@/lib/agents-roster"
 const ASSIGNMENTS_REFRESH_KEY = "assignments-list"
 
 export { ASSIGNMENTS_REFRESH_KEY }
@@ -128,7 +129,7 @@ export function mapJobToAssignment(job: AgentJob): DemoAssignment {
       "Agent task",
   )
   const title = readableAssignmentText(result?.action_title?.trim() || brief).slice(0, 96)
-  const agentName = result?.agent_name?.trim() || "Agent"
+  const agentName = agentDisplayName(result?.agent_name)
   const progressPercent = result?.progress_percent
   const status = mapJobStatus(job)
   const mode = result?.execution_mode ?? result?.executionMode ?? null

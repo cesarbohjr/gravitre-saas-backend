@@ -1,0 +1,1969 @@
+{
+ "what": "Every page of the web app opened in a local browser against synthetic data. Opening is not proof that a page's actions work. named_by_browser_tests lists browser test files and helpers that name the page; that isn't proof either.",
+ "build": "The app of 5c6839c16724d2244a68a889b75b5d95cc307a3c for the first owner desktop pass; the other passes ran it with uncommitted page fixes, now committed with this file",
+ "rows": [
+  {
+   "route": "/",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-crawler.ts",
+    "canonical-ai-workspace.spec.ts",
+    "ears.py",
+    "goal-approval.spec.ts",
+    "joined-network.ts",
+    "make_clips.py",
+    "marketing-navigation-crawler.spec.ts",
+    "marketing-system-fidelity.spec.ts",
+    "marketing-system-smoke.spec.ts",
+    "navigation-crawler.ts"
+   ]
+  },
+  {
+   "route": "/about",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "marketing-navigation-crawler.spec.ts"
+   ]
+  },
+  {
+   "route": "/activity",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts",
+    "ux30-journey-audit.spec.ts"
+   ]
+  },
+  {
+   "route": "/admin/commercial",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "founder-billing-acceptance.spec.ts"
+   ]
+  },
+  {
+   "route": "/admin/intelligence",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/agents",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "agent-create-journey.spec.ts",
+    "app-navigation-crawler.spec.ts",
+    "app-navigation-items.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts"
+   ]
+  },
+  {
+   "route": "/agents/[id]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "opening.spec.ts"
+   ]
+  },
+  {
+   "route": "/agents/[id]/capabilities",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/agents/[id]/chat",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/agents/[id]/knowledge",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/agents/[id]/memory",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/agents/new",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/agents/swarm",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/ai",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-crawler.ts",
+    "assistant-approve-workspace-switch.spec.ts",
+    "gravitre-2.0-authenticated-ai.spec.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts",
+    "opening.spec.ts",
+    "overtalk.spec.ts",
+    "relationships-workspace.spec.ts",
+    "talk.spec.ts"
+   ]
+  },
+  {
+   "route": "/ai/help/context",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/ai/help/control",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/api",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "fixtures.ts",
+    "freshservice-connect.signed-in.spec.ts",
+    "goal-approval.spec.ts",
+    "known-navigation-regressions.ts",
+    "stages.py"
+   ]
+  },
+  {
+   "route": "/approvals",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "goal-approval.spec.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts"
+   ]
+  },
+  {
+   "route": "/assignments",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-crawler.spec.ts",
+    "app-navigation-items.ts"
+   ]
+  },
+  {
+   "route": "/assignments/[id]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/assignments/new",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/assistant",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "auth.ts",
+    "canonical-ai-workspace.spec.ts",
+    "trial-expiry-billing-flow.spec.ts"
+   ]
+  },
+  {
+   "route": "/audit",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/auth/callback/complete",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/blog",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/blog/[slug]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "marketing-navigation-crawler.spec.ts"
+   ]
+  },
+  {
+   "route": "/careers",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/changelog",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "known-navigation-regressions.ts"
+   ]
+  },
+  {
+   "route": "/chat",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/connectors",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts",
+    "freshservice-connect.signed-in.spec.ts",
+    "goal-approval.spec.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts"
+   ]
+  },
+  {
+   "route": "/connectors/[id]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/contact",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/deck",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/delete-account",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/deliverables",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/desktop/connect",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/docs",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "known-navigation-regressions.ts"
+   ]
+  },
+  {
+   "route": "/docs/[...slug]",
+   "opened_as": [],
+   "every_view_answered_200_and_fits": false,
+   "main_heading": false,
+   "named_by_browser_tests": [
+    "creative-connector-fabric-smoke.spec.ts",
+    "creative-phase11-ac-widths.spec.ts",
+    "known-navigation-regressions.ts",
+    "marketing-navigation-crawler.spec.ts"
+   ]
+  },
+  {
+   "route": "/docs/api/swagger",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/docs/faq",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/docs/integrations",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "creative-connector-fabric-smoke.spec.ts",
+    "creative-phase11-ac-widths.spec.ts"
+   ]
+  },
+  {
+   "route": "/download",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/extension/connect",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/features",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "creative-phase11-ac-widths.spec.ts",
+    "creative-voice-intent-smoke.spec.ts",
+    "marketing-navigation-crawler.spec.ts",
+    "marketing-system-fidelity.spec.ts",
+    "marketing-system-smoke.spec.ts"
+   ]
+  },
+  {
+   "route": "/features/extension",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/features/marketplace",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/features/technology",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "creative-gibe-learning-smoke.spec.ts",
+    "creative-phase11-ac-widths.spec.ts",
+    "creative-pilot2-orchestration-widths.spec.ts",
+    "creative-pilot3-knowledge-fabric-widths.spec.ts",
+    "marketing-system-fidelity.spec.ts",
+    "marketing-system-smoke.spec.ts"
+   ]
+  },
+  {
+   "route": "/forgot-password",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/get-started",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/goals",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts",
+    "goal-approval.spec.ts"
+   ]
+  },
+  {
+   "route": "/goals/[id]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "goal-approval.spec.ts"
+   ]
+  },
+  {
+   "route": "/guides",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "known-navigation-regressions.ts"
+   ]
+  },
+  {
+   "route": "/home",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-crawler.spec.ts",
+    "app-navigation-crawler.ts",
+    "app-navigation-items.ts",
+    "auth.ts",
+    "freshservice-connect.signed-in.spec.ts",
+    "goal-approval.spec.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts",
+    "ux30-journey-audit.spec.ts"
+   ]
+  },
+  {
+   "route": "/integrations",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/integrations/[id]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/integrations/new",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts",
+    "intelligence-hub-ui.spec.ts",
+    "ux30-journey-audit.spec.ts"
+   ]
+  },
+  {
+   "route": "/intelligence/agents",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/agents/[id]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/data",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/learning",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "gravitre-authenticated-surface-matrix.spec.ts",
+    "intelligence-hub-ui.spec.ts"
+   ]
+  },
+  {
+   "route": "/intelligence/memory",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/model-studio",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/models",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/models/[name]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/performance",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/predictive",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/intelligence/reports",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "intelligence-hub-ui.spec.ts"
+   ]
+  },
+  {
+   "route": "/lite",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/lite/assign",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/lite/deliverables",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts"
+   ]
+  },
+  {
+   "route": "/lite/results",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts"
+   ]
+  },
+  {
+   "route": "/lite/tasks",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/login",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "auth.ts",
+    "founder-billing-acceptance.spec.ts",
+    "isolated-analytics.spec.ts",
+    "marketing-system-smoke.spec.ts"
+   ]
+  },
+  {
+   "route": "/marketplace",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts"
+   ]
+  },
+  {
+   "route": "/marketplace/admin",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/analytics",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/analytics/roi",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/assets",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts"
+   ]
+  },
+  {
+   "route": "/marketplace/assets/[slug]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "goal-approval.spec.ts"
+   ]
+  },
+  {
+   "route": "/marketplace/billing",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/capabilities",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/connectors",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/installed",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/org",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/org-admin",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/org/assets/new",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/platform-admin",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/private",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/publisher",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/publisher/analytics",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/role-packs",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/sandbox",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/saved",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/marketplace/submit",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/metrics",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/metrics/business/[metricKey]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/mobile/connect",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/models",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "gravitre-authenticated-surface-matrix.spec.ts"
+   ]
+  },
+  {
+   "route": "/models/[id]",
+   "opened_as": [],
+   "every_view_answered_200_and_fits": false,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/models/built-in",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/models/built-in/[name]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/multi-agent-run",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/notifications",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "opening.spec.ts"
+   ]
+  },
+  {
+   "route": "/objectives/[objectiveId]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/onboarding",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/operator",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/outcomes",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/platform/cs-workspace",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/plays",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts"
+   ]
+  },
+  {
+   "route": "/plays/[key]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "goal-approval.spec.ts"
+   ]
+  },
+  {
+   "route": "/plays/[key]/results/[outcomeId]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/pricing",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "creative-outcomes-positioning-smoke.spec.ts",
+    "creative-phase11-ac-widths.spec.ts",
+    "marketing-navigation-crawler.spec.ts",
+    "marketing-system-fidelity.spec.ts",
+    "marketing-system-smoke.spec.ts"
+   ]
+  },
+  {
+   "route": "/privacy",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/roadmap",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "marketing-system-fidelity.spec.ts"
+   ]
+  },
+  {
+   "route": "/runs",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "ux30-journey-audit.spec.ts"
+   ]
+  },
+  {
+   "route": "/runs/[id]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "goal-approval.spec.ts",
+    "governed-outcome-journey.spec.ts",
+    "run-approval-journey.spec.ts"
+   ]
+  },
+  {
+   "route": "/schedules",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts"
+   ]
+  },
+  {
+   "route": "/search",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/security",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "creative-governed-execution-smoke.spec.ts",
+    "creative-phase11-ac-widths.spec.ts",
+    "marketing-system-fidelity.spec.ts",
+    "marketing-system-smoke.spec.ts"
+   ]
+  },
+  {
+   "route": "/settings",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts",
+    "opening.spec.ts"
+   ]
+  },
+  {
+   "route": "/settings/audit",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/billing",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "billing-overview-failure-no-node-default.spec.ts"
+   ]
+  },
+  {
+   "route": "/settings/billing-usage",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/billing/checkout",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/clients",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "msp-onboarding.spec.ts",
+    "run-approval-journey.spec.ts"
+   ]
+  },
+  {
+   "route": "/settings/enterprise",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/environments",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/federation",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/organizations",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/profile",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/roles",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/settings/security",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/sources",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts"
+   ]
+  },
+  {
+   "route": "/sources/[id]",
+   "opened_as": [
+    "member 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/sources/[id]/agents",
+   "opened_as": [
+    "member 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/support",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "known-navigation-regressions.ts"
+   ]
+  },
+  {
+   "route": "/systems",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/tasks",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/terms",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/training",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/trust-safety",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts"
+   ]
+  },
+  {
+   "route": "/welcome",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts"
+   ]
+  },
+  {
+   "route": "/workflows",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": [
+    "app-navigation-items.ts",
+    "gravitre-authenticated-surface-matrix.spec.ts"
+   ]
+  },
+  {
+   "route": "/workflows/[id]",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/workflows/[id]/builder",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": false,
+   "named_by_browser_tests": [
+    "play-canvas-resave.signed-in.spec.ts"
+   ]
+  },
+  {
+   "route": "/workflows/[id]/schedules",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/workflows/failure-predictions",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/workflows/new",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  },
+  {
+   "route": "/workflows/new/builder",
+   "opened_as": [
+    "member 1280",
+    "member 390",
+    "owner 1280",
+    "owner 390"
+   ],
+   "every_view_answered_200_and_fits": true,
+   "main_heading": true,
+   "named_by_browser_tests": []
+  }
+ ]
+}

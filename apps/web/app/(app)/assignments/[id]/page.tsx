@@ -62,6 +62,7 @@ import { SupportReference } from "@/components/gravitre/support-reference"
 import { looksLikeCode, plainLabel } from "@/lib/display-names"
 import { actionResults, assignmentFlag, reportedIssueText, shortDate, upgradeLinkFrom } from "@/lib/assignment-signals"
 import "@/components/assignments/assignments-workspace.css"
+import { agentDisplayName } from "@/lib/agents-roster"
 
 type OutcomeTone = "amber" | "red" | "brand" | "neutral"
 
@@ -187,7 +188,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
 
   const taskTitle =
     readableAssignmentText(handoff?.action_title?.trim() || handoff?.task?.description?.trim() || "") || "Agent assignment"
-  const agentName = handoff?.agent_name || "Agent"
+  const agentName = agentDisplayName(handoff?.agent_name)
   const agentId = handoff?.agent_id
   const departmentOf = useAgentDepartments()
   // An unconfirmed push stays held across reloads and tabs. A later delivery time in Core's record

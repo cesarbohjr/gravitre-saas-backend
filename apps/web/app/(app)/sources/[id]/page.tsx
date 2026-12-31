@@ -16,7 +16,7 @@ import { EnvironmentBadge } from "@/components/gravitre/environment-badge"
 import { SourceQueryPanel } from "@/components/gravitre/source-query-panel"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { fetcher as apiFetcher } from "@/lib/fetcher"
+import { ApiError, fetcher as apiFetcher } from "@/lib/fetcher"
 import { usePublishGravitreAISelection } from "@/components/gravitre/ai-workspace-provider"
 import { AskGravitreSummonButton } from "@/components/intelligence/ask-gravitre-summon-button"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
@@ -300,7 +300,7 @@ export default function SourceDetailPage() {
             <SourceQueryPanel sourceId={sourceId} suggestions={suggestions} />
 
             <BandPanel title="Tables" note={schemaTables.length > 20 ? `First 20 of ${formatCount(schemaTables.length)}` : undefined}>
-              {schemaError ? <WorkSectionErrorCard title="Couldn't load the tables" onRetry={() => void mutateSchema()} /> : null}
+              {schemaError ? <WorkSectionErrorCard title="Couldn't load the tables" message={schemaError instanceof ApiError && schemaError.status === 400 ? schemaError.message : undefined} onRetry={() => void mutateSchema()} /> : null}
               <AdaptiveDataView className="border-0">
                 <table className="w-full text-xs">
                   <thead>

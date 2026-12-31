@@ -3,6 +3,7 @@
 import { type ComponentType, type ReactNode } from "react"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
+import { ApiError } from "@/lib/fetcher"
 import { RADIUS } from "@/lib/design-system"
 import { type LucideIcon, Inbox, Search, AlertCircle, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -230,12 +231,18 @@ export function NoDataState({
 export function ErrorState({ 
   title = "Something went wrong",
   description = "We couldn't load this content. Please try again.",
+  error,
   onRetry 
 }: { 
   title?: string
   description?: string
+  /** The refusal itself. When Core says only admins may read this, say so: trying again can't help. */
+  error?: unknown
   onRetry?: () => void 
 }) {
+  if (error instanceof ApiError && error.status === 403 && error.message === "Admin role required") {
+    return <EmptyState illustration="moment-error" title="Only workspace admins can see this" description="Ask an admin if you need something from it." />
+  }
   return (
     <EmptyState
       variant="error"

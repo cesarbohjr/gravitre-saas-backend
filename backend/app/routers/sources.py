@@ -18,6 +18,7 @@ from app.core.errors import error_detail
 from app.core.logging import get_logger
 from app.data.connection_service import (
     ConnectionTestError,
+    answering,
     can_connect,
     cannot_connect_message,
     config_from_encrypted_blob,
@@ -198,14 +199,15 @@ async def test_source_connection_route(
         config.setdefault("connection_string", body.connection_string)
     client = shared_service_client(settings, create_client) if org_id else None
     try:
-        result = await run_connection_test(
-            body.type_id,
-            config,
-            client=client,
-            org_id=org_id,
-            environment=environment_name,
-        )
-        schema = await discover_schema(body.type_id, config)
+        with answering(body.type_id):
+            result = await run_connection_test(
+                body.type_id,
+                config,
+                client=client,
+                org_id=org_id,
+                environment=environment_name,
+            )
+            schema = await discover_schema(body.type_id, config)
         suggestions = suggest_exploration_questions(schema)
         return {
             "success": bool(result.get("success")),
@@ -316,14 +318,15 @@ async def test_existing_source_route(
     raw = decrypt_value(source["connection_string_encrypted"], settings.encryption_key)
     config = config_from_encrypted_blob(raw)
     try:
-        result = await run_connection_test(
-            type_id,
-            config,
-            client=client,
-            org_id=org_id,
-            environment=environment_name,
-        )
-        schema = await discover_schema(type_id, config)
+        with answering(type_id):
+            result = await run_connection_test(
+                type_id,
+                config,
+                client=client,
+                org_id=org_id,
+                environment=environment_name,
+            )
+            schema = await discover_schema(type_id, config)
         return {
             **result,
             "schemaPreview": (schema.get("tables") or [])[:5],
@@ -354,8 +357,9 @@ async def get_source_schema_route(
     raw = decrypt_value(source["connection_string_encrypted"], settings.encryption_key)
     config = config_from_encrypted_blob(raw)
     try:
-        schema = await discover_schema(type_id, config)
-        return schema
+        with answering(type_id):
+            schema = await discover_schema(type_id, config)
+            return schema
     except ConnectionTestError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

@@ -111,7 +111,7 @@ type MetricsOverview = {
   totalRuns: number | null
   successRate: number | null
   recordsProcessed: number | null
-  avgLatency: number | null
+  avgDuration: number | null
   activeConnectors: number | null
   totalConnectors: number | null
   changes: {
@@ -164,7 +164,7 @@ function normalizeOverview(payload: unknown): MetricsOverview | null {
     totalRuns: parseReportedNumber(model.totalRuns),
     successRate: parseReportedNumber(model.successRate),
     recordsProcessed: parseReportedNumber(model.recordsProcessed),
-    avgLatency: parseReportedNumber(model.avgLatency),
+    avgDuration: parseReportedNumber(model.avgDuration),
     activeConnectors: parseReportedNumber(model.activeConnectors),
     totalConnectors: parseReportedNumber(model.totalConnectors),
     changes: {
@@ -329,7 +329,7 @@ function MetricCard({
         {changeLabel ? <p className="text-xs text-muted-foreground">{changeLabel}</p> : null}
         
         {/* Mini sparkline */}
-        {trend && (
+        {trend?.length ? (
           <div className="mt-3 h-8">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={trend.map((v, i) => ({ v }))}>
@@ -349,7 +349,7 @@ function MetricCard({
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        )}
+        ) : null}
       </div>
     </motion.div>
   )
@@ -611,8 +611,8 @@ export default function MetricsPage() {
               />
               <MetricCard
                 title="Average time"
-                value={formatMetricValue(isLoading, overview?.avgLatency, (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`))}
-                change={overview?.avgLatency == null ? undefined : (overview.changes?.avgLatency ?? undefined)}
+                value={formatMetricValue(isLoading, overview?.avgDuration, (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`))}
+                change={overview?.avgDuration == null ? undefined : (overview.changes?.avgLatency ?? undefined)}
                 trend={overview?.trends?.avgLatency}
                 icon={Clock}
                 lowerIsBetter

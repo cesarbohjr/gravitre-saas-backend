@@ -955,10 +955,10 @@ export interface MetricsOverview {
   connectorHealthLatencyMs?: number
   connectorHealthLatencyP95Ms?: number
   changes?: {
-    totalRuns?: number
+    totalRuns?: number | null
     successRate?: number | null
-    recordsProcessed?: number
-    avgLatency?: number
+    recordsProcessed?: number | null
+    avgLatency?: number | null
   }
   trends?: {
     totalRuns?: number[]

@@ -80,12 +80,23 @@ export function useRelationshipsWorkspace({
   const {
     data: listData,
     isLoading: listLoading,
+    error: listError,
     mutate: mutateList,
-  } = useSWR(listKey, () =>
-    intelligenceApi.relationships({
-      includeArchived: showArchived,
-      limit: 500,
-    }),
+  } = useSWR(
+    listKey,
+    () =>
+      intelligenceApi.relationships({
+        includeArchived: showArchived,
+        limit: 500,
+      }),
+    {
+      // Archived links that can't be read must not take the loaded ones with them: go back to those, and say so.
+      onError: () => {
+        if (!showArchived || listData) return
+        setShowArchived(false)
+        toast.error("Could not load archived links")
+      },
+    },
   )
 
   const relationships = useMemo(() => {
@@ -100,6 +111,7 @@ export function useRelationshipsWorkspace({
   const {
     data: nodesData,
     isLoading: nodesLoading,
+    error: nodesError,
     mutate: mutateNodes,
   } = useSWR(nodesKey, () => intelligenceApi.knowledgeNodes({ limit: 100 }))
 
@@ -276,6 +288,9 @@ export function useRelationshipsWorkspace({
   const loading = isLoading || listLoading
 
   return {
+    // Links or things that never arrived must not read as "none".
+    error: (!listData && !showArchived && listError) || (!nodesData && nodesError) || null,
+    retry: () => Promise.all([mutateList(), mutateNodes()]),
     glossary,
     glossaryById,
     labelFor,

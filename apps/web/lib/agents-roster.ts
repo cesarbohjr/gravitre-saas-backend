@@ -193,6 +193,11 @@ export function agentDisplayName(name: string | null | undefined, fallback = "Ag
   return own.replace(/\b(Msp|Sla|Crm|Seo|Hr|Roi|Api|Sms|Sop)\b/g, (word) => word.toUpperCase())
 }
 
+/** Agents with their names as people should read them. */
+export function withDisplayNames<T extends { name: string }>(agents: readonly T[] | null | undefined): T[] {
+  return (agents ?? []).map((agent) => ({ ...agent, name: agentDisplayName(agent.name) }))
+}
+
 /** A stored permission as a sentence: "hubspot.contacts.create" → "Create contacts in HubSpot". Written text is kept. */
 export function permissionPhrase(raw: string): string {
   const text = raw.trim()

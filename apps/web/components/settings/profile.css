@@ -9,7 +9,7 @@
 .gv-set .profile-avatar-ring > * { width: 100% !important; height: 100% !important; }
 .gv-set .profile-avatar .profile-photo-btn { position: absolute; right: -6px; bottom: 2px; width: 36px; min-height: 36px; padding: 0; border-radius: 50%; }
 .gv-set .profile-who { flex: 1 1 300px; min-width: 0; padding-bottom: 4px; }
-.gv-set .profile-who h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.gv-set .profile-who h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .gv-set .profile-name-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .gv-set .profile-meta { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; font-size: 13px; color: var(--gs-ink-3); }
 .gv-set .profile-meta span { display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
@@ -41,5 +41,5 @@
 .gv-set .profile-password { display: grid; gap: 12px; margin-top: 14px; }
 @media (max-width: 640px) {
   .gv-set .profile-id { padding: 0 16px 18px; }
-  .gv-set .profile-who h2 { font-size: 22px; }
+  .gv-set .profile-who h1 { font-size: 22px; }
 }

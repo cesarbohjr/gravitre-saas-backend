@@ -110,6 +110,7 @@ export default function AdminIntelligencePage() {
       <AppShell title={copy.title}>
         <ErrorState
           title="Unable to load platform intelligence"
+          error={error}
           description={message}
           onRetry={() => mutate()}
         />

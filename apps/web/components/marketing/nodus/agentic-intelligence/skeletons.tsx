@@ -291,7 +291,7 @@ export const TextToWorkflowBuilderSkeleton = () => {
         />
         <div className="mr-3 flex shrink-0 items-center gap-2 sm:mr-4">
           <AttachmentIcon />
-          <button onClick={handleSendMessage} className="cursor-pointer">
+          <button onClick={handleSendMessage} aria-label="Send" className="cursor-pointer">
             <SendIcon />
           </button>
         </div>

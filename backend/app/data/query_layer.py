@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from app.config import Settings
-from app.data.connection_service import ConnectionTestError, discover_schema, execute_readonly_sql
+from app.data.connection_service import ConnectionTestError, answering, discover_schema, execute_readonly_sql
 from app.services.model_router import TaskType, get_model_router
 
 _FORBIDDEN_SQL = re.compile(
@@ -75,10 +75,12 @@ async def natural_language_query(
     if not question.strip():
         raise ConnectionTestError("Question is required", code="VALIDATION_ERROR")
 
-    schema = await discover_schema(type_id, config)
+    with answering(type_id):
+        schema = await discover_schema(type_id, config)
     dialect = "MySQL" if type_id in {"mysql", "mariadb", "planetscale"} else "PostgreSQL"
     sql = await generate_sql_from_question(question=question, schema=schema, settings=settings, dialect=dialect)
-    result = await execute_readonly_sql(type_id, config, sql)
+    with answering(type_id, "The source could not answer that question. Try again, or ask it another way."):
+        result = await execute_readonly_sql(type_id, config, sql)
     return {
         "question": question.strip(),
         "sql": sql,

@@ -1,5 +1,6 @@
 "use client"
 
+import { ErrorState } from "@/components/gravitre/empty-state"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { KnowledgeCard } from "@/components/intelligence/knowledge/knowledge-card"
@@ -37,6 +38,8 @@ export function RelationshipsWorkspace({
     onViewModeChange,
   })
   const {
+    error,
+    retry,
     loading,
     nodes,
     nodesLoading,
@@ -49,6 +52,10 @@ export function RelationshipsWorkspace({
     inspectorOpen,
     setInspectorOpen,
   } = workspace
+
+  if (error) {
+    return <ErrorState title="Couldn't load what Gravitre knows" error={error} onRetry={() => void retry()} />
+  }
 
   const showOnboarding =
     nodes.length === 0 && relationships.filter((r) => !r.archived_at).length > 0 && !nodesLoading

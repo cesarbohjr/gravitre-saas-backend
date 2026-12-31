@@ -226,6 +226,7 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
     return (
       <ErrorState
         title="Unable to load memory data"
+        error={memory.error}
         description={memory.error instanceof ApiError ? memory.error.message : "Please try again."}
         onRetry={() => void memory.refresh()}
       />

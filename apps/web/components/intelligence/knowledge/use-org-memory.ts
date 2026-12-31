@@ -125,7 +125,7 @@ export function useOrgMemory(enabled: boolean) {
   }
 
   return {
-    error: pending.error ?? all.error ?? null,
+    error: (!pending.data && pending.error) || (!all.data && all.error) || null,
     isLoading: !pending.data && !pending.error,
     agentsLoaded: Boolean(agents.data),
     queues,

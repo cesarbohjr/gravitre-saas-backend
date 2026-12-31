@@ -293,7 +293,7 @@ export function LearningStage({
     <div className="space-y-6 pt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <KnowledgeViewSwitch view={view} onViewChange={onViewChange} entityCount={entityCount} />
-        {view === "memory" ? (
+        {view === "memory" && !memory.error ? (
           <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-[13px] text-[color:var(--g-text-secondary)]">
             <input
               type="checkbox"

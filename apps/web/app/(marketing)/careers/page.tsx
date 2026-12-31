@@ -76,7 +76,7 @@ export default function CareersPage() {
         <div className="divide-divide border-divide grid w-full grid-cols-1 lg:grid-cols-2 lg:divide-x">
           <div className="flex flex-col items-start justify-start px-4 py-10 md:px-8 md:py-32">
             <Badge text="Careers" />
-            <SectionHeading className="mt-4 text-left">
+            <SectionHeading as="h1" className="mt-4 text-left">
               Build one AI brain for business with us
             </SectionHeading>
             <SubHeading className="mt-6 mr-auto max-w-md text-left">

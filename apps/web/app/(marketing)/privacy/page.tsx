@@ -118,7 +118,7 @@ export default function PrivacyPage() {
               <div className="prose prose-zinc max-w-none">
                 {section.content.split('\n\n').map((paragraph, j) => (
                   <p key={j} className="text-gray-600 whitespace-pre-line mb-4">
-                    {paragraph}
+                    {paragraph.split("**").map((text, k) => (k % 2 ? <strong key={k}>{text}</strong> : text))}
                   </p>
                 ))}
               </div>

@@ -184,3 +184,59 @@ async def test_a_key_that_cannot_be_sent_says_so(monkeypatch) -> None:
     with pytest.raises(connection_service.ConnectionTestError, match="can't be sent"):
         await run_connection_test("qdrant", {"url": "https://x.test", "api_key": "“k1”"})
     assert not asked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["schema", "saved", "new"])
+async def test_a_source_that_is_down_is_a_plain_reason_not_our_failure(monkeypatch, route) -> None:
+    """Its own words can hold the address, so they stay in no answer."""
+    from uuid import uuid4
+
+    from fastapi import HTTPException
+
+    from app.routers import sources
+
+    async def down(*_args, **_kwargs):
+        raise OSError("db.secret.test:5432 refused password hunter2")
+
+    monkeypatch.setattr(connection_service, "_discover_postgresql_schema", down)
+    monkeypatch.setattr(connection_service, "_test_postgresql", down)
+    monkeypatch.setattr(sources, "shared_service_client", lambda *_a: object())
+    monkeypatch.setattr(sources, "get_source", lambda *_a, **_k: {"type": "postgresql", "connection_string_encrypted": "x"})
+    monkeypatch.setattr(sources, "decrypt_value", lambda *_a: "postgresql://u:p@db.secret.test/main")
+    settings = type("S", (), {"encryption_key": "k"})()
+    config = _filled("postgresql")
+    with pytest.raises(HTTPException) as refused:
+        if route == "schema":
+            await sources.get_source_schema_route(uuid4(), {}, "o1", "production", settings)
+        elif route == "saved":
+            await sources.test_existing_source_route(uuid4(), {}, "o1", "production", settings)
+        else:
+            await sources.test_source_connection_route(sources.SourceTestRequest(typeId="postgresql", config=config), {}, "o1", "production", settings)
+    assert refused.value.status_code == 400
+    assert "could not be reached" in str(refused.value.detail)
+    assert "secret" not in str(refused.value.detail) and "hunter2" not in str(refused.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_a_question_the_source_refuses_says_so(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.data import query_layer
+
+    monkeypatch.setattr(query_layer, "discover_schema", AsyncMock(return_value={"tables": []}))
+    monkeypatch.setattr(query_layer, "generate_sql_from_question", AsyncMock(return_value="select 1"))
+    monkeypatch.setattr(query_layer, "execute_readonly_sql", AsyncMock(side_effect=RuntimeError('column "x" does not exist')))
+    ask = dict(type_id="postgresql", config={}, question="How many?", settings=None)
+    with pytest.raises(ConnectionTestError, match="could not answer that question"):
+        await query_layer.natural_language_query(**ask)
+    # A fault of ours in between stays ours.
+    monkeypatch.setattr(query_layer, "generate_sql_from_question", AsyncMock(side_effect=RuntimeError("ours")))
+    with pytest.raises(RuntimeError, match="ours"):
+        await query_layer.natural_language_query(**ask)
+
+
+@pytest.mark.parametrize(("kind", "fault"), [("notion", RuntimeError), ("bigquery", ImportError), ("postgresql", NameError)])
+def test_a_fault_of_ours_is_still_ours(kind, fault) -> None:
+    with pytest.raises(fault, match="ours"), connection_service.answering(kind):
+        raise fault("ours")

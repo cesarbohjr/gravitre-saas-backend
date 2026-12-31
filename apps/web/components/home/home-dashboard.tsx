@@ -18,6 +18,7 @@ import { normalizeMetricsOverview } from "@/lib/dashboard/normalize-metrics"
 import { useDashboardView, type DashboardView } from "@/lib/dashboard/view-preference"
 import { useHomeReportsData, useHomeReportsLayout } from "@/hooks/use-home-reports"
 import { pausedRuns } from "@/lib/paused-runs"
+import { withDisplayNames } from "@/lib/agents-roster"
 
 const QUIET = { revalidateOnFocus: false, shouldRetryOnError: false } as const
 
@@ -51,7 +52,7 @@ function useAiNativeData(enabled: boolean, hasCustomReports: boolean) {
 
   const pending = (approvals.data?.approvals ?? []).filter((a) => String(a.status ?? "pending") === "pending")
   const data: AiNativeData = {
-    agents: agents.data?.agents ?? [],
+    agents: withDisplayNames(agents.data?.agents),
     agentsLoaded: Boolean(agents.data),
     agentsFailed: !agents.data && Boolean(agents.error),
     decisionsLoaded:

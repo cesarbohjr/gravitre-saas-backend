@@ -19,6 +19,7 @@ import type { DashboardRange } from "@/lib/dashboard/types"
 import type { Agent } from "@/types/api"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { waitingDecisions } from "@/lib/paused-runs"
+import { withDisplayNames } from "@/lib/agents-roster"
 
 export type HomeDashboardData = {
   agents: Agent[]
@@ -152,7 +153,7 @@ export function useHomeDashboardData(enabled: boolean, range: DashboardRange = "
     { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 60_000 },
   )
 
-  const agents = agentsList?.agents ?? []
+  const agents = withDisplayNames(agentsList?.agents)
   const activeAgents = agents.filter((agent) => {
     const status = String(agent.status ?? "").toLowerCase()
     return status === "active" || status === "processing" || status === "running"

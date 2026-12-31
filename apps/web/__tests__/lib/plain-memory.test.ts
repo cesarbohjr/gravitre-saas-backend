@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { permissionPhrase, agentDisplayName } from "@/lib/agents-roster"
+import { permissionPhrase, agentDisplayName, withDisplayNames } from "@/lib/agents-roster"
 import { plainMemory, plainMemorySource, withoutCodes } from "@/lib/intelligence/plain-memory"
 
 const id = "326ab8c2-2aa0-5e85-905b-9c45209a35ab"
@@ -26,5 +26,7 @@ describe("stored codes never reach the page", () => {
     expect(permissionPhrase("contacts.read")).toBe("Read contacts")
     expect(permissionPhrase("Create CRM record")).toBe("Create CRM record")
     expect(agentDisplayName("Msp Service Coordinator")).toBe("MSP Service Coordinator")
+    expect(withDisplayNames([{ id: "a", name: "Msp Service Coordinator" }])).toEqual([{ id: "a", name: "MSP Service Coordinator" }])
+    expect(withDisplayNames(undefined)).toEqual([])
   })
 })

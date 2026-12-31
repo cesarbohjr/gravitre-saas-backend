@@ -64,7 +64,9 @@ def test_summary_calculates_from_real_data(mock_create):
     assert body["avgLatency"] == 150.0
     assert body["activeConnectors"] == 1
     assert body["totalConnectors"] == 2
-    assert "changes" in body
+    # Both periods return the same runs here. Records aren't measured by period or by day, so no figure is given for them.
+    assert body["changes"] == {"totalRuns": 0.0, "successRate": 0.0, "recordsProcessed": None, "avgLatency": 0.0}
+    assert body["trends"]["recordsProcessed"] == []
     assert "trends" in body
 
 
@@ -159,3 +161,28 @@ def test_meson_insights_generated_from_operational_data(mock_week_start, mock_cl
     result = weekly_throughput_metrics(make_test_settings(), "org-1")
     assert len(result["days"]) == 7
     assert result["target"] == 0
+
+
+def test_no_percentage_without_an_earlier_period():
+    from app.metrics.service import _pct_change
+
+    assert _pct_change(5, 0) is None and _pct_change(0, 0) is None
+    assert _pct_change(0, 4) == -100.0 and _pct_change(6, 4) == 50.0
+
+
+def test_untimed_runs_give_no_time_change_and_no_zero_on_the_time_line():
+    from datetime import datetime, timezone
+
+    from app.metrics.service import dashboard_run_stats
+
+    now = [{"status": "completed", "duration_ms": None, "created_at": "2026-01-02T10:00:00+00:00"}]
+    before = [{"status": "completed", "duration_ms": 400}]
+    runs = MagicMock()
+    for name in ("select", "eq", "gte", "lt"):
+        getattr(runs, name).return_value = runs
+    runs.execute.side_effect = [MagicMock(data=now), MagicMock(data=before)]
+    db = MagicMock()
+    db.table.return_value = runs
+    got = dashboard_run_stats(db, "org", datetime(2026, 1, 2, tzinfo=timezone.utc), datetime(2026, 1, 3, tzinfo=timezone.utc))
+    assert got["changes"]["avgLatency"] is None and got["trends"]["avgLatency"] == []
+    assert got["changes"]["totalRuns"] == 0.0

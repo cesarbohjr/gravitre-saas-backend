@@ -138,7 +138,7 @@ function CopyButton({ text }: { text: string }) {
   }
 
   return (
-    <button onClick={copy} className="rounded-lg p-2 transition-colors hover:bg-muted">
+    <button onClick={copy} aria-label="Copy" className="rounded-lg p-2 transition-colors hover:bg-muted">
       {copied ? (
         <Check className="h-4 w-4 text-brand" />
       ) : (

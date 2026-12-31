@@ -13,6 +13,7 @@ import type { DemoAssignment } from "@/lib/demo-assignments"
 import { collectInstalledAgentIds, resolveDefaultAgentId } from "@/lib/resolve-default-agent"
 import { shortDate } from "@/lib/assignment-signals"
 import { WsArt } from "@/components/workspace/ws-art"
+import { withDisplayNames } from "@/lib/agents-roster"
 
 export type LaneId = "queued" | "running" | "waiting" | "delivered"
 
@@ -51,7 +52,7 @@ export function AssignComposer({
     { revalidateOnFocus: false },
   )
   const agents = useMemo(() => {
-    const all = agentRequest.data?.agents ?? []
+    const all = withDisplayNames(agentRequest.data?.agents)
     const active = all.filter((agent) => !agent.status || agent.status === "active")
     return active.length > 0 ? active : all
   }, [agentRequest.data?.agents])

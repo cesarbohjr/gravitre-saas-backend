@@ -226,7 +226,9 @@ export function KnowledgeFabricQualityCard() {
         ) : null
       }
     >
-      {error ? <WorkSectionErrorCard error={error} onRetry={() => void mutate()} /> : null}
+      {(error as { status?: number } | undefined)?.status === 403 ? (
+        <p className="text-sm text-muted-foreground">Only Gravitre staff can see this section.</p>
+      ) : error ? <WorkSectionErrorCard error={error} onRetry={() => void mutate()} /> : null}
       {isLoading && !data ? (
         <p className="text-sm text-muted-foreground">Loading knowledge readiness…</p>
       ) : !data ? null : packs.length === 0 ? (
