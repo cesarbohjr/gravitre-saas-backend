@@ -1,5 +1,8 @@
 "use client"
 
+import { NoWorkspace } from "@/components/gravitre/no-workspace"
+import { useWorkspaceLookup } from "@/lib/use-workspace-lookup"
+import { stillLoading } from "@/lib/still-loading"
 import { InstalledAgentConnectorRecommendations } from "@/components/connectors/agent-connector-recommendations"
 
 // Connectors Page - Integration Hub with Network Topology View
@@ -102,7 +105,6 @@ import { SURFACE_COPY } from "@/lib/surface-copy"
 import { fetcher as apiFetcher, formatUnknownError } from "@/lib/fetcher"
 import { useAuth } from "@/lib/auth-context"
 import { useOrgAdmin } from "@/lib/use-org-admin"
-import { ensureSelectedOrg, getQuickOrgId } from "@/lib/org-context"
 import {
   getSelectedEnvironmentFromStorage,
   setSelectedEnvironmentInStorage,
@@ -2482,11 +2484,8 @@ function ConnectorsPageContent() {
   const [gaPropertyPicker, setGaPropertyPicker] = useState<{ connectorId: string } | null>(null)
   const [gscSitePicker, setGscSitePicker] = useState<{ connectorId: string } | null>(null)
   const [adsCustomerPicker, setAdsCustomerPicker] = useState<{ connectorId: string } | null>(null)
-  const [orgId, setOrgId] = useState<string | null>(() => getQuickOrgId())
+  const { orgId, retry: retryWorkspace } = useWorkspaceLookup(user?.id)
 
-  useEffect(() => {
-    if (user) void ensureSelectedOrg().then(setOrgId)
-  }, [user])
 
   const [searchQuery, setSearchQuery] = useState("")
   const [configureModal, setConfigureModal] = useState<Connector | null>(null)
@@ -2875,7 +2874,8 @@ function ConnectorsPageContent() {
   })
 
   const deptLabel = departmentFilter ? connectorDepartment(departmentFilter)?.label : null
-  const firstRun = !isLoading && !error && connectors.length === 0
+  const loading = stillLoading({ data, error, isLoading })
+  const firstRun = !loading && orgId !== null && !error && connectors.length === 0
   const removeUsage = deleteModal ? usageFor(deleteModal) : null
 
   return (
@@ -2884,7 +2884,9 @@ function ConnectorsPageContent() {
         <div className="gv-ws" data-testid="connectors-hub-b" data-composition="manage" style={{ minHeight: "100%", background: "var(--gv-canvas)" }}>
           <div className="cn-page">
             {searchParams.get("agentId") ? <InstalledAgentConnectorRecommendations agentId={searchParams.get("agentId")!} /> : null}
-            {isLoading && connectors.length === 0 ? (
+            {orgId === null ? (
+              <NoWorkspace onRetry={retryWorkspace} />
+            ) : loading ? (
               <div className="cn-card cn-pad" style={{ alignItems: "center", padding: "72px 18px" }}>
                 <Spinner size="lg" />
                 <p className="cn-sub">Loading connectors</p>

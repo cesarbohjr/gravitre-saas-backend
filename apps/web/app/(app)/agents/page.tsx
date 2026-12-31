@@ -1,6 +1,7 @@
 "use client"
 
 // Agents > Roster: Team / List / Work map (Workspace redesign v1). ?view=team|list|graph
+import { stillLoading } from "@/lib/still-loading"
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR, { mutate as globalMutate } from "swr"
@@ -210,7 +211,7 @@ function AgentsRoster() {
             Try again
           </button>
         </div>
-      ) : isLoading && agents.length === 0 ? (
+      ) : stillLoading({ data, error, isLoading }) ? (
         <RosterSkeleton />
       ) : agents.length === 0 ? (
         <div className="gv-card rs-empty">

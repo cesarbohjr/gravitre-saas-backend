@@ -72,6 +72,12 @@ class _Pages:
             ready = [p for p, (whose, _) in self.held.items() if whose is turn] if turn else []
         self._let_go(ready[:ready.index(piece) + 1] if piece in ready else [])
 
+    def let_go_of_all(self, turn: ChatTurn) -> None:
+        """The next piece won't be held back, so what the turn handed over before it goes first."""
+        with self.lock:
+            ready = [p for p, (whose, _) in self.held.items() if whose is turn] if turn.held else []
+        self._let_go(ready)
+
     def _let_go(self, pieces: list[object]) -> None:
         for piece in pieces:
             with self.lock:
@@ -134,6 +140,7 @@ class PagesFirstPool(ThreadPoolExecutor):
 
         held = _pages.hold(turn, start)
         if held is None:
+            _pages.let_go_of_all(turn)
             return super().submit(fn, *args, **kwargs)
         piece, most = held
         loop.call_later(most, _pages.let_go, piece)  # If it has started by then, this does nothing.

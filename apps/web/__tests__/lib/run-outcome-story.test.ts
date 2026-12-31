@@ -3,6 +3,7 @@ import {
   noOutcomeDetail,
   outcomeCheck,
   runArtKind,
+  runMayReport,
   runExecutionLead,
   runReachedOutcome,
   runStatusLabel,
@@ -111,6 +112,17 @@ describe("run outcome story", () => {
     expect(noOutcomeDetail("completed")).toMatch(/did not report a business result/)
     expect(runReachedOutcome("completed")).toBe(true)
     expect(runReachedOutcome("rejected")).toBe(false)
+  })
+
+  it("has nothing to report while it runs with no step finished", () => {
+    expect(runMayReport("running", steps("running", "pending"))).toBe(false)
+    expect(runMayReport("running", [])).toBe(false)
+    expect(runMayReport("approved", steps("running"))).toBe(false)
+    expect(runMayReport("paused", steps("running", "pending"))).toBe(false)
+    expect(runMayReport("pending_approval", steps("pending"))).toBe(false)
+    expect(runMayReport("running", steps("completed", "running"))).toBe(true)
+    expect(runMayReport("awaiting_approval", steps("completed", "awaiting_approval"))).toBe(true)
+    expect(runMayReport("failed", steps("failed"))).toBe(true)
   })
 
   it("picks hero art that matches the state", () => {

@@ -1,5 +1,6 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import { useState } from "react"
 import { useParams } from "next/navigation"
 import Link from "next/link"
@@ -50,18 +51,18 @@ export default function SourceAgentAssignmentsPage() {
     try {
       if (row.assigned && row.assignmentId) {
         await agentKnowledgeApi.deleteAssignment(row.agentId, row.assignmentId)
-        toast.success(`${row.agentName} can no longer read this source`)
+        toast.success(`${agentDisplayName(row.agentName)} can no longer read this source`)
       } else {
         await agentKnowledgeApi.createAssignment(
           row.agentId,
           buildOrgSourceAssignmentPayload({ id: sourceId, name: sourceName }),
         )
-        toast.success(`${sourceName} assigned to ${row.agentName}`)
+        toast.success(`${sourceName} assigned to ${agentDisplayName(row.agentName)}`)
       }
       await mutate()
     } catch (error) {
       console.error("[source-agents] toggle failed:", error)
-      toast.error(`Couldn't update assignment for ${row.agentName}`)
+      toast.error(`Couldn't update assignment for ${agentDisplayName(row.agentName)}`)
     } finally {
       setBusyAgentId(null)
     }
@@ -98,7 +99,7 @@ export default function SourceAgentAssignmentsPage() {
             {agents.map((row) => (
               <li key={row.agentId} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
-                  <p className="font-medium text-foreground">{row.agentName}</p>
+                  <p className="font-medium text-foreground">{agentDisplayName(row.agentName)}</p>
                   <p className="text-xs text-muted-foreground">
                     {[row.department, row.role].filter(Boolean).join(" · ")}
                   </p>

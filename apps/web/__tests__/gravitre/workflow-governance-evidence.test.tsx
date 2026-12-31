@@ -302,6 +302,23 @@ it("creates a persisted workflow and forwards source handoff parameters", async 
     "/workflows/12345678-1234-4234-8234-123456789012/builder?sourceId=source-1&sourceType=crm",
   )
 })
+it("keeps the outcome someone typed: it opens as the workflow's goal", async () => {
+  await render(<NewWorkflowPage />)
+  await enterName("Overdue tickets")
+  const type = async (id: string, value: string) => {
+    const field = host.querySelector<HTMLTextAreaElement | HTMLInputElement>(id)!
+    const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, value)
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+  await type("#workflow-goal", " Every overdue ticket has an owner ")
+  await type("#workflow-description", "Runs each morning")
+  state.create.mockResolvedValue({ id: "12345678-1234-4234-8234-123456789012" })
+  await click("Create & open builder")
+  expect(state.create.mock.calls.at(-1)?.[0].description).toBe("Every overdue ticket has an owner\n\nRuns each morning")
+})
 it("retains the creation draft when the API fails", async () => {
   await render(<NewWorkflowPage />)
   await enterName("Invoice follow-up")

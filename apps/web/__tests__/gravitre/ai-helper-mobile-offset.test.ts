@@ -137,6 +137,8 @@ describe("GravitreAIHelper — mobile offset does not collide with MobileBottomN
     const label = container.querySelector("[data-gravitre-ai-helper-label]") as HTMLElement
     expect(label.className).toContain("xl:flex")
     expect(label.className).not.toContain("sm:flex")
+    // The open step library reaches under this corner, so its Quick add buttons need the room.
+    expect(label.className).toContain("xl:[:root:has([data-builder-library])_&]:hidden")
   })
 
   it("keeps the labelled pill from sm up on other routes", async () => {

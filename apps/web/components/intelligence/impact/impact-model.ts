@@ -3,6 +3,7 @@
  * the connector list into what the page shows. Pure functions only, so the
  * "a dash means no evidence, never zero" rules are testable.
  */
+import { agentDisplayName } from "@/lib/agents-roster"
 import type { IntelligencePageContextResponse, OutcomeAttributionPath } from "@/lib/api"
 import type { AgentRoiMetric, AgentRoiReport, AgentRoiRow, Connector } from "@/types/api"
 
@@ -289,7 +290,7 @@ export function impactCsv({
   for (const row of orderAgentRows(report.agents)) {
     lines.push(
       [
-        agentNames ? agentNames(row) : row.agentName,
+        agentNames ? agentNames(row) : agentDisplayName(row.agentName),
         metricNumber(row.tasksCompleted),
         metricNumber(row.estimatedHoursSaved),
         metricNumber(row.revenueInfluencedUsd),

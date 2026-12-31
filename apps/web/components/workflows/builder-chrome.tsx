@@ -144,7 +144,8 @@ export function BuilderCanvasRail({
       <p className="mt-auto px-2 text-center text-[10px] leading-3 text-muted-foreground xl:hidden" title="Drag empty canvas to pan">
         Drag to pan
       </p>
-      <p className="hidden px-4 text-[11px] text-muted-foreground xl:block">Drag empty canvas to pan.</p>
+      {/* Room under it for Ask Gravitre, which sits in this corner. */}
+      <p className="hidden px-4 pb-[84px] text-[11px] text-muted-foreground xl:block">Drag empty canvas to pan.</p>
     </nav>
   )
 }

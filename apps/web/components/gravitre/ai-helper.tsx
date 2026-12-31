@@ -30,7 +30,7 @@ import {
  * `shouldShowMesonToolbar`'s `/ai` check exactly (same reasoning: `/ai`
  * already is the full chat surface).
  */
-/** The builder's bottom toolbar and Meson panel leave no room for the labelled pill below xl. */
+/** The builder's bottom toolbar and Meson panel leave no room for the labelled pill below xl, nor does its open step library at any width. */
 export function isWorkflowBuilderPath(pathname: string): boolean {
   return /^\/workflows\/[^/]+\/builder(\/|$)/.test(pathname.split("?")[0] ?? "")
 }
@@ -173,7 +173,7 @@ export function GravitreAIHelper() {
             onBuilder
               ? "left-5 md:left-[calc(var(--np-sidebar-rail)+12px)] md:[:root:has([data-nav-expanded=true])_&]:left-[calc(var(--np-sidebar)+12px)]"
               : "right-5 md:right-6",
-            onBuilder ? "xl:w-[244px]" : "sm:w-[244px]",
+            onBuilder ? "xl:w-[244px] xl:[:root:has([data-builder-library])_&]:w-auto" : "sm:w-[244px]",
             "min-h-[52px] p-2 sm:min-h-[60px] sm:py-2.5 sm:pl-2.5 sm:pr-3",
             // Ink command card: part of the graphite frame, not a support bubble.
             "bg-[color:var(--g-frame)] shadow-[0_12px_28px_-14px_rgb(0_0_0/0.55)] transition-colors",
@@ -199,7 +199,7 @@ export function GravitreAIHelper() {
             data-gravitre-ai-helper-label=""
             className={cn(
               "hidden min-w-0 flex-1 flex-col items-stretch gap-0.5",
-              onBuilder ? "xl:flex" : "sm:flex",
+              onBuilder ? "xl:flex xl:[:root:has([data-builder-library])_&]:hidden" : "sm:flex",
             )}
           >
             <span className="flex min-w-0 items-center justify-between gap-2">

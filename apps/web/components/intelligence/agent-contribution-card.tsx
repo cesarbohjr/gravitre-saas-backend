@@ -1,5 +1,6 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { roiMetricDisplay } from "@/lib/intelligence/performance-display"
 import type { PerformanceViewMode } from "@/lib/intelligence/performance-display"
@@ -27,7 +28,7 @@ export function AgentContributionRow({
           : "sm:grid-cols-[minmax(8rem,1fr)_repeat(3,minmax(0,1fr))]",
       )}
     >
-      <p className="col-span-2 text-sm font-medium text-foreground sm:col-span-1">{agent.agentName}</p>
+      <p className="col-span-2 text-sm font-medium text-foreground sm:col-span-1">{agentDisplayName(agent.agentName)}</p>
       {metrics.map((metric) => {
         const display = roiMetricDisplay(metric)
         return (
@@ -55,7 +56,7 @@ export function AgentContributionCard({
   return (
     <Card data-testid="agent-contribution-card">
       <CardHeader className="pb-2">
-        <CardTitle className="text-base font-medium">{agent.agentName}</CardTitle>
+        <CardTitle className="text-base font-medium">{agentDisplayName(agent.agentName)}</CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-2 gap-3">
         {metrics.map((metric) => {

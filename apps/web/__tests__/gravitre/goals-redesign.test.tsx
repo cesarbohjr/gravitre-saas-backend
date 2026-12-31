@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   mutate: vi.fn(),
   entries: {} as Record<string, { data?: unknown; error?: Error; isLoading?: boolean }>,
   admin: false,
+  lost: false,
+  signingIn: false,
 }))
 // Scoped keys are [name, user, workspace, ...]: look entries up by name (and goal ids for progress).
 const entryKey = (key: unknown) =>
@@ -36,9 +38,13 @@ vi.mock("swr", () => ({
   }),
 }))
 vi.mock("@/lib/use-approval-workspace", () => ({
-  useApprovalWorkspace: () => ({ identity: { userId: "u1", workspace: '["org-1","production"]', key: "k" }, loading: false, signedIn: true }),
+  useApprovalWorkspace: () => ({
+    identity: state.lost ? null : { userId: "u1", workspace: '["org-1","production"]', key: "k" },
+    loading: state.signingIn, signedIn: true, signedInAs: "u1",
+  }),
   useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org-1", environment: "production" } }),
 }))
+vi.mock("@/lib/use-workspace-lookup", () => ({ useWorkspaceLookup: () => ({ orgId: "org-1", retry: vi.fn() }) }))
 vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: state.admin, showAdmin: state.admin, confirmed: true }) }))
 vi.mock("@/lib/fetcher", () => ({ apiFetch: state.fetch, fetcher: vi.fn(), ApiError: Error }))
 vi.mock("@/lib/api", () => ({
@@ -235,6 +241,17 @@ describe("Goals page", () => {
     expect(host.querySelector('a[href="/assignments/job-1"]')).not.toBeNull()
     expect(host.textContent).not.toContain("Link it to this goal")
     expect(host.querySelector('a[href="/marketplace/assets"]')?.textContent).toContain("See all in Explore")
+  })
+  it("says so when the workspace is lost while the page is open, and only once sign-in is known", () => {
+    state.lost = true
+    state.signingIn = true
+    render(<GoalsPage />)
+    expect(host.querySelector('[aria-label="Loading goals"]')).not.toBeNull()
+    state.signingIn = false
+    render(<GoalsPage />)
+    expect(host.textContent).toContain("No workspace found")
+    expect(host.querySelector('[aria-label="Loading goals"]')).toBeNull()
+    state.lost = false
   })
   it("hides the related work callout when nothing real matches", () => {
     state.entries["goals-list"] = { data: [draft] }

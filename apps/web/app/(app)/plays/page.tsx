@@ -1,5 +1,6 @@
 "use client"
 
+import { stillLoading } from "@/lib/still-loading"
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -323,7 +324,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
     }
   }
 
-  const loading = isLoading && !data
+  const loading = stillLoading({ data, error, isLoading })
 
   return (
     <div className="ov-page dash pl-page" data-composition="operate">

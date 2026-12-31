@@ -1,5 +1,8 @@
 "use client"
 
+import { NoWorkspace } from "@/components/gravitre/no-workspace"
+import { useWorkspaceLookup } from "@/lib/use-workspace-lookup"
+import { stillLoading } from "@/lib/still-loading"
 import { personName } from "@/lib/display-names"
 import { useCallback, useMemo, useState } from "react"
 import Link from "next/link"
@@ -116,7 +119,10 @@ export default function GoalsPage() {
   const [template, setTemplate] = useState<GoalTemplate | null>(null)
   // Every read on this page is keyed by user, workspace and environment and pinned to that scope,
   // so a switch never shows one workspace's goals, numbers or decisions in another.
-  const { identity } = useApprovalWorkspace()
+  const { identity, signedInAs, loading: signingIn } = useApprovalWorkspace()
+  const { orgId, retry: retryWorkspace } = useWorkspaceLookup(signedInAs)
+  // Also when the last one was lost while this page was open: the lookup still holds it, the workspace itself is gone.
+  const noWorkspace = Boolean(signedInAs) && !signingIn && !identity && orgId !== undefined
   const { scope } = useActiveWorkspaceScope(identity)
   const { isAdmin } = useOrgAdmin()
   const [promoting, setPromoting] = useState<GoalRecord | null>(null)
@@ -400,7 +406,9 @@ export default function GoalsPage() {
 
         <div className="gv-goals-cols">
           <div className="gv-goals-main">
-            {isLoading && !data ? (
+            {noWorkspace ? (
+              <NoWorkspace onRetry={retryWorkspace} />
+            ) : stillLoading({ data, error, isLoading }) ? (
               <div className="gv-card gv-goal" aria-busy="true" role="img" aria-label="Loading goals">
                 <div className="gv-skel" style={{ width: "30%" }} />
                 <div className="gv-skel" style={{ width: "70%", height: 18, marginTop: 16 }} />

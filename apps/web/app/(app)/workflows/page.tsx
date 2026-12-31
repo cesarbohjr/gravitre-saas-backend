@@ -1,5 +1,8 @@
 "use client"
 
+import { NoWorkspace } from "@/components/gravitre/no-workspace"
+import { useWorkspaceLookup } from "@/lib/use-workspace-lookup"
+import { stillLoading } from "@/lib/still-loading"
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -21,7 +24,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useAuth } from "@/lib/auth-context"
-import { ensureSelectedOrg, getQuickOrgId } from "@/lib/org-context"
 import { workflowsApi } from "@/lib/api"
 import { relativeTime } from "@/lib/agent-job-result"
 import { cn } from "@/lib/utils"
@@ -115,7 +117,7 @@ export default function WorkflowsPage() {
 function WorkflowFleet() {
   const router = useRouter()
   const { user } = useAuth()
-  const [orgId, setOrgId] = useState<string | null>(() => getQuickOrgId())
+  const { orgId, retry: retryWorkspace } = useWorkspaceLookup(user?.id)
   const [segment, setSegment] = useState<WorkflowSegment>("all")
   const [runningOnly, setRunningOnly] = useState(false)
   const [query, setQuery] = useState("")
@@ -130,9 +132,6 @@ function WorkflowFleet() {
   const [updatedAt, setUpdatedAt] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
-  useEffect(() => {
-    if (user) void ensureSelectedOrg().then(setOrgId)
-  }, [user])
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
@@ -202,7 +201,7 @@ function WorkflowFleet() {
     }
   }
 
-  const loading = isLoading && !data
+  const loading = stillLoading({ data, error, isLoading })
   const segments: Array<{ id: WorkflowSegment; label: string; count: number; dot: string }> = [
     { id: "all", label: "All", count: summary.all, dot: "ink" },
     { id: "active", label: "Active", count: summary.active, dot: "green" },
@@ -388,6 +387,8 @@ function WorkflowFleet() {
                   Try again
                 </button>
               </div>
+            ) : orgId === null ? (
+              <NoWorkspace onRetry={retryWorkspace} />
             ) : loading ? (
               <div className="ov-pad" aria-busy="true">
                 {Array.from({ length: 6 }).map((_, i) => (

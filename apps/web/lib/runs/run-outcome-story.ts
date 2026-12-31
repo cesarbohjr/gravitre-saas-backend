@@ -219,3 +219,9 @@ export function noOutcomeDetail(status: string): string {
   }
   return "The run finished, but it did not report a business result."
 }
+
+/** Whether anything the run says about itself is a result yet. Under way with no step finished, it isn't. */
+export function runMayReport(status: string, rows: StoryStep[]): boolean {
+  if (!runDidWork(status, rows)) return false
+  return !["running", "approved", "paused"].includes(status.trim().toLowerCase()) || rows.some((s) => s.status.toLowerCase() === "completed")
+}

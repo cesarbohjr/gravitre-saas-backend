@@ -39,8 +39,8 @@ export default function NewWorkflowPage() {
       if (!createdId.current) {
         const workflow = await workflowsApi.create({
           name: name.trim(),
-          goal: goal.trim() || undefined,
-          description: description.trim() || undefined,
+          // The builder shows the description as the workflow's goal, and Settings edits it.
+          description: [goal.trim(), description.trim()].filter(Boolean).join("\n\n") || undefined,
         })
         if (!workflow.id || !isPersistableWorkflowId(workflow.id)) {
           throw new Error(

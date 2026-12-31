@@ -1,5 +1,6 @@
 "use client"
 
+import { stillLoading } from "@/lib/still-loading"
 import { plainLabel } from "@/lib/display-names"
 import { resolveProvider } from "@/lib/provider-registry"
 import { confirmDialog } from "@/components/agents/overlays/confirm"
@@ -189,7 +190,6 @@ export default function SourcesPage() {
   const [isCreatingSource, setIsCreatingSource] = useState(false)
   const [errorLogFor, setErrorLogFor] = useState<Source | null>(null)
   const { data, error, isLoading, isValidating, mutate } = useSWR(user ? "/api/sources" : null, apiFetcher, {
-    fallbackData: { sources: [] as Source[] },
     revalidateOnFocus: false,
     onSuccess: () => setLastFetchedAt(Date.now()),
   })
@@ -307,7 +307,7 @@ export default function SourcesPage() {
   // The shell's trial/plan strip already carries entitlement errors; repeating it inline is noise.
   const showInlineError =
     Boolean(error) && !(error instanceof PlanRequiredApiError) && !(error instanceof ApiError && error.status === 402)
-  const loaded = !isLoading || sources.length > 0
+  const loaded = !stillLoading({ data, error, isLoading })
 
   const showFailing = () => {
     setTableFilter("errors")
@@ -483,7 +483,7 @@ export default function SourcesPage() {
                 </div>
               </div>
 
-              {isLoading && sources.length === 0 ? (
+              {!loaded ? (
                 <div className="ov-empty" aria-busy="true">
                   <p>Loading sources...</p>
                 </div>

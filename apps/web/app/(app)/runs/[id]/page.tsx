@@ -92,7 +92,7 @@ import {
   noOutcomeDetail,
   outcomeCheck,
   runArtKind,
-  runDidWork,
+  runMayReport, runDidWork,
   runExecutionLead,
   runReachedOutcome,
   runStatusLabel,
@@ -464,7 +464,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const didWork = runDidWork(run.status, steps)
   // The run ended before its change was attempted: there is no result to report and nothing to undo.
   const stoppedBeforeChange = Boolean(run.changeNotStarted) && ["failed", "cancelled", "rejected"].includes(run.status)
-  const displayedOutcome = businessOutcome && didWork && !stoppedBeforeChange ? presentRunOutcomeProjection(businessOutcome) : undefined
+  const displayedOutcome = businessOutcome && (runMayReport(run.status, steps) || steps.some((step) => step.unconfirmed)) && !stoppedBeforeChange ? presentRunOutcomeProjection(businessOutcome) : undefined
   const projectionExport = businessOutcome ? formatRunOutcomeProjection(businessOutcome) : null
   const durableEffects = businessOutcome && !businessOutcomeError && scope.isCurrent?.()
     ? scopedDurableEffects(businessOutcomePayload?.durableEvidence, data?.run, id, scope)

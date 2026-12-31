@@ -113,6 +113,19 @@ def test_what_was_held_starts_in_the_order_it_was_handed_over(page, closes):
     assert started == list(range(30))
 
 
+def test_a_turn_that_has_given_enough_does_not_overtake_itself(page):
+    """The loop was busy past the turn's limit, so what is held back is due but its timers haven't run yet."""
+    started = []
+
+    async def turn():
+        pieces = [asyncio.ensure_future(asyncio.to_thread(started.append, n)) for n in range(3)]
+        await asyncio.sleep(0)
+        time.sleep(TURN_S + 0.01)
+        await asyncio.gather(*pieces, asyncio.to_thread(started.append, 3))
+    running(turn, threads=1)
+    assert started == [0, 1, 2, 3]
+
+
 def test_the_last_moments_of_a_turn_keep_the_order_too(page):
     started = []
 

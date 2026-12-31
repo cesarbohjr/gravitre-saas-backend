@@ -5117,3 +5117,56 @@ The sixteenth build is `cbc1c5f9`, tree `397df7b9`; its first part is `c0b9e9bc`
 - **"Cancel it", talked over before it was answered, was lost.** The running work stopped, but a draft waiting for approval stayed, so a later "yes" could approve it, and nobody said what had already been sent. It is now kept until it is answered: the next reply withdraws the draft first and says what had gone out, also after a reconnect. The words never join the next request.
 - **Checks:** 986 Voice tests, static check. Independent AI review 147 rejected the first version; 148 accepted.
 - **This commit is the consolidated M3 candidate.** Restart, rollback, deletion and restore, two servers, browser Voice, Voice to Web, website, backend and the speed scorecard run on it. The four-machine load comparison doesn't: nothing here changes the page reads it measures, and M3A stays NOT PASSED on `b8a2892c` (1.64 against 1.50 on machine 3).
+
+**CI on `73fca98809e411d80b7d263686afc4dbc3c6fa75` (tree `94c6412f`): all twelve passed.** [Backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875001122), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875001057), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875001106), [website](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875000939), [signed Voice Play](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875000987), [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875000968), [rollback, 17 checks](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875000979), [deletion and restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875001067), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875001042), [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875001011), [browser Voice](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875000989), [speed scorecard, 7 checks](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52875001155).
+
+Matched question, 15 of each, every sample kept, p50 / p95 ms. Stand-in recogniser, model and voice; browser, server and database share one machine.
+
+| Asked by | Readable, alone | Heard, alone | Readable, beside busy | Heard, beside busy |
+|---|---|---|---|---|
+| Speaking, from the final words | 181 / 200 | 340 / 379 | 293 / 379 | **589 / 686** |
+| Typing, Voice open | 267 / 306 | 431 / 544 | 486 / 546 | **772 / 944** |
+| Typing, Voice closed | 450 / 526 | - | 1,201 / 1,416 | - |
+
+The 500 ms goal for the first useful sound (p50) is met alone and **missed beside a busy workspace** on this shared machine. The extra time is spread: before the model 55 to 107 ms, moderation 15 to 32, first sound from the voice 82 to 114, the page starting to play 90 to 187. Talking over a reply, 30 times: silent after 69 / 87 ms (worst 101), next useful sound after 291 / 419 (worst 577); reconnect 627 / 830.
+
+Scorecard, seconds, p50 / p95:
+
+| Request | First useful, alone | Complete, alone | First useful, beside busy | Complete, beside busy |
+|---|---|---|---|---|
+| Simple text | 1.58 / 1.61 | 2.12 / 2.14 | 1.68 / 1.78 | 2.24 / 2.34 |
+| Needs documents | 2.75 / 2.78 | 3.22 / 3.26 | 2.96 / 3.02 | 3.45 / 3.52 |
+| Status of a goal | 0.08 / 0.10 | 0.54 | 0.12 / 0.13 | - |
+| Voice, needs documents | 1.45 / 1.51 | 2.86 | 1.59 / 1.65 | 3.08 |
+| Approved work: approval to first action | 0.08 | first action to verified 2.59 | 0.09 | 2.80 |
+
+Simple and document text are no faster than before the change for workspaces without relationships: that change removed a call these two don't make. Of the 1.58 s for simple text, 0.68 s is the model call that judges whether the documents found answer the question. It stays: any request of six words or more is checked against the workspace's documents, and this check is what stops an unrelated one shaping the answer. A rule that skipped it for this wording would only speed up the test question.
+
+### New knowledge at once, truthful sign-ins, and retired voices · 2026-12-31 · eighteenth build
+
+`92f54eb89318b83f25ab696d08aaae944faf6949` (tree `cbe7c430`, no CI: it would start held runs) and `a8e2f9fdca4e800da8a8ba41788eb02e76c8ccb8` (tree `e1621489d9faddbee328e2d5a8e92612c35d30d5`).
+
+- **Knowledge added to an empty workspace is found by the next question.** Only what the model named is reused for a moment; what the workspace has saved is read every time.
+- **Seven retired voices** speak and show their approved replacements (Sarah as Talia, Eric as Eddie, George as Eldrin, Daniel as Finley, Bill as Wyatt, Matilda as Maisie, Jessica as Jade), also where an old ID is still saved or set by an override. A preview that plays a replacement says so. The voice model and other choices are unchanged. This carries production's isolated repair into development. How they sound wasn't heard.
+- **"Cancel" withdraws only the draft it was said about,** never a newer one.
+- **A REST or Elasticsearch source whose sign-in couldn't be checked says "Sign-in not checked",** not connected.
+- **Spoken record numbers** survive hesitations and corrections.
+- **ECO-002, ECO-003, decision:** each routing step uses the one before, and what could run side by side is about 2% of the time. No change there is justified; the slow name lookup was removed for workspaces without relationships (1.11 to 0.10 s). Not measured for workspaces that have them.
+
+**Limits:** a draft that arrives just after "cancel" is answered is neither withdrawn nor mentioned, though a later "yes" still has it read back first; an edit made while a source is being checked can keep the old check's result; a server that accepts any sign-in looks checked; "move the ticket, uh, ten thirty" may be read as record 1030.
+
+**Checks:** 2,826 Voice tests, 588 on approvals, 139 on voices, 247 on knowledge, 3,499 website tests; reviews 149 and 150 rejected, 151 accepted. CI: [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52879587382), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52879587458), [website](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52879587309), [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52879587320) and [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52879587317) passed. [Backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52879587563) **FAILED**, one case of 4,515 in one part: a real, small fault, fixed below.
+
+### Pages that say what is true, and the final M3 candidate · 2026-12-31 · nineteenth build
+
+- **Work a Chat turn holds back for a page now always starts in the order it was handed over.** On a slow machine, a turn that had used up its waiting time let its next piece overtake the held ones. CI caught it; a test now shows it every time without the fix.
+- **Six pages no longer say "none yet" before they have asked** (Agents, Connectors, Goals, Plays, Sources, Workflows). When no workspace is found, Connectors, Goals and Workflows say so and offer to try again.
+- **A run that hasn't finished a step no longer says it reported a result.** One with an unconfirmed change still warns.
+- **New workflow:** the outcome someone typed was lost; it is now the workflow's goal. In the builder the step library's tabs are named, new steps land in free space and scroll into view, and nothing covers the library or its legend.
+- Agent and department names read as people write them.
+
+Walked in a real browser on the local stand-in stack: Goals, Plays, Workflows (create, add, connect, save, run, approve, run page), Sources, Connectors, Marketplace, Schedules, Intelligence, Notifications, agent creation and settings.
+
+**Checks:** 3,510 website tests, 4,515 cases of the failed backend part locally (one needs a package that isn't here), types, lint and static checks. Reviews (independent, AI) 152 rejected, 153 and 154 accepted.
+
+**This is the final M3 candidate.** Every free check runs on it, with one four-machine load comparison. **Set before the run:** same workload, same limits (each machine's slowdown at most 1.50, approval to start at most 2 s, all errors counted); all four must pass; nothing is averaged; it isn't repeated. If any machine misses, M3A stays NOT PASSED and goes to the owner with the numbers. The saved traces show no single cause left: the extra time is spread over the database, the shared Python process and thread hand-overs while Chats run beside the page.

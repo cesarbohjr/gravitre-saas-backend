@@ -1,5 +1,6 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import useSWR from "swr"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -145,7 +146,7 @@ export function AgentRoiPanel({
                 data.agents.map((agent) => (
                   <Card key={agent.agentId}>
                     <CardHeader className="pb-2">
-                      <CardTitle className="text-base">{agent.agentName}</CardTitle>
+                      <CardTitle className="text-base">{agentDisplayName(agent.agentName)}</CardTitle>
                       <CardDescription className="font-mono text-[11px]">{agent.agentId}</CardDescription>
                     </CardHeader>
                     <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">

@@ -1,5 +1,6 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import Link from "next/link"
 import type { IntelligencePageContextResponse } from "@/lib/api"
 import type { AgentRoiRow } from "@/types/api"
@@ -100,7 +101,7 @@ export function ByAgentTable({
                             href={`${APP_ROUTES.agents}/${encodeURIComponent(row.agentId)}`}
                             className="text-sm font-medium text-[color:var(--g-text-primary)] hover:underline"
                           >
-                            {row.agentName}
+                            {agentDisplayName(row.agentName)}
                           </Link>
                         )}
                         <span className={cn("mt-0.5 text-xs", TONE[status.tone])}>{status.text}</span>

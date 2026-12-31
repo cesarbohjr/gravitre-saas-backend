@@ -162,7 +162,7 @@ export default function NewAgentPage() {
   if (currentStep === 1) {
     if (!agentName.trim()) missing.push("a name")
     if (agentPurpose.trim().length <= 10) missing.push(agentPurpose.trim() ? "a little more about its tasks" : "its tasks")
-    if (showVoiceConfigure && !voiceProfileIsConfigured(voiceProfile)) missing.push("a voice")
+    if (showVoiceConfigure && !voiceProfileIsConfigured(voiceProfile)) missing.push("your choice of voice")
   } else if (currentStep === 2 && selectedCapabilities.length === 0 && customCapabilities.length === 0) {
     missing.push("at least one skill")
   }

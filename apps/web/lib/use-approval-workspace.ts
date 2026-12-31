@@ -37,7 +37,7 @@ export function useApprovalWorkspace() {
   const identity = useMemo<ApprovalWorkspaceIdentity | null>(() =>
     userId && workspace && !loading ? { userId, workspace, key: JSON.stringify([userId, workspace]) } : null,
   [userId, workspace, loading])
-  return { identity, loading, signedIn: Boolean(userId) }
+  return { identity, loading, signedIn: Boolean(userId), signedInAs: userId }
 }
 
 /** Capture one authenticated workspace until the owning view unmounts or switches. */

@@ -2,6 +2,7 @@
 
 // Workflow Builder - Main canvas for creating and editing workflows
 // Includes: Agent, Task, Connector, Tool, Source, Approval, Decision, and Council node types
+import { nextStepPosition, scrollToShow } from "@/lib/workflows/step-placement"
 import { runStatusLabel } from "@/components/workflows/workflow-fleet-model"
 import { looksLikeCode, plainLabel } from "@/lib/display-names"
 import {
@@ -263,6 +264,16 @@ interface Connection {
   from: string
   to: string
 }
+
+const LIBRARY_TABS = [
+  { key: "agents", label: "Agents", title: "Agents" },
+  { key: "connectors", label: "Apps", title: "Apps" },
+  { key: "sources", label: "Sources", title: "Sources" },
+  { key: "tools", label: "Tools", title: "Tools" },
+  { key: "decisions", label: "Logic", title: "Logic & approvals" },
+] as const
+
+const stepBox = (node: WorkflowNode) => ({ ...node.position, ...nodeFootprint(node.type) })
 
 // Metadata for routes without a persisted workflow (e.g. /workflows/new/builder)
 const defaultWorkflowMeta: WorkflowMeta = {
@@ -3064,11 +3075,17 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   const [isLoadingGraph, setIsLoadingGraph] = useState(canPersist)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [workflowMeta, setWorkflowMeta] = useState<WorkflowMeta>(defaultWorkflowMeta)
+  const workflowPurpose = (workflowMeta.description || "").trim()
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null)
   const [lastRunId, setLastRunId] = useState<string | null>(null)
   
   const seedOverride = useBuilderSeed()
   const [nodes, setNodes] = useState<WorkflowNode[]>(() => seedOverride ?? [])
+  const nodesRef = useRef(nodes)
+  useEffect(() => {
+    nodesRef.current = nodes
+  }, [nodes])
+  const newStepPosition = useCallback(() => nextStepPosition(nodesRef.current.map(stepBox)), [])
   // Keep IF / Switch / Decision branch targets in step with their connections, so a
   // newly drawn edge is routed to a free branch and a removed edge frees its branch.
   useEffect(() => {
@@ -3263,7 +3280,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
           name: nodeName,
           description: `Added from the ${vendorLabel} connector`,
           config: {},
-          position: { x: 240, y: 160 + prev.length * 40 },
+          position: nextStepPosition(prev.map(stepBox)),
           connections: [],
           state: "idle",
           vendor,
@@ -3299,7 +3316,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
           name: sourceName,
           description: `Registered ${sourceType} source`,
           config: { source_id: sourceId, source_type: sourceType },
-          position: { x: 240, y: 160 + prev.length * 40 },
+          position: nextStepPosition(prev.map(stepBox)),
           connections: [],
           state: "idle",
           dataLabel: sourceName.toLowerCase().replace(/\s+/g, "_"),
@@ -3573,7 +3590,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             : n
         )
       )
-      toast.success("Nodes connected", {
+      toast.success("Steps connected", {
         description: `Connection created successfully`
       })
     }
@@ -3607,7 +3624,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             : n
         )
       )
-      toast.success("Nodes connected")
+      toast.success("Steps connected")
     } else {
       // Remove connection (check both directions)
       setNodes((prev) =>
@@ -3621,7 +3638,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
           return n
         })
       )
-      toast.success("Nodes disconnected")
+      toast.success("Steps disconnected")
     }
     
     // Clear state
@@ -3681,6 +3698,22 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
       window.removeEventListener("mouseup", onUp)
     }
   }, [isPanning])
+
+  // A step just added opens its settings beside the canvas; keep the step itself in what is left of the view.
+  const seenStepsRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const added = nodes.filter((n) => !seenStepsRef.current.has(n.id))
+    seenStepsRef.current = new Set(nodes.map((n) => n.id))
+    const step = added.length === 1 && added[0].id === selectedNodeId ? stepBox(added[0]) : null
+    if (!step) return
+    // Once the panel has finished opening, so the width is the final one.
+    window.setTimeout(() => {
+      const el = canvasRef.current
+      if (!el) return
+      const to = scrollToShow(step, { left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight })
+      el.scrollTo({ ...to, behavior: "smooth" })
+    }, 300)
+  }, [nodes, selectedNodeId])
 
   // Bring every step into view: centre the graph, or align its top-left when it is larger than the view.
   const fitCanvasToNodes = useCallback(() => {
@@ -3799,7 +3832,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
         name,
         description,
         config: bind ? connectorConfigWithBind(extras?.config, bind) : extras?.config || {},
-        position: { x: 200 + Math.random() * 200, y: 100 + Math.random() * 200 },
+        position: newStepPosition(),
         connections: [],
         ...(bind?.vendor || extras?.vendor ? { vendor: bind?.vendor || extras?.vendor } : {}),
         ...(bind?.selectedAction || extras?.selectedAction
@@ -3831,7 +3864,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
         source_id: source.id,
         ...(source.type ? { source_type: source.type } : {}),
       },
-      position: { x: 200 + Math.random() * 200, y: 100 + Math.random() * 200 },
+      position: newStepPosition(),
       connections: [],
       state: "idle",
     }
@@ -4911,12 +4944,11 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
           <p
             data-review-surface="workflow-intent"
             className="hidden min-w-0 items-center gap-2 text-[13px] xl:flex"
-            title={(workflowMeta.description || "").trim() || undefined}
+            title={workflowPurpose || undefined}
           >
             <span className="shrink-0 text-muted-foreground">Goal</span>
             <span className="min-w-0 max-w-[420px] truncate text-foreground">
-              {(workflowMeta.description || "").trim() ||
-                "Add a description in settings."}
+              {workflowPurpose || "Add a description in settings."}
             </span>
           </p>
         </div>
@@ -4944,39 +4976,34 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
           />
           {/* Left library panel - conditionally shown */}
           {libraryPanelOpen && (
-          <div 
+          <div
+            data-builder-library=""
             className="w-full lg:w-64 border-b lg:border-b-0 lg:border-r border-border bg-card flex flex-col max-h-[40vh] lg:max-h-none overflow-hidden relative animate-in slide-in-from-left-2 duration-200"
             onMouseEnter={resetPanelTimer}
             onClick={resetPanelTimer}
           >
-            {/* Close button */}
-            <button
-              onClick={closeLibraryPanel}
-              aria-label="Close step library"
-              className="absolute top-2 right-2 z-10 p-1 rounded-md hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <X className="h-4 w-4" />
-            </button>
-{/* Library tabs */}
-  <div className="flex border-b border-border overflow-x-auto">
-  {(["agents", "connectors", "sources", "tools", "decisions"] as const).map((tab) => (
-  <button
-  key={tab}
-  onClick={() => setActiveLibrary(tab)}
-  className={`px-2.5 py-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-  activeLibrary === tab
-  ? "text-foreground border-b-2 border-foreground"
-  : "text-muted-foreground hover:text-foreground"
-  }`}
-  >
-  {tab}
-  </button>
-  ))}
-  </div>
+            {/* Library tabs, named as in the menu beside them */}
+            <div className="flex border-b border-border">
+              {LIBRARY_TABS.map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setActiveLibrary(tab.key)}
+                  aria-pressed={activeLibrary === tab.key}
+                  title={tab.title}
+                  className={`min-w-0 flex-1 whitespace-nowrap px-1 py-2.5 text-xs font-medium transition-colors ${
+                    activeLibrary === tab.key
+                      ? "border-b-2 border-foreground text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
             {/* Search */}
-            <div className="p-3 border-b border-border">
-              <div className="relative">
+            <div className="flex items-center gap-2 p-3 border-b border-border">
+              <div className="relative min-w-0 flex-1">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                 <Input
                   placeholder="Search..."
@@ -4985,6 +5012,13 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                   className="h-8 pl-8 text-xs bg-secondary border-border"
                 />
               </div>
+              <button
+                onClick={closeLibraryPanel}
+                aria-label="Close step library"
+                className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
             {/* Library items */}
@@ -5060,7 +5094,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         name: "Agent Council",
                         description: "Multi-agent decision making",
                         config: agentIds.length > 0 ? { agentIds, agent_ids: agentIds } : {},
-                        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+                        position: newStepPosition(),
                         connections: [],
                         councilConfig: {
                           participatingAgents: defaultAgents,
@@ -5199,7 +5233,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         name: "Evaluate Lead Quality",
                         description: "Determine if lead is high value",
                         config: {},
-                        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+                        position: newStepPosition(),
                         connections: [],
                         decisionConfig: {
                           objective: "Determine if lead is high value based on engagement and profile",
@@ -5228,7 +5262,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         name: "Choose Next Action",
                         description: "Select the best next step based on context",
                         config: {},
-                        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+                        position: newStepPosition(),
                         connections: [],
                         decisionConfig: {
                           objective: "Choose the best next action based on available data",
@@ -5256,7 +5290,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         name: "Route Customer Request",
                         description: "Route to appropriate team based on request type",
                         config: {},
-                        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+                        position: newStepPosition(),
                         connections: [],
                         decisionConfig: {
                           objective: "Determine the correct team to handle this request",
@@ -5285,7 +5319,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         name: "Select Best Channel",
                         description: "Choose optimal outreach channel",
                         config: {},
-                        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+                        position: newStepPosition(),
                         connections: [],
                         decisionConfig: {
                           objective: "Select the best channel for customer outreach",
@@ -5312,7 +5346,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         name: "Custom Decision",
                         description: "Configure custom branching logic",
                         config: {},
-                        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+                        position: newStepPosition(),
                         connections: [],
                         decisionConfig: {
                           strategy: "ai-assisted",
@@ -5345,7 +5379,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         name: "IF",
                         description: "Branch on a simple expression",
                         config: { expression: "$ready == true" },
-                        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+                        position: newStepPosition(),
                         connections: [],
                         decisionConfig: {
                           strategy: "rule-based",
@@ -5372,7 +5406,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                         name: "Switch",
                         description: "Route by matching expression branches",
                         config: { expression: "$status" },
-                        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+                        position: newStepPosition(),
                         connections: [],
                         decisionConfig: {
                           strategy: "rule-based",
@@ -5436,7 +5470,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   name: "New Decision",
   description: "Configure branching logic",
   config: {},
-  position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+  position: newStepPosition(),
   connections: [],
   decisionConfig: { strategy: "ai-assisted" },
   outputPaths: [
@@ -5463,7 +5497,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
         name: "Agent Council",
         description: "Multi-agent decision making",
         config: agentIds.length > 0 ? { agentIds, agent_ids: agentIds } : {},
-        position: { x: 300 + Math.random() * 100, y: 150 + Math.random() * 100 },
+        position: newStepPosition(),
         connections: [],
         councilConfig: {
           participatingAgents: defaultAgents,
@@ -5983,7 +6017,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   {isDraggingConnection && (
   <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-success/10 border border-success/30 text-success rounded-full px-4 py-2 shadow-md z-50">
   <div className="h-2 w-2 rounded-full bg-success animate-pulse" />
-  <span className="text-sm font-medium">Drop on a node to connect</span>
+  <span className="text-sm font-medium">Drop on a step to connect</span>
   </div>
   )}
 
@@ -6163,7 +6197,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                 Add step
               </Button>
               <div className="w-px h-5 bg-border" />
-              <span className="px-2.5 font-mono text-xs font-medium text-muted-foreground">
+              <span className="whitespace-nowrap px-2.5 font-mono text-xs font-medium text-muted-foreground">
                 {nodes.length} {nodes.length === 1 ? "step" : "steps"}
               </span>
               <div className="w-px h-5 bg-border" />
@@ -6209,7 +6243,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                 renderConfigPanel(true)
               ) : (
                 <BuilderWorkflowOverview
-                  intent={(workflowMeta.description || "").trim()}
+                  intent={workflowPurpose}
                   entryNodes={graphEnds.entryNodes}
                   terminalNodes={graphEnds.terminalNodes}
                   stepCount={nodes.length}
@@ -6455,11 +6489,11 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                 className="gap-1.5"
               >
                 <Plus className="h-4 w-4" />
-                Add node
+                Add step
               </Button>
             </SheetTitle>
             <SheetDescription>
-              Tap a node to select, swipe left to delete
+              Tap a step to select, swipe left to delete
             </SheetDescription>
           </SheetHeader>
           <div className="flex-1 overflow-auto space-y-2 pb-safe">
@@ -6545,7 +6579,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
             {nodes.length === 0 && (
               <div className="flex flex-col items-center justify-center py-12 text-center">
                 <Illustration name="moment-welcome" width={140} className="mb-3" />
-                <p className="text-muted-foreground">No nodes yet</p>
+                <p className="text-muted-foreground">No steps yet</p>
                 <Button
                   variant="outline"
                   size="sm"
