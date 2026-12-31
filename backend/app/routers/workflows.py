@@ -64,6 +64,7 @@ from app.workflows.dry_run import execute_dry_run
 from app.workflows.digital_twin import execute_digital_twin
 from app.workflows.execute import execute_workflow_steps
 from app.workers.workflow_dispatch import try_enqueue_workflow_run, try_enqueue_workflow_run_sync
+from app.workers.workflow_queue import QueueAnswerUnknown
 from app.policy.engine import (
     PolicyContext,
     can_activate_workflow_version,
@@ -2269,6 +2270,15 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
         return _OpenedRun(client, run_id, definition, parameters, start)
 
 
+# The run exists but the queue never answered. Running it here too could repeat its changes, and an error would invite a
+# second start. If it isn't in the queue, nothing starts it: stale-run recovery, when on, closes it and takes its charge back.
+_START_UNCONFIRMED = {
+    "start_confirmed": False,
+    "message": "The run was created, but its start isn't confirmed yet. Open it to check before starting another. "
+               "If it hasn't begun, cancel it, or ask an admin to, and start again.",
+}
+
+
 @to_the_end
 async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
                             environment_name: str, settings: Settings, *,
@@ -2292,13 +2302,18 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
         return opened
     client, run_id, definition, parameters, start = opened
     workflow_id = str(body.workflow_id)
-    if await try_enqueue_workflow_run(
-        settings,
-        client,
-        org_id=org_id,
-        workflow_id=workflow_id,
-        run_id=run_id,
-    ):
+    unconfirmed: dict = {}
+    try:
+        queued = await try_enqueue_workflow_run(
+            settings,
+            client,
+            org_id=org_id,
+            workflow_id=workflow_id,
+            run_id=run_id,
+        )
+    except QueueAnswerUnknown:
+        queued, unconfirmed = True, dict(_START_UNCONFIRMED)
+    if queued:
         latency_ms = int((time.perf_counter() - start) * 1000)
         logger.info(
             "workflow_execute_queued request_id=%s org_id=%s workflow_id=%s run_id=%s latency_ms=%s",
@@ -2311,6 +2326,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             "queued": True,
             "steps": [],
             "errors": [],
+            **unconfirmed,
         }
     final_status, step_rows, errors, rate_limited = await asyncio.to_thread(
         execute_workflow_steps,
@@ -2791,13 +2807,18 @@ def _execute_workflow_with_context(
         emit_execute_started(client, org_id, actor_id, run_id)
         # force_inline: skip durable queue (extension overlay needs e2e completion
         # on the request that confirmed approval; queue accept ≠ worker drain).
-        if not force_inline and try_enqueue_workflow_run_sync(
-            settings,
-            client,
-            org_id=org_id,
-            workflow_id=workflow_id,
-            run_id=run_id,
-        ):
+        unconfirmed: dict = {}
+        try:
+            queued = not force_inline and try_enqueue_workflow_run_sync(
+                settings,
+                client,
+                org_id=org_id,
+                workflow_id=workflow_id,
+                run_id=run_id,
+            )
+        except QueueAnswerUnknown:
+            queued, unconfirmed = True, dict(_START_UNCONFIRMED)
+        if queued:
             latency_ms = int((time.perf_counter() - start) * 1000)
             logger.info(
                 "workflow_execute_queued org_id=%s workflow_id=%s run_id=%s latency_ms=%s trigger=%s",
@@ -2810,6 +2831,7 @@ def _execute_workflow_with_context(
                 "queued": True,
                 "steps": [],
                 "errors": [],
+                **unconfirmed,
             }
         final_status, step_rows, errors, rate_limited = execute_workflow_steps(
             settings=settings,
@@ -5062,6 +5084,18 @@ def list_runs(
     return {"runs": items}
 
 
+def _viewer_may_reject(run: dict, steps: list[dict], viewer_id: str | None) -> bool | None:
+    """Whether the server would take a rejection from whoever asked for this Goal's run, at the step it waits at.
+    None for everyone else: this rule isn't about them. For controls only; the decision checks for itself."""
+    from app.services.objective_review_eligibility import is_objective_run
+    from app.workflows.execution_engine_runtime import paused_gate_rejection_releases_write
+
+    if (run.get("status") != RUN_STATUS_AWAITING_APPROVAL or not viewer_id
+            or str(viewer_id) != str(run.get("triggered_by") or "") or not is_objective_run(run)):
+        return None
+    return not paused_gate_rejection_releases_write({**run, "steps": steps})
+
+
 def _viewer_may_approve(client: Any, org_id: str, run: dict, viewer_id: str | None) -> bool | None:
     """What the run page says about who may approve. A workflow's own run follows its approver list at its start
     and at each step, as the Approvals page says. For wording and controls only: each approval point checks for itself."""
@@ -5143,6 +5177,7 @@ async def get_run(
         "requiredApprovals": required,
         "approvalsReceived": approved_count,
         "viewerCanApprove": _viewer_may_approve(client, org_id, run, _user.get("user_id")),
+        "viewerCanReject": _viewer_may_reject(run, steps, _user.get("user_id")),
         "stopReason": stop_reasons(client, org_id, {str(run["id"]): run.get("status")}).get(str(run["id"])),
         "planChanged": run_id_str in outdated_runs(client, org_id, [run]),
         "triggerType": run.get("trigger_type"),

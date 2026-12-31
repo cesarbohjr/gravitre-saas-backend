@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -310,7 +311,7 @@ async def test_tier_0_cache_still_hits_before_router():
 
     intel = AgentIntelligence()
     assert hasattr(intel, "execute_task_streaming")
-    source = open(intel.execute_task_streaming.__code__.co_filename, encoding="utf-8").read()
+    source = open(inspect.unwrap(intel.execute_task_streaming).__code__.co_filename, encoding="utf-8").read()
     assert "tier0_hit" in source
     assert "get_task_classifier" in source
     assert source.index("tier0_hit") < source.index("get_task_classifier")
