@@ -5393,3 +5393,71 @@ The live answer path saves how long each stage took to `ai_pipeline_latency`: wo
 **Independent review 161**, by a separate AI reviewer started by this session: first **REJECT**, because the new message promised that Gravitre would continue a run nothing continues; then **ACCEPT** once the words were corrected.
 
 **Speed on `44334de0`** (scorecard run 52936523328, stand-in models, one hosted machine; 164 of 164 answers good, none timed out). Medians, quiet then beside a busy workspace: useful first audio 0.071 and 0.101 s; the spoken plan's first words 2.303 and 2.409 s; approval to first action 0.074 and 0.086 s; first useful words of a Goal's status 0.077 and 0.122 s. For a question about a Goal and documents, the first words are the Goal's status; the part from the documents follows and finishes at 2.077 and 2.189 s.
+
+## 2026-12-31 — M3: the final candidate, and the one scored four-machine run (every machine under 1.50×)
+
+**Candidate:** `0cfd142b5dbbd48864a1f479f4e465442b475a77`, tree `198beee899fa784257bbfeef4e966e210889a6b3`. The scored run is on `5f8856d5a1d99e737d6b197ea4beea9a8211bf30`, which changes one comment line in the workflow; `backend/app`, `apps/web`, `supabase` and `scripts` are identical. Synthetic only. **M3A, M3B and M3C are not certified:** independent review of this evidence, then Algo's acceptance, are owed.
+
+**The 13 checks on `0cfd142b` all passed:** [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117590), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117610), [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117697), [website](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117558), [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117583), [approvals and the 36 added browser journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117699), [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117641), [Voice in a browser](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117740), [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117617), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117670), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117714), [deletion and restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117778), [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52942117850).
+
+### The scored run, [52947279770](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770): PASS on each machine
+
+A quiet workspace's page reads, alone and beside a busy one; 960 reads each, none dropped. The ratio is the two p95 values as saved, to the millisecond, not rounded.
+
+| Machine | Processor | Alone p95 | Beside busy p95 | Slowdown, limit 1.50 | Beside busy p99 | Approval to first step p95, limit 2 s: sustained / burst |
+|---|---|---|---|---|---|---|
+| 1 | Intel Xeon Platinum 8573C | 34 ms | 47 ms | **1.3824** | 70 ms | 146 / 168 ms |
+| 2 | Intel Xeon 6975P-C | 23 ms | 29 ms | **1.2609** | 51 ms | 95 / 117 ms |
+| 3 | Intel Xeon 6975P-C | 27 ms | 34 ms | **1.2593** | 55 ms | 103 / 117 ms |
+| 4 | AMD EPYC 9V74 | 25 ms | 34 ms | **1.3600** | 54 ms | 165 / 100 ms |
+
+On every machine: 20 of 20 checks passed; no errors in 1,860 requests; 313 of 313 runs finished, with a worker killed mid-run; 36 approved changes, each sent once with one receipt; no charge faults; nothing seen from another workspace; at most one run of another workspace ahead.
+
+**Faster than the build M3 started from (`0d95fd0a`): PASS** by the rule set beforehand, with no faults on this build. Median of eight pairs, this build's p95 as a share of the old one's: page read beside a busy workspace 0.14, idle 0.58; approval to result shown in the burst 0.21; first useful reply 0.45 to 0.73; another workspace's queued job starting in the burst 0.04.
+
+**What the pass does not show**
+
+- **The unscored turns are still over 1.50 on all four machines.** Later in the same run each build takes two longer turns, which also start, approve and follow a change every five seconds. This build's ratios there: 2.02 and 2.11; 1.58 and 1.59; 1.55 and 1.68; 1.75 and 1.80. The last candidate's were 1.52 to 1.97, so these are no better. In milliseconds the busy p95 was 37 to 75, against 175 to 1,329 for the old build. They were never the gate, but they say the margin depends on how much other work there is.
+- **The processor that missed last time, an AMD EPYC 7763, wasn't among these four.** The pass is for the machines drawn.
+- Both earlier scored misses stay recorded: they are not replaced by this pass.
+- An hour-long load, split hosts and real devices stay **DEFERRED / NOT PASSED**.
+
+### M3B and M3C: matched comparison with the M3A baseline `f0cc196a`
+
+Same machine, documents, load and stand-in delays, in the order new, old, old, new. The new code was `44334de0`; what changed after it touches an unanswered start, one field on the run page and the order of queued agent jobs and ingestion, none of them on these timed paths. Medians in seconds, both runs of each; 20 attempts each, 6 for plans and approved work. No attempt was left out.
+
+| Measured | Old, alone | New, alone | Old, busy | New, busy |
+|---|---|---|---|---|
+| Goal status: first useful words | 4.375, 4.927 | 0.097, 0.080 | 9.702, 7.641 | 0.082, 0.179 |
+| Goal and documents: first useful words | 3.820, 3.884 | 0.098, 0.080 | 4.309, 4.227 | 0.147, 0.118 |
+| Goal and documents: whole answer | 4.344, 4.423 | 2.222, 2.141 | 4.941, 4.854 | 2.246, 2.461 |
+| Same, spoken: first useful audio | 2.475, 2.543 | 0.093, 0.090 | 2.543, 2.649 | 0.099, 0.143 |
+| Same, spoken: finished | 3.925, 4.004 | 1.761, 1.748 | 4.146, 4.234 | 1.801, 1.876 |
+| Simple question: first useful words | 1.619, 1.609 | 1.663, 1.594 | 1.787, 1.757 | 1.663, 1.851 |
+| Plan, spoken | never said | 2.335, 2.446 | never said | 2.435, 2.514 |
+| Approval to first action | 0.132, 0.107 | 0.100, 0.131 | 0.137, 0.092 | 0.145, 0.131 |
+| First action to verified result | 2.988, 2.874 | 2.726, 2.967 | 2.928, 2.817 | 3.026, 2.840 |
+
+- **Better:** Goal status, Goal and documents, typed and spoken; the plan is now said aloud.
+- **No faster:** a simple question, approval to first action, and first action to verified result. For these the wait is mostly the stand-in model and app.
+- **Not like for like:** the new build's first words are the Goal's status; the documents part starts later (1.58 to 1.64 s alone). Compare the whole answer for that question.
+- Both old runs ended with a failed check, only because that build never says its plan (0 of 12 each).
+
+### Stage times on the final build, as a first latency budget
+
+Scorecard on `0cfd142b`, 164 of 164 answers good. p50 / p95 in seconds; six attempts give no p95. The stand-in model and app delays are included and fixed. **These are measurements to budget from. Cesar hasn't approved them as limits.**
+
+| Stage | Alone | Beside a busy workspace |
+|---|---|---|
+| First byte, simple question | 0.042 / 0.059 | 0.051 / 0.060 |
+| Simple question: useful, complete | 1.604 / 1.630, 2.149 / 2.175 | 1.690 / 1.712, 2.247 / 2.396 |
+| Goal and documents: status, documents part, complete | 0.088 / 0.107, 1.575 / 1.596, 2.115 / 2.143 | 0.132 / 0.151, 1.649 / 1.716, 2.199 / 2.293 |
+| Spoken: first useful audio, finished | 0.075 / 0.083, 1.686 / 1.755 | 0.130 / 0.150, 1.809 / 1.904 |
+| Spoken plan | 2.363 / — | 2.473 / — |
+| Database, whole simple question | 119 calls, 0.207 / 0.232 | 119 calls, 0.213 / 0.255 |
+| Plan ready | 0.272 / — | 0.306 / — |
+| Approval to first action | 0.086 / — | 0.089 / — |
+| First action to verified result | 2.645 / — | 2.861 / — |
+| Queued run starts, burst, slowest machine | — | 0.101 / 0.186 |
+
+The 500 ms goal for first useful audio and 5 s for a spoken plan are met here with stand-ins and no speaker. The stand-in speech recogniser's own delay and a real speaker are not in them. The 300 ms interruption on a real device stays **NOT RUN / NOT PASSED**, and so does 200 ms to the first word of a simple typed answer, which stays a recorded miss.

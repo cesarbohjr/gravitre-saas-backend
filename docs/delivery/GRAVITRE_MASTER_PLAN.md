@@ -419,17 +419,18 @@ Qualify the exact release candidate for a defined initial customer load. Agree o
 
 **Deferred only where no faithful zero-cost option exists.** Record production-shaped load (including the split-host and 60-minute sustained qualification if not runnable as designed) and applicable live-service or physical-device evidence as **DEFERRED / NOT PASSED** with the unchanged criteria, owner, and run instructions. Preserve Trial 26 as **NOT CONSISTENT**. Short passes or synthetic surrogates do not satisfy those gates. Run deferred validation only after a separately approved deployment, using approved isolation, stop rules and rollback. Where a gate protects pilot entry or a capability, it must pass before that access opens; existing explicit post-launch exceptions keep their schedule. No deployment, pilot opening, or production learning is authorized by this decision.
 
-**M3 status · 2026-12-31.** Measured on `b9f45171` ([ledger, "The final M3 candidate"](m1-gap-ledger.md)). Later commits change application code, so their affected checks are owed again on the build that is finally pinned. Synthetic only. An independent AI evidence review of `b9f45171` rejected M3A, M3B and M3C; its gaps are listed here.
+**M3 status · 2026-12-31.** Final candidate `0cfd142b5dbbd48864a1f479f4e465442b475a77` ([ledger, "The final candidate"](m1-gap-ledger.md)). Synthetic only. **M3A, M3B and M3C are not certified:** the independent review of this evidence, then Algo's acceptance, are owed.
 
 | Item | Status | What's left |
 |---|---|---|
-| M3A: faster than the build M3 started from | Shown on `b9f45171` | — |
-| M3A: restart, restore, rollback, two servers, billing, access removal, notices | Shown on `b9f45171` | A business update on two clients: built and passing locally, owed on the pin |
-| M3A: quiet page at most 1.50× slower beside a busy workspace | **OPEN / NOT PASSED** | One of four machines missed ([1.57](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52887068817)). One fix made: starting a run asks the database 29 things instead of 36. One final four-machine run on the pin decides it |
-| M3B: ticket journey with truthful progress | **OPEN** | Waiting on the app, a slowed-down check, and cancelling: built and passing locally, owed on the pin |
-| M3B: faster than a named M3A build, same machine and load | **OPEN** | The matched run |
-| M3C: typed and spoken journeys, interruption, reconnect, proactive updates | **OPEN** | Asking why, changing topic, turning updates off, and the standard voice: passing locally in a real browser, owed on the pin |
-| M3C: first meaningful audio, p50 at most 500 ms | **OPEN / NOT PASSED** | Goal status: 0.24 s alone, 0.34 s busy. A question about a Goal and its documents took 1.35 s and 1.41 s; it now says the Goal's verified status first, then the documents part, timed separately. Owed on the pin |
+| M3A: faster than the build M3 started from | Test passed on four machines | Independent acceptance |
+| M3A: restart, restore, rollback, two servers, billing, access removal, notices | Tests passed on the candidate | Independent acceptance |
+| M3A: quiet page at most 1.50× slower beside a busy workspace | Test passed: [1.38, 1.26, 1.26, 1.36](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770) | Independent acceptance. Longer unscored turns with more work were 1.55 to 2.11 |
+| M3A: workspaces take turns | Runs, agent jobs and ingestion | Independent acceptance |
+| M3B: ticket journey with truthful progress | Tests passed on the candidate | Independent acceptance |
+| M3B: faster than a named M3A build, same machine and load | Goal and document answers: yes. Simple questions and approved work: no faster | Independent acceptance |
+| M3C: typed and spoken journeys, interruption, reconnect, proactive updates | Tests passed on the candidate, simulated devices | Independent acceptance |
+| M3C: first meaningful audio, p50 at most 500 ms | Test passed with stand-ins: 0.08 s alone, 0.13 s busy, for a Goal's status | Independent acceptance; real speaker after deployment |
 | 43 findings: engineering | 38 of 43 complete | DEC-009 needs Cesar's privacy decision |
 | 43 findings: closed | None | Released build, rollback and Cesar's approval, for each |
 | Hour-long load, split hosts, real devices, real speech recognition and providers, human accessibility checks | **DEFERRED / NOT PASSED** | After deployment, on the approved schedule |
