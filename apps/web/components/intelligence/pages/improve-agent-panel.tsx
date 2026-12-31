@@ -4,6 +4,7 @@
  * Model Studio "Improve agent": pick an agent, choose improvements, apply them
  * through POST /api/agents/{id}/improvements, then re-fetch the agent to confirm.
  */
+import { agentDisplayName } from "@/lib/agents-roster"
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -198,7 +199,7 @@ export function ImproveAgentPanel({
           <option value="">{agentsLoading ? "Loading agents…" : agents.length ? "Choose an agent" : "No agents yet"}</option>
           {agents.map((agent) => (
             <option key={agent.id} value={agent.id}>
-              {agent.name || agent.role || agent.id}
+              {agentDisplayName(agent.name, "") || agent.role || agent.id}
             </option>
           ))}
         </select>

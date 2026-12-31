@@ -1,5 +1,6 @@
 "use client"
 
+import { withDisplayNames } from "@/lib/agents-roster"
 import { useMemo, useState } from "react"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
@@ -72,7 +73,7 @@ export function CreateDelegatedTaskDialog({
     () => agentsApi.list(),
   )
 
-  const agents = useMemo(() => agentsData?.agents ?? [], [agentsData])
+  const agents = useMemo(() => withDisplayNames(agentsData?.agents), [agentsData])
 
   function reset() {
     setStep(0)

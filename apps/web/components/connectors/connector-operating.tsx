@@ -1,5 +1,6 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import Link from "next/link"
 import { useMemo, useRef, type MouseEvent, type ReactNode, type ComponentProps } from "react"
 import useSWR from "swr"
@@ -123,7 +124,7 @@ export function useAgentsByVendor(enabled: boolean): Map<string, ConnectorAgentR
       const keys = new Set(systems.map((s) => connectorVendorKey(String(s))).filter(Boolean))
       for (const key of keys) {
         const list = map.get(key) ?? []
-        list.push({ id: agent.id, name: agent.name, role: agent.role, department: agent.department, avatarColor: agent.avatarColor })
+        list.push({ id: agent.id, name: agentDisplayName(agent.name), role: agent.role, department: agent.department, avatarColor: agent.avatarColor })
         map.set(key, list)
       }
     }

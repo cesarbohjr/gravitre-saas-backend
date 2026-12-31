@@ -5,6 +5,7 @@
  * benchmarking…) on an existing model, agent, department or workflow. Uses the
  * same reference endpoint as "Save to train"; only metadata is stored.
  */
+import { agentDisplayName } from "@/lib/agents-roster"
 import { useMemo, useRef, useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
@@ -65,7 +66,7 @@ export function UseForDialog({
 
   const options = useMemo(() => {
     if (targetType === "model") return (sources.mlModels.data?.models ?? []).map((m) => ({ id: m.id, label: m.name || "Untitled model" }))
-    if (targetType === "agent") return (sources.agents.data?.agents ?? []).map((a) => ({ id: String(a.id), label: a.name || a.role || "Untitled agent" }))
+    if (targetType === "agent") return (sources.agents.data?.agents ?? []).map((a) => ({ id: String(a.id), label: agentDisplayName(a.name, "") || a.role || "Untitled agent" }))
     if (targetType === "workflow") return (workflows.data?.workflows ?? []).map((w) => ({ id: w.id, label: w.name || "Untitled workflow" }))
     const departments = new Set((sources.agents.data?.agents ?? []).map((a) => String(a.department || "").trim()).filter(Boolean))
     return Array.from(departments).sort().map((d) => ({ id: d, label: d.charAt(0).toUpperCase() + d.slice(1) }))

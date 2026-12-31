@@ -74,7 +74,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
     { revalidateOnFocus: false },
   )
 
-  const workspace = useAgentKnowledge(agentId, agent?.name ?? "Agent", agent?.department)
+  const workspace = useAgentKnowledge(agentId, agentDisplayName(agent?.name), agent?.department)
 
   const { data: instructionsData, mutate: mutateInstructions, error: instructionsError, isLoading: instructionsLoading } = useSWR(
     user ? `agent/${agentId}/instructions` : null,

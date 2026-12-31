@@ -11,6 +11,7 @@
  * second agent roster of "text · default voice" placeholders.
  */
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import { AudioLines, Check, ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -51,7 +52,7 @@ export function AiVoiceAgentPicker({
   )
   const selected = voiced.find((agent) => agent.id === value) ?? null
   const triggerLabel = selected
-    ? `${effectiveVoiceLabel(selected.voiceProfile)} · ${selected.name}`
+    ? `${effectiveVoiceLabel(selected.voiceProfile)} · ${agentDisplayName(selected.name)}`
     : "Default spoken voice"
 
   return (
@@ -109,7 +110,7 @@ export function AiVoiceAgentPicker({
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate font-medium">{effectiveVoiceLabel(agent.voiceProfile)}</span>
                   <span className="truncate text-[10px] text-muted-foreground">
-                    Use {agent.name}&apos;s voice
+                    Use {agentDisplayName(agent.name)}&apos;s voice
                     {agent.department ? ` · ${agent.department}` : ""}
                   </span>
                 </span>

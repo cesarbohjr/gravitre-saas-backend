@@ -39,7 +39,7 @@ export default function AgentChatPage({
     if (!agent?.id) return
     const scope = {
       agentId: agent.id,
-      name: (agent.name || "").trim() || "this agent",
+      name: agentDisplayName(agent.name, "this agent"),
       role: agent.role ?? null,
       responseStyle: agent.responseStyle ?? null,
     }
@@ -78,7 +78,7 @@ export default function AgentChatPage({
   }
 
   return (
-    <AppShell title={agent.name}>
+    <AppShell title={agentDisplayName(agent.name)}>
       <div
         className="flex min-h-0 flex-1 flex-col px-[var(--np-page-pad-sm)] py-6 sm:px-[var(--np-page-pad)]"
         data-gravitre-agent-chat-scope={agent.id}

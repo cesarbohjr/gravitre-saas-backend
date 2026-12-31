@@ -1448,7 +1448,7 @@ function AgentCouncilNode({
                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-[color:var(--g-border-default)] bg-[color:var(--g-surface-2)] dark:border-[color:var(--graphite-700)]">
                     <RoleIcon className="h-3 w-3 text-[color:var(--g-text-secondary)]" strokeWidth={1.75} aria-hidden />
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">{agent.name}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">{agentDisplayName(agent.name)}</span>
                   {agent.role ? <span className="max-w-[40%] shrink-0 truncate text-muted-foreground">{agent.role}</span> : null}
                 </li>
               )
@@ -1615,7 +1615,7 @@ function DebateViewDialog({
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="font-medium text-sm text-foreground">{agent.name}</span>
+                          <span className="font-medium text-sm text-foreground">{agentDisplayName(agent.name)}</span>
                           <Badge variant="outline" className="text-[9px] py-0 h-4">{agent.role}</Badge>
                           <Badge 
                             variant="outline" 
@@ -1669,7 +1669,7 @@ function DebateViewDialog({
                       <div className="flex items-center gap-2 mb-1">
                         {conflictingAgents.map((agent, agentIdx) => (
                           <span key={agent?.id} className="text-xs font-medium text-foreground">
-                            {agent?.name}{agentIdx < conflictingAgents.length - 1 && " vs "}
+                            {agentDisplayName(agent?.name)}{agentIdx < conflictingAgents.length - 1 && " vs "}
                           </span>
                         ))}
                       </div>
@@ -1714,7 +1714,7 @@ function DebateViewDialog({
                     const agent = getAgentById(dissent.agentId)
                     return (
                       <div key={i} className="text-sm text-muted-foreground">
-                        <span className="font-medium">{agent?.name || "Agent"}:</span> {dissent.opinion}
+                        <span className="font-medium">{agentDisplayName(agent?.name)}:</span> {dissent.opinion}
                       </div>
                     )
                   })}
@@ -2299,7 +2299,7 @@ function ConfigPanel({
                     <option value="">Select a trained org agent…</option>
                     {orgAgents.map((agent) => (
                       <option key={agent.id} value={agent.id}>
-                        {agent.name}
+                        {agentDisplayName(agent.name)}
                         {agent.role ? ` · ${agent.role}` : ""}
                         {agent.department ? ` · ${agent.department}` : ""}
                       </option>
@@ -2763,7 +2763,7 @@ function ConfigPanel({
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-foreground">{agent.name}</span>
+                  <span className="text-sm font-medium text-foreground">{agentDisplayName(agent.name)}</span>
                   <Badge variant="outline" className="text-[9px] py-0 h-4">
                     {agent.style}
                   </Badge>
@@ -5071,7 +5071,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                       {filteredOrgAgents.map((agent) => (
                         <LibraryItem
                           key={agent.id}
-                          name={agent.name}
+                          name={agentDisplayName(agent.name)}
                           description={agentLibrarySubtitle(agent)}
                           icon={departmentIconFor(agent.department)}
                           nodeType="agent"

@@ -5,6 +5,7 @@
  * registers) plus the saved references list. Lives on Intelligence › Data and
  * inside Model Studio's Train step; both mount this one component.
  */
+import { agentDisplayName } from "@/lib/agents-roster"
 import { plainLabel } from "@/lib/display-names"
 import { useMemo, useRef, useState } from "react"
 import useSWR from "swr"
@@ -161,7 +162,7 @@ export function ExternalDatasetsSection({
     if (externalTargetType === "agent") {
       return (externalAgentsData?.agents ?? []).map((agent) => ({
         id: agent.id,
-        label: agent.name || agent.role || agent.id,
+        label: agentDisplayName(agent.name, "") || agent.role || agent.id,
       }))
     }
     if (externalTargetType === "model") {

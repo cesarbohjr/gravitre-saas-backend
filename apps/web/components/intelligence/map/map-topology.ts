@@ -1,3 +1,4 @@
+import { agentDisplayName } from "@/lib/agents-roster"
 import type { IntelligenceCoreDepartment, IntelligenceCoreVisualState } from "@/lib/api"
 import type { Agent } from "@/types/api"
 import type { IntelligenceMapLens } from "./intelligence-map-lens"
@@ -224,7 +225,7 @@ export function buildMapTopology({
       const agentNodes: MapNode[] = agentList.map((agent) => ({
         id: `agent:${agent.id}`,
         kind: "agent",
-        label: agent.name,
+        label: agentDisplayName(agent.name),
         sublabel: agent.status,
         state: agent.status === "processing" ? "trace" : agent.status === "active" ? "flow-inward" : "idle",
         agent,

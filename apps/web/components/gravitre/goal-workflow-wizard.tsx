@@ -1,5 +1,6 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import { plainLabel } from "@/lib/display-names"
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
@@ -756,7 +757,7 @@ export function GoalWorkflowWizard({
                               <div key={a.id} className="gv-ng-agent">
                                 <DepartmentIcon department={a.department} size="md" />
                                 <div style={{ flex: "1 1 auto", minWidth: 0 }}>
-                                  <div style={{ fontWeight: 600 }}>{a.name}</div>
+                                  <div style={{ fontWeight: 600 }}>{agentDisplayName(a.name)}</div>
                                   <div className="gv-hint">{a.role || a.description || "Agent"}</div>
                                 </div>
                                 <span className="gv-pill brand">{deptLabel}</span>

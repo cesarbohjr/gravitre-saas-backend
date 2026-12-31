@@ -1706,7 +1706,7 @@ export function TrainingWorkbench({
                     <option value="">All agents</option>
                     {assignableAgents.map((agent) => (
                       <option key={agent.id} value={agent.id}>
-                        {agent.name}
+                        {agentDisplayName(agent.name)}
                         {agent.role ? ` · ${agent.role}` : ""}
                       </option>
                     ))}
@@ -1753,7 +1753,7 @@ export function TrainingWorkbench({
                             </p>
                             <p className="text-xs text-muted-foreground">
                               Agent:{" "}
-                              {instruction.agent_name ??
+                              {(instruction.agent_name && agentDisplayName(instruction.agent_name)) ??
                                 instruction.agent_id ??
                                 "All"}{" "}
                               · Updated{" "}
@@ -1943,7 +1943,7 @@ export function TrainingWorkbench({
                             className="border-b border-divide py-3 text-sm last:border-b-0"
                           >
                             <span className="font-medium text-foreground">
-                              {agent.name}
+                              {agentDisplayName(agent.name)}
                             </span>
                             <span className="text-muted-foreground">
                               {" "}

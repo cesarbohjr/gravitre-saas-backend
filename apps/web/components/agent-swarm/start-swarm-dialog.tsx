@@ -1,5 +1,6 @@
 "use client"
 
+import { withDisplayNames } from "@/lib/agents-roster"
 import { useEffect, useMemo, useRef, useState } from "react"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
@@ -99,7 +100,7 @@ export function StartSwarmDialog({
   } = useSWR(open ? "agent-swarm/start/installs" : null, () =>
     marketplaceApi.listInstalls({ status: "active", limit: 100 }),
   )
-  const agents = useMemo(() => agentsData?.agents ?? [], [agentsData])
+  const agents = useMemo(() => withDisplayNames(agentsData?.agents), [agentsData])
   const installedIds = useMemo(
     () => collectInstalledAgentIds(installsData?.installs ?? []),
     [installsData],

@@ -4,6 +4,7 @@
  * Every real number on Knowledge › Memory, from the memory-promotion admin API
  * (/api/admin/memory-promotion/*) and the agent list (/api/agents).
  */
+import { withDisplayNames } from "@/lib/agents-roster"
 import { useMemo } from "react"
 import useSWR from "swr"
 import { agentsApi, memoryPromotionApi, type PromotionCandidate } from "@/lib/api"
@@ -58,7 +59,7 @@ export function useOrgMemory(enabled: boolean) {
     revalidateOnFocus: false,
   })
 
-  const agentList = useMemo(() => agents.data?.agents ?? [], [agents.data])
+  const agentList = useMemo(() => withDisplayNames(agents.data?.agents), [agents.data])
   const agentNames = useMemo(
     () => Object.fromEntries(agentList.map((agent) => [String(agent.id), agent.name])),
     [agentList],

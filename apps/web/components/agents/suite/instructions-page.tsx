@@ -31,7 +31,7 @@ import { useAuth } from "@/lib/auth-context"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
 import { ensureSelectedOrg } from "@/lib/org-context"
-import { DEPARTMENT_BY_ID, ROSTER_DEPARTMENTS, normalizeAgentsPayload, toRosterAgent } from "@/lib/agents-roster"
+import { DEPARTMENT_BY_ID, ROSTER_DEPARTMENTS, normalizeAgentsPayload, toRosterAgent, agentDisplayName } from "@/lib/agents-roster"
 import type { CustomInstruction, CustomInstructionKind } from "@/types/api"
 import { cn } from "@/lib/utils"
 
@@ -316,7 +316,7 @@ export function InstructionsPage() {
   function scopeLabel(i: CustomInstruction): { label: string; department: string | null } {
     if (i.agent_id) {
       const agent = agentById.get(i.agent_id)
-      return { label: i.agent_name ?? agent?.name ?? "One agent", department: agent?.department ?? null }
+      return { label: agentDisplayName(i.agent_name ?? agent?.name, "One agent"), department: agent?.department ?? null }
     }
     if (i.department) return { label: deptName(i.department), department: i.department }
     return { label: "All agents", department: null }

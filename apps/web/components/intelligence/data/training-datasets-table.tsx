@@ -6,6 +6,7 @@
  * comes from models that record the dataset (ml_models.dataset_id, fine-tuned
  * models' datasetId) and from the saved reference's target.
  */
+import { agentDisplayName } from "@/lib/agents-roster"
 import Link from "next/link"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { EXTERNAL_DATASET_PURPOSES } from "@/components/intelligence/external-datasets-section"
@@ -81,7 +82,7 @@ export function TrainingDatasetsTable({
         target = { key: ref.id, label: model?.name || "A model", href: `${APP_ROUTES.models}/${ref.target_id}`, note }
       } else if (ref.target_type === "agent") {
         const agent = agents.find((a) => String(a.id) === ref.target_id)
-        target = { key: ref.id, label: agent?.name || "An agent", href: `${APP_ROUTES.agents}/${ref.target_id}`, note }
+        target = { key: ref.id, label: agentDisplayName(agent?.name, "An agent"), href: `${APP_ROUTES.agents}/${ref.target_id}`, note }
       } else if (ref.target_type === "workflow") {
         target = { key: ref.id, label: "A workflow", href: `${APP_ROUTES.workflows}/${ref.target_id}`, note }
       } else if (ref.target_type === "department") {

@@ -3,6 +3,7 @@
  * real resource lists Lite users can be given (workflows, agents, knowledge
  * packs). Councils have no list endpoint, so they are assigned by id.
  */
+import { withDisplayNames } from "@/lib/agents-roster"
 import { apiFetch, fetcher } from "@/lib/fetcher"
 import { extractApiErrorMessage } from "@/lib/api-error-message"
 
@@ -99,8 +100,8 @@ export async function loadResourceOptions(type: LiteResourceType): Promise<LiteR
     return toOptions(data.workflows)
   }
   if (type === "agent") {
-    const data = await fetcher<{ agents?: Array<{ id: string; name?: string | null }> }>("/api/agents")
-    return toOptions(data.agents)
+    const data = await fetcher<{ agents?: Array<{ id: string; name: string }> }>("/api/agents")
+    return toOptions(withDisplayNames(data.agents))
   }
   if (type === "knowledge_pack") {
     const data = await fetcher<{

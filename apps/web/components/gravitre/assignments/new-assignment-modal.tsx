@@ -1,5 +1,6 @@
 "use client"
 
+import { agentDisplayName } from "@/lib/agents-roster"
 import { useEffect, useMemo, useRef, useState } from "react"
 import useSWR from "swr"
 import Link from "next/link"
@@ -215,7 +216,7 @@ export function NewAssignmentModal({
     try {
       const { assignment } = await createAssignment({
         agentId: selectedAgent.id,
-        agentName: selectedAgent.name,
+        agentName: agentDisplayName(selectedAgent.name),
         agentRole: selectedAgent.role,
         agentGradient: selectedAgent.gradient,
         task: taskBrief.trim(),
@@ -318,7 +319,7 @@ export function NewAssignmentModal({
                         ) : null}
                         <AgentIdentityAvatar agent={agent.identity} size="lg" showStatusDot={false} />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate font-semibold text-foreground">{agent.name}</p>
+                          <p className="truncate font-semibold text-foreground">{agentDisplayName(agent.name)}</p>
                           <p className="truncate text-xs text-muted-foreground">{agent.role}</p>
                           <p className="mt-1 text-[11px] text-success-text">{agent.successRate}% success</p>
                         </div>
@@ -353,7 +354,7 @@ export function NewAssignmentModal({
                       <AgentIdentityAvatar agent={selectedAgent.identity} size="md" showStatusDot={false} />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium text-foreground">
-                          {agentAutoResolved ? "Auto-selected" : "Assigned to"} {selectedAgent.name}
+                          {agentAutoResolved ? "Auto-selected" : "Assigned to"} {agentDisplayName(selectedAgent.name)}
                         </p>
                         <p className="truncate text-xs text-muted-foreground">{selectedAgent.role}</p>
                       </div>
@@ -460,7 +461,7 @@ export function NewAssignmentModal({
                 </div>
                 <div>
                   <p className="text-sm text-muted-foreground">Assigning to</p>
-                  <p className="mt-1 text-xl font-semibold text-foreground">{selectedAgent?.name}</p>
+                  <p className="mt-1 text-xl font-semibold text-foreground">{agentDisplayName(selectedAgent?.name, "")}</p>
                   <p className="text-sm text-muted-foreground">{selectedAgent?.role}</p>
                 </div>
                 <div className="rounded-xl border border-border bg-card/50 p-4 text-left">
