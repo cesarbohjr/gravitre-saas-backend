@@ -579,6 +579,7 @@ def build_task_retrieval_context(
     parameters: dict[str, Any] | None = None,
     top_k: int = 5,
     user_id: str | None = None,
+    environment_name: str = "production",
 ) -> dict[str, Any]:
     """Retrieve agent memories and optional department RAG for task execution.
 
@@ -615,6 +616,7 @@ def build_task_retrieval_context(
                 org_id=org_id,
                 query_embedding=embedding,
                 top_k=top_k,
+                environment_name=environment_name,
                 department_id=department_id,
                 agent_id=rag_agent_id,
                 reader=document_reader(client, org_id, user_id),

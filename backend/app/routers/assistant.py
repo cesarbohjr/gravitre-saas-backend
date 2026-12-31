@@ -656,6 +656,7 @@ def _build_assistant_system_prompt(
                     task=query.strip(),
                     parameters={},
                     user_id=user_id,
+                    environment_name=environment_name,
                 )
                 memory_block = format_retrieval_prompt_section(memory_context)
             except Exception as exc:  # noqa: BLE001
