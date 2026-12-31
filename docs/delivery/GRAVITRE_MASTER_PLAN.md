@@ -419,22 +419,22 @@ Qualify the exact release candidate for a defined initial customer load. Agree o
 
 **Deferred only where no faithful zero-cost option exists.** Record production-shaped load (including the split-host and 60-minute sustained qualification if not runnable as designed) and applicable live-service or physical-device evidence as **DEFERRED / NOT PASSED** with the unchanged criteria, owner, and run instructions. Preserve Trial 26 as **NOT CONSISTENT**. Short passes or synthetic surrogates do not satisfy those gates. Run deferred validation only after a separately approved deployment, using approved isolation, stop rules and rollback. Where a gate protects pilot entry or a capability, it must pass before that access opens; existing explicit post-launch exceptions keep their schedule. No deployment, pilot opening, or production learning is authorized by this decision.
 
-**M3 status · 2026-12-31.** Candidate `5c6839c16724d2244a68a889b75b5d95cc307a3c` ([ledger, "recorded speech … and the current candidate"](m1-gap-ledger.md)). Synthetic only. **M3A, M3B and M3C are not certified.** An independent AI review accepted the M3A and M3B evidence on `0cfd142b` and rejected M3C; the missing proof has since been added and awaits re-review. Then Algo's acceptance is owed.
+**M3 status · 2026-12-31.** Candidate `5c6839c16724d2244a68a889b75b5d95cc307a3c` ([ledger, "recorded speech … and the current candidate"](m1-gap-ledger.md)). Synthetic only. **M3A, M3B and M3C are not certified.** An independent AI reviewer accepts all three as synthetic engineering. **Algo's acceptance is owed.** Server, Voice and scorecard checks ran on the candidate; website, accessibility, phone and four-machine checks ran on `0cfd142b`, whose website is identical.
 
 | Item | Status | What's left |
 |---|---|---|
 | M3A: faster than the build M3 started from | Test passed on four machines | Independent acceptance |
-| M3A: restart, restore, rollback, two servers, billing, access removal, notices | Tests passed on the candidate | Independent acceptance |
+| M3A: restart, restore, rollback, two servers, billing, access removal, notices | Tests passed | Independent acceptance |
 | M3A: quiet page at most 1.50× slower beside a busy workspace | Test passed: [1.38, 1.26, 1.26, 1.36](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770) | Independent acceptance. Measured on `0cfd142b`. The processor that missed before (AMD EPYC 7763) wasn't drawn. Longer unscored turns with more work were 1.55 to 2.11 |
 | M3A: workspaces take turns | Runs, agent jobs and ingestion | Independent acceptance |
-| M3B: ticket journey with truthful progress | Tests passed on the candidate | Independent acceptance |
+| M3B: ticket journey with truthful progress | Tests passed | Independent acceptance |
 | M3B: faster than a named M3A build, same machine and load | Goal and document answers: yes. Simple questions and approved work: no faster | Independent acceptance |
-| M3C: typed and spoken journeys, interruption, reconnect, proactive updates | Tests passed on the candidate, simulated devices | Independent acceptance |
+| M3C: typed and spoken journeys, interruption, reconnect, proactive updates | Tests passed, simulated devices | Independent acceptance |
 | M3C: recorded clean and noisy speech, pauses, slow connection | Tests passed, free local recogniser | Independent acceptance; production's recogniser after deployment |
-| M3C: first meaningful audio, p50 at most 500 ms | **Not fully met.** In a browser, from the final words: 0.30 to 0.40 s alone, 0.49 to 0.69 s busy. From the end of speech: 1.13 s, 0.74 s of it the stand-in recogniser | Cesar: does the goal count the recogniser's wait, a busy workspace, and questions about documents alone? |
+| M3C: first meaningful audio, p50 at most 500 ms | **NOT PASSED: live, real-device gate.** With stand-ins, from the final words: 0.30 to 0.40 s alone, 0.49 to 0.69 s busy. From the end of speech: 1.13 s, 0.74 s of it the stand-in recogniser | Real devices after deployment. Cesar: set a limit for a busy workspace? Does it cover questions about documents alone? |
 | 43 findings: engineering | 38 of 43 complete | DEC-009 needs Cesar's privacy decision |
 | 43 findings: closed | None | Released build, rollback and Cesar's approval, for each |
-| Hour-long load, split hosts, real devices, real speech recognition and providers, human accessibility checks | **DEFERRED / NOT PASSED** | After deployment, on the approved schedule |
+| Hour-long load, split hosts, real devices, production's speech recognition and live providers, human accessibility checks | **DEFERRED / NOT PASSED** | After deployment, on the approved schedule |
 
 **Next, after M3:** Nexus wiring and capability qualification, then *Analyze my business*, then the cross-platform packages.
 
