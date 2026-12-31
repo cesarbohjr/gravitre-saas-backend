@@ -1,3 +1,4 @@
+# This commit runs only joined, on the M3 candidate's application: its other journeys passed on c692a10e. The next commit puts the full list back.
 # M3 candidate, 2026-12-31: 40c404dd with Voice and Chat staying in the chosen environment.
 # M2 slice 1: one saved Goal from Voice to Web approval, crash after the write, recovery, replay and
 # cross-surface readback, plus a synthetic timing baseline. Slice 2: syncs and real connection changes. Slice 3: Voice reconnect.
@@ -79,21 +80,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: recovery, args: recovery }
-          - { name: reconnect, args: reconnect }
           - { name: joined, args: joined }
-          - { name: denial, args: denial }
-          - { name: revoked, args: revoked }
-          - { name: unavailable, args: unavailable }
-          - { name: timeout, args: timeout }
-          - { name: cancel, args: cancel }
-          - { name: partial, args: partial }
-          - { name: goal-partial, args: goal-partial }
-          - { name: outsider, args: outsider }
-          - { name: customer, args: customer }
-          - { name: timing, args: normal 20 }
-          - { name: sync, args: sync }
-          - { name: same, args: same }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
