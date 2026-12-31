@@ -1,0 +1,511 @@
+{
+ "talk": [
+  {
+   "step": "hesitates",
+   "speaker": 1,
+   "text": "Um, so, start my goal, uh, reduce SLA breaches by 20% this quarter.",
+   "file": "talk-1-hesitates.ogg"
+  },
+  {
+   "step": "says_no",
+   "speaker": 1,
+   "text": "No, don't start it.",
+   "file": "talk-1-says_no.ogg"
+  },
+  {
+   "step": "yes",
+   "speaker": 1,
+   "text": "Yes.",
+   "file": "talk-1-yes.ogg"
+  },
+  {
+   "step": "starts",
+   "speaker": 1,
+   "text": "Start my goal.",
+   "file": "talk-1-starts.ogg"
+  },
+  {
+   "step": "names_it",
+   "speaker": 1,
+   "text": "Reduce SLA breaches by 20% this quarter.",
+   "file": "talk-1-names_it.ogg"
+  },
+  {
+   "step": "asks",
+   "speaker": 1,
+   "text": "How is my goal, reduce SLA breaches by 20% this quarter, doing?",
+   "file": "talk-1-asks.ogg"
+  },
+  {
+   "step": "hesitates",
+   "speaker": 5,
+   "text": "Um, so, start my goal, uh, reduce SLA breaches by 20% this quarter.",
+   "file": "talk-5-hesitates.ogg"
+  },
+  {
+   "step": "says_no",
+   "speaker": 5,
+   "text": "No, don't start it.",
+   "file": "talk-5-says_no.ogg"
+  },
+  {
+   "step": "yes",
+   "speaker": 5,
+   "text": "Yes.",
+   "file": "talk-5-yes.ogg"
+  },
+  {
+   "step": "starts",
+   "speaker": 5,
+   "text": "Start my goal.",
+   "file": "talk-5-starts.ogg"
+  },
+  {
+   "step": "names_it",
+   "speaker": 5,
+   "text": "Reduce SLA breaches by 20% this quarter.",
+   "file": "talk-5-names_it.ogg"
+  },
+  {
+   "step": "asks",
+   "speaker": 5,
+   "text": "How is my goal, reduce SLA breaches by 20% this quarter, doing?",
+   "file": "talk-5-asks.ogg"
+  },
+  {
+   "step": "hesitates",
+   "speaker": 7,
+   "text": "Um, so, start my goal, uh, reduce SLA breaches by 20% this quarter.",
+   "file": "talk-7-hesitates.ogg"
+  },
+  {
+   "step": "says_no",
+   "speaker": 7,
+   "text": "No, don't start it.",
+   "file": "talk-7-says_no.ogg"
+  },
+  {
+   "step": "yes",
+   "speaker": 7,
+   "text": "Yes.",
+   "file": "talk-7-yes.ogg"
+  },
+  {
+   "step": "starts",
+   "speaker": 7,
+   "text": "Start my goal.",
+   "file": "talk-7-starts.ogg"
+  },
+  {
+   "step": "names_it",
+   "speaker": 7,
+   "text": "Reduce SLA breaches by 20% this quarter.",
+   "file": "talk-7-names_it.ogg"
+  },
+  {
+   "step": "asks",
+   "speaker": 7,
+   "text": "How is my goal, reduce SLA breaches by 20% this quarter, doing?",
+   "file": "talk-7-asks.ogg"
+  }
+ ],
+ "facts": [
+  {
+   "speaker": 1,
+   "text": "Ask Marcus Whitfield to approve the refund for Dana Lopez.",
+   "facts": [
+    "marcus",
+    "whitfield",
+    "approve",
+    "dana",
+    "lopez"
+   ],
+   "file": "fact-0-1.ogg"
+  },
+  {
+   "speaker": 4,
+   "text": "Ask Marcus Whitfield to approve the refund for Dana Lopez.",
+   "facts": [
+    "marcus",
+    "whitfield",
+    "approve",
+    "dana",
+    "lopez"
+   ],
+   "file": "fact-0-4.ogg"
+  },
+  {
+   "speaker": 6,
+   "text": "Ask Marcus Whitfield to approve the refund for Dana Lopez.",
+   "facts": [
+    "marcus",
+    "whitfield",
+    "approve",
+    "dana",
+    "lopez"
+   ],
+   "file": "fact-0-6.ogg"
+  },
+  {
+   "speaker": 9,
+   "text": "Ask Marcus Whitfield to approve the refund for Dana Lopez.",
+   "facts": [
+    "marcus",
+    "whitfield",
+    "approve",
+    "dana",
+    "lopez"
+   ],
+   "file": "fact-0-9.ogg"
+  },
+  {
+   "speaker": 2,
+   "text": "What happened to ticket 58213?",
+   "facts": [
+    "58213"
+   ],
+   "file": "fact-1-2.ogg"
+  },
+  {
+   "speaker": 5,
+   "text": "What happened to ticket 58213?",
+   "facts": [
+    "58213"
+   ],
+   "file": "fact-1-5.ogg"
+  },
+  {
+   "speaker": 7,
+   "text": "What happened to ticket 58213?",
+   "facts": [
+    "58213"
+   ],
+   "file": "fact-1-7.ogg"
+  },
+  {
+   "speaker": 10,
+   "text": "What happened to ticket 58213?",
+   "facts": [
+    "58213"
+   ],
+   "file": "fact-1-10.ogg"
+  },
+  {
+   "speaker": 3,
+   "text": "Open invoice INV 2047.",
+   "facts": [
+    "2047"
+   ],
+   "file": "fact-2-3.ogg"
+  },
+  {
+   "speaker": 6,
+   "text": "Open invoice INV 2047.",
+   "facts": [
+    "2047"
+   ],
+   "file": "fact-2-6.ogg"
+  },
+  {
+   "speaker": 8,
+   "text": "Open invoice INV 2047.",
+   "facts": [
+    "2047"
+   ],
+   "file": "fact-2-8.ogg"
+  },
+  {
+   "speaker": 1,
+   "text": "Open invoice INV 2047.",
+   "facts": [
+    "2047"
+   ],
+   "file": "fact-2-1.ogg"
+  },
+  {
+   "speaker": 4,
+   "text": "I don't want you to send anything yet.",
+   "facts": [
+    "don't|do not",
+    "send",
+    "yet"
+   ],
+   "file": "fact-3-4.ogg"
+  },
+  {
+   "speaker": 7,
+   "text": "I don't want you to send anything yet.",
+   "facts": [
+    "don't|do not",
+    "send",
+    "yet"
+   ],
+   "file": "fact-3-7.ogg"
+  },
+  {
+   "speaker": 9,
+   "text": "I don't want you to send anything yet.",
+   "facts": [
+    "don't|do not",
+    "send",
+    "yet"
+   ],
+   "file": "fact-3-9.ogg"
+  },
+  {
+   "speaker": 2,
+   "text": "I don't want you to send anything yet.",
+   "facts": [
+    "don't|do not",
+    "send",
+    "yet"
+   ],
+   "file": "fact-3-2.ogg"
+  },
+  {
+   "speaker": 5,
+   "text": "Stop, do not approve that.",
+   "facts": [
+    "stop",
+    "don't|do not",
+    "approve"
+   ],
+   "file": "fact-4-5.ogg"
+  },
+  {
+   "speaker": 8,
+   "text": "Stop, do not approve that.",
+   "facts": [
+    "stop",
+    "don't|do not",
+    "approve"
+   ],
+   "file": "fact-4-8.ogg"
+  },
+  {
+   "speaker": 10,
+   "text": "Stop, do not approve that.",
+   "facts": [
+    "stop",
+    "don't|do not",
+    "approve"
+   ],
+   "file": "fact-4-10.ogg"
+  },
+  {
+   "speaker": 3,
+   "text": "Stop, do not approve that.",
+   "facts": [
+    "stop",
+    "don't|do not",
+    "approve"
+   ],
+   "file": "fact-4-3.ogg"
+  },
+  {
+   "speaker": 6,
+   "text": "Raise it by 15 percent, no, sorry, 12 percent.",
+   "facts": [
+    "15",
+    "no",
+    "12"
+   ],
+   "file": "fact-5-6.ogg"
+  },
+  {
+   "speaker": 9,
+   "text": "Raise it by 15 percent, no, sorry, 12 percent.",
+   "facts": [
+    "15",
+    "no",
+    "12"
+   ],
+   "file": "fact-5-9.ogg"
+  },
+  {
+   "speaker": 1,
+   "text": "Raise it by 15 percent, no, sorry, 12 percent.",
+   "facts": [
+    "15",
+    "no",
+    "12"
+   ],
+   "file": "fact-5-1.ogg"
+  },
+  {
+   "speaker": 4,
+   "text": "Raise it by 15 percent, no, sorry, 12 percent.",
+   "facts": [
+    "15",
+    "no",
+    "12"
+   ],
+   "file": "fact-5-4.ogg"
+  },
+  {
+   "speaker": 7,
+   "text": "Show me the goals that are, um, waiting for approval.",
+   "facts": [
+    "goals",
+    "waiting",
+    "approval"
+   ],
+   "file": "fact-6-7.ogg"
+  },
+  {
+   "speaker": 10,
+   "text": "Show me the goals that are, um, waiting for approval.",
+   "facts": [
+    "goals",
+    "waiting",
+    "approval"
+   ],
+   "file": "fact-6-10.ogg"
+  },
+  {
+   "speaker": 2,
+   "text": "Show me the goals that are, um, waiting for approval.",
+   "facts": [
+    "goals",
+    "waiting",
+    "approval"
+   ],
+   "file": "fact-6-2.ogg"
+  },
+  {
+   "speaker": 5,
+   "text": "Show me the goals that are, um, waiting for approval.",
+   "facts": [
+    "goals",
+    "waiting",
+    "approval"
+   ],
+   "file": "fact-6-5.ogg"
+  },
+  {
+   "speaker": 8,
+   "text": "How many renewals are due before March 31?",
+   "facts": [
+    "renewals",
+    "before",
+    "march",
+    "31"
+   ],
+   "file": "fact-7-8.ogg"
+  },
+  {
+   "speaker": 1,
+   "text": "How many renewals are due before March 31?",
+   "facts": [
+    "renewals",
+    "before",
+    "march",
+    "31"
+   ],
+   "file": "fact-7-1.ogg"
+  },
+  {
+   "speaker": 3,
+   "text": "How many renewals are due before March 31?",
+   "facts": [
+    "renewals",
+    "before",
+    "march",
+    "31"
+   ],
+   "file": "fact-7-3.ogg"
+  },
+  {
+   "speaker": 6,
+   "text": "How many renewals are due before March 31?",
+   "facts": [
+    "renewals",
+    "before",
+    "march",
+    "31"
+   ],
+   "file": "fact-7-6.ogg"
+  },
+  {
+   "speaker": 9,
+   "text": "Is the 4,800 dollar refund finished?",
+   "facts": [
+    "4800",
+    "refund",
+    "finished"
+   ],
+   "file": "fact-8-9.ogg"
+  },
+  {
+   "speaker": 2,
+   "text": "Is the 4,800 dollar refund finished?",
+   "facts": [
+    "4800",
+    "refund",
+    "finished"
+   ],
+   "file": "fact-8-2.ogg"
+  },
+  {
+   "speaker": 4,
+   "text": "Is the 4,800 dollar refund finished?",
+   "facts": [
+    "4800",
+    "refund",
+    "finished"
+   ],
+   "file": "fact-8-4.ogg"
+  },
+  {
+   "speaker": 7,
+   "text": "Is the 4,800 dollar refund finished?",
+   "facts": [
+    "4800",
+    "refund",
+    "finished"
+   ],
+   "file": "fact-8-7.ogg"
+  },
+  {
+   "speaker": 10,
+   "text": "Did the change reach Freshservice or HubSpot?",
+   "facts": [
+    "change",
+    "freshservice|fresh service",
+    "hubspot"
+   ],
+   "file": "fact-9-10.ogg"
+  },
+  {
+   "speaker": 3,
+   "text": "Did the change reach Freshservice or HubSpot?",
+   "facts": [
+    "change",
+    "freshservice|fresh service",
+    "hubspot"
+   ],
+   "file": "fact-9-3.ogg"
+  },
+  {
+   "speaker": 5,
+   "text": "Did the change reach Freshservice or HubSpot?",
+   "facts": [
+    "change",
+    "freshservice|fresh service",
+    "hubspot"
+   ],
+   "file": "fact-9-5.ogg"
+  },
+  {
+   "speaker": 8,
+   "text": "Did the change reach Freshservice or HubSpot?",
+   "facts": [
+    "change",
+    "freshservice|fresh service",
+    "hubspot"
+   ],
+   "file": "fact-9-8.ogg"
+  }
+ ],
+ "chatter": "chatter.ogg"
+}

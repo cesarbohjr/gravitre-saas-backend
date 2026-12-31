@@ -5,7 +5,7 @@
 # reconnects while the Goal waits for Web approval. Slice 4: a reviewer rejects it in Web. Slice 5: access is
 # removed while it waits. Slice 6: the connected app is down, or stops answering after the write is sent. Slice 7: a run makes
 # its first change and then loses the app before its second (goal-partial: the same for a saved Goal, with a restart). Slice 8: a person from another workspace asks for the same things.
-# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers | talk | opening | overtalk [N] | matched [N] | same
+# Usage: run.sh launch MINUTES | speed N | load N | restart | recovery | reconnect | denial | revoked | unavailable | timeout | partial | goal-partial | outsider | customer | normal N | sync | offboarding | rollback | servers | talk | opening | overtalk [N] | matched [N] | same | recorded
 # The API, web app and browser each run as their own user whose only reachable network is loopback.
 # Nothing here deploys, reaches a hosted project or calls a paid model.
 set -euo pipefail
@@ -60,6 +60,20 @@ export PLAYWRIGHT_BROWSERS_PATH="$j/browsers"
   python -m venv --copies "$j/venv"
   "$j/venv/bin/pip" install -q --no-cache-dir -r "$j/src/backend/requirements.txt" 'psycopg[binary]==3.2.9'
   if [[ $1 == load || $1 == launch ]]; then "$j/venv/bin/pip" install -q --no-cache-dir py-spy==0.4.1; fi
+  if [[ $1 == recorded ]]; then  # A free recogniser that runs here, fetched before anything is cut off. Each file must be the one that was tried.
+    "$j/venv/bin/pip" install -q --no-cache-dir sherpa-onnx==1.12.40 soundfile==0.13.1
+    from=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
+    model=sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+    mkdir -p "$j/ears"
+    curl -fsSL --retry 3 -o "$j/ears.tar.bz2" "$from/$model.tar.bz2"
+    curl -fsSL --retry 3 -o "$j/ears/silero_vad.onnx" "$from/silero_vad.onnx"
+    sha256sum --check --quiet <<EOF
+32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775  $j/ears.tar.bz2
+9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6  $j/ears/silero_vad.onnx
+EOF
+    tar xjf "$j/ears.tar.bz2" -C "$j/ears" --strip-components=1 --no-same-owner
+    rm "$j/ears.tar.bz2"
+  fi
   # How the product counts words is a file it fetches once and keeps; the API can't reach outside here, so it is fetched now.
   mkdir -p "$j/tiktoken"
   TIKTOKEN_CACHE_DIR="$j/tiktoken" "$j/venv/bin/python" -c 'import tiktoken; tiktoken.get_encoding("o200k_base"); tiktoken.get_encoding("cl100k_base")'
@@ -127,7 +141,7 @@ fi
 journey() {
   sudo env -i PATH="$nodebin:/usr/bin:/bin" HOME="$j/home" CI=1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
     PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH="$j/browsers" MSP_LOCAL_CONFIG="$d/config/local.json" \
-    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" TIKTOKEN_CACHE_DIR="$j/tiktoken" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" M2_API_PROCESSES="${M2_API_PROCESSES:-1}" M2_LOOK="${M2_LOOK:-}" M2_CHAT="${M2_CHAT:-}" M2_CONTROL="${M2_CONTROL:-}" M2_PAGES_APART="${M2_PAGES_APART:-}" M2_PAGES_SERVER="${M2_PAGES_SERVER:-}" M2_BEFORE="${M2_BEFORE:-}" M2_AFTER_SHA="$(git rev-parse HEAD)" M2_FIRST="${M2_FIRST:-}" \
+    DOCKER_HOST="${DOCKER_HOST:-}" M2_OUT="$j/out" TIKTOKEN_CACHE_DIR="$j/tiktoken" M2_API_USER=m2api M2_BROWSER_USER=m2browser M2_PREVIOUS="$j/previous" M2_PREVIOUS_SHA="${M2_PREVIOUS_SHA:-}" M2_API_PROCESSES="${M2_API_PROCESSES:-1}" M2_LOOK="${M2_LOOK:-}" M2_CHAT="${M2_CHAT:-}" M2_CONTROL="${M2_CONTROL:-}" M2_PAGES_APART="${M2_PAGES_APART:-}" M2_PAGES_SERVER="${M2_PAGES_SERVER:-}" M2_BEFORE="${M2_BEFORE:-}" M2_AFTER_SHA="$(git rev-parse HEAD)" M2_FIRST="${M2_FIRST:-}" M2_EARS_MODEL="$j/ears" \
     "$j/venv/bin/python" "$j/src/scripts/ci/m2/journey.py" "$@"
 }
 rc=0

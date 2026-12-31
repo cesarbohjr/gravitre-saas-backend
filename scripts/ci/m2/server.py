@@ -104,6 +104,35 @@ class SpokenText(audio.ScriptedFluxSTT):
         await super()._emit(event, text, audio_ms)
 
 
+class RecordedSpeech(SpokenText):
+    """recorded.py: what is said is worked out from the microphone's own sound, by the recogniser in ears.py."""
+
+    def __init__(self, conversation: str, user: str) -> None:
+        self.text, self.conversation, self.user, self.sound = "", conversation, user, b""
+        self.session = f"{conversation}-{time.time_ns()}"  # Each connection is heard afresh.
+        audio.ScriptedFluxSTT.__init__(self, script={"mode": "m2"})
+
+    async def process_frame(self, frame, direction):
+        if isinstance(frame, audio.InputAudioRawFrame):
+            self.sound += frame.audio
+        await super().process_frame(frame, direction)
+
+    def ask(self, sound: bytes) -> list:
+        with urllib.request.urlopen(f"{os.environ['M2_EARS']}/hear?session={self.session}", data=sound, timeout=60) as response:
+            return json.loads(response.read())["events"]
+
+    async def _run_script(self) -> None:
+        if len(self.sound) < 3_200:  # A tenth of a second.
+            return
+        sound, self.sound = self.sound, b""
+        for event, text, took_s in await asyncio.to_thread(self.ask, sound):
+            note(f"heard_{event}", conversation=self.conversation, text=text, took_s=took_s)
+            if text or event == "start":
+                await self._emit(event, text, self._bytes / 32.0)
+            elif event == "final":  # Someone made a sound, and there were no words in it.
+                await self.broadcast_frame(audio.ProposedUserStoppedSpeakingFrame)
+
+
 class TimedTone(audio.ToneTTS):
     def __init__(self, conversation: str) -> None:
         self.conversation = conversation
@@ -136,7 +165,7 @@ build = pipeline.build_pipecat_voice_task
 def with_stand_in_speech(**kw):
     note("session", conversation=kw["conversation_id"], user=kw["user_id"], org=kw["org_id"])
     kw.pop("stt_provider", None)
-    return build(**kw, stt_service=SpokenText(kw["conversation_id"], kw["user_id"]),
+    return build(**kw, stt_service=(RecordedSpeech if os.environ.get("M2_EARS") else SpokenText)(kw["conversation_id"], kw["user_id"]),
                  tts_service=TimedTone(kw["conversation_id"]),
                  stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "m2_scripted"})
 

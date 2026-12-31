@@ -153,6 +153,8 @@ def _friendly_pending_label(snap: PendingSnapshot, fallback: str) -> str:
     raw = str(snap.action_label or snap.invoke_action or fallback).strip()
     if not raw:
         return fallback
+    if raw.startswith("assistant."):  # Gravitre's own actions: "assistant.start_goal" is "Start goal" to a person.
+        return raw.split(".", 1)[1].replace("_", " ").capitalize()
     try:
         from app.services.user_facing_copy_guard import humanize_catalog_action_key
 

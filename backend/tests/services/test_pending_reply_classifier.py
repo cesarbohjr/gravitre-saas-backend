@@ -270,3 +270,8 @@ def test_build_pending_snapshot_parses_json_string_params_payload():
     assert snap.action_label == "Send Gmail message"
     assert snap.action_args.get("to") == "alex@acme.com"
     assert snap.action_args.get("subject") == "Follow-up"
+
+
+def test_gravitres_own_action_is_named_in_plain_words():
+    snap = build_pending_snapshot({"pending_task": {"type": "start_goal", "status": "awaiting_confirm", "params": {"invoke_action": "assistant.start_goal"}}})
+    assert format_ambiguous_clarify(snap, message="Yes, it").startswith("**Start goal** is still waiting for your approval.")

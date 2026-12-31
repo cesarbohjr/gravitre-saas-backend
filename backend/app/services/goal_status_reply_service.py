@@ -18,11 +18,13 @@ from app.services.objective_progress_read import _LIST_LIMIT
 
 _OPENING = r"(?:(?:hey|hi|hello|ok|okay|so|please)[,!.]?\s+)*"
 _WHOSE = r"(?:my|our|the)\s+(?:goal|objective)"
+# A recogniser writes the breath before a name as a comma, a colon or even the end of a question. The name must still be a saved Goal's, exactly.
+_NAME = r"(?P<name>[,:?.]?\s.+?)"
 _ENDING = r"(?:\s+(?:right now|now|today|so far|at the moment|please))*\s*[?.!]*"
 _ASKED = (
-    re.compile(rf"{_OPENING}how(?:'s|\s+is)\s+{_WHOSE}(?P<name>\s.+?)?\s+(?:doing|going|progressing|coming along|looking){_ENDING}", re.I | re.S),
+    re.compile(rf"{_OPENING}how(?:'s|\s+is)\s+{_WHOSE}{_NAME}?\s+(?:doing|going|progressing|coming along|looking){_ENDING}", re.I | re.S),
     re.compile(
-        rf"{_OPENING}(?:what(?:'s|\s+is)|show me|tell me|give me)\s+the\s+(?:status|progress)\s+(?:of|on|for)\s+{_WHOSE}(?P<name>\s.+?)?{_ENDING}",
+        rf"{_OPENING}(?:what(?:'s|\s+is)|show me|tell me|give me)\s+the\s+(?:status|progress)\s+(?:of|on|for)\s+{_WHOSE}{_NAME}?{_ENDING}",
         re.I | re.S),
 )
 _LONGEST = 600
@@ -74,7 +76,8 @@ def goal_asked_first(message: str) -> str | None:
         first, rest = text[:end.end()], text[end.end():]
         if goal_asked_about(first) is not None:
             asks = [part.strip() for part in re.split(r"[?.!;\n]+", rest) if re.search(r"\w", part)]
-            return None if not all(map(_LOOKS_UP.match, asks)) or _NOT_SIMPLY_MORE.search(rest) or _MORE_THAN_ONE.search(_in_words(rest)) else first
+            if all(map(_LOOKS_UP.match, asks)) and not _NOT_SIMPLY_MORE.search(rest) and not _MORE_THAN_ONE.search(_in_words(rest)):
+                return first
     return None
 
 

@@ -54,6 +54,9 @@ def _answer(message: str, spoken: bool = False):
 @pytest.mark.parametrize("message", [
     "How is my goal Reduce SLA breaches and refunds doing?", "how's our goal to reduce SLA breaches and refunds going right now?",
     "What's the status of my goal “Reduce SLA breaches and refunds”?", "Hey, what is the progress on the objective reduce sla breaches and refunds",
+    # As a speech recogniser writes the breath before the name (scripts/ci/m2/recorded.py).
+    "How is my goal, reduce SLA breaches and refunds doing?", "How is my goal? Reduce SLA breaches and refunds doing.",
+    "How is my goal: reduce SLA breaches and refunds, doing?", "What is the status of my goal, reduce SLA breaches and refunds?",
 ])
 def test_the_one_named_goal_is_read_and_said(records, message):
     said, read = _answer(message)
@@ -66,6 +69,8 @@ def test_the_one_named_goal_is_read_and_said(records, message):
     "How is my goal Reduce SLA breaches and refunds doing, and why did the last run fail?", "How is my goal Reduce SLA breaches doing?",
     "How is my goal doing?", "How are my goals doing?", "Why is my goal Increase sales next month behind?", "Start my goal Increase sales next month",
     "How is my goal Increase sales next month doing? Email the team.", "How is my workflow doing?", "Set my goal to increase sales next month", "",
+    "How is my goal? Reduce SLA breaches doing?", "How is my goal, and how is the team doing?", "How is my goal? No, I meant how is the team doing?",
+    "How is my goal, increase sales next month or reduce SLA breaches and refunds, doing?", "How is my goal? Start it. How is it going?",
 ])
 def test_anything_more_or_less_than_one_named_goal_is_left_to_the_model(records, message):
     assert _answer(message) is None
@@ -274,6 +279,7 @@ def test_a_list_that_was_cut_short_or_refused_names_nothing(records):
 @pytest.mark.parametrize("message", [
     "How is my goal Increase sales next month doing? Check our documents too.", "What's the status of my goal Increase sales next month? What do our notes say about it?",
     "How is my goal Increase sales next month doing? Also, can you look in our documents? And why is it slow?",
+    "How is my goal? Increase sales next month doing? Check our documents too.", "How is my goal, increase sales next month, doing? Check our documents too.",
 ])
 def test_the_opening_question_is_answered_before_the_rest(records, message):
     asked = replies.goal_asked_first(message)
@@ -289,6 +295,7 @@ def test_the_opening_question_is_answered_before_the_rest(records, message):
     *(f"How is my goal Increase sales next month doing? {then}" for then in (
         "Close the ticket.", "Book a meeting with them.", "Confirm it.", "Reply to Sam.", "Yes, go ahead.", "Yes.", "Fill in the form.", "Check our documents. Ship it.",
         "Check our documents and close the ticket.", "Check it off.")),
+    "How is my goal? Increase sales next month doing? Close the ticket.", "How is my goal? Increase sales next month doing? No, the refunds goal.",
 ])
 def test_nothing_is_said_first_when_the_rest_changes_the_question_or_asks_for_an_action(records, message):
     assert replies.goal_asked_first(message) is None

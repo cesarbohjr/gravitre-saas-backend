@@ -220,6 +220,7 @@ class Stack:
                "M2_SPEECH_LOG": str(SPEECH), "M2_STUB_URL": STUB, "M2_CLOCK": str(CLOCK),
                # What Voice says first is off unless the browser reports what it played.
                **({"M2_OPENING": "1", "VOICE_PLAYBACK_GROUNDED_HISTORY_V1": "true"} if sys.argv[1] in ("opening", "overtalk", "matched") else {}),
+               **({"M2_EARS": "http://127.0.0.1:18559"} if sys.argv[1] == "recorded" else {}),
                **({"M2_TAKE_TURNS": "1"} if sys.argv[1] == "overtalk" else {}),
                **({"M2_TWO_STEP_PLAY": "1"} if sys.argv[1] == TWO_STEP else {}), **changed}
         self.api = subprocess.Popen([sys.executable, str(HERE / "server.py"), str(API_PORT)], cwd=tree / "backend",
@@ -2529,6 +2530,10 @@ def main() -> None:
             import same
 
             same.same()
+        elif sys.argv[1] == "recorded":
+            import recorded
+
+            recorded.recorded()
         elif sys.argv[1] == "load":
             load(stack, int(sys.argv[2]))
         else:

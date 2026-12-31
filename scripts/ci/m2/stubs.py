@@ -138,6 +138,10 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         return None, {"name": "assistant_start_goal", "arguments": {"query": spoken, "objectiveId": named[1]}}
     if re.match(r"((no|actually|um|so|wait),? )*start my goal", low) and "assistant_start_goal" in tools:
         return None, {"name": "assistant_start_goal", "arguments": {"query": spoken}}
+    # A name on its own answers the question asked just before, and only if the request carries that question.
+    before = text_of(next((m for m in reversed(messages) if m.get("role") == "assistant"), {}))
+    if "which Goal to start" in before and "start" not in low and "assistant_start_goal" in tools:
+        return None, {"name": "assistant_start_goal", "arguments": {"query": spoken}}
     if low.startswith("how did my workflow") and "assistant_workflow_runs" in tools:
         return None, {"name": "assistant_workflow_runs", "arguments": {"limit": 1}}
     if "how is my goal" in low and "assistant_objective_progress" in tools:
@@ -147,7 +151,7 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
     if low == "why?":  # It can only mean something if the request carries what Voice said first.
         told = "Request sent for approval" in json.dumps([m for m in messages if m.get("role") != "system"])
         return ("Because a change isn't made until someone approves it." if told else "I don't know what you mean."), None
-    if low == "yes":  # The product answers a yes to a question it asked. This one follows none.
+    if re.fullmatch(r"yes[.!,]?", low):  # The product answers a yes to a question it asked. This one follows none.
         return "Nothing is waiting for a yes. What would you like to do?", None
     # The Play's own analysis step: it proposes nothing extra. The live path leaves the app's tools out when the app is down.
     if "freshservice_tickets_get" in tools or low.startswith("investigate why the ticket is stalled"):
