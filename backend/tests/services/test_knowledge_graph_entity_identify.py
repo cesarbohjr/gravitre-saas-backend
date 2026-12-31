@@ -108,3 +108,42 @@ async def test_the_same_turn_does_not_ask_again_after_being_told_there_is_none(m
             out = await KnowledgeGraphService()._identify_primary_entity("org-1", "what is new", settings=mock_settings, client=client)
             assert out["entity_type"] == "unknown"
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("added", [
+    {"org_entity_relationships": {"org_id": "org-1", "source_entity_id": "acme"}},
+    {"optimization_suggestions": {"org_id": "org-1", "id": "s1", "status": "pending_review"}},
+])
+async def test_the_first_thing_saved_is_found_at_once_and_only_by_its_workspace(mock_settings, added):
+    """The same question, a moment later, on the same connection: no waiting for an earlier "nothing here" to run out."""
+    calls: list[str] = []
+    client = FakeSupabase()
+    ask = KnowledgeGraphService()._identify_primary_entity
+    with patch("app.services.graph_query_intent.resolve_entity_from_knowledge_nodes", return_value=None), patch(
+        "app.services.knowledge_graph_service.get_model_router",
+        return_value=_router(calls, '{"entity_type": "company", "entity_id": "acme"}'),
+    ):
+        for org in ("org-1", "org-2"):
+            assert (await ask(org, "how is acme doing", settings=mock_settings, client=client))["entity_id"] == "unknown"
+        for table, row in added.items():
+            client.tables.setdefault(table, []).append(row)
+        for _ in range(2):  # Found, and named by the model once.
+            assert (await ask("org-1", "how is acme doing", settings=mock_settings, client=client))["entity_id"] == "acme"
+        assert (await ask("org-2", "how is acme doing", settings=mock_settings, client=client))["entity_id"] == "unknown"
+    assert calls == ["org-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_company_saved_after_the_model_was_asked_is_used_the_next_time(mock_settings):
+    calls: list[str] = []
+    ask = KnowledgeGraphService()._identify_primary_entity
+    client = MagicMock()
+    with patch("app.services.graph_query_intent.resolve_entity_from_knowledge_nodes",
+               side_effect=[None, {"entity_type": "company", "entity_id": "n1", "display_name": "Acme"}]), patch(
+        "app.services.knowledge_graph_service.get_model_router",
+        return_value=_router(calls, '{"entity_type": "unknown", "entity_id": "unknown"}'),
+    ):
+        assert (await ask("org-1", "acme?", settings=mock_settings, client=client))["entity_type"] == "unknown"
+        assert (await ask("org-1", "acme?", settings=mock_settings, client=client))["entity_id"] == "n1"
+    assert len(calls) == 1

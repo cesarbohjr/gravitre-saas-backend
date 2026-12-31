@@ -132,15 +132,12 @@ class KnowledgeGraphService:
 
         Several context builders of one turn ask this for the same question at
         the same time (each was a separate classification call in front of the
-        reply). Concurrent askers share one lookup and the answer is reused for
-        ENTITY_IDENTIFY_TTL_S. Keyed by org, so nothing crosses tenants; an
-        error or an answer that can't be read is not kept.
+        reply). Concurrent askers share one lookup, and what the model named is
+        reused for ENTITY_IDENTIFY_TTL_S. What the workspace has saved is read
+        every time, so something just added is found at once. Keyed by org, so
+        nothing crosses tenants; an error or an answer that can't be read is not kept.
         """
         key = (str(org_id), question, id(client))
-        now = time.monotonic()
-        cached = _entity_identify_cache.get(key)
-        if cached is not None and cached[0] > now:
-            return dict(cached[1])
         loop_key = (id(asyncio.get_running_loop()), key)
         pending = _entity_identify_inflight.get(loop_key)
         if pending is not None:
@@ -150,16 +147,10 @@ class KnowledgeGraphService:
         )
         _entity_identify_inflight[loop_key] = task
         try:
-            result = await asyncio.shield(task)
+            return dict(await asyncio.shield(task))
         finally:
             if _entity_identify_inflight.get(loop_key) is task:
                 _entity_identify_inflight.pop(loop_key, None)
-        if result.get("resolution") == "llm" and result.get("entity_type") == "unknown":
-            return dict(result)  # The call failed or made no sense; ask again next time.
-        if len(_entity_identify_cache) >= _ENTITY_IDENTIFY_MAX:
-            _entity_identify_cache.clear()
-        _entity_identify_cache[key] = (time.monotonic() + ENTITY_IDENTIFY_TTL_S, dict(result))
-        return dict(result)
 
     async def _identify_primary_entity_uncached(
         self,
@@ -184,6 +175,10 @@ class KnowledgeGraphService:
         if await run_io(self._nothing_to_look_up, org_id, client):
             return {"entity_type": "unknown", "entity_id": "unknown", "display_name": "", "resolution": "nothing_to_look_up"}
 
+        key = (str(org_id), question, id(client))
+        cached = _entity_identify_cache.get(key)
+        if cached is not None and cached[0] > time.monotonic():
+            return dict(cached[1])
         router = get_model_router()
         prompt = (
             "Identify the primary business entity referenced in the question. "
@@ -215,12 +210,17 @@ class KnowledgeGraphService:
                     resolution = "llm_unknown"  # It answered: there's none.
         except Exception as exc:  # noqa: BLE001
             logger.warning("knowledge_graph_entity_identify_failed org_id=%s error=%s", org_id, exc)
-        return {
+        result = {
             "entity_type": entity_type,
             "entity_id": entity_id,
             "display_name": "",
             "resolution": resolution,
         }
+        if resolution != "llm" or entity_type != "unknown":  # Else the call failed or made no sense; ask again next time.
+            if len(_entity_identify_cache) >= _ENTITY_IDENTIFY_MAX:
+                _entity_identify_cache.clear()
+            _entity_identify_cache[key] = (time.monotonic() + ENTITY_IDENTIFY_TTL_S, dict(result))
+        return result
 
     @staticmethod
     def _nothing_to_look_up(org_id: str, client: Any) -> bool:
