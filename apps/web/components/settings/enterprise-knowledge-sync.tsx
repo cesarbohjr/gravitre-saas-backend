@@ -19,9 +19,7 @@ import { fetcher } from "@/lib/fetcher"
 import {
   KNOWLEDGE_SYNC_KEY,
   ingestBars,
-  pagesLeftOut,
   sourceStatusMeta,
-  syncJobLabel,
   type KnowledgeSource,
   type KnowledgeSyncOverview,
 } from "@/lib/settings-api/enterprise"
@@ -69,7 +67,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
   const syncOne = async (source: KnowledgeSource) => {
     if (!canSync) return
     const ok = await runSync(source)
-    if (ok) toast.success(`${source.name} synced. New pages can be searched once they're indexed.`)
+    if (ok) toast.success(`${source.name} synced`)
     await Promise.all([mutate(), jobs.mutate()])
   }
 
@@ -84,7 +82,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
     for (const source of syncable) {
       if (await runSync(source)) ok += 1
     }
-    toast.success(`Synced ${ok} of ${syncable.length} sources. New pages can be searched once they're indexed.`)
+    toast.success(`Synced ${ok} of ${syncable.length} sources`)
     await Promise.all([mutate(), jobs.mutate()])
   }
 
@@ -213,7 +211,6 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                           <div className="s">
                             {source.syncConfigured ? source.schedule : "No sync targets set"}
                             {source.lastError ? ` · ${source.lastError}` : ""}
-                            {pagesLeftOut(source) ? ` · ${pagesLeftOut(source)}` : ""}
                           </div>
                         </div>
                         <div className="gs-td">
@@ -289,14 +286,11 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                     <FileText size={16} aria-hidden style={{ color: "var(--gs-faint)" }} />
                     <div className="gs-what">
                       <b>
-                        {name} · {syncJobLabel(job) ?? plainLabel(job.status, "Not reported")}
+                        {name} · {plainLabel(job.status, "Not reported")}
                       </b>
                       <span>
                         {job.trigger_type} · {formatMoment(job.created_at) ?? ""}
-                        {job.pages_synced != null ? ` · ${job.pages_synced} pages read` : ""}
-                        {job.status === "completed" && job.indexing?.waiting ? ` · ${job.indexing.waiting} waiting to be indexed` : ""}
-                        {job.status === "completed" && job.indexing?.failed ? ` · ${job.indexing.failed} couldn't be indexed` : ""}
-                        {job.status === "completed" && job.read_problems ? ` · ${job.read_problems} problem${job.read_problems === 1 ? "" : "s"} while reading` : ""}
+                        {job.pages_synced != null ? ` · ${job.pages_synced} pages` : ""}
                         {job.error_message ? ` · ${job.error_message}` : ""}
                       </span>
                     </div>

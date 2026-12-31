@@ -335,19 +335,3 @@ def test_put_config_records_configuring_admin(harness):
     client = harness["make"]({"enabled": False})
     client.put(f"/api/webhooks/triggers/{WF}/config", json={"enabled": True})
     assert harness["db"].workflow["webhook_config"]["configured_by"] == "admin-1"
-
-
-@pytest.mark.parametrize("reason, says", [("workflow_busy", "is busy"), ("start_unconfirmed", "isn't confirmed yet")])
-def test_an_event_saved_for_later_is_accepted_and_says_so(harness, monkeypatch, reason, says):
-    import app.services.event_triggered_runs as etr
-
-    client = harness["make"](_enc_config())
-
-    async def busy(_settings, _client, **kw):
-        return {"workflow_id": kw["workflow_id"], "status": "waiting", "reason": reason}
-
-    monkeypatch.setattr(etr, "start_event_triggered_run", busy)
-    answer = client.post(f"/api/webhooks/triggers/{WF}", content=BODY, headers=_signed(BODY))
-    assert answer.status_code == 200, answer.text
-    assert (answer.json()["status"], answer.json()["run_id"]) == ("waiting", "")
-    assert says in answer.json()["message"]

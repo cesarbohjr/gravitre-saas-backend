@@ -428,22 +428,6 @@ def _cancel_ingest_jobs(
         ).execute()
 
 
-def _settle_failed_ingest_jobs(client: Any, *, org_id: str, source_id: str, external_ids: list[str], error_code: str) -> None:
-    """A page that couldn't be indexed and has since gone from its source is no longer a page to fix. Only a label: a failure
-    here is logged and never stops the removal itself."""
-    try:
-        for i in range(0, len(external_ids), 100):
-            failed = (
-                client.table("rag_ingest_jobs").select("id, status, error_code").eq("org_id", org_id).eq("source_id", source_id)
-                .in_("external_id", external_ids[i : i + 100]).in_("status", ["failed"]).execute().data or []
-            )
-            ids = [str(row["id"]) for row in failed if row.get("status") == "failed" and row.get("error_code") not in _CANCELLED_ERROR_CODES]
-            for n in range(0, len(ids), 100):
-                client.table("rag_ingest_jobs").update({"error_code": error_code}).eq("org_id", org_id).in_("id", ids[n : n + 100]).execute()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("rag_ingest_settle_failed org_id=%s source_id=%s error=%s", org_id, source_id, type(exc).__name__)
-
-
 def _remove_observations(client: Any, *, org_id: str, external_ids: list[str]) -> None:
     """Delete observations derived from the removed records (``system:type:id`` ids)."""
     groups: dict[tuple[str, str], list[str]] = {}
@@ -500,8 +484,6 @@ def remove_source_documents(
         # Before the document read: a job that activates after this sees the marker and
         # discards its version; one that activated before is in the read below.
         _cancel_ingest_jobs(client, org_id=org_id, source_id=source_id, job_ids=job_ids)
-    if not dry_run:
-        _settle_failed_ingest_jobs(client, org_id=org_id, source_id=source_id, external_ids=wanted, error_code=SOURCE_DELETED_ERROR_CODE)
     docs = _select_in(client, "rag_documents", org_id=org_id, source_id=source_id, values=wanted)
     doc_ids = sorted({str(d["id"]) for d in docs if d.get("id")})
     if not doc_ids and not job_ids:
@@ -610,8 +592,6 @@ def exclude_source_documents(
         _cancel_ingest_jobs(
             client, org_id=org_id, source_id=source_id, job_ids=job_ids, error_code=SOURCE_EXCLUDED_ERROR_CODE
         )
-    if not dry_run:
-        _settle_failed_ingest_jobs(client, org_id=org_id, source_id=source_id, external_ids=wanted, error_code=SOURCE_EXCLUDED_ERROR_CODE)
     docs = _documents_in(client, org_id=org_id, source_id=source_id, values=wanted, active=True)
     if not docs and not job_ids:
         return 0
