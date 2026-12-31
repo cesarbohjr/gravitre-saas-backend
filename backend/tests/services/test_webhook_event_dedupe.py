@@ -169,13 +169,13 @@ def test_retryable_outcome_answers_503() -> None:
 
 
 @pytest.mark.asyncio
-async def test_receipt_kept_when_run_creation_outcome_is_ambiguous() -> None:
-    """create_execute_run raised: the row may exist, so a retry is skipped, not re-run."""
+async def test_a_run_whose_creation_was_not_confirmed_is_asked_for_again_and_never_runs_twice() -> None:
+    """The sender's next try carries the same run id, so the database refuses it if the first one was written."""
     receipts = _Receipts()
-    with pytest.raises(RuntimeError):
-        await _start(receipts.client(), event_id="evt-1", create_side_effect=RuntimeError("timeout after insert"))
-    assert ("org-1", "hubspot", "evt-1:wf-1") in receipts.keys
-    retry, ex = await _start(receipts.client(), event_id="evt-1")
+    first, ex = await _start(receipts.client(), event_id="evt-1", create_side_effect=RuntimeError("timeout after insert"))
+    assert (first["reason"], first["retryable"]) == ("start_unconfirmed", True)
+    ex.execute_workflow.assert_not_called()
+    retry, ex = await _start(receipts.client(), event_id="evt-1", create_side_effect=_Refused("workflow_runs_pkey"))
     assert retry["reason"] == "duplicate_event"
     ex.execute_workflow.assert_not_called()
 
@@ -304,8 +304,7 @@ async def test_an_event_for_a_busy_workflow_is_kept_for_the_senders_next_try(mon
     assert await deliver(None) == {"workflow_id": "wf-1", "status": "skipped", "reason": "workflow_busy"}
 
     busy[0] = False
-    with pytest.raises(RuntimeError, match="far enough"):
-        await deliver("e1")
-    assert len(started) == 1
-    # That insert's outcome isn't known, so the receipt stays and a further try starts nothing.
-    assert (await deliver("e1"))["reason"] == "duplicate_event" and len(started) == 1
+    assert (await deliver("e1"))["reason"] == "start_unconfirmed"
+    # That insert's outcome isn't known. A further try asks for the same run, which the database allows once.
+    await deliver("e1")
+    assert len({run["event_run_id"] for run in started}) == 1 and len(started) == 2
