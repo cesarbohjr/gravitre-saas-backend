@@ -100,6 +100,42 @@ def test_exclusion_is_idempotent():
     assert len(client.updates) == updates and _excluded_ids(client) == ["d1"]
 
 
+@pytest.mark.parametrize("remove, code", [(sl.exclude_source_documents, "source_excluded"), (sl.remove_source_documents, "source_deleted")])
+def test_a_page_that_could_not_be_indexed_is_settled_once_its_record_is_gone(remove, code):
+    client = _client({}, [])
+    client.tables["rag_ingest_jobs"] = [
+        {"id": job, "org_id": org, "source_id": SRC, "external_id": page, "status": status, "error_code": "embedding_failed"}
+        for job, org, page, status in (("gone", ORG, "notion:page:p1", "failed"), ("there", ORG, "notion:page:p2", "failed"),
+                                       ("theirs", OTHER_ORG, "notion:page:p1", "failed"), ("done", ORG, "notion:page:p1", "completed"))
+    ]
+    remove(client, ON, org_id=ORG, source_id=SRC, external_ids={"notion:page:p1"}, signal="t")
+    assert {row["id"]: row["error_code"] for row in client.tables["rag_ingest_jobs"]} == {
+        "gone": code, "there": "embedding_failed", "theirs": "embedding_failed", "done": "embedding_failed"}
+
+
+@pytest.mark.parametrize("remove", [sl.exclude_source_documents, sl.remove_source_documents])
+def test_a_label_that_cannot_be_written_never_keeps_a_removed_page(remove, monkeypatch):
+    client = _client({}, [_doc("d1", "notion:page:p1")])
+    real = client.table
+
+    def table(name):
+        query = real(name)
+        if name == "rag_ingest_jobs":
+            select = query.select
+
+            def only(columns, *a, **k):
+                if "error_code" in columns:
+                    raise TimeoutError("the settling read")
+                return select(columns, *a, **k)
+
+            query.select = only
+        return query
+
+    monkeypatch.setattr(client, "table", table)
+    assert remove(client, ON, org_id=ORG, source_id=SRC, external_ids={"notion:page:p1"}, signal="t") == 1
+    assert _active_ids(client) == []
+
+
 @pytest.mark.parametrize("settings", [DRY, SimpleNamespace(source_deletion_propagation_enabled=True, source_purge_dry_run="false")])
 def test_exclusion_dry_run_plans_and_changes_nothing(settings, audits):
     client = _client({}, [_doc("d1", "notion:page:p1")])

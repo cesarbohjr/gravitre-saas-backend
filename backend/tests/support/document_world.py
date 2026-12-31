@@ -91,6 +91,9 @@ class _Query:
         values = [str(v) for v in values]
         return self._add(lambda r: str(self._get(r, column)) in values)
 
+    def gte(self, column: str, value: Any) -> "_Query":
+        return self._add(lambda r: str(self._get(r, column)) >= str(value))
+
     def is_(self, column: str, value: Any) -> "_Query":
         assert value == "null"
         return self._add(lambda r: self._get(r, column) is None)
@@ -149,6 +152,7 @@ class World:
     def __init__(self, environment: str = "default") -> None:
         self.reads: list[str] = []
         self.reader_works = True
+        self.dated_search_whole = True
         self.by_own_settings: dict[str, tuple[str, ...]] = {}  # Who it would be without the Knowledge panels.
         both = {OF_AGENT: {"agent_id": AGENT, "department_id": None}, OF_DEPARTMENT: {"agent_id": None, "department_id": DEPARTMENT}}
         common = {"org_id": ORG, "environment": environment, "created_at": "2026-12-01T00:00:00+00:00", "updated_at": "2026-12-01T00:00:00+00:00"}
@@ -156,7 +160,7 @@ class World:
             "rag_sources": [{**common, "id": s, "title": f"Title {n}", "name": f"Title {n}", "type": "manual", "status": "connected", "metadata": {},
                              "deleted_at": None, "access": "restricted" if s in both else "workspace", "connection_string_encrypted": None, "tables_count": 0,
                              "last_sync_at": None, **both.get(s, {"agent_id": None, "department_id": None})} for s, n in SOURCES.items()],
-            "rag_documents": [{**common, "id": document_of(s), "source_id": s, "title": f"Title {n}", "external_id": None, "metadata": {}, "is_active": True}
+            "rag_documents": [{**common, "id": document_of(s), "source_id": s, "title": f"Title {n}", "external_id": None, "metadata": {}, "is_active": True, "document_changed_at": common["created_at"]}
                               for s, n in SOURCES.items()],
             "rag_chunks": [{**common, "id": chunk_of(s), "source_id": s, "document_id": document_of(s), "chunk_index": 0, "content": text_of(s)} for s in SOURCES],
             "agent_knowledge_assignments": [],
@@ -212,6 +216,10 @@ class World:
             out.append({"chunk_id": chunk["id"], "content": chunk["content"], "source_id": s["id"], "document_id": chunk["document_id"], "chunk_index": 0,
                         "score": 0.9, "source_title": s["title"], "document_title": s["title"]})
         return out
+
+    def _rag_search_since(self, p: dict[str, Any]) -> dict[str, Any]:
+        since = {d["id"] for d in self.tables["rag_documents"] if d["document_changed_at"] >= p["p_since"]}
+        return {"rows": [found for found in self._rag_search(p) if found["document_id"] in since], "complete": self.dated_search_whole}
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
