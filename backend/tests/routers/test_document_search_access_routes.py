@@ -31,8 +31,6 @@ SEARCHES = {
 def test_searches(world, search, who):
     user, expected = WHO[who]
     path, body = SEARCHES[search]
-    if search == "settings trial":
-        w.in_the_default_environment(world)
     got = world.call(user, "POST", path, json=body)
     assert got.status_code == 200, got.text
     assert found_in(got.json()) == expected

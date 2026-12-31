@@ -680,6 +680,7 @@ async def run_unified_turn_shadow(
     compiled_reasoning_context: Any | None = None,
     response_style_key: str | None = None,
     conversation_tier: str | None = None,
+    environment_name: str = "production",
 ) -> UnifiedTurnShadowResult:
     """One model call; does not execute tools (Phase 4 may serve text to the user)."""
     active = settings or get_settings()
@@ -1154,6 +1155,7 @@ async def run_unified_turn_shadow(
                 actor_id=user_id,
                 conversation_id=conversation_id,
                 spoken_mode=bool(spoken_mode),
+                environment_name=environment_name,
             )
             if knowledge_block:
                 _add_part("knowledge_fabric", knowledge_block)
@@ -2574,6 +2576,7 @@ async def apply_unified_turn_live(
         user_id=user_id,
         conversation_id=conversation_id,
         message=message,
+        environment_name=environment_name,
         task_state=task_state,
         conversation_history=conversation_history,
         connected_integrations=connected_integrations,

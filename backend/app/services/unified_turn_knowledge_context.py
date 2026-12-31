@@ -387,6 +387,7 @@ async def _retrieve_org_rag(
     settings: Settings,
     client: Any = None,
     user_id: str | None = None,
+    environment_name: str = "production",
 ) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
     from app.services.rag_service import get_rag_service
 
@@ -399,6 +400,7 @@ async def _retrieve_org_rag(
             org_id,
             query,
             top_k=4,
+            filters={"environment": environment_name},
             agent_id=str((agent or {}).get("id") or "") or None,
             user_id=user_id,
         )
@@ -412,6 +414,7 @@ async def _retrieve_org_rag(
             org_id,
             query,
             top_k=4,
+            filters={"environment": environment_name},
             agent_id=str((agent or {}).get("id") or "") or None,
             user_id=user_id,
         )
@@ -712,6 +715,7 @@ async def build_unified_turn_knowledge_context(
     actor_id: str | None = None,
     conversation_id: str | None = None,
     spoken_mode: bool = False,
+    environment_name: str = "production",
 ) -> tuple[str, dict[str, Any]]:
     """Return (prompt_block, meta) for unified-turn user context."""
     meta: dict[str, Any] = {
@@ -830,7 +834,8 @@ async def build_unified_turn_knowledge_context(
     tried.append(SOURCE_ORG_RAG)
     try:
         section, rag_meta, rows = await _retrieve_org_rag(
-            org_id=org_id, query=query, agent=agent, settings=settings, client=client, user_id=actor_id
+            org_id=org_id, query=query, agent=agent, settings=settings, client=client, user_id=actor_id,
+            environment_name=environment_name,
         )
         meta.update(rag_meta)
         rag_source_rows.extend(

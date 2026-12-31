@@ -57,7 +57,7 @@ async def _warm_org(org_id: str, settings: Settings) -> int:
                 query,
                 scope="organization",
                 top_k=settings.rag_top_k or 8,
-                filters={"environment": "default"},
+                filters={"environment": "production"},
             )
             warmed += 1
         except Exception as exc:  # noqa: BLE001

@@ -270,11 +270,11 @@ def card(got: list[dict]) -> dict:
 
 
 def documents(case: dict) -> None:
-    """One document for everybody and one kept to a single agent, both about what is asked. In both environments a search may name."""
+    """One document for everybody and one kept to a single agent, both about what is asked. Saved where the app saves them, so a search that looks anywhere else finds neither."""
     with psycopg.connect(j.CONFIG["DB_URL"]) as db:
         db.execute("INSERT INTO departments (org_id, name) VALUES (%s, 'Payroll')", (case["org"],))
         agent = db.execute("INSERT INTO agents (org_id, name, department) VALUES (%s, 'Payroll helper', 'Payroll') RETURNING id", (case["org"],)).fetchone()[0]
-        for environment in ("default", "production"):
+        for environment in ("production",):
             for paper, owner in (("PAPER-SHARED", None), ("PAPER-KEPT", agent)):
                 source = db.execute("INSERT INTO rag_sources (org_id, title, type, environment, agent_id) VALUES (%s, %s, 'manual', %s, %s) RETURNING id",
                                     (case["org"], paper, environment, owner)).fetchone()[0]

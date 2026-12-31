@@ -95,12 +95,13 @@ async def test_tier0_cache_hit_returns_under_target_latency():
         },
         3600,
         "org-a",
+        "production",
         normalized,
         "access:none",
         "memory-db-v1:initial-v1",
     )
     started = time.monotonic()
-    hit = await get_tier0_answer(settings, org_id="org-a", query="What's our churn rate?")
+    hit = await get_tier0_answer(settings, org_id="org-a", environment_name="production", query="What's our churn rate?")
     elapsed_ms = int((time.monotonic() - started) * 1000)
     assert hit is not None
     assert "4.2%" in hit["answer"]
@@ -255,12 +256,12 @@ async def test_set_tier0_answer_normalizes_query():
     ):
         await set_tier0_answer(
             settings,
-            org_id="org-a",
+            org_id="org-a", environment_name="production",
             query="What's our churn rate?",
             answer="4.2%",
             source_document_ids=[],
         )
-    hit = await cache.get("tier0_answer", "org-a", normalize_query("What's our churn rate?"), "access:none", "memory-db-v1:initial-v1")
+    hit = await cache.get("tier0_answer", "org-a", "production", normalize_query("What's our churn rate?"), "access:none", "memory-db-v1:initial-v1")
     assert hit is not None
     assert hit["answer"] == "4.2%"
 
@@ -288,10 +289,11 @@ async def test_tier0_skips_poisoned_yes_cache_entry():
         },
         3600,
         "org-a",
+        "production",
         normalize_query("yes"),
     )
     with patch("app.services.tier0_cache.get_cache_service", return_value=cache):
-        hit = await get_tier0_answer(settings, org_id="org-a", query="yes")
+        hit = await get_tier0_answer(settings, org_id="org-a", environment_name="production", query="yes")
     assert hit is None
     with patch("app.services.tier0_cache.get_cache_service", return_value=cache), patch(
         "app.services.tier0_cache._source_fingerprint",
@@ -299,7 +301,7 @@ async def test_tier0_skips_poisoned_yes_cache_entry():
     ):
         await set_tier0_answer(
             settings,
-            org_id="org-a",
+            org_id="org-a", environment_name="production",
             query="yes",
             answer="should not store",
             source_document_ids=[],

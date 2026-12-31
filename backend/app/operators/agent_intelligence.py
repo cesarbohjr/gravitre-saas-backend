@@ -3021,6 +3021,7 @@ class AgentIntelligence:
             tier0_hit = None if tier0_source_epoch is None else await get_tier0_answer(
                 active_settings,
                 org_id=org_id,
+                environment_name=environment_name,
                 query=task_text,
                 client=client,
                 user_id=user_id,
@@ -4395,6 +4396,7 @@ class AgentIntelligence:
                 surface=_surface,
                 workspace_focus=resolved_workspace_focus,
                 spoken_mode=bool(spoken_mode),
+                environment_name=environment_name,
             )
             _boot_cognitive_trace(task_state if isinstance(task_state, dict) else None)
             if _cognitive_trace_builder is not None:
@@ -6974,6 +6976,7 @@ class AgentIntelligence:
             await set_tier0_answer(
                 active_settings,
                 org_id=org_id,
+                environment_name=environment_name,
                 query=task_text,
                 answer=full_content,
                 source_document_ids=self._extract_source_document_ids(rag_sources),

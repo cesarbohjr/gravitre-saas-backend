@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
 
-from app.auth.dependencies import get_current_user, get_org_context
+from app.auth.dependencies import get_current_user, get_environment_context, get_org_context
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.core.supabase_response import response_error
@@ -212,6 +212,7 @@ async def search_route(
     body: SearchRequest,
     user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
     if org_id is None:
@@ -581,6 +582,7 @@ async def search_route(
             agent={"id": ""},
             parameters={"rag_top_k": 8},
             scopes=RetrievalScopes(knowledge=True, org_context=False, agent_memory=False),
+            environment_name=environment_name,
         )
         for chunk in knowledge_bundle.rag_sources:
             chunk_id = str(chunk.get("id") or chunk.get("source") or "")

@@ -93,7 +93,7 @@ async def test_the_fallback_without_embeddings_is_limited_the_same_way(monkeypat
     chunks = tables["rag_chunks"]
     # The access check failed, so nobody is known to have access: the shared document only, never an error or everything.
     assert [row["source_id"] for row in rows] == ["shared"] and metrics["fallback"] == "voyage_dimension_mismatch"
-    assert [call.args for call in chunks.in_.call_args_list] == ([("source_id", allowed)] if allowed else [])
+    assert [call.args for call in chunks.in_.call_args_list] == [("environment", ["production", "default"])] + ([("source_id", allowed)] if allowed else [])
     chunks.is_.assert_called_once_with("rag_sources.deleted_at", "null")
     assert ("rag_sources.access", "workspace") in [call.args for call in chunks.eq.call_args_list]
     assert ("document_id", "chosen") in [call.args for call in chunks.eq.call_args_list]

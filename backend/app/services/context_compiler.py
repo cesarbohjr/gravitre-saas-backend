@@ -254,6 +254,7 @@ async def compile_unified_reasoning_context(
     surface: str | None = None,
     workspace_focus: dict[str, Any] | None = None,
     spoken_mode: bool = False,
+    environment_name: str = "production",
 ) -> CompiledTurnContext:
     """Assemble unified-LIVE reasoning context through one canonical contract (E4).
 
@@ -490,6 +491,7 @@ async def compile_unified_reasoning_context(
                 actor_id=user_id,
                 conversation_id=conversation_id,
                 spoken_mode=bool(spoken_mode),
+                environment_name=environment_name,
             )
             if knowledge_block:
                 _add_part("knowledge_fabric", knowledge_block)

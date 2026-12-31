@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.connectors.constants import connector_environment_candidates, normalize_environment_name
 from app.config import get_settings
 from app.core.logging import get_logger
 from app.rag.embedding import EmbeddingDimensionMismatchError, embed_with_failover
@@ -150,7 +151,7 @@ class RAGService:
         filters = dict(filters or {})
         if agent_id and not filters.get("agent_id"):
             filters["agent_id"] = agent_id
-        environment = str(filters.get("environment") or "default")
+        environment = filters["environment"] = normalize_environment_name(filters.get("environment"))
         top_k = top_k or self.settings.rag_top_k or 8
         client = get_supabase_client(self.settings)
         reader = await run_io(document_reader, client, org_id, user_id)
@@ -536,7 +537,7 @@ class RAGService:
             # rag_search does with d.is_active IS TRUE.
             .select("id,content,document_id,source_id,chunk_index,created_at,rag_documents!inner(is_active),rag_sources!inner(deleted_at,access)")
             .eq("org_id", org_id)
-            .eq("environment", environment)
+            .in_("environment", connector_environment_candidates(environment))
             .eq("rag_documents.is_active", True)
             .is_("rag_sources.deleted_at", "null")
             .or_(or_filters)

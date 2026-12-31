@@ -139,6 +139,7 @@ class UnifiedRetrievalService:
                 task=query,
                 parameters=params,
                 user_id=documents_for,
+                environment_name=environment_name,
             ))
             memory_section = format_retrieval_prompt_section(memory_context)
 

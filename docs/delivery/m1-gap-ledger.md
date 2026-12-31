@@ -5520,7 +5520,7 @@ The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only
 | Gate | Evidence for it | Doesn't cover | AI reviewer | Algo |
 |---|---|---|---|---|
 | M3A | [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), each at or under 1.50 (1.38, 1.26, 1.26, 1.36) with no errors; [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721469); restart, two servers, rollback, restore | The four machines ran `0cfd142b`, not this exact build. AMD EPYC 7763 wasn't drawn. Hour-long and split-host load | Accept | Owed |
-| M3B | [Ticket journey, Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721421); matched comparison with `f0cc196a`, medians in a quiet workspace: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s, spoken 3.9–4.0 to 1.7–1.8 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this exact build | Accept | Owed |
+| M3B | [Ticket journey, Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721421); matched comparison with `f0cc196a`, medians in a quiet workspace: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s, spoken 3.9–4.0 to 1.7–1.8 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this exact build. **This build's Chat misses documents saved in the app** ([below](#chat-looked-for-documents-in-the-wrong-place)) | Accept, before that was found | Owed |
 | M3C | [Browser Voice and recorded speech](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52962721410), [slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52967840137) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model | Accept | Owed |
 
 ### 148 of 150 pages opened, and what that found
@@ -5538,10 +5538,31 @@ This shows that pages open and read correctly. It doesn't show that every button
 | Home dropped the minus sign when run time fell | Shown |
 | A customer's database that was down or refused its password gave a server error on Test connection, Tables and Ask your data | A plain reason, without the driver's own words |
 | Asking for archived links could hide the current ones if it failed, and a failed refresh could hide loaded memories | What was loaded stays |
-| "Msp Service Coordinator" | "MSP Service Coordinator" on Home and Assignments. The multi-agent start and handoff dialogs still use the old form |
+| "Msp Service Coordinator" | "MSP Service Coordinator" on Home, Assignments, Knowledge, Memory and Training, in the agent's own chat, the workflow builder, the Goal wizard, connector usage, Lite and the multi-agent, handoff and delegated task dialogs. A few enterprise and report tables weren't traced |
 | On a phone, the chat button covered what's still needed to add an agent | Clear of it |
 | Profile and Careers without a main heading, unnamed icon buttons, and the privacy page showing `**` | Fixed. No words of the policy changed |
 
 **Still open, small:** fifteen of the pages opened don't have exactly one main heading, mostly admin-only refusals. The data source pages were checked against a database that doesn't exist, so a working one's tables weren't seen here.
 
 AI code reviews 164 to 167 covered these changes. 164 and 166 found faults, which were fixed and accepted on a second look; 167 corrected this entry's wording. That isn't Algo's acceptance.
+
+### Chat looked for documents in the wrong place
+
+**This affects the M3 candidate `5c6839c1`, and it was in earlier builds too.** Documents uploaded or synced through the app are saved under `production`. Chat, Voice, workspace search and the assistant's knowledge tool searched under `default`, the old name for the same thing, so they missed them. So did an agent's and Settings' trial searches. The search route `/api/rag/retrieve` was right. The rule on who may read a document wasn't at fault and hasn't changed. Someone working in Staging was shown older production documents (saved as `default`) that they were allowed to read.
+
+The speed scorecard didn't catch it because it saved its test documents under both names. Its document timings and its access checks still describe the search itself, but they don't show that a document saved in the app reaches Chat.
+
+| Changed | Proof |
+|---|---|
+| Search treats `production` and `default` as one place, by meaning and by words. `staging` still finds only its own | Real PostgreSQL, with the app's own search code. The old code finds only the older document in the same test |
+| Typed Chat, workspace search, the knowledge tool, an agent's department search and both trial searches use the environment the person is in | Each is asked from Staging and from Production, Chat from the step that gathers its context. Breaking any one of six hand-offs on purpose fails its test |
+| A kept instant answer isn't given in another environment | A test that asks from Production, Staging and `default` |
+| The scorecard saves its documents only where the app does | Its next run |
+
+Who may read a document is decided by the same rule as before; what its tests expect is unchanged, though their fixtures now follow the new rule. New migration: `20261230190000_document_search_environment.sql`, not applied to any managed database; it goes in before this backend. It changes no rows.
+
+**Still open:** Voice always works in Production, whatever the environment switch says, so someone in Staging who speaks gets production documents they may read. The same goes for research, decision support, the older answer route and the comparison turn that's off by default. Passing the environment through Voice also decides where its actions run, so it's separate work.
+
+**What this means for M3:** M3B shouldn't be accepted on `5c6839c1` alone. The candidate should move to a build with this fix once its checks and the scorecard pass. The four-machine result isn't being run again.
+
+AI code review 169 rejected the first version, for the shared instant answers, the missing hand-offs, tests that didn't prove them, and this entry's wording. Review 170 accepted the corrected one. That isn't Algo's acceptance.

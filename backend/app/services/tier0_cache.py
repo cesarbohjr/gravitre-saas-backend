@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from app.connectors.constants import normalize_environment_name
 from app.core.logging import get_logger
 from app.services.cache_service import get_cache_service
 from app.services.query_normalization import normalize_query
@@ -114,6 +115,7 @@ async def get_tier0_answer(
     settings: Any,
     *,
     org_id: str,
+    environment_name: str,
     query: str,
     client: Any | None = None,
     user_id: str | None = None,
@@ -130,7 +132,7 @@ async def get_tier0_answer(
     read_epoch = await capture_tier0_epoch(settings, org_id, client=client, user_id=user_id, access=access)
     if read_epoch is None:
         return None
-    cached = await cache.get("tier0_answer", org_id, normalized, *read_epoch)
+    cached = await cache.get("tier0_answer", org_id, normalize_environment_name(environment_name), normalized, *read_epoch)
     if not isinstance(cached, dict):
         return None
     if await is_cache_entry_stale(settings, cached, org_id, client=client):
@@ -152,6 +154,7 @@ async def set_tier0_answer(
     settings: Any,
     *,
     org_id: str,
+    environment_name: str,
     query: str,
     answer: str,
     source_document_ids: list[str],
@@ -186,7 +189,7 @@ async def set_tier0_answer(
     }
     # A concurrent mutation during the write leaves this entry under the old
     # key; it must never be moved into a newer epoch after generating the answer.
-    await cache.set("tier0_answer", payload, ttl_seconds, org_id, normalized, *write_epoch)
+    await cache.set("tier0_answer", payload, ttl_seconds, org_id, normalize_environment_name(environment_name), normalized, *write_epoch)
 
 
 async def is_cache_entry_stale(

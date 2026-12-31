@@ -5,6 +5,7 @@ from typing import Any
 
 from supabase import create_client
 
+from app.connectors.constants import connector_environment_candidates, normalize_environment_name
 from app.config import Settings
 from app.core.logging import get_logger
 from app.knowledge_fabric.retrieval import FTS_OPTIONS, build_fts_query
@@ -58,7 +59,7 @@ def search_chunks(
         "p_top_k": top_k,
         "p_source_id": source_id,
         "p_document_id": document_id,
-        "p_environment": environment_name,
+        "p_environment": normalize_environment_name(environment_name),
         "p_department_id": department_id,
         "p_agent_id": agent_id,
         "p_readable_source_ids": list(reader.readable),
@@ -81,7 +82,7 @@ def _resolve_source_ids_for_scope(
         client.table("rag_sources")
         .select("id,department_id,agent_id")
         .eq("org_id", org_id)
-        .eq("environment", environment_name)
+        .in_("environment", connector_environment_candidates(environment_name))
         .is_("deleted_at", "null")
     )
     response = query.execute()
@@ -172,7 +173,7 @@ def fetch_bm25_corpus(
                 "rag_documents!inner(is_active),rag_sources!inner(deleted_at,access)"
             )
             .eq("org_id", org_id)
-            .eq("environment", environment_name)
+            .in_("environment", connector_environment_candidates(environment_name))
             .eq("rag_documents.is_active", True)
             .is_("rag_sources.deleted_at", "null")
             .limit(capped)

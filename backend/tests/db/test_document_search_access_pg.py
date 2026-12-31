@@ -10,12 +10,13 @@ from typing import Any
 
 import pytest
 
-from tests.db.pg_harness import requires_pg
+from tests.db.pg_harness import MIGRATIONS, requires_pg
 from tests.db.test_document_access_pg import A_LABEL, ADMIN, BY_AGENT, D_FINANCE, FINANCE, NOBODYS, ORG, OTHER_ORG, OUTSIDER, SHARED, _world
 from tests.db.test_document_access_pg import World as Rule
 from tests.support import document_world
 
 pytestmark = requires_pg
+NEWER = "20261230190000_document_search_environment.sql"
 
 
 def _text(value: Any) -> str:
@@ -106,6 +107,7 @@ def database():
     with _world(False) as pg:
         rule = Rule(pg, False)
         rule.migrate()
+        rule.migrate((MIGRATIONS / NEWER).read_text())
         pg.psql("ALTER TABLE public.rag_chunks ADD COLUMN created_at timestamptz DEFAULT now();"
                 "UPDATE public.rag_chunks SET content = 'Our refund policy, from ' || content;")
         yield Database(rule)
@@ -156,3 +158,39 @@ async def test_one_persons_results_are_not_given_to_the_next(search):
     assert await search(FINANCE) > {"shared"}
     assert await search(NOBODYS) == {"shared"}
     assert await search(OUTSIDER, org=OTHER_ORG) == {"foreign"}
+
+
+@pytest.fixture(scope="module")
+def saved_in_the_app(database):
+    """One shared document each, saved as the app saves them, and as a test workspace does."""
+    pg = database.rule.pg
+    for environment in ("production", "staging"):
+        pg.psql(f"""
+            WITH s AS (INSERT INTO public.rag_sources (id, org_id, title, environment, access) VALUES (gen_random_uuid(), '{ORG}', '{environment}', '{environment}', 'workspace') RETURNING id),
+                 d AS (INSERT INTO public.rag_documents (id, org_id, source_id, title, environment, is_active) SELECT gen_random_uuid(), '{ORG}', id, '{environment}', '{environment}', true FROM s RETURNING id, source_id),
+                 c AS (INSERT INTO public.rag_chunks (id, org_id, document_id, source_id, content, chunk_index, environment)
+                       SELECT gen_random_uuid(), '{ORG}', id, source_id, 'Our refund policy, from {environment} text', 0, '{environment}' FROM d RETURNING id)
+            INSERT INTO public.rag_embeddings (chunk_id, org_id, embedding, environment) SELECT id, '{ORG}', '{database.rule.query}', '{environment}' FROM c;""")
+    yield
+    pg.psql("DELETE FROM public.rag_sources WHERE title IN ('production', 'staging');")
+
+
+@pytest.mark.asyncio
+async def test_what_the_app_saved_is_found_beside_the_oldest_documents(search, saved_in_the_app):
+    """The app saves as 'production'; Chat used to ask for 'default' and missed it."""
+    for asked in ({}, {"filters": {"environment": "production"}}, {"filters": {"environment": "default"}}):
+        assert await search(NOBODYS, **asked) == {"shared", "production"}
+    assert await search(NOBODYS, filters={"environment": "staging"}) == {"staging"}
+    assert await search(OUTSIDER, org=OTHER_ORG) == {"foreign"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment, found, missing", [("production", "production", "staging"), ("staging", "staging", "production")])
+async def test_chat_reads_the_documents_of_the_environment_the_person_is_in(search, saved_in_the_app, monkeypatch, environment, found, missing):
+    from app.config import get_settings
+    from app.services import unified_turn_knowledge_context as chat
+
+    monkeypatch.setattr(chat, "liveness_check_enabled", lambda *_a: False)
+    text, _meta, _rows = await chat._retrieve_org_rag(org_id=ORG, query="refund policy", agent=None, settings=get_settings(), user_id=NOBODYS, environment_name=environment)
+    assert f"from {found} text" in text
+    assert f"from {missing} text" not in text

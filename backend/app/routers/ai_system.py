@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_current_user, get_org_context
+from app.auth.dependencies import get_current_user, get_environment_context, get_org_context
 from app.core.logging import get_logger
 from app.services.model_router import TaskType, get_model_router
 from app.services.rag_service import get_rag_service
@@ -72,12 +72,13 @@ async def test_rag_route(
     body: TestRAGRequest,
     _user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
 ) -> dict[str, Any]:
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     rag_service = get_rag_service()
     try:
-        result = await rag_service.query(org_id=org_id, query=body.query, top_k=5, user_id=_user["user_id"])
+        result = await rag_service.query(org_id=org_id, query=body.query, top_k=5, user_id=_user["user_id"], filters={"environment": environment_name})
     except Exception as exc:  # noqa: BLE001
         logger.warning("test-rag fallback org_id=%s error=%s", org_id, str(exc))
         return {

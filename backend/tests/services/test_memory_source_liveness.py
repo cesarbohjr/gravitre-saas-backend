@@ -410,11 +410,11 @@ def test_tier0_answer_cached_before_a_revoke_is_not_served(_fresh_cache, monkeyp
     monkeypatch.setattr(tier0_cache, "get_supabase_client",
                         lambda settings: SimpleNamespace(rpc=generation_rpc))
     asyncio.run(
-        tier0_cache.set_tier0_answer(ON, org_id=ORG, query="what is our renewal date", answer="Nov 1", source_document_ids=[])
+        tier0_cache.set_tier0_answer(ON, org_id=ORG, environment_name="production", query="what is our renewal date", answer="Nov 1", source_document_ids=[])
     )
-    assert asyncio.run(tier0_cache.get_tier0_answer(ON, org_id=ORG, query="what is our renewal date"))["answer"] == "Nov 1"
+    assert asyncio.run(tier0_cache.get_tier0_answer(ON, org_id=ORG, environment_name="production", query="what is our renewal date"))["answer"] == "Nov 1"
     msl.invalidate_org_derived_context(ORG, settings=ON)
-    assert asyncio.run(tier0_cache.get_tier0_answer(ON, org_id=ORG, query="what is our renewal date")) is None
+    assert asyncio.run(tier0_cache.get_tier0_answer(ON, org_id=ORG, environment_name="production", query="what is our renewal date")) is None
 
 
 def test_tier0_flag_off_keeps_serving(_fresh_cache, monkeypatch):
@@ -430,10 +430,10 @@ def test_tier0_flag_off_keeps_serving(_fresh_cache, monkeypatch):
     monkeypatch.setattr(tier0_cache, "get_supabase_client",
                         lambda settings: SimpleNamespace(rpc=generation_rpc))
     asyncio.run(
-        tier0_cache.set_tier0_answer(OFF, org_id=ORG, query="what is our renewal date", answer="Nov 1", source_document_ids=[])
+        tier0_cache.set_tier0_answer(OFF, org_id=ORG, environment_name="production", query="what is our renewal date", answer="Nov 1", source_document_ids=[])
     )
     msl.invalidate_org_derived_context(ORG, settings=OFF)
-    assert asyncio.run(tier0_cache.get_tier0_answer(OFF, org_id=ORG, query="what is our renewal date"))["answer"] == "Nov 1"
+    assert asyncio.run(tier0_cache.get_tier0_answer(OFF, org_id=ORG, environment_name="production", query="what is our renewal date"))["answer"] == "Nov 1"
 
 
 def test_connector_read_results_are_dropped_for_the_org_only(_fresh_cache, monkeypatch):

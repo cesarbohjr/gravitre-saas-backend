@@ -68,9 +68,9 @@ def cache(monkeypatch,mock_settings):
 
 
 async def seed(settings,org=ORG):
-    await tier0.set_tier0_answer(settings,org_id=org,query=QUERY,
+    await tier0.set_tier0_answer(settings,org_id=org,environment_name="production",query=QUERY,
                                 answer="Support policy: old value",source_document_ids=[])
-    assert await tier0.get_tier0_answer(settings,org_id=org,query=QUERY)
+    assert await tier0.get_tier0_answer(settings,org_id=org,environment_name="production",query=QUERY)
 
 
 def mutate(kind,settings,db):
@@ -94,9 +94,9 @@ async def test_successful_memory_mutation_invalidates_only_its_org(cache,mock_se
     db=DB();before_rows=deepcopy(db.tables)
     mutate(kind,mock_settings,db)
     assert db.tables!=before_rows
-    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY) is None
+    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY) is None
     assert liveness.epoch_parts(ORG,mock_settings)!=before
-    assert (await tier0.get_tier0_answer(mock_settings,org_id=OTHER,query=QUERY))["answer"]=="Support policy: old value"
+    assert (await tier0.get_tier0_answer(mock_settings,org_id=OTHER,environment_name="production",query=QUERY))["answer"]=="Support policy: old value"
 
 
 @pytest.mark.asyncio
@@ -108,7 +108,7 @@ async def test_epoch_change_during_cache_read_does_not_return_stale_answer(cache
         if namespace=="tier0_answer":liveness.invalidate_org_retrieval_cache(ORG,reason="synthetic concurrent mutation")
         return result
     monkeypatch.setattr(cache,"get",get)
-    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY) is None
+    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY) is None
 
 
 @pytest.mark.asyncio
@@ -117,9 +117,9 @@ async def test_epoch_change_during_fill_does_not_store_old_answer_in_new_epoch(c
         liveness.invalidate_org_retrieval_cache(ORG,reason="synthetic mutation during fill")
         return ""
     monkeypatch.setattr(tier0,"_source_fingerprint",fingerprint)
-    await tier0.set_tier0_answer(mock_settings,org_id=ORG,query=QUERY,
+    await tier0.set_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY,
                                 answer="old context",source_document_ids=[])
-    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY) is None
+    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY) is None
 
 
 @pytest.mark.asyncio
@@ -136,20 +136,20 @@ async def test_failed_mutation_does_not_invalidate_unchanged_memory(cache,mock_s
     else:
         with pytest.raises(PermissionError):mutate(kind,mock_settings,db)
     assert liveness.epoch_parts(ORG,mock_settings)==before
-    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY)
+    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY)
 
 
 @pytest.mark.asyncio
 async def test_late_generation_fill_uses_its_original_epoch(cache,mock_settings):
     original=await tier0.capture_tier0_epoch(mock_settings,ORG)
     mutate("delete",mock_settings,DB())
-    await tier0.set_tier0_answer(mock_settings,org_id=ORG,query=QUERY,
+    await tier0.set_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY,
         answer="old generation",source_document_ids=[],source_epoch=original)
-    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY) is None
+    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY) is None
     fresh=await tier0.capture_tier0_epoch(mock_settings,ORG)
-    await tier0.set_tier0_answer(mock_settings,org_id=ORG,query=QUERY,
+    await tier0.set_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY,
         answer="new generation",source_document_ids=[],source_epoch=fresh)
-    assert (await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY))["answer"]=="new generation"
+    assert (await tier0.get_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY))["answer"]=="new generation"
 
 
 @pytest.mark.asyncio
@@ -159,7 +159,7 @@ async def test_equivalent_temporal_memory_is_not_a_mutation(cache,mock_settings)
     db=DB();row=deepcopy(db.tables['agent_memories'][0])
     assert temporal.upsert_temporal_memory(db,row)==row
     assert liveness.epoch_parts(ORG,mock_settings)==before
-    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY)
+    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY)
 
 
 @pytest.mark.asyncio
@@ -170,7 +170,7 @@ async def test_protected_memory_delete_does_not_invalidate(cache,mock_settings):
     with pytest.raises(HTTPException) as error:memory.delete_agent_memory(db,ORG,AGENT,MID)
     assert error.value.status_code==403
     assert liveness.epoch_parts(ORG,mock_settings)==()
-    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY)
+    assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,environment_name="production",query=QUERY)
 
 
 @pytest.mark.asyncio
@@ -195,7 +195,7 @@ async def test_actual_streaming_caller_fences_cache_fill_after_context_change(ca
         await _run_typed_turn(live,query=query,react_stream=react,requested_tools=[])
     write.assert_awaited_once()
     assert write.await_args.kwargs['source_epoch']==original
-    assert await tier0.get_tier0_answer(mock_settings,org_id="org-1",query=query) is None
+    assert await tier0.get_tier0_answer(mock_settings,org_id="org-1",environment_name="production",query=query) is None
 
 
 @pytest.mark.asyncio

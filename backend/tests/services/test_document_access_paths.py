@@ -434,7 +434,7 @@ async def test_an_instant_answer_asks_once_who_the_person_is_and_again_before_ke
     monkeypatch.setattr(tier0_cache, "get_cache_service", lambda *_a: Kept())
     monkeypatch.setattr(tier0_cache, "_source_fingerprint", AsyncMock(return_value="f"))
     monkeypatch.setattr(tier0_cache, "is_cache_entry_stale", AsyncMock(return_value=False))
-    ask = {"org_id": ORG, "query": "what is our refund policy", "client": world, "user_id": OUTSIDER}
+    ask = {"org_id": ORG, "environment_name": "production", "query": "what is our refund policy", "client": world, "user_id": OUTSIDER}
 
     epoch = await tier0_cache.capture_tier0_epoch(world.settings, ORG, client=world, user_id=OUTSIDER)
     assert await tier0_cache.get_tier0_answer(world.settings, **ask, source_epoch=epoch) is None
@@ -443,6 +443,10 @@ async def test_an_instant_answer_asks_once_who_the_person_is_and_again_before_ke
     assert len(asked) == 2
     hit = await tier0_cache.get_tier0_answer(world.settings, **ask, source_epoch=epoch)
     assert hit["answer"] == "Thirty days." and len(asked) == 2
+    # An answer from one environment's documents isn't given in another. "default" is the old name for production.
+    for environment, found in (("staging", False), ("default", True)):
+        got = await tier0_cache.get_tier0_answer(world.settings, **{**ask, "environment_name": environment}, source_epoch=epoch)
+        assert bool(got) is found
 
     # Let into a restricted document while the answer was being written: it may come from that document, so it isn't kept.
     kept.clear()

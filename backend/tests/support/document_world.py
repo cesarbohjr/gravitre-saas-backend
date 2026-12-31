@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+from app.connectors.constants import connector_environment_candidates
+
 ORG, OTHER_ORG = "a0000000-0000-4000-8000-000000000001", "a0000000-0000-4000-8000-000000000002"
 # ADMIN sees everything. FINANCE is in the department that both restricted documents belong to. OUTSIDER is a member of the
 # workspace and of no department. STRANGER is an admin of another workspace.
@@ -199,7 +201,7 @@ class World:
         out = []
         for chunk in self.tables["rag_chunks"]:
             s = self.source(chunk["source_id"])
-            if s["org_id"] != p["p_org_id"] or s["deleted_at"] or p["p_environment"] != s["environment"]:
+            if s["org_id"] != p["p_org_id"] or s["deleted_at"] or s["environment"] not in connector_environment_candidates(p["p_environment"]):
                 continue
             if s["access"] != "workspace" and s["id"] not in p["p_readable_source_ids"]:
                 continue
@@ -290,7 +292,8 @@ def serve(world: Any, monkeypatch: Any, *modules: Any) -> Any:
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
 
-    from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_admin
+    from app.auth.dependencies import get_current_user, get_org_context, require_admin
+    from app.db import get_supabase
     from app.services.rag_service import get_rag_service
 
     app = FastAPI()
@@ -308,7 +311,7 @@ def serve(world: Any, monkeypatch: Any, *modules: Any) -> Any:
         return {"user_id": who["is"]}, ORG
 
     app.dependency_overrides.update({get_current_user: lambda: {"user_id": who["is"]}, get_org_context: lambda: ORG, require_admin: admin,
-                                     get_environment_context: lambda: "production", get_rag_service: lambda: world.rag})
+                                     get_rag_service: lambda: world.rag, get_supabase: lambda: world})
     client = TestClient(app)
 
     def call(user: str, method: str, path: str, **kw: Any) -> Any:
@@ -317,10 +320,3 @@ def serve(world: Any, monkeypatch: Any, *modules: Any) -> Any:
 
     world.call = call
     return world
-
-
-def in_the_default_environment(world: Any) -> None:
-    """Where the settings trial and the content part of global search always look."""
-    for table in ("rag_sources", "rag_documents", "rag_chunks"):
-        for row in world.tables[table]:
-            row["environment"] = "default"
