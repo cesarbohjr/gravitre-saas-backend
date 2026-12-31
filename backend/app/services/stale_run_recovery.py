@@ -564,7 +564,7 @@ def _continue_run(client: Any, run: dict[str, Any], settings: Any) -> str | None
     from dataclasses import asdict
 
     from app.workers.workflow_dispatch import try_enqueue_workflow_run_sync
-    from app.workers.workflow_queue import WorkflowRunJob, queue_fails_closed
+    from app.workers.workflow_queue import QueueAnswerUnknown, WorkflowRunJob, queue_fails_closed
     from app.workers.workflow_worker import process_workflow_run_job
     from app.workflows.recovery_continuation import recovery_job_key
 
@@ -576,7 +576,7 @@ def _continue_run(client: Any, run: dict[str, Any], settings: Any) -> str | None
             return "queued"
     except Exception as exc:  # noqa: BLE001
         logger.warning("stale_run_continue_enqueue_failed run_id=%s error=%s", run_id, exc)
-        if queue_fails_closed(settings):
+        if isinstance(exc, QueueAnswerUnknown) or queue_fails_closed(settings):
             # Redis may have kept the job and only its answer was lost, so it isn't done here too. If it wasn't kept, the run
             # goes idle like any queued one nobody took, and a later sweep closes it.
             return "queued_unconfirmed"

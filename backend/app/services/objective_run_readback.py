@@ -8,6 +8,7 @@ from typing import Any
 
 from app.core.asked_once import asked_again, asked_together
 from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
+from app.services.execution_outcome import is_terminal_run_status
 from app.services.objective_execution_scope import objective_environment_id
 from app.services.run_stop_reason import stop_reasons
 from app.services.objective_performance_intelligence import (
@@ -22,8 +23,9 @@ def _now() -> datetime:
 
 
 def run_stages(client: Any, org: str, runs: list[dict]) -> dict[str, str]:
-    """What each run stored as "running" is doing when it isn't carrying out a step: "queued", or "verifying" its change.
+    """What each run stored as "running" is doing when it isn't carrying out a step: "queued", "waiting_on_app", or "verifying" its change.
 
+    Waiting on the app: the change made by the step under way was sent, and the app hasn't answered.
     Verifying: the connected app has accepted the change made by the step under way, which hasn't finished because
     it is reading the change back. Nothing is stored and nothing is decided from this. A run left out is only
     running, as far as can be told; so is every run when this can't be read.
@@ -47,13 +49,18 @@ def run_stages(client: Any, org: str, runs: list[dict]) -> dict[str, str]:
             elif len(now) == 1 and _time(now[0].get("started_at")):
                 under_way[rid] = _time(now[0]["started_at"])
         if under_way:
-            accepted = (client.table("write_invoke_idempotency").select("authority_run_id,updated_at").eq("org_id", org)
-                        .eq("status", "completed").in_("authority_run_id", list(under_way))
+            accepted = (client.table("write_invoke_idempotency").select("authority_run_id,status,dispatch_committed_at,updated_at").eq("org_id", org)
+                        .in_("status", ["completed", "in_progress"]).in_("authority_run_id", list(under_way))
                         .gte("updated_at", min(under_way.values()).isoformat()).limit(1000).execute().data or [])
             for row in accepted:
                 rid = str(row["authority_run_id"])
-                if _time(row["updated_at"]) >= under_way[rid]:
-                    stages[rid] = "verifying"
+                if _time(row["updated_at"]) < under_way[rid]:
+                    continue
+                if row["status"] == "in_progress":
+                    if row.get("dispatch_committed_at"):
+                        stages[rid] = "waiting_on_app"  # Even if the step's earlier change was answered.
+                else:
+                    stages.setdefault(rid, "verifying")
         return stages
     except Exception as exc:
         logger.warning("Run stages unavailable (%s)", type(exc).__name__)
@@ -123,7 +130,9 @@ def _links(client: Any, org: str, environment: str, goal: dict, run_id: str | No
                      .order("requested_at", desc=True).limit(501).execute().data or [])
         for row in approvals[:500]:
             if (row.get("org_id") == org and row.get("run_id") in linked and _uuid(row.get("id"))
-                    and row.get("status") in {"pending", "approved", "rejected"}):
+                    and row.get("status") in {"pending", "approved", "rejected"}
+                    # Cancelled while it waited: its request is still stored as pending, and nobody can decide it any more.
+                    and not (row["status"] == "pending" and is_terminal_run_status(linked[row["run_id"]]["status"]))):
                 linked[row["run_id"]]["approvals"].append({"approvalId": row["id"], "status": row["status"]})
         if len(approvals) > 500:
             for record in linked.values():

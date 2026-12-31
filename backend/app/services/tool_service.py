@@ -13,6 +13,7 @@ from app.connectors.email import send_email_smtp
 from app.connectors.email import subject_hash as _subject_hash
 from app.connectors.rate_limit import RateLimitError, clear_connector_admission, enforce_rate_limit
 from app.connectors.repository import get_connector, get_connector_by_type, get_decrypted_secret
+from app.connectors.resend import spread
 from app.connectors.slack import (
     conversation_history,
     get_user,
@@ -6247,7 +6248,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         **({"provider_invoked": False, "refusal_stage": "connector_admission"}
                            if isinstance(exc, RateLimitError) else {}),
                     })
-                time.sleep(_RETRY_BACKOFF_SEC[attempt])
+                time.sleep(spread(_RETRY_BACKOFF_SEC[attempt]))
 
     clear_connector_admission()
     if write_idempotency_key and idempotency_enabled and last_error is not None:

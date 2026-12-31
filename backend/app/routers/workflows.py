@@ -35,6 +35,7 @@ from app.billing.service import (
 from app.middleware.entitlements import resolve_entitlements
 from app.core.io_pool import run_io
 from app.services.approval_notices import no_longer_waiting
+from app.services.run_stop_reason import stop_reasons
 from app.services.connector_fixture_service import (
     ConnectorFixtureError,
     delete_connector_fixture,
@@ -1790,7 +1791,8 @@ def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: d
 
 
 def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition,
-                              requested_by, parameters, required_approvals, ticket_trigger):
+                              requested_by, parameters, required_approvals, ticket_trigger,
+                              workflow_name=None, approver_roles=None):
     """Finish the pending read models before a ticket workflow becomes actionable."""
     from app.core.durable_insert import outcome_delivery_id
     from app.workflows.schema_sync import mirror_legacy_run_to_contract
@@ -1809,7 +1811,7 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
 
     from app.services.approval_record_service import sync_workflow_pending_approval
 
-    wf_name = _workflow_label(client, org_id, workflow_id, definition.get("name") if isinstance(definition, dict) else None)
+    wf_name = _workflow_label(client, org_id, workflow_id, (definition.get("name") if isinstance(definition, dict) else None) or workflow_name)
     sync_workflow_pending_approval(
         client,
         org_id=org_id,
@@ -1820,6 +1822,7 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
         parameters=parameters if isinstance(parameters, dict) else None,
         required_approvals=required_approvals,
         slack=slack,
+        approver_roles=approver_roles,
         **approval_args,
     )
     if durable:
@@ -2121,6 +2124,10 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
             )
             return prior
     if approval_required:
+        from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY, seal_approval_scope
+
+        # Sealed in the same insert, so this run never waits for approval without it.
+        sealed = {**(parameters or {}), APPROVAL_SCOPE_KEY: seal_approval_scope(definition)}
         try:
             run = create_execute_run(
                 client=client,
@@ -2128,7 +2135,7 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
                 workflow_id=workflow_id,
                 triggered_by=current_user["user_id"],
                 definition_snapshot=definition,
-                parameters=parameters,
+                parameters=sealed,
                 run_hash=run_hash,
                 status=RUN_STATUS_PENDING_APPROVAL,
                 approval_status="pending_approval",
@@ -2157,10 +2164,7 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
                 )
             raise
         run_id = str(run["id"])
-        from app.services.workflow_approval_scope import persist_run_approval_scope
-
         if ticket_trigger is None:
-            persist_run_approval_scope(client, run_id, definition)
             _record_workflow_run_usage(client, org_id, environment_name, plan, run_id)
         if ticket_trigger is None and approval_floor_applied:
             write_audit_event(
@@ -2217,6 +2221,7 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
             client, org_id=org_id, run_id=run_id, workflow_id=workflow_id, definition=definition,
             requested_by=current_user["user_id"], parameters=parameters,
             required_approvals=required_approvals, ticket_trigger=ticket_trigger,
+            workflow_name=wf.get("name"), approver_roles=run.get("approver_roles"),
         )
         latency_ms = int((time.perf_counter() - start) * 1000)
         logger.info(
@@ -4121,7 +4126,9 @@ def list_approvals_alias(
 def _approvals_page(
     _user: dict, org_id: str, environment_name: str, settings: Settings, status: str | None, priority: str | None, type: str | None,
 ) -> dict:
-    from app.services.approvals_page import APPROVAL_COLUMNS, CHAT_TYPES, EXTENSION_TYPES, SHOWN, queued_writes, workspace_facts
+    from app.services.approvals_page import (
+        APPROVAL_COLUMNS, CHAT_TYPES, EXTENSION_TYPES, SHOWN, paused_partway, queued_writes, workspace_facts,
+    )
 
     client = get_supabase_client(settings)
     facts = workspace_facts(client, org_id, _user.get("user_id"))
@@ -4172,7 +4179,6 @@ def _approvals_page(
         .eq("org_id", org_id)
         .eq("environment", environment_name)
         .eq("run_type", RUN_TYPE_EXECUTE)
-        .order("created_at", desc=True)
     )
     # status=history → approved/rejected (past). Default remains pending-only.
     history_mode = str(status or "").lower() in {"history", "past", "resolved", "all"}
@@ -4183,7 +4189,10 @@ def _approvals_page(
         if status == RUN_STATUS_PENDING_APPROVAL:
             q = q.eq("status", RUN_STATUS_PENDING_APPROVAL)
     else:
-        q = q.eq("approval_status", RUN_STATUS_PENDING_APPROVAL).eq("status", RUN_STATUS_PENDING_APPROVAL)
+        # Requests first ("pending…" sorts after "awaiting…" and "approved"), so paused runs never push one off the list.
+        q = (q.in_("status", [RUN_STATUS_PENDING_APPROVAL, RUN_STATUS_AWAITING_APPROVAL])
+             .order("status", desc=True).order("approval_status", desc=True, nullsfirst=False))
+    q = q.order("created_at", desc=True)
     from app.services.objective_ticket_trigger import visible_approval_runs
 
     runs = visible_approval_runs(client, org_id, environment_name, list(q.limit(100).execute().data or []))
@@ -4198,6 +4207,11 @@ def _approvals_page(
             .execute()
         )
         workflow_names = {str(w["id"]): w.get("name") or "" for w in (wf.data or [])}
+    paused = []
+    if not history_mode and not status:
+        # One question for both: runs waiting to start, and runs that stopped partway for a decision.
+        paused = paused_partway([r for r in runs if r.get("status") == RUN_STATUS_AWAITING_APPROVAL], workflow_names)
+        runs = [r for r in runs if r.get("status") == RUN_STATUS_PENDING_APPROVAL and r.get("approval_status") == RUN_STATUS_PENDING_APPROVAL]
     user_ids = {
         str(run.get("triggered_by"))
         for run in runs
@@ -4413,7 +4427,7 @@ def _approvals_page(
     apply_states(approvals, queue_states, user_labels)
     enrich_decision_queue(client, org_id, approvals, run_meta=run_meta, user_labels=user_labels,
                           policies=facts and facts["policies"])
-    return {"approvals": approvals}
+    return {"approvals": approvals, **({"paused_runs": paused} if paused else {})}
 
 
 def _goal_id(params: dict) -> str | None:
@@ -5048,6 +5062,19 @@ def list_runs(
     return {"runs": items}
 
 
+def _viewer_may_approve(client: Any, org_id: str, run: dict, viewer_id: str | None) -> bool | None:
+    """What the run page says about who may approve. A workflow's own run follows its approver list at its start
+    and at each step, as the Approvals page says. For wording and controls only: each approval point checks for itself."""
+    from app.services.objective_review_eligibility import is_objective_run, viewer_can_approve, viewer_can_approve_listed
+
+    if is_objective_run(run):
+        return viewer_can_approve(client, org_id, run, viewer_id)
+    if run.get("status") not in {RUN_STATUS_PENDING_APPROVAL, RUN_STATUS_AWAITING_APPROVAL}:
+        return None
+    waiting = {**run, "status": RUN_STATUS_PENDING_APPROVAL}
+    return viewer_can_approve_listed(client, org_id, [waiting], viewer_id).get(str(run["id"]))
+
+
 @router.get("/runs/{run_id}")
 async def get_run(
     run_id: UUID,
@@ -5087,7 +5114,7 @@ async def get_run(
         workflow_name = _workflow_names_for_ids(client, org_id, [workflow_id_value]).get(
             workflow_id_value
         )
-    from app.services.objective_review_eligibility import outdated_runs, viewer_can_approve
+    from app.services.objective_review_eligibility import outdated_runs
 
     from app.services.objective_run_readback import run_stages
 
@@ -5115,7 +5142,8 @@ async def get_run(
         "approvalRequired": approval_required,
         "requiredApprovals": required,
         "approvalsReceived": approved_count,
-        "viewerCanApprove": viewer_can_approve(client, org_id, run, _user.get("user_id")),
+        "viewerCanApprove": _viewer_may_approve(client, org_id, run, _user.get("user_id")),
+        "stopReason": stop_reasons(client, org_id, {str(run["id"]): run.get("status")}).get(str(run["id"])),
         "planChanged": run_id_str in outdated_runs(client, org_id, [run]),
         "triggerType": run.get("trigger_type"),
         "parameters": params,

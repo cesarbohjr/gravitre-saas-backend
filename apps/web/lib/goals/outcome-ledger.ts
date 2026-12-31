@@ -25,6 +25,7 @@ import { countOf, measurementStatus } from "@/lib/goals/measurement-status"
 export type RunKind =
   | "approval" // a decision is waiting on a person
   | "declined" // a person rejected a decision
+  | "on_app" // the change was sent; the connected app hasn't answered
   | "queued" // started, but no step has begun
   | "awaiting" // done, waiting for the source system to confirm
   | "verified" // at least one receipt-attested success
@@ -74,12 +75,14 @@ export const STOP_TITLE = {
   connector_not_connected: "Stopped, an app needs to be reconnected",
   change_unconfirmed: "Change not confirmed",
   partly_done: "A run stopped partway",
+  change_made: "Cancelled after its change was made",
 } as const
 
 export const RUN_LABEL: Record<RunKind, string> = {
   approval: "Waiting for approval",
   declined: "Declined",
   awaiting: "Checking the result",
+  on_app: "Waiting on the connected app",
   queued: "Queued",
   verified: "Verified success",
   verified_failure: "Verified · unsuccessful",
@@ -108,6 +111,7 @@ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): R
   if (effects.some((e) => e.result === "success")) return "verified"
   if (effects.length) return "verified_failure"
   if (status === "verifying") return "awaiting"
+  if (status === "waiting_on_app") return "on_app"
   // Core cancels the run when a person rejects its decision (status "cancelled", approval_status
   // "rejected"): that is a decline, not a cancellation. The run's own approval status counts even
   // when the rejected decision is beyond the listed ones.
@@ -174,7 +178,7 @@ export const LEDGER_FILTERS = {
 } as const
 export type LedgerFilter = keyof typeof LEDGER_FILTERS
 
-const WAITING: RunKind[] = ["approval", "queued", "awaiting", "in_progress", "paused", "flagged"]
+const WAITING: RunKind[] = ["approval", "queued", "awaiting", "on_app", "in_progress", "paused", "flagged"]
 const PROBLEMS: RunKind[] = ["failed", "interrupted", "inconclusive", "declined"]
 
 export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
@@ -335,8 +339,8 @@ export function nextAction(input: {
   // until a newer run of the same Play is verified, because starting again could repeat it.
   const settled = (r: LedgerRun, i: number) => runs.slice(0, i).some((n) => n.kind === "verified" && n.playKey !== null && n.playKey === r.playKey)
   const open = runs.filter((r, i) => i === 0 || !settled(r, i) &&
-    (["interrupted", "inconclusive", "flagged"].includes(r.kind) || ["change_unconfirmed", "partly_done"].includes(r.stopReason?.reason ?? "")))
-  const stopped = open.find((r) => (PROBLEMS.includes(r.kind) && r.kind !== "declined") || r.kind === "flagged")
+    (["interrupted", "inconclusive", "flagged"].includes(r.kind) || ["change_unconfirmed", "partly_done", "change_made"].includes(r.stopReason?.reason ?? "")))
+  const stopped = open.find((r) => (PROBLEMS.includes(r.kind) && r.kind !== "declined") || r.kind === "flagged" || r.stopReason)
   if (stopped?.stopReason)
     return { kind: "problem", title: STOP_TITLE[stopped.stopReason.reason], detail: stopped.stopReason.message, href: stopped.href, cta: "See what happened" }
   const failed = open.find((r) => r.kind === "failed" || r.kind === "interrupted")
@@ -377,10 +381,10 @@ export function nextAction(input: {
     }
   if (latest?.kind === "paused")
     return { kind: "check", title: "A run is paused", detail: "Nothing more happens until someone resumes it.", href: latest.href, cta: "View the run" }
-  if (latest?.kind === "queued" || latest?.kind === "in_progress" || latest?.kind === "awaiting")
+  if (latest?.kind === "queued" || latest?.kind === "in_progress" || latest?.kind === "awaiting" || latest?.kind === "on_app")
     return {
       kind: "check",
-      title: latest.kind === "awaiting" ? "Gravitre is checking the result" : latest.kind === "queued" ? "A run is waiting to start" : "A run is working now",
+      title: latest.kind === "awaiting" ? "Gravitre is checking the result" : latest.kind === "on_app" ? "Waiting on the connected app" : latest.kind === "queued" ? "A run is waiting to start" : "A run is working now",
       detail: "Nothing to do yet. The result shows here once it's confirmed.",
       href: latest.href,
       cta: "View the run",

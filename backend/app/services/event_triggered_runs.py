@@ -299,6 +299,7 @@ async def _start_event_triggered_run(
     use_queue = bool(getattr(settings, "event_trigger_use_workflow_queue", False))
     if use_queue:
         from app.workers.workflow_dispatch import try_enqueue_workflow_run
+        from app.workers.workflow_queue import QueueAnswerUnknown
 
         try:
             queued = await try_enqueue_workflow_run(
@@ -308,6 +309,10 @@ async def _start_event_triggered_run(
                 workflow_id=workflow_id,
                 run_id=run_id,
             )
+        except QueueAnswerUnknown:
+            # The run may be queued. Asking the sender to try again could start a second one.
+            logger.error("%s_queue_enqueue_unconfirmed workflow_id=%s run_id=%s", source, workflow_id, run_id)
+            return {"workflow_id": workflow_id, "run_id": run_id, "status": "queued_unconfirmed", "reason": "workflow_queue_unconfirmed"}
         except RuntimeError as exc:
             logger.error("%s_queue_enqueue_failed workflow_id=%s run_id=%s error=%s", source, workflow_id, run_id, exc)
             return {

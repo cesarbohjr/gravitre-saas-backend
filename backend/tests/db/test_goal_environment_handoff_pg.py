@@ -134,12 +134,12 @@ class Query:
         self.operation, self.data, self.filters = "select", {}, []
         self.null_filters = []
         self.scan_filters = []
-        self.ordering = None
+        self.ordering = []
         self.bounds = None
 
     def select(self, *_): return self
-    def order(self, col, desc=False):
-        self.ordering = (col, desc)
+    def order(self, col, desc=False, nullsfirst=None):
+        self.ordering.append((col, desc, nullsfirst))  # As the real client does: each one after the last.
         return self
     def limit(self, n):
         self.bounds = (0, n)
@@ -193,8 +193,10 @@ class Query:
                 params.extend(v for _,v in self.scan_filters)
             if self.operation == "select":
                 if self.ordering:
-                    col, desc = self.ordering
-                    stmt += sql.SQL(" ORDER BY {} {}").format(sql.Identifier(col), sql.SQL("DESC" if desc else "ASC"))
+                    stmt += sql.SQL(" ORDER BY ") + sql.SQL(", ").join(
+                        sql.SQL("{} {}{}").format(sql.Identifier(col), sql.SQL("DESC" if desc else "ASC"), sql.SQL(
+                            "" if first is None else " NULLS FIRST" if first else " NULLS LAST"))
+                        for col, desc, first in self.ordering)
                 if self.bounds is not None:
                     offset, limit = self.bounds
                     stmt += sql.SQL(" LIMIT %s OFFSET %s")

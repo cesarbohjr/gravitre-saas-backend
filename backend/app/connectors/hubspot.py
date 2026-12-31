@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from app.connectors.resend import may_send_again, spread
+
 HUBSPOT_API_BASE = "https://api.hubapi.com"
 TIMEOUT_SEC = 30.0
 MAX_RETRIES = 2
@@ -43,8 +45,8 @@ def _request(
         try:
             with httpx.Client(timeout=request_timeout) as client:
                 response = client.request(method, url, headers=headers, json=json_body, params=params)
-            if response.status_code in {429, 500, 502, 503} and attempt < retries:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < retries and may_send_again(method, path, status=response.status_code):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             if response.status_code >= 400:
                 detail: Any = None
@@ -64,14 +66,14 @@ def _request(
             raise
         except httpx.TimeoutException as exc:
             last_error = exc
-            if attempt < retries:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < retries and may_send_again(method, path, error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise HubSpotAPIError("HubSpot API timeout") from exc
         except httpx.HTTPError as exc:
             last_error = exc
-            if attempt < retries:
-                time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
+            if attempt < retries and may_send_again(method, path, error=exc):
+                time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
             raise HubSpotAPIError(str(exc)) from exc
     raise HubSpotAPIError(str(last_error or "HubSpot request failed"))

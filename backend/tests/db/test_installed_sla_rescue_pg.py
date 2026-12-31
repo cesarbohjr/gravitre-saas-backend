@@ -1491,9 +1491,9 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                     (approval_id, "approved", REVIEWER)]
                 assert fresh.execute("SELECT id FROM notifications WHERE type='approval_needed' AND user_id=%s", (REQUESTER,)).fetchall() == [
                     (notice_id,)]
-                # The decision settled both, on every device.
-                assert fresh.execute("SELECT user_id::text,is_read FROM notifications WHERE type='approval_needed' ORDER BY user_id=%s DESC",
-                                     (REQUESTER,)).fetchall() == [(REQUESTER, True), (REVIEWER, True)]
+                # Asked twice, to start and at the stop inside the run, and each decision settled its own notice on every device.
+                assert sorted(fresh.execute("SELECT user_id::text,url,is_read FROM notifications WHERE type='approval_needed'").fetchall()) == sorted([
+                    (REQUESTER, f"/approvals?id={run_id}", True), (REVIEWER, f"/approvals?id={run_id}", True), (REVIEWER, f"/runs/{run_id}", True)])
             assert fresh.execute("SELECT connector::text,ticket,state,writes FROM fixture_source WHERE writes<>0 "
                                  "OR state<>'open'").fetchall() == [(CONNECTOR, "42", "resolved", 1)]
             assert fresh.execute("SELECT count(*) FROM intelligence_outcome_events WHERE org_id<>%s", (ORG,)).fetchone() == (0,)

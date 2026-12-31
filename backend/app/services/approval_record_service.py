@@ -218,6 +218,7 @@ def sync_workflow_pending_approval(
     required_approvals: int,
     delivery_id: str | None = None,
     slack: bool = True,
+    approver_roles: list[str] | None = None,
 ) -> None:
     priority = "high" if int(required_approvals or 0) >= 2 else "medium"
     create_contract_approval(
@@ -236,7 +237,8 @@ def sync_workflow_pending_approval(
     )
     from app.services.approval_notices import tell_approvers
 
-    tell_approvers(client, org_id=org_id, run_id=run_id, name=workflow_name or "A workflow", requested_by=requested_by, slack=slack)
+    tell_approvers(client, org_id=org_id, run_id=run_id, name=workflow_name or "A workflow", requested_by=requested_by, slack=slack,
+                   approver_roles=approver_roles)
 
 
 def maybe_create_agent_job_approval(

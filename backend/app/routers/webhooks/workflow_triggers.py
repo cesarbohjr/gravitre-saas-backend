@@ -252,6 +252,8 @@ async def trigger_workflow(
     message = (
         "Workflow is waiting for approval before it runs"
         if run_status == "pending_approval"
+        else "Workflow received; its start isn't confirmed yet"
+        if run_status == "queued_unconfirmed"
         else "Workflow triggered successfully"
     )
     return WebhookTriggerResponse(

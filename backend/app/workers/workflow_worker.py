@@ -156,11 +156,19 @@ def _process_workflow_run_job(settings: Settings, job_raw: str, *, finalize_cras
 
 
 async def _renew_claim_until_done(raw: str) -> None:
+    wait = workflow_queue_lease_seconds() / 3
     while True:
-        await asyncio.sleep(workflow_queue_lease_seconds() / 3)
-        if not await renew_workflow_run_claim(raw):
+        await asyncio.sleep(wait)
+        try:
+            kept = await renew_workflow_run_claim(raw)
+        except Exception as exc:  # noqa: BLE001 - one slow answer mustn't end the claim: ask again well before it runs out
+            logger.warning("workflow_worker_claim_not_renewed error=%s", type(exc).__name__)
+            wait = workflow_queue_lease_seconds() / 15
+            continue
+        if not kept:
             logger.error("workflow_worker_claim_lost")
             return
+        wait = workflow_queue_lease_seconds() / 3
 
 
 async def _worker_loop(poll_seconds: int, settings: Settings) -> None:
@@ -191,6 +199,8 @@ async def _worker_loop(poll_seconds: int, settings: Settings) -> None:
                         await heartbeat
                     except asyncio.CancelledError:
                         pass
+                    except Exception as exc:  # noqa: BLE001 - the run's own result still counts
+                        logger.warning("workflow_worker_claim_renewal_ended error=%s", type(exc).__name__)
                 if ok:
                     await acknowledge_workflow_run(raw)
                 else:

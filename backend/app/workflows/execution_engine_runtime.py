@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from app.config import Settings
 from app.connectors.rate_limit import RateLimitError
@@ -1947,6 +1948,10 @@ def _settled_graph_journal_progress(
 def _claim_resume(client: Any, org_id: str, run_id: str, from_status: str) -> None:
     if not try_resume_run(client, run_id, org_id, from_status):
         raise GraphValidationError("Run was already resumed or changed status")
+    if from_status == RUN_STATUS_AWAITING_APPROVAL:
+        from app.services.approval_notices import no_longer_waiting
+
+        no_longer_waiting(client, org_id=org_id, entity_id=run_id)
 
 
 def _trusted_approval_context(
@@ -2053,6 +2058,10 @@ def _run_graph_batches(
                 if not _save_checkpoint(ctx, paused_at_node=outcome.node_id, batch_index=batch_idx,
                                         approval_context=approval_context):
                     return _halt_after_lost_approval_claim(ctx, outcome.node_id, batch_idx), errors, rate_limited
+                from app.services.approval_notices import tell_paused
+
+                # A fresh ID: the run only gets here once per stop, and a step index can repeat after a step is retried.
+                tell_paused(ctx.client, org_id=ctx.org_id, run_id=ctx.run_id, gate=f"{outcome.node_id}:{uuid4()}")
                 return RUN_STATUS_AWAITING_APPROVAL, errors, rate_limited
             if outcome.halt == "ownership_lost":
                 # A different executor or recovery lease owns the run. Do not
