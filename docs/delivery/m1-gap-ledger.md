@@ -5517,7 +5517,7 @@ The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only
 
 ### Going back to an older server: Staging work is closed first
 
-**Algo's first M3A gap.** 2026-12-31. The candidate's application is unchanged. This is a command run beside it, `scripts/release/prepare_rollback.py`, and its proof. **Engineering and AI review done; Algo's acceptance is owed.**
+**Algo's first M3A gap.** 2026-12-31. The candidate's application is unchanged. This is a command run beside it, `scripts/release/prepare_rollback.py`, and its proof. **Accepted by Algo in `74a41c11`, with release conditions.**
 
 **Why it's needed, shown rather than assumed.** On the older server `20867a4b`, with Staging work left waiting, a yes typed in Production started the Staging Goal, and a stopped Staging run could be retried into its agent step.
 
@@ -5547,6 +5547,7 @@ The first run scored 36 and 33 with "Fresh Service" counted as wrong; it is only
 **Algo's second M3A gap.** Cesar approved one run on 2026-12-31, once the rollback above was proven. Free GitHub machines, no paid calls.
 
 - **What runs:** `c692a10e`'s own application, migrations and test scripts, compared with `0d95fd0a`, exactly as in [52947279770](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770). Since then each request in the test also names its environment, as the app does. Nothing else in the workload changed.
+  - *Correction after the run, 2026-12-31:* the test documents are also saved once, not twice; see [the packet](#closeout-packet-for-algo-the-two-remaining-m3a-gaps).
 - **It passes only if, on each machine by itself:** pages in quiet workspaces take at most 1.50 times as long beside a busy one; approved work starts within 2 s (p95); and every other mark holds, including queue turns, documents found and kept to the right people, right answers and error limits.
 - **It is scored once.** A miss is recorded as a miss. No machine is dropped or averaged away, and there is no second run for a better number.
 
@@ -5566,27 +5567,85 @@ A quiet workspace's page reads, alone and beside a busy one: 960 reads each, non
 The same on every machine:
 
 - **Checks:** 20 of 20 passed. No errors in 1,860 requests.
-- **Queue:** 313 of 313 runs finished, with a worker killed mid-run. At most one run of another workspace was ahead.
-- **Documents:** all 175 Chat questions got a good answer, and each search was backed by documents. The restricted document reached only people allowed to read it.
+- **Queue:** 313 of 313 runs finished, 277 of them queued and all done by the queue, with a worker killed mid-run. At most one run of another workspace was ahead.
+- **Documents:** all 175 Chat questions got a good answer, no search failed, and the documents were in the model requests behind the Chats. The restricted document reached only people allowed to read it.
 - **Approved work:** 36 changes, each sent once with one receipt. No charge faults. Nothing seen from another workspace.
 
-**Faster than the build M3 started from (`0d95fd0a`): PASS** by the rule set beforehand, no faults on this build. Median of eight pairs, this build's p95 as a share of the old one's: page read beside a busy workspace 0.19, idle 0.61; approval to result shown in the burst 0.20; first useful reply 0.50 to 0.71; another workspace's queued job starting in the burst 0.03.
+**Faster than the build M3 started from (`0d95fd0a`): PASS** by the rule set beforehand, no faults on this build. Median of eight pairs, this build's p95 as a share of the old one's: page read beside a busy workspace 0.19, idle 0.61; approval to result shown in the burst 0.20; first useful reply 0.50 to 0.71; another workspace's queued job starting in the burst 0.03. The old build had charge faults in all eight of its turns, as in earlier runs. It also no longer found the restricted document in its Chats (0, against 125 and 250 a turn in the last scored run), because the test documents are now saved once, under `production`, and its keyword search looks only under `default`. It found the shared one as often, through the database's own search, which the candidate's migration `20261230190000` made treat both names as one place. The rule doesn't check documents.
 
 **What the pass does not show**
 
-- **The longer turns, which aren't scored, are still over 1.50 on all four machines:** 1.57 and 1.58; 1.52 and 1.61; 1.53 and 1.52; 1.59 and 1.55. In milliseconds the busy p95 was 39 to 49, against 190 to 357 for the old build. They were never the gate, but they show how much the margin depends on other work.
+- **The longer turns, which aren't scored, are still over 1.50 on all four machines:** 1.57 and 1.58; 1.52 and 1.61; 1.53 and 1.52; 1.59 and 1.55. In milliseconds the busy p95 was 39 to 49, against 190 to 357 for the old build. They were never the gate.
 - **All four processors were recent Intel Xeons.** The AMD EPYC 7763 that missed on an earlier build wasn't drawn, and no AMD machine was. The pass is for the machines drawn.
 - Earlier scored misses stay recorded. An hour-long load, split hosts and real devices stay **DEFERRED / NOT PASSED**.
 
+### Closeout packet for Algo: the two remaining M3A gaps
+
+**Candidate, frozen and unchanged:** `c692a10e27e18f5719e097b085ae0e0ab9fb5541`, tree `af77537e5aec046b53c9d6afb15dd69d790ae7ee`. Synthetic only. This answers the two gaps in Algo's review of 2026-12-31 and nothing else. The rest of the evidence is in the [certification packet](#m3-certification-packet-for-algo-c692a10e), as Algo already reviewed it. **M3 is OPEN / NOT CERTIFIED until Algo decides.**
+
+| Gap | Result | AI review | Algo |
+|---|---|---|---|
+| 1. Rollback | **PASS**, 21 of 21 for Staging work and 17 of 17 for the ordinary case, [53042719323](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53042719323) | Accepted (193) | **Accepted** in `74a41c11`, with release conditions |
+| 2. Four machines, exact build | **PASS on each machine:** 1.3333, 1.3750, 1.2692, 1.2800, limit 1.50. Approved work started in at most 131 ms (p95), limit 2 s, [53045320702](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53045320702) | Accept, after corrections to how the test's documents and the rollback tries were described | **Owed** |
+
+#### Gap 1: rollback with environment marks
+
+**Algo has accepted this one.** It stays here so the packet is whole. Asked for: "a fail-closed, verified quiesce/drain/cancel barrier for waiting Staging work before switching to an older server" (Algo's review in `5b9fdf31`), tried with synthetic work and not left to a manual note.
+
+| Algo's requirement | Check in [run 53042719323](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53042719323) | Result |
+|---|---|---|
+| The danger is real | `without_the_command_a_yes_in_production_starts_the_staging_goal`, `without_the_command_a_stopped_staging_run_goes_on_to_its_agent` | Shown on `20867a4b` |
+| Fails closed | `it_refuses_and_keeps_the_queue_while_one_thing_is_open`, `then_it_is_clear_and_the_queue_moves_once` | PASS |
+| Queued, approved and partly executed work | `staging_has_a_sent_change_a_running_run_a_queue_and_an_approval`, `a_sent_change_is_left_for_a_person_and_the_rest_is_closed`, `a_chat_change_cut_off_or_never_confirmed_says_it_may_have_happened`, `a_stopped_run_cannot_go_on_and_one_paused_at_work_is_for_a_person` | PASS |
+| No Production effect | `the_older_build_refuses_to_approve_send_retry_or_resume_it` (16 tries refused, half from each environment), `nothing_closed_was_started_changed_or_charged_again` (also covers four more, a typed and a spoken yes from each) | PASS |
+| Production's own work is safe | `productions_own_waiting_work_is_untouched`, `productions_waiting_goal_still_finishes_once` | PASS |
+| No duplicate charge or receipt | `the_sent_change_was_made_once_with_one_receipt`, `every_run_was_charged_once_or_given_back_once` | PASS |
+| Audit preserved | `the_audit_trail_is_whole_and_says_what_was_closed` | PASS |
+| Revoked access still refused | `the_removed_reviewer_is_still_refused` | PASS |
+| Coming forward again | `going_forward_again_repeats_nothing`, `and_the_goal_can_be_asked_for_again_in_staging` | PASS |
+| Ordinary rollback, on this build | The second job of the same run | PASS, 17 of 17 |
+
+**Which build ran.** Commit `170823f6`. Its application (`4669fd5a`) and migrations (`11b322b1`) are the candidate's, byte for byte. Outside `docs`, it differs from the candidate in six files: the command, its tests, the journey, two test scripts and the workflow.
+
+**What was real and what was put in place.** The Goals, their runs, the queue, the sent change, the approvals and the charges came through the app. These were written straight into the database or, for the interrupted answer, the queue server: one chat approval, two assignments, a schedule, four chats (two of them Staging's), one interrupted answer, and three stopped or paused runs. The month's used-up allowance was also put in, and a temporary database rule made one schedule impossible to turn off. Those three runs never passed through a start, so they have no charge; the test checks that none appears. The older server was asked from both environments, by typing, by voice and through its own web routes, not by clicking its pages. [Limits are listed with the result](#going-back-to-an-older-server-staging-work-is-closed-first).
+
+**Algo's release conditions, kept as written there:** block new work coming in; confirm the API, worker and scheduler have stopped before running the command; use the real queue; require its successful exit; then start only the tested older server, and don't allow Staging on it. This isn't a rolling rollback, a rollback to any other build, or approval for production. Later builds need their own proof.
+
+#### Gap 2: four machines on the exact candidate
+
+Asked for: "one faithful qualification on the frozen runtime", with the workload and limits unchanged, no diagnostic series, and the queue, document search and correctness included. Cesar approved one run. [The rule was published](#four-machines-on-the-exact-candidate-the-rule-written-before-the-run) in `a602b87f` before it started, and it was scored once.
+
+| Algo's requirement | [Run 53045320702](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53045320702), machines 1 to 4 | Result |
+|---|---|---|
+| Quiet page beside a busy workspace, at most 1.50 on each machine | 1.3333, 1.3750, 1.2692, 1.2800 | PASS |
+| Approved work starts within 2 s, p95: sustained | 104, 99, 101, 99 ms | PASS |
+| The same in the burst | 131, 117, 119, 112 ms | PASS |
+| Actual queue | 313 of 313 runs finished on each, 277 of them queued and all done by the queue, a worker killed mid-run, at most one run of another workspace ahead | PASS |
+| Document search | 175 of 175 Chat questions answered on each, no search failed, the documents were in the model requests behind the Chats, and the restricted one was kept to the people allowed to read it | PASS |
+| Correctness | No errors in 1,860 requests; 36 approved changes, one receipt each; no charge faults; nothing from another workspace | PASS |
+| Whole checklist | 20 of 20 on each | PASS |
+
+**Which build ran.** Commit `f6c4f16f`. Outside `docs` it differs from the candidate only in the first comment line of the workflow. The test scripts are the candidate's own. Since the last scored run, on `0cfd142b`, two things in the test changed. Each request names its environment, as the app does. And each workspace's two test documents are saved once, under `production`, where the app saves them, not also under `default`. Requests, schedule, pacing and limits are the same, and the candidate's Chats used the documents as often as before. In the comparison, the old build no longer found the restricted document (0, against 125 and 250 a turn before); the shared one it found as often.
+
+**What Algo should weigh.** The longer turns, which aren't scored, were over 1.50 on all four machines, 1.52 to 1.61. In the scored part, the slowest page reads beside a busy workspace were 52 to 67 ms at p99, and 69 to 122 ms at the longest. All four machines were recent Intel Xeons; the AMD EPYC 7763 that missed on an earlier build wasn't drawn. [Full result and limits](#four-machines-on-the-exact-candidate-53045320702-pass-on-each-machine).
+
+#### What Algo is asked to decide
+
+1. **Gap 2:** does run 53045320702 close "exact candidate NOT PASSED"?
+2. **M3A:** with both gaps closed, is M3A accepted as synthetic engineering on `c692a10e`?
+3. **M3:** M3B and M3C evidence was accepted within the tested scope, waiting only on M3A. Is M3 certified, on this build and in this scope only?
+
+Not asked: real devices and live providers, the hour-long and split-host load, human accessibility checks, the 43-finding register and the later expansion work. They stay as Algo recorded them.
+
 ### For acceptance: one page
 
-Candidate `c692a10e`. The full packet is [below](#m3-certification-packet-for-algo-c692a10e).
+Candidate `c692a10e`. The two remaining gaps are in the [closeout packet](#closeout-packet-for-algo-the-two-remaining-m3a-gaps); the full packet is [below](#m3-certification-packet-for-algo-c692a10e).
 
 | Gate | Evidence for it | Doesn't cover | AI reviewer | Algo |
 |---|---|---|---|---|
-| M3A | [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), each at or under 1.50 (1.38, 1.26, 1.26, 1.36) with no errors; [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585494); [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), [restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | The four machines ran `0cfd142b`, not this build: carried over by comparing the code and the work done. AMD EPYC 7763 wasn't drawn. Hour-long and split-host load | Accept, by equivalence only | Owed |
-| M3B | [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585478); [corrected scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); matched comparison with `f0cc196a`: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this build | Accept | Owed |
-| M3C | [Joined typed and spoken journey, Staging and Production](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53031017940); [browser Voice, recorded speech and a slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585481) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model. **A spoken yes often needed repeating, and on the slow connection it had to be typed** | Accept | Owed |
+| M3A | [Four machines on this exact build](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53045320702): 1.33, 1.38, 1.27, 1.28, limit 1.50, no errors; [Staging work closed before a rollback, and the ordinary rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53042719323); [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585494); [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | No AMD machine was drawn. The longer, unscored turns are still over 1.50. Hour-long and split-host load | Accept, after corrections to how the test's documents and the rollback tries were described | Rollback accepted; four machines owed |
+| M3B | [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585478); [corrected scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); matched comparison with `f0cc196a`: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this build | Accept | Evidence accepted; waits for M3A |
+| M3C | [Joined typed and spoken journey, Staging and Production](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53031017940); [browser Voice, recorded speech and a slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585481) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model. **A spoken yes often needed repeating, and on the slow connection it had to be typed** | Accept | Evidence accepted; waits for M3A |
 
 ### 148 of 150 pages opened, and what that found
 
@@ -5649,7 +5708,7 @@ AI code review 169 rejected the first version, for the shared instant answers, t
 | [Speed scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496) | `c692a10e` | Passed, with one stall, below | The candidate itself |
 | [Restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448686), [deletion and restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | `76034a1c` | Passed | Credited, not rerun. The fix changes no run queue, worker, billing, migration or recovery code. Of what they use, it adds an environment check to approving a queued chat write, passes the environment to workflow agent steps, and changes Chat, which the two-server test asks one question. **Rollback is only partly covered:** the new environment marks weren't part of that run (see the release notes below). Crash recovery, approval and Chat ran again on the candidate in Voice to Web |
 | [Phone approvals and journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52990146992), [accessibility](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52990146930) (second try) | `40c404dd` | Passed | Credited, not rerun. The website differs in two Voice files that open the connection. No page, style or approval screen changed |
-| [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), quiet page beside a busy workspace, limit 1.50 | `0cfd142b` | Passed: 1.3824, 1.2609, 1.2593, 1.3600, no errors | By equivalence, below. **Not a result for this exact build** |
+| [Four machines](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52947279770), quiet page beside a busy workspace, limit 1.50 | `0cfd142b` | Passed: 1.3824, 1.2609, 1.2593, 1.3600, no errors | By equivalence, below. **Not a result for this exact build.** Since then this build has its own: [passed on each machine](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53045320702) |
 
 **Why `joined` failed the first time.** Its first 18 checks passed, including one change, one receipt and one charge. The new part then prepared a second Goal for the same stand-in ticket, which the first part had already closed, so Core refused: "The selected ticket already has the target status". That refusal is right and is unchanged. The setup now opens the ticket first and checks that it is open. The whole journey passed locally in CI's order, 25 of 25, before the hosted rerun, and only `joined` was run again.
 
@@ -5693,7 +5752,7 @@ Work per answer, from the scorecards, median alone and busy:
 
 **What this can't show:** the timing of this exact build on those machines; the database's plan for the new environment condition under that load; the AMD EPYC 7763, which missed before and wasn't drawn. Longer turns that aren't scored were 1.55 to 2.11. Earlier misses stay in this ledger.
 
-**For Algo:** accept M3A by equivalence, or say it isn't enough. If it isn't, Cesar decides between accepting the result as measured on `0cfd142b`, and one more run of the same four-machine test on this build, on the same free runners. The 1.50 limit doesn't change either way.
+**Answered:** Algo said equivalence isn't enough, Cesar approved one more run, and it [passed on this build](#four-machines-on-the-exact-candidate-53045320702-pass-on-each-machine). What was asked then: accept M3A by equivalence, or say it isn't enough. If it isn't, Cesar decides between accepting the result as measured on `0cfd142b`, and one more run of the same four-machine test on this build, on the same free runners. The 1.50 limit doesn't change either way.
 
 #### Speed on the candidate
 
@@ -5741,7 +5800,7 @@ No action started without a clear yes in the right environment. The person who a
 | A Staging write already waiting at release has no mark and counts as Production | Release note: cancel it and prepare it again |
 | A run started by an event passes no environment to its tools | Expansion work, after M3 |
 | The server goes out before or with the website | Release note |
-| An older server, after a rollback, ignores the environment marks, so Staging work left waiting could be approved and run as Production | **Tested command, not a note:** [below](#going-back-to-an-older-server-staging-work-is-closed-first). It closes that work first and refuses the rollback if any is left. Algo's acceptance is owed |
+| An older server, after a rollback, ignores the environment marks, so Staging work left waiting could be approved and run as Production | **Tested command, not a note:** [below](#going-back-to-an-older-server-staging-work-is-closed-first). It closes that work first and refuses the rollback if any is left. Accepted by Algo in `74a41c11`, with release conditions |
 | Migrations not applied to any managed database, `20261230190000_document_search_environment.sql` among them | Release note: they go in before this backend |
 | People testing with screen readers; the signed Desktop app | **NOT RUN / NOT PASSED** |
 | First meaningful audio at 500 ms, interruption at 300 ms, plan at 5 s, on real devices and providers | **NOT RUN / NOT PASSED**, after deployment |
