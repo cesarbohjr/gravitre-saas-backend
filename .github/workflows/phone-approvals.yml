@@ -46,3 +46,44 @@ jobs:
           path: e2e/front-journey/results/
           if-no-files-found: error
           retention-days: 90
+
+  # Every other journey in e2e/front-journey that no other job runs. The three left out compare pictures or timings.
+  journeys:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop-chromium, mobile-chromium]
+        shard: [1, 2, 3, 4]
+    name: journeys ${{ matrix.project }} ${{ matrix.shard }} of 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.22.0'
+      - name: Install the locked packages and Chromium
+        run: |
+          npm install -g --silent pnpm@10.28.0
+          pnpm install --frozen-lockfile --ignore-scripts --silent
+          pnpm --dir apps/web install --frozen-lockfile --ignore-scripts --silent
+          node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Run the journeys
+        env:
+          PROJECT: ${{ matrix.project }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          files=$(ls e2e/front-journey/*.spec.ts | xargs -n1 basename | grep -vE '^(accessibility-axe|keyboard-focus|reflow|run-step-attempts|approval-unconfirmed|run-approval-unconfirmed|run-keyboard-receipt-outcome|run-proposed-writes|run-status-readback|workspace-refusal-fixtures|visual-baselines|perf-paired|front-001-contrast-comparisons)\.spec\.ts$')
+          node node_modules/@playwright/test/cli.js test -c playwright.front-journey.config.ts --trace off --project="$PROJECT" --shard="$SHARD/4" $files
+          git rev-parse HEAD 'HEAD^{tree}' | tee e2e/front-journey/results/source.txt
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: journeys-${{ matrix.project }}-${{ matrix.shard }}-${{ github.sha }}
+          path: e2e/front-journey/results/
+          if-no-files-found: error
+          retention-days: 90
