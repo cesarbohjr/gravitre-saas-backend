@@ -207,7 +207,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
         advice={controls ? advice : sec.error ? "Security settings could not be loaded." : "Loading security settings."}
         actions={next}
         tiles={[
-          { value: tfa ? "Required" : "Off", label: "Two factor", tone: tfa ? "good" : undefined },
+          { value: !controls ? "–" : tfa ? "Required" : "Off", label: "Two factor", tone: tfa ? "good" : undefined },
           { value: ssoPill.label, label: "Single sign on", tone: stage === "enabled" ? "good" : undefined },
           { value: currentRegion ?? "–", label: "Data region" },
           { value: !isAdmin || !siem.data ? "–" : forwarding ? "On" : "Off", label: "SIEM export", tone: forwarding ? "good" : undefined },
@@ -313,9 +313,10 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>Session timeout</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Sign people out after a period of inactivity</div>
           </div>
-          <select className="ts-select sm" aria-label="Session timeout" value={timeout} disabled={locked} aria-disabled={saving || undefined} onChange={(e) => {
+          <select className="ts-select sm" aria-label="Session timeout" value={controls ? timeout : ""} disabled={locked} aria-disabled={saving || undefined} onChange={(e) => {
             if (!inFlight.current) setTimeoutValue(e.target.value as SessionTimeout)
           }}>
+            {controls ? null : <option value="">–</option>}
             {SESSION_TIMEOUT_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </div>

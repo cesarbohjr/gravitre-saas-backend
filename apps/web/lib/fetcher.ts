@@ -316,13 +316,27 @@ function formatErrorPayload(payload: unknown): string | null {
   return extractApiErrorMessage(payload)
 }
 
+/** The reply's text. apiFetch's limit ends when a reply starts, so one that starts and never finishes needs its own. */
+async function readWithin(response: Response, timeoutMs: number): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      response.text(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RequestTimeoutError(timeoutMs)), timeoutMs) }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
   const response = await apiFetch(url, init)
+  const timeoutMs = init?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`
     try {
-      const payload = await response.json()
+      const payload = JSON.parse(await readWithin(response, timeoutMs))
       detail = formatErrorPayload(payload) ?? detail
       if (
         response.status === 402 &&
@@ -346,7 +360,7 @@ export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
     throw new ApiError(detail, response.status)
   }
 
-  const text = await response.text()
+  const text = await readWithin(response, timeoutMs)
   if (!text.trim()) {
     return {} as T
   }
