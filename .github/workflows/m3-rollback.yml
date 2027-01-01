@@ -1,7 +1,7 @@
-# M3, on the frozen candidate c692a10e: a release is taken back to a build that doesn't keep Staging apart from Production. scripts/release/prepare_rollback.py closes
-# waiting Staging work before that older server starts; this shows what happens without it, and that nothing of it runs or is sent
-# after it. On the frozen M3 candidate's own files. Disposable stack, no hosted service, no deployment.
-# The ordinary rollback (queue, sent change, audit, lost access, charges) runs beside it: its last pass, 52987448686, was on an app tree from before environment marks.
+# A release is taken back to a build that doesn't keep Staging apart from Production or know about saved events.
+# scripts/release/prepare_rollback.py closes what waits before that older server starts; this shows what happens without it, and that nothing of it runs or
+# is sent after it. Beside it, events sent to a workflow, and versions changed while they wait. Disposable stack, no hosted service, no deployment.
+# On the frozen M3 candidate c692a10e this workflow ran [rollback, rollback-staging]: 53042719323. That evidence stands.
 name: M3 rollback
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [rollback, rollback-staging]
+        case: [rollback-staging, events]
     name: ${{ matrix.case }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

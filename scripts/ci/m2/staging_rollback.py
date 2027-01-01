@@ -3,7 +3,7 @@
 First, with nothing done about it: a yes given in Production, on the older build, starts what was prepared in Staging. Then with
 scripts/release/prepare_rollback.py run between the two builds: whatever waits, is queued, approved or half done in Staging is
 closed, and nothing the older build is then asked to do with it reaches Production. Production's own waiting work is untouched
-and still finishes. When something can't be closed, the command says so and the older build isn't given the queue.
+and still finishes. Events saved before they have a run are closed too, in Production as well: the older build wouldn't start them. When something can't be closed, the command says so and the older build isn't given the queue.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import __main__ as j
+import events as e
 import psycopg
 import rollback as r
 from environments import add_staging, picked, spoken, typed
@@ -116,7 +117,10 @@ def staging_rollback(stack) -> None:
             j.use_up_the_allowance(case)
     production = j.saved_goal()
     j.use_up_the_allowance(production)
-    everyone = [control, writing, waiting, asking, production]
+    listening = j.saved_goal()
+    e.put("UPDATE org_billing SET plan_code='control' WHERE org_id=%s", listening["org"])  # Webhooks come with this plan. Read after the next start.
+    j.use_up_the_allowance(listening)
+    everyone = [control, writing, waiting, asking, production, listening]
     orgs = [case["org"] for case in everyone]
 
     # Without the command: what it is for.
@@ -143,6 +147,10 @@ def staging_rollback(stack) -> None:
         for case in (writing, waiting):
             j.call("POST", f"/api/goals/objectives/{case['goal']}/execute", case["requester"], org=case["org"], body={"revisionId": case["revision"]})
             case["run"] = j.runs_of(case)[0]["run_id"]
+    flow, secret = e.workflow(listening, "Ticket events")
+    e.save(listening, flow, e.nodes(listening, 3))
+    arrived = result["events"] = {"arrived": [e.send(flow, secret, event)["status"] for event in ("e1", "e2", "e3")]}
+    check("one_event_has_a_run_and_two_are_saved", arrived["arrived"] == ["pending_approval", "waiting", "waiting"], arrived)
     own = r.notes(production, 1)
     j.call("POST", f"/api/goals/objectives/{production['goal']}/execute", production["requester"], org=production["org"], body={"revisionId": production["revision"]})
     production["run"] = j.runs_of(production)[0]["run_id"]
@@ -185,6 +193,11 @@ def staging_rollback(stack) -> None:
     told = j.rows("SELECT content FROM conversation_messages WHERE conversation_id = ANY(%s::uuid[])", [made["sending_chat"], made["unconfirmed_chat"]])
     check("a_chat_change_cut_off_or_never_confirmed_says_it_may_have_happened", len(told) == 2 and all("may or may not have changed something" in t["content"] for t in told)
           and not any(notes.get("pending_task") for notes in state([made["sending_chat"], made["unconfirmed_chat"]]).values()), told)
+    first = e.runs(flow)
+    held = arrived["closed"] = j.rows(e.HELD, flow)
+    check("saved_events_are_closed_with_a_reason_and_the_run_that_began_is_kept", [(h["event_id"], h["status"], h["emptied"]) for h in held] == [("e2", "not_started", True), ("e3", "not_started", True)]
+          and all(h["reason"] for h in held) and refused["found"]["events_waiting_to_start"] >= 2 and closed["left"]["events_waiting_to_start"] == 0
+          and [run["status"] for run in first] == ["pending_approval"], [held, first])
     ends = result["closed_as"]["stopped"] = r.statuses([stopped["run"], paused["run"]])
     check("a_stopped_run_cannot_go_on_and_one_paused_at_work_is_for_a_person", ends == {stopped["run"]: "cancelled", paused["run"]: "flagged_for_review"}
           and closed["left"]["interrupted_answers"] == 0 and refused["found"]["interrupted_answers"] == 1, ends)
@@ -219,6 +232,7 @@ def staging_rollback(stack) -> None:
     time.sleep(j.RECOVERY_INTERVAL_S + 15)  # A recovery sweep of the older build repeats nothing either.
     check("nothing_closed_was_started_changed_or_charged_again", counts() == quiet and not any(in_production(case) for case in (writing, waiting, asking)) and open_in_staging(orgs) == 0,
           [quiet, counts(), {case["org"]: in_production(case) for case in (writing, waiting, asking)}])
+    check("the_older_build_starts_no_saved_event", e.runs(flow) == first and not j.writes_of(listening), [e.runs(flow), j.writes_of(listening)])
     check("the_sent_change_was_made_once_with_one_receipt", len(j.writes_of(writing)) == 1 and len(j.receipts_of(writing)) == 1, [j.writes_of(writing), j.receipts_of(writing)])
     gone = r.the_removed(control, waiting["run"])
     check("the_removed_reviewer_is_still_refused", j.told(gone), gone)
@@ -231,15 +245,21 @@ def staging_rollback(stack) -> None:
         fresh = typed(asking, j.START)
     check("going_forward_again_repeats_nothing", counts() == quiet and open_in_staging(orgs) == 0 and set(r.statuses([writing["run"]]).values()) == {"flagged_for_review"}, [quiet, counts()])
     check("and_the_goal_can_be_asked_for_again_in_staging", "start the goal" in fresh.lower() and not j.runs_of(asking), fresh)
+    j.reset_ticket()
+    ended = e.approve(listening, first[0]["id"])
+    time.sleep(e.TICK + 5)
+    check("the_waiting_event_run_finishes_once_and_closed_events_stay_closed", ended == "completed" and e.sent(listening) == [3] and len(e.runs(flow)) == 1 and j.rows(e.HELD, flow) == held, [ended, e.sent(listening), e.runs(flow)])
+    again = arrived["sent_again"] = [e.send(flow, secret, "e2")["status"], e.send(flow, secret, "e1")["status"]]
+    check("an_event_closed_then_can_be_sent_again_and_one_that_ran_cannot", again == ["pending_approval", "duplicate"] and [run["parameters"].get("event") for run in e.runs(flow)] == ["e1", "e2"], [again, e.runs(flow)])
     now = r.audit(orgs)
     lost = [key for key, value in before.items() if now.get(key) != value]
     noted = j.rows("SELECT DISTINCT resource_type AS kind FROM audit_logs WHERE org_id = ANY(%s::uuid[]) AND action = 'environment.closing_for_rollback'", orgs)
     result["audit"] = {"before": len(before), "after": len(now), "changed_or_lost": lost, "noted": sorted(x["kind"] for x in noted)}
-    check("the_audit_trail_is_whole_and_says_what_was_closed", not lost and result["audit"]["noted"] == ["agent_job", "approval", "conversation", "workflow_run", "workflow_schedule"], result["audit"])
+    check("the_audit_trail_is_whole_and_says_what_was_closed", not lost and result["audit"]["noted"] == ["agent_job", "approval", "conversation", "workflow", "workflow_run", "workflow_schedule"], result["audit"])
     # The three put straight into the database never passed through a start, so they have no charge, and none may appear.
     put_there = {could_go_on["run"], stopped["run"], paused["run"]}
     started = lambda case: [run for run in j.all_runs(case) if run["run_id"] not in put_there]  # noqa: E731
-    faults = result["charges"] = {name: j.charge_faults(started(case), j.charges_of(case)) for name, case in (("control", control), ("writing", writing), ("waiting", waiting), ("asking", asking), ("production", production))}
+    faults = result["charges"] = {name: j.charge_faults(started(case), j.charges_of(case)) for name, case in (("control", control), ("writing", writing), ("waiting", waiting), ("asking", asking), ("production", production), ("listening", listening))}
     result["taken_back"] = j.rows("SELECT outcome, count(*) AS n FROM run_charge_reversals WHERE org_id = ANY(%s::uuid[]) GROUP BY outcome", orgs)
     result["runs_checked"] = {name: [len(started(case)), len(j.all_runs(case))] for name, case in (("control", control), ("writing", writing), ("waiting", waiting), ("asking", asking), ("production", production))}
     check("every_run_was_charged_once_or_given_back_once", not any(faults.values()), [faults, result["taken_back"], result["runs_checked"]])

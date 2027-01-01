@@ -1,0 +1,191 @@
+"""journey.py events: events sent to a workflow, and what changes while they or a run wait.
+
+Rows W1 to W4, W8 and W9 of the benchmark in docs/delivery/m1-gap-ledger.md. Signed events arrive over the product's own
+webhook, the workflow is saved, restored and promoted over its own routes, and a person approves each change to the one
+ticket. The first save marks the ticket pending (3) and the second marks it resolved (4), so the change that was sent says
+which version ran. The agent and the plan are put straight into the disposable database.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+from uuid import uuid4
+
+import __main__ as j
+import psycopg
+
+ENDED = ("completed", "failed", "cancelled", "partial_success", "verification_inconclusive", "flagged_for_review")
+HELD = "SELECT id::text, event_id, status, reason, attempts, parameters IS NULL AS emptied FROM workflow_held_events WHERE workflow_id=%s ORDER BY position"
+TICK = 15  # How often the product starts what waits, in seconds.
+
+
+def put(query: str, *params) -> None:
+    with psycopg.connect(j.CONFIG["DB_URL"]) as db:
+        db.execute(query, params)
+
+
+def nodes(case: dict, status: int) -> list[dict]:
+    return [{"id": "change", "type": "connector", "name": "Change the ticket", "config": {
+        "action": j.WRITE, "connector_id": case["connector"], "params": {"ticket_id": 4242, "status": status}}}]
+
+
+def save(case: dict, flow: str, steps: list[dict], edges: list[dict] | None = None) -> str:
+    """Save in the builder, which publishes. Returns the version that is published now."""
+    j.call("PUT", f"/api/workflows/{flow}/builder", case["requester"], org=case["org"], body={"nodes": steps, "edges": edges or []})
+    return j.call("GET", f"/api/workflows/{flow}/active", case["requester"], org=case["org"]).json()["id"]
+
+
+def workflow(case: dict, name: str) -> tuple[str, str]:
+    """A workflow with its signed webhook switched on, and the secret it's signed with."""
+    flow = j.call("POST", "/api/workflows", case["requester"], org=case["org"], body={"name": name, "description": "Synthetic"}).json()["id"]
+    put("UPDATE workflow_defs SET status='active' WHERE id=%s", flow)
+    return flow, j.call("PUT", f"/api/webhooks/triggers/{flow}/config", case["requester"], org=case["org"], body={"enabled": True}).json()["secret"]
+
+
+def send(flow: str, secret: str, event: str, body: dict | None = None) -> dict:
+    raw, now = json.dumps(body or {"event": event}).encode(), str(int(time.time()))
+    signed = hmac.new(secret.encode(), now.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    answer = j.http.post(f"{j.API}/api/webhooks/triggers/{flow}", content=raw, headers={
+        "Content-Type": "application/json", "X-Gravitre-Signature": signed, "X-Gravitre-Timestamp": now, "X-Gravitre-Event-Id": event})
+    return {"code": answer.status_code, **answer.json()}
+
+
+def runs(flow: str) -> list[dict]:
+    return j.rows("SELECT id::text, status, workflow_version_id::text AS version, trigger_type, triggered_by::text AS by, parameters FROM workflow_runs WHERE workflow_id=%s AND run_type='execute' ORDER BY created_at", flow)
+
+
+def waiting_run(flow: str, seconds: float = 4 * TICK) -> dict:
+    return j.until("the next event's run to wait for approval", seconds, lambda: next((r for r in runs(flow) if r["status"] == "pending_approval"), None))
+
+
+def approve(case: dict, run: str) -> str:
+    """Approve it to start, and again at each approval step of its own, until it ends."""
+    def moved() -> str | None:
+        status = j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"]
+        if status in ("pending_approval", "awaiting_approval"):
+            path = f"/api/approvals/{run}/approve" if status == "pending_approval" else f"/api/workflows/runs/{run}/resume"
+            j.call("POST", path, case["reviewer"], org=case["org"], body={} if status == "pending_approval" else {"decision": "approved"})
+        return status if status in ENDED else None
+    return j.until("the run to end", 120, moved, 1)
+
+
+def sent(case: dict) -> list[int]:
+    return [w["body"].get("status") for w in j.writes_of(case)]
+
+
+def events(stack) -> None:
+    case = j.saved_goal()
+    who, org = case["requester"], case["org"]
+    put("UPDATE org_billing SET plan_code='control' WHERE org_id=%s", org)  # Versions and webhooks come with this plan. No payment is involved.
+    stack.kill()
+    stack.start()
+    result = j.EVIDENCE["events"] = {}
+    j.reset_ticket()
+
+    # W3, W4: one run at a time. The others are kept, in order, and a repeat starts nothing.
+    flow, secret = workflow(case, "Ticket events")
+    first = save(case, flow, nodes(case, 3))
+    bad = j.http.post(f"{j.API}/api/webhooks/triggers/{flow}", json={}, headers={"X-Gravitre-Event-Id": "forged", "X-Gravitre-Signature": "sha256=00", "X-Gravitre-Timestamp": str(int(time.time()))})
+    answers = result["answers"] = {"e1": send(flow, secret, "e1"), "e1 again": send(flow, secret, "e1"),
+                                   **{e: send(flow, secret, e) for e in ("e2", "e3", "e4")}, "e2 again": send(flow, secret, "e2")}
+    j.check("a_wrongly_signed_event_is_refused", bad.status_code == 401, bad.text)
+    j.check("one_run_waits_for_approval_and_the_rest_are_saved", [a["status"] for a in answers.values()] == ["pending_approval", "duplicate", "waiting", "waiting", "waiting", "duplicate"]
+            and all(a["code"] == 200 for a in answers.values()) and len(runs(flow)) == 1 and not sent(case), answers)
+    j.check("saved_is_not_called_started", all("saved and starts when its turn comes" in answers[e]["message"] and not answers[e]["run_id"] for e in ("e2", "e3", "e4")), answers)
+    counted = j.call("GET", f"/api/workflows/{flow}/held-events", who, org=org).json()
+    j.check("the_page_can_say_how_many_wait", counted == {"waiting": 3, "not_started": 0}, counted)
+
+    # W2, W1: a second save while the first version waits. The run under way keeps its own steps.
+    second = save(case, flow, nodes(case, 4))
+    time.sleep(TICK + 5)
+    j.check("nothing_starts_while_one_waits", len(runs(flow)) == 1 and [h["status"] for h in j.rows(HELD, flow)] == ["waiting"] * 3, [runs(flow), j.rows(HELD, flow)])
+    one = runs(flow)[0]
+    ended = approve(case, one["id"])
+    j.check("the_waiting_run_finishes_with_the_version_it_began_with", ended == "completed" and one["version"] == first and sent(case) == [3], [ended, one, first, sent(case)])
+    two = waiting_run(flow)
+    j.check("the_next_event_starts_by_itself_on_what_is_published_now", two["version"] == second != first and two["parameters"].get("event") == "e2" and two["by"] == who["id"], [two, second])
+
+    # W1: going back to the first version while the second waits changes what comes next, not what waits, and undoes nothing.
+    stranger = j.call("POST", f"/api/workflows/{flow}/versions/{first}/activate", j.person("stranger"), org=org, body={}, ok=None)
+    back = j.call("POST", f"/api/workflows/{flow}/versions/{first}/activate", who, org=org, body={}).json()
+    made = sent(case)
+    ended = approve(case, two["id"])
+    j.check("restoring_a_version_neither_changes_the_waiting_run_nor_undoes_a_change", stranger.status_code == 403 and back["active_version_id"] == first and made == [3]
+            and ended == "completed" and sent(case) == [3, 4], [stranger.status_code, back, made, ended, sent(case)])
+
+    # W4: the server stops with events waiting, and another one starts.
+    stack.kill()
+    stack.start()
+    three = waiting_run(flow, 6 * TICK)
+    j.check("after_a_restart_the_next_event_starts_once_on_the_restored_version", three["version"] == first and three["parameters"].get("event") == "e3"
+            and len(runs(flow)) == 3 and len({r["id"] for r in runs(flow)}) == 3, [three, runs(flow)])
+
+    # W4: what may not start any more doesn't, and says why. Its content goes.
+    put("UPDATE workflow_defs SET status='archived' WHERE id=%s", flow)
+    j.call("POST", f"/api/approvals/{three['id']}/reject", case["reviewer"], org=org, body={"reason": "Not needed"})
+    closed = j.until("the last event to be closed", 4 * TICK, lambda: [h for h in j.rows(HELD, flow) if h["status"] == "not_started"])
+    noted = j.rows("SELECT details FROM audit_logs WHERE org_id=%s AND action='workflow.event.not_started' AND resource_id=%s", org, flow)
+    j.check("an_event_of_a_workflow_switched_off_is_closed_with_its_reason", [(h["event_id"], h["reason"], h["emptied"]) for h in closed] == [("e4", "workflow_not_active", True)]
+            and [n["details"]["reason"] for n in noted] == ["workflow_not_active"] and len(runs(flow)) == 3 and sent(case) == [3, 4], [j.rows(HELD, flow), noted, runs(flow)])
+    result["order"] = [r["parameters"].get("event") for r in runs(flow)]
+    j.check("events_ran_in_the_order_they_came", result["order"] == ["e1", "e2", "e3"], result["order"])
+
+    # W4: an admin drops what waits. Someone who may only look can't, nor restore or promote a version.
+    flow, secret = workflow(case, "Dropped events")
+    kept = save(case, flow, nodes(case, 3))
+    for event in ("d1", "d2", "d3"):
+        send(flow, secret, event)
+    viewer = case["reviewer"]
+    j.make_viewer(case, who, viewer)
+    tries = {name: j.call(method, f"/api/workflows/{flow}/{path}", viewer, org=org, body=body, ok=None).status_code for name, method, path, body in (
+        ("drop", "DELETE", "held-events", None), ("restore", "POST", f"versions/{kept}/activate", {}), ("promote", "POST", f"versions/{kept}/promote", {"to_environment": "staging"}),
+        ("save", "PUT", "builder", {"nodes": nodes(case, 4), "edges": []}))}
+    j.check("a_viewer_cannot_drop_restore_promote_or_save", set(tries.values()) == {403} and len([h for h in j.rows(HELD, flow) if h["status"] == "waiting"]) == 2, tries)
+    dropped = j.call("DELETE", f"/api/workflows/{flow}/held-events", who, org=org).json()
+    late = send(flow, secret, "d2")
+    j.check("an_admin_drops_them_and_a_late_repeat_starts_nothing", dropped == {"discarded": 2} and late["status"] == "duplicate" and len(runs(flow)) == 1, [dropped, late])
+
+    # W8, W3: promoting makes a version in Staging. It isn't what Staging runs until someone publishes it there.
+    put("INSERT INTO environments (org_id, name, is_active) VALUES (%s, 'staging', true)", org)
+    moved = j.call("POST", f"/api/workflows/{flow}/versions/{kept}/promote", who, org=org, body={"to_environment": "staging"}).json()
+    at = {"x-environment": "staging"}
+    before = j.call("GET", f"/api/workflows/{flow}/active", who, org=org, headers=at, ok=None).status_code
+    j.call("POST", f"/api/workflows/{flow}/versions/{moved['target_version_id']}/activate", who, org=org, body={}, headers=at)
+    there = j.call("GET", f"/api/workflows/{flow}/active", who, org=org, headers=at).json()["id"]
+    here = j.call("GET", f"/api/workflows/{flow}/active", who, org=org).json()["id"]
+    j.check("a_promoted_version_waits_to_be_published_and_production_keeps_its_own", before == 404 and there == moved["target_version_id"] and here == kept, [moved, before, there, here])
+
+    # W9: each step above left a record of who did what.
+    wanted = {"workflow.builder.saved", "workflow.version.activated", "workflow.version.promoted", "workflow.webhook_config.updated", "workflow.events.discarded", "workflow.event.not_started"}
+    log = result["audit"] = j.rows("SELECT action, actor_id::text AS who, count(*) AS n FROM audit_logs WHERE org_id=%s AND action LIKE 'workflow.%%' GROUP BY 1, 2", org)
+    j.check("every_step_left_a_record_with_its_person", wanted <= {x["action"] for x in log} and {x["who"] for x in log if x["action"] in wanted} == {who["id"]}, log)
+    agent_kept(case, result)
+
+
+def agent_kept(case: dict, result: dict) -> None:
+    """W2: an agent's step that waits keeps the agent's instructions and tools. What is added to either meanwhile isn't used."""
+    who, org, agent = case["requester"], case["org"], str(uuid4())
+    put("INSERT INTO agents (id, org_id, name, status, purpose, config) VALUES (%s,%s,'Assistant','active','MARK-BEFORE',%s)", agent, org,
+        json.dumps({"permitted_tools": ["freshservice_tickets_get"]}))
+    flow, secret = workflow(case, "Agent events")
+    gate = {"id": "gate", "type": "approval", "name": "Approve", "config": {}}
+    step = {"id": "agent", "type": "agent", "name": "Agent", "config": {"agent_id": agent, "task": "Write one sentence thanking the team for updating the status of Freshservice tickets"}}
+    save(case, flow, [gate, step], [{"fromNodeId": "gate", "toNodeId": "agent"}])
+
+    def asked(run: str) -> list[list[str]]:
+        began = time.time()
+        ended = approve({**case, "reviewer": who}, run)
+        return [ended, [[*m["marks"], *m["ticket_tools"]] for m in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if m["at"] >= began and m.get("marks")]]
+
+    answer = send(flow, secret, "a1")
+    put("UPDATE agents SET purpose='MARK-AFTER', config=%s WHERE id=%s", json.dumps({"permitted_tools": ["freshservice_tickets_get", "freshservice_tickets_update_status"]}), agent)
+    j.call("POST", "/api/training/instructions", who, org=org, body={"name": "Later", "content": "MARK-ADDED", "agent_id": agent})
+    waited = asked(waiting_run(flow)["id"])
+    send(flow, secret, "a2")
+    fresh = asked(waiting_run(flow)["id"])
+    result["agent"] = {"first": answer, "waited": waited, "fresh": fresh}
+    flat = lambda seen: {m for marks in seen[1] for m in marks}  # noqa: E731
+    j.check("an_agents_waiting_step_uses_what_the_agent_was_when_it_started", waited[0] == "completed" and flat(waited) == {"MARK-BEFORE", "freshservice_tickets_get"}, result["agent"])
+    j.check("the_next_run_uses_what_the_agent_is_now", fresh[0] == "completed" and flat(fresh) == {"MARK-AFTER", "MARK-ADDED", "freshservice_tickets_get", "freshservice_tickets_update_status"}, result["agent"])

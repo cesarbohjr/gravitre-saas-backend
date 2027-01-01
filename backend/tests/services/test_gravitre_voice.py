@@ -98,16 +98,20 @@ def test_apply_voice_idempotent():
     assert once == twice
 
 
-def test_apply_voice_strips_legacy_voice_block():
-    legacy = (
-        "You are Gravitre AI.\n"
-        "VOICE: Write like a trusted operator in a live chat — warm, direct.\n"
-        "OUTPUT: Lead with the answer."
-    )
-    out = apply_voice(legacy)
-    assert "VOICE:" not in out
-    assert out.count(VOICE_SECTION_HEADER) == 1
-    assert "OUTPUT: Lead with the answer." in out
+def test_apply_voice_keeps_everything_that_comes_after_the_voice_section():
+    # An agent's sources, briefing and rules all come after it, and were dropped.
+    prompt = f"You are Ana.\n\n{voice_system_prompt_section().strip()}\n\n## Your Internal Knowledge\n- Refunds take 5 days\n\n## Rules\nNever guess."
+    out = apply_voice(prompt)
+    assert "- Refunds take 5 days" in out and out.index("You are Ana.") < out.index("## Rules\nNever guess.")
+    assert out.count(VOICE_SECTION_HEADER) == 1 and apply_voice(out) == out
+
+
+@pytest.mark.parametrize("text", [
+    "# Brand guide\n## Voice\nWe say hello first.\nVOICE: plain.\nRefunds take 5 days.",
+    "- [Guardrail] Brand: Follow the style guide.\nVOICE: warm and plain\n- [Guardrail] Refunds: Never promise a refund.",
+])
+def test_apply_voice_leaves_a_customers_own_words_about_voice_alone(text):
+    assert text in apply_voice(f"{voice_system_prompt_section().strip()}\n\n{text}\n\n## Rules")
 
 
 def test_chev_term_canonical():

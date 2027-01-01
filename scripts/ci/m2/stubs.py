@@ -233,6 +233,8 @@ class Model(BaseHTTPRequestHandler):
         MODEL.append(entry := {"at": began, "about": about(body.get("messages") or [{}]), "tools": len(body.get("tools") or []), "call": call and call["name"], "text": bool(text),
                       "format": bool(body.get("response_format")), "stream": bool(body.get("stream")),
                       "askers": sorted(set(re.findall(r"\(asked by the (\w+)\)", json.dumps(body.get("messages"))))),  # More than one when the request also carries an earlier question.
+                      "ticket_tools": sorted({"freshservice_tickets_get", "freshservice_tickets_update_status"} & {t.get("function", {}).get("name") for t in body.get("tools") or []}),
+                      "marks": sorted(set(re.findall(r"MARK-[A-Z]+", json.dumps(body.get("messages"))))),
                       "papers": sorted(set(re.findall(r"PAPER-(?:SHARED|KEPT|PRODUCTION|STAGING)", json.dumps(body.get("messages")))))})
         if text is None and call is None:
             MODEL[-1]["unanswered"] = {

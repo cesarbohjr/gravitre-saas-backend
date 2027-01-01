@@ -522,38 +522,10 @@ def voice_system_prompt_section() -> str:
 
 
 def apply_voice(system_prompt: str | None) -> str:
-    """Idempotently ensure the canonical Voice section is present exactly once."""
+    """The prompt with the Voice section in it once, last. Nothing else in the prompt is touched."""
     section = voice_system_prompt_section().strip()
-    text = (system_prompt or "").strip()
-    if not text:
-        return section
-
-    cleaned_lines: list[str] = []
-    skipping_voice = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("VOICE:"):
-            skipping_voice = True
-            continue
-        if skipping_voice:
-            if stripped.startswith("OUTPUT:") or stripped.startswith("ROLE:") or stripped.startswith("SECURITY"):
-                skipping_voice = False
-                cleaned_lines.append(line)
-            continue
-        if stripped == VOICE_SECTION_HEADER or stripped.startswith(f"{VOICE_SECTION_HEADER} "):
-            skipping_voice = True
-            continue
-        if skipping_voice:
-            if stripped.startswith("## ") and stripped != VOICE_SECTION_HEADER:
-                skipping_voice = False
-                cleaned_lines.append(line)
-            continue
-        cleaned_lines.append(line)
-
-    cleaned = "\n".join(cleaned_lines).strip()
-    if not cleaned:
-        return section
-    return f"{cleaned}\n\n{section}"
+    rest = (system_prompt or "").replace(section, "").strip()
+    return f"{rest}\n\n{section}" if rest else section
 
 
 def domain_focus_section(modifier: str | None) -> str:

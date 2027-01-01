@@ -31,6 +31,8 @@ Stand-ins: speech recognition, speech synthesis, the language model, Nango/Fresh
 
     journey.py rollback      the server stops mid-work, the previous build takes over on the same data and queue, and this one comes back
 
+    journey.py events        signed events reach a busy workflow; it is saved, restored, promoted and switched off while they wait
+
     journey.py hands-on      three decisions, and the stack stays open for a person with a screen reader (hands-on.sh)
 
     journey.py seed          put the product's own SLA Rescue catalog entry in the disposable database
@@ -206,6 +208,7 @@ class Stack:
                    "CONVERGENCE_P1_SINGLE_SELECTION_V1": "true"} if os.environ.get("M2_CHAT") == "live" else {}),
                # So a source with connection details can be saved; a key of this run's own.
                **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("launch", "servers") else {}),
+               **({"CONNECTOR_SECRETS_ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("events", "rollback-staging") else {}),  # So a webhook can have its secret.
                # So an operator's notice comes in seconds. No address is set, so nothing is emailed.
                **({"OPERATOR_ALERT_INTERVAL_SECONDS": "5"} if sys.argv[1] == "servers" else {}),
                "TIKTOKEN_CACHE_DIR": os.environ.get("TIKTOKEN_CACHE_DIR", ""),
@@ -2516,6 +2519,10 @@ def main() -> None:
             import staging_rollback
 
             staging_rollback.staging_rollback(stack)
+        elif sys.argv[1] == "events":
+            import events
+
+            events.events(stack)
         elif sys.argv[1] == "servers":
             import servers
 
