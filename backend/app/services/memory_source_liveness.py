@@ -39,6 +39,9 @@ EPOCH_NAMESPACE = "context_epoch"
 # independent of MEMORY_SOURCE_LINEAGE_ENABLED: retrieval caches key on it so
 # removed documents stop being served from cache at once.
 RETRIEVAL_EPOCH_NAMESPACE = "org_retrieval_epoch"
+# Set whenever a document becomes findable, changes or goes. Kept apart from the one above, which also withholds a read of a connected
+# app that is under way: a sync that indexes a thousand pages must not do that.
+DOCUMENTS_EPOCH_NAMESPACE = "org_documents_epoch"
 # Longer than the longest cache that keys on the epoch (instant answers, 1 hour).
 EPOCH_TTL_SECONDS = 86400 * 2
 
@@ -275,7 +278,36 @@ def epoch_parts(org_id: str | None, settings: Any = None) -> tuple[str, ...]:
     retrieval = org_retrieval_epoch(org_id)
     if retrieval:
         parts.append(f"repoch:{retrieval}")
+    documents = _documents_epoch(org_id)
+    if documents:
+        parts.append(f"depoch:{documents}")
     return tuple(parts)
+
+
+def _documents_epoch(org_id: str | None) -> str:
+    """When the org's documents last changed, as far as the cache knows ("" if they haven't in two days)."""
+    if not org_id:
+        return ""
+    try:
+        from app.services.cache_service import get_cache_service
+
+        return str(get_cache_service().get_sync(DOCUMENTS_EPOCH_NAMESPACE, str(org_id)) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def documents_changed(org_id: str | None) -> None:
+    """What was kept of a search, or of an answer made from one, isn't used from now on. Call it after the change is saved. Never raises.
+
+    Shared across servers through Redis. Without it, another server can serve what it kept until that runs out."""
+    if not org_id:
+        return
+    try:
+        from app.services.cache_service import get_cache_service
+
+        get_cache_service().set_sync(DOCUMENTS_EPOCH_NAMESPACE, f"{time.time():.6f}", EPOCH_TTL_SECONDS, str(org_id))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("documents_epoch_failed org_id=%s error=%s", org_id, type(exc).__name__)
 
 
 def cached_before_epoch(org_id: str | None, cached_at: float, settings: Any = None) -> bool:

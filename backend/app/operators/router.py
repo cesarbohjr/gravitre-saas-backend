@@ -36,6 +36,7 @@ from app.operators.schemas import (
 )
 from app.services.model_router import TaskType, get_model_router
 from app.operators.repository import (
+    change_agent_for_runs,
     create_operator,
     claim_operator_action,
     finalize_operator_action,
@@ -62,6 +63,7 @@ from app.operators.repository import (
     create_operator_link,
     delete_operator_link,
     set_operator_connectors,
+    was_deleted,
     set_active_operator_version,
     update_action_plan_status,
     update_operator,
@@ -1385,6 +1387,9 @@ async def list_agents_route(
         agents.append(summary)
         seen_ids.add(op_id)
 
+    if include_inactive:  # A deleted agent stays in the table that runs read, switched off.
+        gone = client.table("operators").select("id").eq("org_id", org_id).not_.is_("deleted_at", "null").execute().data or []
+        seen_ids |= {str(row["id"]) for row in gone}
     for legacy in _list_legacy_agents(client, org_id):
         legacy_id = str(legacy.get("id") or "")
         if not legacy_id or legacy_id in seen_ids:
@@ -1429,7 +1434,7 @@ async def get_agent_detail_route(
     client = shared_service_client(settings, create_client)
     operator = get_operator(client, org_id, str(agent_id))
     if not operator:
-        legacy = _get_legacy_agent(client, org_id, str(agent_id))
+        legacy = None if was_deleted(client, org_id, str(agent_id)) else _get_legacy_agent(client, org_id, str(agent_id))
         if legacy:
             operator = _legacy_agent_as_operator(legacy)
     if not operator:
@@ -1663,7 +1668,7 @@ async def update_agent_route(
         action="agent.updated",
         resource_type="agent",
         resource_id=str(agent_id),
-        metadata={"environment": environment},
+        metadata={"environment": environment, "fields": sorted(fields_set)},
     )
     if icon_field_set and body.icon != existing.get("icon"):
         write_audit_event(
@@ -1741,6 +1746,7 @@ async def delete_agent_route(
             },
         )
 
+    change_agent_for_runs(client, org_id, operator, {"status": "inactive"})  # First: if it fails, nothing is deleted.
     client.table("operators").update({"deleted_at": datetime.now(timezone.utc).isoformat(), "status": "inactive"}).eq(
         "id", str(agent_id)
     ).eq("org_id", org_id).execute()

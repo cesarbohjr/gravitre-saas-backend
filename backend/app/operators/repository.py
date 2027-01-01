@@ -2,8 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Iterable
+from uuid import UUID
 
 from supabase import Client
+
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 def _now_iso() -> str:
@@ -100,7 +105,9 @@ def create_operator(
                 "config": row.get("config") or {},
                 "allowed_environments": row.get("allowed_environments") or [],
                 "updated_at": _now_iso(),
+                "deleted_at": None,  # Installed again after it was removed.
             }
+            runs = change_agent_for_runs(client, org_id, existing.data[0], update)
             r = (
                 client.table("operators")
                 .update(update)
@@ -109,45 +116,79 @@ def create_operator(
                 .execute()
             )
             operator = dict((r.data or existing.data)[0])
-            mirror_operator_to_legacy_agents(client, org_id, operator)
+            if not runs:
+                copy_new_agent_for_runs(client, org_id, operator)
             return operator
     r = client.table("operators").insert(row).execute()
     if not r.data:
         raise RuntimeError("operators insert returned no row")
     operator = dict(r.data[0])
-    mirror_operator_to_legacy_agents(client, org_id, operator)
+    copy_new_agent_for_runs(client, org_id, operator)
     return operator
 
 
-def mirror_operator_to_legacy_agents(client: Client, org_id: str, operator: dict) -> None:
-    """Keep legacy agents table in sync for pages that still read from it."""
-    config = operator.get("config") if isinstance(operator.get("config"), dict) else {}
-    row: dict = {
-        "id": operator["id"],
-        "org_id": org_id,
-        "name": operator.get("name") or "Agent",
-        "description": operator.get("description"),
-        "role": operator.get("role") or operator.get("name") or "Agent",
-        "status": operator.get("status") or "active",
-        "capabilities": operator.get("capabilities") or [],
-        "config": config,
-    }
-    department = config.get("department")
-    if department:
-        row["department"] = department
-    if operator.get("icon") is not None:
-        row["icon"] = operator.get("icon")
-    if operator.get("avatar_color") is not None:
-        row["avatar_color"] = operator.get("avatar_color")
-    if operator.get("avatar_url") is not None:
-        row["avatar_url"] = operator.get("avatar_url")
-    personality = config.get("personality")
-    if isinstance(personality, dict):
-        row["personality"] = personality
+# What an agent is called in each of the two tables. agents, which runs and instructions read, has no description: its purpose is that.
+_IN_AGENTS = {"name": "name", "description": "purpose", "role": "role", "status": "status", "capabilities": "capabilities", "config": "config",
+              "icon": "icon", "avatar_color": "avatar_color", "avatar_url": "avatar_url"}
+
+
+def _apps_of(client: Client, org_id: str, connector_ids: list) -> list[str]:
+    rows = client.table("connectors").select("type").eq("org_id", org_id).in_("id", connector_ids).execute().data or []
+    return sorted({str(row["type"]).lower() for row in rows if row.get("type")})
+
+
+def _trained_model(client: Client, org_id: str, config: dict) -> str | None:
+    """The agent's fine-tuned model, if it's one of this workspace's. Any other would have the whole copy refused."""
     try:
-        client.table("agents").upsert(row, on_conflict="id").execute()
-    except Exception:
-        pass
+        wanted = str(UUID(str(config.get("trained_model_id"))))
+    except ValueError:
+        return None
+    return wanted if client.table("trained_models").select("id").eq("org_id", org_id).eq("id", wanted).limit(1).execute().data else None
+
+
+def copy_new_agent_for_runs(client: Client, org_id: str, operator: dict) -> None:
+    """Put an agent in the agents table, which runs, instructions and handoffs read. Never raises: without a row there a run reads the operator."""
+    try:
+        config = operator.get("config") if isinstance(operator.get("config"), dict) else {}
+        row = {theirs: operator[ours] for ours, theirs in _IN_AGENTS.items() if operator.get(ours) is not None}
+        row |= {"id": operator["id"], "org_id": org_id, "role": operator.get("role") or operator.get("name") or "Agent", "config": config}
+        row |= {name: config[name] for name in ("model", "department") if config.get(name)}
+        if isinstance(config.get("personality"), dict):
+            row["personality"] = config["personality"]
+        if trained := _trained_model(client, org_id, config):
+            row["trained_model_id"] = trained
+        # A run limits the agent's tools to its apps, and no apps would mean no limit.
+        linked = [b["connector_id"] for b in list_operator_bindings(client, org_id, [operator["id"]]) if b.get("connector_id")]
+        if linked:
+            row["systems"] = _apps_of(client, org_id, linked)
+        client.table("agents").insert(row).execute()  # Never an upsert: by id alone it could take another workspace's row.
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("agent_copy_failed org_id=%s agent_id=%s error=%s", org_id, operator.get("id"), type(exc).__name__)
+
+
+def change_agent_for_runs(client: Client, org_id: str, before: dict, change: dict) -> bool:
+    """Make the same change to the agent that runs, and say whether it's there. Raises when it can't: a run would go on as before.
+
+    Only what changed is written, in its settings too. The website saves there first, so the rest may be newer, or only there: an agent's
+    limits, for one."""
+    row = {theirs: change[ours] for ours, theirs in _IN_AGENTS.items() if ours in change and ours != "config"}
+    found = client.table("agents").select("id, config").eq("org_id", org_id).eq("id", before["id"]).limit(1).execute().data
+    if not found:
+        return False
+    if "config" in change:
+        old, new = before.get("config") or {}, change["config"] or {}
+        moved = {name for name in {*old, *new} if (name in old) != (name in new) or old.get(name) != new.get(name)}
+        kept = {name: value for name, value in (found[0].get("config") or {}).items() if name not in moved}
+        if moved:
+            row["config"] = kept | {name: new[name] for name in moved if name in new}
+        if "model" in moved:
+            row["model"] = new.get("model")
+        if "trained_model_id" in moved:
+            row["trained_model_id"] = _trained_model(client, org_id, new)
+        row |= {name: new[name] for name in ("department", "personality") if name in moved and new.get(name)}
+    if row:
+        client.table("agents").update(row).eq("org_id", org_id).eq("id", before["id"]).execute()
+    return True
 
 
 def update_operator(
@@ -183,6 +224,10 @@ def update_operator(
             update[key] = payload[key]
     if len(update.keys()) == 1:
         return get_operator(client, org_id, operator_id)
+    before = get_operator(client, org_id, operator_id)
+    if not before:
+        return None
+    runs = change_agent_for_runs(client, org_id, before, update)  # First: if it fails nothing is saved, and trying again does both.
     r = (
         client.table("operators")
         .update(update)
@@ -193,8 +238,14 @@ def update_operator(
     if not r.data:
         return None
     operator = dict(r.data[0])
-    mirror_operator_to_legacy_agents(client, org_id, operator)
+    if not runs:
+        copy_new_agent_for_runs(client, org_id, operator)
     return operator
+
+
+def was_deleted(client: Client, org_id: str, operator_id: str) -> bool:
+    """Whether someone deleted the agent. Its row in the agents table stays, switched off."""
+    return bool(client.table("operators").select("id").eq("org_id", org_id).eq("id", operator_id).not_.is_("deleted_at", "null").limit(1).execute().data)
 
 
 def list_operator_bindings(
@@ -413,13 +464,15 @@ def set_operator_connectors(
     connector_ids: list[str],
 ) -> None:
     client.table("operator_connector_bindings").delete().eq("org_id", org_id).eq("operator_id", operator_id).execute()
-    if not connector_ids:
-        return
-    rows = [
-        {"org_id": org_id, "operator_id": operator_id, "connector_id": connector_id}
-        for connector_id in connector_ids
-    ]
-    client.table("operator_connector_bindings").insert(rows).execute()
+    if connector_ids:
+        rows = [
+            {"org_id": org_id, "operator_id": operator_id, "connector_id": connector_id}
+            for connector_id in connector_ids
+        ]
+        client.table("operator_connector_bindings").insert(rows).execute()
+        # A run limits the agent's tools to these. Not caught: an agent must not go on with the apps it had before. With none
+        # linked the last ones stay, because an empty list would mean every app.
+        client.table("agents").update({"systems": _apps_of(client, org_id, connector_ids)}).eq("org_id", org_id).eq("id", operator_id).execute()
 
 
 def list_connectors_by_ids(

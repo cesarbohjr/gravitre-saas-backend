@@ -16,6 +16,7 @@ from app.core.logging import get_logger
 from app.rag.contextual_enrichment import build_document_synopsis, enrichment_enabled
 from app.rag.ingest import (
     activate_document,
+    activate_document_version,
     chunk_document_text,
     cleanup_document_version,
     finalize_ingest_job,
@@ -232,15 +233,7 @@ def process_job(settings: Settings, client: Client, job: dict) -> None:
         if _discard_if_source_deleted(client, org_id, job_id, str(doc["id"])):
             return
         if external_id:
-            client.rpc(
-                "activate_rag_document_version",
-                {
-                    "p_org_id": org_id,
-                    "p_new_doc_id": str(doc["id"]),
-                    "p_source_id": source_id,
-                    "p_external_id": external_id,
-                },
-            ).execute()
+            activate_document_version(client, org_id, source_id, external_id, str(doc["id"]))
         else:
             activate_document(client, org_id=org_id, doc_id=str(doc["id"]))
         # Checked again after activation: a removal that cancelled this job between the

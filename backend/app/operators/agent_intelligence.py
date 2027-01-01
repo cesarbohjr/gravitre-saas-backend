@@ -362,10 +362,12 @@ def resolve_agent_record(
     environment_name: str = "production",
 ) -> dict[str, Any] | None:
     """Load workflow agent row or synthesize from operator + connector bindings."""
-    from app.operators.repository import get_operator, list_connectors_by_ids, list_operator_bindings
+    from app.operators.repository import get_operator, list_connectors_by_ids, list_operator_bindings, was_deleted
     from app.services.handoff_service import get_agent
 
     row = get_agent(client, org_id, agent_id)
+    if row and row.get("status") == "inactive" and was_deleted(client, org_id, agent_id):
+        return None
     if row:
         return row
 

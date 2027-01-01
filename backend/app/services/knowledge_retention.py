@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.logging import get_logger
+from app.services.memory_source_liveness import documents_changed
 from app.services.source_governance import SETTINGS_KEY, normalize_source_governance
 
 logger = get_logger(__name__)
@@ -77,6 +78,8 @@ def prune_org_expired_documents(
                     .eq("source_id", sid).lt("updated_at", cutoff).in_("id", batch)
                     .execute()
                 )
+                if deleted.count != 0:
+                    documents_changed(org_id)
                 if deleted.count is None:
                     raise RuntimeError("Retention delete returned no affected-row count")
                 total += deleted.count

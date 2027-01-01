@@ -48,6 +48,7 @@ from app.services.domain_events import (
     handlers_for,
     register_domain_event_handler,
 )
+from app.services.memory_source_liveness import documents_changed
 
 logger = get_logger(__name__)
 
@@ -650,6 +651,7 @@ def exclude_source_documents(
         client.table("rag_documents").update(
             {"is_active": False, "archived_at": now, "metadata": {**current, EXCLUSION_METADATA_KEY: marker}}
         ).eq("org_id", org_id).eq("source_id", source_id).eq("id", str(row["id"])).execute()
+        documents_changed(org_id)  # After each: the next one can fail.
         excluded += 1
     _record(client, org_id=org_id, source_id=source_id, action="source.documents_excluded", signal=signal, metadata=meta)
     logger.info(
@@ -715,6 +717,7 @@ def restore_source_documents(
         client.table("rag_documents").update({"is_active": True, "archived_at": None, "metadata": meta}).eq(
             "org_id", org_id
         ).eq("source_id", source_id).eq("id", str(row["id"])).execute()
+        documents_changed(org_id)
         restored.append(ext)
     if restored:
         _record(
@@ -987,6 +990,7 @@ def _delete_documents(client: Any, *, org_id: str, source_id: str, document_ids:
         client.table("rag_documents").delete().eq("org_id", org_id).eq("source_id", source_id).in_(
             "id", chunk
         ).execute()
+        documents_changed(org_id)
         removed += len(chunk)
     return removed
 

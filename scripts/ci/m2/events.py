@@ -146,7 +146,7 @@ def events(stack) -> None:
     # W4: what may not start any more doesn't, and says why. Its content goes.
     six = waiting_run(flow)
     send(flow, secret, "e7")
-    put("UPDATE workflow_defs SET status='archived' WHERE id=%s", flow)
+    j.call("PATCH", f"/api/workflows/{flow}", who, org=org, body={"status": "archived"})
     j.call("POST", f"/api/approvals/{six['id']}/reject", case["reviewer"], org=org, body={"reason": "Not needed"})
     closed = j.until("the last event to be closed", 4 * TICK, lambda: [h for h in j.rows(HELD, flow) if h["status"] == "not_started"])
     noted = j.rows("SELECT details FROM audit_logs WHERE org_id=%s AND action='workflow.event.not_started' AND resource_id=%s", org, flow)
@@ -198,6 +198,11 @@ def events(stack) -> None:
     # W9: each step above left a record of who did what.
     wanted = {"workflow.builder.saved", "workflow.version.created", "workflow.version.activated", "workflow.version.promoted", "workflow.webhook_config.updated", "workflow.events.discarded", "workflow.event.not_started"}
     log = result["audit"] = j.rows("SELECT action, actor_id::text AS who, count(*) AS n FROM audit_logs WHERE org_id=%s AND action LIKE 'workflow.%%' GROUP BY 1, 2", org)
+    said = j.rows("SELECT action, details AS said FROM audit_logs WHERE org_id=%s AND action IN ('workflow.builder.saved', 'workflow.updated')", org)
+    made = {str(v["id"]) for v in j.rows("SELECT id FROM workflow_versions WHERE org_id=%s", org)}
+    say = lambda action: [x["said"] for x in said if x["action"] == action]  # noqa: E731
+    j.check("a_save_names_the_version_it_published_and_switching_off_is_recorded", len(say("workflow.builder.saved")) > 1
+            and {x["version_id"] for x in say("workflow.builder.saved")} <= made and [x["status"] for x in say("workflow.updated")] == ["archived"], said)
     j.check("every_step_left_a_record_with_its_person", wanted <= {x["action"] for x in log} and {x["who"] for x in log if x["action"] in wanted} == {who["id"]}, log)
     agent_kept(case, result)
     indexed(case, result, stack.env)
@@ -205,9 +210,9 @@ def events(stack) -> None:
 
 def agent_kept(case: dict, result: dict) -> None:
     """W2: an agent's step that waits keeps the agent's instructions and tools. What is added to either meanwhile isn't used."""
-    who, org, agent = case["requester"], case["org"], str(uuid4())
-    put("INSERT INTO agents (id, org_id, name, status, purpose, config) VALUES (%s,%s,'Assistant','active','MARK-BEFORE',%s)", agent, org,
-        json.dumps({"permitted_tools": ["freshservice_tickets_get"]}))
+    who, org = case["requester"], case["org"]
+    agent = j.call("POST", "/api/agents", who, org=org, body={"name": "Assistant", "description": "MARK-BEFORE", "config": {"permitted_tools": ["freshservice_tickets_get"]}}).json()["agent"]["id"]
+    j.call("POST", f"/api/agents/{agent}/start", who, org=org, body={})
     flow, secret = workflow(case, "Agent events")
     gate = {"id": "gate", "type": "approval", "name": "Approve", "config": {}}
     step = {"id": "agent", "type": "agent", "name": "Agent", "config": {"agent_id": agent, "task": "Write one sentence thanking the team for updating the status of Freshservice tickets"}}
@@ -219,7 +224,7 @@ def agent_kept(case: dict, result: dict) -> None:
         return [ended, [[*m["marks"], *m["ticket_tools"]] for m in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if m["at"] >= began and m.get("marks")]]
 
     answer = send(flow, secret, "a1")
-    put("UPDATE agents SET purpose='MARK-AFTER', config=%s WHERE id=%s", json.dumps({"permitted_tools": ["freshservice_tickets_get", "freshservice_tickets_update_status"]}), agent)
+    j.call("PATCH", f"/api/agents/{agent}", who, org=org, body={"description": "MARK-AFTER", "config": {"permitted_tools": ["freshservice_tickets_get", "freshservice_tickets_update_status"]}})
     j.call("POST", "/api/training/instructions", who, org=org, body={"name": "Later", "content": "MARK-ADDED", "agent_id": agent})
     waited = asked(waiting_run(flow)["id"])
     send(flow, secret, "a2")
@@ -228,6 +233,13 @@ def agent_kept(case: dict, result: dict) -> None:
     flat = lambda seen: {m for marks in seen[1] for m in marks}  # noqa: E731
     j.check("an_agents_waiting_step_uses_what_the_agent_was_when_it_started", waited[0] == "completed" and flat(waited) == {"MARK-BEFORE", "freshservice_tickets_get"}, result["agent"])
     j.check("the_next_run_uses_what_the_agent_is_now", fresh[0] == "completed" and flat(fresh) == {"MARK-AFTER", "MARK-ADDED", "freshservice_tickets_get", "freshservice_tickets_update_status"}, result["agent"])
+    noted = result["agent_audit"] = j.rows("SELECT action, actor_id::text AS who, details FROM audit_logs WHERE org_id=%s AND action IN ('agent.updated', 'agent.instruction.added')", org)
+    j.check("changing_an_agents_tools_and_instructions_is_recorded_with_its_person", {(x["action"], x["who"]) for x in noted} == {("agent.updated", who["id"]), ("agent.instruction.added", who["id"])}
+            and "MARK-" not in str(noted) and "'config', 'description'" in str(noted), noted)
+    j.call("POST", f"/api/agents/{agent}/stop", who, org=org, body={})
+    send(flow, secret, "a3")
+    stopped = result["agent"]["stopped"] = asked(waiting_run(flow)["id"])
+    j.check("an_agent_that_was_stopped_does_nothing", stopped == ["failed", []], stopped)
 
 
 def custom_fields(case: dict, result: dict) -> None:

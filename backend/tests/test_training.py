@@ -166,7 +166,7 @@ def test_create_guardrail_for_a_department(mock_create):
         json={"name": "Floor", "content": "Never discount.", "kind": "guardrail", "department": "sales", "is_active": False},
     )
     assert response.status_code == 201
-    row = table.insert.call_args.args[0]
+    row = table.insert.call_args_list[0].args[0]  # The second is its audit record.
     assert (row["kind"], row["department"], row["is_active"]) == ("guardrail", "sales", False)
 
 

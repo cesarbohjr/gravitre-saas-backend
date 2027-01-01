@@ -283,6 +283,7 @@ def _deactivate_install_entities(
         agent_ids.append(str(entity_id))
     for agent_id in dict.fromkeys(agent_ids):
         try:
+            client.table("agents").update({"status": "inactive", "updated_at": now}).eq("org_id", org_id).eq("id", agent_id).execute()  # The one that runs.
             client.table("operators").update(
                 {"deleted_at": now, "status": "inactive", "updated_at": now}
             ).eq("id", agent_id).eq("org_id", org_id).execute()

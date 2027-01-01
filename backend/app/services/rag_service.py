@@ -11,7 +11,7 @@ from app.connectors.constants import normalize_environment_name
 from app.config import get_settings
 from app.core.logging import get_logger
 from app.rag.embedding import EmbeddingDimensionMismatchError, embed_with_failover
-from app.rag.ingest import chunk_document_text, get_source, replace_chunks_and_embeddings, upsert_document
+from app.rag.ingest import activate_document_version, chunk_document_text, get_source, replace_chunks_and_embeddings, upsert_document
 from app.rag.access import DocumentReader, document_reader
 from app.rag.department import resolve_department_id_for_agent
 from app.rag.hybrid_rerank import (
@@ -32,6 +32,7 @@ from app.services.model_router import TaskType, get_model_router
 from app.services.rag_outcome_tracking import record_retrieval_outcomes
 from app.services.cache_service import get_cache_service
 from app.services.latency_tracking import log_pipeline_latency
+from app.services.memory_source_liveness import documents_changed
 from app.services.rag_cache_helpers import EMBEDDING_TTL_SECONDS, RETRIEVAL_TTL_SECONDS, retrieval_cache_parts
 from app.services.org_learning_profile_service import get_org_learning_profile_service
 from app.workflows.repository import get_supabase_client
@@ -149,6 +150,10 @@ class RAGService:
             title=document.title or "",
             synopsis=synopsis,
         )
+        if document.external_id:  # It was written unseen. It takes the place of the page's earlier version.
+            activate_document_version(client, org_id, document.source_id, document.external_id, str(doc["id"]))
+        else:
+            documents_changed(org_id)
         return [Chunk(id=f"{doc['id']}:{i}", content=value, score=1.0, source=document.title) for i, value in enumerate(chunks)]
 
     async def retrieve_hybrid_rows(
@@ -177,10 +182,9 @@ class RAGService:
         cache = get_cache_service(self.settings)
         from app.services.memory_source_liveness import epoch_parts
 
-        # epoch_parts is empty unless a source of the org was revoked (lineage on).
-        cache_parts = retrieval_cache_parts(org_id, query, scope, top_k, filters) + epoch_parts(
-            org_id, self.settings
-        ) + reader.cache_parts
+        # Moves when a source is revoked, or a document becomes findable, changes or goes.
+        epochs = epoch_parts(org_id, self.settings)
+        cache_parts = retrieval_cache_parts(org_id, query, scope, top_k, filters) + epochs + reader.cache_parts
         # A permission or artifact change can change the final ordering before TTL expiry.
         profile = get_org_learning_profile_service(self.settings)
         stamp = await profile.current_private_outcome_opt_in(org_id)
@@ -343,7 +347,7 @@ class RAGService:
         disable_rerank = bool((filters or {}).get("disable_rerank") or asked)
         rerank_started = time.monotonic()
         rerank_row_ids = tuple(str(r.get("id") or "") for r in merged[: merge_k])
-        rerank_cache_parts = (org_id, query, rerank_row_ids, top_k)
+        rerank_cache_parts = (org_id, query, rerank_row_ids, top_k, *epochs)  # It keeps the passages whole.
         cached_rerank = cache.get_sync("rerank", *rerank_cache_parts)
         if isinstance(cached_rerank, list) and cached_rerank:
             reranked = [normalize_chunk_row(row) for row in cached_rerank[:top_k]]

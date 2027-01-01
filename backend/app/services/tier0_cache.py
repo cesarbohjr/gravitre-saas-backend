@@ -48,15 +48,17 @@ async def capture_tier0_epoch(
                 # Preserve development's shared revocation authority. A local
                 # fallback is not proof of the current shared source epoch.
                 from app.services.memory_source_liveness import (
-                    EPOCH_NAMESPACE, RETRIEVAL_EPOCH_NAMESPACE, liveness_enabled,
+                    DOCUMENTS_EPOCH_NAMESPACE, EPOCH_NAMESPACE, RETRIEVAL_EPOCH_NAMESPACE, liveness_enabled,
                 )
 
                 cache = get_cache_service(settings)
                 source = cache.get_revocation_epoch_sync(EPOCH_NAMESPACE, org_id) if liveness_enabled(settings) else ""
                 retrieval = cache.get_revocation_epoch_sync(RETRIEVAL_EPOCH_NAMESPACE, org_id)
+                documents = cache.get_revocation_epoch_sync(DOCUMENTS_EPOCH_NAMESPACE, org_id)
                 parts = tuple(p for p in (
                     f"epoch:{source}" if source else "",
                     f"repoch:{retrieval}" if retrieval else "",
+                    f"depoch:{documents}" if documents else "",
                 ) if p)
             else:
                 parts = epoch_parts(org_id, settings)

@@ -27,6 +27,7 @@ from app.services.training_service import (
     list_training_jobs,
     list_workflow_agents as list_training_workflow_agents,
 )
+from app.workflows.audit import write_audit_event
 from app.workers.queue import enqueue_training_job
 from app.workers.training_worker import create_training_worker
 
@@ -1062,6 +1063,16 @@ def get_instruction(
     return dict(response.data[0])
 
 
+def _note_instruction(client: object, org_id: str, user: dict, change: str, row: dict, fields: list[str] | None = None) -> None:
+    """Who changed what an agent is told. The text itself stays out of the record."""
+    write_audit_event(
+        client, org_id=org_id, actor_id=user["user_id"], action=f"agent.instruction.{change}", resource_type="custom_instruction",
+        resource_id=str(row.get("id") or ""),
+        metadata={"name": row.get("name"), "agent_id": row.get("agent_id"), "department": row.get("department"), "kind": row.get("kind") or "guidance",
+                  **({"fields": fields} if fields else {})},
+    )
+
+
 @router.post("/instructions", status_code=status.HTTP_201_CREATED)
 def create_instruction(
     body: InstructionCreateRequest,
@@ -1107,6 +1118,7 @@ def create_instruction(
     created = dict((response.data or [{}])[0])
     created.setdefault("kind", "guidance")
     created.setdefault("department", None)
+    _note_instruction(client, org_id, user, "added", created)
     return created
 
 
@@ -1114,7 +1126,7 @@ def create_instruction(
 def update_instruction(
     instruction_id: str,
     body: InstructionUpdateRequest,
-    _user: Annotated[dict, Depends(get_current_user)],
+    user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
@@ -1148,13 +1160,14 @@ def update_instruction(
     _raise_if_response_error(response)
     if not response.data:
         raise HTTPException(status_code=404, detail="Instruction not found")
+    _note_instruction(client, org_id, user, "changed", dict(response.data[0]), sorted(payload))
     return dict(response.data[0])
 
 
 @router.delete("/instructions/{instruction_id}")
 def delete_instruction(
     instruction_id: str,
-    _user: Annotated[dict, Depends(get_current_user)],
+    user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
@@ -1172,6 +1185,8 @@ def delete_instruction(
     if _is_missing_table_error(response_error(response)):
         return {"ok": True}
     _raise_if_response_error(response)
+    for row in response.data or []:
+        _note_instruction(client, org_id, user, "removed", dict(row))
     return {"ok": True}
 
 

@@ -17,6 +17,7 @@ from app.rag.contextual_enrichment import (
     text_for_embedding,
 )
 from app.rag.embedding import _estimate_tokens, get_embedding, record_embedding_cost
+from app.services.memory_source_liveness import documents_changed
 
 logger = get_logger(__name__)
 
@@ -551,6 +552,7 @@ def activate_document_version(
             "p_external_id": external_id,
         },
     ).execute()
+    documents_changed(org_id)
 
 
 def activate_document(client: Client, org_id: str, doc_id: str) -> None:
@@ -559,11 +561,13 @@ def activate_document(client: Client, org_id: str, doc_id: str) -> None:
         "is_active": True,
         "archived_at": None,
     }).eq("id", doc_id).eq("org_id", org_id).execute()
+    documents_changed(org_id)
 
 
 def cleanup_document_version(client: Client, org_id: str, doc_id: str) -> None:
     """Remove a failed staged document and its chunks (CASCADE)."""
     client.table("rag_documents").delete().eq("id", doc_id).eq("org_id", org_id).execute()
+    documents_changed(org_id)  # It may have been findable for a moment.
 
 
 def create_ingest_job(
