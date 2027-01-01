@@ -5215,6 +5215,11 @@
     "name": "activate_workflow_version_route"
   },
   {
+    "method": "GET",
+    "path": "/api/workflows/{workflow_id}/versions/{version_id}/changes",
+    "name": "workflow_version_changes_route"
+  },
+  {
     "method": "POST",
     "path": "/api/workflows/{workflow_id}/versions/{version_id}/promote",
     "name": "promote_workflow_version_route"

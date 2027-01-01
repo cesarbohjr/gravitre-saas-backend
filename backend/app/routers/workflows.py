@@ -232,6 +232,8 @@ class WorkflowVersionItem(BaseModel):
     created_at: str
     created_by: str | None
     schema_version: str
+    created_by_name: str | None = None
+    active: bool = False
 
 
 class WorkflowActiveVersion(BaseModel):
@@ -1606,7 +1608,11 @@ def list_workflow_versions_route(
         )
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "versioning")
+    from app.services.msp_program import user_labels
+
     versions = list_workflow_versions(client, org_id, str(workflow_id), environment_name)
+    active = get_active_workflow_version(client, org_id, str(workflow_id), environment_name)
+    people = user_labels(client, [v.get("created_by") for v in versions if v.get("created_by")])
     return WorkflowVersionListResponse(
         versions=[
             WorkflowVersionItem(
@@ -1615,10 +1621,57 @@ def list_workflow_versions_route(
                 created_at=v["created_at"],
                 created_by=str(v["created_by"]) if v.get("created_by") else None,
                 schema_version=v.get("schema_version") or "",
+                created_by_name=(people.get(str(v.get("created_by"))) or {}).get("name"),
+                active=bool(active) and str(active["id"]) == str(v["id"]),
             )
             for v in versions
         ]
     )
+
+
+def _only_who_may_publish(client: Any, org_id: str, user_id: str) -> None:
+    try:
+        role = widen_to_member_role(get_user_role, client, org_id, user_id)
+    except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
+        logger.error("activate_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, user_id, e)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
+    if not can_activate_workflow_version(role):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
+
+
+@router.get("/{workflow_id}/versions/{version_id}/changes")
+def workflow_version_changes_route(
+    workflow_id: UUID,
+    version_id: UUID,
+    current_user: Annotated[dict, Depends(get_current_user)],
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    against: str | None = None,
+) -> dict:
+    """What publishing this version would change, here or in the environment it would be copied to. For who may publish: a version
+    that isn't published can hold what was since taken out."""
+    from app.services.workflow_version_changes import version_changes
+
+    if org_id is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
+    target = (against or environment_name).strip()
+    if target not in {environment_name, "staging", "production"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid target environment")
+    client = get_supabase_client(settings)
+    require_feature(get_plan_for_org(client, org_id), "versioning")
+    _only_who_may_publish(client, org_id, current_user["user_id"])
+    version = get_workflow_version(client, org_id, str(workflow_id), environment_name, str(version_id))
+    if not version:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+    published = get_active_workflow_version(client, org_id, str(workflow_id), target)
+    return {
+        "version": int(version["version"]),
+        "environment": target,
+        "published_version": int(published["version"]) if published else None,
+        **version_changes((published or {}).get("definition"), version.get("definition")),
+    }
 
 
 @router.post("/{workflow_id}/versions/{version_id}/activate")
@@ -1637,14 +1690,7 @@ def activate_workflow_version_route(
         )
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "versioning")
-    try:
-        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
-    except PolicyResolutionError as e:
-        _refuse_if_not_member(e)
-        logger.error("activate_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
-    if not can_activate_workflow_version(role):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
+    _only_who_may_publish(client, org_id, current_user["user_id"])
     version = get_workflow_version(client, org_id, str(workflow_id), environment_name, str(version_id))
     if not version:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
