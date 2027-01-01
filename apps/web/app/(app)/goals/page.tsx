@@ -4,7 +4,7 @@ import { NoWorkspace } from "@/components/gravitre/no-workspace"
 import { useWorkspaceLookup } from "@/lib/use-workspace-lookup"
 import { stillLoading } from "@/lib/still-loading"
 import { personName } from "@/lib/display-names"
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
@@ -14,7 +14,8 @@ import { AppShell } from "@/components/gravitre/app-shell"
 import { WsPage } from "@/components/workspace/ws-page"
 import { WsArt } from "@/components/workspace/ws-art"
 import { useWorkforce } from "@/hooks/use-workforce"
-import { GoalWorkflowWizard } from "@/components/gravitre/goal-workflow-wizard"
+import { GoalWorkflowWizard, type GoalPrefill } from "@/components/gravitre/goal-workflow-wizard"
+import { takeSuggestedGoal } from "@/lib/goal-suggestion"
 import { GoalBoardCard } from "@/components/goals/goal-card"
 import { GoalRow } from "@/components/goals/goal-row"
 import { GoalPromotionDialog } from "@/components/goals/goal-promotion-dialog"
@@ -117,7 +118,14 @@ export default function GoalsPage() {
     return [agents, cadence].filter(Boolean).join(" · ") || null
   }
   const [editing, setEditing] = useState<GoalRecord | null>(null)
-  const [template, setTemplate] = useState<GoalTemplate | null>(null)
+  const [template, setTemplate] = useState<GoalPrefill | null>(null)
+  useEffect(() => {
+    const suggested = takeSuggestedGoal()
+    if (!suggested) return
+    setEditing(null)
+    setTemplate(suggested)
+    setWizardOpen(true)
+  }, [])
   // Every read on this page is keyed by user, workspace and environment and pinned to that scope,
   // so a switch never shows one workspace's goals, numbers or decisions in another.
   const { identity, signedInAs, loading: signingIn } = useApprovalWorkspace()
@@ -217,7 +225,7 @@ export default function GoalsPage() {
     void mutate()
   }, [mutate])
 
-  function openNew(next: GoalTemplate | null = null) {
+  function openNew(next: GoalPrefill | null = null) {
     setEditing(null)
     setTemplate(next)
     setWizardOpen(true)

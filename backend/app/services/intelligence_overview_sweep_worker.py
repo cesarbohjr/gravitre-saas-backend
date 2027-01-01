@@ -1,14 +1,14 @@
-"""Durable tenant-isolated, read-only initial intelligence sweep worker.
+"""Durable tenant-isolated, read-only intelligence sweep worker.
 
-This first stage inspects *verified integration telemetry*, not CRM financial
-or customer records. Unsupported historical reads are reported as limitations,
-never manufactured as business conclusions. No tool invokes or writes to apps.
+It looks at how the connected apps are used, then reads their records through governed reads and writes the
+business briefing (``business_assessment``). What couldn't be read is named. Nothing is written to an app.
 """
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
 import os
+from time import monotonic
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -115,6 +115,27 @@ def assessment_for_org(client: Any, org_id: str) -> dict[str, Any]:
     }
 
 
+def briefing_for_org(client: Any, settings: Settings, org_id: str, sweep_id: str, *, started: float | None = None) -> dict[str, Any]:
+    """The briefing from the apps' own records. Progress is saved as each app is read, so the page shows what is happening."""
+    from app.services.business_assessment import assess
+    from app.services.business_assessment_reads import read_business
+
+    def on_read(label: str, done: int, total: int) -> None:
+        try:
+            (client.table("intelligence_overview_sweeps").update({"results": {"progress": {"reading": label, "done": done, "total": total}}})
+             .eq("org_id", org_id).eq("id", sweep_id).eq("status", "running").execute())
+        except Exception:
+            pass  # Only the progress line is lost.
+
+    unread: list[str] = []
+    connected = load_connected_connectors(client, org_id, unread)
+    if unread:
+        raise RuntimeError("connected apps could not be read")
+    now = datetime.now(timezone.utc)
+    readings, not_supported = read_business(client, org_id, connected, settings, now=now, on_read=on_read, started=started)
+    return assess(readings, now=now, not_supported=not_supported)
+
+
 def _settle_completed_sweep(client: Any, org_id: str, sweep_id: str) -> None:
     """Conservative consumption: completed, partial and attempted failures all count.
 
@@ -145,11 +166,15 @@ def process_queued_sweep(client: Any, row: dict[str, Any], settings: Settings | 
              .eq("status", "queued").execute())
     if not claim.data:
         return {"id": sweep_id, "status": "already_claimed"}
+    started = monotonic()
     try:
         syncs = sync_supported_knowledge_sources(client, settings or get_settings(), org_id) if settings is not None else []
         results = assessment_for_org(client, org_id)
         results["knowledge_syncs"] = syncs
-        update = {"status": "partial", "results": results, "completed_at": _sweep_utc_timestamp()}
+        if settings is not None:
+            results["briefing"] = briefing_for_org(client, settings, org_id, sweep_id, started=started)
+        status = "completed" if (results.get("briefing") or {}).get("complete") else "partial"
+        update = {"status": status, "results": results, "completed_at": _sweep_utc_timestamp()}
         completed = (client.table("intelligence_overview_sweeps").update(update)
          .eq("org_id", org_id).eq("id", sweep_id).eq("status", "running").execute())
         if not completed.data:
@@ -158,7 +183,7 @@ def process_queued_sweep(client: Any, row: dict[str, Any], settings: Settings | 
             _settle_completed_sweep(client, org_id, sweep_id)
         except Exception:
             pass  # Keep reserved; recovery reconciles without rerunning work.
-        return {"id": sweep_id, "status": "partial", "analysis_type": "integration_telemetry_only"}
+        return {"id": sweep_id, "status": status, "analysis_type": "integration_telemetry_only"}
     except Exception:
         # Never log raw provider records or internal exception details.
         (client.table("intelligence_overview_sweeps")

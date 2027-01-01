@@ -131,7 +131,7 @@ def test_load_connected_connectors_uses_real_columns():
     assert by_vendor["hubspot"]["executable"] is True
     assert by_vendor["hubspot"]["label"] == "HubSpot Prod"
     assert by_vendor["slack"]["executable"] is False
-    connectors.select.assert_called_with("id,name,type,vendor,status")
+    connectors.select.assert_called_with("id,name,type,vendor,status,environment")
     connectors.is_.assert_called_with("deleted_at", "null")
 
 

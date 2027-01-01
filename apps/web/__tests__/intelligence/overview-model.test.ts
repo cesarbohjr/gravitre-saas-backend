@@ -125,12 +125,12 @@ describe("what an analysis says when it ends", () => {
       analysisSummary({ insights: 2, recommendations: 1, unchecked: ["forecasts", "approvals", "forecasts"], workflows: { total: 4, failed: 2 }, deeper: "failed" }).text,
     ).toBe(
       "Only part of the analysis finished. Gravitre couldn't check forecasts, approvals and 2 of 4 workflows, so something may be missing. " +
-        "It found 2 new insights and 1 new recommendation, marked New below. The deeper sweep couldn't be queued.",
+        "It found 2 new insights and 1 new recommendation, marked New below. The business briefing couldn't be started.",
     )
   })
 
   it("doesn't call a sweep that is off or has no apps a failure", () => {
     for (const deeper of ["off", "no-apps"] as const) expect(analysisSummary({ ...nothing, deeper })).toEqual(analysisSummary(nothing))
-    expect(analysisSummary({ ...nothing, deeper: "queued" }).text).toMatch(/is queued/)
+    expect(analysisSummary({ ...nothing, deeper: "queued" }).text).toMatch(/briefing is being written/)
   })
 })

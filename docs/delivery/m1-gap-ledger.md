@@ -6295,3 +6295,64 @@ Limits:
 - Each strategic plan has the same four steps.
 - A voice run that isn't confirmed yet holds its own writes, and there a plan from dropped context can still be saved once the run is confirmed.
 - Sources slower than 2.5 seconds are named as not read.
+
+### Analyze my business: how it will be scored, 1 January 2027
+
+These criteria were written after the first version of the code and its first tests, and before any scoring. They apply to labelled synthetic companies only. Meeting them is not proof with real customers' data, and the Master Plan item stays OPEN until an independent reviewer has scored every row.
+
+| # | What is scored | Met when |
+|---|---|---|
+| A1 | Right figures | Every figure equals the one worked out by hand from the fixture's records, in the record's own currency. Currencies are never added together, and two apps' figures are never added together. None may be wrong |
+| A2 | Right findings | Each planted problem is found, and no finding appears that wasn't planted: finance-heavy, marketing-heavy, operations-heavy, engineering-heavy, sales-heavy and mixed companies |
+| A3 | No department is favoured | The first finding of each single-department company is that department's own planted problem |
+| A4 | Says what it couldn't check | A failed, signed-out, partly read or unsupported app is named. The analysis is then marked partial, and no trend is made from a list that stopped early |
+| A5 | No false all-clear | A new or empty workspace gets no findings and isn't called healthy |
+| A6 | Records behind it | Each finding links to figures with value, unit, period, source, meaning and time read, and shows up to five of its records |
+| A7 | What the evidence allows | Each finding is labelled as observed. A change in two things at once is never called a cause. Hiring data never says anything about a person |
+| A8 | Next step | Each recommendation says why it is placed there and why it matters, and leaving everything as it is stays a choice. One with a measurable start can be opened as a Goal, which still needs the usual review and approval |
+| A9 | Access | Only owners and admins see customers, invoices and deals. Nothing of another workspace, another environment or a removed app is read |
+| A10 | Nothing is changed | No write reaches a connected app, and each read is in the audit history |
+| A11 | Asked twice | A second request while one is running doesn't start or charge for another. A failed one can be asked for again |
+| A12 | Progress | The page names the app being read, and doesn't say finished before the briefing is saved |
+| A13 | Time | The local run with three stand-in apps ends within 30 seconds of being picked up. At most ten pages and 1,000 records are asked of each app, and the whole analysis stops starting new reads after 15 minutes |
+| A14 | Cost | No model is called, and no more than one analysis is counted for each request |
+
+A13 first said five pages. It was corrected to ten on 1 January 2027, before any scoring, because five pages of 100 could never reach the 1,000 records it also promised. A source that answers 100 at a time now reaches 1,000.
+
+#### What was built, and what the review found
+
+`backend/app/services/business_assessment.py` (the rules), `business_assessment_reads.py` (the reads, through the existing governed tools), the existing overview analysis worker and page route, and the briefing card on the Intelligence page. It extends the existing analysis: no new engine, planner, queue or store.
+
+Apps read: HubSpot, Salesforce, Pipedrive, Stripe, QuickBooks, Zendesk, Freshservice, PagerDuty, Jira, Google Ads and Greenhouse, with Gravitre's own workflow runs and the customer messages already kept. Other connected apps are named as not read.
+
+Independent reviews 246 to 249 (AI reviewer started by this session, which wrote none of the code): 246 HOLD with eight blockers, 247 HOLD with two, 248 HOLD with one, 249 ACCEPT. The first version was wrong in ways its own tests hid, because their made-up answers had the same wrong shape as the code:
+
+- QuickBooks and Jira always read as empty and complete. Salesforce amounts in different currencies were added together.
+- An answer in an unknown form counted as an app with nothing in it. A second, signed-out account was never mentioned.
+- "More work is opened than finished", "won less" and "billed less" could each be said when they weren't true.
+- Older open Freshservice tickets were left out without saying so.
+- A removed app's customer messages could stay in an earlier briefing.
+
+The tests now replace only each provider's own answer. Everything after it is the real tool function.
+
+| Check | Result |
+|---|---|
+| Briefing tests | 71 passed |
+| Related backend tests | 2,404 passed, then 98 briefing and overview tests after the last fix |
+| Full local stack, briefing section, final code | 7 of 7: own figures, one analysis for two requests, progress, no writes or model calls, audit rows for each read, a failed app named, owners and admins only |
+| Full local stack, every event, knowledge, citation, briefing and audit section, final code | 96 of 96. Two earlier runs stopped after 76 at the citation page: the local website had shut down, then took over 90 seconds to build a page for the first time. No product code changed between the three |
+| `test_existing_ingestion_interlock.py` run straight after `tests/connectors` | 1 failed. It fails the same way at `1e290165`, before this work, and passes in the normal order |
+
+Limits:
+
+- Synthetic companies and stand-in apps only. Nothing was read from a real account.
+- The worker stays off by default (`INTELLIGENCE_OVERVIEW_SWEEP_WORKER_ENABLED`). While it is off, a request is refused and not counted.
+- Freshservice's list can't give every open ticket, so those figures cover tickets changed in the last 60 days and say so.
+- Messages are normally kept without saying which account they came from. They count while that app is in use. With two accounts of one app and only one in use, a message from the other may be quoted.
+- When an app is disconnected, its records are hidden from the earlier briefing but stay in the saved analysis. Whether to delete them is an owner decision.
+- An analysis that read nothing still counts as used. That is an owner decision too.
+- No notice is sent when a briefing is ready. The redesigned screens are drafts awaiting the owner's approval.
+
+Status: IMPLEMENTED and TESTED on synthetic data. A1 to A14 are not yet scored, and the Master Plan item stays OPEN.
+
+Hosted checks on the commit before this work, `17283958` (tree `884a10fe`), all passed: complete backend 53195739974, startup 53195739946, static 53195739945, web 53195739935, accessibility 53195739939.

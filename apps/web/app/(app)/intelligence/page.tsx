@@ -57,6 +57,7 @@ import {
   type SweepStep,
   type SweepView,
 } from "@/components/intelligence/overview/overview-sections"
+import { BusinessBriefingCard, briefingUnderWay } from "@/components/intelligence/overview/business-briefing"
 import { IntelligenceShell } from "@/components/intelligence/shell"
 import {
   DropdownMenu,
@@ -216,7 +217,12 @@ function IntelligenceCenterInner() {
   const { data: overview, mutate: mutateOverview } = useSWR(
     enabled ? ["intelligence/overview/contract", orgId] : null,
     () => intelligenceApi.overview(),
-    { revalidateOnFocus: false, shouldRetryOnError: false },
+    {
+      revalidateOnFocus: false,
+      shouldRetryOnError: false,
+      // While a briefing is being written, the page follows it app by app.
+      refreshInterval: (latest) => (briefingUnderWay(latest?.latest_sweep) ? 4_000 : 0),
+    },
   )
   const { data: heuristics, mutate: mutateHeuristics } = useSWR(
     enabled ? ["intelligence/overview/heuristics", orgId] : null,
@@ -447,7 +453,7 @@ function IntelligenceCenterInner() {
     if (sweep.status === "running") return
     const before = findingKeys(feed)
     // Every stage below runs for real; the banner shows each one as it finishes.
-    const names = ["Workflows", "Latest activity", "Forecasts", "Suggestions", ...(isAdmin ? ["Deeper sweep"] : [])]
+    const names = ["Workflows", "Latest activity", "Forecasts", "Suggestions", ...(isAdmin ? ["Briefing requested"] : [])]
     const ended = new Map<string, "done" | "failed" | "skipped">()
     const show = () =>
       setSweep({
@@ -481,9 +487,10 @@ function IntelligenceCenterInner() {
           await intelligenceApi.requestOverviewSweep()
         } catch (err) {
           const status = err instanceof ApiError ? err.status : null
-          state = status === 429 ? "limit" : status === 503 ? "off" : status === 409 ? "no-apps" : "failed"
+          const spent = status === 429 || (status === 402 && err instanceof Error && /quota/i.test(err.message))
+          state = spent ? "limit" : status === 503 ? "off" : status === 409 ? "no-apps" : "failed"
         }
-        ended.set("Deeper sweep", state === "queued" ? "done" : state === "failed" ? "failed" : "skipped")
+        ended.set("Briefing requested", state === "queued" ? "done" : state === "failed" ? "failed" : "skipped")
         show()
         return state
       }
@@ -672,7 +679,11 @@ function IntelligenceCenterInner() {
                 className="sw-hbtn"
                 onClick={() => void analyzeBusiness()}
                 disabled={running || !enabled}
-                title="Checks what Gravitre already has from your apps, agents and workflows, using only data you are allowed to see. It doesn't fetch new data from your apps."
+                title={
+                  isAdmin
+                    ? "Reads deals, invoices, tickets, incidents, ads and open roles from your connected apps, and writes a briefing. Nothing in your apps is changed."
+                    : "Checks what Gravitre already has from your apps, agents and workflows, using only data you are allowed to see. It doesn't fetch new data from your apps."
+                }
               >
                 <Ico d={PATHS.spark} size={16} />
                 {running
@@ -698,6 +709,7 @@ function IntelligenceCenterInner() {
                 loading={(connectorsLoading && !connectors) || snapshotLoading}
                 href={APP_ROUTES.connectors}
               />
+              {isAdmin ? <BusinessBriefingCard briefing={overview?.briefing ?? null} sweep={overview?.latest_sweep ?? null} /> : null}
               <AtAGlance
                 cards={glance}
                 loading={(roiLoading && !roi) || snapshotLoading}

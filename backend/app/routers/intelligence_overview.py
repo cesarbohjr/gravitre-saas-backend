@@ -13,7 +13,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.dependencies import get_org_context, get_environment_context, require_admin, require_org_member
+from app.auth.platform_admin import is_org_admin_role
 from app.config import Settings, get_settings
+from app.services.business_assessment import without_removed_apps
+from app.services.business_assessment_reads import apps_in_use
 from app.services.intelligence_overview_policy import CAN_TURN_OFF
 from app.services.intelligence_router import CAPABILITY_NAMES
 from app.services.intelligence_overview_readiness import score_readiness
@@ -61,6 +64,24 @@ def _db(settings: Settings):
     return get_supabase_client(settings)
 
 
+def _briefing(rows: list[dict], role: str, connections: list[dict]) -> dict | None:
+    """The last finished briefing. It names customers, invoices and deals, so only owners and admins get it.
+
+    An app removed or switched off since then is taken out of it.
+    """
+    if not is_org_admin_role(role):
+        return None
+    for row in rows:
+        found = (row.get("results") or {}).get("briefing")
+        if found and row.get("status") in {"completed", "partial"}:
+            return {**without_removed_apps(found, apps_in_use(connections)), "sweep_id": row.get("id")}
+    return None
+
+
+def _without_briefing(row: dict | None) -> dict | None:
+    return row and {**row, "results": {k: v for k, v in (row.get("results") or {}).items() if k != "briefing"}}
+
+
 def _profile(client, org_id: str) -> dict:
     result = client.table("intelligence_overview_profiles").select("capabilities,updated_at").eq("org_id", org_id).limit(1).execute()
     return (result.data or [{}])[0]
@@ -87,7 +108,7 @@ def _settings(raw: dict) -> dict:
 @router.get("")
 def overview(
     org_id: Annotated[str, Depends(get_org_context)],
-    _member: Annotated[tuple, Depends(require_org_member)],
+    member: Annotated[tuple, Depends(require_org_member)],
     settings: Settings = Depends(get_settings),
 ) -> dict:
     client = _db(settings)
@@ -108,7 +129,7 @@ def overview(
     latest = (
         client.table("intelligence_overview_sweeps")
         .select("id,status,created_at,started_at,completed_at,error_code,results")
-        .eq("org_id", org_id).order("created_at", desc=True).limit(1).execute()
+        .eq("org_id", org_id).order("created_at", desc=True).limit(5).execute()
     )
     return {
         "schema_version": "intelligence_overview_v1",
@@ -120,7 +141,8 @@ def overview(
         "recommendations": ((latest.data or [{}])[0].get("results") or {}).get("recommendations") or cards.get("recommendations") or [],
         "actions": ((latest.data or [{}])[0].get("results") or {}).get("actions", []),
         "outcomes": ((latest.data or [{}])[0].get("results") or {}).get("outcomes", []),
-        "latest_sweep": (latest.data or [None])[0],
+        "latest_sweep": _without_briefing((latest.data or [None])[0]),
+        "briefing": _briefing(latest.data or [], member[2] if len(member) > 2 else "", connections) if apps_known else None,
         "advisory_only": True,
         "data_limitations": ["Cross-connector historical analysis has not been certified.",
                              "No business-wide health score is inferred from connector count."],
@@ -181,7 +203,7 @@ def request_sweep(
                       "intelligence_overview_sweep", str(sweep["id"]),
                       metadata={"vendors_requested": vendors, "execution_started": False})
     return {"sweep": sweep, "started": False, "orchestrator_enabled": False,
-            "message": "Queued for limited integration telemetry assessment; historical business-data analysis is not yet available."}
+            "message": "Queued. Gravitre will read your connected apps' records and write a briefing. Nothing in your apps is changed."}
 
 
 @router.get("/sweeps/{sweep_id}")
@@ -196,7 +218,8 @@ def sweep_status(
               .eq("org_id", org_id).eq("id", sweep_id).limit(1).execute())
     if not result.data:
         raise HTTPException(status_code=404, detail="Sweep not found")
-    return {"sweep": result.data[0], "orchestrator_enabled": False}
+    return {"sweep": _without_briefing(result.data[0]),  # The overview gives the briefing, to the people who may see it.
+            "orchestrator_enabled": False}
 
 
 @router.get("/action-candidates")

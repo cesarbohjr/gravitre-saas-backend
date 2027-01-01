@@ -239,7 +239,7 @@ def load_connected_connectors(client: Any, org_id: str, unavailable: list[str] |
     try:
         result = (
             client.table("connectors")
-            .select("id,name,type,vendor,status")
+            .select("id,name,type,vendor,status,environment")
             .eq("org_id", org_id)
             .is_("deleted_at", "null")
             .execute()
@@ -264,6 +264,7 @@ def load_connected_connectors(client: Any, org_id: str, unavailable: list[str] |
                 "vendor": vendor,
                 "label": label,
                 "status": status or "disconnected",
+                "environment": row.get("environment"),
                 "connected": True,
                 "executable": executable,
             }

@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import __main__ as j
@@ -225,6 +225,7 @@ def events(stack) -> None:
     manual(case, result, stack.env)
     limited_there(case, result, stack.env)
     departments(case, result, stack.env)
+    briefing(case, result)
     who_did_what(case, result)
 
 
@@ -1017,6 +1018,75 @@ def departments(case: dict, result: dict, env: dict) -> None:
     seen["gone"] = {"read": read(), **{n: from_notes(case, people[n], does[n][0]) for n in ("Marketing", "Operations", "Customer Success")}, "owner": finds(who)}
     j.check("what_is_put_in_the_trash_or_deleted_there_is_no_longer_answered_from", all(does[n][1] not in json.dumps(seen["gone"][n]) for n in ("Marketing", "Operations", "Customer Success"))
             and seen["gone"]["owner"] == ["Finance", "Sales", "Engineering and IT", "HR"], seen["gone"])
+
+
+def briefing(case: dict, result: dict) -> None:
+    """Analyze my business: asked for as the button asks, worked through by the server's own worker over three apps, and read by an owner and a member."""
+    who, org = case["requester"], case["org"]
+    member = j.person("plain")
+    put("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, 'member')", org, member["id"])
+    day = lambda n: (datetime.now(timezone.utc) + timedelta(days=n)).isoformat()  # noqa: E731
+    for app, config, secrets in (("salesforce", {}, {"oauth_tokens": json.dumps({"access_token": "synthetic", "instance_url": f"{j.STUB}/salesforce", "expires_at": int(time.time()) + 86400})}),
+                                 ("zendesk", {"subdomain": "synthetic"}, {"email": "desk@example.test", "api_token": "synthetic"})):
+        if not (link := next((r["id"] for r in j.rows("SELECT id::text FROM connectors WHERE org_id=%s AND type=%s", org, app)), None)):
+            link = str(uuid4())
+            put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, %s, %s, 'inactive', 'production', %s)", link, org, app, app, json.dumps(config))
+        for key, value in secrets.items():
+            j.call("POST", f"/api/connectors/{link}/secrets", who, org=org, body={"key_name": key, "value": value})
+        put("UPDATE connectors SET status='active' WHERE id=%s", link)
+    deal = lambda n, amount, close, won=None: {"id": n, "properties": {"dealname": f"Deal {n}", "amount": amount, "deal_currency_code": "USD", "closedate": day(close),  # noqa: E731
+                                                                         "hs_is_closed": str(won is not None).lower(), "hs_is_closed_won": str(won is True).lower()}}
+    company = {"hubspot": [deal("1", "50000", -20), deal("2", "30000", 20), *(deal(f"3{n}", "1000", -40, True) for n in range(5)), deal("40", "1000", -5, True)],
+               "salesforce": [{"Id": "006A", "Name": "Acme renewal", "Amount": 20000, "CloseDate": day(25)[:10], "IsClosed": False, "IsWon": False, "Account": {"Name": "Acme"}}],
+               "zendesk": [{"id": n, "subject": "Cannot log in" if n < 6 else f"About {chr(97 + n) * 3}", "created_at": day(-1 - n), "status": "open" if n < 3 else "solved"} for n in range(14)]}
+    app = lambda **there: j.http.post(f"{j.STUB}/_m2/business", json={**company, "down": [], "slow": 0, **there})  # noqa: E731
+    ask = lambda person: j.call("POST", "/api/intelligence/overview/sweeps", person, org=org, body={}, ok=None)  # noqa: E731
+    charged = lambda: j.rows("SELECT count(*) AS n, coalesce(sum(units), 0)::int AS units FROM intelligence_sweep_usage_ledger WHERE org_id=%s", org)[0]  # noqa: E731
+    writes = lambda: [len(j.http.get(f"{j.STUB}/{a}/_state").json()["sent"]) for a in ("hubspot", "salesforce")]  # noqa: E731
+    models = lambda: len(j.http.get(f"{j.STUB}/_m2/state").json()["model"])  # noqa: E731
+
+    def analysed(**there) -> dict:
+        app(**there)
+        before = [charged(), writes(), models()]
+        first, again = ask(who), ask(who)
+        sweep, seen, started = first.json()["sweep"]["id"], [], None
+        end = time.time() + 150
+        while time.time() < end:
+            now = j.call("GET", f"/api/intelligence/overview/sweeps/{sweep}", who, org=org).json()["sweep"]
+            reading = ((now.get("results") or {}).get("progress") or {}).get("reading")
+            if now["status"] == "running":
+                started = started or time.time()
+            if reading and reading not in seen:
+                seen.append(reading)
+            if now["status"] not in ("queued", "running"):
+                break
+            time.sleep(0.1)
+        return {"codes": [first.status_code, again.status_code], "same": again.json()["sweep"]["id"] == sweep, "status": now["status"], "reading": seen, "seconds": round(time.time() - (started or time.time()), 1),
+                "before": before, "after": [charged(), writes(), models()], "asked": j.http.get(f"{j.STUB}/_m2/business").json()["asked"],
+                "briefing": j.call("GET", "/api/intelligence/overview", who, org=org).json()["briefing"], "id": sweep}
+
+    seen = result["briefing"] = {"whole": analysed(slow=0.5), "zendesk_down": analysed(down=["zendesk"]), "member_asks": ask(member).status_code}
+    page = j.call("GET", "/api/intelligence/overview", member, org=org).json()
+    seen["member_sees"] = [page["briefing"], page["latest_sweep"]["status"], "Acme" in json.dumps(page) or "Deal 1" in json.dumps(page),
+                           "briefing" in j.call("GET", f"/api/intelligence/overview/sweeps/{seen['whole']['id']}", member, org=org).json()["sweep"]["results"]]
+    seen["stranger"] = j.call("GET", "/api/intelligence/overview", j.person("outside"), org=org, ok=None).status_code
+    seen["audit"] = j.rows("SELECT action, count(*) AS n FROM audit_logs WHERE org_id=%s AND created_at > now() - interval '5 minutes' AND action LIKE ANY (ARRAY['%%read%%', '%%sweep%%', '%%tool%%', '%%connector%%']) GROUP BY 1", org)
+    whole, down = seen["whole"], seen["zendesk_down"]
+    figures = {m["id"]: m["value"] for m in whole["briefing"]["metrics"] if m["app"] in company}
+    j.check("the_briefing_has_the_apps_own_figures_and_keeps_two_apps_apart", figures.get("hubspot:open_pipeline") == 80000 and figures.get("salesforce:open_pipeline") == 20000
+            and figures.get("hubspot:won") == 1000 and figures.get("zendesk:new_tickets") == 14 and 100000 not in figures.values()
+            and {"hubspot:late_deals", "hubspot:won", "hubspot:open_pipeline_differs", "zendesk:same_subject"} <= {f["id"] for f in whole["briefing"]["findings"]}, seen)
+    j.check("asking_twice_starts_and_counts_one_analysis", all(x["codes"] == [202, 202] and x["same"] and x["after"][0]["n"] - x["before"][0]["n"] == 1 for x in (whole, down)), seen)
+    j.check("the_analysis_says_which_app_it_reads_and_ends_in_time", {"HubSpot", "Salesforce", "Zendesk"} <= set(whole["reading"]) and whole["seconds"] < 30, whole)
+    j.check("nothing_is_changed_in_an_app_and_no_model_is_called", all(x["before"][1:] == x["after"][1:] for x in (whole, down))
+            and {m for _, m, path in whole["asked"] if "/search" not in path} == {"GET"}, seen)
+    audit = {x["action"]: x["n"] for x in seen["audit"]}
+    j.check("every_read_leaves_a_record_of_being_asked_and_how_it_ended", audit.get("tool.invoke.requested", 0) >= 6 and audit.get("tool.invoke.failed", 0) >= 1
+            and audit["tool.invoke.requested"] == audit.get("tool.invoke.completed", 0) + audit.get("tool.invoke.failed", 0), seen)
+    j.check("an_app_that_does_not_answer_is_named_and_the_rest_still_count", down["status"] == "partial" and any("Zendesk" in line and "incomplete" in line for line in down["briefing"]["summary"])
+            and not any(m["app"] == "zendesk" for m in down["briefing"]["metrics"]) and any(m["app"] == "hubspot" for m in down["briefing"]["metrics"]), down)
+    j.check("only_owners_and_admins_see_the_briefing", seen["member_asks"] == 403 and seen["member_sees"] == [None, "partial", False, False] and seen["stranger"] == 403, seen)
+    app(hubspot=[], salesforce=[], zendesk=[])
 
 
 def refreshed(case: dict, result: dict, env: dict) -> None:

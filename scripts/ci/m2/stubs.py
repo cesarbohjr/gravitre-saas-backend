@@ -69,6 +69,8 @@ WIKI: dict = {"limited": ["f1"], "down": False, "pages": {"1": ["Delivery hours"
 NOTION: dict = {"gone": [], "lists": {"d1": ["n2"]}, "pages": {"n1": ["Spring campaign", "Fuchsia banners run for two weeks"], "n2": ["Loading bay", "Ochre trolleys return by the east door"]}}
 TICKETS: dict = {"gone": {}, "solved": {"501": ["Parcel arrived open", "Crimson seals mean the parcel was opened and may be sent back free"]}}
 SINCE = datetime.now(timezone.utc).isoformat()
+# What a whole company's apps answer when everything is asked for: deals, opportunities, tickets. "down": the ones that don't answer.
+BUSINESS: dict = {"hubspot": [], "salesforce": [], "zendesk": [], "down": [], "slow": 0, "asked": []}
 SOBJECT = "/salesforce/services/data/v59.0/sobjects/Opportunity"
 
 
@@ -209,6 +211,12 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {"held": HOLD["engaged"].is_set(), "reading": HOLD["reading"].is_set(), "writes": len(STATE.writes), "applied_at": TIMES,
                                     "asked": ASKED, "fault": {"mode": FAULT["mode"], "seen": FAULT["seen"]},
                                     "model": MODEL, "apps": APPS, "pace": PACE})
+        if url.path == "/_m2/business":
+            return self.reply(200, BUSINESS)
+        if url.path == "/salesforce/services/data/v59.0/query":
+            return self.business("salesforce", {"done": True, "totalSize": len(BUSINESS["salesforce"]), "records": BUSINESS["salesforce"]})
+        if url.path == "/zendesk/api/v2/tickets.json":
+            return self.business("zendesk", {"tickets": BUSINESS["zendesk"], "next_page": None})
         if url.path == "/hubspot/_state":
             return self.reply(200, CRM)
         if url.path == "/hubspot/crm/v3/properties/deals":
@@ -261,6 +269,11 @@ class Model(BaseHTTPRequestHandler):
             one = next((n for n in shown if n["id"] == kind[2]), None)
             return self.reply(200, one) if one else self.reply(404, {"category": "OBJECT_NOT_FOUND"})
         return self.reply(404, {})
+
+    def business(self, app: str, answer: dict) -> None:
+        BUSINESS["asked"].append([app, self.command, self.path])
+        time.sleep(BUSINESS["slow"])
+        return self.reply(503, {}) if app in BUSINESS["down"] else self.reply(200, answer)
 
     def do_PATCH(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -319,6 +332,11 @@ class Model(BaseHTTPRequestHandler):
             CRM["down"] = bool(body.get("down"))
             CRM["notes"] = [{**n, "archived": n["id"] in body["archived"]} for n in CRM["notes"] if n["id"] not in body["deleted"]]
             return self.reply(200, {})
+        if self.path == "/_m2/business":
+            BUSINESS.update(body, asked=[])
+            return self.reply(200, {})
+        if self.path == "/hubspot/crm/v3/objects/deals/search" and (BUSINESS["hubspot"] or BUSINESS["down"]):
+            return self.business("hubspot", {"total": len(BUSINESS["hubspot"]), "results": BUSINESS["hubspot"]})
         if re.fullmatch(r"/hubspot/crm/v3/objects/\w+/search", self.path):
             found = [n for n in CRM["notes"] if not n.get("archived")] if "/notes/" in self.path else []
             return self.reply(200, {"total": len(found), "results": found})

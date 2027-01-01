@@ -214,7 +214,8 @@ class Stack:
                **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic",
                    "SALESFORCE_CLIENT_ID": "synthetic", "SALESFORCE_CLIENT_SECRET": "synthetic", "CONFLUENCE_CLIENT_ID": "synthetic", "CONFLUENCE_CLIENT_SECRET": "synthetic",
                    # Off and on trial by default. On here only, to see a deletion in the app reach search.
-                   "SOURCE_DELETION_PROPAGATION_ENABLED": "true", "SOURCE_PURGE_DRY_RUN": "false"} if sys.argv[1] == "events" else {}),
+                   "SOURCE_DELETION_PROPAGATION_ENABLED": "true", "SOURCE_PURGE_DRY_RUN": "false",
+                   "INTELLIGENCE_OVERVIEW_SWEEP_WORKER_ENABLED": "1"} if sys.argv[1] == "events" else {}),
                # So an operator's notice comes in seconds. No address is set, so nothing is emailed.
                **({"OPERATOR_ALERT_INTERVAL_SECONDS": "5"} if sys.argv[1] == "servers" else {}),
                "TIKTOKEN_CACHE_DIR": os.environ.get("TIKTOKEN_CACHE_DIR", ""),

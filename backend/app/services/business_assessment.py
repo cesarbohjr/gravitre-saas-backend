@@ -1,0 +1,577 @@
+"""Analyze my business: what the connected apps' own records say about each part of the company.
+
+Works only on records already read (``business_assessment_reads``). No model, no estimates, no overall score.
+A figure covers one app: two CRMs are compared, never added. What wasn't read is named, never counted as zero.
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from statistics import median
+from typing import Any
+
+WINDOW_DAYS = 30
+AREAS = {
+    "sales": "Sales", "finance": "Finance", "marketing": "Marketing", "customers": "Customer service",
+    "operations": "Operations", "engineering": "Engineering and IT", "people": "People",
+}
+MAX_RECORDS_SHOWN = 5
+MIN_FOR_A_TREND = 5  # Fewer than this in both periods is chance, not a trend.
+MIN_CHANGE = 0.2
+
+
+@dataclass
+class Reading:
+    """One app's records of one kind. ``rows`` is None when they couldn't be read."""
+    app: str
+    label: str
+    area: str
+    kind: str
+    rows: list[dict[str, Any]] | None
+    complete: bool = True
+    reason: str | None = None
+    read_at: str | None = None
+    newest_first: bool = False
+    old_open_known: bool = True
+    connector: str | list[str] | None = None  # For messages, every account they came from, or "app:hubspot" when only the app is known.
+
+    @property
+    def whole(self) -> bool:
+        return self.complete and self.old_open_known
+
+
+@dataclass
+class _Work:
+    now: datetime
+    metrics: list[dict[str, Any]] = field(default_factory=list)
+    findings: list[dict[str, Any]] = field(default_factory=list)
+
+    def metric(self, r: Reading, key: str, label: str, value: float | None, unit: str, meaning: str, *,
+               before: float | None = None, good: str | None = None, currency: str | None = None,
+               period: str = f"Last {WINDOW_DAYS} days", sample: int | None = None, part: bool = False) -> dict[str, Any]:
+        """``good`` is the direction that is good for the business, or None when it's neither."""
+        before = before if r.complete else None
+        change = None
+        enough = sample is None or sample >= MIN_FOR_A_TREND
+        if value is not None and before and enough:
+            change = round((value - before) / abs(before), 3)
+        moved = None if change is None else "steady" if abs(change) < MIN_CHANGE else "up" if change > 0 else "down"
+        row = {
+            "id": f"{r.app}:{key}", "key": key, "area": r.area, "label": label, "value": value, "unit": unit,
+            "currency": currency, "period": period, "before": before, "change": change, "direction": moved,
+            "better": None if moved in (None, "steady") or good is None else moved == good,
+            "meaning": meaning, "source": r.label, "app": r.app, "records_read": len(r.rows or []),
+            "confidence": "measured" if r.complete and not part else "partial", "as_of": r.read_at,
+        }
+        self.metrics.append(row)
+        return row
+
+    def finding(self, r: Reading, key: str, kind: str, title: str, detail: str, why: str, *, metrics: list[dict[str, Any]],
+                records: list[dict[str, Any]] | None = None, urgency: int = 1, size: float | None = None,
+                basis: str = "observed", goal: dict[str, Any] | None = None, areas: list[str] | None = None,
+                sources: list[str] | None = None, part: bool = False) -> None:
+        records = records or []
+        self.findings.append({
+            "id": f"{r.app}:{key}", "area": r.area, "areas": areas or [r.area], "kind": kind, "title": title, "detail": detail,
+            "why": why, "basis": basis, "urgency": urgency, "size": size, "goal": goal,
+            "metrics": [m["id"] for m in metrics],
+            "records": [{k: row.get(k) for k in ("id", "name", "value", "date", "href") if row.get(k) is not None and (k != "href" or _safe_link(row[k]))}
+                        for row in records[:MAX_RECORDS_SHOWN]],
+            "record_count": len(records), "sources": sources or [r.label],
+            "confidence": "measured" if r.complete and not part else "partial",
+        })
+
+
+def _safe_link(value: Any) -> bool:
+    """A record's link is the app's own text, so only a secure page or one of this workspace's runs is kept."""
+    return bool(re.fullmatch(r"https://[^\s\"'<>\\]+|/runs/[\w-]+", str(value)))
+
+
+def moment(value: Any) -> datetime | None:
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        if isinstance(value, (int, float)) or str(value).isdigit():
+            number = float(value)
+            return datetime.fromtimestamp(number / 1000 if number > 1e11 else number, tz=timezone.utc)
+        when = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00").replace("+0000", "+00:00"))
+    except (ValueError, OverflowError, OSError):
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def number(value: Any) -> float | None:
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def money(value: float, currency: str | None) -> str:
+    return f"{value:,.0f} {currency or ''}".strip()
+
+
+def count(n: int, one: str, many: str | None = None) -> str:
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
+def _periods(rows: list[dict[str, Any]], key: str, now: datetime) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    start, earlier = now - timedelta(days=WINDOW_DAYS), now - timedelta(days=2 * WINDOW_DAYS)
+    this = [r for r in rows if r.get(key) and start < r[key] <= now]
+    return this, [r for r in rows if r.get(key) and earlier < r[key] <= start]
+
+
+def _covers(r: Reading, key: str, now: datetime) -> bool:
+    """Whether the last period can be counted. A list that stopped early can't, unless it began with the newest and got that far."""
+    if r.complete:
+        return True
+    dates = [x[key] for x in r.rows or [] if x.get(key)]
+    return r.newest_first and bool(dates) and min(dates) <= now - timedelta(days=WINDOW_DAYS)
+
+
+def _past(due: datetime | None, now: datetime) -> bool:
+    """A day is over before something due that day is late."""
+    return due is not None and due.date() < now.date()
+
+
+def _main_currency(rows: list[dict[str, Any]]) -> tuple[str | None, list[dict[str, Any]], int]:
+    """The currency with the most records, its rows, and how many rows are in others. Nothing is converted."""
+    seen = Counter(r["currency"] for r in rows if r.get("amount") is not None and r.get("currency") is not None)
+    if not seen:
+        return None, [], 0
+    currency = sorted(seen, key=lambda c: (-seen[c], c))[0]
+    return currency, [r for r in rows if r.get("currency") == currency and r.get("amount") is not None], sum(seen.values()) - seen[currency]
+
+
+def _total(rows: list[dict[str, Any]]) -> float:
+    return round(sum(r["amount"] for r in rows), 2)
+
+
+def _shown(rows: list[dict[str, Any]], *, value: str | None = None, date: str = "due") -> list[dict[str, Any]]:
+    return [{"id": r.get("id"), "name": r.get("name"), "href": r.get("href"),
+             "value": money(r["amount"], r.get("currency")) if value == "amount" and r.get("amount") is not None else None,
+             "date": r[date].date().isoformat() if r.get(date) else None} for r in rows]
+
+
+def _unadded(n: int, what: str) -> str:
+    return f" Left out: {count(n, what)} without an amount or in other currencies, so it isn't compared with the days before." if n else ""
+
+
+def _deals(w: _Work, r: Reading) -> None:
+    rows = r.rows or []
+    open_rows = [d for d in rows if d["state"] == "open"]
+    currency, priced, elsewhere = _main_currency(open_rows)
+    unpriced = sum(d.get("amount") is None for d in open_rows)
+    left_out = "; ".join(t for t in (f"{unpriced} without an amount" if unpriced else "", f"{elsewhere} in other currencies" if elsewhere else "") if t)
+    w.metric(r, "open_pipeline", "Open deals", _total(priced) if priced else (None if open_rows else 0.0), "money",
+             "The amounts of deals still open, as recorded in the app." + (f" Left out: {left_out}." if left_out else ""),
+             currency=currency, period="Now")
+    late = sorted((d for d in open_rows if _past(d.get("due"), w.now)), key=lambda d: -(d.get("amount") or 0))
+    if late:
+        counted = [d for d in priced if _past(d.get("due"), w.now)]
+        value = _total(counted)
+        m = w.metric(r, "late_deals", "Deals past their close date", value, "money", "Open deals whose close date has gone by.",
+                     currency=currency, period="Now")
+        w.finding(r, "late_deals", "risk", f"{count(len(late), 'open deal')} {'is' if len(late) == 1 else 'are'} past the close date",
+                  (f"{money(value, currency)} of {money(_total(priced), currency)} in open deals." if counted else "None has an amount.")
+                  + (f" {len(late) - len(counted)} without an amount or in another currency {'is' if len(late) - len(counted) == 1 else 'are'} counted but not added up." if counted and len(late) > len(counted) else ""),
+                  "A forecast that counts them is too high until each one is updated or closed.",
+                  metrics=[m], records=_shown(late, value="amount"), urgency=2, size=value / (_total(priced) or 1),
+                  goal={"text": f"Update or close the {count(len(late), 'open deal')} past the close date in {r.label}",
+                        "baseline": len(late), "target": 0, "unit": "deals", "days": WINDOW_DAYS, "needs": [r.label]})
+    won, won_before = ([d for d in p if d["state"] == "won"] for p in _periods(rows, "closed", w.now))
+    lost, lost_before = ([d for d in p if d["state"] == "lost"] for p in _periods(rows, "closed", w.now))
+    closed = [*won, *won_before]
+    currency, priced_won, _ = _main_currency(closed)
+    unadded = len(closed) - len(priced_won)
+    if closed and currency is not None and _covers(r, "closed", w.now):
+        now_ids = {id(d) for d in won}
+        this, before = (_total([d for d in priced_won if (id(d) in now_ids) is keep]) for keep in (True, False))
+        m = w.metric(r, "won", "Won", this, "money", "The amounts of deals marked won." + _unadded(unadded, "deal"), before=None if unadded else before, good="up", currency=currency, sample=len(closed))
+        _moved(w, r, m, f"won less than the {WINDOW_DAYS} days before", f"won more than the {WINDOW_DAYS} days before",
+               "Fewer wins now usually show in revenue later.", records=_shown(sorted((d for d in priced_won if id(d) in now_ids), key=lambda d: -d["amount"]), value="amount", date="closed"))
+    decided, decided_before = len(won) + len(lost), len(won_before) + len(lost_before)
+    if decided >= MIN_FOR_A_TREND and _covers(r, "closed", w.now):
+        rate = round(len(won) / decided, 3)
+        w.metric(r, "win_rate", "Deals won of those decided", rate, "share", f"{len(won)} won and {len(lost)} lost.",
+                 before=round(len(won_before) / decided_before, 3) if decided_before >= MIN_FOR_A_TREND else None, good="up")
+
+
+def _invoices(w: _Work, r: Reading) -> None:
+    rows = r.rows or []
+    unpaid_all = [i for i in rows if i["state"] == "open" and (i.get("amount") or 0) > 0]
+    currency, unpaid, elsewhere = _main_currency(unpaid_all)
+    total = _total(unpaid) if unpaid else 0.0
+    w.metric(r, "unpaid", "Unpaid invoices", total, "money", "What customers still owe on sent invoices."
+             + (f" Left out: {elsewhere} in other currencies." if elsewhere else ""), currency=currency, period="Now")
+    currency, late, others = _main_currency([i for i in unpaid_all if _past(i.get("due"), w.now)])  # May differ from most unpaid ones.
+    overdue, unpaid = sorted(late, key=lambda i: -i["amount"]), [i for i in unpaid_all if i.get("currency") == currency]
+    total = _total(unpaid) if unpaid else 0.0
+    if overdue:
+        value = _total(overdue)
+        m = w.metric(r, "overdue", "Overdue invoices", value, "money", "Unpaid invoices whose due date has gone by.", currency=currency, period="Now")
+        oldest = min(i["due"] for i in overdue)
+        w.finding(r, "overdue", "risk", f"{money(value, currency)} is overdue",
+                  f"{count(len(overdue), 'invoice')} of {len(unpaid)} unpaid. The oldest was due {oldest.date().isoformat()}."
+                  + (f" {others} more in other currencies {'is' if others == 1 else 'are'} overdue too." if others else ""),
+                  "This is money already earned. Collecting it needs no new sale.", metrics=[m], records=_shown(overdue, value="amount"),
+                  urgency=3 if (w.now - oldest).days > 60 else 2, size=value / (total or 1),
+                  goal={"text": f"Collect the {money(value, currency)} overdue in {r.label}", "baseline": value, "target": 0,
+                        "unit": currency, "days": WINDOW_DAYS, "needs": [r.label]})
+    this, before = _periods(rows, "created", w.now)
+    currency, billed, unadded = _main_currency([*this, *before])
+    if billed and _covers(r, "created", w.now):
+        now_ids = {id(i) for i in this}
+        sums = [round(sum(i["total"] for i in billed if (id(i) in now_ids) is keep), 2) for keep in (True, False)]
+        m = w.metric(r, "billed", "Invoiced", sums[0], "money", "The total of invoices sent." + _unadded(unadded, "invoice"), before=None if unadded else sums[1], good="up", currency=currency, sample=len(billed))
+        _moved(w, r, m, f"billed less than the {WINDOW_DAYS} days before", f"billed more than the {WINDOW_DAYS} days before", "Billing leads the cash that comes in.")
+
+
+def _tickets(w: _Work, r: Reading) -> None:
+    rows = r.rows or []
+    who = "customers" if r.area == "customers" else "staff"
+    this, before = _periods(rows, "created", w.now)
+    new = w.metric(r, "new_tickets", "New tickets", len(this), "count", "Tickets created.", before=len(before), good="down",
+                   sample=len(this) + len(before)) if _covers(r, "created", w.now) else None
+    _moved(w, r, new, f"More {who} are asking for help", f"Fewer {who} are asking for help",
+           "A rise this size takes time from everything else the team does.", whole_title=True,
+           records=_shown(sorted(this, key=lambda t: t["created"], reverse=True), date="created"),
+           goal={"text": f"Bring new tickets in {r.label} back to {len(before)} in {WINDOW_DAYS} days", "baseline": len(this),
+                 "target": len(before), "unit": "tickets", "days": WINDOW_DAYS, "needs": [r.label]})
+    waiting = sorted((t for t in rows if t["state"] == "open" and t.get("created") and (w.now - t["created"]).days > 7), key=lambda t: t["created"])
+    opened = [t for t in rows if t["state"] == "open"]
+    part = not r.old_open_known
+    only = f" Only those changed in the last {2 * WINDOW_DAYS} days count." if part else ""
+    w.metric(r, "open_tickets", "Open tickets", len(opened), "count", f"Tickets not solved yet.{only}", period="Now", part=part)
+    if len(waiting) >= 3:
+        m = w.metric(r, "waiting_tickets", "Open for over a week", len(waiting), "count", f"Open tickets created more than 7 days ago.{only}", period="Now", part=part)
+        w.finding(r, "waiting_tickets", "risk", f"{count(len(waiting), 'ticket')} open for over a week",
+                  f"That's {len(waiting)} of {len(opened)} open. The oldest is from {waiting[0]['created'].date().isoformat()}.{only}",
+                  "Long waits are where people give up or complain.", metrics=[m], records=_shown(waiting, date="created"), urgency=2, part=part,
+                  size=len(waiting) / len(opened),
+                  goal={"text": f"Answer or solve the {count(len(waiting), 'ticket')} open for over a week in {r.label}", "baseline": len(waiting),
+                        "target": 0, "unit": "tickets", "days": WINDOW_DAYS, "needs": [r.label]})
+    subjects = Counter(_topic(t.get("name")) for t in this)
+    topic, times = next(((t, n) for t, n in subjects.most_common() if t), ("", 0))
+    if times >= 3 and times / len(this) >= 0.25:
+        same = [t for t in this if _topic(t.get("name")) == topic]
+        w.finding(r, "same_subject", "opportunity", f"{times} new tickets are about the same thing", f"Their subjects read like “{same[0]['name']}”.",
+                  "Fixing the cause once saves answering it each time.", metrics=[m for m in (new,) if m], records=_shown(same, date="created"), size=times / len(this))
+
+
+def _topic(text: Any) -> str:
+    return " ".join(w for w in re.findall(r"[^\W\d_]+", str(text or "").lower()) if w not in {"re", "fw", "fwd", "the", "a", "my"})
+
+
+def _incidents(w: _Work, r: Reading) -> None:
+    if not _covers(r, "created", w.now):
+        return
+    rows = r.rows or []
+    this, before = _periods(rows, "created", w.now)
+    m = w.metric(r, "incidents", "Incidents", len(this), "count", "Incidents opened.", before=len(before), good="down", sample=len(this) + len(before))
+    _moved(w, r, m, "More incidents than before", "Fewer incidents than before", "Each one interrupts planned work.", whole_title=True,
+           records=_shown(sorted(this, key=lambda i: i["created"], reverse=True), date="created"))
+    solved = [(i["closed"] - i["created"]).total_seconds() / 3600 for i in this if i.get("closed") and i["closed"] >= i["created"]]
+    if len(solved) >= 3:
+        w.metric(r, "time_to_resolve", "Usual time to resolve", round(median(solved), 1), "hours", f"The middle value of {len(solved)} resolved incidents.")
+    places = Counter(i.get("where") for i in this if i.get("where"))
+    where, times = places.most_common(1)[0] if places else ("", 0)
+    if times >= 3:
+        same = [i for i in this if i.get("where") == where]
+        w.finding(r, "repeat_incidents", "risk", f"{where} had {times} incidents", f"That's {times} of {len(this)} in the last {WINDOW_DAYS} days.",
+                  "Repeats in one place point to a cause that hasn't been fixed.", metrics=[m], records=_shown(same, date="created"), urgency=2, size=times / len(this),
+                  goal={"text": f"Find and fix why {where} keeps having incidents", "baseline": times, "target": 0, "unit": "incidents", "days": WINDOW_DAYS, "needs": [r.label]})
+
+
+def _issues(w: _Work, r: Reading) -> None:
+    if not _covers(r, "created", w.now):
+        return
+    rows = r.rows or []
+    this, before = _periods(rows, "created", w.now)
+    done, done_before = _periods(rows, "closed", w.now)
+    made = w.metric(r, "issues_opened", "Issues opened", len(this), "count", "Issues created.", before=len(before), sample=len(this) + len(before))
+    if not r.complete:  # The list is by when they were created, so some finished ones are in the part that wasn't read.
+        return
+    closed = w.metric(r, "issues_closed", "Issues finished", len(done), "count", "Issues finished, whenever they were created.", before=len(done_before), good="up",
+                      sample=len(done) + len(done_before))
+    if len(this) >= MIN_FOR_A_TREND and len(this) >= 1.5 * max(len(done), 1):
+        w.finding(r, "backlog_grows", "risk", "More work is opened than finished", f"{len(this)} opened and {len(done)} finished in the last {WINDOW_DAYS} days.",
+                  "If it goes on, the wait for each request gets longer.", metrics=[made, closed], size=(len(this) - len(done)) / len(this))
+
+
+def _ads(w: _Work, r: Reading) -> None:
+    if not _covers(r, "day", w.now):
+        return
+    this, before = _periods(r.rows or [], "day", w.now)
+
+    def total(rows: list[dict[str, Any]], key: str) -> float:
+        return round(sum(x.get(key) or 0 for x in rows), 2)
+
+    currency = next((x["currency"] for x in this if x.get("currency")), None)
+    spend = w.metric(r, "ad_spend", "Ad spend", total(this, "amount"), "money", "What the campaigns cost.", before=total(before, "amount") or None, currency=currency)
+    clicks = w.metric(r, "clicks", "Clicks", total(this, "clicks"), "count", "Clicks on ads.", before=total(before, "clicks") or None, good="up", sample=int(total(this, "clicks")))
+    wins = w.metric(r, "conversions", "Conversions", total(this, "conversions"), "count", "Conversions as the ad platform counts them.", before=total(before, "conversions") or None,
+                    good="up", sample=int(total(this, "conversions") + total(before, "conversions")))
+    by_campaign = []
+    for name in sorted({x["name"] for x in this if x.get("name")}):
+        mine = [x for x in this if x.get("name") == name]
+        if total(mine, "amount") > 0 and total(mine, "conversions") == 0:
+            by_campaign.append({"id": mine[0].get("id"), "name": name, "amount": total(mine, "amount"), "currency": currency})
+    by_campaign.sort(key=lambda c: -c["amount"])
+    if by_campaign and spend["value"]:
+        wasted = _total(by_campaign)
+        w.finding(r, "no_conversions", "risk", f"{count(len(by_campaign), 'campaign')} spent money without a conversion",
+                  f"{money(wasted, currency)} of {money(spend['value'], currency)} in the last {WINDOW_DAYS} days.",
+                  "Either the money isn't working or conversions aren't being counted there. Check which before cutting it.",
+                  metrics=[spend, wins], records=_shown(by_campaign, value="amount"), urgency=2, size=wasted / spend["value"],
+                  goal={"text": f"Get a conversion from, or stop, the {count(len(by_campaign), 'campaign')} without one in {r.label}", "baseline": wasted, "target": 0,
+                        "unit": currency, "days": WINDOW_DAYS, "needs": [r.label]})
+    if clicks["better"] and wins["better"] is False:
+        w.finding(r, "clicks_not_conversions", "conflict", "Clicks are up but conversions are down",
+                  f"Clicks went from {clicks['before']:,.0f} to {clicks['value']:,.0f}, conversions from {wins['before']:,.0f} to {wins['value']:,.0f}.",
+                  "More interest isn't turning into results. These records don't show why.", metrics=[clicks, wins], urgency=2, size=abs(wins["change"]))
+
+
+def _runs(w: _Work, r: Reading) -> None:
+    if not _covers(r, "created", w.now):
+        return
+    this, before = _periods(r.rows or [], "created", w.now)
+
+    def failed(rows: list[dict[str, Any]]) -> tuple[int, int]:
+        ended = [x for x in rows if x["state"] in {"done", "failed"}]
+        return sum(x["state"] == "failed" for x in ended), len(ended)
+
+    (bad, ended), (bad_before, ended_before) = failed(this), failed(before)
+    if not ended:
+        return
+    m = w.metric(r, "failed_runs", "Workflow runs that failed", round(bad / ended, 3), "share", f"{bad} of {count(ended, 'finished run')}.",
+                 before=round(bad_before / ended_before, 3) if ended_before >= MIN_FOR_A_TREND else None, good="down", sample=ended)
+    if ended >= MIN_FOR_A_TREND and bad >= 3 and bad / ended >= 0.1:
+        rows = [x for x in this if x["state"] == "failed"]
+        name, times = Counter(x["name"] for x in rows).most_common(1)[0]
+        w.finding(r, "failed_runs", "risk", f"{count(bad, 'workflow run')} failed", f"That's {bad} of {ended}. “{name}” failed {count(times, 'time')}.",
+                  "Work people expect to be done automatically wasn't.", metrics=[m], records=_shown(rows, date="created"), urgency=2, size=bad / ended,
+                  goal={"text": f"Find out why “{name}” fails and fix it", "baseline": times, "target": 0, "unit": "failed runs", "days": WINDOW_DAYS, "needs": []})
+
+
+def _jobs(w: _Work, r: Reading) -> None:
+    """Open roles only. No applicant or employee is read into the briefing."""
+    opened = [j for j in r.rows or [] if j["state"] == "open"]
+    m = w.metric(r, "open_roles", "Open roles", len(opened), "count", "Jobs open for hiring.", period="Now")
+    old = sorted((j for j in opened if j.get("created") and (w.now - j["created"]).days > 90), key=lambda j: j["created"])
+    if old:
+        w.finding(r, "old_roles", "risk", f"{count(len(old), 'role')} open for over 90 days", f"That's {len(old)} of {len(opened)} open roles.",
+                  "The work waits, or someone else is covering it.", metrics=[m], records=_shown(old, date="created"), size=len(old) / len(opened))
+
+
+def _moods(w: _Work, r: Reading) -> None:
+    """What customers wrote, already read and scored when it came in. Never about staff."""
+    from app.services.entity_observations import trend
+
+    for name, label in (("sentiment", "How customers sound"), ("support_friction", "Trouble customers describe")):
+        t = trend(r.rows or [], dimension=name, now=w.now, window_days=WINDOW_DAYS)
+        if t["direction"] == "insufficient_evidence":
+            continue
+        m = w.metric(r, name, label, t["latest_mean"], "score", f"From {count(t['observations'], 'customer message')}, −1 worst to 1 best. Only messages Gravitre has read count.")
+        m["direction"] = {"rising": "up", "falling": "down"}.get(t["direction"], "steady")
+        m["better"] = None if m["direction"] == "steady" else m["direction"] == "up"
+        if m["better"] is False:
+            quotes = sorted((o for o in r.rows or [] if o.get("dimension") == name and o.get("status") != "retracted" and (moment(o.get("observed_at")) or w.now) > w.now - timedelta(days=WINDOW_DAYS)),
+                            key=lambda o: o.get("score", 0))
+            w.finding(r, name, "risk", "Customers sound less happy" if name == "sentiment" else "Customers describe more trouble",
+                      f"Across {count(t['observations'], 'message')} in the last {WINDOW_DAYS} days.",
+                      "People often say so before they leave. It's a reason to ask, not proof they will.", metrics=[m], urgency=2, size=abs(t["delta"]),
+                      records=[{"id": o.get("source_record_id"), "name": o.get("evidence_quote"), "date": str(o.get("observed_at"))[:10]} for o in quotes])
+
+
+def _moved(w: _Work, r: Reading, m: dict[str, Any] | None, worse: str, better: str, why: str, *, records: list[dict[str, Any]] | None = None,
+           goal: dict[str, Any] | None = None, whole_title: bool = False) -> None:
+    if m is None or m["better"] is None:
+        return
+    shown = (lambda v: money(v, m["currency"])) if m["unit"] == "money" else (lambda v: f"{v:,.0f}")
+    title = better if m["better"] else worse
+    w.finding(r, m["key"], "strength" if m["better"] else "risk", title if whole_title else f"{r.label}: {title}",
+              f"{shown(m['value'])} in the last {WINDOW_DAYS} days, {shown(m['before'])} in the {WINDOW_DAYS} before.",
+              "Worth knowing what made the difference." if m["better"] else why, metrics=[m], records=records,
+              urgency=1 if m["better"] else 2, size=min(abs(m["change"]), 1.0), goal=None if m["better"] else goal)
+
+
+_BY_KIND: dict[str, Callable[[_Work, Reading], None]] = {
+    "deals": _deals, "invoices": _invoices, "tickets": _tickets, "incidents": _incidents, "issues": _issues, "ads": _ads,
+    "runs": _runs, "jobs": _jobs, "moods": _moods,
+}
+
+
+def _company(name: Any) -> str:
+    words = re.findall(r"\w+", str(name or "").lower())
+    while words and words[-1] in {"inc", "llc", "ltd", "limited", "corp", "corporation", "co", "gmbh", "plc", "sa"}:
+        words.pop()
+    return " ".join(words)
+
+
+def _across(w: _Work, readings: list[Reading]) -> None:
+    """What only shows when two apps are read together. Nothing here says one thing caused another."""
+    by_kind: dict[str, list[Reading]] = {}
+    for r in readings:
+        if r.rows is not None:
+            by_kind.setdefault(r.kind, []).append(r)
+    metric = {m["id"]: m for m in w.metrics}
+    for kind, key, what in (("deals", "open_pipeline", "open deals"), ("invoices", "unpaid", "unpaid invoices")):
+        two = [(r, metric.get(f"{r.app}:{key}")) for r in by_kind.get(kind, []) if r.complete]
+        two = [(r, m) for r, m in two if m and m["value"] is not None and m["currency"] is not None]
+        vendors = [r.app.split("-")[0] for r in by_kind.get(kind, [])]
+        if len(set(vendors)) < len(vendors):
+            continue  # Two accounts of one app needn't hold the same records.
+        for (a, ma), (b, mb) in zip(two, two[1:]):
+            unsaid = [r.label for r, m in ((a, ma), (b, mb)) if not m["currency"]]  # An account with one currency often doesn't name it.
+            if (unsaid or ma["currency"] == mb["currency"]) and abs(ma["value"] - mb["value"]) > 0.05 * max(ma["value"], mb["value"]):
+                w.finding(a, f"{key}_differs", "conflict", f"{a.label} and {b.label} disagree on {what}",
+                          f"{a.label} has {money(ma['value'], ma['currency'])}, {b.label} has {money(mb['value'], mb['currency'])}. They are shown apart, not added."
+                          + (f" {' and '.join(unsaid)} didn't name a currency." if unsaid else ""),
+                          "If both should hold the same records, one of them is out of date, and no total is safe to report until you know which.", metrics=[ma, mb], urgency=2,
+                          size=abs(ma["value"] - mb["value"]) / max(ma["value"], mb["value"]), sources=[a.label, b.label])
+    owed: dict[str, dict[str, Any]] = {}
+    for r in by_kind.get("invoices", []):
+        for i in r.rows or []:
+            if i["state"] == "open" and _past(i.get("due"), w.now) and _company(i.get("customer")):
+                owed.setdefault(_company(i["customer"]), {**i, "label": r.label})
+    for r in by_kind.get("deals", []):
+        both = [d for d in r.rows or [] if d["state"] == "open" and _company(d.get("customer")) in owed]
+        if both:
+            names = sorted({str(d["customer"]) for d in both})
+            other = sorted({owed[_company(d["customer"])]["label"] for d in both})
+            w.finding(r, "owes_and_buys", "risk", f"{count(len(names), 'customer')} with an open deal also {'has' if len(names) == 1 else 'have'} an overdue invoice",
+                      f"{', '.join(names[:3])}{' and others' if len(names) > 3 else ''}. Matched by company name.",
+                      "Sales and finance may be talking to the same customer about different things.", urgency=2, size=0.5,
+                      metrics=[m for m in (metric.get(f"{r.app}:open_pipeline"),) if m], records=_shown(both, value="amount"),
+                      areas=["sales", "finance"], sources=[r.label, *other])
+    unhappy = next((f for f in w.findings if f["id"].endswith((":sentiment", ":support_friction")) and f["kind"] == "risk"), None)
+    tickets = [m for m in w.metrics if m["key"] == "new_tickets" and m["area"] == "customers" and m["direction"] == "steady"]
+    if unhappy and tickets:
+        r = next(x for x in by_kind["tickets"] if x.label == tickets[0]["source"])
+        w.finding(r, "quiet_unhappiness", "conflict", "Customers sound less happy, but ticket numbers haven't moved",
+                  f"{unhappy['title']} while new tickets stayed about the same.", "A steady ticket count can hide this. Read some of the messages.",
+                  metrics=[tickets[0]], records=unhappy["records"], urgency=2, size=0.5, sources=[*unhappy["sources"], tickets[0]["source"]])
+
+
+_KIND_WEIGHT = {"risk": 2, "conflict": 2, "opportunity": 1, "strength": 0}
+
+
+def _rank(f: dict[str, Any]) -> tuple[float, str]:
+    """Urgency, how much of that area it touches, whether there is a clear next step, and how good the evidence is.
+
+    Money isn't compared across areas.
+    """
+    return (-(2 * f["urgency"] + _KIND_WEIGHT[f["kind"]] + 2 * min(f["size"] or 0, 1) + (0.5 if f["goal"] else 0) + (1 if f["confidence"] == "measured" else 0)), f["id"])
+
+
+def _why_here(f: dict[str, Any]) -> str:
+    parts = [{1: "Not urgent", 2: "Worth acting on soon", 3: "Urgent"}[f["urgency"]]]
+    if f["size"] is not None:
+        parts.append("touches most of what was measured" if f["size"] >= 0.5 else "touches part of what was measured")
+    parts.append("has a clear next step" if f["goal"] else "needs looking into first")
+    parts.append("every record was read" if f["confidence"] == "measured" else "only some records were read")
+    return ", ".join(parts) + "."
+
+
+def _recommend(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for f in findings:
+        if f["kind"] == "strength":
+            continue
+        goal = f["goal"]
+        out.append({
+            "id": f["id"], "area": f["area"], "title": goal["text"] if goal else f"Look into this: {f['title']}",
+            "because": f"{f['title']}. {f['detail']}", "why_this_place": _why_here(f), "goal": goal, "finding_id": f["id"],
+            "why_it_matters": f["why"], "advisory_only": True,
+        })
+    return out
+
+
+def _coverage(readings: list[Reading], not_supported: list[str]) -> dict[str, Any]:
+    areas = []
+    for area, label in AREAS.items():
+        mine = [r for r in readings if r.area == area]
+        apps = [{"app": r.app, "label": r.label, "state": "couldnt_check" if r.rows is None else "checked" if r.whole else "partly",
+                 "records": None if r.rows is None else len(r.rows), "reason": r.reason, "read_at": r.read_at, "connector": r.connector} for r in mine]
+        states = {a["state"] for a in apps}
+        state = "not_connected" if not apps else next(iter(states)) if len(states) == 1 else "partly"
+        areas.append({"area": area, "label": label, "state": state, "apps": apps})
+    return {"areas": areas, "connected_but_not_read": sorted(not_supported)}
+
+
+def _listed(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _summary(findings: list[dict[str, Any]], coverage: dict[str, Any]) -> list[str]:
+    checked = [a["label"] for a in coverage["areas"] if a["state"] in {"checked", "partly"}]
+    failed = [x["label"] for a in coverage["areas"] for x in a["apps"] if x["state"] == "couldnt_check"]
+    missing = [a["label"] for a in coverage["areas"] if a["state"] == "not_connected"]
+    if not checked:
+        return ["Nothing could be checked just now." if failed else "No connected app has records this can read yet.",
+                *([f"Couldn't read {_listed(failed)}."] if failed else [])]
+    out = [f"{f['title']}. {f['detail']}" for f in findings if f["kind"] != "strength"][:3]
+    if not out:
+        out = [f"Nothing stood out in {_listed(checked)}. That covers only what was read."]
+    good = [f["title"] for f in findings if f["kind"] == "strength"]
+    if good:
+        out.append(f"Going well: {good[0]}.")
+    if failed:
+        out.append(f"Couldn't read {_listed(failed)}, so this is incomplete.")
+    if missing:
+        out.append(f"Nothing is connected for {_listed(missing)}.")
+    return out
+
+
+def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] | None = None) -> dict[str, Any]:
+    work = _Work(now)
+    for r in readings:
+        if r.rows is not None:
+            _BY_KIND[r.kind](work, r)
+    _across(work, readings)
+    findings = sorted(work.findings, key=_rank)
+    coverage = _coverage(readings, not_supported or [])
+    whole = bool(readings) and all(r.rows is not None and r.whole for r in readings) and not not_supported
+    return {
+        "version": 1, "generated_at": now.isoformat(), "window_days": WINDOW_DAYS,
+        "complete": whole, "summary": _summary(findings, coverage), "coverage": coverage,
+        "metrics": work.metrics, "findings": findings, "recommendations": _recommend(findings),
+        "no_action": "You can leave all of this as it is. Nothing is changed unless you start it.",
+        "limits": ["Figures come from your apps' own records. Gravitre hasn't corrected them.",
+                   "Things that happen together are shown together. That doesn't mean one caused the other."],
+    }
+
+
+def without_removed_apps(briefing: dict[str, Any], connected: set[str]) -> dict[str, Any]:
+    """An earlier briefing as it may be shown now. An app removed since takes its records, figures and findings with it."""
+    rows = [x for a in briefing["coverage"]["areas"] for x in a["apps"] if x.get("connector")]
+    gone = {x["app"]: x["label"] for x in rows if isinstance(x["connector"], str) and x["connector"] not in connected}
+    removed = sorted(gone.values())
+    # Messages are kept together, so one app's removal takes them all. With only the app known, losing any account of it counts.
+    lost = {f"app:{app.split('-')[0]}" for app in gone}
+    mixed = {x["app"]: x["label"] for x in rows if isinstance(x["connector"], list) and any(c not in connected or c in lost for c in x["connector"])}
+    gone |= mixed
+    if not gone:
+        return briefing
+    metrics = [m for m in briefing["metrics"] if m["app"] not in gone]
+    kept = {m["id"] for m in metrics}
+    findings = [f for f in briefing["findings"] if set(f["metrics"]) <= kept and not set(f["sources"]) & set(gone.values()) and f["id"].split(":")[0] not in gone]
+    shown = {f["id"] for f in findings}
+    areas = []
+    for a in briefing["coverage"]["areas"]:
+        apps = [x for x in a["apps"] if x["app"] not in gone]
+        states = {x["state"] for x in apps}
+        areas.append({**a, "apps": apps, "state": "not_connected" if not apps else next(iter(states)) if len(states) == 1 else "partly"})
+    coverage = {**briefing["coverage"], "areas": areas}
+    return {**briefing, "metrics": metrics, "findings": findings, "coverage": coverage, "recommendations": [x for x in briefing["recommendations"] if x["finding_id"] in shown],
+            "summary": [*_summary(findings, coverage),
+                        *([f"{_listed(removed)} {'has' if len(removed) == 1 else 'have'} been removed since, so {'its' if len(removed) == 1 else 'their'} records aren't shown."] if removed else []),
+                        *(["Customer messages aren't shown, because an app they may have come from has been removed."] if mixed else [])]}

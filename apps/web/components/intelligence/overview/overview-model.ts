@@ -824,9 +824,9 @@ export function analysisSummary({
           ? "Analysis finished just now."
           : "Analysis finished just now. Nothing new turned up.",
       marked ? `It found ${marked}` : "",
-      deeper === "queued" ? "A deeper look at how your apps are used is queued." : "",
-      deeper === "limit" ? "Today's deeper sweeps are used up; the next one runs tomorrow." : "",
-      deeper === "failed" ? "The deeper sweep couldn't be queued." : "",
+      deeper === "queued" ? "Your business briefing is being written from your apps' records, and appears on this page." : "",
+      deeper === "limit" ? "This month's business briefings are used up." : "",
+      deeper === "failed" ? "The business briefing couldn't be started." : "",
     ]
       .filter(Boolean)
       .join(" "),
