@@ -50,6 +50,7 @@ def normalize_chunk_row(row: dict[str, Any]) -> dict[str, Any]:
         "chunk_index",
         "source_title",
         "document_title",
+        "similarity",
     ):
         if row.get(key) is not None:
             normalized[key] = row[key]

@@ -48,10 +48,10 @@ def embedded(text: str, size: int) -> list[float]:
 
 
 APPS: list[dict] = []
-# A HubSpot account: the fields its deals have, its one deal, and each change that was sent to it.
+# A HubSpot account: the fields its deals have, its one deal, each change that was sent to it, and its notes.
 CRM: dict = {"fields": [{"name": "amount", "label": "Amount", "type": "number", "fieldType": "number", "hubspotDefined": True},
                         {"name": "deal_age", "label": "Deal age", "type": "number", "calculated": True, "hubspotDefined": False}],
-             "deal": {"amount": "100", "deal_age": "4"}, "sent": []}
+             "deal": {"amount": "100", "deal_age": "4"}, "sent": [], "notes": []}
 
 
 def about(messages: list) -> str:
@@ -210,6 +210,12 @@ class Model(BaseHTTPRequestHandler):
         if self.path == "/hubspot/_field":  # An admin of the account adds a field.
             CRM["fields"].append(body)
             return self.reply(200, {})
+        if self.path == "/hubspot/_note":  # Someone writes a note, or changes one.
+            CRM["notes"] = [n for n in CRM["notes"] if n["id"] != body["id"]] + [body]
+            return self.reply(200, {})
+        if re.fullmatch(r"/hubspot/crm/v3/objects/\w+/search", self.path):
+            found = CRM["notes"] if "/notes/" in self.path else []
+            return self.reply(200, {"total": len(found), "results": found})
         if self.path == "/_m2/say":
             SAY[body["conversation"]].append(body["text"])
             return self.reply(200, {})

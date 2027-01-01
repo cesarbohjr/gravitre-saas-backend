@@ -52,7 +52,7 @@ def _route(path: str, *modules: str) -> Any:
         assert got.status_code == 200, got.text
         # /api/search also lists documents by their titles; only what was found by reading them counts here.
         body = got.json()
-        return [r for r in body["results"] if (r.get("metadata") or {}).get("retrieval") == "unified"] if path == "/api/search" else body
+        return [r for r in body["results"] if (r.get("metadata") or {}).get("found_in") == "text"] if path == "/api/search" else body
 
     return ask
 

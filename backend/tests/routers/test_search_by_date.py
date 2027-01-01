@@ -46,9 +46,8 @@ def test_every_kind_of_result_is_from_that_time(world, query):
 
 def test_a_document_is_found_by_when_it_changed_and_a_result_without_the_date_isnt_reused(world):
     everything, recent = _found(world, "refund policy"), _found(world, "refund policy", "7d")
-    assert {k for k, _ in recent} >= {"knowledge", "document", "source", "workflow", "agent", "connector", "run"}
-    assert ("knowledge", w.chunk_of(SHARED)) in recent
-    assert len([r for r in recent if r[0] == "knowledge"]) == 1
+    assert {k for k, _ in recent} >= {"document", "source", "workflow", "agent", "connector", "run"}
+    assert [r for r in recent if r[0] == "document"] == [("document", w.document_of(SHARED))]
     assert _found(world, "refund policy") == everything
 
 
@@ -67,7 +66,7 @@ def test_when_the_database_cant_search_by_date_yet_the_search_says_so(world, mon
 
     monkeypatch.setattr(world, "_rag_search_since", missing, raising=False)
     got = world.call(OUTSIDER, "POST", "/api/search", json={"query": "refund policy", "filters": {"dateRange": "7d"}}).json()
-    assert got["incomplete"] is True and not [r for r in got["results"] if r["entity_type"] == "knowledge"]
+    assert got["incomplete"] is True and not [r for r in got["results"] if (r["metadata"] or {}).get("found_in") == "text"]
 
 
 def test_memories_have_no_date_to_go_by_so_a_dated_search_leaves_them_out(world, monkeypatch):

@@ -8,10 +8,14 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from supabase import create_client
+from app.connectors.constants import connector_environment_candidates
+from app.rag.access import MOST_IN_AN_ADDRESS, document_reader, only_readable
+from app.rag.search_terms import Rule, allowed_sources, asked_for, documents_left_out
 from app.core.db import shared_service_client
 
 from app.auth.dependencies import get_current_user, get_environment_context, get_org_context
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.core.supabase_response import response_error
 
@@ -64,6 +68,10 @@ DEPARTMENT_HINTS = (
 )
 
 
+MOST_WITH_RULES = 200
+MOST_RULES = 10  # Each is another look through the text.
+# How near in meaning a passage must be to be shown when it has none of the question's words. Set by hand, not measured.
+CLOSE_IN_MEANING = 0.35
 DATE_RANGES = {"24h": 1, "7d": 7, "30d": 30, "90d": 90, "365d": 365}  # In days.
 
 
@@ -74,7 +82,7 @@ class SearchFilters(BaseModel):
 
 
 class SearchRequest(BaseModel):
-    query: str = Field(..., min_length=1)
+    query: str = Field(..., min_length=1, max_length=1000)
     filters: SearchFilters | None = None
 
 
@@ -111,6 +119,14 @@ def _quoted_ilike_pattern(keyword: str) -> str:
     if not safe:
         return ""
     return f'"%{safe.replace(chr(34), "")}%"'
+
+
+def _passage(text: str, words: list[str], most: int = 280) -> str:
+    """The part of a passage around the first of the words, so that it shows why it was found."""
+    flat = " ".join(text.split())
+    at = min((i for i in (flat.lower().find(word.lower()) for word in words) if i >= 0), default=0)
+    start = max(0, at - most // 4) if len(flat) > most else 0
+    return f"{'…' if start else ''}{flat[start : start + most]}{'…' if len(flat) > start + most else ''}"
 
 
 def _or_ilike(columns: list[str], keyword: str) -> str | None:
@@ -230,17 +246,26 @@ async def search_route(
     if org_id is None:
         raise HTTPException(status_code=403, detail="Organization context required")
 
-    query = body.query.strip()
-    if not query:
+    typed = body.query.strip()
+    if not typed:
         raise HTTPException(status_code=400, detail="Search query is required")
+    asked = asked_for(typed)
+    if len(asked.rules) > MOST_RULES:
+        raise HTTPException(status_code=400, detail=f"Use at most {MOST_RULES} phrases and exceptions in one search.")
+    query = asked.text if asked.rules else typed
+    if not query:
+        raise HTTPException(status_code=400, detail="Add some words to look for.")
 
     requested_types = (
         {value.strip().lower() for value in body.filters.types if value and value.strip()}
         if body.filters and body.filters.types
         else None
     )
+    if requested_types and "knowledge" in requested_types:  # What passages were called before they were shown with their document.
+        requested_types.add("document")
     intent = _parse_search_intent(query)
     tokens = list(intent["tokens"])
+    short_words = set() if tokens else set(re.findall(r"\w+", query.lower()))  # "HR": nothing else to go by.
     since = _changed_since(body.filters)
     client = shared_service_client(settings, create_client)
     results: list[dict[str, Any]] = []
@@ -262,6 +287,9 @@ async def search_route(
             return
         if not item_id or not title:
             return
+        if asked.rules and entity_type != "document":  # Documents have been checked, with all their passages.
+            if any(rule.field == "source" and rule.wanted for rule in asked.rules) or not asked.allows(title, f"{description} {highlight}"):
+                return
         dedupe_key = (entity_type, item_id)
         if dedupe_key in seen_ids:
             return
@@ -283,6 +311,10 @@ async def search_route(
     def recent(request: Any, column: str = "updated_at") -> Any:
         return request.gte(column, since) if since else request
 
+    reader = await run_io(document_reader, client, org_id, user["user_id"])
+    if len(reader.readable) > MOST_IN_AN_ADDRESS and not reader.everything:
+        unsearched.append("documents")  # Titles are looked for in that many restricted sources at most.
+
     def search_table(
         table: str,
         *,
@@ -292,9 +324,12 @@ async def search_route(
         changed: str = "updated_at",
         extra_eq: dict[str, Any] | None = None,
         extra_filters: list[tuple[str, str, Any]] | None = None,
+        limited: Any = None,
     ) -> list[dict[str, Any]]:
         try:
             request = recent(client.table(table).select(select).eq("org_id", org_id), changed)
+            if limited:
+                request = limited(request)
             for key, op, value in extra_filters or []:
                 if op == "eq":
                     request = request.eq(key, value)
@@ -302,16 +337,19 @@ async def search_route(
                     request = request.gte(key, value)
                 elif op == "in":
                     request = request.in_(key, value)
+                elif op == "imatch":
+                    request = request.filter(key, op, value)
             for key, value in (extra_eq or {}).items():
                 request = request.eq(key, value)
 
             keyword_filters = [_or_ilike(columns, token) for token in tokens[:4]]
             keyword_filters = [item for item in keyword_filters if item]
-            if not keyword_filters:
-                return []
-            request = request.or_(",".join(keyword_filters))
+            if not any(op == "imatch" for _, op, _ in extra_filters or []):  # That asks for the words itself.
+                if not keyword_filters:
+                    return []
+                request = request.or_(",".join(keyword_filters))
             rows: list[dict[str, Any]] = []
-            response = request.limit(limit).execute()
+            response = request.limit(MOST_WITH_RULES if asked.rules else limit).execute()  # Some of them won't fit.
             response_err = response_error(response)
             if response_err and not _is_missing_table_error(response_err):
                 logger.warning("search %s query failed: %s", table, response_err)
@@ -323,6 +361,22 @@ async def search_route(
             logger.warning("search %s query failed: %s", table, exc)
             unsearched.append("records")
             return []
+
+    def _titled(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Documents found by their title that fit what was asked for exactly."""
+        if not docs or not asked.rules:
+            return docs
+        try:
+            sources = allowed_sources(client, org_id, environment_name, asked)
+            out = documents_left_out(client, org_id, asked, [doc.get("id") for doc in docs])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("search rules unread org_id=%s error=%s", org_id, type(exc).__name__)
+            unsearched.append("documents")
+            return []
+        if len(docs) >= MOST_WITH_RULES:
+            unsearched.append("documents")  # There may be more that fit.
+        return [doc for doc in docs if str(doc.get("id")) not in out and (sources is None or str(doc.get("source_id")) in sources)
+                and all(rule.fits(doc.get("title")) for rule in asked.rules if rule.wanted and rule.field != "source")]
 
     # Intent-first queries for natural-language prompts.
     run_status = intent["run_status"]
@@ -556,6 +610,7 @@ async def search_route(
         "rag_sources",
         select="id, title, type, metadata",
         columns=["title", "type"],
+        limited=lambda request: only_readable(request.is_("deleted_at", "null"), reader),
     ):
         add_result(
             item_id=str(source.get("id") or ""),
@@ -583,21 +638,6 @@ async def search_route(
             metadata={"workflow_id": run.get("workflow_id")},
         )
 
-    for doc in search_table(
-        "rag_documents",
-        select="id, title, metadata, source_id",
-        columns=["title"],
-        changed="document_changed_at",
-    ):
-        add_result(
-            item_id=str(doc.get("id") or ""),
-            entity_type="document",
-            title=str(doc.get("title") or "Document"),
-            description="Indexed document",
-            url=f"/lite/deliverables?documentId={doc.get('id')}",
-            metadata={"source_id": doc.get("source_id")},
-        )
-
     try:
         from app.services.unified_retrieval_service import (
             RetrievalScopes,
@@ -609,37 +649,69 @@ async def search_route(
             query=query,
             client=client,
             agent={"id": ""},
-            parameters={"rag_top_k": 8, **({"changed_since": since} if since else {})},
+            parameters={"rag_top_k": 50 if asked.rules else 20, "search_page": True, **({"changed_since": since} if since else {}),
+                        **({"asked": asked} if asked.rules else {})},
+            user_id=user["user_id"],
             scopes=RetrievalScopes(knowledge=True, org_context=False, agent_memory=False),
             environment_name=environment_name,
         )
         if knowledge_bundle.metrics.get("fallback") or knowledge_bundle.metrics.get("partial"):
             unsearched.append("documents")
-        for chunk in knowledge_bundle.rag_sources:
-            chunk_id = str(chunk.get("id") or chunk.get("source") or "")
-            add_result(
-                item_id=chunk_id or query[:32],
-                entity_type="knowledge",
-                title=str(chunk.get("source") or "Knowledge"),
-                description=(chunk.get("content") or "")[:280] or None,
-                highlight="Unified retrieval",
-                url="/chat",
-                metadata={"retrieval": "unified", "chunk_score": chunk.get("score")},
-                score_boost=min(float(chunk.get("score") or 0.0), 1.0) * 0.35,
+        for place, chunk in enumerate(knowledge_bundle.rag_sources):
+            # The nearest passages are always returned, however far they are. Shown, they'd look like matches.
+            whole = f"{chunk.get('source') or ''}\n{chunk.get('content') or ''}".lower()
+            if not (any(token in whole for token in tokens) or (short_words and short_words & set(re.findall(r"\w+", whole))) or float(chunk.get("similarity") or 0.0) >= CLOSE_IN_MEANING or asked.of("text", True)):
+                continue
+            if not chunk.get("document_id"):  # Something remembered: it has no document to open.
+                add_result(
+                    item_id=str(chunk.get("id") or chunk.get("source") or "") or query[:32],
+                    entity_type="knowledge",
+                    title=str(chunk.get("source") or "Knowledge"),
+                    description=(chunk.get("content") or "")[:280] or None,
+                    highlight="Unified retrieval",
+                    url="/chat",
+                    metadata={"retrieval": "unified", "chunk_score": chunk.get("score")},
+                    score_boost=min(float(chunk.get("score") or 0.0), 1.0) * 0.35,
+                )
+                continue
+            add_result(  # Best passage first, and a document is shown once.
+                item_id=str(chunk.get("document_id") or ""),
+                entity_type="document",
+                title=str(chunk.get("source") or "Document"),
+                description=_passage(str(chunk.get("content") or ""), [rule.value for rule in asked.of("text", True)] or tokens),
+                url=f"/sources/{chunk.get('source_id')}",
+                metadata={"source_id": chunk.get("source_id"), "found_in": "text"},
+                score_boost=0.05 / (1 + place),  # Among equals, the order they were found in.
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning("search unified retrieval skipped org_id=%s error=%s", org_id, type(exc).__name__)
         unsearched.append("documents")
 
+    for doc in _titled(search_table("rag_documents", select="id, title, metadata, source_id, rag_sources!inner(access, deleted_at)", columns=["title"],
+                                   limited=lambda request: only_readable(request.is_("rag_sources.deleted_at", "null"), reader, embedded=True), changed="document_changed_at", extra_eq={"is_active": True},
+                                   extra_filters=[("environment", "in", connector_environment_candidates(environment_name)),
+                                                  *(("title", "imatch", rule.pattern()) for rule in asked.rules if rule.wanted and rule.field != "source"),
+                                                  *(("title", "imatch", Rule("title", word).pattern()) for word in sorted(short_words)[:4] if not (asked.of("text", True) or asked.of("title", True)))])):
+        add_result(
+            item_id=str(doc.get("id") or ""),
+            entity_type="document",
+            title=str(doc.get("title") or "Document"),
+            description="Found by its title",
+            url=f"/sources/{doc.get('source_id')}",
+            metadata={"source_id": doc.get("source_id")},
+        )
+
     results.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
     limited_results = results[:50]
+    if asked.rules and len(results) > len(limited_results):
+        unsearched.append("documents")
     suggestions = [item["title"] for item in limited_results[:5] if item.get("title")]
 
     _record_search_history(
         client,
         org_id=org_id,
         user_id=user["user_id"],
-        query=query,
+        query=typed,
         results_count=len(limited_results),
     )
 

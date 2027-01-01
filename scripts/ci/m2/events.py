@@ -1,6 +1,6 @@
 """journey.py events: events sent to a workflow, and what changes while they or a run wait.
 
-Rows W1 to W4, W7, W8 and W9 of the benchmark in docs/delivery/m1-gap-ledger.md. Signed events arrive over the product's own
+Rows W1 to W4, W7, W8, W9 and K6 of the benchmark in docs/delivery/m1-gap-ledger.md. Signed events arrive over the product's own
 webhook, the workflow is saved, restored and promoted over its own routes, and a person approves each change to the one
 ticket. The first save marks the ticket pending (3) and the second marks it resolved (4), so the change that was sent says
 which version ran. The agent and the plan are put straight into the disposable database.
@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import subprocess
+import sys
 import time
 from uuid import uuid4
 
@@ -198,6 +200,7 @@ def events(stack) -> None:
     log = result["audit"] = j.rows("SELECT action, actor_id::text AS who, count(*) AS n FROM audit_logs WHERE org_id=%s AND action LIKE 'workflow.%%' GROUP BY 1, 2", org)
     j.check("every_step_left_a_record_with_its_person", wanted <= {x["action"] for x in log} and {x["who"] for x in log if x["action"] in wanted} == {who["id"]}, log)
     agent_kept(case, result)
+    indexed(case, result, stack.env)
 
 
 def agent_kept(case: dict, result: dict) -> None:
@@ -298,3 +301,56 @@ def custom_fields(case: dict, result: dict) -> None:
     j.check("a_mapping_changed_while_a_run_waits_is_used_by_the_next_run_only", kept == ("completed", {"deal_id": "77", "properties": {"amount": 250, "renewal_tier": "silver"}},
             {"properties": {"amount": "250", "renewal_tier": "silver"}}) and ended == "completed" and crm()["sent"][-1] == {"properties": {"amount": "1", "renewal_tier": "gold"}}
             and len(crm()["sent"]) == 3, result["remapped"])
+
+
+WORKER = """
+from supabase import create_client
+from app.config import get_settings
+from app.rag.worker import run_worker_once
+s = get_settings()
+print("WORKED", run_worker_once(s, create_client(s.supabase_url, s.supabase_service_role_key), "journey"))
+"""
+
+
+def indexed(case: dict, result: dict, env: dict) -> None:
+    """K6: three notes of a CRM are read by a sync, and indexed one by one by the product's own worker. What people are told at
+    each moment is compared with what a search finds at that moment."""
+    who, org = case["requester"], case["org"]
+    link = j.rows("SELECT id::text FROM connectors WHERE org_id=%s AND type='hubspot'", org)[0]["id"]
+    put("UPDATE rag_ingest_jobs SET status='failed' WHERE status='queued' AND org_id<>%s", org)  # Left by an earlier try on the same database.
+    words = {"1": "Saffron pallets go out on Tuesdays", "2": "Juniper crates need two signatures", "3": "Marigold " + "x" * 2_100_000}  # The third is too long to index.
+    for n, text in words.items():
+        j.http.post(f"{j.STUB}/hubspot/_note", json={"id": n, "properties": {"hs_note_body": text, "hs_lastmodifieddate": f"2026-12-0{n}T00:00:00Z"}})
+    j.http.post(f"{j.STUB}/_m2/pace", json={"embed": 4})
+    refused = j.call("POST", f"/api/knowledge/connectors/{link}/sync", who, org=org, body={}, ok=None)
+    j.call("POST", f"/api/admin/knowledge/connectors/{link}/durable-source-copy", who, org=org, body={"purpose": "Synthetic", "expiresAt": "2099-01-01T00:00:00Z"})
+
+    def told() -> dict:
+        """What the page and its history say, and which notes a search finds by a word of their text."""
+        page = next(x for x in j.call("GET", "/api/enterprise/insights/knowledge-sync", who, org=org).json()["sources"] if x["connectorId"] == link)
+        sync = j.call("GET", f"/api/knowledge/sync-jobs?connector_id={link}", who, org=org).json()["jobs"]
+        found = [n for n, word in (("1", "saffron"), ("2", "juniper"), ("3", "marigold"))
+                 if any(word in str(r.get("description")).lower() and r["entity_type"] == "document" and "/sources/" in r["url"]
+                        for r in j.call("POST", "/api/search", who, org=org, body={"query": f'"{word}"'}).json()["results"])]
+        return {"page": [page["status"], page["pagesWaiting"], page["pagesIndexing"], page["pagesFailed"]], "history": {k: sync[0][k] for k in sync[0] if "index" in k}, "found": found}
+
+    def work() -> list[dict]:
+        """One note is indexed. Returns what people were told meanwhile."""
+        one = subprocess.Popen([sys.executable, "-c", WORKER], cwd=j.ROOT / "backend", env=env, stdout=subprocess.PIPE, text=True, **j.as_user("M2_API_USER"))
+        seen = []
+        while one.poll() is None:
+            seen.append(told())
+        assert "WORKED processed" in one.stdout.read()
+        return seen
+
+    j.call("POST", f"/api/knowledge/connectors/{link}/sync", who, org=org, body={})
+    stages = {"queued": told(), "first": work(), "one": told(), "second": work(), "two": told(), "third": work(), "end": told()}
+    j.http.post(f"{j.STUB}/_m2/pace", json={"embed": 0})
+    result["indexed"] = {"refused": refused.status_code, **stages}
+    still = lambda name: (stages[name]["page"], stages[name]["found"])  # noqa: E731
+    during = lambda name: [(s["page"], s["found"]) for s in stages[name]]  # noqa: E731
+    j.check("without_an_admins_approval_nothing_is_copied", refused.status_code == 403, refused.text)
+    j.check("read_but_not_indexed_is_called_queued_and_not_found", still("queued") == (["indexing", 3, 0, 0], []), stages["queued"])
+    j.check("a_page_being_indexed_is_told_apart_and_not_found_yet", (["indexing", 3, 1, 0], []) in during("first") and (["indexing", 2, 1, 0], ["1"]) in during("second"), stages)
+    j.check("an_indexed_page_is_found_by_its_text_while_the_others_wait", still("one") == (["indexing", 2, 0, 0], ["1"]) and still("two") == (["indexing", 1, 0, 0], ["1", "2"]), stages)
+    j.check("a_page_that_cannot_be_indexed_is_said_to_be_left_out", still("end") == (["incomplete", 0, 0, 1], ["1", "2"]), stages["end"])

@@ -54,6 +54,10 @@ class _Read:
     def gte(self, column: str, value: Any) -> "_Read":
         return self._and(f"{self._column(column)} >= {_text(value)}::timestamptz")
 
+    def filter(self, column: str, operator: str, value: str) -> "_Read":
+        assert operator == "imatch"
+        return self._and(f"{self._column(column)} ~* {_text(value)}")
+
     def is_(self, column: str, _null: str) -> "_Read":
         return self._and(f"{self._column(column)} IS NULL")
 
@@ -63,7 +67,7 @@ class _Read:
         parts = []
         for column, op, value in re.findall(r"(\w+)\.(eq|in|ilike)\.(\([^)]*\)|[^,]+)", rule):
             name = self._column(f"{reference_table}.{column}" if reference_table else column)
-            parts.append({"eq": lambda: f"{name}::text = {_text(value)}", "ilike": lambda: f"{name} ILIKE {_text(value)}",
+            parts.append({"eq": lambda: f"{name}::text = {_text(value)}", "ilike": lambda: f"{name} ILIKE {_text(value.strip(chr(34)))}",
                           "in": lambda: f"{name}::text IN ({','.join(map(_text, value.strip('()').split(',')))})"}[op]())
         assert parts, rule
         return self._and("(" + " OR ".join(parts) + ")")
@@ -98,7 +102,7 @@ class Database:
     def rpc(self, name: str, params: dict[str, Any]) -> SimpleNamespace:
         def value(key: str, v: Any) -> str:
             if key == "p_query_embedding":
-                return _text(self.rule.query)
+                return _text(self.rule.query if v == "[0.1]" else v.replace("[", "{").replace("]", "}"))  # The other tests ask with the same vector each time.
             return f"ARRAY[{','.join(map(_text, v))}]::uuid[]" if isinstance(v, list) else str(v) if isinstance(v, int) else _text(v)
 
         call = f"public.{name}({', '.join(f'{k} => {value(k, v)}' for k, v in params.items())})"

@@ -26,6 +26,7 @@ from app.rag.hybrid_rerank import (
 from app.ml.learning_to_rank import get_weight_for_org
 from app.ml.source_reliability import RELIABILITY_WEIGHT, apply_reliability_adjustment, fetch_source_reliability_scores
 from app.rag.contextual_enrichment import build_document_synopsis
+from app.rag.search_terms import Asked, allowed_sources, documents_left_out, passages_that_fit
 from app.rag.retrieval import REACH_FTS, REACH_PARTIAL, build_fts_query, fetch_bm25_corpus, search_chunks, search_chunks_since
 from app.services.model_router import TaskType, get_model_router
 from app.services.rag_outcome_tracking import record_retrieval_outcomes
@@ -80,6 +81,19 @@ class RAGResponse(BaseModel):
     answer: str
     chunks: list[Chunk]
     metrics: dict[str, Any]
+
+
+def _one_each(rows: list[dict[str, Any]], top_k: int) -> tuple[list[dict[str, Any]], bool]:
+    """The best passage of each document, and whether all the documents fit."""
+    best: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        best.setdefault(str(row.get("document_id") or row.get("id")), row)
+    return list(best.values())[:top_k], len(best) <= top_k
+
+
+def _without_left_out(client: Any, org_id: str, asked: Asked | None, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    left_out = documents_left_out(client, org_id, asked, [row.get("document_id") for row in rows]) if asked else set()
+    return [row for row in rows if str(row.get("document_id")) not in left_out]
 
 
 def _nearest(*, changed_since: str | None, **ask: Any) -> tuple[list[dict[str, Any]], bool]:
@@ -153,6 +167,7 @@ class RAGService:
         user_id is the person who will see the result. Without one, shared documents only."""
         retrieval_started = time.monotonic()
         filters = dict(filters or {})
+        asked: Asked | None = filters.get("asked")  # What the search box asked for exactly. Its text is the query.
         if agent_id and not filters.get("agent_id"):
             filters["agent_id"] = agent_id
         environment = filters["environment"] = normalize_environment_name(filters.get("environment"))
@@ -175,7 +190,9 @@ class RAGService:
             cache_parts + ("private_outcomes", stamp, "reliability_weight", str(learned_weight))
             if stamp else neutral_parts
         )
-        cached_payload = cache.get_sync("retrieval", *cache_parts) if reader.version else None
+        # Results are kept for a few minutes. Not on the search page, where a page is looked for the moment it is said to be indexed.
+        keep = bool(reader.version) and not filters.get("one_per_document")
+        cached_payload = cache.get_sync("retrieval", *cache_parts) if keep else None
         if isinstance(cached_payload, dict) and cached_payload.get("rows") is not None:
             await cache.record_hit("retrieval")
             # Hit accounting yields. Never deliver an earlier enrollment's ordering.
@@ -247,23 +264,28 @@ class RAGService:
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
                 reader=reader,
                 changed_since=filters.get("changed_since"),
+                asked=asked,
             )
             # Alone, this returns what has the question's words: other passages would be read as evidence. (A partial search whose
             # text index also failed ranks a slice instead, and stays marked partial.)
-            keyword_rows = bm25_rank_rows(query, corpus, top_k=top_k) if keyword_reach in {REACH_FTS, REACH_PARTIAL} and build_fts_query(query) else []
+            corpus = await run_io(_without_left_out, client, org_id, asked, corpus)
+            by_rule = bool(asked and asked.of("text", True))  # Each of these has the phrase, whatever its words.
+            keyword_rows = bm25_rank_rows(query, corpus, top_k=len(corpus)) if by_rule or keyword_reach in {REACH_FTS, REACH_PARTIAL} and build_fts_query(query) else []
+            keyword_rows = keyword_rows or (corpus if by_rule else [])
+            keyword_rows, all_shown = _one_each(keyword_rows, top_k) if filters.get("one_per_document") else (keyword_rows[:top_k], True)
             rows = rrf_merge([], keyword_rows, top_k=top_k)  # Scored by place, as below: a raw word score can be zero for a match.
             return rows, {
                 "top_k": top_k,
                 "semantic_candidates": 0,
                 "keyword_candidates": len(keyword_rows),
                 "keyword_reach": keyword_reach,
-                "partial": keyword_reach == REACH_PARTIAL,
+                "partial": keyword_reach == REACH_PARTIAL or bool(asked and not all_shown),
                 "reranked": len(rows),
                 "embedding_method": "keyword_fallback_dimension_mismatch" if mismatch else "keyword_fallback",
                 "fallback": "voyage_dimension_mismatch" if mismatch else "embedding_unavailable",
             }
 
-        candidate_k = hybrid_candidate_k(self.settings)
+        candidate_k = 100 if asked else hybrid_candidate_k(self.settings)  # Some of the nearest won't fit what was asked for.
         merge_k = candidate_k * 2
         # The vector search and the keyword corpus read are independent blocking
         # reads; run them together off the event loop.
@@ -298,16 +320,30 @@ class RAGService:
                 agent_id=str(resolved_agent_id) if resolved_agent_id else None,
                 reader=reader,
                 changed_since=filters.get("changed_since"),
+                asked=asked,
             ),
         )
-        semantic_rows = [normalize_chunk_row(row) for row in semantic_rows]
-        keyword_rows = bm25_rank_rows(query, bm25_corpus, top_k=candidate_k)
-        merged = rrf_merge(semantic_rows, keyword_rows, top_k=merge_k)
+        semantic_rows = [{**normalize_chunk_row(row), "similarity": float(row.get("score") or 0.0)} for row in semantic_rows]
+        if asked:
+            sources = await run_io(allowed_sources, client, org_id, environment, asked)
+            semantic_rows = await run_io(passages_that_fit, client, org_id, asked, semantic_rows, sources)
+            if asked.of("text", True):  # Near in meaning only changes the order of what has the phrase.
+                with_it = {str(r.get("id")) for r in bm25_corpus}
+                semantic_rows = [r for r in semantic_rows if str(r.get("id")) in with_it]
+            left_out = await run_io(documents_left_out, client, org_id, asked, [r.get("document_id") for r in [*semantic_rows, *bm25_corpus]])
+            semantic_rows, bm25_corpus = ([r for r in rows if str(r.get("document_id")) not in left_out] for rows in (semantic_rows, bm25_corpus))
+        keyword_rows = bm25_rank_rows(query, bm25_corpus, top_k=len(bm25_corpus) if asked else candidate_k)
+        if asked and asked.of("text", True):
+            keyword_rows = keyword_rows or bm25_corpus  # A phrase of short words has nothing to rank by. It still was found.
+        merged, all_shown = rrf_merge(semantic_rows, keyword_rows, top_k=len(semantic_rows) + len(keyword_rows) if asked else merge_k), True
+        if filters.get("one_per_document"):
+            merged, all_shown = _one_each(merged, top_k if asked else merge_k)
         retrieval_ms = int((time.monotonic() - retrieval_started) * 1000)
-        disable_rerank = bool((filters or {}).get("disable_rerank"))
+        # The reranker drops what it finds unlikely. What was asked for exactly is not for it to drop.
+        disable_rerank = bool((filters or {}).get("disable_rerank") or asked)
         rerank_started = time.monotonic()
         rerank_row_ids = tuple(str(r.get("id") or "") for r in merged[: merge_k])
-        rerank_cache_parts = (org_id, query, rerank_row_ids)
+        rerank_cache_parts = (org_id, query, rerank_row_ids, top_k)
         cached_rerank = cache.get_sync("rerank", *rerank_cache_parts)
         if isinstance(cached_rerank, list) and cached_rerank:
             reranked = [normalize_chunk_row(row) for row in cached_rerank[:top_k]]
@@ -390,7 +426,7 @@ class RAGService:
             # this field exists to stop.
             "keyword_reach": keyword_reach,
             # Some documents this person may read were not searched by their words.
-            "partial": keyword_reach == REACH_PARTIAL or not whole,
+            "partial": keyword_reach == REACH_PARTIAL or not whole or bool(asked and not all_shown),
             "reranked": len(reranked),
             "embedding_method": embedding_method,
             "hybrid_candidate_k": candidate_k,
@@ -401,7 +437,7 @@ class RAGService:
             "reliability_weight": learned_weight,
             "retrieval_latency_ms": retrieval_latency_ms,
         }
-        if reader.version:
+        if keep and reranked:  # Nothing found isn't kept: the next page to be indexed may be the one.
             cache.set_sync(
                 "retrieval",
                 {"rows": reranked, "metrics": metrics},

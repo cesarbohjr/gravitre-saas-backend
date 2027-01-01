@@ -113,6 +113,16 @@ const SEARCH_QUERY_PATTERNS: Array<{ query: string; returns: string; icon: Lucid
     returns: "Workflows that use one app.",
     icon: Workflow,
   },
+  {
+    query: '"refund policy" -draft',
+    returns: "That exact phrase, leaving out anything that says draft.",
+    icon: FileText,
+  },
+  {
+    query: "title:handbook source:notion",
+    returns: "Documents with a word in the title, from one app.",
+    icon: FileText,
+  },
 ]
 
 function resolveResultStatus(result: SearchResult): string | null {

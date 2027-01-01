@@ -11,6 +11,7 @@ from app.core.logging import get_logger
 from app.knowledge_fabric.retrieval import FTS_OPTIONS, build_fts_query
 from app.rag.access import SHARED_ONLY, DocumentReader, embedded_readable, for_an_address, only_readable
 from app.rag.department import search_limits
+from app.rag.search_terms import IDS_AT_ONCE, Asked, Rule, allowed_sources, narrowed
 
 logger = get_logger(__name__)
 
@@ -131,6 +132,7 @@ def fetch_bm25_corpus(
     reader: DocumentReader = SHARED_ONLY,
     limit: int = 500,
     changed_since: str | None = None,
+    asked: Asked | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Load org-scoped chunk text for BM25 ranking, plus how much of it we got.
 
@@ -162,13 +164,16 @@ def fetch_bm25_corpus(
         department_id=department_id,
         agent_id=agent_id,
     )
+    named_sources = allowed_sources(client, org_id, environment_name, asked) if asked else None
+    if named_sources is not None:
+        scoped_source_ids = [i for i in named_sources if scoped_source_ids is None or i in scoped_source_ids]
     if scoped_source_ids is not None and not scoped_source_ids:
         return [], REACH_EMPTY
 
     capped = max(limit, 50)
     named, partial = for_an_address(client, org_id, reader, source_id=source_id, document_id=document_id, among=scoped_source_ids)
 
-    def _base() -> Any:
+    def _base(phrase: Rule | None = None) -> Any:
         # `.limit()` must precede `.text_search()`. postgrest's text_search
         # returns a QueryRequestBuilder, which has no `.limit()` -- calling them
         # the other way round raises AttributeError, and the Fabric's keyword arm
@@ -201,9 +206,14 @@ def fetch_bm25_corpus(
             builder = builder.gte("rag_documents.document_changed_at", changed_since)
         if scoped_source_ids is not None:
             builder = builder.in_("source_id", scoped_source_ids)
+        if asked:
+            builder = narrowed(builder, asked, phrase)
         return only_readable(builder, named, embedded=True)
 
-    fts_query = build_fts_query(query_text or "")
+    # A phrase is looked for in the text itself: the word index has no "to" or "the", and keeps acme.com as one word.
+    phrases = asked.of("text", True) if asked else []
+    having: dict[Rule, set[str]] = {}
+    fts_query = "" if phrases else build_fts_query(query_text or "")
     rows: list[dict[str, Any]] = []
     reach = REACH_NO_TERMS
 
@@ -211,7 +221,8 @@ def fetch_bm25_corpus(
         try:
             response = _base().text_search("content_tsv", fts_query, FTS_OPTIONS).execute()
             rows = list(response.data or [])
-            reach = REACH_FTS
+            # With exact rules there is no ranking by guesswork to make up for the ones not looked at.
+            reach = REACH_PARTIAL if asked and asked.rules and len(rows) >= capped else REACH_FTS
         except Exception as exc:  # noqa: BLE001
             # Interpolated into the message, not tucked into `extra=`: the log
             # formatter drops `extra`, which is how the Fabric's identical
@@ -223,7 +234,16 @@ def fetch_bm25_corpus(
             )
             fts_query = ""
 
-    if not fts_query:
+    if phrases:  # One search for each: a document has them all when each is somewhere in it, or in its title.
+        reach = REACH_EXACT
+        for phrase in phrases:
+            found = list(_base(phrase).execute().data or [])
+            having[phrase] = {str(row.get("document_id")) for row in found}
+            seen = {row["id"] for row in rows}
+            rows += [row for row in found if row["id"] not in seen]
+            if len(found) >= capped:
+                reach = REACH_PARTIAL
+    elif not fts_query:
         response = _base().execute()
         rows = list(response.data or [])
         # The honest distinction. Under the cap this is the entire scope and BM25
@@ -232,6 +252,8 @@ def fetch_bm25_corpus(
         reach = REACH_TRUNCATED if len(rows) >= capped else (
             REACH_NO_TERMS if not (query_text or "").strip() else REACH_EXACT
         )
+        if asked and asked.rules and reach == REACH_TRUNCATED:
+            reach = REACH_PARTIAL  # There were more that fit than could be looked at.
         if reach == REACH_TRUNCATED:
             logger.warning(
                 "rag_bm25_corpus_truncated org_id=%s env=%s cap=%s — keyword arm is "
@@ -266,16 +288,18 @@ def fetch_bm25_corpus(
 
     doc_ids = sorted({str(row.get("document_id")) for row in rows if row.get("document_id")})
     title_map: dict[str, str] = {}
-    if doc_ids:
+    for start in range(0, len(doc_ids), IDS_AT_ONCE):
+        some = doc_ids[start : start + IDS_AT_ONCE]
         doc_resp = (
             client.table("rag_documents")
             .select("id,title")
             .eq("org_id", org_id)
-            .in_("id", doc_ids)
-            .limit(len(doc_ids))
+            .in_("id", some)
+            .limit(len(some))
             .execute()
         )
-        title_map = {str(doc["id"]): str(doc.get("title") or "") for doc in (doc_resp.data or [])}
+        title_map |= {str(doc["id"]): str(doc.get("title") or "") for doc in (doc_resp.data or [])}
+    rows = [row for row in rows if all(str(row.get("document_id")) in having[p] or p.fits(title_map.get(str(row.get("document_id")))) for p in phrases)]
 
     return [
         {

@@ -167,6 +167,10 @@ class UnifiedRetrievalService:
                     filters["disable_rerank"] = True
                 if params.get("changed_since"):
                     filters["changed_since"] = params["changed_since"]
+                if params.get("asked"):
+                    filters["asked"] = params["asked"]
+                if params.get("search_page"):
+                    filters["one_per_document"] = True
                 rows, metrics = await measure_context_stage("rag_retrieval", self.rag_service.retrieve_hybrid_rows(
                     org_id,
                     retrieval_query,
@@ -181,7 +185,9 @@ class UnifiedRetrievalService:
                     {
                         "id": str(row.get("id") or row.get("chunk_id") or ""),
                         "document_id": row.get("document_id"),
-                        "content": str(row.get("content") or "")[:500],
+                        # The search page looks for the phrase in the whole passage, links to the source, and leaves out what is far off.
+                        **({"source_id": row.get("source_id"), "similarity": row.get("similarity")} if params.get("search_page") else {}),
+                        "content": str(row.get("content") or "")[:20_000 if params.get("search_page") else 500],
                         "score": float(row.get("score") or 0.0),
                         "source": str(row.get("title") or row.get("source_title") or row.get("source") or ""),
                         "title": row.get("title") or row.get("source_title"),
@@ -230,11 +236,12 @@ class UnifiedRetrievalService:
                 metrics = dict(metrics or {})
                 metrics["retrieval_policy"] = retrieval_plan.policy_version if retrieval_plan.active else "legacy"
                 before_crm = len(rag_sources)
-                rag_sources = filter_competing_crm_knowledge_hits(
-                    rag_sources,
-                    connected_integrations=connected_for_crm,
-                    query=query,
-                )
+                if not params.get("search_page"):  # For an answer one CRM is meant. A search shows what it found.
+                    rag_sources = filter_competing_crm_knowledge_hits(
+                        rag_sources,
+                        connected_integrations=connected_for_crm,
+                        query=query,
+                    )
                 if len(rag_sources) != before_crm:
                     metrics["competing_crm_hits_dropped"] = before_crm - len(rag_sources)
                 if rag_sources:
@@ -353,7 +360,7 @@ class UnifiedRetrievalService:
 
         hybrid_fused = False
         # Memories aren't searched by date, so a search with one leaves them out.
-        if active_scopes.knowledge and not confidence_sufficient and not params.get("changed_since"):
+        if active_scopes.knowledge and not confidence_sufficient and not params.get("changed_since") and not params.get("asked"):
             try:
                 from app.services.hybrid_memory_service import get_hybrid_memory_service
 
@@ -508,7 +515,8 @@ class UnifiedRetrievalService:
                     internet_payload = {"results": [], "sources": [], "totalResults": 0, "error": str(exc)}
 
         sources = authority_rank_sources(sources)
-        rag_sources = authority_rank_sources(rag_sources)
+        if not params.get("search_page"):  # Two documents that begin alike are still two documents to someone who searches.
+            rag_sources = authority_rank_sources(rag_sources)
         retrieval_effectiveness = summarize_retrieval_effectiveness(
             sources,
             plan=retrieval_plan,

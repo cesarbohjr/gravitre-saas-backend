@@ -98,6 +98,10 @@ class _Query:
         assert value == "null"
         return self._add(lambda r: self._get(r, column) is None)
 
+    def filter(self, column: str, operator: str, pattern: str) -> "_Query":
+        assert operator == "imatch"
+        return self._add(lambda r: re.search(pattern.replace("[^[:alnum:]_]", r"\W"), str(self._get(r, column) or ""), re.I) is not None)
+
     def ilike(self, column: str, pattern: str) -> "_Query":
         return self._add(lambda r: self._like(r, column, pattern))
 
