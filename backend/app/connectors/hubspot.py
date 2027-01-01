@@ -79,6 +79,17 @@ def _request(
     raise HubSpotAPIError(str(last_error or "HubSpot request failed"))
 
 
+def _as_text(value: Any) -> str:
+    """HubSpot takes every value as text. Its yes/no fields only take lower case."""
+    return ("true" if value else "false") if isinstance(value, bool) else str(value)
+
+
+def list_properties(access_token: str, object_type: str) -> list[dict[str, Any]]:
+    """Every field this account has on a record type, its own fields included."""
+    data = _request("GET", f"/crm/v3/properties/{object_type}", access_token, params={"archived": "false"})
+    return [row for row in data.get("results") or [] if isinstance(row, dict)]
+
+
 def get_contact(
     access_token: str,
     *,
@@ -136,7 +147,7 @@ def update_contact(
         "PATCH",
         f"/crm/v3/objects/contacts/{contact_id}",
         access_token,
-        json_body={"properties": {str(k): str(v) for k, v in properties.items()}},
+        json_body={"properties": {str(k): _as_text(v) for k, v in properties.items()}},
     )
 
 
@@ -238,7 +249,7 @@ def create_contact(access_token: str, properties: dict[str, Any]) -> dict[str, A
         "POST",
         "/crm/v3/objects/contacts",
         access_token,
-        json_body={"properties": {str(k): str(v) for k, v in properties.items()}},
+        json_body={"properties": {str(k): _as_text(v) for k, v in properties.items()}},
     )
 
 
@@ -311,7 +322,7 @@ def create_deal(
 ) -> dict[str, Any]:
     if not properties:
         raise HubSpotAPIError("properties are required")
-    body: dict[str, Any] = {"properties": {str(k): str(v) for k, v in properties.items()}}
+    body: dict[str, Any] = {"properties": {str(k): _as_text(v) for k, v in properties.items()}}
     if contact_id is not None:
         contact = str(contact_id).strip()
         if not (contact.isascii() and contact.isdecimal() and int(contact) > 0):
@@ -339,7 +350,7 @@ def update_deal(access_token: str, deal_id: str, properties: dict[str, Any]) -> 
         "PATCH",
         f"/crm/v3/objects/deals/{deal_id}",
         access_token,
-        json_body={"properties": {str(k): str(v) for k, v in properties.items()}},
+        json_body={"properties": {str(k): _as_text(v) for k, v in properties.items()}},
         retries=0,
     )
 
@@ -652,7 +663,7 @@ def create_ticket(access_token: str, properties: dict[str, Any]) -> dict[str, An
         "POST",
         "/crm/v3/objects/tickets",
         access_token,
-        json_body={"properties": {str(k): str(v) for k, v in properties.items()}},
+        json_body={"properties": {str(k): _as_text(v) for k, v in properties.items()}},
     )
 
 
@@ -753,7 +764,7 @@ def create_company(access_token: str, properties: dict[str, Any]) -> dict[str, A
         "POST",
         "/crm/v3/objects/companies",
         access_token,
-        json_body={"properties": {str(k): str(v) for k, v in properties.items()}},
+        json_body={"properties": {str(k): _as_text(v) for k, v in properties.items()}},
     )
 
 
@@ -1195,7 +1206,7 @@ def update_company(access_token: str, company_id: str, properties: dict[str, Any
         "PATCH",
         f"/crm/v3/objects/companies/{company_id}",
         access_token,
-        json_body={"properties": {str(k): str(v) for k, v in properties.items()}},
+        json_body={"properties": {str(k): _as_text(v) for k, v in properties.items()}},
     )
 
 

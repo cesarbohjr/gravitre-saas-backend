@@ -789,6 +789,40 @@ def get_connector_action_catalog_vendor(
     return payload
 
 
+_FIELDS_NOT_READ = {
+    "connector_not_connected": "not_connected", "auth_expired": "sign_in_again",
+    "permission_denied": "not_allowed", "missing_scope": "not_allowed", "rate_limited": "busy",
+}
+
+
+@connectors_router.get("/catalog/fields/{action}")
+def get_connector_action_fields(
+    action: str,
+    _editor: Annotated[tuple, Depends(require_capability("create_agents_workflows"))],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    connector_id: UUID | None = None,
+) -> dict:
+    """What an action takes, and the record fields it can set in the connected app, custom ones included.
+
+    Reads the app the step is connected to; changes nothing."""
+    from app.connectors.action_catalog.registry import get_action_spec
+    from app.services.record_fields import fields_for_action
+    from app.services.tool_types import ToolContext, ToolError
+
+    user, org_id = _editor
+    spec = get_action_spec(action)
+    described = {"action": action, "inputs": spec.to_dict(vendor=action.split(".", 1)[0], implemented=False)["inputSchema"] if spec else None}
+    ctx = ToolContext(settings=settings, client=shared_service_client(settings, create_client), org_id=org_id,
+                      actor_id=str(user["user_id"]), environment_name=environment_name)
+    try:
+        found = fields_for_action(ctx, action, str(connector_id) if connector_id else None)
+    except ToolError as exc:
+        logger.info("record_fields_not_read action=%s code=%s", action, exc.code)
+        return {**described, "state": _FIELDS_NOT_READ.get(exc.code, "unavailable"), "fields": []}
+    return {**described, **(found or {"fields": []}), "state": "ready"}
+
+
 @connectors_router.get("/data-removal")
 def connector_data_removal_route(
     _user: Annotated[dict, Depends(get_current_user)],

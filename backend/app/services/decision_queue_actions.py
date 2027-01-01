@@ -363,7 +363,37 @@ def _edit_mcp(client: Any, org_id: str, row: dict[str, Any], edited: dict[str, A
     return original
 
 
-def _edit_connector_chat(settings: Any, client: Any, org_id: str, row: dict[str, Any], edited: dict[str, Any]) -> dict[str, Any]:
+def _same_contact_in_both_places(original: dict[str, Any], edited: dict[str, Any]) -> dict[str, Any]:
+    """A new contact's email and names are held beside its properties and among them. An edit to one is made to both, since
+    only the one beside them is shown and sent."""
+    before, after = (held["args"] if isinstance(held.get("args"), dict) else held for held in (original, edited))
+    if not isinstance(after.get("properties"), dict):
+        return edited
+    was = before.get("properties") if isinstance(before.get("properties"), dict) else {}
+    beside, among = dict(after), dict(after["properties"])
+    for name in ("email", "firstname", "lastname"):
+        beside_changed, among_changed = beside.get(name) != before.get(name), among.get(name) != was.get(name)
+        if beside_changed and among_changed and beside.get(name) and among.get(name) and beside[name] != among[name]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"This request holds {name} in two places, and they're now different. Make them match.",
+            )
+        if beside_changed == among_changed:
+            continue
+        source, other, held_before = (beside, among, was) if beside_changed else (among, beside, before)
+        if held_before.get(name) in (None, ""):
+            continue  # It was only ever in the one place.
+        if source.get(name) in (None, ""):
+            other.pop(name, None)
+        else:
+            other[name] = source[name]
+    args = {**beside, "properties": among}
+    return {**edited, "args": args} if after is edited.get("args") else args
+
+
+def _edit_connector_chat(settings: Any, client: Any, org_id: str, row: dict[str, Any],
+                         edited: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The arguments before the edit, and as stored after it."""
     from app.services.approval_action_binding import digest_plan_args
     from app.services.chat_connector_execution_service import get_chat_connector_execution_service
 
@@ -372,6 +402,8 @@ def _edit_connector_chat(settings: Any, client: Any, org_id: str, row: dict[str,
     binding = ctx.get("binding") if isinstance(ctx.get("binding"), dict) else {}
     if not binding:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This request predates editing. Reject and ask again.")
+    if binding.get("invoke_action") == "hubspot.contacts.create":
+        edited = _same_contact_in_both_places(original, edited)
     service = get_chat_connector_execution_service(settings)
     plan = service.plan_action(
         "",
@@ -393,7 +425,7 @@ def _edit_connector_chat(settings: Any, client: Any, org_id: str, row: dict[str,
     client.table("approvals").update(
         {"context": {**ctx, "parameters": edited, "binding": {**binding, "args_digest": digest_plan_args(plan.args)}}}
     ).eq("id", str(row["id"])).eq("org_id", org_id).eq("status", "pending").execute()
-    return original
+    return original, edited
 
 
 def edit_request(
@@ -424,7 +456,7 @@ def edit_request(
         if kind == "mcp_tool":
             original = _edit_mcp(client, org_id, row, parameters)
         elif kind == "connector_chat":
-            original = _edit_connector_chat(settings, client, org_id, row, parameters)
+            original, parameters = _edit_connector_chat(settings, client, org_id, row, parameters)
         else:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This request can't be edited")
     existing = load_states(client, org_id, [approval_id]).get(approval_id) or {}

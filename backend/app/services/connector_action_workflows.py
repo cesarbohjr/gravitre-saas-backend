@@ -292,6 +292,9 @@ def _approval_details(plan: ConnectorActionPlan) -> dict[str, str]:
             details["Name"] = name
         if email:
             details["Email"] = email
+        for key, value in props.items():
+            if key not in ("email", "firstname", "lastname") and value not in (None, ""):
+                details[key.replace("_", " ").title()] = str(value)
     elif args.get("properties") and isinstance(args["properties"], dict):
         for key, value in args["properties"].items():
             if value:

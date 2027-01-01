@@ -67,8 +67,9 @@ def _finalize_hubspot_contact_properties(compiled: dict[str, Any]) -> dict[str, 
     else:
         props = dict(props)
     for key in ("email", "firstname", "lastname"):
+        # The one beside the properties is what the person said and is shown, so it's also the one that's sent.
         value = compiled.get(key)
-        if value not in (None, "") and not props.get(key):
+        if value not in (None, ""):
             props[key] = value
     if props:
         compiled["properties"] = props
@@ -204,6 +205,14 @@ def preflight_write_action(
     else:
         result.auth_validation = "skipped"
 
+    # A contact's email can sit with the record's other fields. The rules below look beside them, so they're shown a copy,
+    # which is taken away again: what goes out must be what was approved.
+    shown: dict[str, Any] = {}
+    if spec.id == "hubspot.contacts.create" and isinstance(proposed.get("properties"), dict):
+        shown = {name: proposed["properties"][name] for name in ("email", "firstname", "lastname")
+                 if proposed["properties"].get(name) not in (None, "") and proposed.get(name) in (None, "")}
+        proposed = {**proposed, **shown}
+
     compiled: dict[str, Any] = {}
     provenance = []
     for rule in spec.parameter_source_rules:
@@ -290,6 +299,11 @@ def preflight_write_action(
             result=result,
         )
     result.provider_constraint_validation = "passed"
+    for name, value in shown.items():
+        if compiled.get(name) == value:
+            del compiled[name]
+    if spec.id == "hubspot.contacts.create" and "portal_id" not in proposed:
+        compiled.pop("portal_id", None)  # Looked up here, not approved, and never sent. The proof keeps it as its resource.
     result.status = "ready"
     result.duration_ms = int((time.perf_counter() - started) * 1000)
     seal_preflight_proof(result)

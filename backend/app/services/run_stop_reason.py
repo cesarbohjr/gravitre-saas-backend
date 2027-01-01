@@ -11,6 +11,7 @@ CONNECTOR_NOT_CONNECTED = "connector_not_connected"
 CHANGE_UNCONFIRMED = "change_unconfirmed"
 PARTLY_DONE = "partly_done"
 CHANGE_MADE = "change_made"
+FIELD_REFUSED = "record_field_refused"
 
 # A tool's own codes when its saved connection was refused, was missing or didn't check out.
 _NOT_CONNECTED_CODES = frozenset({"auth_expired", CONNECTOR_NOT_CONNECTED})
@@ -20,6 +21,8 @@ STEP_UNAVAILABLE = ("The connected app wasn't available, so this step didn't fin
                     "Check the connection before you run it again.")
 STEP_NOT_CONNECTED = ("Gravitre couldn't use its connection to this app, so this step didn't finish. "
                       "Reconnect the app before you run it again.")
+STEP_FIELD_REFUSED = ("This step sets a field or a choice that the connected app doesn't have or won't let change, "
+                      "so it sent nothing. Check the step's fields before you run it again.")
 
 
 def step_stop(reason_code: str | None) -> tuple[str, str] | None:
@@ -28,6 +31,8 @@ def step_stop(reason_code: str | None) -> tuple[str, str] | None:
         return CONNECTOR_UNAVAILABLE, STEP_UNAVAILABLE
     if reason_code in _NOT_CONNECTED_CODES:
         return CONNECTOR_NOT_CONNECTED, STEP_NOT_CONNECTED
+    if reason_code == FIELD_REFUSED:
+        return FIELD_REFUSED, STEP_FIELD_REFUSED
     return None
 
 

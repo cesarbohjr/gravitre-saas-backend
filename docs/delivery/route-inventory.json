@@ -1521,6 +1521,11 @@
   },
   {
     "method": "GET",
+    "path": "/api/connectors/catalog/fields/{action}",
+    "name": "get_connector_action_fields"
+  },
+  {
+    "method": "GET",
     "path": "/api/connectors/catalog/simulation-coverage",
     "name": "list_connector_simulation_coverage"
   },

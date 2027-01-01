@@ -429,13 +429,14 @@ def _read_returned_records(value: Any) -> bool:
 
 def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invoke_params: dict[str, Any],
                                         context: StepContext | None = None) -> None:
-    """A write whose bound input (a ``$NAME`` alias or a ``from_step`` source) resolved to nothing
+    """A write whose bound input (a ``$NAME`` alias, a ``from_step`` source or an event value) resolved to nothing
     stops here, before any provider call: the run never writes with an input it could not
     establish (owner decision 2, #638). Literal params and reads are unaffected.
 
     A ``from_step`` or ``$NAME`` input is judged by its own source, not the merged parameters, so
     an ambient parameter of the same name cannot stand in for it (Nexus finding 7, N4)."""
     from app.services.catalog_write_authority import invoke_action_requires_write_approval
+    from app.services.step_values import get_value
     from app.services.tool_service import _resolve_param_source
 
     sources: dict[str, Any] = {}
@@ -446,13 +447,13 @@ def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invok
     missing = sorted(
         key for key, spec in sources.items()
         if (isinstance(spec, str) and spec.startswith("$") and len(spec) > 1 and (
-            invoke_params.get(key) in empty
+            get_value(invoke_params, key) in empty
             # Judged by its own alias too: a run parameter that only shares the key's name
             # cannot stand in for an unresolved "$NAME" (Nexus N4).
             or (context is not None
                 and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty)))
-        or (isinstance(spec, dict) and spec.get("from_step") and (
-            invoke_params.get(key) in empty
+        or (isinstance(spec, dict) and (spec.get("from_step") or "from_event" in spec) and (
+            get_value(invoke_params, key) in empty
             or (context is not None
                 and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty))))
     if missing and invoke_action_requires_write_approval(action):

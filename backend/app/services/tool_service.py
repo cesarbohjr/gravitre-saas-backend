@@ -193,6 +193,8 @@ from app.connectors.zendesk import (
     update_ticket,
 )
 from app.services.agent_tool_permissions import assert_agent_tool_permission
+from app.services.record_fields import refuse_fields_the_app_does_not_have
+from app.services.step_values import event_value, is_event_value, set_value, top_level_names, whole_before_part
 from app.services.tool_types import (
     NormalizedResult,
     ToolAuthExpiredError,
@@ -1800,7 +1802,7 @@ def _exec_hubspot_campaigns_update(ctx: ToolContext, params: dict[str, Any]) -> 
     )
 
 
-def _salesforce_connector_and_session(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, str, str]:
+def _salesforce_connector_and_session(ctx: ToolContext, params: dict[str, Any], *, admit_read=None) -> tuple[str, str, str]:
     if ctx.settings.disable_connectors:
         raise ToolValidationError("Connectors are disabled")
     connector_id = params.get("connector_id") or ctx.connector_id
@@ -1814,7 +1816,10 @@ def _salesforce_connector_and_session(ctx: ToolContext, params: dict[str, Any]) 
 
         raise ToolConnectorNotConnectedError("No active Salesforce connector found for org")
     cid = str(conn["id"])
-    _enforce_tool_rate_limit(ctx, "salesforce", cid)
+    if admit_read is None:
+        _enforce_tool_rate_limit(ctx, "salesforce", cid)
+    elif not admit_read(cid):
+        raise ToolRateLimitedError("Salesforce read admission unavailable")
     token, instance_url, err = ensure_salesforce_session(
         ctx.client,
         ctx.org_id,
@@ -6019,6 +6024,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 from app.services.write_connector_readiness import assert_write_connector_ready
 
                 assert_write_connector_ready(ctx, action, params)
+                # A field the app doesn't have is refused here too: nothing has been sent yet.
+                refuse_fields_the_app_does_not_have(ctx, action, params)
                 if prepared_binding is None:
                     # An ordinary Play step on a Goal run meets the same deal-write contract.
                     from app.services.objective_capability_binding import (
@@ -6059,6 +6066,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         details={"requires_reconciliation": True, "reason": dispatch.reason},
                     )
                 run_dispatch_committed = True
+            else:
+                refuse_fields_the_app_does_not_have(ctx, action, params)
             result = executor(ctx, params)
             if _is_write_invoke(action) and cid and result.success:
                 if result.connector_id and str(result.connector_id) != cid:
@@ -6442,6 +6451,8 @@ def _resolve_param_source(
                 if nonempty is not None:
                     return nonempty
         return value
+    if is_event_value(spec):
+        return event_value(spec, parameters)
     if isinstance(spec, str) and spec.startswith("$"):
         return _resolve_dollar_alias(spec[1:], parameters, step_outputs)
     return spec
@@ -6549,10 +6560,12 @@ def params_for_step(
         ):
             # Everything else the run carries, such as the body of the event that started it, was not part of what was approved.
             params = {key: value for key, value in params.items() if key in sources or key in _KEPT_BESIDE_APPROVED_VALUES}
-        for key, spec in sources.items():
+        for name in top_level_names(sources) - set(sources):
+            params.pop(name, None)  # Only single fields are set here: a record the run carries under that name isn't the step's.
+        for key, spec in whole_before_part(sources):
             resolved = _resolve_param_source(spec, parameters, step_outputs)
             if resolved is not None and resolved != "":
-                params[key] = resolved
+                set_value(params, key, resolved)
         action = str(cfg.get("action") or cfg.get("tool_action") or "")
         if _is_clay_record_write(action):
             _bind_clay_records_from_saved_config(

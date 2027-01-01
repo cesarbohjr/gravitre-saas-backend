@@ -19,7 +19,9 @@ reviewed payload in the definition, so F1b leaves it unsealed and refuses it. Wi
    action is a registered binding of the sealed capability.
 
 A write with an ambient ``$NAME`` input is never sealable: its value was not produced in the
-run, so the approver cannot be shown where it came from (Nexus finding 4).
+run, so the approver cannot be shown where it came from (Nexus finding 4). An input that names a
+value of the event that started the run (``from_event``) says where it came from, so the approver
+is shown the value and that it came with the event.
 
 Writes sealed from the definition keep their existing F1b behavior.
 """
@@ -55,14 +57,15 @@ def exact_write_arguments(config: dict[str, Any], parameters: dict[str, Any],
 
     None when any bound input does not resolve, so the write cannot be sealed.
     """
+    from app.services.step_values import set_value, whole_before_part
     from app.services.tool_service import _resolve_param_source
 
     arguments: dict[str, Any] = {}
-    for key, spec in _bound_specs(config).items():
+    for key, spec in whole_before_part(_bound_specs(config)):
         value = _resolve_param_source(spec, parameters, step_outputs)
         if value in (None, "", [], {}):
             return None
-        arguments[str(key)] = value
+        set_value(arguments, str(key), value)
     return arguments or None
 
 
@@ -104,6 +107,7 @@ def unresolved_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str,
 
 def _gate_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str, node_outputs: dict[str, Any],
                  parameters: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    from app.services.step_values import event_path, is_event_value
     from app.workflows.builder_sync import _node_to_step
     from app.workflows.execution_engine_runtime import (
         _ancestor_node_ids,
@@ -120,6 +124,9 @@ def _gate_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str, node_o
             continue
         if any(isinstance(spec, str) and spec.startswith("$") for spec in _bound_specs(config).values()):
             continue  # an ambient input (in params or param_sources): not produced in this run
+        if any(is_event_value(spec) and (key in ROUTING_KEYS or event_path(spec) is None)
+               for key, spec in _bound_specs(config).items()):
+            continue  # whoever sent the event never chooses the connection
         producers = {str(spec["from_step"]) for spec in _bound_specs(config).values()
                      if isinstance(spec, dict) and spec.get("from_step")}
         if not producers <= before:
@@ -128,22 +135,30 @@ def _gate_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str, node_o
         fingerprint = _fingerprint(action, arguments) if arguments else None
         if fingerprint:
             out.append({"node_id": node_id, "invoke_action": action, "arguments": arguments,
-                        "fingerprint": fingerprint})
+                        "fingerprint": fingerprint, **_named_event_values(config)})
         elif _a_produced_input_is_empty(config, parameters, node_outputs):
             unresolved.append(node_id)
     return out, unresolved
 
 
+def _named_event_values(config: dict[str, Any]) -> dict[str, list[str]]:
+    """Which arguments came with the event that started the run, so the approver is told."""
+    from app.services.step_values import is_event_value
+
+    named = sorted(str(key) for key, spec in _bound_specs(config).items() if is_event_value(spec))
+    return {"from_event": named} if named else {}
+
+
 def _a_produced_input_is_empty(config: dict[str, Any], parameters: dict[str, Any],
                                node_outputs: dict[str, Any]) -> bool:
-    """True when an input the write takes from an earlier step resolved to nothing.
+    """True when an input the write takes from an earlier step, or from the event, resolved to nothing.
 
     A write that is unsealable for another reason (an empty static parameter, no bound
     parameters) is not "unresolved": its gate is still offered, as F1b's scope allows.
     """
     from app.services.tool_service import _resolve_param_source
 
-    return any(isinstance(spec, dict) and spec.get("from_step")
+    return any(isinstance(spec, dict) and (spec.get("from_step") or "from_event" in spec)
                and _resolve_param_source(spec, parameters, node_outputs) in (None, "", [], {})
                for spec in _bound_specs(config).values())
 

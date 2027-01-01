@@ -342,10 +342,34 @@ def _send_receipt(action: str, result_data: dict[str, Any] | None) -> Verificati
 _SKIP_ASSERT_KEYS = frozenset(
     {
         "id", "connector_id", "object_id", "contact_id", "company_id", "deal_id", "ticket_id",
-        "list_id", "record_id", "entity_id", "properties", "associations", "upstream_outputs",
+        "list_id", "record_id", "entity_id", "properties", "fields", "associations", "upstream_outputs",
         "intent_text", "prompt", "config", "metadata", "idempotency_key",
     }
 )
+
+
+# These reads return only some fields unless they're asked for more by name.
+_READ_TAKES_FIELD_NAMES = {"hubspot.contacts.get": "properties", "hubspot.deals.get": "properties", "hubspot.tickets.get": "properties"}
+# These return every field the connection can see, and take a field's name in any case.
+_READ_RETURNS_EVERY_FIELD = frozenset({"salesforce.leads.get", "salesforce.accounts.get", "salesforce.opportunities.get"})
+
+
+def _record_fields_sent(params: dict[str, Any] | None) -> dict[str, Any]:
+    """The record's own fields a write named, under either name connectors use for them."""
+    data = params if isinstance(params, dict) else {}
+    return {key: value for holder in ("properties", "fields") if isinstance(data.get(holder), dict)
+            for key, value in data[holder].items()}
+
+
+def _stored_field(payload: Any, name: str, *, any_case: bool = False) -> Any:
+    """The value the app holds for one field, a no or a zero included."""
+    from app.services.entity_get_verify import _dict_nodes
+
+    for node in _dict_nodes(payload):
+        value = next((v for k, v in node.items() if str(k).lower() == name.lower()), None) if any_case else node.get(name)
+        if value is not None and not isinstance(value, (dict, list)):
+            return value
+    return None
 
 
 def _flatten_requested(params: dict[str, Any] | None) -> dict[str, str]:
@@ -353,7 +377,7 @@ def _flatten_requested(params: dict[str, Any] | None) -> dict[str, str]:
 
     out: dict[str, str] = {}
     data = params if isinstance(params, dict) else {}
-    props = data.get("properties") if isinstance(data.get("properties"), dict) else {}
+    props = _record_fields_sent(data)
     # The gate fingerprint never seals routing metadata as a changed value.
     # A provider property with the same spelling is still part of the write.
     payload = {key: value for key, value in data.items() if key not in ROUTING_KEYS}
@@ -435,6 +459,7 @@ def _assert_requested_fields(
             requested["contact_id"] = str(contact)
     if not requested or not evidence.read_action or not evidence.resource_id or ctx is None:
         return evidence
+    sent = _record_fields_sent(request_params)
     refused_code = "unavailable"
     allowed_codes = frozenset({
         "ACTION_UNAVAILABLE", "INVALID_PARAMETERS", "PERMISSION_BLOCKED", "PREFLIGHT_REQUIRED",
@@ -458,6 +483,11 @@ def _assert_requested_fields(
                 or getattr(ctx, "expected_measurement_source", None)
             ):
                 params["properties"] = ["hs_next_step"]
+            named = [key for key in sent if key in requested]
+            by_name = _READ_TAKES_FIELD_NAMES.get(evidence.read_action) if named and next_step is None else None
+            if by_name:
+                params[by_name] = sorted(named)
+            every_field = evidence.read_action in _READ_RETURNS_EVERY_FIELD
             if hubspot_create:
                 params["properties"] = sorted(k for k in requested if k != "contact_id")
                 params["include_evidence"] = contact is not None
@@ -499,6 +529,7 @@ def _assert_requested_fields(
                     )
             compared: list[str] = []
             trail: list[dict[str, Any]] = []
+            field_list: dict[str, Any] = {}
             for key, expected in requested.items():
                 if next_step is not None:
                     properties = deal.get("properties")
@@ -512,16 +543,22 @@ def _assert_requested_fields(
                                    and observed_evidence.get("record_id") == evidence.resource_id)
                     observed = (expected if same_record and isinstance(ids, list)
                                 and len(ids) == 1 and str(ids[0]) == expected else None)
+                elif (by_name or every_field) and key in sent:
+                    observed = _stored_field(payload, key, any_case=every_field)
                 else:
                     observed = find_stored_value(payload, key)
                 match = (isinstance(observed, str) and observed == next_step if next_step is not None
                          else observed is not None and _values_match(observed, expected))
+                if not match and observed is not None and next_step is None and (by_name or every_field) and key in sent:
+                    from app.services.record_fields import same_value
+
+                    match = same_value(ctx, str(evidence.action), key, sent[key], observed, field_list)
                 if require_all:
                     trail.append({"field": key, "sealed": expected,
                                   "observed": None if observed is None else str(observed),
                                   "match": match})
                 if observed is None:
-                    if require_all:
+                    if require_all or ((by_name or every_field) and key in sent):  # The read would have returned it, so its absence says something.
                         return VerificationEvidence(
                             verified=False,
                             method="entity_get+field_assert",

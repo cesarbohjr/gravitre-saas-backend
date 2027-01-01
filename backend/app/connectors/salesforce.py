@@ -85,6 +85,14 @@ def _request(
     raise SalesforceAPIError(str(last_error or "Salesforce request failed"))
 
 
+def describe_fields(
+    instance_url: str, access_token: str, object_type: str, *, api_version: str = DEFAULT_API_VERSION,
+) -> list[dict[str, Any]]:
+    """Every field this connection can see on a record type, custom fields included."""
+    data = _request("GET", instance_url, access_token, f"/sobjects/{object_type}/describe", api_version=api_version)
+    return [row for row in data.get("fields") or [] if isinstance(row, dict)]
+
+
 def get_lead(
     instance_url: str,
     access_token: str,
