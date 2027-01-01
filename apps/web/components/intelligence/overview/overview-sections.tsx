@@ -16,6 +16,7 @@ import {
   READINESS_TIERS,
   appName,
   formatMoneyCompact,
+  listNames,
   type Ability,
   type AttentionItem,
   type DataReadiness,
@@ -190,6 +191,7 @@ const DEPTH_STYLE: Record<ReadinessArea["depth"], CSSProperties> = {
   Good: { background: "#DDF3E8", color: "#0A6B47" },
   Partial: { background: "#FBF1DC", color: "#8A5A06" },
   Missing: { background: "#EFEFEA", color: "#55564F" },
+  "Not known": { background: "#EFEFEA", color: "#55564F" },
 }
 
 export function DataReadinessCard({
@@ -206,7 +208,8 @@ export function DataReadinessCard({
   const [open, setOpen] = useState(false)
   const reached = READINESS_TIERS.findIndex((t) => t.id === readiness.tier)
   const next = areas.find((a) => a.depth === "Missing")
-  const linked = areas.filter((a) => a.depth !== "Missing").length
+  const unknown = areas.some((a) => a.depth === "Not known")
+  const linked = unknown ? 0 : areas.filter((a) => a.depth !== "Missing").length
   return (
     <section aria-labelledby="dr-h" className="io-card dr-card io-rise">
       <div className="dr-top">
@@ -276,7 +279,9 @@ export function DataReadinessCard({
               <span style={{ flex: 1 }}>
                 {next
                   ? `Connect ${next.name.toLowerCase()} to give Gravitre a fuller picture of how your business runs.`
-                  : "Every business area has a connected app."}
+                  : unknown
+                    ? "Gravitre couldn't read your connected apps just now."
+                    : "Every business area has a connected app."}
               </span>
               <Link className="io-btn" style={{ whiteSpace: "nowrap", textDecoration: "none" }} href={href}>
                 {next ? next.cta : "Open Connectors"}
@@ -471,10 +476,13 @@ const ATTENTION_DOT: Record<AttentionItem["tone"], string> = {
 
 export function AttentionCard({
   items,
+  unread = [],
   loading,
   onAction,
 }: {
   items: AttentionItem[]
+  /** What couldn't be read, in plain words. With any, an empty list isn't "caught up". */
+  unread?: string[]
   loading: boolean
   /** Handles an item in place (returns true) instead of following its link. */
   onAction?: (item: AttentionItem) => boolean
@@ -496,6 +504,11 @@ export function AttentionCard({
         {loading ? (
           <div data-io-faint style={{ padding: "18px 0", fontSize: 14, ...IO_TEXT.faint }}>
             Checking…
+          </div>
+        ) : shown.length === 0 && unread.length > 0 ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "18px 0", fontSize: 14, color: "#8A5A06" }}>
+            <span className="io-dot" style={{ background: "#E2A33A" }} />
+            Gravitre couldn&apos;t check {listNames(unread)} just now, so something may be waiting.
           </div>
         ) : shown.length === 0 ? (
           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "18px 0", fontSize: 14, color: "#0A6B47" }}>
@@ -809,10 +822,18 @@ export function HowGravitreThinks({
 
 // ---------------------------------------------------------------- recent insights and activity
 
-export type SweepStep = { name: string; state: "done" | "on" | "wait" }
+export type SweepStep = { name: string; state: "done" | "on" | "wait" | "failed" | "skipped" }
+const STEP_LABEL: Record<SweepStep["state"], string> = {
+  done: "Done",
+  on: "Checking",
+  wait: "Waiting",
+  failed: "Couldn't check",
+  skipped: "Not run",
+}
+const STEP_DOT: Record<SweepStep["state"], string> = { done: "sw-st ok", on: "sw-st on", wait: "sw-st", failed: "sw-st bad", skipped: "sw-st" }
 export type SweepView =
   | { status: "running"; pct: number; steps: SweepStep[] }
-  | { status: "done"; text: string }
+  | { status: "done"; text: string; partial: boolean }
   | { status: "idle" }
 
 export function RecentActivity({
@@ -871,7 +892,7 @@ export function RecentActivity({
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <span style={{ fontSize: 14, fontWeight: 600 }}>Analyzing your business</span>
             <span data-io-muted style={{ fontSize: 13, flex: 1, ...IO_TEXT.muted }}>
-              Re-reading your connected apps, using only data you are allowed to see. New findings will appear here.
+              Checking what Gravitre has from your apps, agents and workflows, using only data you are allowed to see. New findings will appear here.
             </span>
             <span className="io-mono" data-io-muted style={{ fontSize: 12, ...IO_TEXT.muted }}>
               {sweep.pct}%
@@ -883,10 +904,10 @@ export function RecentActivity({
           <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
             {sweep.steps.map((step) => (
               <span key={step.name} className="sw-app">
-                <span className={step.state === "done" ? "sw-st ok" : step.state === "on" ? "sw-st on" : "sw-st"} />
+                <span className={STEP_DOT[step.state]} />
                 {step.name}
                 <span data-io-faint style={IO_TEXT.faint}>
-                  {step.state === "done" ? "Done" : step.state === "on" ? "Reading" : "Waiting"}
+                  {STEP_LABEL[step.state]}
                 </span>
               </span>
             ))}
@@ -895,7 +916,7 @@ export function RecentActivity({
       ) : null}
       {sweep.status === "done" ? (
         <div className="sw-done" role="status" style={{ marginTop: 0 }}>
-          <span className="io-dot" style={{ background: "#19C37D" }} />
+          <span className="io-dot" style={{ background: sweep.partial ? "#E2A33A" : "#19C37D" }} />
           <span style={{ flex: 1 }}>{sweep.text}</span>
         </div>
       ) : null}

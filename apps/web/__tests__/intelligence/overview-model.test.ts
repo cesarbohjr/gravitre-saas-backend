@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { dataReadiness, buildFeed, readinessAreas, sevenAbilities } from "@/components/intelligence/overview/overview-model"
+import { analysisSummary, dataReadiness, buildFeed, readinessAreas, sevenAbilities } from "@/components/intelligence/overview/overview-model"
 import type { Connector, IntelligencePageContextResponse } from "@/lib/api"
 
 const app = (name: string, status = "active") => ({ id: name, name, status }) as unknown as Connector
@@ -38,6 +38,7 @@ describe("Overview data readiness", () => {
 
   it("falls back to the connector list when the Overview contract is unavailable", () => {
     expect(dataReadiness({ connectors: [app("HubSpot"), app("Stripe")] }).tier).toBe("cross-system")
+    expect(dataReadiness({ connectors: null, readiness: null }).summary).toContain("couldn't read")
   })
 })
 
@@ -103,5 +104,33 @@ describe("Overview recent activity", () => {
     expect(item?.kind).toBe("recommendation")
     expect(item?.suggestion).toBe("Book a check-in")
     expect(item?.meta).toEqual(["Customer success", "In 2 months"])
+  })
+})
+
+describe("what an analysis says when it ends", () => {
+  const nothing = { insights: 0, recommendations: 0, unchecked: [], workflows: { total: 3, failed: 0 }, deeper: null }
+
+  it("says nothing new only when everything was checked", () => {
+    expect(analysisSummary(nothing)).toEqual({ partial: false, text: "Analysis finished just now. Nothing new turned up." })
+    for (const gap of [{ unchecked: ["approvals"] }, { workflows: { total: 3, failed: 1 } }]) {
+      const said = analysisSummary({ ...nothing, ...gap })
+      expect(said.partial).toBe(true)
+      expect(said.text).toMatch(/^Only part of the analysis finished/)
+      expect(said.text).not.toMatch(/Nothing new/)
+    }
+  })
+
+  it("names each part once and still shows what it found", () => {
+    expect(
+      analysisSummary({ insights: 2, recommendations: 1, unchecked: ["forecasts", "approvals", "forecasts"], workflows: { total: 4, failed: 2 }, deeper: "failed" }).text,
+    ).toBe(
+      "Only part of the analysis finished. Gravitre couldn't check forecasts, approvals and 2 of 4 workflows, so something may be missing. " +
+        "It found 2 new insights and 1 new recommendation, marked New below. The deeper sweep couldn't be queued.",
+    )
+  })
+
+  it("doesn't call a sweep that is off or has no apps a failure", () => {
+    for (const deeper of ["off", "no-apps"] as const) expect(analysisSummary({ ...nothing, deeper })).toEqual(analysisSummary(nothing))
+    expect(analysisSummary({ ...nothing, deeper: "queued" }).text).toMatch(/is queued/)
   })
 })

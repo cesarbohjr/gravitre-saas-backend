@@ -362,6 +362,7 @@ def run_notion_sync(
         # answers 404 for it, and excluded (not removed) when it is archived or in the
         # trash. A page that still exists but is no longer under a configured target is
         # out of scope and kept for an explicit purge.
+        hidden: list[int] = []
         try:
             documents_removed += reconcile_source_documents(
                 client,
@@ -374,9 +375,11 @@ def run_notion_sync(
                 sweep_complete=True,
                 position=position,
                 errors=errors,
+                hidden=hidden,
             )
         except Exception as exc:  # noqa: BLE001
             errors.append(f"reconcile: {type(exc).__name__}: {exc}")
+        documents_excluded += sum(hidden)
     if propagate:
         config[RECONCILE_POSITION_CONFIG_KEY] = position
 

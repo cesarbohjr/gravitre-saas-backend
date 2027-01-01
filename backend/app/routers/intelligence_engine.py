@@ -181,6 +181,7 @@ async def intelligence_heuristic_recommendations(
         usage_by_connector=signals["usage_by_connector"],
         installed_packs=signals["installed_packs"],
         lookback_days=int(signals.get("lookback_days") or 30),
+        unavailable=signals.get("unavailable"),
     )
     # CF — soft-rank after heuristics, before dismiss.
     # Prefers trained matrix factorization; falls back to item affinity.
@@ -231,6 +232,8 @@ async def intelligence_heuristic_recommendations(
     except Exception:  # noqa: BLE001
         payload = dict(payload)
         payload["outcomeRanked"] = False
+    # A suggestion to connect an app already connected is wrong, so the page is told what couldn't be read.
+    payload = {**payload, "unavailable": list(signals.get("unavailable") or [])}
     assert_no_execute_surface(payload)
     return payload
 

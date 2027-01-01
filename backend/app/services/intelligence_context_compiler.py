@@ -31,12 +31,18 @@ def compile_intelligence_context_for_query(
         f"Generated: {snapshot.generatedAt} | Window: {snapshot.timeWindowHours}h",
     ]
     visualization: AssistantVisualization | None = None
+    if snapshot.unavailable:
+        sections.append(f"COULD NOT BE READ JUST NOW: {', '.join(snapshot.unavailable)}. Say so. Nothing listed for these is not the same as none.")
 
     if _mentions_agents(question):
         active = [a for a in snapshot.agents if a.isConfiguredActive]
         running = [a for a in snapshot.agents if a.isCurrentlyRunning]
         sections.append("CONFIGURED ACTIVE AGENTS (roster status permits work):")
-        if not active:
+        roster = _not_read(snapshot, "agents")
+        running_now = roster or _not_read(snapshot, "running agents")
+        if roster:
+            sections.append(f"- {roster}")
+        elif not active:
             sections.append("- None configured active in canonical roster.")
         else:
             for agent in active:
@@ -46,12 +52,17 @@ def compile_intelligence_context_for_query(
                     f"status={agent.configuredStatus}{run_note}"
                 )
         sections.append(
-            f"Counts: configuredActive={len(active)}, currentlyRunning={len(running)}, "
-            f"concurrentSwarmRuns={snapshot.metrics.execution.get('concurrentSwarmRuns', 0)}"
+            f"Counts: configuredActive={'not known' if roster else len(active)}, "
+            f"currentlyRunning={'not known' if running_now else len(running)}, "
+            f"concurrentSwarmRuns={'not known' if running_now else snapshot.metrics.execution.get('concurrentSwarmRuns', 0)}"
         )
         sections.append(
             "IMPORTANT: 'configured active' ≠ 'currently running'. "
-            "Answer using this canonical roster — do NOT say agent status is unavailable."
+            + (
+                "Say what isn't known. Do NOT say there are none."
+                if running_now
+                else "Answer using this canonical roster — do NOT say agent status is unavailable."
+            )
         )
         visualization = AssistantVisualization(
             lens="acts",
@@ -66,7 +77,9 @@ def compile_intelligence_context_for_query(
     elif _mentions_predictions(question):
         preds = snapshot.predictions[:8]
         sections.append("ACTIVE PREDICTIONS (deduplicated):")
-        if not preds:
+        if not preds and (said := _not_read(snapshot, "forecasts", "workflow alerts", "suggested improvements")):
+            sections.append(f"- {said}")
+        elif not preds:
             sections.append("- No scoped predictions in canonical state.")
         else:
             for p in preds:
@@ -81,7 +94,9 @@ def compile_intelligence_context_for_query(
 
     elif _mentions_learning(question):
         sections.append("RECENT BUSINESS LEARNING (not platform telemetry):")
-        if not snapshot.learnings:
+        if not snapshot.learnings and (said := _not_read(snapshot, "learned patterns")):
+            sections.append(f"- {said}")
+        elif not snapshot.learnings:
             sections.append("- No validated business learning insights yet in canonical state.")
         else:
             for insight in snapshot.learnings[:5]:
@@ -92,10 +107,15 @@ def compile_intelligence_context_for_query(
         sections.append("Summary metrics:")
         m = snapshot.metrics
         sections.append(
-            f"Entities={m.knowledge.get('knownEntities')}, "
-            f"ActivePredictions={m.predictions.get('activePredictions')}, "
-            f"ConfiguredActiveAgents={m.execution.get('configuredActiveAgents')}, "
-            f"CurrentlyRunningAgents={m.execution.get('currentlyRunningAgents')}"
+            ", ".join(
+                f"{label}={'not known' if value is None else value}"
+                for label, value in (
+                    ("Entities", m.knowledge.get("knownEntities")),
+                    ("ActivePredictions", m.predictions.get("activePredictions")),
+                    ("ConfiguredActiveAgents", m.execution.get("configuredActiveAgents")),
+                    ("CurrentlyRunningAgents", m.execution.get("currentlyRunningAgents")),
+                )
+            )
         )
 
     return "\n".join(sections), visualization
@@ -127,8 +147,18 @@ def _is_active_agent_status_question(question: str) -> bool:
     )
 
 
+def _not_read(snapshot: IntelligenceSnapshot, *names: str) -> str | None:
+    """What to say when the answer depends on something that couldn't be read."""
+    missing = [name for name in names if name in snapshot.unavailable]
+    if not missing:
+        return None
+    return f"Gravitre couldn't read {' or '.join(missing)} just now, so it can't say. Try again in a moment."
+
+
 def active_agent_trust_answer(snapshot: IntelligenceSnapshot) -> str:
     """Deterministic summary for regression / fast-path answers."""
+    if said := _not_read(snapshot, "agents"):
+        return said
     active = [a for a in snapshot.agents if a.isConfiguredActive]
     if not active:
         return "No agents are configured active in your organization right now."
@@ -145,6 +175,8 @@ def active_agent_trust_answer(snapshot: IntelligenceSnapshot) -> str:
 
 def running_agent_trust_answer(snapshot: IntelligenceSnapshot) -> str:
     """Deterministic answer for currently-running swarm agents."""
+    if said := _not_read(snapshot, "agents", "running agents"):
+        return said
     running = [a for a in snapshot.agents if a.isCurrentlyRunning]
     configured = sum(1 for a in snapshot.agents if a.isConfiguredActive)
     if not running:
@@ -204,6 +236,8 @@ def _is_current_activity_question(question: str) -> bool:
 def prediction_trust_answer(snapshot: IntelligenceSnapshot) -> str:
     """Deterministic answer for prediction attention queries."""
     preds = snapshot.predictions
+    if not preds and (said := _not_read(snapshot, "forecasts", "workflow alerts", "suggested improvements")):
+        return said
     if not preds:
         return "No active predictions in canonical intelligence state right now."
     needing_evidence = [
@@ -224,6 +258,8 @@ def prediction_trust_answer(snapshot: IntelligenceSnapshot) -> str:
 
 def learning_trust_answer(snapshot: IntelligenceSnapshot) -> str:
     """Deterministic answer for recent business learning queries."""
+    if said := _not_read(snapshot, "learned patterns"):
+        return said
     if not snapshot.learnings:
         return (
             "No validated business learning insights in canonical intelligence state yet. "
@@ -239,6 +275,8 @@ def learning_trust_answer(snapshot: IntelligenceSnapshot) -> str:
 
 def current_activity_trust_answer(snapshot: IntelligenceSnapshot) -> str:
     """Distinguish configured-active agents from currently-running execution."""
+    if said := _not_read(snapshot, "agents", "running agents", "running workflows"):
+        return said
     configured = [a for a in snapshot.agents if a.isConfiguredActive]
     running = [a for a in snapshot.agents if a.isCurrentlyRunning]
     exec_metrics = snapshot.metrics.execution

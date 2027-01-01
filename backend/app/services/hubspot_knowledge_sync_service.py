@@ -407,10 +407,11 @@ def _propagate_upstream_removals(
         else:
             positions.pop(kind, None)
     config[ARCHIVED_CURSORS_CONFIG_KEY] = positions
+    hidden: list[int] = []
     removed = _verify_record_documents(
-        client, settings, org_id=org_id, source_id=source_id, token=token, config=config, errors=errors
+        client, settings, org_id=org_id, source_id=source_id, token=token, config=config, errors=errors, hidden=hidden
     )
-    return {"removed": removed, "excluded": excluded}
+    return {"removed": removed, "excluded": excluded + sum(hidden)}
 
 
 def _record_gone_checker(token: str):
@@ -444,6 +445,7 @@ def _verify_record_documents(
     token: str,
     config: dict[str, Any],
     errors: list[str],
+    hidden: list[int],
 ) -> int:
     """Check a batch of indexed notes/emails by id each run.
 
@@ -468,6 +470,7 @@ def _verify_record_documents(
             batch_size=VERIFY_BATCH_PER_SYNC,
             errors=errors,
             signal="hubspot_record_by_id",
+            hidden=hidden,
         )
     except Exception as exc:  # noqa: BLE001
         errors.append(f"verify records: {type(exc).__name__}: {exc}")

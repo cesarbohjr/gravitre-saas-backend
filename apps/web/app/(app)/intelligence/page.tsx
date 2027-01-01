@@ -22,6 +22,7 @@ import {
 import {
   ABILITY_MODES,
   OVERVIEW_PERIODS,
+  analysisSummary,
   attentionItems,
   buildFeed,
   candidateEvidence,
@@ -36,6 +37,7 @@ import {
   readinessAreas,
   sevenAbilities,
   thinkingSummary,
+  type DeeperSweep,
   type FeedItem,
   type FeedKind,
   type GlanceCard,
@@ -82,6 +84,7 @@ import { readCachedOrgMembership, writeCachedOrgMembership } from "@/lib/org-gat
 import { useIntelligenceSnapshot } from "@/lib/intelligence/use-intelligence-snapshot"
 import { INTELLIGENCE_PAGE_FRAME } from "@/lib/design-system"
 import { SURFACE_COPY } from "@/lib/surface-copy"
+import { FORECAST_SOURCES, notRead } from "@/lib/intelligence/helpers"
 
 /** Same SWR key as Forecasts and Activity › Failures so all three share one cache entry. */
 const FAILURE_ALERTS_KEY = ["workflow-failure-predictions", "open"] as const
@@ -432,7 +435,7 @@ function IntelligenceCenterInner() {
           open: () => setDrawer({ type: "know", view: "waiting" }),
         })),
       ],
-      empty: "Nothing is waiting. All caught up.",
+      empty: card?.value == null ? "This couldn't be read just now." : "Nothing is waiting. All caught up.",
       method: "Counts workflow runs and learned patterns that are fully prepared and blocked only on approval.",
       link: { label: "Open approvals", href: APP_ROUTES.approvals },
     }
@@ -444,76 +447,103 @@ function IntelligenceCenterInner() {
     if (sweep.status === "running") return
     const before = findingKeys(feed)
     // Every stage below runs for real; the banner shows each one as it finishes.
-    const names = ["Connected apps", "Workflows", "Suggestions", "Forecasts", ...(isAdmin ? ["Deeper sweep"] : [])]
-    const finished = new Set<string>()
+    const names = ["Workflows", "Latest activity", "Forecasts", "Suggestions", ...(isAdmin ? ["Deeper sweep"] : [])]
+    const ended = new Map<string, "done" | "failed" | "skipped">()
     const show = () =>
       setSweep({
         status: "running",
-        pct: Math.round((finished.size / names.length) * 100),
-        steps: names.map((name): SweepStep => ({ name, state: finished.has(name) ? "done" : "on" })),
+        pct: Math.round((ended.size / names.length) * 100),
+        steps: names.map((name): SweepStep => ({ name, state: ended.get(name) ?? "on" })),
       })
-    const track = <T,>(name: string, work: Promise<T>) =>
-      work.finally(() => {
-        finished.add(name)
+    /** Runs one part. `complete` says whether its answer covers everything; a part that fails is shown as such and gives null. */
+    const part = async <T,>(name: string, work: Promise<T>, complete: (value: T) => boolean = () => true): Promise<T | null> => {
+      try {
+        const value = await work
+        ended.set(name, complete(value) ? "done" : "failed")
+        return value
+      } catch {
+        ended.set(name, "failed")
+        return null
+      } finally {
         show()
-      })
+      }
+    }
     setFilter("all")
     setNewIds(new Set())
     show()
     try {
-      // Re-read every producer behind the snapshot (skipping its short cache) and
-      // check every workflow for likely failures, then refresh what the page shows.
-      // Admins also queue the tenant's durable sweep. It is opt-in on the server:
-      // when the worker is off (503) or nothing is connected (409) the re-read
-      // below is the whole analysis; at the daily limit (429) we say so.
-      const deeper = isAdmin
-        ? track(
-            "Deeper sweep",
-            intelligenceApi.requestOverviewSweep().then(
-              () => "queued" as const,
-              (err: unknown) => (err instanceof ApiError && err.status === 429 ? ("limit" as const) : null),
-            ),
-          )
-        : Promise.resolve(null)
-      const [freshCtx, , nextCards, nextAlerts, sweepState] = await Promise.all([
-        track("Connected apps", intelligenceApi.pageContext({ windowHours: periodInfo.windowHours, refresh: true })),
-        track("Workflows", workflowsApi.scanAllFailurePredictions().catch(() => null)),
-        track("Suggestions", intelligenceApi.heuristicRecommendations().catch(() => null)),
-        track("Forecasts", workflowsApi.listFailurePredictions({ status: "open" }).catch(() => null)),
-        deeper,
+      // Admins also queue the workspace's durable sweep. It is opt-in on the server:
+      // off (503), nothing connected (409) and the daily limit (429) aren't failures.
+      const askDeeper = async (): Promise<DeeperSweep | null> => {
+        if (!isAdmin) return null
+        let state: DeeperSweep = "queued"
+        try {
+          await intelligenceApi.requestOverviewSweep()
+        } catch (err) {
+          const status = err instanceof ApiError ? err.status : null
+          state = status === 429 ? "limit" : status === 503 ? "off" : status === 409 ? "no-apps" : "failed"
+        }
+        ended.set("Deeper sweep", state === "queued" ? "done" : state === "failed" ? "failed" : "skipped")
+        show()
+        return state
+      }
+      // Checking the workflows writes new forecasts, so what the page shows is read after it.
+      const readAfterCheck = async () => {
+        const scan = await part("Workflows", workflowsApi.scanAllFailurePredictions(), (r) => r.errors.length === 0)
+        const [ctx, nextAlerts] = await Promise.all([
+          part(
+            "Latest activity",
+            intelligenceApi.pageContext({ windowHours: periodInfo.windowHours, refresh: true }),
+            (r) => !r.snapshot.unavailable?.length,
+          ),
+          part("Forecasts", workflowsApi.listFailurePredictions({ status: "open" })),
+        ])
+        return { scan, ctx, nextAlerts }
+      }
+      const [{ scan, ctx: freshCtx, nextAlerts }, nextCards, deeper] = await Promise.all([
+        readAfterCheck(),
+        part("Suggestions", intelligenceApi.heuristicRecommendations(), (r) => !r.unavailable?.length),
+        askDeeper(),
       ])
+      if (!freshCtx && !scan && !nextAlerts && !nextCards) {
+        setSweep({ status: "idle" })
+        toast.error("Couldn't finish the analysis", {
+          id: ANALYZE_TOAST_ID,
+          eyebrow: "Analysis stopped",
+          description: "Nothing could be checked just now. What you see here is from before. Try again in a moment.",
+        })
+        return
+      }
       mutateSnapshot()
       void mutateOverview()
       void mutateHeuristics(nextCards ?? undefined, { revalidate: !nextCards })
       void mutateAlerts(nextAlerts ?? undefined, { revalidate: !nextAlerts })
       void mutateCandidates()
       void mutateRoi()
+      const ctx = freshCtx ?? pageContext ?? null
       const after = buildFeed({
-        ctx: freshCtx,
-        forecasts: overviewForecasts(freshCtx, (nextAlerts?.alerts ?? alerts?.alerts) as FailureAlertWithEvidence[] | undefined),
+        ctx,
+        forecasts: overviewForecasts(ctx, (nextAlerts?.alerts ?? alerts?.alerts) as FailureAlertWithEvidence[] | undefined),
         cards: nextCards?.recommendations ?? heuristics?.recommendations ?? null,
         routes: { forecasts: "", activity: "", reports: "", memory: "" },
       })
       const added = [...findingKeys(after)].filter((key) => !before.has(key))
       setNewIds(new Set(added))
       const kinds = after.filter((item) => added.includes(item.id))
-      const insights = kinds.filter((item) => item.kind === "insight").length
-      const recs = kinds.filter((item) => item.kind === "recommendation").length
-      const found = [
-        insights ? `${insights} new ${insights === 1 ? "insight" : "insights"}` : "",
-        recs ? `${recs} ${recs === 1 ? "recommendation" : "recommendations"}` : "",
-      ].filter(Boolean)
       setSweep({
         status: "done",
-        text: [
-          found.length
-            ? `Business analysis finished just now. It found ${found.join(" and ")}, marked New below.`
-            : "Business analysis finished just now. Nothing new turned up, so recent insights are up to date.",
-          sweepState === "queued" ? "A deeper sweep across your apps is queued." : "",
-          sweepState === "limit" ? "Today's deeper sweeps are used up; the next one runs tomorrow." : "",
-        ]
-          .filter(Boolean)
-          .join(" "),
+        ...analysisSummary({
+          insights: kinds.filter((item) => item.kind === "insight").length,
+          recommendations: kinds.filter((item) => item.kind === "recommendation").length,
+          unchecked: [
+            ...(scan ? [] : ["your workflows"]),
+            ...(freshCtx ? (freshCtx.snapshot.unavailable ?? []) : ["the latest activity"]),
+            ...(nextAlerts ? [] : ["forecasts"]),
+            ...(nextCards ? (nextCards.unavailable ?? []) : ["suggestions"]),
+          ],
+          workflows: scan ? { total: scan.workflowCount, failed: scan.errors.length } : null,
+          deeper,
+        }),
       })
     } catch (err) {
       setSweep({ status: "idle" })
@@ -642,7 +672,7 @@ function IntelligenceCenterInner() {
                 className="sw-hbtn"
                 onClick={() => void analyzeBusiness()}
                 disabled={running || !enabled}
-                title={`Re-reads ${apps.length ? `all ${apps.length} connected ${apps.length === 1 ? "app" : "apps"}` : "your connected apps"}, using only data you are allowed to see.`}
+                title="Checks what Gravitre already has from your apps, agents and workflows, using only data you are allowed to see. It doesn't fetch new data from your apps."
               >
                 <Ico d={PATHS.spark} size={16} />
                 {running
@@ -693,7 +723,11 @@ function IntelligenceCenterInner() {
                 />
                 <AttentionCard
                   items={attention}
-                  loading={snapshotLoading && !connectors}
+                  unread={[
+                    ...notRead(pageContext, ["approvals", "learned patterns", ...FORECAST_SOURCES]),
+                    ...(connectors ? [] : ["your connected apps"]),
+                  ]}
+                  loading={snapshotLoading || (connectorsLoading && !connectors)}
                   onAction={(item) => {
                     if (item.id !== "memory") return false
                     setDrawer({ type: "know", view: "waiting" })

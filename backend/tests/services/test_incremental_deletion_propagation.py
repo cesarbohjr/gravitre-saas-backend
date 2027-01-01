@@ -450,7 +450,7 @@ def test_zendesk_soft_deleted_ticket_is_excluded_not_deleted():
     # A ticket in "Deleted tickets" can still be restored for 30 days: excluded only.
     # The listing excluded ticket 1; ticket 3 (skipped by the listing window) answers 404
     # to the check-by-id pass and is excluded there, also without deleting anything.
-    assert result["documents_removed"] == 0 and result["documents_excluded"] == 1
+    assert result["documents_removed"] == 0 and result["documents_excluded"] == 2  # Both, however each was found.
     assert client.deletes == [] and len(_doc_ids(client)) == 5
     assert _excluded_ids(client) == ["t1", "t3"] and _active_ids(client) == ["t2", "x1", "y1"]
     assert requests[0]["path"] == "/deleted_tickets.json"

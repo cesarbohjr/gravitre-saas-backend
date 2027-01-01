@@ -27,6 +27,7 @@ from app.operators.agent_intelligence import AgentIntelligence
 from app.operators.react_engine import ReActResult, ReActStatus
 from app.operators.stream_events import AssistantStreamComplete
 from app.services.intelligence_orchestrator import AssistantTurnContext
+from app.services.speculative_execution import run_or_defer
 from app.services.unified_retrieval_service import UnifiedRetrievalBundle
 from tests.conftest import patch_agent_streaming_dialogue_pipeline
 
@@ -251,6 +252,7 @@ async def _run_overlap_turn(*, overlap: bool, live_changes_state: bool = False) 
     delta_times: list[float] = []
     ctx_starts: list[float] = []
     ctx_calls = 0
+    saved: list[int] = []
 
     # Independent heartbeat: the only thing that reliably sees a blocked loop.
     # Measuring gaps between LIVE's own deltas does not, because the block lands
@@ -280,6 +282,12 @@ async def _run_overlap_turn(*, overlap: bool, live_changes_state: bool = False) 
         nonlocal ctx_calls
         ctx_calls += 1
         ctx_starts.append(time.perf_counter())
+        made = ctx_calls
+
+        async def save_plan() -> None:
+            saved.append(made)
+
+        await run_or_defer("a plan", save_plan)
         # A real blocking Supabase read, offloaded exactly as production does.
         # Calling time.sleep directly here is the regression this models.
         await run_io(time.sleep, _CTX_COST)
@@ -370,6 +378,7 @@ async def _run_overlap_turn(*, overlap: bool, live_changes_state: bool = False) 
         "delta_times": delta_times,
         "ctx_start": ctx_starts[0] if ctx_starts else None,
         "ctx_calls": ctx_calls,
+        "saved": saved,
         "worst_beat_gap": max(gaps) if gaps else 0.0,
         "elapsed": time.perf_counter() - started,
     }
@@ -497,6 +506,14 @@ class TestEveryPrefetchIsPinnedToItsInputs:
         result = await _run_overlap_turn(overlap=False, live_changes_state=True)
 
         assert result["ctx_calls"] == 2, "a prefetch built for stale state was adopted"
+
+    @pytest.mark.asyncio
+    async def test_what_a_dropped_prefetch_would_have_saved_is_not_saved(self) -> None:
+        # It wrote a plan to the conversation, and the next turn asked about a plan nobody had seen.
+        used = await _run_overlap_turn(overlap=True)
+        dropped = await _run_overlap_turn(overlap=True, live_changes_state=True)
+        assert used["saved"] == [1], "a prefetch that was used saves what it made"
+        assert dropped["saved"] == [2], "only the context that was used may save"
 
     def test_every_start_site_goes_through_the_pinned_helper(self) -> None:
         assert _SRC.count("_start_context_prefetch(task_text)") == 3

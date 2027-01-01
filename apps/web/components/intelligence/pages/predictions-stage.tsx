@@ -35,6 +35,7 @@ import { APP_ROUTES } from "@/lib/app-routes"
 import { isSnapshotMetricsReady, type SnapshotLoadState } from "@/lib/intelligence/snapshot-state"
 import { TYPE } from "@/lib/design-system"
 import { cn } from "@/lib/utils"
+import { FORECAST_SOURCES, notRead } from "@/lib/intelligence/helpers"
 
 function feedbackDepartment(forecast: Forecast): string | undefined {
   if (forecast.origin !== "prediction" || !forecast.area) return undefined
@@ -64,6 +65,7 @@ export function PredictionsStage({
 }) {
   const metricsReady = isSnapshotMetricsReady(loadState)
   const isLoading = !metricsReady && !failureAlertsLoaded
+  const unread = notRead(pageContext, FORECAST_SOURCES).length > 0
 
   const { data: snoozeData, mutate: refreshSnoozes } = useSWR(
     "intelligence/forecast-snoozes",
@@ -219,7 +221,9 @@ export function PredictionsStage({
             isLoading
               ? "Loading forecasts…"
               : summary.needEvidence === 0
-                ? "Every forecast has a source"
+                ? unread
+                  ? "Some forecasts couldn’t be read"
+                  : "Every forecast has a source"
                 : "Missing evidence or a connected source"
           }
         />
@@ -247,10 +251,11 @@ export function PredictionsStage({
         <p className={TYPE.bodyMuted}>Loading forecasts…</p>
       ) : forecasts.length === 0 && snoozedHere.length === 0 ? (
         <div className="rounded-[var(--np-radius-lg)] border border-dashed border-divide bg-[color:var(--g-surface-2)]/50 px-5 py-10 text-center">
-          <p className="text-sm font-medium text-foreground">No forecasts yet</p>
+          <p className="text-sm font-medium text-foreground">{unread ? "Couldn’t read every forecast" : "No forecasts yet"}</p>
           <p className={cn(TYPE.meta, "mx-auto mt-1 max-w-md")}>
-            Forecasts appear when Gravitre spots risks or opportunities in your connected sources, or a workflow is
-            likely to fail on its next run.
+            {unread
+              ? "Some forecasts couldn’t be read just now, so there may be more than you see here. Try again in a moment."
+              : "Forecasts appear when Gravitre spots risks or opportunities in your connected sources, or a workflow is likely to fail on its next run."}
           </p>
           <Button className="mt-4" size="sm" variant="outline" disabled={scanning} onClick={onScanWorkflows}>
             {scanning ? "Checking workflows…" : "Check my workflows now"}

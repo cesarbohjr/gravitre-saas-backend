@@ -57,6 +57,7 @@ IntelligenceQualityFlag = Literal[
     "UNKNOWN_BUSINESS_OBJECT",
     "NO_OUTCOME_ATTRIBUTION",
     "NO_BUSINESS_LEARNING_YET",
+    "SOURCE_UNAVAILABLE",
 ]
 
 AgentConfiguredStatus = Literal["active", "idle", "processing", "error"]
@@ -167,6 +168,8 @@ class IntelligenceSnapshot(BaseModel):
     workflows: list[dict[str, Any]] = Field(default_factory=list)
     outcomes: list[dict[str, Any]] = Field(default_factory=list)
     knowledgeEntityTypes: list[str] = Field(default_factory=list)
+    # What couldn't be read, in words a person can read. Its counts are None, not 0.
+    unavailable: list[str] = Field(default_factory=list)
 
 
 class AssistantVisualization(BaseModel):

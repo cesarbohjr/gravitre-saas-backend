@@ -34,6 +34,9 @@ logger = get_logger(__name__)
 
 _CACHE_TTL_SECONDS = 45
 _ACTION_EVENTS = frozenset({"workflow_executed", "connector_action_executed"})
+# The sources of business signals, as a person would name them.
+_SIGNAL_SOURCES = {"domain_predictions": "forecasts", "early_warnings": "forecasts", "suggestions": "suggested improvements",
+                   "org_alerts": "workflow alerts", "failure_alerts": "workflow alerts"}
 
 
 def learning_rows_from_promotion_payload(promo: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -92,13 +95,20 @@ class IntelligenceProjectionService:
         now_iso = now.isoformat()
         quality_flags: list[IntelligenceQualityFlag] = []
 
+        unavailable: list[str] = []
+
         agents, _running_ids = load_canonical_agents(
-            client, org_id, environment_name=environment_name
+            client, org_id, environment_name=environment_name, unavailable=unavailable
         )
 
         # Departments + core visual state (reuse outcome events aggregation).
         outcome_service = get_outcome_learning_service(self.settings)
-        recent_events = await outcome_service.fetch_recent_events(org_id, since_hours=window_hours)
+        try:
+            recent_events = await outcome_service.fetch_recent_events(org_id, since_hours=window_hours, strict=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("projection_results_unavailable org_id=%s error=%s", org_id, exc)
+            recent_events = []
+            unavailable.append("recorded results")
         _CORE_INFLOW = frozenset({"recommendation_created", "prediction_generated"})
         by_department: dict[str, dict[str, Any]] = {}
         for row in recent_events:
@@ -165,6 +175,7 @@ class IntelligenceProjectionService:
             pending_workflow_approvals = int(pending_resp.count or 0)
         except Exception as exc:  # noqa: BLE001
             logger.debug("projection_workflow_approvals_skipped org_id=%s error=%s", org_id, exc)
+            unavailable.append("approvals")
 
         try:
             running_resp = (
@@ -178,6 +189,7 @@ class IntelligenceProjectionService:
             running_workflows = int(running_resp.count or 0)
         except Exception as exc:  # noqa: BLE001
             logger.debug("projection_running_workflows_skipped org_id=%s error=%s", org_id, exc)
+            unavailable.append("running workflows")
 
         # Execution evidence the outcome ledger records (OUTCOME_EVENTS): a workflow
         # run or a connector write that finished. Business results are counted
@@ -194,6 +206,7 @@ class IntelligenceProjectionService:
             pending_memory_approvals = int(memory_result.get("total") or 0)
         except Exception as exc:  # noqa: BLE001
             logger.debug("projection_memory_candidates_skipped org_id=%s error=%s", org_id, exc)
+            unavailable.append("approvals")
 
         currently_running_agents = sum(1 for a in agents if a.isCurrentlyRunning)
         configured_active_agents = sum(1 for a in agents if a.isConfiguredActive)
@@ -205,6 +218,7 @@ class IntelligenceProjectionService:
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("projection_swarm_runs_skipped org_id=%s error=%s", org_id, exc)
+            unavailable.append("running agents")
 
         pending_approvals_total = pending_workflow_approvals + pending_memory_approvals
         if currently_running_agents > 0 or swarm_runs_active > 0:
@@ -251,6 +265,7 @@ class IntelligenceProjectionService:
                     field_sample = []
         except Exception as exc:  # noqa: BLE001
             logger.debug("projection_knowledge_graph_skipped org_id=%s error=%s", org_id, exc)
+            unavailable.append("the knowledge map")
             quality_flags.append("MISSING_RELATIONSHIP")
 
         # Business signals → deduped predictions
@@ -258,9 +273,12 @@ class IntelligenceProjectionService:
         try:
             signals_payload = await get_business_signals_engine(self.settings).collect_signals(
                 org_id,
+                use_cache=use_cache,
             )
+            unavailable += [_SIGNAL_SOURCES[name] for name in signals_payload.get("unavailable") or [] if name in _SIGNAL_SOURCES]
         except Exception as exc:  # noqa: BLE001
             logger.debug("projection_business_signals_skipped org_id=%s error=%s", org_id, exc)
+            unavailable.append("forecasts")
 
         raw_signals = list(signals_payload.get("signals") or [])
         predictions = normalize_signals_to_predictions(raw_signals, fetched_at=now_iso)
@@ -290,6 +308,7 @@ class IntelligenceProjectionService:
                     models_improved += 0  # readiness ≠ improvement; count only explicit outcomes below
         except Exception as exc:  # noqa: BLE001
             logger.debug("projection_training_readiness_skipped org_id=%s error=%s", org_id, exc)
+            unavailable.append("models")
 
         # Business learnings — memory promotion / optimization only when present
         learnings: list[LearningInsight] = []
@@ -318,10 +337,19 @@ class IntelligenceProjectionService:
                 )
         except Exception as exc:  # noqa: BLE001
             logger.debug("projection_learnings_skipped org_id=%s error=%s", org_id, exc)
+            unavailable.append("learned patterns")
 
-        if not learnings:
+        unavailable = list(dict.fromkeys(unavailable))
+
+        def read(value: int, *names: str) -> int | None:
+            """Nothing found is 0. Not known is None."""
+            return None if any(name in unavailable for name in names) else value
+
+        if unavailable:
+            quality_flags.append("SOURCE_UNAVAILABLE")
+        if not learnings and "learned patterns" not in unavailable:
             quality_flags.append("NO_BUSINESS_LEARNING_YET")
-        if not recent_events:
+        if not recent_events and "recorded results" not in unavailable:
             quality_flags.append("NO_OUTCOME_ATTRIBUTION")
 
         measured_outcomes = sum(d.get("recentResolved", 0) for d in departments)
@@ -331,38 +359,39 @@ class IntelligenceProjectionService:
 
         metrics = IntelligenceMetrics(
             knowledge={
-                "knownEntities": entity_count,
-                "knownRelationships": relationship_count,
+                "knownEntities": read(entity_count, "the knowledge map"),
+                "knownRelationships": read(relationship_count, "the knowledge map"),
                 "knowledgeSources": len({s.get("source") for s in raw_signals if s.get("source")}),
             },
             learning={
-                "recentLearnings": len(learnings),
-                "relationshipsLearned": relationship_count,
+                "recentLearnings": read(len(learnings), "learned patterns"),
+                "relationshipsLearned": read(relationship_count, "the knowledge map"),
                 "modelsImproved": models_improved,
-                "modelsTracked": len(models),
+                "modelsTracked": read(len(models), "models"),
             },
             predictions={
-                "activePredictions": len(predictions),
-                "highPriorityPredictions": sum(
-                    1 for p in predictions if (p.confidence or 0) >= 0.65
-                ),
+                "activePredictions": len(predictions) if predictions else read(0, "forecasts", "workflow alerts", "suggested improvements"),
+                # With a source unread, none found isn't none.
+                "highPriorityPredictions": sum(1 for p in predictions if (p.confidence or 0) >= 0.65)
+                or read(0, "forecasts", "workflow alerts", "suggested improvements"),
                 "predictionsNeedingEvidence": sum(
                     1 for p in predictions if "UNSCOPED_PREDICTION" in p.qualityFlags or not p.evidence
-                ),
+                )
+                or read(0, "forecasts", "workflow alerts", "suggested improvements"),
             },
             execution={
-                "configuredActiveAgents": configured_active_agents,
-                "currentlyRunningAgents": currently_running_agents,
-                "runningWorkflows": running_workflows,
-                "concurrentSwarmRuns": swarm_runs_active,
-                "actionsCompleted": actions_completed,
-                "recommendationsCreated": recommendations,
-                "awaitingApproval": pending_approvals_total,
+                "configuredActiveAgents": read(configured_active_agents, "agents"),
+                "currentlyRunningAgents": read(currently_running_agents, "agents", "running agents"),
+                "runningWorkflows": read(running_workflows, "running workflows"),
+                "concurrentSwarmRuns": read(swarm_runs_active, "running agents"),
+                "actionsCompleted": read(actions_completed, "recorded results"),
+                "recommendationsCreated": read(recommendations, "recorded results"),
+                "awaitingApproval": read(pending_approvals_total, "approvals"),
             },
             outcomes={
-                "measuredOutcomes": measured_outcomes,
-                "outcomeEventsInWindow": len(recent_events),
-                "departmentsWithActivity": len(departments),
+                "measuredOutcomes": read(measured_outcomes, "recorded results"),
+                "outcomeEventsInWindow": read(len(recent_events), "recorded results"),
+                "departmentsWithActivity": read(len(departments), "recorded results"),
             },
         )
 
@@ -394,6 +423,7 @@ class IntelligenceProjectionService:
                 for r in recent_events[:40]
             ],
             knowledgeEntityTypes=knowledge_entity_types,
+            unavailable=unavailable,
         )
 
         graph = build_intelligence_graph(snapshot, field_sample=field_sample)

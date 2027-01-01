@@ -358,6 +358,7 @@ def build_report_summary(
     outcomes = (metrics or {}).get("outcomes") or {}
     forecast = (metrics or {}).get("predictions") or {}
     period = f"the last {period_days} days"
+    unread = metrics is not None  # Read, and yet a count is missing.
     headline = f"Your {TEMPLATES[template]} report"
 
     if template == "agent":
@@ -396,7 +397,7 @@ def build_report_summary(
         if decided_approvals is not None:
             parts.append(f"{_plural(decided_approvals, 'request')} decided in {period}")
         parts.append(
-            f"{_plural(waiting, 'item')} waiting on a person now" if waiting is not None else "nothing recorded as waiting"
+            f"{_plural(waiting, 'item')} waiting on a person now" if waiting is not None else "what is waiting couldn't be read" if unread else "nothing recorded as waiting"
         )
         return headline, "Approvals: " + ", ".join(parts) + ". Nothing runs until someone on your team approves."
 
@@ -404,8 +405,8 @@ def build_report_summary(
     actions = _count(execution.get("actionsCompleted"))
     revenue = _metric_value(totals, "revenueInfluencedUsd")
     parts = [
-        f"{_plural(measured, 'result')} backed by evidence" if measured is not None else "no measured results yet",
-        f"{_plural(actions, 'action')} completed" if actions is not None else "no completed actions recorded",
+        f"{_plural(measured, 'result')} backed by evidence" if measured is not None else "measured results couldn't be read" if unread else "no measured results yet",
+        f"{_plural(actions, 'action')} completed" if actions is not None else "completed actions couldn't be read" if unread else "no completed actions recorded",
         f"revenue influenced: {_usd(revenue)}",
     ]
     return headline, f"In {period}: " + ", ".join(parts) + "."
@@ -452,6 +453,7 @@ async def _report_inputs(client: Any, settings: Any, org_id: str, period_days: i
         inputs["predictions"] = [p for p in dumped.get("predictions") or [] if isinstance(p, dict)]
     except Exception as exc:  # noqa: BLE001
         logger.debug("intelligence_report_snapshot_skipped org=%s error=%s", org_id, exc)
+        inputs["metrics"] = {}
     return inputs
 
 

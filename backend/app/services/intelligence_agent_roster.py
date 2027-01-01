@@ -17,6 +17,7 @@ from app.schemas.intelligence_projection import (
 )
 from app.services.handoff_service import get_agent
 from app.services.swarm_coordinator_service import SWARM_AGGREGATING, SWARM_RUNNING, list_swarm_runs
+from app.services.word_match import mentions
 
 
 def _map_configured_status(raw: str | None) -> AgentConfiguredStatus:
@@ -40,7 +41,7 @@ def _infer_department(name: str, role: str | None, purpose: str | None) -> str:
         return "Finance"
     if "support" in text or "customer" in text:
         return "Support"
-    if "hr" in text or "talent" in text or "recruit" in text:
+    if mentions(text, "hr") or "talent" in text or "recruit" in text:
         return "HR"
     return "Operations"
 
@@ -50,8 +51,10 @@ def load_canonical_agents(
     org_id: str,
     *,
     environment_name: str = "production",
+    unavailable: list[str] | None = None,
 ) -> tuple[list[CanonicalAgent], set[str]]:
-    """Return canonical agents and set of agent ids currently in swarm execution."""
+    """Return canonical agents and set of agent ids currently in swarm execution. What can't be read is added to `unavailable`."""
+    unavailable = [] if unavailable is None else unavailable
     now = datetime.now(timezone.utc).isoformat()
     running_ids: set[str] = set()
     try:
@@ -64,6 +67,7 @@ def load_canonical_agents(
                     running_ids.add(str(lead))
     except Exception:  # noqa: BLE001
         running_ids = set()
+        unavailable.append("running agents")
 
     agents: list[CanonicalAgent] = []
     seen: set[str] = set()
@@ -81,6 +85,7 @@ def load_canonical_agents(
         )
     except Exception:  # noqa: BLE001
         rows = []
+        unavailable.append("agents")
 
     for row in rows:
         agent_id = str(row.get("id") or "")
@@ -115,6 +120,7 @@ def load_canonical_agents(
         operators = list_operators(client, org_id)
     except Exception:  # noqa: BLE001
         operators = []
+        unavailable.append("agents")
 
     for op in operators:
         op_id = str(op.get("id") or "")

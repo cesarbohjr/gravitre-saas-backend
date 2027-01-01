@@ -7,7 +7,7 @@ import { withoutCodes } from "@/lib/intelligence/plain-memory"
 import { connectorNeedsSignIn } from "@/components/intelligence/impact/impact-model"
 import type { IntelligencePageContextResponse, OutcomeAttributionPath, OutcomePathStep } from "@/lib/api"
 import type { ReportTemplateId } from "@/lib/intelligence/saved-intelligence-views"
-import { readNumber } from "@/lib/intelligence/helpers"
+import { FORECAST_SOURCES, notRead, readNumber } from "@/lib/intelligence/helpers"
 import { formatPredictions } from "@/lib/intelligence/prediction-display"
 import { roiMetricDisplay, roiMetricIsUnknown } from "@/lib/intelligence/performance-display"
 import type { AgentRoiMetric, AgentRoiReport, Connector } from "@/types/api"
@@ -229,6 +229,8 @@ export function buildTemplateKpis(template: ReportTemplateId, src: ReportSources
   const outcomes = ctx?.metrics.outcomes ?? ctx?.snapshot.metrics.outcomes ?? {}
   const execution = ctx?.metrics.execution ?? ctx?.snapshot.metrics.execution ?? {}
   const predictionMetrics = ctx?.metrics.predictions ?? ctx?.snapshot.metrics.predictions ?? {}
+  const unread = (...names: string[]) => notRead(ctx, names).length > 0
+  const missing = (...names: string[]) => (unread(...names) ? "Couldn't be read" : "Not measured yet")
 
   if (template === "business") {
     const measured = src.metricsReady ? readNumber(outcomes.measuredOutcomes, null) : null
@@ -240,7 +242,7 @@ export function buildTemplateKpis(template: ReportTemplateId, src: ReportSources
         ? {
             label: "Measured outcomes",
             value: measured == null ? "—" : String(measured),
-            note: measured == null ? "Not measured yet" : "Results backed by evidence",
+            note: measured == null ? missing("recorded results") : "Results backed by evidence",
             evidence: measured == null ? "none" : "measured",
           }
         : pending("Measured outcomes"),
@@ -297,21 +299,24 @@ export function buildTemplateKpis(template: ReportTemplateId, src: ReportSources
     const predictions = formatPredictions(ctx?.snapshot.predictions as Record<string, unknown>[] | undefined)
     const risks = predictions.filter((p) => p.kind === "risk").length
     const opportunities = predictions.filter((p) => p.kind === "opportunity").length
-    const active = readNumber(predictionMetrics.activePredictions, null) ?? predictions.length
+    const forecastsUnread = unread(...FORECAST_SOURCES)
+    const active = readNumber(predictionMetrics.activePredictions, null) ?? (predictions.length || (forecastsUnread ? null : 0))
     const urgent = readNumber(predictionMetrics.highPriorityPredictions, null)
     const events = (ctx?.snapshot.outcomes ?? []) as Array<Record<string, unknown>>
     const validated = events.filter((e) => e.event === "prediction_validated").length
     const missed = events.filter((e) => e.event === "prediction_missed").length
     const scored = validated + missed
     return [
-      {
-        label: "Active forecasts",
-        value: String(active),
-        note: active ? `${plural(risks, "risk")} · ${plural(opportunities, "opportunity", "opportunities")}` : "No forecasts yet",
-        evidence: "measured",
-      },
+      active == null
+        ? { label: "Active forecasts", value: "—", note: "Couldn't be read", evidence: "none" }
+        : {
+            label: "Active forecasts",
+            value: String(active),
+            note: active ? `${plural(risks, "risk")} · ${plural(opportunities, "opportunity", "opportunities")}` : "No forecasts yet",
+            evidence: "measured",
+          },
       urgent == null
-        ? { label: "Need you now", value: "—", note: "Not scored yet", evidence: "none" }
+        ? { label: "Need you now", value: "—", note: forecastsUnread ? "Couldn't be read" : "Not scored yet", evidence: "none" }
         : {
             label: "Need you now",
             value: String(urgent),
@@ -335,7 +340,7 @@ export function buildTemplateKpis(template: ReportTemplateId, src: ReportSources
   return [
     src.metricsReady
       ? awaiting == null
-        ? { label: "Waiting for approval", value: "—", note: "Not measured yet", evidence: "none" }
+        ? { label: "Waiting for approval", value: "—", note: missing("approvals"), evidence: "none" }
         : {
             label: "Waiting for approval",
             value: String(awaiting),

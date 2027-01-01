@@ -56,8 +56,21 @@ export function formatScore(value: number | null | undefined): string {
 export function readNumber(value: unknown, fallback?: number): number
 export function readNumber(value: unknown, fallback: null): number | null
 export function readNumber(value: unknown, fallback: number | null = 0): number | null {
+  // Number(null) is 0, and the server sends null for a count it couldn't read.
+  if (value == null) return fallback
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : fallback
+}
+
+/** The server's names for what forecasts are made from. */
+export const FORECAST_SOURCES = ["forecasts", "workflow alerts", "suggested improvements"]
+
+/** Which of these the server couldn't read, so an empty list isn't shown as none. */
+export function notRead(
+  context: { snapshot?: { unavailable?: string[] | null } | null } | null | undefined,
+  names: string[],
+): string[] {
+  return names.filter((name) => context?.snapshot?.unavailable?.includes(name))
 }
 
 export function readString(value: unknown, fallback = ""): string {

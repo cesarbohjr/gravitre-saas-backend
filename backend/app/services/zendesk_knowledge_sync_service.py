@@ -307,6 +307,7 @@ def _verify_ticket_documents(
     api_token: str,
     config: dict[str, Any],
     errors: list[str],
+    hidden: list[int],
 ) -> int:
     """Check a batch of indexed tickets by id each run (deletions the listing no longer has).
 
@@ -337,6 +338,7 @@ def _verify_ticket_documents(
             batch_size=VERIFY_BATCH_PER_SYNC,
             errors=errors,
             signal="zendesk_ticket_by_id",
+            hidden=hidden,
         )
     except Exception as exc:  # noqa: BLE001
         errors.append(f"verify tickets: {type(exc).__name__}: {exc}")
@@ -521,6 +523,7 @@ def run_zendesk_knowledge_sync(
         default_since=since_iso,
         errors=errors,
     )
+    hidden: list[int] = []
     documents_removed = _verify_ticket_documents(
         client,
         settings,
@@ -531,7 +534,9 @@ def run_zendesk_knowledge_sync(
         api_token=api_token,
         config=config,
         errors=errors,
+        hidden=hidden,
     )
+    documents_excluded += sum(hidden)
     cursor = {"updated_at": _iso_z(cursor_dt), "ids_at_since": sorted(ids_at_cursor)} if cursor_dt else None
     # ``zendesk_last_synced_at`` is the run time used for scheduling; the data cursor
     # lives in ``zendesk_sync_cursor``.

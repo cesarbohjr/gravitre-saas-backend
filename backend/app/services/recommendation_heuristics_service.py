@@ -38,8 +38,13 @@ def build_heuristic_recommendations(
     installed_packs: set[str] | None = None,
     connector_to_packs: dict[str, list[str]] | None = None,
     lookback_days: int = 30,
+    unavailable: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Pure heuristic builder. All inputs are pre-fetched; no I/O, no tool calls."""
+    """Pure heuristic builder. All inputs are pre-fetched; no I/O, no tool calls.
+
+    ``unavailable`` names inputs that couldn't be read: no card is made from one of them.
+    """
+    unread = set(unavailable or ())
     usage = usage_by_connector or {}
     packs = installed_packs or set()
     pack_map = connector_to_packs or {
@@ -86,6 +91,8 @@ def build_heuristic_recommendations(
                         href="/connectors",
                     )
                 )
+            elif "app use" in unread:
+                continue
             elif invocations <= 0:
                 cards.append(
                     _card(
@@ -112,7 +119,7 @@ def build_heuristic_recommendations(
                     for pack_id in pack_map.get(vendor, [])
                     if not _pack_installed(pack_id, packs)
                 ]
-                if missing_packs:
+                if missing_packs and "installed packs" not in unread:
                     pack_id = missing_packs[0]
                     cards.append(
                         _card(
@@ -227,7 +234,7 @@ def filter_dismissed_recommendations(
     }
 
 
-def load_connected_connectors(client: Any, org_id: str) -> list[dict[str, Any]]:
+def load_connected_connectors(client: Any, org_id: str, unavailable: list[str] | None = None) -> list[dict[str, Any]]:
     """Load org connectors using real columns (id, name, type, vendor, status)."""
     try:
         result = (
@@ -239,6 +246,8 @@ def load_connected_connectors(client: Any, org_id: str) -> list[dict[str, Any]]:
         )
     except Exception as exc:
         logger.warning("heuristic connectors load failed org_id=%s err=%s", org_id, exc)
+        if unavailable is not None:
+            unavailable.append("connected apps")
         return []
 
     connected: list[dict[str, Any]] = []
@@ -262,7 +271,7 @@ def load_connected_connectors(client: Any, org_id: str) -> list[dict[str, Any]]:
     return connected
 
 
-def load_usage_by_connector(client: Any, org_id: str, *, lookback_days: int = 30) -> dict[str, int]:
+def load_usage_by_connector(client: Any, org_id: str, *, lookback_days: int = 30, unavailable: list[str] | None = None) -> dict[str, int]:
     """Aggregate tool.invoke* audit events via STA-123 fetch_tool_usage_events."""
     from app.services.integration_suggestion_service import (
         aggregate_tool_usage,
@@ -274,6 +283,8 @@ def load_usage_by_connector(client: Any, org_id: str, *, lookback_days: int = 30
         summary = aggregate_tool_usage(events)
     except Exception as exc:
         logger.warning("heuristic usage load failed org_id=%s err=%s", org_id, exc)
+        if unavailable is not None:
+            unavailable.append("app use")
         return {}
 
     usage: dict[str, int] = {}
@@ -285,7 +296,7 @@ def load_usage_by_connector(client: Any, org_id: str, *, lookback_days: int = 30
     return usage
 
 
-def load_installed_packs(client: Any, org_id: str) -> set[str]:
+def load_installed_packs(client: Any, org_id: str, unavailable: list[str] | None = None) -> set[str]:
     """Union of marketplace_installs (department packs) + legacy org_department_pack_installs."""
     installed: set[str] = set()
 
@@ -302,6 +313,8 @@ def load_installed_packs(client: Any, org_id: str) -> set[str]:
                 installed.add(pack_id)
     except Exception as exc:
         logger.warning("heuristic legacy packs load failed org_id=%s err=%s", org_id, exc)
+        if unavailable is not None:
+            unavailable.append("installed packs")
 
     try:
         installs = (
@@ -339,6 +352,8 @@ def load_installed_packs(client: Any, org_id: str) -> set[str]:
                         installed.add(pack_id)
     except Exception as exc:
         logger.warning("heuristic marketplace packs load failed org_id=%s err=%s", org_id, exc)
+        if unavailable is not None and "installed packs" not in unavailable:
+            unavailable.append("installed packs")
 
     return installed
 
@@ -350,11 +365,13 @@ def load_heuristic_signals(
     lookback_days: int = 30,
 ) -> dict[str, Any]:
     """Fetch all signal inputs for the pure builder (no tool execution)."""
+    unavailable: list[str] = []
     return {
-        "connected_connectors": load_connected_connectors(client, org_id),
-        "usage_by_connector": load_usage_by_connector(client, org_id, lookback_days=lookback_days),
-        "installed_packs": load_installed_packs(client, org_id),
+        "connected_connectors": load_connected_connectors(client, org_id, unavailable),
+        "usage_by_connector": load_usage_by_connector(client, org_id, lookback_days=lookback_days, unavailable=unavailable),
+        "installed_packs": load_installed_packs(client, org_id, unavailable),
         "lookback_days": lookback_days,
+        "unavailable": unavailable,
     }
 
 

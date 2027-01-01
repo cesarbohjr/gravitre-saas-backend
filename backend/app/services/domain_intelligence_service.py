@@ -17,6 +17,7 @@ from app.services.confidence_honesty import (
     CONFIDENCE_SOURCE_HEURISTIC,
     label_confidence,
 )
+from app.services.word_match import mentions, mentions_any
 from app.workflows.repository import get_supabase_client
 
 logger = get_logger(__name__)
@@ -124,7 +125,7 @@ class DomainIntelligenceService:
             if not isinstance(dept_meta, dict):
                 continue
             dept_keywords = [str(k).lower() for k in (dept_meta.get("keywords") or [])]
-            dept_hits = sum(1 for kw in dept_keywords if kw in lowered)
+            dept_hits = sum(1 for kw in dept_keywords if mentions(lowered, kw))
             dept_score = dept_hits / max(len(dept_keywords), 1)
             if dept_score > best_dept_score:
                 best_dept_score = dept_score
@@ -134,7 +135,7 @@ class DomainIntelligenceService:
                 if not isinstance(sub_meta, dict):
                     continue
                 sub_keywords = [str(k).lower() for k in (sub_meta.get("keywords") or [])]
-                sub_hits = sum(1 for kw in sub_keywords if kw in lowered)
+                sub_hits = sum(1 for kw in sub_keywords if mentions(lowered, kw))
                 sub_score = sub_hits / max(len(sub_keywords), 1)
                 if sub_score > best_sub_score:
                     best_sub_score = sub_score
@@ -154,7 +155,7 @@ class DomainIntelligenceService:
             if not isinstance(ind_meta, dict):
                 continue
             ind_keywords = [str(k).lower() for k in (ind_meta.get("keywords") or [])]
-            ind_hits = sum(1 for kw in ind_keywords if kw in lowered)
+            ind_hits = sum(1 for kw in ind_keywords if mentions(lowered, kw))
             ind_score = ind_hits / max(len(ind_keywords), 1)
             if ind_score > best_industry_score:
                 best_industry_score = ind_score
@@ -339,7 +340,7 @@ class DomainIntelligenceService:
             if not isinstance(meta, dict):
                 continue
             keywords = [str(k).lower() for k in (meta.get("keywords") or [])]
-            if any(kw in lowered for kw in keywords):
+            if mentions_any(lowered, keywords):
                 return key
         return None
 
@@ -349,7 +350,7 @@ class DomainIntelligenceService:
             if not isinstance(meta, dict):
                 continue
             keywords = [str(k).lower() for k in (meta.get("keywords") or [])]
-            if any(kw in lowered for kw in keywords):
+            if mentions_any(lowered, keywords):
                 return key
         return None
 

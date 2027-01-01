@@ -523,6 +523,7 @@ async def build_feed(client: Any, settings: Any, *, org_id: str, user_id: str | 
             usage_by_connector=sig["usage_by_connector"],
             installed_packs=sig["installed_packs"],
             lookback_days=int(sig.get("lookback_days") or 30),
+            unavailable=sig.get("unavailable"),
         )
         if user_id:
             payload = filter_dismissed_recommendations(payload, load_dismissed_card_ids(client, org_id, user_id))

@@ -5893,12 +5893,12 @@ It stays on `development`. Its last build before the pause, `ae030038`, passed t
 | # | Published behaviour | Matched synthetic test | Gravitre now |
 |---|---|---|---|
 | K1 | [Full and incremental crawls, and webhooks](https://docs.glean.com/connectors/key-terms) | A new record and a changed one are found by Chat; time from change to found is recorded | **MET for its synthetic test** on `9a03c4f4` ([events run](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53180062885)): Chat answered from a new HubSpot note 11.0 seconds after it was written and from a changed one after 10.4, with the wait for the next hourly refresh skipped. In use, add up to the chosen interval (an hour at the shortest) and any queue. Not shown: another source, webhooks, or times without Redis |
-| K2 | [Deletions follow, in minutes to hours when notified, otherwise at the next full crawl](https://docs.glean.com/connectors/crawling-deletion) | A deleted record stops being found, and an answer no longer cites it | **MET for its test, only with two settings that are off by default** (`SOURCE_DELETION_PROPAGATION_ENABLED` on, `SOURCE_PURGE_DRY_RUN` off), on `71d934c4`; as shipped it isn't met. A deleted note left search, storage and Chat. An archived one stopped being cited, but its text stays stored. HubSpot notes only, by a sync started by hand (see "Waiting runs, audit and recovery") |
+| K2 | [Deletions follow, in minutes to hours when notified, otherwise at the next full crawl](https://docs.glean.com/connectors/crawling-deletion) | A deleted record stops being found, and an answer no longer cites it | **MET for its test, only with two settings that are off by default** (`SOURCE_DELETION_PROPAGATION_ENABLED` on, `SOURCE_PURGE_DRY_RUN` off), on `fadf6ecb`; as shipped it isn't met. After a sync started by hand, search and Chat stopped using a deleted and an archived HubSpot note, two Notion pages put in the trash, and a deleted Zendesk ticket that can still be restored. Only the deleted HubSpot note was shown to leave storage. The others are hidden and their text is kept. Words learned from a removed document go later, in the glossary's own clean-up |
 | K3 | [Results follow each source's own permissions](https://docs.glean.com/connectors/connectors-power-glean), though [not for every connector](https://docs.glean.com/connectors/native/notion/about) | Two people with different access ask the same question | **PARTLY MET** on `9a03c4f4`: a page limited in Confluence is kept from members in search and Chat, and follows changes there after the next sync. Who may view it there isn't matched to people here: owners and admins always read it, and a member allowed in Confluence doesn't until it's assigned. Space permissions, live lookups and other apps aren't covered |
 | K4 | [Search by phrase, field, exclusion and date](https://docs.glean.com/user-guide/advanced/advanced-search-filter) | A labelled set of questions with the right document for each, including dates | **MET for its test** on `a91f6446`. See "Search, freshness and scores" below. By meaning, by words, by date, and now by exact phrase, `-word`, `title:` and `source:`. Meaning is a stand-in in the test, so quality with a real model isn't measured |
 | K5 | Answers cite their sources | Every citation opens the passage it came from | **PARTLY MET** on `9a03c4f4`: every document listed as a source in these tests opened at a passage, including the right part of a long one and by a click in a browser. Memory, company definitions, web results and connected-tool records are listed too and don't open at one |
 | K6 | Sync state is visible | Queued, indexing, searchable and failed are told apart | **MET for its test** on `a91f6446`: three pages were followed: two from queued to indexing to found, and one that failed, which was said to be left out and was never seen indexing. Counts are per source, not per page. The Knowledge sync list tells syncing, queued, indexing, indexed and partly failed apart, by each page's latest try. A failed page that never became a document and is then deleted at its source can stay listed, and so does any with deletion propagation off. A page archived after its newest version failed, then restored, can read as fine until it's indexed again. The sync history now says how many of each sync's pages are waiting or failed; its `status` still says "completed" once pages are read. A failed search now says so instead of "No matches found". Without embeddings, documents are found by their words, and Chat doesn't say that's all it did. Search by words finds two-letter words such as HR in titles, and in passages only when quoted; it misses languages written without spaces, and splits accented words |
-| K7 | Many sources | The sources each department test needs | Not scored yet. Its two checks passed on `9a03c4f4`, in a run that failed at a later check, so the score waits for a full green run. Seven departments, one source each, as the events journey defines them; no list of department tests was fixed beforehand |
+| K7 | Many sources | The sources each department test needs | **MET for its synthetic test** on `fadf6ecb` (events run [53185444702](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53185444702), 89 of 89): seven departments, one source each, were answered in Chat from their own source, which opened at the words, and not from another's. The events journey defines these department tests; no list was fixed beforehand. Finance and HR used uploaded files, not their own systems. HubSpot, Notion, Zendesk and Confluence were stand-ins. This says nothing about the number of connectors |
 
 **Connectors and workflows (Core), against Workato**
 
@@ -6170,7 +6170,7 @@ These are synthetic engineering results. They aren't parity with either vendor, 
 | A Confluence page limited to some people was found by everyone | Gravitre didn't read the limit | It goes to a source of its own that only owners and admins read until they assign it. When Confluence refuses to say, the page is hidden from everyone it was shared with. When it's busy or down, the page stays as it was until the next sync |
 | An agent whose model wasn't picked answered without its sources | The website saves "auto", and Chat asked the provider for a model of that name. Refused, it answered by an older path. "Fast", "Balanced", "Reasoning", "Long context" and "Low cost" did the same | All six leave the model to Gravitre. A test reads the website's list, so a new choice can't be missed |
 
-**K7, seven departments on one platform.** Each has one source and one person: Finance a table and HR a handbook, both uploaded; Sales a HubSpot note; Marketing a Notion page; Operations a page of a Notion list; Customer Success a solved Zendesk ticket; Engineering and IT a Confluence page. Each person asked Chat about their own department's subject and another's. All seven got their own answer with a source that opens at the words, and nothing from the other. A search by each of the seven finds only their own; the owner's finds all seven. After a page was put in Notion's trash and a ticket deleted in Zendesk, Chat and search stopped using them (with the two K2 settings on; shown on one machine, not yet hosted).
+**K7, seven departments on one platform.** Each has one source and one person: Finance a table and HR a handbook, both uploaded; Sales a HubSpot note; Marketing a Notion page; Operations a page of a Notion list; Customer Success a solved Zendesk ticket; Engineering and IT a Confluence page. Each person asked Chat about their own department's subject and another's. All seven got their own answer with a source that opens at the words, and nothing from the other. A search by each of the seven finds only their own; the owner's finds all seven. After a page was put in Notion's trash and a ticket deleted in Zendesk, Chat and search stopped using them (with the two K2 settings on; hosted in run 53185444702). In Chat each person asked about only one other department; search covers every pair. Departments, their members and some source ownership were set in the database.
 
 Proof on one machine with stand-ins: the events journey, 88 of 88, before the change for "Automatic"; then the department step with it, 4 of 4. With the older code that step fails on the refused model. Hosted on `9a03c4f4`, run 53180062885 **FAILED** at check 84, and the checks after it didn't run. See the next section.
 
@@ -6235,3 +6235,63 @@ Limits:
 - **For Cesar (K5):** memory, company definitions, web results and connected-tool records are listed as sources but have no passage to open. Either they get another name, or the row's wording is narrowed.
 
 Reviews 238 to 241 by an independent AI reviewer started by this session: 238 held for two defects, both fixed; 239 and 240 accepted; 241 held for two defects, both fixed; 242 accepted. These are synthetic engineering results: not parity, not Algo's acceptance, nothing live, production learning off.
+
+### Hosted results on `fadf6ecb`, and K7 scored, 1 January 2027
+
+All passed on `fadf6ecb` (tree `1b34e263`): complete backend 53185444784, startup 53185444625, static 53185444595, Voice to Web 53185444558, rollback and events 53185444702 (events 89 of 89; the five checks after the one that failed on `9a03c4f4` ran for the first time).
+
+The same AI evidence reviewer scored K7 as met for its synthetic test, and K2 as before, now for Notion and Zendesk too. So **14 of 16 rows are met for their tests** (K2 only with its two settings on), and K3 and K5 partly. The rows were scored on different commits; this isn't one build passing 14. It isn't parity, nor Algo's acceptance. K1 passed again, with both notes found after 9.1 s.
+
+Not shown for K2: permanent deletion in Notion or Zendesk, putting a page or ticket back there, any deletion in Confluence, and deletions found by the scheduled refresh or how long they take.
+
+The reviewer also found that a sync said 0 hidden when its check by ID had hidden pages. It counts them now, for all four apps.
+
+### The other 73 capabilities followed to a decision, and an analysis that says what it couldn't check, 1 January 2027
+
+The 26 models and 18 learning services of the 117-entry inventory were followed on 31 December. An independent AI reader started by this session followed the other 73 by reading the code at `fadf6ecb`. No model was called, and no grade in the manifest changed: all 117 stay BLOCKED there.
+
+With default settings:
+
+| What the entry does | Entries |
+|---|---|
+| Changes a decision | contextual, model_routing, synthetic_workforce, task_classifier, risk_approval_evaluator, agent_knowledge_assignment_service, conversational_planning_engine, recommendation_quality_engine. On the older Chat path only: confidence_scorer, intelligence_orchestrator, context_prioritization_engine, execution_confidence_engine, operational_intelligence_layer, predictive_context_loader, context_distiller |
+| Text a model or a person reads | sentiment, temporal, relational, causal, predictive, external_knowledge_bases, enterprise_knowledge_graph, event_driven_intelligence, process_mining, consensus_engine, decision_intelligence, autonomous_optimization, hybrid_memory, organizational_memory, autonomous_research, intelligence_router, context_assembler, agent_selector, tool_connector_selector, explanation_generator, chat_intelligence_facade, conversation_memory_engine, specialist_reasoning_engine, business_signals_engine, advisor_mode_engine, explainability_engine, working_memory_profile, tool_result_summarizer, agent_knowledge_provenance_service, agent_capability_profile_service |
+| Stores something | outcome_tracker, agent_knowledge_sync_service |
+| Worked out, then not used | reinforcement_learning, tabular_bandit_v2, tabular_bandit_v3, model_selector, learning_feedback_loop, ai_trust_layer (in Chat), reflection_loop_service, self_healing_advisor |
+| Switched off | adaptive, meta_learning, multimodal_capabilities, federated_learning, world_models, generative_agents |
+| No caller | digital_twin, business_digital_twin, multi_agent_swarms, agent_protocols, rads |
+| A second name for another entry | continuous_feedback_loops, causal_inference, predictive_operations, ai_os_layer, continuous_learning, cognitive_architecture, and operational_intelligence_layer in the architecture list |
+
+Two things this shows:
+
+- Chat has a newer and an older path. Where the newer one answers, nothing from `intelligence_orchestrator` reaches the model. The older path still takes some turns, such as those that need a read tool.
+- The learned choice of model is replaced before it's used on both paths. So neither bandit can improve an answer, whatever it learns.
+
+| Found | What happened | Now |
+|---|---|---|
+| Chat could save a plan nobody saw | The older path's context is prepared while the newer one answers, then mostly dropped. But it had already saved a plan to the conversation, and the next message could be taken as an answer about it. It also counted suggestions nobody was shown | What it would save waits until the context is used, through the same mechanism that holds back a voice run nobody confirmed |
+| The department was guessed from letters | "ads" in "leads", "arr" in "arrange", "api" in "capital", "hr" in "three". The guess steers what is looked up | Words are matched as words. An agent described as working "through" something is no longer put in HR |
+| Memory was recalled by chance | The first five to eight rows the database gave, whatever was asked | The 200 last changed or used are read and ordered by the words of the question |
+| "Why" always got deal amounts | The only measured cause is a change in deal amounts, given even for a question about tickets | Given only for questions about deals or revenue |
+
+**Analyze my business.** This is the first part of its work: saying what it did and didn't check. The assessment itself isn't built. Comparing functions, health by area and measured goals are still open, as the Master Plan sets out.
+
+| Found | Now |
+|---|---|
+| A part that failed was shown as done, and the page said "Nothing new turned up, so recent insights are up to date" | Each part shows Done, Couldn't check or Not run. If anything wasn't checked, the page names it and doesn't say nothing is new |
+| Eleven places on the server turned a failed read into 0 or "none". Chat on that page then said no agents were running, and the emailed report counted 0 | The count is unknown, not 0. The Overview, Learning, Forecasts and Reports pages, Chat there and the emailed report say what couldn't be read, and no longer "all caught up", "not connected", "nothing learned yet" or "no forecasts yet" |
+| If the connected apps couldn't be read, it suggested connecting apps already connected | It says they couldn't be read, and the deeper look fails instead of finding none |
+| "Connected but unused" and "Add a pack" were suggested when app use or installed packs couldn't be read, and the overview suggested packs already installed | No suggestion is made from something that couldn't be read, and the overview looks at what is installed |
+| New forecasts were written at the same time as the page read them, so they could be missed | The page reads after the check |
+| "Re-reads all connected apps" | It reads what Gravitre already has, and now says that |
+
+Tests: `backend/tests/services/test_intelligence_says_what_it_could_not_read.py`, `backend/tests/services/test_words_are_matched_as_words.py`, `backend/tests/operators/test_context_overlap_guard.py`, `apps/web/__tests__/intelligence/unread-is-not-none.test.tsx`, `apps/web/__tests__/intelligence/reports-v2-model.test.ts`, `apps/web/__tests__/intelligence/overview-model.test.ts`.
+
+Limits:
+
+- Matching is still by listed words, their plurals and endings. "People leads" and "dealership" have no department, and a question with words of two departments takes the first.
+- Beyond 200 memories, older ones aren't considered without an agent's own search. Words with the same meaning aren't matched there.
+- Graph relations and glossary words are matched only when the whole question is inside them, so they almost never come back.
+- Each strategic plan has the same four steps.
+- A voice run that isn't confirmed yet holds its own writes, and there a plan from dropped context can still be saved once the run is confirmed.
+- Sources slower than 2.5 seconds are named as not read.

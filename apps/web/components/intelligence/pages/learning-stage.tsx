@@ -21,7 +21,7 @@ import type { KnowledgeView } from "@/components/intelligence/knowledge/knowledg
 import { KnowledgeCard } from "@/components/intelligence/knowledge/knowledge-card"
 import { countKnownEntities } from "@/components/intelligence/knowledge/knowledge-entities"
 import type { RelationshipRow } from "@/lib/relationships-graph/types"
-import { readNumber } from "@/lib/intelligence/helpers"
+import { notRead, readNumber } from "@/lib/intelligence/helpers"
 import { formatLearningInsights } from "@/lib/intelligence/learning-insight-display"
 import {
   collectInsightFilterOptions,
@@ -133,6 +133,7 @@ function LearnedRecentlyPanel({
   insights,
   isLoading,
   hasNoBusinessLearning,
+  unread,
   filters,
   onFiltersChange,
   onGoToMemory,
@@ -140,6 +141,8 @@ function LearnedRecentlyPanel({
   insights: ReturnType<typeof formatLearningInsights>
   isLoading: boolean
   hasNoBusinessLearning: boolean
+  /** What was learned couldn't be read, so an empty list isn't "nothing". */
+  unread: boolean
   filters: LearningInsightFilters
   onFiltersChange: (next: LearningInsightFilters) => void
   onGoToMemory: () => void
@@ -167,8 +170,8 @@ function LearnedRecentlyPanel({
       ) : insights.length === 0 || hasNoBusinessLearning ? (
         <EmptyState
           variant="ai"
-          title="Nothing learned yet"
-          description="Confirmed insights from your team’s work appear here."
+          title={unread ? "Couldn’t read what Gravitre has learned" : "Nothing learned yet"}
+          description={unread ? "Try again in a moment." : "Confirmed insights from your team’s work appear here."}
           action={{
             label: "Go to memory",
             onClick: onGoToMemory,
@@ -335,6 +338,7 @@ export function LearningStage({
                 insights={insights}
                 isLoading={isLoading}
                 hasNoBusinessLearning={hasNoBusinessLearning}
+                unread={notRead(pageContext, ["learned patterns"]).length > 0}
                 filters={filters}
                 onFiltersChange={setFilters}
                 onGoToMemory={() => onViewChange("memory")}

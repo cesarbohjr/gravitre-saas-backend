@@ -116,6 +116,9 @@ export function dataReadiness({
   const fresh = readiness ? readiness.fresh_count : null
   const apps = `${listNames(names.slice(0, 3))}${count > 3 ? ` and ${count - 3} more` : ""}`
 
+  if (!readiness && !connectors) {
+    return { tier: "limited", label: "Not known", summary: "Gravitre couldn't read which apps are connected. Try again in a moment." }
+  }
   if (count === 0) {
     return {
       tier: "limited",
@@ -696,7 +699,7 @@ export function sevenAbilities(
 
 // ---------------------------------------------------------------- readiness by business area
 
-export type ReadinessDepth = "Good" | "Partial" | "Missing"
+export type ReadinessDepth = "Good" | "Partial" | "Missing" | "Not known"
 
 export const READINESS_AREAS: Array<{ name: string; vendors: string[]; missing: string }> = [
   { name: "Customers and sales", vendors: ["hubspot", "salesforce", "pipedrive", "zoho_crm", "close", "attio", "gong"], missing: "Connect HubSpot or Salesforce" },
@@ -729,6 +732,9 @@ export function readinessAreas({
     readiness
       ? fresh.has(vendor)
       : connected.some((c) => String(c.vendor).toLowerCase() === vendor && Date.parse(String(c.last_sync_at ?? "")) >= recent)
+  if (!readiness && !connectors) {
+    return READINESS_AREAS.map((area) => ({ name: area.name, depth: "Not known", src: "Couldn't be read", level: 0, cta: "" }))
+  }
   return READINESS_AREAS.map((area) => {
     const here = vendors.filter((v) => area.vendors.includes(v))
     const label = listNames(here.map((v) => names.get(v) ?? humanize(v)))
@@ -771,4 +777,58 @@ export function thinkingSummary({
   if (found.length === 0) return null
   const sentence = `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} Gravitre ${listNames(found)}.`
   return sentence
+}
+
+// ---------------------------------------------------------------- what "Analyze my business" found
+
+export type DeeperSweep = "queued" | "limit" | "off" | "no-apps" | "failed"
+
+const list = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+
+/** The line shown when an analysis ends. A part that couldn't be checked is named, and then nothing is called up to date. */
+export function analysisSummary({
+  insights,
+  recommendations,
+  unchecked,
+  workflows,
+  deeper,
+}: {
+  insights: number
+  recommendations: number
+  /** Plain names of what couldn't be checked. */
+  unchecked: string[]
+  /** How many workflows there are, and how many of them couldn't be checked. */
+  workflows?: { total: number; failed: number } | null
+  /** null when this person can't ask for one. */
+  deeper: DeeperSweep | null
+}): { text: string; partial: boolean } {
+  const found = [
+    insights ? `${insights} new ${insights === 1 ? "insight" : "insights"}` : "",
+    recommendations ? `${recommendations} new ${recommendations === 1 ? "recommendation" : "recommendations"}` : "",
+  ].filter(Boolean)
+  const missing = [
+    ...new Set([
+      ...unchecked,
+      ...(workflows?.failed ? [`${workflows.failed} of ${workflows.total} ${workflows.total === 1 ? "workflow" : "workflows"}`] : []),
+    ]),
+  ]
+  const partial = missing.length > 0
+  const marked = found.length ? `${list(found)}, marked New below.` : ""
+  return {
+    partial,
+    text: [
+      partial
+        ? `Only part of the analysis finished. Gravitre couldn't check ${list(missing)}, so something may be missing.`
+        : found.length
+          ? "Analysis finished just now."
+          : "Analysis finished just now. Nothing new turned up.",
+      marked ? `It found ${marked}` : "",
+      deeper === "queued" ? "A deeper look at how your apps are used is queued." : "",
+      deeper === "limit" ? "Today's deeper sweeps are used up; the next one runs tomorrow." : "",
+      deeper === "failed" ? "The deeper sweep couldn't be queued." : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  }
 }

@@ -145,4 +145,15 @@ describe("reports v2 stat cards", () => {
     const failed = buildTemplateKpis("governance", { pageContext: ctx(), metricsReady: true, connectors, auditError: true })
     expect(failed[2]).toMatchObject({ value: "—", evidence: "none" })
   })
+
+  it("says a count couldn't be read instead of showing zero", () => {
+    const base = ctx({ predictions: [], unavailable: ["approvals", "recorded results", "forecasts"] } as never)
+    const metrics = { outcomes: { measuredOutcomes: null }, execution: { awaitingApproval: null }, predictions: { activePredictions: null, highPriorityPredictions: null } }
+    const pageContext = { ...base, metrics: { ...base.metrics, ...metrics } } as unknown as IntelligencePageContextResponse
+    const first = (template: "governance" | "business" | "prediction") => buildTemplateKpis(template, { pageContext, metricsReady: true })
+    const unread = { value: "—", note: "Couldn't be read", evidence: "none" }
+    expect(first("governance")[0]).toMatchObject(unread)
+    expect(first("business")[0]).toMatchObject(unread)
+    expect(first("prediction").slice(0, 2)).toMatchObject([unread, unread])
+  })
 })

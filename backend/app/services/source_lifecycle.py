@@ -767,12 +767,15 @@ def _apply_reversible_verdicts(
     excluded: list[str],
     live: list[str],
     signal: str,
+    hidden: list[int] | None = None,
 ) -> None:
-    """Exclude records a check by id found archived; restore excluded ones found live."""
+    """Exclude records a check by id found archived; restore excluded ones found live. ``hidden`` is told how many were excluded."""
     if excluded:
-        exclude_source_documents(
+        count = exclude_source_documents(
             client, settings, org_id=org_id, source_id=source_id, external_ids=excluded, signal=signal
         )
+        if hidden is not None:
+            hidden.append(count)
     if live:
         restore_source_documents(client, settings, org_id=org_id, source_id=source_id, external_ids=live, signal=signal)
 
@@ -824,6 +827,7 @@ def reconcile_source_documents(
     position: dict[str, Any] | None = None,
     errors: list[str] | None = None,
     signal: str = "full_sweep",
+    hidden: list[int] | None = None,
 ) -> int:
     """Remove documents a complete sweep did not see AND the provider confirms are gone.
 
@@ -891,7 +895,7 @@ def reconcile_source_documents(
             kept,
         )
     _apply_reversible_verdicts(
-        client, settings, org_id=org_id, source_id=source_id, excluded=excluded, live=live, signal=signal
+        client, settings, org_id=org_id, source_id=source_id, excluded=excluded, live=live, signal=signal, hidden=hidden
     )
     if not gone:
         return 0
@@ -915,6 +919,7 @@ def verify_source_documents(
     batch_size: int,
     errors: list[str],
     signal: str = "verify_by_id",
+    hidden: list[int] | None = None,
 ) -> int:
     """Rotating check-by-id of indexed documents, for deletions no listing reports.
 
@@ -965,7 +970,7 @@ def verify_source_documents(
             live.append(ext)
         checked.append(ext)
     _apply_reversible_verdicts(
-        client, settings, org_id=org_id, source_id=source_id, excluded=excluded, live=live, signal=signal
+        client, settings, org_id=org_id, source_id=source_id, excluded=excluded, live=live, signal=signal, hidden=hidden
     )
     if gone and not within_safety_cap(len(checked), len(gone)):
         # Too many at once to be a normal deletion rate: keep the position, delete nothing.

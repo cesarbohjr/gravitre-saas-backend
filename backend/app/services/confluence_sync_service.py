@@ -475,6 +475,7 @@ def run_confluence_sync(
             documents_excluded += done if name == "excluded" else 0
             documents_restored += done if name == "restored" else 0
         if propagate:
+            hidden: list[int] = []
             try:
                 documents_removed += verify_source_documents(
                     client,
@@ -487,9 +488,11 @@ def run_confluence_sync(
                     batch_size=VERIFY_BATCH_PER_SYNC,
                     errors=errors,
                     signal="confluence_page_by_id",
+                    hidden=hidden,
                 )
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"verify pages: {type(exc).__name__}: {exc}")
+            documents_excluded += sum(hidden)
     if not (propagate and not deletion_dry_run(settings)):
         # That check also hides what was limited since. Without it, the shared pages no listing named are still asked about.
         _hide_limited_since(client, settings, org_id, source_id, view_limits(token, cloud_id, []), skip=live_external_ids, position=position, errors=errors)

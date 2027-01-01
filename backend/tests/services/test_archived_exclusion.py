@@ -291,7 +291,7 @@ def test_hubspot_restored_record_comes_back_on_the_check_by_id_pass():
 def test_hubspot_archived_by_id_is_excluded_and_deleted_by_id_is_removed():
     client = _client({}, [_doc("n1", "hubspot:note:1"), _doc("n2", "hubspot:note:2"), _doc("n3", "hubspot:note:3")])
     result, _ = _run_hubspot(client, ON, {}, gone={("notes", "2")}, archived_by_id={("notes", "1")})
-    assert result["documents_removed"] == 1
+    assert result["documents_removed"] == 1 and result["documents_excluded"] == 1
     assert _doc_ids(client) == ["n1", "n3"] and _excluded_ids(client) == ["n1"]
 
 
@@ -329,6 +329,17 @@ def test_notion_page_restored_from_trash_round_trip():
         state["in_trash"] = False
         second = ns.run_notion_sync(client, ORG, CONN, ON, actor_id="u")
     assert second["documents_restored"] == 1 and _active_ids(client) == ["d1"]
+
+
+def test_a_notion_page_that_left_its_list_for_the_trash_is_counted_as_hidden():
+    client = _client({"notion_sync_targets": [{"id": "db1", "type": "database"}]}, [_doc("d1", "notion:page:p1")])
+    with patch.object(ns, "ensure_notion_session", return_value=("tok", None)), patch.object(
+        ns, "ensure_notion_rag_source", return_value=SRC
+    ), patch.object(ns, "collect_database_page_ids", return_value=[]), patch.object(ns, "get_page", return_value={"in_trash": True}):
+        first = ns.run_notion_sync(client, ORG, CONN, ON, actor_id="u")
+        again = ns.run_notion_sync(client, ORG, CONN, ON, actor_id="u")
+    assert _excluded_ids(client) == ["d1"]
+    assert (first["documents_excluded"], again["documents_excluded"]) == (1, 0)
 
 
 # ------------------------------------------------------------------ retrieval honours it

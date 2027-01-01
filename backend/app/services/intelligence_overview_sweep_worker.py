@@ -13,7 +13,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.services.recommendation_heuristics_service import (
-    build_heuristic_recommendations, load_connected_connectors, load_usage_by_connector,
+    build_heuristic_recommendations, load_connected_connectors, load_installed_packs, load_usage_by_connector,
 )
 from app.workflows.repository import get_supabase_client
 
@@ -64,13 +64,18 @@ def sync_supported_knowledge_sources(client: Any, settings: Settings, org_id: st
 
 def assessment_for_org(client: Any, org_id: str) -> dict[str, Any]:
     """Never infer account value or causality from a connector's presence."""
-    connected = load_connected_connectors(client, org_id)
+    unread: list[str] = []
+    connected = load_connected_connectors(client, org_id, unread)
+    if unread:
+        raise RuntimeError("connected apps could not be read")  # The sweep failed. It didn't find none.
     usable = [c for c in connected if c.get("executable")]
     vendors = sorted({str(c["vendor"]) for c in usable})
-    usage = load_usage_by_connector(client, org_id)
+    usage = load_usage_by_connector(client, org_id, unavailable=unread)
     advisory = build_heuristic_recommendations(
         connected_connectors=connected,
         usage_by_connector=usage,
+        installed_packs=load_installed_packs(client, org_id, unread),
+        unavailable=unread,
     )
     findings = []
     for item in usable:
@@ -103,6 +108,7 @@ def assessment_for_org(client: Any, org_id: str) -> dict[str, Any]:
             "Historical provider backfill not performed by this worker.",
             "Cross-department business facts, causation, and monetary impact not inferred.",
             "Usage telemetry does not prove that every provider data scope is authorized.",
+            *(f"Couldn't read {name}." for name in unread),
         ],
         "generated_at": _sweep_utc_timestamp(),
         "advisory_only": True,

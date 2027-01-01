@@ -20,6 +20,7 @@ from app.services.intelligence_overview_readiness import score_readiness
 from app.services.recommendation_heuristics_service import (
     build_heuristic_recommendations,
     load_connected_connectors,
+    load_installed_packs,
     load_usage_by_connector,
 )
 from app.workflows.audit import write_audit_event
@@ -91,14 +92,19 @@ def overview(
 ) -> dict:
     client = _db(settings)
     profile = _profile(client, org_id)
-    connections = load_connected_connectors(client, org_id)
+    unread: list[str] = []
+    connections = load_connected_connectors(client, org_id, unread)
+    apps_known = not unread
     usable = [c for c in connections if c.get("executable")]
     vendors = sorted({c["vendor"] for c in usable})
     count = len(vendors)
     readiness = "limited" if count == 1 else "cross_system_candidate" if count >= 2 else "insufficient"
     # Count alone never certifies actual historical depth, departmental coverage or data quality.
-    usage = load_usage_by_connector(client, org_id)
-    cards = build_heuristic_recommendations(connected_connectors=connections, usage_by_connector=usage)
+    usage = load_usage_by_connector(client, org_id, unavailable=unread)
+    cards = build_heuristic_recommendations(
+        connected_connectors=connections, usage_by_connector=usage,
+        installed_packs=load_installed_packs(client, org_id, unread), unavailable=unread,
+    )
     latest = (
         client.table("intelligence_overview_sweeps")
         .select("id,status,created_at,started_at,completed_at,error_code,results")
@@ -108,8 +114,8 @@ def overview(
         "schema_version": "intelligence_overview_v1",
         "org_id": org_id,
         "capabilities": _settings(profile.get("capabilities") or {}),
-        "knowledge": {"usable_connectors": count, "vendors": vendors, "facts": None, "freshness": None},
-        "readiness": score_readiness(connections),
+        "knowledge": {"usable_connectors": count if apps_known else None, "vendors": vendors, "facts": None, "freshness": None},
+        "readiness": score_readiness(connections) if apps_known else None,  # Not known isn't "no apps".
         "insights": ((latest.data or [{}])[0].get("results") or {}).get("insights", []),
         "recommendations": ((latest.data or [{}])[0].get("results") or {}).get("recommendations") or cards.get("recommendations") or [],
         "actions": ((latest.data or [{}])[0].get("results") or {}).get("actions", []),
@@ -159,7 +165,10 @@ def request_sweep(
     # Queue the intent durably. No ingestion is started or implied: worker activation
     # requires an audited connector permission + orchestration implementation.
     client = _db(settings)
-    connections = load_connected_connectors(client, org_id)
+    unread: list[str] = []
+    connections = load_connected_connectors(client, org_id, unread)
+    if unread:  # Not the same as having none connected.
+        raise HTTPException(status_code=502, detail="Your connected apps couldn't be read. Try again in a moment.")
     vendors = sorted({c["vendor"] for c in connections if c.get("executable")})
     if not vendors:
         raise HTTPException(status_code=409, detail="Connect at least one usable data source first.")

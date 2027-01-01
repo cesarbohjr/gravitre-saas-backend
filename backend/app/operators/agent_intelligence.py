@@ -3969,6 +3969,7 @@ class AgentIntelligence:
         _context_task: asyncio.Task | None = None
         _context_task_query: str | None = None
         _context_task_inputs: str | None = None
+        _context_task_writes: Any = None
 
         def _context_inputs_fingerprint() -> str:
             """Every input of context assembly other than the query, for a prefetch check.
@@ -4014,19 +4015,27 @@ class AgentIntelligence:
             would use (classification_for_context). Context entry adopts it only
             when the query and every pinned input still match.
             """
-            nonlocal _context_task, _context_task_query, _context_task_inputs
+            nonlocal _context_task, _context_task_query, _context_task_inputs, _context_task_writes
+            from contextlib import nullcontext
+
             from app.services.context_compiler import classification_for_context
+            from app.services.speculative_execution import SpeculativeScope, current_scope, speculative_scope
 
             state = task_state if isinstance(task_state, dict) else None
             _context_task_query = query
             _context_task_inputs = _context_inputs_fingerprint()
-            _context_task = asyncio.create_task(
-                _prepare_turn_context(
-                    query,
-                    classification=classification_for_context(pipeline_classification, state),
-                    state=state,
+            # Most of the time the live answer comes first and this is dropped. What it would save (a plan
+            # the person never saw, suggestions counted as made) waits until it's used. A voice run that
+            # isn't confirmed already holds its own writes back.
+            _context_task_writes = SpeculativeScope(label="chat_context_prefetch") if current_scope() is None else None
+            with speculative_scope(_context_task_writes) if _context_task_writes else nullcontext():
+                _context_task = asyncio.create_task(
+                    _prepare_turn_context(
+                        query,
+                        classification=classification_for_context(pipeline_classification, state),
+                        state=state,
+                    )
                 )
-            )
             # A turn that returns before context entry (LIVE served, preflight,
             # connector turn) drops this task; retrieve its result so a discarded
             # prefetch can never surface as "exception never retrieved".
@@ -5360,6 +5369,8 @@ class AgentIntelligence:
         _mark("context_entry")
         # Only adopt the prefetch if the query it was built for is still the query
         # being asked; otherwise discard it and assemble for the real one.
+        from app.services.speculative_execution import SpeculativeSideEffectBlocked
+
         _context_prefetched = False
         _prefetched_turn_ctx = None
         if (
@@ -5367,8 +5378,16 @@ class AgentIntelligence:
             and _context_task_query == refined_query
             and _context_task_inputs == _context_inputs_fingerprint()
         ):
-            _prefetched_turn_ctx = await _context_task
-            _context_prefetched = True
+            try:
+                _prefetched_turn_ctx = await _context_task
+                _context_prefetched = True
+                if _context_task_writes is not None:
+                    await _context_task_writes.commit()
+            except SpeculativeSideEffectBlocked:
+                # It tried something that can't wait: make it again. In an unconfirmed voice run, refuse as before.
+                if _context_task_writes is None:
+                    raise
+                _prefetched_turn_ctx, _context_prefetched = None, False
         else:
             if _context_task is not None:
                 _context_task.cancel()

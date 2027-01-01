@@ -3253,7 +3253,8 @@ export type IntelligenceOverviewSweep = {
 export type IntelligenceOverviewResponse = {
   schema_version: string
   capabilities: Record<IntelligenceAbilityName, IntelligenceAbilitySetting>
-  readiness: IntelligenceOverviewReadiness
+  /** Null when the connected apps couldn't be read. */
+  readiness: IntelligenceOverviewReadiness | null
   latest_sweep: IntelligenceOverviewSweep | null
   advisory_only: boolean
   data_limitations: string[]
@@ -3282,6 +3283,8 @@ export const intelligenceApi = {
         href: string
       }>
       count: number
+      /** What couldn't be read while making these, such as "connected apps". */
+      unavailable?: string[]
     }>(apiUrl("/api/intelligence/recommendations/heuristics")),
   dismissHeuristicRecommendation: (cardId: string) =>
     postJson<{ dismissed: boolean; cardId: string; advisoryOnly: boolean }>(
@@ -3894,6 +3897,8 @@ export type IntelligencePageContextResponse = {
     departments: Array<Record<string, unknown>>
     outcomes?: Array<Record<string, unknown>>
     signals?: Array<Record<string, unknown>>
+    /** What couldn't be read, in plain words. Its counts are null, not 0. */
+    unavailable?: string[]
   }
   graph: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }
   activeLens: string
