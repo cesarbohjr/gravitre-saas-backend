@@ -115,6 +115,7 @@ import {
 } from "@/lib/workflows/builder-connector-bind"
 import { WorkflowVersionsDialog } from "@/components/workflows/workflow-versions-dialog"
 import { ActionValuesForm } from "@/components/workflows/action-values-form"
+import { LoopForm } from "@/components/workflows/loop-form"
 import { stepsBefore, withoutValues } from "@/lib/workflows/action-values"
 import {
   collectInstalledAgentIds,
@@ -427,7 +428,7 @@ const nodeTypeConfig: Record<NodeType, { icon: typeof Bot; color: string; label:
   if: { icon: Split, color: NODE_ICON_FRAME, label: "IF" },
   switch: { icon: GitBranch, color: NODE_ICON_FRAME, label: "Switch" },
   merge: { icon: GitMerge, color: NODE_ICON_FRAME, label: "Merge" },
-  loop: { icon: Repeat, color: NODE_ICON_FRAME, label: "Loop (doesn't repeat yet)" },
+  loop: { icon: Repeat, color: NODE_ICON_FRAME, label: "Loop" },
   }
 
 function getNodeTypeConfig(type: string) {
@@ -2147,6 +2148,7 @@ function ConfigPanel({
                   earlier={stepsBefore(allNodes, node.id)
                     .filter((n) => n.type === "connector" || n.type === "agent" || n.type === "task")
                     .map((n) => ({ id: n.id, name: n.name }))}
+                  inLoop={stepsBefore(allNodes, node.id).some((n) => n.type === "loop")}
                   onChange={(config) => onUpdate({ config })}
                 />
               )}
@@ -2265,6 +2267,8 @@ function ConfigPanel({
               </div>
             </div>
           )}
+
+          {node.type === "loop" && <LoopForm key={node.id} config={node.config} onChange={(config) => onUpdate({ config })} />}
 
           {node.type === "task" && (
             <div className="space-y-4 pt-4 border-t border-border">
@@ -5363,7 +5367,13 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                       addNode("merge", "Merge", "Wait for upstream paths then continue")
                     }
                   />
-                  {/* No Loop: a run passes through it once. Ones already in a workflow stay, and say so. */}
+                  <LibraryItem
+                    name="Loop"
+                    description="Repeat steps for each item of a list"
+                    icon={Repeat}
+                    nodeType="loop"
+                    onAdd={() => addNode("loop", "Loop", "Repeats the steps after it for each item")}
+                  />
                 </div>
               )}
             </div>

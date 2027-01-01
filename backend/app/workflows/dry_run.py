@@ -64,8 +64,11 @@ def execute_dry_run(
 
     INTENTIONAL Module A bypass — terminals use emit_dry_run_* only, not finalize_execution_outcome.
     """
-    definition = validate_definition(definition)
+    from app.workflows.repeat import write_out_repeats
+
+    validate_definition(definition)
     parameters = validate_parameters(parameters)
+    definition = validate_definition(write_out_repeats(definition, parameters))  # A loop shows a step for each item, as a real run does.
     run_hash = compute_run_hash(definition, parameters, definition.get("schema_version", SCHEMA_VERSION))
     client = get_supabase_client(settings)
     run = create_run(

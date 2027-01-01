@@ -54,7 +54,7 @@ export function ProposedWritesPanel({
             <Entries label="Sent through (not part of the approval)" entries={w.routing} />
             {w.fromEvent.length ? (
               <p className="text-xs text-foreground" data-from-event="">
-                Came with the event that started this run:{" "}
+                Filled in by the event or person that started this run:{" "}
                 {w.fromEvent.map((name) => plainLabel(name.slice(name.indexOf(".") + 1).toLowerCase(), "Value")).join(", ")}. Check {w.fromEvent.length === 1 ? "it" : "them"} before you approve.
               </p>
             ) : null}

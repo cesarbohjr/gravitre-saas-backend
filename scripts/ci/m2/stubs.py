@@ -49,7 +49,7 @@ def embedded(text: str, size: int) -> list[float]:
 
 APPS: list[dict] = []
 # A HubSpot account: the fields its deals have, its one deal, each change that was sent to it, and its notes.
-CRM: dict = {"fields": [{"name": "amount", "label": "Amount", "type": "number", "fieldType": "number", "hubspotDefined": True},
+CRM: dict = {"deals": {}, "sent_each": [], "fields": [{"name": "amount", "label": "Amount", "type": "number", "fieldType": "number", "hubspotDefined": True},
                         {"name": "deal_age", "label": "Deal age", "type": "number", "calculated": True, "hubspotDefined": False}],
              "deal": {"amount": "100", "deal_age": "4"}, "sent": [], "notes": [], "down": False}
 
@@ -103,6 +103,9 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
     spoken = re.sub(r"^Task:\s*", "", spoken).split("\n", 1)[0].strip()
     answered = bool(messages) and messages[-1].get("role") == "tool"
     low = spoken.lower()
+    if about_notes := re.search(r"our notes say about (\w+)", low):  # It repeats what the request carries about that, and knows nothing else.
+        carried = [s for m in messages for s in re.findall(r"[A-Z][\w ]+", text_of(m)) if s.lower().startswith(about_notes[1]) and len(s.split()) > 3]
+        return ("The notes say: " + "; ".join(dict.fromkeys(s.strip() for s in carried)) + "." if carried else "I found nothing about that."), None
     if "ALREADY TOLD THEM" in json.dumps(messages):  # The Goal's record answered the first part. This is the rest.
         return "I looked in your documents too, and they don't change that.", None
     if answered and "Full schema is now loaded for this tool" in text_of(messages[-1]):  # The live path asks for the same call again.
@@ -193,6 +196,9 @@ class Model(BaseHTTPRequestHandler):
         if url.path == "/hubspot/crm/v3/objects/deals/77":  # As the real one does, it returns only the fields asked for.
             asked = parse_qs(url.query).get("properties", [""])[0].split(",")
             return self.reply(200, {"id": "77", "properties": {name: CRM["deal"].get(name) for name in asked if name in {f["name"] for f in CRM["fields"]}}})
+        if other := re.fullmatch(r"/hubspot/crm/v3/objects/deals/(8\d)", url.path):
+            deal = CRM["deals"].get(other[1])
+            return self.reply(200, {"id": other[1], "properties": deal}) if deal else self.reply(404, {"category": "OBJECT_NOT_FOUND"})
         if kind := re.fullmatch(r"/hubspot/crm/v3/objects/(notes|emails)(?:/(\w+))?", url.path):
             # As the real one does: an archived record is only shown to who asks for archived ones, and a deleted one to nobody.
             if CRM["down"]:
@@ -207,6 +213,12 @@ class Model(BaseHTTPRequestHandler):
 
     def do_PATCH(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if other := re.fullmatch(r"/hubspot/crm/v3/objects/deals/(8\d)", urlparse(self.path).path):
+            CRM["sent_each"].append([other[1], body["properties"]])
+            if other[1] not in CRM["deals"]:
+                return self.reply(404, {"category": "OBJECT_NOT_FOUND"})
+            CRM["deals"][other[1]].update(body["properties"])
+            return self.reply(200, {"id": other[1], "properties": CRM["deals"][other[1]]})
         if urlparse(self.path).path != "/hubspot/crm/v3/objects/deals/77":
             return self.reply(404, {})
         CRM["sent"].append(body)
@@ -217,6 +229,9 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path == "/hubspot/_deals":  # Deals 81 to 89, for the steps that go through a list.
+            CRM["deals"].update(body)
+            return self.reply(200, {})
         if self.path == "/hubspot/_field":  # An admin of the account adds a field.
             CRM["fields"].append(body)
             return self.reply(200, {})

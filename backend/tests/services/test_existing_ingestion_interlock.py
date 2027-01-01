@@ -25,6 +25,12 @@ GATED_READY = SimpleNamespace(existing_ingestion_requires_lifecycle=True, **LIFE
 ORG = "11111111-1111-4111-8111-111111111111"
 CONNECTOR = "33333333-3333-4333-8333-333333333333"
 
+@pytest.fixture(autouse=True)
+def its_turn(monkeypatch):
+    """The turn is taken on a stored row, which these lists don't have. See tests/db/test_recurring_refresh_pg.py."""
+    monkeypatch.setattr("app.services.knowledge_refresh.take_turn", lambda *_a, **_k: True)
+
+
 
 def _connector(vendor: str, cid: str = "c1") -> dict:
     return {"id": cid, "org_id": ORG, "type": vendor, "environment": "production", "config": {}}

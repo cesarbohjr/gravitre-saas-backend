@@ -120,7 +120,7 @@ def _job(agent: str | None, days_ago: float) -> dict:
 def test_knowledge_sync_overview_aggregates_days_status_and_kill_switch():
     connectors = [
         {"id": "c1", "name": "Notion", "type": "notion", "status": "healthy",
-         "config": {"notion_sync_targets": ["p1"], "notion_rag_source_id": "s1"}, "sync_frequency": "1h", "last_sync_at": _iso(0.1)},
+         "config": {"notion_sync_targets": ["p1"], "notion_rag_source_id": "s1", "managed_knowledge_refresh": {"every": "1h"}}, "sync_frequency": "24h", "last_sync_at": _iso(0.1)},
         {"id": "c2", "name": "Zendesk", "type": "zendesk", "status": "active", "config": {}, "sync_frequency": None},
         {"id": "c3", "name": "Confluence", "type": "confluence", "status": "paused", "config": {}},
         {"id": "c4", "name": "HubSpot", "type": "hubspot", "status": "active",
@@ -144,11 +144,12 @@ def test_knowledge_sync_overview_aggregates_days_status_and_kill_switch():
     assert out["documentsIndexed"] == 42
     by_name = {s["name"]: s for s in out["sources"]}
     assert by_name["Notion"]["status"] == "healthy"
-    assert by_name["Notion"]["schedule"] == "Every hour"
+    # What an owner or admin chose, and nothing for a source nobody chose it for.
+    assert (by_name["Notion"]["schedule"], by_name["Notion"]["refresh"]) == ("Every hour", "1h")
+    assert (by_name["Zendesk"]["schedule"], by_name["Zendesk"]["refresh"]) == ("No automatic refresh", "off")
     assert by_name["Notion"]["docs14d"] == 12
     assert by_name["Zendesk"]["status"] == "failed"
     assert by_name["Zendesk"]["lastError"] == "401 expired"
-    assert by_name["Zendesk"]["schedule"] == "Daily"
     assert by_name["Confluence"]["status"] == "paused"
     assert by_name["HubSpot"]["status"] == "not_configured"
     assert out["sourcesSyncing"] == 2

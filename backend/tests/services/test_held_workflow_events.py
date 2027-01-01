@@ -272,6 +272,12 @@ def test_what_changed_while_it_waited_is_checked_again(monkeypatch, said, change
     assert said == [("workflow.event.not_started", reason)], "nobody could find out that it never started"
 
 
+def test_an_event_refused_as_it_comes_in_is_recorded_with_its_reason(monkeypatch, said):
+    db = _Db()
+    _answers(monkeypatch, {"status": "refused", "reason": "loop_list_missing", "error": "No list"})
+    assert _receive(db)["error"] == "No list" and said == [("workflow.event.not_started", "loop_list_missing")] and not _held(db)
+
+
 def test_someone_who_left_is_not_who_the_run_is_attributed_to(monkeypatch):
     db = _Db(organization_members=[{"org_id": "o", "user_id": "maker", "role": "member"}])
     asked = _answers(monkeypatch, {"run_id": "r"})
@@ -289,6 +295,7 @@ def test_someone_who_left_is_not_who_the_run_is_attributed_to(monkeypatch):
     (_Refused("23514"), 5, "not_started", 5, "could_not_start"),
     ({"status": "skipped", "reason": "published_version_empty"}, 1, "not_started", 1, "published_version_empty"),
     ({"status": "blocked", "reason": "Steps like X aren't allowed"}, 1, "not_started", 1, "policy_denied"),
+    ({"status": "refused", "reason": "loop_list_too_long"}, 1, "not_started", 1, "loop_list_too_long"),  # The same list would be refused again.
 ])
 def test_each_answer_leaves_the_event_where_it_belongs(monkeypatch, said, answer, tries, status, tries_after, reason):
     db = _Db()

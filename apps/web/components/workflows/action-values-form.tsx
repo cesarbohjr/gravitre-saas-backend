@@ -105,14 +105,14 @@ function TypedValue({ id, input, value, onChange }: {
   )
 }
 
-function ValueRow({ input, value, earlier, onChange, onRemove }: {
-  input: ActionInput; value: ActionValue | undefined; earlier: EarlierStep[]
+function ValueRow({ input, value, earlier, inLoop, onChange, onRemove }: {
+  input: ActionInput; value: ActionValue | undefined; earlier: EarlierStep[]; inLoop: boolean
   onChange: (next: ActionValue | undefined) => void; onRemove?: () => void
 }) {
   const id = useId()
   const source: ValueSource = value?.source ?? "typed"
   const choose = (next: ValueSource) =>
-    onChange(next === "typed" ? undefined : next === "step" ? { source: "step", stepId: earlier[0]?.id ?? "", path: "" } : { source: "event", path: "" })
+    onChange(next === "typed" ? undefined : next === "step" ? { source: "step", stepId: earlier[0]?.id ?? "", path: "" } : { source: next, path: "" })
   return (
     <div data-action-value={input.key}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -138,6 +138,7 @@ function ValueRow({ input, value, earlier, onChange, onRemove }: {
             <option value="typed">Type it here</option>
             <option value="step" disabled={!earlier.length}>From an earlier step</option>
             <option value="event">From the event that starts the run</option>
+            {(inLoop || source === "item") && <option value="item">From the item the loop is at</option>}
           </select>
           {source === "typed" && (
             <TypedValue key={input.key} id={id} input={input} value={value?.value}
@@ -150,12 +151,12 @@ function ValueRow({ input, value, earlier, onChange, onRemove }: {
               {earlier.map((step) => <option key={step.id} value={step.id}>{step.name}</option>)}
             </select>
           )}
-          {(source === "step" || source === "event") && (
+          {(source === "step" || source === "event" || source === "item") && (
             <>
-              <Input id={id} value={value?.path ?? ""} placeholder={source === "event" ? "deal.id" : "records"}
+              <Input id={id} value={value?.path ?? ""} placeholder={source === "event" ? "deal.id" : source === "item" ? "id" : "records"}
                 className="h-9 border-border bg-secondary font-mono text-sm" spellCheck={false} autoCapitalize="none"
                 onChange={(e) => onChange({ source, stepId: value?.stepId, path: e.target.value })} />
-              <p className={HELP}>The name of the value. Use dots to go inside a group, like deal.id.{source === "step" && (input.kind === "json" || input.kind === "list") && " Leave it empty to use everything the step returned."}</p>
+              <p className={HELP}>The name of the value. Use dots to go inside a group, like deal.id.{source === "step" && (input.kind === "json" || input.kind === "list") && " Leave it empty to use everything the step returned."}{source === "item" && " Leave it empty if the list holds plain values, like IDs."}</p>
             </>
           )}
         </div>
@@ -166,11 +167,13 @@ function ValueRow({ input, value, earlier, onChange, onRemove }: {
 }
 
 /** Every value a connector step sends, read from and written to the step itself. */
-export function ActionValuesForm({ action, changesRecords, config, earlier, onChange }: {
+export function ActionValuesForm({ action, changesRecords, config, earlier, inLoop = false, onChange }: {
   action: string
   changesRecords: boolean
   config: Record<string, unknown>
   earlier: EarlierStep[]
+  /** A loop comes before this step, so it can use the item the loop is at. */
+  inLoop?: boolean
   onChange: (config: Record<string, unknown>) => void
 }) {
   const withRecord = hasRecordFields(action)
@@ -192,7 +195,7 @@ export function ActionValuesForm({ action, changesRecords, config, earlier, onCh
   const state = error ? "unavailable" : data?.state
   const label = (field: RecordField) => `${field.label}${field.custom ? " (custom)" : ""}`
   const comesFromOutside = inputs.map((i) => i.key).concat(shown.map((name) => `${holder}.${name}`))
-    .some((key) => ["step", "event"].includes(readValue(config, key)?.source ?? ""))
+    .some((key) => ["step", "event", "item"].includes(readValue(config, key)?.source ?? ""))
 
   const missing = missingValues(config, [...inputs, ...shown.map((name) => {
     const field = known.get(spelled(name))
@@ -208,7 +211,7 @@ export function ActionValuesForm({ action, changesRecords, config, earlier, onCh
       <h4 className="text-sm font-medium text-foreground">Details to send</h4>
       {undescribed}
       {inputs.map((input) => (
-        <ValueRow key={input.key} input={input} value={readValue(config, input.key)} earlier={earlier}
+        <ValueRow key={input.key} input={input} value={readValue(config, input.key)} earlier={earlier} inLoop={inLoop}
           onChange={(next) => onChange(writeValue(config, input.key, next))}
           onRemove={others.includes(input) ? () => onChange(writeValue(config, input.key, undefined)) : undefined} />
       ))}
@@ -221,7 +224,7 @@ export function ActionValuesForm({ action, changesRecords, config, earlier, onCh
             return (
               <div key={name}>
                 <ValueRow input={field ? { ...recordInput(holder, field), key, label: label(field), required: needed.includes(name) } : { key, label: name, kind: "text", required: needed.includes(name) }}
-                  value={readValue(config, key)} earlier={earlier}
+                  value={readValue(config, key)} earlier={earlier} inLoop={inLoop}
                   onChange={(next) => {
                     if (!next) setAdding((names) => [...new Set([...names, name])])
                     onChange(writeValue(config, key, next))

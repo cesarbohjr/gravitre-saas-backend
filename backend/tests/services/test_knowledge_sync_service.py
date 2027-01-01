@@ -10,6 +10,12 @@ from app.services.knowledge_sync_service import (
     run_scheduled_knowledge_syncs,
 )
 
+@pytest.fixture(autouse=True)
+def its_turn(monkeypatch):
+    """The turn is taken on a stored row, which these lists don't have. See tests/db/test_recurring_refresh_pg.py."""
+    monkeypatch.setattr("app.services.knowledge_refresh.take_turn", lambda *_a, **_k: True)
+
+
 
 def test_parse_sync_interval_hours():
     assert parse_sync_interval("1h") == timedelta(hours=1)

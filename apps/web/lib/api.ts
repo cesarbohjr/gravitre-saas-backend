@@ -4723,6 +4723,16 @@ export const knowledgeSyncApi = {
       apiUrl(`/api/knowledge/connectors/${connectorId}/sync`),
       { fullSync: data?.fullSync ?? false },
     ),
+  chooseRefresh: async (connectorId: string, every: string) => {
+    const response = await apiFetch(apiUrl(`/api/admin/knowledge/connectors/${connectorId}/refresh`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ every }),
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(extractApiErrorMessage(payload) || "The automatic refresh wasn't changed")
+    return payload as { refresh: string }
+  },
 }
 
 // ============ RAG admin ingest (STA-279) ============

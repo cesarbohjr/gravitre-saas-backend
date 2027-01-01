@@ -110,6 +110,12 @@ export function evaluateNodeReadiness(node: CanvasWorkflowNode): NodeReadiness {
       if (nameMissing) missing.push("set a name")
       return finalize(missing, "Approval gate ready — connect approve/reject paths")
     }
+    case "loop": {
+      const missing: string[] = []
+      if (nameMissing) missing.push("set a name")
+      if (!nonEmpty(node.config?.collection)) missing.push("name the list to go through")
+      return finalize(missing, "Loop ready — connect the steps to repeat")
+    }
     case "council": {
       const missing: string[] = []
       if (nameMissing) missing.push("set a name")

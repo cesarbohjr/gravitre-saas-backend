@@ -9,6 +9,8 @@ export type ContextSourceUsed = {
   kind: string
   /** e.g. "updated 2 hours ago" — only present when a real date was recorded. */
   freshness?: string
+  /** The passages of this document the answer used. Each opens through /api/rag/passages. */
+  passages?: string[]
 }
 
 export type ContextSourceSkipped = {
@@ -46,7 +48,8 @@ export function parseContextSources(value: unknown): ContextSourcesSummary | nul
         const name = str(rec.name)
         if (!name) return []
         const freshness = str(rec.freshness)
-        return [{ name, kind: str(rec.kind) || "Source", ...(freshness ? { freshness } : {}) }]
+        const passages = Array.isArray(rec.passages) ? rec.passages.map(str).filter(Boolean) : []
+        return [{ name, kind: str(rec.kind) || "Source", ...(freshness ? { freshness } : {}), ...(passages.length ? { passages } : {}) }]
       })
     : []
   const skipped: ContextSourceSkipped[] = Array.isArray(row.skipped)

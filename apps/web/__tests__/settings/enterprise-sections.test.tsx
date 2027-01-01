@@ -7,6 +7,7 @@ import type { AgentRoiSummary, CostAttributionSummary, KnowledgeSyncOverview } f
 const mocks = vi.hoisted(() => ({
   byKey: {} as Record<string, unknown>,
   trigger: vi.fn(),
+  refresh: vi.fn(),
   updateInputs: vi.fn(),
 }))
 
@@ -18,7 +19,7 @@ vi.mock("swr", () => ({
   },
 }))
 vi.mock("@/lib/api", () => ({
-  knowledgeSyncApi: { listSyncJobs: vi.fn(), triggerConnectorSync: mocks.trigger },
+  knowledgeSyncApi: { listSyncJobs: vi.fn(), triggerConnectorSync: mocks.trigger, chooseRefresh: mocks.refresh },
   enterpriseApi: {},
 }))
 vi.mock("@/lib/settings-api/enterprise", async (importOriginal) => {
@@ -90,6 +91,23 @@ const overview = (patch: Partial<KnowledgeSyncOverview> = {}): KnowledgeSyncOver
 })
 
 describe("Enterprise knowledge sync", () => {
+  it("lets only an owner or admin choose how often a source refreshes, off until they do", async () => {
+    const data = overview()
+    data.sources[0].refresh = "off"
+    mocks.byKey["/api/enterprise/insights/knowledge-sync"] = data
+    render(<EnterpriseKnowledgeSync isAdmin={false} />)
+    expect(host.querySelector("select")).toBeNull()
+    render(<EnterpriseKnowledgeSync isAdmin />)
+    const choice = host.querySelector("select") as HTMLSelectElement
+    expect([choice.value, choice.getAttribute("aria-label")]).toEqual(["off", "Automatic refresh for Notion workspace"])
+    mocks.refresh.mockResolvedValue({ refresh: "24h" })
+    await act(async () => {
+      choice.value = "24h"
+      choice.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(mocks.refresh).toHaveBeenCalledWith("c1", "24h")
+  })
+
   it("shows real sources and lets admins retry", () => {
     mocks.byKey["/api/enterprise/insights/knowledge-sync"] = overview()
     render(<EnterpriseKnowledgeSync isAdmin />)

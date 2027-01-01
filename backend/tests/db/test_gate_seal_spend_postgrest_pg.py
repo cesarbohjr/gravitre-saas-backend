@@ -119,3 +119,25 @@ def test_two_attempts_racing_for_one_approval_admit_exactly_one(rest):
         results = list(pool.map(claim, ["attempt-a", "attempt-b"]))
     assert sorted(results) == [False, True]
     assert _spent(pg) == ("attempt-a" if results[0] else "attempt-b")
+
+
+@requires_pg
+def test_an_approval_of_two_writes_is_spent_by_each_once_and_a_race_loses_neither_binding(rest):
+    pg, url = rest
+    other = {**_SHOWN, "node_id": "update-other"}
+    both = json.dumps({**_DECISION, "approval_context": {"proposed_writes": [_SHOWN, other]}})
+    pg.psql(f"UPDATE workflow_steps SET output_snapshot='{both}' WHERE id='gate'; "
+            "INSERT INTO workflow_steps VALUES ('write-2','org','run','update-other',4,'running',NULL)")
+    with _client(url) as client:
+        stale = client.table("workflow_steps").select("id,step_index,status,output_snapshot").eq("id", "gate").execute().data[0]
+        assert gate_seal_is_current(client, "org", "run", _SEAL)
+        # Read before the first was bound: writing it would drop that binding, so nothing is written.
+        assert not gate_write_seal._spend_on(client, "org", "run", stale, stale["output_snapshot"], "write-2", "update-other")
+        assert gate_seal_is_current(client, "org", "run", {**_SEAL, "node_id": "update-other"})
+        held = client.table("workflow_steps").select("output_snapshot").eq("id", "gate").execute().data[0]["output_snapshot"]
+        assert held["seals_spent_by"] == {"update-deal": "write", "update-other": "write-2"}
+        # As it was after the first: a later writer that saw only one binding is refused too.
+        one = {**held, "seals_spent_by": {"update-deal": "write"}, "seals_spent": 1}
+        assert not gate_write_seal._spend_on(client, "org", "run", stale, one, "write-3", "third")
+        pg.psql("DELETE FROM workflow_steps WHERE id='write-2'; INSERT INTO workflow_steps VALUES ('write-2b','org','run','update-other',4,'running',NULL)")
+        assert not gate_seal_is_current(client, "org", "run", {**_SEAL, "node_id": "update-other"})

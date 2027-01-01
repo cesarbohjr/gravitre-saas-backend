@@ -11,6 +11,10 @@ vi.mock("next/link", () => ({
   ),
 }))
 
+const swr = vi.hoisted(() => ({ asked: [] as unknown[], answer: {} as Record<string, unknown> }))
+vi.mock("swr", () => ({ default: (key: unknown) => (swr.asked.push(key), key ? { ...swr.answer, mutate: vi.fn() } : { mutate: vi.fn() }) }))
+
+import { ApiError } from "@/lib/fetcher"
 import { ExplainabilityPanel } from "@/components/gravitre/assistant/explainability-panel"
 import { AssistantSourceLinks } from "@/components/gravitre/assistant/assistant-source-links"
 import { RetrievalSummaryPanel } from "@/components/intelligence/retrieval-summary-panel"
@@ -140,5 +144,34 @@ describe("plain language, no internal ids", () => {
     expect(text).not.toMatch(/Heuristic runtime|Learning confidence|Decision transparency|knowledge_lookup/)
     expect(text).toContain("Built-in rules")
     expect(text).toContain("knowledge lookup")
+  })
+})
+
+describe("a cited document opens the passage it was used for", () => {
+  const sources = parseContextSources({ summary: "Used 1 document.", used: [{ name: "Refunds", kind: "Your knowledge", passages: ["p 1", "p2"] }, { name: "a.test", kind: "Web" }], skipped: [] })
+  const press = (name: string) => act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === name)!.click())
+
+  it("shows its exact text, its place and each passage used", async () => {
+    swr.answer = { data: { text: "Within 30 days.", document_title: "Refunds", source_title: "Handbook", source_id: "s", position: 2, passages: 9 } }
+    await render(<AssistantSourceLinks invocations={[]} contextSources={sources} />)
+    expect([...document.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("a.test")
+    swr.asked.length = 0
+    await press("Refunds")
+    expect(swr.asked).toContain("/api/rag/passages/p%201")
+    expect(document.body.textContent).toContain("Within 30 days.")
+    expect(document.body.textContent).toContain("Passage 2 of 9 in Handbook")
+    await press("Passage used 2")
+    expect(swr.asked).toContain("/api/rag/passages/p2")
+  })
+
+  it("says when it is gone, and offers another try when it only failed", async () => {
+    swr.answer = { error: new ApiError("no", 404) }
+    await render(<AssistantSourceLinks invocations={[]} contextSources={sources} />)
+    await press("Refunds")
+    expect(document.body.textContent).toContain("changed or been removed")
+    expect(document.body.textContent).not.toContain("Try again")
+    swr.answer = { error: new ApiError("no", 503) }
+    await press("Passage used 2")
+    expect(document.body.textContent).toContain("Try again")
   })
 })

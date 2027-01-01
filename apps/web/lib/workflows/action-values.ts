@@ -4,7 +4,7 @@
  * `properties.<field>` or `fields.<field>`, the customer's own fields included.
  */
 
-export type ValueSource = "typed" | "step" | "event" | "template"
+export type ValueSource = "typed" | "step" | "event" | "item" | "template"
 
 export interface ActionValue {
   source: ValueSource
@@ -117,6 +117,7 @@ export function readValue(config: Config | undefined, key: string): ActionValue 
   if (key in sources) {
     const spec = sources[key]
     if (isRecord(spec) && Array.isArray(spec.from_event)) return { source: "event", path: spec.from_event.join(".") }
+    if (isRecord(spec) && Array.isArray(spec.from_item)) return { source: "item", path: spec.from_item.join(".") }
     const step = isRecord(spec) ? spec.from_step ?? spec.fromStep : undefined
     if (isRecord(spec) && typeof step === "string") {
       return { source: "step", stepId: step, path: Array.isArray(spec.path) ? spec.path.join(".") : "" }
@@ -176,9 +177,9 @@ export function writeValue(config: Config | undefined, key: string, next: Action
     params = Object.keys(held).length ? { ...params, [part[0]]: held } : without(params, part[0])
   } else params = without(params, key)
 
-  if (next?.source === "event" || next?.source === "step") {
+  if (next?.source === "event" || next?.source === "step" || next?.source === "item") {
     const path = (next.path ?? "").split(".").map((name) => name.trim()).filter(Boolean)
-    sources = { ...sources, [key]: next.source === "event" ? { from_event: path } : { from_step: next.stepId ?? "", path } }
+    sources = { ...sources, [key]: next.source === "event" ? { from_event: path } : next.source === "item" ? { from_item: path } : { from_step: next.stepId ?? "", path } }
   } else if (next && next.value !== undefined) {
     params = part ? { ...params, [part[0]]: { ...record(params[part[0]]), [part[1]]: next.value } } : { ...params, [key]: next.value }
   }
@@ -194,7 +195,7 @@ const empty = (value: unknown) =>
 
 /** True when a value is named but can't give anything yet. */
 export function isUnfinished(value: ActionValue | undefined, whole = false): boolean {
-  if (!value || value.source === "template") return false
+  if (!value || value.source === "template" || value.source === "item") return false
   if (value.source === "event") return !value.path
   if (value.source === "step") return !value.stepId || !(value.path || whole)
   return empty(value.value)

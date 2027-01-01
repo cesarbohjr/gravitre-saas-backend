@@ -51,7 +51,7 @@ describe("reading proposed writes", () => {
     const r = readProposedWrites({ proposed_writes: [write] })
     if (r.state !== "ready") throw new Error(r.state)
     act(() => root.render(<ProposedWritesPanel writes={r.writes} writesKey={r.key} onShown={() => {}} />))
-    expect(el.querySelector("[data-from-event]")?.textContent).toMatch(/event that started this run: Deal ID, Renewal tier\. Check them/i)
+    expect(el.querySelector("[data-from-event]")?.textContent).toMatch(/event or person that started this run: Deal ID, Renewal tier\. Check them/i)
     expect(readProposedWrites({ proposed_writes: [{ ...write, from_event: "deal_id" }] }).state).toBe("unreadable")
     act(() => root.render(<ProposedWritesPanel writes={(readProposedWrites(CONTEXT) as typeof r).writes} writesKey="k" onShown={() => {}} />))
     expect(el.querySelector("[data-from-event]")).toBeNull()

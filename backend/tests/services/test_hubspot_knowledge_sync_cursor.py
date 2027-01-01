@@ -1,10 +1,10 @@
 """Phase 1: HubSpot knowledge sync advances its cursor only to the last processed record."""
 from __future__ import annotations
 
-import pytest
-
 from datetime import datetime
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from app.connectors.hubspot import list_notes_since
 from app.services import hubspot_knowledge_sync_service as svc
@@ -109,6 +109,15 @@ def test_fetch_error_keeps_existing_cursor():
     assert cursors["note"] == {"since_ms": 5000, "ids_at_since": ["9"]}
     assert cursors["email"] == {"since_ms": 8000, "ids_at_since": ["e1"]}
     assert result["errors"]
+
+
+def test_a_sync_that_could_read_nothing_is_not_a_finished_one():
+    from app.connectors.hubspot import HubSpotAPIError
+
+    client = _client({})
+    with pytest.raises(HubSpotAPIError):
+        _run(client, MagicMock(side_effect=HubSpotAPIError("down")), MagicMock(side_effect=HubSpotAPIError("down")))
+    client.table.return_value.update.assert_not_called()
 
 
 def test_boundary_record_already_processed_is_not_requeued_and_cap_resumes():

@@ -63,6 +63,8 @@ export interface KnowledgeSource {
   status: KnowledgeSourceStatus
   syncConfigured: boolean
   schedule: string
+  /** How often it's synced by itself. Off until an owner or admin chooses. */
+  refresh?: "off" | "1h" | "24h" | "7d"
   docs14d: number
   /** Read, and waiting to be indexed. An earlier version of the page can still be found. */
   pagesWaiting?: number

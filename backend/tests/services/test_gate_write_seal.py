@@ -154,7 +154,8 @@ class _Rows:
         return self
 
     def execute(self):
-        data = [r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())
+        held = lambda r, k: str((r.get("output_snapshot") or {}).get(k.split("->>")[1])) if "->>" in k else r.get(k)  # noqa: E731
+        data = [r for r in self.rows if all(held(r, k) == v for k, v in self.filters.items())
                 and all((r.get("output_snapshot") or {}).get(k) is None for k in self.unset)]
         if self.patch is not None:
             for r in data:
@@ -312,3 +313,39 @@ def test_the_carried_state_check_sets_aside_only_the_spend_binding():
     assert not _same_json(_without_seal_binding({**decision, "approved": False}), _without_seal_binding(bound))
     assert not _same_json(_without_seal_binding({**decision, "extra": 1}), _without_seal_binding(bound))
     assert _without_seal_binding("not a decision") == "not a decision"
+
+
+def _three_writes():
+    """One approval that showed three items' changes, and the step of each."""
+    seals = [{**_SEAL, "node_id": f"item-{n}", "arguments": {**_ARGS, "deal_id": f"D-{n}"}} for n in range(3)]
+    gate = _decision_row()
+    gate["output_snapshot"]["approval_context"]["proposed_writes"] = [{k: v for k, v in s.items() if k != "gate_node_id"} for s in seals]
+    return seals, gate, [_write_row(id=f"write-{n}", step_id=f"item-{n}", step_index=3 + n) for n in range(3)]
+
+
+def test_an_approval_that_showed_several_writes_is_good_for_one_attempt_of_each():
+    from app.workflows.execution_engine_runtime import _without_seal_binding
+
+    seals, gate, writes = _three_writes()
+    decision = dict(gate["output_snapshot"])
+    for n in range(3):
+        db = _client([gate, *writes[:n + 1]])
+        assert gate_seal_is_current(db, "o", "r", seals[n])
+        assert gate_seal_is_current(db, "o", "r", seals[n])  # The same attempt again.
+        writes[n]["status"] = "completed"
+    assert gate["output_snapshot"]["seals_spent_by"] == {"item-0": "write-0", "item-1": "write-1", "item-2": "write-2"}
+    assert _without_seal_binding(gate["output_snapshot"]) == decision  # Nothing else of the decision changed.
+    again = _write_row(id="write-1-retry", step_id="item-1", step_index=4)
+    assert not gate_seal_is_current(_client([gate, writes[0], again, writes[2]]), "o", "r", seals[1])
+
+
+def test_an_approval_spent_before_each_write_was_kept_apart_stays_spent():
+    seals, gate, writes = _three_writes()
+    gate["output_snapshot"][SEAL_SPENT_KEY] = "write-0"
+    assert not gate_seal_is_current(_client([gate, {**writes[0], "status": "completed"}, writes[1]]), "o", "r", seals[1])
+
+
+def test_a_write_the_approver_was_not_shown_is_refused_beside_ones_they_were():
+    seals, gate, writes = _three_writes()
+    gate["output_snapshot"]["approval_context"]["proposed_writes"].pop()
+    assert not gate_seal_is_current(_client([gate, writes[2]]), "o", "r", seals[2])

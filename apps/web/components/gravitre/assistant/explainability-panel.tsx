@@ -4,6 +4,7 @@ import { useState } from "react"
 import Link from "next/link"
 import { ChevronDown, Info } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import { DecisionTransparencyCard } from "@/components/intelligence/decision-transparency-card"
 import { OptimizationVisibilityPanel } from "@/components/intelligence/optimization-visibility-panel"
 import { RetrievalSummaryPanel } from "@/components/intelligence/retrieval-summary-panel"
@@ -47,7 +48,7 @@ export function ContextSourcesList({ sources }: { sources: ContextSourcesSummary
           <ul className="mt-1 space-y-1">
             {sources.used.map((row) => (
               <li key={`${row.kind}:${row.name}`} className="leading-snug">
-                <span className="text-foreground">{row.name}</span>
+                <CitedPassage name={row.name} passages={row.passages} />
                 <span className="text-muted-foreground">
                   {" · "}
                   {row.kind}

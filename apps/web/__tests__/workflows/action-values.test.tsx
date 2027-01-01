@@ -56,6 +56,12 @@ describe("what a step says it sends", () => {
     expect(connectorConfigWithBind(withoutValues(config), { action: "slack.post" })).toEqual({ action: "slack.post", tool_action: "slack.post" })
   })
 
+  it("takes a part of the item a loop is at, or the item itself", () => {
+    const config = writeValue(writeValue({}, "deal_id", { source: "item", path: "" }), "owner", { source: "item", path: "owner.id" })
+    expect(config).toEqual({ param_sources: { deal_id: { from_item: [] }, owner: { from_item: ["owner", "id"] } } })
+    expect([readValue(config, "owner"), isUnfinished(readValue(config, "deal_id"))]).toEqual([{ source: "item", path: "owner.id" }, false])
+  })
+
   it("says what is still missing", () => {
     const inputs = actionInputs("other.update", SCHEMA)
     expect(missingValues({}, inputs)).toEqual(["Deal ID"])

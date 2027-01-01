@@ -88,6 +88,7 @@ def events(stack) -> None:
     j.reset_ticket()
 
     custom_fields(case, result)  # While the reviewer may still approve.
+    each_item(case, result)
 
     # W3, W4: one run at a time. The others are kept, in order, and a repeat starts nothing.
     flow, secret = workflow(case, "Ticket events")
@@ -210,6 +211,8 @@ def events(stack) -> None:
     shared_rules(case, result)
     indexed(case, result, stack.env)
     removed(case, result, stack.env)
+    refreshed(case, result, stack.env)
+    cited(case, result, stack.env)
 
 
 def role_of(case: dict, who: dict, role: str | None = None) -> str:
@@ -458,6 +461,72 @@ def custom_fields(case: dict, result: dict) -> None:
             and len(crm()["sent"]) == 3, result["remapped"])
 
 
+def each_item(case: dict, result: dict) -> None:
+    """W5: a step after a loop is done once for each item of the event's list, each with its own line in the approval, its own request and its own proof."""
+    who, org = case["requester"], case["org"]
+    link = j.rows("SELECT id::text FROM connectors WHERE org_id=%s AND type='hubspot'", org)[0]["id"]
+    flow, secret = workflow(case, "Deal list")
+    save(case, flow, [{"id": "ok", "type": "approval", "name": "Check the changes", "config": {}},
+                      {"id": "each", "type": "loop", "name": "Each deal", "config": {"collection": "deals", "max_iterations": 3}},
+                      {"id": "change", "type": "connector", "name": "Change the deal", "config": {
+                          "action": "hubspot.deals.update", "vendor": "hubspot", "connector_id": link, "params": {},
+                          "param_sources": {"deal_id": {"from_item": ["id"]}, "properties.amount": {"from_item": ["amount"]}}}}],
+         [{"from_node_id": "ok", "to_node_id": "each"}, {"from_node_id": "each", "to_node_id": "change"}])
+    sent_each = lambda: [x[0] for x in j.http.get(f"{j.STUB}/hubspot/_state").json()["sent_each"]]  # noqa: E731
+    steps = lambda run: j.rows("SELECT id::text, step_name AS name, status, output_snapshot->'verification'->>'verified' AS verified FROM workflow_steps WHERE run_id=%s AND step_type='invoke_tool' ORDER BY step_index, step_id", run)  # noqa: E731
+    deals = lambda *ids: {"conversation_id": "the sender's own", "deals": [{"id": n, "amount": str(int(n) * 10)} for n in ids]}  # noqa: E731
+
+    def started(event: str, *ids: str) -> tuple[str, list]:
+        """Send a list. Returns its run, and what the approver is shown at the approval step."""
+        run = send(flow, secret, event, deals(*ids)).get("run_id") or waiting_run(flow)["id"]
+        if j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"] == "pending_approval":
+            j.call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=org, body={})
+        shown = j.until("the approval step", 60, lambda: j.rows(
+            "SELECT parameters->'approval_context'->'proposed_writes' AS w FROM workflow_runs WHERE id=%s AND status='awaiting_approval'", run), 1)[0]["w"]
+        return run, [w["arguments"] for w in shown]
+
+    j.http.post(f"{j.STUB}/hubspot/_deals", json={n: {"amount": "1"} for n in ("81", "82", "83", "84", "86")})  # There is no deal 85.
+    run, shown = started("l1", "81", "82", "83")
+    before, ended = sent_each(), approve(case, run)
+    seen = result["each"] = {"shown": shown, "ended": ended, "sent": sent_each(), "steps": steps(run)}
+    j.check("the_approver_sees_one_change_for_each_item", shown == [{"deal_id": n, "properties": {"amount": str(int(n) * 10)}} for n in ("81", "82", "83")] and before == [], seen)
+    j.check("a_list_of_three_gives_three_verified_results", ended == "completed" and seen["sent"] == ["81", "82", "83"]
+            and [(s["status"], s["verified"]) for s in seen["steps"]] == [("completed", "true")] * 3, seen)
+
+    run, _shown = started("l2", "84", "85", "86")
+    ended = approve(case, run)
+    stopped = {"ended": ended, "sent": sent_each()[3:], "steps": steps(run)}
+    failed = next(s["id"] for s in stopped["steps"] if s["status"] == "failed")
+    j.http.post(f"{j.STUB}/hubspot/_deals", json={"85": {"amount": "1"}})
+    retry = j.call("POST", f"/api/runs/{run}/steps/{failed}/retry", who, org=org, body={}, ok=None)
+    refused_sent = sent_each()[3:]
+    left, shown = started("l3", "85", "86")
+    again = approve(case, left)
+    seen = result["each_failed"] = {**stopped, "retry": [retry.status_code, retry.text[:300]], "sent_at_retry": refused_sent, "left": shown,
+                                    "again": again, "sent_after": sent_each()[3:], "steps_after": steps(left), "first_run": steps(run)}
+    j.check("the_run_stops_at_the_item_that_fails", ended == "partial_success" and seen["sent"] == ["84", "85"]
+            and [(s["status"], s["verified"]) for s in seen["steps"]] == [("completed", "true"), ("failed", None), ("pending", None)], seen)
+    j.check("an_item_whose_outcome_isnt_known_is_not_sent_again_by_a_retry", retry.status_code == 400 and "cannot yet confirm" in retry.text
+            and refused_sent == ["84", "85"] and seen["first_run"] == seen["steps"], seen)
+    j.check("a_new_run_with_what_is_left_does_only_that", again == "completed" and [w["deal_id"] for w in shown] == ["85", "86"]
+            and seen["sent_after"] == ["84", "85", "85", "86"] and [(s["status"], s["verified"]) for s in seen["steps_after"]] == [("completed", "true")] * 2, seen)
+
+    same, _shown = started("same", "86", "86")
+    seen = result["each_equal"] = {"ended": approve(case, same), "sent": sent_each()[7:], "steps": steps(same), "receipts": len(j.rows(
+        "SELECT 1 FROM write_invoke_idempotency WHERE authority_run_id=%s AND status='completed'", same))}
+    j.check("two_equal_items_are_two_changes_each_with_its_own_proof", seen["ended"] == "completed" and seen["sent"] == ["86", "86"] and seen["receipts"] == 2
+            and [(s["status"], s["verified"]) for s in seen["steps"]] == [("completed", "true")] * 2, seen)
+
+    count = len(runs(flow))
+    refused = [send(flow, secret, "l4", deals("81", "82", "83", "84")), send(flow, secret, "l5", {"deals": "81"})]
+    time.sleep(2 * TICK)
+    noted = [x["reason"] for x in j.rows("SELECT details->>'reason' AS reason FROM audit_logs WHERE org_id=%s AND action='workflow.event.not_started' AND resource_id=%s", org, flow)]
+    seen = result["each_refused"] = {"noted": noted, "answers": refused, "sent": sent_each()[9:], "runs": len(runs(flow)) - count,
+                                     "held": j.rows(HELD, flow)}
+    j.check("a_list_that_is_too_long_or_missing_starts_nothing_and_says_why", seen["sent"] == [] and seen["runs"] == 0
+            and "may go through 3 items at most" in str(refused[0]) and "wasn't started with one" in str(refused[1]) and sorted(noted) == ["loop_list_missing", "loop_list_too_long"], seen)
+
+
 WORKER = """
 from supabase import create_client
 from app.config import get_settings
@@ -540,3 +609,98 @@ def removed(case: dict, result: dict, env: dict) -> None:
     j.check("an_archived_note_is_no_longer_found_and_a_deleted_one_is_no_longer_kept", found("gone") == (["4"], ["4"], ["1", "4"]), seen["gone"])
     seen["back"] = after()
     j.check("a_note_put_back_is_found_again_and_the_deleted_one_is_not", found("back") == (["1", "4"],) * 3, seen["back"])
+
+
+REFRESH = """
+import json
+from app.config import get_settings
+from app.connectors import hubspot
+hubspot.HUBSPOT_API_BASE = "HUBSPOT"  # The stand-in, as the server has it.
+from app.services.knowledge_sync_service import run_scheduled_knowledge_syncs
+print("TICK", json.dumps([[o.get("reason") or o["status"], o["connector_id"]] for o in run_scheduled_knowledge_syncs(get_settings())["outcomes"]]))
+"""
+
+
+def cited(case: dict, result: dict, env: dict) -> None:
+    """K5, and K2 and K3 in Chat: an answer's source opens at the words it came from, for who may read it now, and not once the note is gone."""
+    who, other, org = case["requester"], case["reviewer"], case["org"]
+    was = role_of(case, other)
+    role_of(case, other, "member")
+    link = j.rows("SELECT id::text FROM connectors WHERE org_id=%s AND type='hubspot'", org)[0]["id"]
+    source = j.rows("SELECT id::text FROM rag_sources WHERE org_id=%s AND type='hubspot'", org)[0]["id"]
+    words = "Saffron pallets go out on Tuesdays"
+
+    def ask(person: dict, word: str = "saffron") -> dict:
+        """A conversation of its own: what Chat says, and each passage its sources name, opened by the same person."""
+        answer = j.ask_chat(case, person, f"What do our notes say about {word}?")
+        events = [json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: {")]
+        said = "".join(e.get("delta", "") for e in events if e["type"] == "text-delta")
+        ids = [p for e in events for s in ((e.get("data") or {}).get("contextSources") or {}).get("used", []) if isinstance(e.get("data"), dict) for p in s.get("passages", [])]
+        return {"said": said, "passages": {p: opened(person, p) for p in dict.fromkeys(ids)}}
+
+    def opened(person: dict, passage: str) -> list:
+        page = j.call("GET", f"/api/rag/passages/{passage}", person, org=org, ok=None)
+        return [page.status_code, page.json().get("text") if page.status_code == 200 else None]
+
+    seen = result["cited"] = {"first": ask(other)}
+    saffron = next((p for p, (_, text) in seen["first"]["passages"].items() if text and words in text), None)
+    j.check("a_source_of_an_answer_opens_at_the_words_it_came_from", words in seen["first"]["said"] and saffron is not None
+            and all(code == 200 and text for code, text in seen["first"]["passages"].values()), seen)
+    j.check("a_person_outside_the_workspace_cannot_open_it", j.call("GET", f"/api/rag/passages/{saffron}", j.person("stranger"), org=org, ok=None).status_code in (403, 404), seen)
+    put("UPDATE rag_sources SET access='restricted' WHERE id=%s", source)
+    seen["restricted"] = {"member": ask(other), "opened": opened(other, saffron), "owner": ask(who)}
+    j.check("when_its_source_is_restricted_a_member_gets_neither_the_answer_nor_the_passage", words not in json.dumps(seen["restricted"]["member"])
+            and seen["restricted"]["opened"] == [404, None] and words in seen["restricted"]["owner"]["said"], seen["restricted"])
+    put("UPDATE rag_sources SET access='workspace' WHERE id=%s", source)
+    j.http.post(f"{j.STUB}/hubspot/_remove", json={"archived": ["1"], "deleted": [], "down": False})
+    j.call("POST", f"/api/knowledge/connectors/{link}/sync", who, org=org, body={})
+    seen["archived"] = {"member": ask(other), "opened": opened(other, saffron), "owner": ask(who), "another": ask(other, "juniper")}
+    j.check("when_the_note_is_archived_the_same_question_no_longer_gets_it", words not in json.dumps([seen["archived"]["member"], seen["archived"]["owner"]])
+            and seen["archived"]["opened"] == [404, None], seen["archived"])
+    j.check("chat_answers_from_what_the_note_says_now", "Juniper crates leave by canal" in seen["archived"]["another"]["said"]
+            and "two signatures" not in json.dumps(seen["archived"]["another"]), seen["archived"])
+    role_of(case, other, was)
+
+
+def refreshed(case: dict, result: dict, env: dict) -> None:
+    """K1: a source is synced again by itself once an admin turns that on, and what changed is then found. The scheduler's own pass
+    is run as it runs in the server; only the hour between two passes is skipped, by moving the last sync's time back."""
+    who, org = case["requester"], case["org"]
+    link = j.rows("SELECT id::text FROM connectors WHERE org_id=%s AND type='hubspot'", org)[0]["id"]
+    python = lambda code: subprocess.run([sys.executable, "-c", code], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER")).stdout  # noqa: E731
+
+    refresh = REFRESH.replace("HUBSPOT\"", f"{j.STUB}/hubspot\"")
+
+    def hour_later() -> list[str]:
+        put("UPDATE connectors SET last_sync_at=now()-interval '61 minutes', last_sync_id=NULL, config=config || jsonb_build_object('hubspot_last_synced_at', (now()-interval '61 minutes')::text) WHERE id=%s", link)
+        ticks = json.loads(python(refresh).split("TICK ")[1])
+        while "WORKED processed" in python(WORKER):
+            pass
+        return [status for status, connector in ticks if connector == link]
+
+    found = lambda word: any(word in str(r.get("description")).lower() and r["entity_type"] == "document" and "/sources/" in r["url"]  # noqa: E731
+                             for r in j.call("POST", "/api/search", who, org=org, body={"query": f'"{word}"'}).json()["results"])
+    note = lambda n, text: j.http.post(f"{j.STUB}/hubspot/_note", json={"id": n, "properties": {"hs_note_body": text, "hs_lastmodifieddate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}})  # noqa: E731
+    choose = lambda every, person: j.call("PUT", f"/api/admin/knowledge/connectors/{link}/refresh", person, org=org, body={"every": every}, ok=None).status_code  # noqa: E731
+    note("5", "Thistle rolls arrive by rail")
+    seen = result["refreshed"] = {"unasked": [hour_later(), found("thistle")], "member": choose("1h", case["member"]) if "member" in case else None}
+    seen["on"], began = choose("1h", who), time.time()
+    seen["new"] = [hour_later(), found("thistle"), round(time.time() - began, 1)]
+    note("6", "Juniper crates leave by canal")
+    j.http.post(f"{j.STUB}/_m2/pace", json={"embed": 0})  # The service that turns text into vectors stops answering.
+    page = lambda: j.rows("SELECT status, coalesce((request_payload->>'_tries')::int, 0) AS tries FROM rag_ingest_jobs WHERE org_id=%s AND external_id='hubspot:note:6' ORDER BY created_at DESC LIMIT 1", org)  # noqa: E731
+    seen["outage"] = [hour_later(), found("juniper"), page()]
+    j.http.post(f"{j.STUB}/_m2/pace", json={"embed": 0.01})
+    put("UPDATE rag_ingest_jobs SET heartbeat_at=now()-interval '6 minutes', updated_at=now()-interval '6 minutes' WHERE org_id=%s AND status='running'", org)
+    while "WORKED processed" in python(WORKER):
+        pass
+    seen["after_outage"] = [found("juniper"), page()]
+    note("4", "Heather bales wait at dock nine")
+    seen["changed"] = [hour_later(), found("heather"), found("clover")]
+    seen["same_hour"] = json.loads(python(refresh).split("TICK ")[1])
+    seen["off"] = [choose("off", who), hour_later()]
+    j.check("nothing_is_refreshed_until_an_admin_turns_it_on", seen["unasked"] == [[], False], seen)
+    j.check("a_new_and_a_changed_note_are_found_after_a_refresh_nobody_asked_for_by_hand", seen["new"][:2] == [["completed"], True] and seen["changed"] == [["completed"], True, False], seen)
+    j.check("a_page_that_could_not_be_indexed_during_an_outage_is_indexed_after_it", seen["outage"] == [["completed"], False, [{"status": "running", "tries": 1}]]
+            and seen["after_outage"][0] and seen["after_outage"][1][0]["status"] == "completed", seen)
+    j.check("it_waits_for_its_hour_and_stops_when_turned_off", link not in str(seen["same_hour"]) and seen["off"] == [200, []], seen)

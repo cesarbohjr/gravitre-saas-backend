@@ -1,0 +1,84 @@
+"""An answer's source opens at the passage it came from, for someone who may read that document now."""
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+
+from app.services.assistant_tools import knowledge_base_output_from_retrieval
+from app.services.context_sources_summary import build_user_context_sources
+from tests.support import document_world as w
+from tests.support.document_world import ADMIN, OF_AGENT, OUTSIDER, PEOPLE, SHARED, SOURCES, WHO, chunk_of, document_of, text_of
+
+
+@pytest.fixture
+def world(monkeypatch):
+    from app.routers import rag
+
+    return w.serve(w.connect(monkeypatch, environment="production"), monkeypatch, rag)
+
+
+def opened(world, who, source=SHARED, passage=None):
+    return world.call(who, "GET", f"/api/rag/passages/{passage or chunk_of(source)}")
+
+
+@pytest.mark.parametrize("who", PEOPLE)
+def test_each_person_opens_exactly_the_passages_they_may_read(world, who):
+    user, may = WHO[who]
+    for source, name in SOURCES.items():
+        got = opened(world, user, source)
+        if name in may:
+            assert got.status_code == 200 and got.json() == {"text": text_of(source), "document_title": f"Title {name}", "source_title": f"Title {name}",
+                                                            "source_id": source, "position": 1, "passages": 1}
+        else:
+            assert got.status_code == 404 and name not in got.text
+
+
+@pytest.mark.parametrize("change", ["an older version", "a deleted source", "another workspace", "staging", "access taken away", "never there"])
+def test_a_passage_that_is_gone_or_not_theirs_says_so_and_shows_nothing(world, change):
+    user, source, passage = ADMIN, SHARED, None
+    row = next(r for r in world.tables["rag_chunks"] if r["id"] == chunk_of(source))
+    if change == "an older version":
+        next(r for r in world.tables["rag_documents"] if r["id"] == document_of(source))["is_active"] = False
+    elif change == "a deleted source":
+        world.source(source)["deleted_at"] = "2026-12-30T00:00:00+00:00"
+    elif change == "another workspace":
+        row["org_id"] = str(uuid4())
+    elif change == "staging":
+        row["environment"] = "staging"
+    elif change == "access taken away":
+        user = OUTSIDER
+        assert opened(world, user).status_code == 200
+        world.source(source)["access"] = "restricted"
+    else:
+        passage = str(uuid4())
+    got = opened(world, user, source, passage)
+    assert got.status_code == 404 and "changed or been removed" in got.json()["detail"] and text_of(source) not in got.text
+
+
+def test_when_access_cant_be_checked_only_shared_passages_open(world):
+    world.reader_works = False
+    assert opened(world, ADMIN, OF_AGENT).status_code == 404 and opened(world, ADMIN).status_code == 200
+
+
+def test_a_read_that_fails_is_not_called_gone(world, monkeypatch):
+    monkeypatch.setattr(world, "table", lambda _name: 1 / 0)
+    got = opened(world, ADMIN)
+    assert got.status_code == 503 and "Try again" in got.json()["detail"]
+
+
+def test_the_answers_sources_name_every_passage_used_under_one_line_for_each_document():
+    meta = {"contextRanking": {"selectedSources": [{"type": "rag", "label": "Refunds"}, {"type": "internet", "label": "a.test"}, {"type": "rag", "label": "Refunds"}, {"type": "rag", "label": "Returns"}],
+                               "selectedPassages": ["p1", None, "p2", "p3"]}}
+    told = build_user_context_sources(meta)
+    assert told["used"] == [{"name": "Refunds", "kind": "Your knowledge", "passages": ["p1", "p2"]}, {"name": "a.test", "kind": "Web"}, {"name": "Returns", "kind": "Your knowledge", "passages": ["p3"]}]
+    assert told["summary"] == "Used 2 documents from your knowledge and 1 web result."
+    del meta["contextRanking"]["selectedPassages"]  # A turn recorded before.
+    assert all("passages" not in row for row in build_user_context_sources(meta)["used"])
+
+
+def test_a_document_search_gives_the_passage_and_never_calls_it_a_source():
+    row, = knowledge_base_output_from_retrieval([{"id": "chunk", "document_id": "doc", "source": "Refunds", "content": "x"}])["results"]
+    assert row["passageId"] == "chunk" and "sourceId" not in row
+    row, = knowledge_base_output_from_retrieval([{"id": "src", "source": "Refunds", "content": "x"}])["results"]
+    assert row["sourceId"] == "src" and "passageId" not in row

@@ -40,6 +40,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
     revalidateOnFocus: false,
   })
   const [syncing, setSyncing] = useState<Record<string, boolean>>({})
+  const [choosing, setChoosing] = useState<string | null>(null)
   const [fullSync, setFullSync] = useState(false)
   const [announce, setAnnounce] = useState("")
 
@@ -71,6 +72,19 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
     const ok = await runSync(source)
     if (ok) toast.success(`${source.name} synced. New pages can be searched once they're indexed.`)
     await Promise.all([mutate(), jobs.mutate()])
+  }
+
+  const chooseRefresh = async (source: KnowledgeSource, every: string) => {
+    setChoosing(source.connectorId)
+    try {
+      await knowledgeSyncApi.chooseRefresh(source.connectorId, every)
+      setAnnounce(every === "off" ? `${source.name} no longer refreshes by itself` : `${source.name} now refreshes by itself`)
+    } catch (err) {
+      toast.error(`${source.name}: ${err instanceof Error ? err.message : "the automatic refresh wasn't changed"}`)
+    } finally {
+      await mutate()
+      setChoosing(null)
+    }
   }
 
   const syncable = (data?.sources ?? []).filter((s) => {
@@ -215,6 +229,21 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                             {source.lastError ? ` · ${source.lastError}` : ""}
                             {pagesLeftOut(source) ? ` · ${pagesLeftOut(source)}` : ""}
                           </div>
+                          {isAdmin && source.syncConfigured && source.refresh ? (
+                            <select
+                              className="gs-select"
+                              style={{ marginTop: 6, maxWidth: 220 }}
+                              aria-label={`Automatic refresh for ${source.name}`}
+                              value={source.refresh}
+                              disabled={choosing !== null}
+                              onChange={(e) => void chooseRefresh(source, e.target.value)}
+                            >
+                              <option value="off">No automatic refresh</option>
+                              <option value="1h">Refresh every hour</option>
+                              <option value="24h">Refresh every day</option>
+                              <option value="7d">Refresh every week</option>
+                            </select>
+                          ) : null}
                         </div>
                         <div className="gs-td">
                           <SetPill tone={meta.tone} dot live={running || source.status === "syncing"}>
@@ -258,7 +287,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
               </div>
             )}
             <div className="gs-foot">
-              <span>Docs counts pages synced in the last {data.windowDays} days. Scheduled syncs run on each source&apos;s schedule.</span>
+              <span>Docs counts pages synced in the last {data.windowDays} days. Automatic refresh is off until an owner or admin turns it on. It uses the app&apos;s request limits and your plan&apos;s storage.</span>
             </div>
           </section>
         </>

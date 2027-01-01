@@ -121,6 +121,12 @@ class _Query:
     def limit(self, _n: int) -> _Query:
         return self
 
+    def order(self, *_a: Any, **_k: Any) -> _Query:
+        return self
+
+    def range(self, _first: int, _last: int) -> _Query:
+        return self
+
     def update(self, patch: dict[str, Any]) -> _Query:
         self.patch = patch
         return self

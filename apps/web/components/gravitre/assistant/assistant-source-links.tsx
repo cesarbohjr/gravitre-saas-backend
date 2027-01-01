@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import type { ToolInvocation } from "@/components/gravitre/assistant/tool-chip"
 import { CONTEXT_HELP_HREF, type ContextSourcesSummary } from "@/lib/context-sources"
 
@@ -19,7 +20,7 @@ function connectorNeedsAuth(result: unknown): boolean {
   })
 }
 
-type Citation = { title: string; href: string; snippet?: string }
+type Citation = { title: string; href: string; snippet?: string; passage?: string }
 
 function knowledgeCitations(result: unknown): Citation[] {
   if (!result || typeof result !== "object") return []
@@ -38,6 +39,7 @@ function knowledgeCitations(result: unknown): Citation[] {
     const record = row as {
       title?: string
       sourceId?: string
+      passageId?: string
       url?: string
       snippet?: string
       excerpt?: string
@@ -46,10 +48,12 @@ function knowledgeCitations(result: unknown): Citation[] {
     const sourceId = String(record.sourceId || "").trim()
     const url = String(record.url || "").trim()
     const href = sourceId ? `/sources/${sourceId}` : url || ""
-    if (!href) continue
+    const passage = String(record.passageId || "").trim() || undefined
+    if (!href && !passage) continue
     citations.push({
       title,
       href,
+      passage,
       snippet: String(record.snippet || record.excerpt || "").trim() || undefined,
     })
   }
@@ -145,7 +149,7 @@ export function AssistantSourceLinks({
         <ul className="space-y-1" aria-label="Context used for this answer">
           {contextUsed.map((row) => (
             <li key={`${row.kind}:${row.name}`} className="leading-snug">
-              <span className="text-foreground">{row.name}</span>
+              <CitedPassage name={row.name} passages={row.passages} />
               <span>
                 {" · "}
                 {row.kind}
@@ -159,13 +163,17 @@ export function AssistantSourceLinks({
         <div className="space-y-1.5">
           <ol className="list-decimal space-y-1 pl-4">
             {citations.map((citation) => (
-              <li key={`${citation.href}:${citation.title}`} className="leading-snug">
-                <Link
-                  href={citation.href}
-                  className="text-foreground underline-offset-2 hover:underline"
-                >
-                  {citation.title}
-                </Link>
+              <li key={`${citation.passage ?? citation.href}:${citation.title}`} className="leading-snug">
+                {citation.passage ? (
+                  <CitedPassage name={citation.title} passages={[citation.passage]} />
+                ) : (
+                  <Link
+                    href={citation.href}
+                    className="text-foreground underline-offset-2 hover:underline"
+                  >
+                    {citation.title}
+                  </Link>
+                )}
                 {citation.snippet ? (
                   <span className="mt-0.5 block text-[11px] text-muted-foreground line-clamp-2">
                     {citation.snippet}
