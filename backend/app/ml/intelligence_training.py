@@ -571,6 +571,8 @@ async def train_v5_retrieval_ranker(
             "required": RetrievalRanker.MIN_TRAINING_EXAMPLES,
         }
     examples = await collect_training_examples(org_id, db)
+    if len(examples) < RetrievalRanker.MIN_TRAINING_EXAMPLES:
+        return {"trained": False, "reason": "insufficient_data", "training_examples": len(examples), "required": RetrievalRanker.MIN_TRAINING_EXAMPLES}
     ranker = RetrievalRanker()
     try:
         metrics = await ranker.train(examples)

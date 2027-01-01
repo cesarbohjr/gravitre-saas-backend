@@ -112,8 +112,8 @@ async def test_training_features_distinguish_observed_zero_from_missing_reliabil
          "outcome_helpful": True, "recorded_at": "2026-10-01T00:00:00+00:00"}
         for doc in ("known-zero", "unknown", "known-positive")
     ]
-    documents.select.return_value.eq.return_value.in_.return_value.execute.return_value = (
-        SimpleNamespace(data=[])
+    documents.select.return_value.eq.return_value.eq.return_value.is_.return_value.in_.return_value.execute.return_value = (
+        SimpleNamespace(data=[{"id": doc, "updated_at": None} for doc in ("known-zero", "unknown", "known-positive")])
     )
     feedback_rows = [
         {"source_document_id": doc, "message_id": f"{doc}-{i}", "outcome_helpful": helpful,

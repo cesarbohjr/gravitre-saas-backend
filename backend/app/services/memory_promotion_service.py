@@ -1241,7 +1241,7 @@ class MemoryPromotionService:
             if candidate.get("source_table") == "org_glossary_terms" and candidate.get("source_id"):
                 client.table("org_glossary_terms").update({"status": "candidate"}).eq(
                     "id", candidate["source_id"]
-                ).execute()
+                ).neq("status", "rejected").execute()  # Its document is gone.
 
         self._record_audit(
             client,

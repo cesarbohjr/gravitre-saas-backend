@@ -1,11 +1,13 @@
 """Knowledge Intelligence v3 — clustering, glossary, and gap identification."""
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.ml.clustering import QueryClusterer
 from app.ml.glossary_extraction import extract_glossary_candidates, map_terms_to_departments
@@ -17,6 +19,7 @@ from app.workflows.repository import get_supabase_client
 logger = get_logger(__name__)
 
 GLOSSARY_STATUS_CANDIDATE = "candidate"
+GLOSSARY_STATUS_WITHDRAWN = "rejected"
 
 
 async def label_cluster(
@@ -277,27 +280,31 @@ async def run_glossary_extraction(
     client: Any | None = None,
 ) -> list[dict[str, Any]]:
     db = client or get_supabase_client(settings)
+    now = datetime.now(timezone.utc).isoformat()  # Before the documents are read: a word another pass finds meanwhile isn't gone.
     doc_texts: list[str] = []
+    documents_read = False
     try:
         chunks = (
             db.table("rag_chunks")
             # The glossary is the whole workspace's, so only shared documents feed it.
-            .select("content,rag_documents!inner(is_active),rag_sources!inner(access)")
+            .select("content,rag_documents!inner(is_active),rag_sources!inner(access,deleted_at)")
             .eq("org_id", org_id)
             .eq("rag_documents.is_active", True)
             .eq("rag_sources.access", "workspace")
+            .is_("rag_sources.deleted_at", "null")
+            .order("id")  # The same passages each time, or words come and go with which ones were read.
             .limit(200)
             .execute()
             .data
             or []
         )
         doc_texts = [str(c.get("content") or "") for c in chunks if c.get("content")]
+        documents_read = True
     except Exception:  # noqa: BLE001
         doc_texts = []
 
     candidates = await extract_glossary_candidates(query_rows=queries, document_texts=doc_texts)
     enriched = map_terms_to_departments(candidates, queries)
-    now = datetime.now(timezone.utc).isoformat()
     persisted: list[dict[str, Any]] = []
     for cand in enriched:
         row = {
@@ -306,14 +313,59 @@ async def run_glossary_extraction(
             "term_type": cand["term_type"],
             "frequency": cand["frequency"],
             "example_context": cand.get("example_context"),
-            "associated_department": cand.get("associated_department"),
+            # Learned from who asks. Without questions there is nothing to say, and what was learned stays.
+            **({"associated_department": cand.get("associated_department")} if queries else {}),
             "source": cand["source"],
             "status": GLOSSARY_STATUS_CANDIDATE,
             "last_extracted_at": now,
         }
         db.table("org_glossary_terms").upsert(row, on_conflict="org_id,term").execute()
         persisted.append(row)
+    if documents_read:
+        _forget_words_of_gone_documents(db, org_id, before=now)
     return persisted
+
+
+def _forget_words_of_gone_documents(db: Any, org_id: str, *, before: str) -> None:
+    """Words found in documents, and the passage kept with each, go once no shared document read now has them: it was deleted, or limited to some people.
+
+    A word somebody decided on, or was asked about, keeps its row, or it would be suggested again as new. It loses the passage and isn't shown.
+    """
+    gone = [str(row["id"]) for row in (db.table("org_glossary_terms").select("id").eq("org_id", org_id).eq("source", "document")
+                                       .neq("status", GLOSSARY_STATUS_WITHDRAWN).lt("last_extracted_at", before).limit(1000).execute().data or [])]
+    for start in range(0, len(gone), 100):
+        ids = gone[start:start + 100]
+        decided = {str(row["source_id"]) for row in (db.table("memory_promotion_candidates").select("source_id").eq("org_id", org_id)
+                                                     .eq("source_table", "org_glossary_terms").in_("source_id", ids).execute().data or [])}
+        if decided:
+            db.table("org_glossary_terms").update({"status": GLOSSARY_STATUS_WITHDRAWN, "example_context": None, "frequency": 0}).eq(
+                "org_id", org_id).lt("last_extracted_at", before).in_("id", sorted(decided)).execute()
+        if rest := [found for found in ids if found not in decided]:
+            db.table("org_glossary_terms").delete().eq("org_id", org_id).lt("last_extracted_at", before).in_("id", rest).execute()
+
+
+async def refresh_old_document_words(settings: Settings, *, client: Any | None = None, most: int = 50) -> list[str]:
+    """The workspaces whose document words weren't looked at for a day, oldest first: also those nobody works in, where the usual pass doesn't come."""
+    db = client or get_supabase_client(settings)
+    day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    waiting: list[str] = []
+    while len(waiting) < most:
+        query = (db.table("org_glossary_terms").select("org_id").eq("source", "document").neq("status", GLOSSARY_STATUS_WITHDRAWN)
+                 .lt("last_extracted_at", day_ago).order("last_extracted_at").limit(500))
+        if waiting:  # Asked again without those found, or one with many words fills the answer.
+            query = query.not_.in_("org_id", waiting)
+        rows = (await run_io(query.execute)).data or []
+        waiting += [org_id for org_id in dict.fromkeys(str(row["org_id"]) for row in rows) if org_id not in waiting]
+        if len(rows) < 500:
+            break
+    done = []
+    for org_id in waiting[:most]:
+        try:
+            await asyncio.to_thread(asyncio.run, run_glossary_extraction(settings, org_id, [], client=db))
+            done.append(org_id)
+        except Exception as exc:  # noqa: BLE001 - the others still get theirs
+            logger.warning("document_words_refresh_failed org_id=%s error=%s", org_id, type(exc).__name__)
+    return done
 
 
 async def identify_knowledge_gaps(
@@ -391,6 +443,7 @@ async def load_admin_intelligence_snapshot(
         db.table("org_glossary_terms")
         .select("*")
         .eq("org_id", org_id)
+        .neq("status", GLOSSARY_STATUS_WITHDRAWN)
         .order("frequency", desc=True)
         .limit(100)
         .execute()

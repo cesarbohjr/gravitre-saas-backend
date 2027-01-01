@@ -123,6 +123,7 @@ class HybridMemoryService:
             client.table("org_glossary_terms")
             .select("term, term_type, associated_department, status")
             .eq("org_id", org_id)
+            .neq("status", "rejected")
             .limit(100)
         )
         rows = await self._rows_once_a_turn("org_glossary_terms", org_id, client, asked)

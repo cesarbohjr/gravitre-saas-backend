@@ -183,17 +183,21 @@ async def collect_training_examples(org_id: str, client: Any) -> list[dict[str, 
 
     doc_ids = sorted({str(row.get("source_document_id") or "") for row in outcomes if row.get("source_document_id")})
     doc_updated: dict[str, str] = {}
-    if doc_ids:
+    for start in range(0, len(doc_ids), 100):
         docs = (
             client.table("rag_documents")
-            .select("id, updated_at")
+            .select("id, updated_at, rag_sources!inner(deleted_at)")
             .eq("org_id", org_id)
-            .in_("id", doc_ids)
+            .eq("is_active", True)
+            .is_("rag_sources.deleted_at", "null")
+            .in_("id", doc_ids[start:start + 100])
             .execute()
             .data
             or []
         )
-        doc_updated = {str(row["id"]): str(row.get("updated_at") or "") for row in docs}
+        doc_updated.update({str(row["id"]): str(row.get("updated_at") or "") for row in docs})
+    # Nothing is learned from a document that was deleted or taken back; without its date it also passed for brand new.
+    outcomes = [row for row in outcomes if str(row.get("source_document_id") or "") in doc_updated]
 
     from app.ml.source_reliability import earlier_reliability
 
@@ -202,7 +206,7 @@ async def collect_training_examples(org_id: str, client: Any) -> list[dict[str, 
     examples: list[dict[str, Any]] = []
     for row in outcomes:
         doc_id = str(row.get("source_document_id") or "")
-        updated_raw = doc_updated.get(doc_id, "")
+        updated_raw = doc_updated[doc_id]
         age_days = 0.0
         if updated_raw:
             try:
