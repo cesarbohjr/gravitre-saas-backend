@@ -3390,6 +3390,8 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
     from app.services import objective_review_eligibility as objective_review
 
     objective_run = objective_review.is_objective_run(run)
+    opened_with = run.get("required_approvals") or 1
+    run = _under_rules_now(client, org_id, run)
     if objective_run:
         # Scoped reviewer selection: the run's approver-role snapshot, a current
         # membership, and a reviewer distinct from the requester.
@@ -3404,6 +3406,9 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
     if never_set_up(run, run.get("steps") or []):  # Its charge may never have been saved. It can still be rejected.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLOSED)
     _refuse_if_unpaid(client, org_id)  # Approving releases work. Rejecting stays open.
+    if run["required_approvals"] > opened_with:  # More are needed now than when it was asked for. Never fewer.
+        client.table("workflow_runs").update({"required_approvals": run["required_approvals"]}).eq("id", run_id_str).eq(
+            "org_id", org_id).eq("status", RUN_STATUS_PENDING_APPROVAL).execute()
     try:
         insert_run_approval(
             client=client,
@@ -3439,6 +3444,10 @@ def _decide_approval(run_id: UUID, body: ApproveRejectRequest, current_user: dic
     approved_count, has_rejected = get_approval_counts(client, run_id_str)
     required = run.get("required_approvals") or 1
     hold_reason: dict[str, str] | None = None
+    if not objective_run and not has_rejected and approved_count >= required > 1:
+        # An earlier approval counts only while that person may still give it. Whoever asked for the run may be one of them here.
+        approved_count = min(approved_count, objective_review.eligible_approval_count(
+            client, org_id, {**run, "triggered_by": None}, has_capability=has_capability))
     if objective_run and not has_rejected:
         # Point-of-use eligibility: only approvals whose reviewers are still
         # eligible now count, and a prepared run must still match the current
@@ -3817,9 +3826,10 @@ def resume_graph_run(
             detail=capability_denied_detail("approve_writes"),
         )
 
-    _refuse_unless_run_approver(run, role)
+    decided = str(body.decision or "").lower()
+    _refuse_unless_run_approver(_under_rules_now(client, org_id, run), role, only_stops=not _step_decision_releases_work(run, decided))
 
-    if str(body.decision or "").lower() not in {"approved", "rejected"}:
+    if decided not in {"approved", "rejected"}:
         # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
     _refuse_requester_write_approval(run, current_user["user_id"], decision=str(body.decision).lower())
@@ -3950,11 +3960,25 @@ def _refuse_requester_write_approval(run: dict, user_id: str | None, item_keys: 
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
-def _refuse_unless_run_approver(run: dict, role: str | None) -> None:
-    """The shared approver rule (owner ruling, #638 7681355679), after membership and approve_writes."""
+def _under_rules_now(client: Any, org_id: str, run: dict) -> dict:
+    """The run under the stricter of the approval rules it was opened with and today's."""
+    from app.services.run_dispatch_authority import under_rules_now
+
+    try:
+        return under_rules_now(client, org_id, run)
+    except Exception as exc:
+        logger.warning("approval_rules_unreadable run_id=%s error=%s", run.get("id"), type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="The workspace's approval rules couldn't be checked. Nothing was decided. Try again.") from exc
+
+
+def _refuse_unless_run_approver(run: dict, role: str | None, *, only_stops: bool = False) -> None:
+    """The shared approver rule (owner ruling, #638 7681355679), after membership and approve_writes. only_stops: a rejection after
+    which no write is released."""
     from app.services import run_approver_rules
 
-    if not run_approver_rules.role_may_approve(run, role):
+    may = run_approver_rules.role_may_reject if only_stops else run_approver_rules.role_may_approve
+    if not may(run, role):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=run_approver_rules.denied_detail())
 
 
@@ -4019,7 +4043,9 @@ def decide_run_approval_batch(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not awaiting in-graph approval",
         )
-    _refuse_unless_run_approver(run, role)
+    under_rules = _under_rules_now(client, org_id, run)
+    # Before anything of the batch is read. If rejecting its items would let the run go on, that is checked below.
+    _refuse_unless_run_approver(under_rules, role, only_stops=not any(str(d.decision or "").lower() == "approved" for d in body.decisions))
 
     from app.workflows.approval_batch_service import (
         ApprovalBatchError,
@@ -4050,6 +4076,8 @@ def decide_run_approval_batch(
     if body.resume:
         outcome, route = _predicted_batch_decision(batch, body.decisions)
         if outcome is not None:
+            if _step_decision_releases_work(run, outcome, route):
+                _refuse_unless_run_approver(under_rules, role)
             _refuse_requester_write_approval(run, current_user["user_id"], approved_keys + rejected_keys,
                                              decision=outcome, route_node=route)
     if approved_keys or (body.resume and outcome is not None and _step_decision_releases_work(run, outcome, route)):
@@ -5165,7 +5193,12 @@ def _viewer_may_approve(client: Any, org_id: str, run: dict, viewer_id: str | No
         return viewer_can_approve(client, org_id, run, viewer_id)
     if run.get("status") not in {RUN_STATUS_PENDING_APPROVAL, RUN_STATUS_AWAITING_APPROVAL}:
         return None
-    waiting = {**run, "status": RUN_STATUS_PENDING_APPROVAL}
+    from app.services.run_dispatch_authority import under_rules_now
+
+    try:
+        waiting = {**under_rules_now(client, org_id, run), "status": RUN_STATUS_PENDING_APPROVAL}
+    except Exception:  # noqa: BLE001 - a wording hint never fails the run's page
+        return None
     return viewer_can_approve_listed(client, org_id, [waiting], viewer_id).get(str(run["id"]))
 
 

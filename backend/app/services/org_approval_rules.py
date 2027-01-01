@@ -107,23 +107,26 @@ def merge_rules_update(current: ApprovalRules, update: dict[str, Any]) -> Approv
     return ApprovalRules(**values)
 
 
-def _load_org_settings(client: Any, org_id: str) -> dict[str, Any]:
+def _load_org_settings(client: Any, org_id: str, *, strict: bool = False) -> dict[str, Any]:
+    """``strict``: raise when they can't be read. Reading as having no rules is right for showing them, never for deciding by them."""
     try:
         rows = (
             client.table("organizations").select("settings").eq("id", org_id).limit(1).execute().data
             or []
         )
     except Exception as exc:  # noqa: BLE001
+        if strict:
+            raise
         logger.warning("approval_rules_load_failed org=%s error=%s", org_id, exc)
         return {}
     raw = rows[0].get("settings") if rows and isinstance(rows[0], dict) else None
     return raw if isinstance(raw, dict) else {}
 
 
-def load_approval_rules(client: Any, org_id: str | None) -> ApprovalRules:
+def load_approval_rules(client: Any, org_id: str | None, *, strict: bool = False) -> ApprovalRules:
     if client is None or not str(org_id or "").strip():
         return DEFAULT_RULES
-    return rules_from_settings(_load_org_settings(client, str(org_id)))
+    return rules_from_settings(_load_org_settings(client, str(org_id), strict=strict))
 
 
 def load_rules_and_timezone(client: Any, org_id: str | None, org_settings: dict[str, Any] | None = None) -> tuple[ApprovalRules, str, bool]:
@@ -208,10 +211,12 @@ def required_approvals_for_definition(
     org_id: str | None,
     definition: dict[str, Any] | None,
     required: int,
+    *,
+    strict: bool = False,
 ) -> int:
-    """Raise a run that already needs approval to two when it holds a high-risk step."""
+    """Raise a run that already needs approval to two when it holds a high-risk step. ``strict``: raise if the rule can't be read."""
     if required < 1 or required >= 2 or not definition_has_high_risk_step(definition):
         return required
-    if not load_approval_rules(client, org_id).two_approvals_high_risk:
+    if not load_approval_rules(client, org_id, strict=strict).two_approvals_high_risk:
         return required
     return 2

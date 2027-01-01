@@ -152,6 +152,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         f"WHERE NOT EXISTS (SELECT 1 FROM public.organizations WHERE id='{ORG}');"
         "UPDATE public.organizations SET settings='{}'::jsonb WHERE settings IS NULL;"
         "CREATE TABLE IF NOT EXISTS public.organization_members(org_id uuid, user_id text, role text);"
+        "CREATE TABLE IF NOT EXISTS public.approval_policies(id uuid, org_id uuid, workflow_id uuid, run_types text[], required_approvals int, approver_roles text[]);"
         "INSERT INTO public.organization_members(org_id, user_id, role) VALUES "
         f"('{ORG}', '33333333-3333-4333-8333-333333333333', 'admin'),"
         f"('{ORG}', '44444444-4444-4444-8444-444444444444', 'admin');"
@@ -230,7 +231,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                         SimpleNamespace(allowed=True, required_approvals=1,
                                         approver_roles=["admin"], approval_floor_applied=False))
     monkeypatch.setattr("app.services.org_approval_rules.required_approvals_for_definition",
-                        lambda *a: 1)
+                        lambda *a, **_kw: 1)
     monkeypatch.setattr(workflows, "require_feature", lambda *a: None)
     monkeypatch.setattr(workflows, "_record_workflow_run_usage", lambda *a: None)
     monkeypatch.setattr(workflows, "write_audit_event", lambda *a, **kw: None)

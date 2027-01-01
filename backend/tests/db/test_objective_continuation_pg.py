@@ -72,7 +72,7 @@ def _patch_execute_path(monkeypatch, client, audits):
         "app.workflows.definition_resolver.resolve_executable_definition": lambda _c, _o, _w, v, _e: v,
         "app.services.vertical_workflow_helper.enrich_vertical_workflow_parameters": lambda *_a, **_k: {},
         "app.services.work_loop_links.resolve_run_links": lambda *_a, **_k: (None, None),
-        "app.services.org_approval_rules.required_approvals_for_definition": lambda *_: 1,
+        "app.services.org_approval_rules.required_approvals_for_definition": lambda *_, **_k: 1,
         "app.services.workflow_approval_scope.persist_run_approval_scope": lambda *_: None,
         "app.services.approval_record_service.sync_workflow_pending_approval": lambda *_a, **_k: None,
         "app.services.notification_emitter.emit_notification": lambda *_a, **_k: None,

@@ -17,6 +17,7 @@ from app.workflows import repository
 
 ORG, ENV, ACTOR, GOAL, PLAN, INSTALL, WF, VERSION, OTHER = (str(UUID(int=i)) for i in range(1, 10))
 DDL = """
+CREATE TABLE approval_policies(id uuid PRIMARY KEY, org_id uuid, workflow_id uuid, run_types text[], required_approvals int, approver_roles text[]);
 CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated;
 CREATE TABLE environments(id uuid primary key, org_id uuid, name text, is_active boolean);
 CREATE TABLE goals(id uuid primary key, org_id uuid, category text, success_metrics jsonb,status text);
@@ -157,7 +158,7 @@ class Query:
         self.filters.append((col, val))
         return self
     def is_(self, col, val):
-        assert val == "null", "fixture supports SQL NULL checks only"
+        assert val in (None, "null"), "fixture supports SQL NULL checks only"  # The real client takes either.
         self.null_filters.append(col)
         return self
     def insert(self, data):
@@ -255,7 +256,7 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
             "app.workflows.definition_resolver.resolve_executable_definition":lambda _c,_o,_w,v,_e:v,
             "app.services.vertical_workflow_helper.enrich_vertical_workflow_parameters":lambda *_a,**_k:{},
             "app.services.work_loop_links.resolve_run_links":lambda *_a,**_k:(None,None),
-            "app.services.org_approval_rules.required_approvals_for_definition":lambda *_:1,
+            "app.services.org_approval_rules.required_approvals_for_definition":lambda *_, **_k:1,
             "app.services.workflow_approval_scope.persist_run_approval_scope":lambda *_:None,
             "app.services.approval_record_service.sync_workflow_pending_approval":lambda *_a,**_k:None,
             "app.services.notification_emitter.emit_notification":lambda *_a,**_k:None,

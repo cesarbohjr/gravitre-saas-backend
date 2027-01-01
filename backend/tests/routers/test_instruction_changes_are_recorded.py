@@ -12,7 +12,7 @@ ROW = {"id": "ins-1", "name": "Tone", "content": "SECRET WORDING", "agent_id": "
 
 @pytest.fixture
 def told():
-    authenticate()
+    authenticate(as_admin=True)
     table = MagicMock()
     for change in ("insert", "update", "delete"):
         getattr(table, change).return_value = chain_mock(data=[ROW])

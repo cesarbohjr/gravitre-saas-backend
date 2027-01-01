@@ -6055,9 +6055,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     invoke_action=action, authority=authority,
                 )
                 if dispatch.outcome == "denied":
+                    stricter = dispatch.reason in {"approval_policy_tightened", "approvals_not_eligible"}
                     raise ToolValidationError(
                         "Workflow approval no longer authorizes this write; nothing was sent "
-                        f"({dispatch.reason})",
+                        f"({dispatch.reason})" + (". The approval rules, or who may approve, changed after it was approved. "
+                                                  "Start the workflow again to have it approved as they are now." if stricter else ""),
                         code="workflow_approval_invalid",
                     )
                 if dispatch.outcome != "committed":

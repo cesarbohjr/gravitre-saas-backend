@@ -24,8 +24,11 @@ from app.services.catalog_write_authority import (
     matrix_entry_requires_write_approval,
 )
 from app.services.connector_action_workflows import format_write_approval_message
+from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.services.spoken_write_approval import stamp_pending_write_binding
+
+logger = get_logger(__name__)
 
 WRITE_APPROVAL_REQUIRED = "write_approval_required"
 WRITE_COMMIT_INTERRUPTED = "write_commit_interrupted"
@@ -275,16 +278,28 @@ def resolve_user_write_approval_required(
         tool_name=tool_name,
         label=label,
     )
-    from app.services.org_approval_rules import load_approval_rules
+    from app.services.agent_as_started import approval_at_start
+    from app.services.org_approval_rules import SETTINGS_KEY, load_approval_rules, rules_from_settings
 
-    rules = load_approval_rules(client, str(org_id))
-    decision = get_hitl_policy_service(settings).resolve(
-        client,
-        org_id=str(org_id),
-        user_id=str(user_id),
-        action_kind=action_kind,
-        rules=rules,
-    )
+    def asks(rules: Any, policies: list[dict[str, Any]] | None = None) -> tuple[Any, Any]:
+        return rules, get_hitl_policy_service(settings).resolve(
+            client,
+            org_id=str(org_id),
+            user_id=str(user_id),
+            action_kind=action_kind,
+            rules=rules,
+            policies=policies,
+            strict=True,
+        )
+
+    try:
+        asked = [asks(load_approval_rules(client, str(org_id), strict=True))]
+        then = approval_at_start(org_id)
+        if then is not None:  # A run that waited: a rule removed since it started still holds, and so does one added since.
+            asked.append(asks(rules_from_settings({SETTINGS_KEY: then.get("rules")}), list(then.get("policies") or [])))
+    except Exception as exc:  # noqa: BLE001 - an agent's own leave to act is not used under rules that aren't known
+        logger.warning("write_approval_rules_unreadable org_id=%s error=%s", org_id, type(exc).__name__)
+        return True, invoke_action, integration, label
 
     from app.connectors.action_catalog.registry import get_action_spec
     from app.services.agent_identity_service import identities_to_satisfy
@@ -304,6 +319,7 @@ def resolve_user_write_approval_required(
             rules=rules,
         )[0]
         for identity in identities
+        for rules, decision in asked
     )
 
     return requires, invoke_action, integration, label

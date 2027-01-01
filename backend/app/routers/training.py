@@ -1076,12 +1076,10 @@ def _note_instruction(client: object, org_id: str, user: dict, change: str, row:
 @router.post("/instructions", status_code=status.HTTP_201_CREATED)
 def create_instruction(
     body: InstructionCreateRequest,
-    user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    admin_ctx: Annotated[tuple, Depends(require_admin)],  # These rules steer everyone's agents.
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
-    if org_id is None:
-        raise HTTPException(status_code=403, detail="Organization context required")
+    user, org_id = admin_ctx
     client = shared_service_client(settings, create_client)
     # Bug fix (2026-09-12): postgrest-py's SyncQueryRequestBuilder (returned
     # by .insert()) has no .select()/.limit() method — chaining them raised
@@ -1126,12 +1124,10 @@ def create_instruction(
 def update_instruction(
     instruction_id: str,
     body: InstructionUpdateRequest,
-    user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    admin_ctx: Annotated[tuple, Depends(require_admin)],  # These rules steer everyone's agents.
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
-    if org_id is None:
-        raise HTTPException(status_code=403, detail="Organization context required")
+    user, org_id = admin_ctx
     payload = {k: v for k, v in body.model_dump().items() if v is not None}
     if "department" in body.model_fields_set and body.department is None:
         payload["department"] = None
@@ -1167,12 +1163,10 @@ def update_instruction(
 @router.delete("/instructions/{instruction_id}")
 def delete_instruction(
     instruction_id: str,
-    user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    admin_ctx: Annotated[tuple, Depends(require_admin)],  # These rules steer everyone's agents.
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
-    if org_id is None:
-        raise HTTPException(status_code=403, detail="Organization context required")
+    user, org_id = admin_ctx
     client = shared_service_client(settings, create_client)
     response = (
         client.table("custom_instructions")

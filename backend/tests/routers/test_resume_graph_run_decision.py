@@ -16,6 +16,7 @@ from app.routers import workflows
 from app.workflows import execution_engine
 from app.workflows import execution_engine_runtime as runtime
 from app.workflows.execution_engine import GraphValidationError
+from tests.support.approval_rules import rules_unchanged  # noqa: F401
 
 
 @pytest.fixture

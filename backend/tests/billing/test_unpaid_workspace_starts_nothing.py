@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from app.billing import entitlement_service as billing
 from app.core import org_state_cache
 from app.services import ai_guardrails
+from tests.support.approval_rules import rules_unchanged  # noqa: F401
 
 ORG = "aaaaaaaa-0000-4000-8000-000000000001"
 
@@ -209,7 +210,7 @@ def _gate(monkeypatch, status):
     for name, value in {
             "get_supabase_client": lambda _s: NoWrites(), "require_feature": lambda *_a: None, "get_plan_for_org": lambda *_a: {},
             "widen_to_member_role": lambda *_a: "admin", "_require_graph_approval_admin": lambda *_a: "admin", "has_capability": lambda *_a: True,
-            "get_run_with_steps": lambda *_a: dict(run), "_refuse_unless_run_approver": lambda *_a: None,
+            "get_run_with_steps": lambda *_a: dict(run), "_refuse_unless_run_approver": lambda *_a, **_k: None,
             "_refuse_requester_write_approval": lambda *_a, **_k: None}.items():
         monkeypatch.setattr(workflows, name, value)
     return workflows

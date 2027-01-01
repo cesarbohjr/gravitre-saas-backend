@@ -360,7 +360,7 @@ def test_a_run_that_had_to_ask_still_asks(monkeypatch, then, asks):
 
     monkeypatch.setattr(react_write_gate, "tool_requires_user_write_approval", lambda *_a, **_k: (True, "hubspot.notes.create", "hubspot", "Note"))
     monkeypatch.setattr(hitl_policy_service, "get_hitl_policy_service", lambda _s: SimpleNamespace(resolve=lambda *_a, **_k: None))
-    monkeypatch.setattr(org_approval_rules, "load_approval_rules", lambda *_a: None)
+    monkeypatch.setattr(org_approval_rules, "load_approval_rules", lambda *_a, **_k: None)
     monkeypatch.setattr(write_governance, "requires_write_approval_always", lambda *_a, **_k: False)
     db = _world(agent_identity_records=[AUTO])
     need = lambda: react_write_gate.resolve_user_write_approval_required(db, ORG, "u", "hubspot_create_note", None, agent_id=AGENT, settings=SimpleNamespace())[0]  # noqa: E731

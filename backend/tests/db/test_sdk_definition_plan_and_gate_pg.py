@@ -136,7 +136,7 @@ class _PgQuery(Query):
     def is_(self, column, value):
         if "->" not in column:
             return super().is_(column, value)
-        assert value == "null"
+        assert value in (None, "null")
         root, *path = column.replace("->>", "->").split("->")
         self.scan_filters.append((sql.SQL("({} #>> {}) IS NULL AND %s").format(
             sql.Identifier(root), sql.Literal(path)), True))

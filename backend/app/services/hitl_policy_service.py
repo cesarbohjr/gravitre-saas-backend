@@ -160,16 +160,22 @@ class HitlPolicyService:
         action_kind: str,
         department_ids: list[str] | None = None,
         rules: ApprovalRules | None = None,
+        policies: list[dict[str, Any]] | None = None,
+        strict: bool = False,
     ) -> HitlDecision:
+        """``policies``: the saved rows to go by, instead of the workspace's rows now. ``strict``: raise when what applies can't be read,
+        instead of deciding as if nothing did."""
         decision = self._resolve_policies(
             client,
             org_id=org_id,
             user_id=user_id,
             action_kind=action_kind,
             department_ids=department_ids,
+            policies=policies,
+            strict=strict,
         )
         if rules is None:
-            rules = load_approval_rules(client, org_id)
+            rules = load_approval_rules(client, org_id, strict=strict)
         return apply_org_rules(decision, rules)
 
     def _resolve_policies(
@@ -180,12 +186,14 @@ class HitlPolicyService:
         user_id: str,
         action_kind: str,
         department_ids: list[str] | None = None,
+        policies: list[dict[str, Any]] | None = None,
+        strict: bool = False,
     ) -> HitlDecision:
         kind = (action_kind or "write").strip().lower()
         if kind not in ACTION_KINDS:
             kind = "write"
 
-        policies = self._load_enabled(client, org_id)
+        policies = self._load_enabled(client, org_id, strict=strict) if policies is None else [self._serialize(row) for row in policies]
         if not policies:
             # No HITL rows is not an allow-all. READ stays unattended; WRITE/DELETE
             # require approval unless identity explicitly authorizes unattended.
@@ -207,7 +215,7 @@ class HitlPolicyService:
 
         dept_ids = {str(d) for d in (department_ids or []) if d}
         if not dept_ids:
-            dept_ids = set(self._user_department_ids(client, org_id, user_id))
+            dept_ids = set(self._user_department_ids(client, org_id, user_id, strict=strict))
 
         # Specificity: user > department > org
         candidates: list[tuple[int, dict[str, Any]]] = []
@@ -253,7 +261,7 @@ class HitlPolicyService:
             reason=f"Matched HITL policy “{match.get('name')}” ({match.get('scope_type')})",
         )
 
-    def _load_enabled(self, client: Any, org_id: str) -> list[dict[str, Any]]:
+    def _load_enabled(self, client: Any, org_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
         try:
             data = (
                 client.table("hitl_policies")
@@ -267,11 +275,13 @@ class HitlPolicyService:
                 return []
             return [self._serialize(row) for row in data]
         except Exception as exc:  # noqa: BLE001
+            if strict:
+                raise
             logger.warning("hitl load failed org=%s error=%s", org_id, exc)
             return []
 
     @staticmethod
-    def _user_department_ids(client: Any, org_id: str, user_id: str) -> list[str]:
+    def _user_department_ids(client: Any, org_id: str, user_id: str, *, strict: bool = False) -> list[str]:
         try:
             rows = (
                 client.table("department_members")
@@ -282,6 +292,8 @@ class HitlPolicyService:
                 or []
             )
         except Exception:  # noqa: BLE001
+            if strict:
+                raise
             return []
         out: list[str] = []
         for row in rows:

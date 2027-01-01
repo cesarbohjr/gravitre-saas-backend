@@ -1,6 +1,7 @@
 """Role-specific agent personas and system prompt builder (STA-138 / STA-174)."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -604,6 +605,12 @@ def build_agent_instructions_section(agent: dict[str, Any] | None, *, max_custom
     return "## Agent instructions\n" + "\n".join(lines)
 
 
+def _one_word(value: Any) -> str:
+    """A voice's own label, such as "warm". People who may choose a voice can't add instructions through it."""
+    found = re.match(r"[A-Za-z][A-Za-z-]{0,19}", str(value or "").strip())
+    return found.group(0) if found else "n/a"
+
+
 def build_agent_system_prompt(
     agent: dict[str, Any],
     *,
@@ -647,7 +654,7 @@ def build_agent_system_prompt(
         lines.append(
             "Voice profile: "
             f"source={vp.get('voice_source')}, model={vp.get('tts_model')}, "
-            f"tone={pers.get('tone') or 'n/a'}, energy={pers.get('energy') or 'n/a'}."
+            f"tone={_one_word(pers.get('tone'))}, energy={_one_word(pers.get('energy'))}."
         )
     if purpose:
         lines.append(f"Primary purpose: {purpose}")

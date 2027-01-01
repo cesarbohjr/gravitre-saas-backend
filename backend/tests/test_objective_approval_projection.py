@@ -53,7 +53,7 @@ class TestObjectiveApproval(TestCase):
             "app.services.execution_outcome":stub("execution_outcome",VerifiedOutputRef=lambda **kw:kw,
                                                   finalize_execution_outcome=lambda *a,**k:add("cancel")),
         }
-        scope=dict(_refuse_if_unpaid=lambda *_:None,Any=Any,HTTPException=HTTPException,status=status, RUN_TYPE_EXECUTE="execute",
+        scope=dict(_refuse_if_unpaid=lambda *_:None,_under_rules_now=lambda _c,_o,run:{**run,"required_approvals":run.get("required_approvals") or 1},Any=Any,HTTPException=HTTPException,status=status, RUN_TYPE_EXECUTE="execute",
                    RUN_STATUS_PENDING_APPROVAL="pending",get_supabase_client=lambda _:object(),
                    require_feature=lambda *_:None,get_plan_for_org=lambda *_:"control",
                    get_run_with_steps=lambda *_:self.run,

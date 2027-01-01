@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from app.routers import workflows as wf
 from app.workflows.constants import RUN_STATUS_PENDING_APPROVAL, RUN_TYPE_EXECUTE
+from tests.support.approval_rules import rules_unchanged  # noqa: F401
 
 
 class _Recorded(Exception):

@@ -444,6 +444,12 @@ def _standing(client: Client, org_id: str, user_id: str) -> tuple[bool, list[dic
     return False, found.data or []
 
 
+def may_change_shared_agents(client: Client, org_id: str, user_id: str) -> bool:
+    """An owner or admin, asked fresh. For server code that writes a shared agent for someone outside a require_admin route."""
+    platform_admin, rows = _standing(client, org_id, user_id)
+    return platform_admin or bool(rows and is_org_admin_role(str(rows[0].get("role") or "").strip().lower()))
+
+
 async def require_admin(
     current_user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],

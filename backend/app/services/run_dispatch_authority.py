@@ -50,21 +50,46 @@ def current_required_approvals(client: Any, org_id: str, run: dict[str, Any]) ->
 
     required, _roles = resolve_policy(client, org_id, str(run.get("workflow_id") or ""), "execute")
     definition = run.get("definition_snapshot") if isinstance(run.get("definition_snapshot"), dict) else {}
-    return int(required_approvals_for_definition(client, org_id, definition, max(int(required), 1)))
+    return int(required_approvals_for_definition(client, org_id, definition, max(int(required), 1), strict=True))
+
+
+def under_rules_now(client: Any, org_id: str, run: dict[str, Any]) -> dict[str, Any]:
+    """A run waiting for a decision, under the stricter of the rules it was opened with and the workspace's rules now.
+
+    Raises when today's rules can't be read: nobody decides under rules that aren't known.
+    """
+    from app.services.org_approval_rules import required_approvals_for_definition
+    from app.services.run_approver_rules import with_list_now
+    from app.workflows.policy import resolution_source, resolve_policy
+
+    policy = resolve_policy(client, org_id, str(run.get("workflow_id") or ""), "execute")
+    definition = run.get("definition_snapshot") if isinstance(run.get("definition_snapshot"), dict) else {}
+    now = int(required_approvals_for_definition(client, org_id, definition, max(int(policy[0]), 1), strict=True))
+    return {**with_list_now(run, policy[1], resolution_source(policy)), "required_approvals": max(int(run.get("required_approvals") or 1), now)}
+
+
+def _still_allowed(client: Any, org_id: str, run: dict[str, Any], roles: list[str]) -> list[str]:
+    """Of ``roles``, those whose approval of this run still counts. A run from before its list's source was kept is left as it was."""
+    from app.services.run_approver_rules import SOURCE_KEY, role_may_approve
+
+    if not isinstance(run.get("parameters"), dict) or SOURCE_KEY not in run["parameters"]:
+        return roles
+    run = under_rules_now(client, org_id, run)
+    return [role for role in roles if role_may_approve(run, role)]
 
 
 def current_dispatch_authority(client: Any, org_id: str, run_id: str) -> DispatchAuthority:
     from app.auth.org_role_permissions import load_org_settings
 
     try:
-        rows = (client.table("workflow_runs").select("workflow_id,definition_snapshot")
+        rows = (client.table("workflow_runs").select("workflow_id,definition_snapshot,required_approvals,approver_roles,parameters")
                 .eq("id", run_id).eq("org_id", org_id).limit(1).execute().data or [])
         if not rows:
             raise DispatchAuthorityUnresolved("run_missing")
         settings = load_org_settings(client, org_id)
         return DispatchAuthority(
             required_approvals=current_required_approvals(client, org_id, rows[0]),
-            capable_roles=capable_roles(settings),
+            capable_roles=_still_allowed(client, org_id, rows[0], capable_roles(settings)),
             role_settings=settings,
         )
     except DispatchAuthorityUnresolved:

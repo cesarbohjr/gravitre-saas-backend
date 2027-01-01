@@ -23,6 +23,7 @@ from app.services import run_approver_rules as rules
 from app.services.objective_review_eligibility import OBJECTIVE_RUN_MARKER
 from app.workflows import policy
 from app.workflows.constants import RUN_STATUS_AWAITING_APPROVAL, RUN_TYPE_EXECUTE
+from tests.support.approval_rules import rules_unchanged  # noqa: F401
 
 
 class _Reached(Exception):

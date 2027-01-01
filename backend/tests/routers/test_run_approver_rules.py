@@ -26,6 +26,7 @@ from app.workflows.constants import (
     RUN_STATUS_PENDING_APPROVAL,
     RUN_TYPE_EXECUTE,
 )
+from tests.support.approval_rules import rules_unchanged  # noqa: F401
 
 POLICY = {rules.SOURCE_KEY: rules.SOURCE_POLICY}
 UNCONFIGURED = {rules.SOURCE_KEY: rules.SOURCE_SAFE_DEFAULT}

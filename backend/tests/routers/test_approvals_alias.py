@@ -11,6 +11,7 @@ from app.auth.dependencies import get_current_user, get_environment_context, get
 from app.config import Settings, get_settings
 from app.main import app
 from app.routers import workflows as workflows_module
+from tests.support.approval_rules import rules_unchanged  # noqa: F401
 
 client = TestClient(app)
 

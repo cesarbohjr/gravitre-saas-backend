@@ -79,13 +79,17 @@ def registration_dependencies():
 class Query:
     def __init__(self, db, table, before_insert):
         self.db, self.table, self.before_insert = db, sql.Identifier(table), before_insert
-        self.operation, self.data, self.filters = "select", {}, []
+        self.operation, self.data, self.filters, self.nulls = "select", {}, [], []
 
     def select(self, *_): return self
     def order(self, *_a, **_kw): return self
     def limit(self, *_): return self
     def eq(self, col, val):
         self.filters.append((col, val))
+        return self
+    def is_(self, col, val):
+        assert val in (None, "null")
+        self.nulls.append(col)
         return self
     def insert(self, data):
         self.operation, self.data = "insert", data
@@ -105,14 +109,14 @@ class Query:
                 stmt = sql.SQL("UPDATE {} SET ").format(self.table) + sql.SQL(",").join(k+sql.SQL("=%s") for k in keys)
             else:
                 stmt = sql.SQL("SELECT to_jsonb(t.*) FROM {} t").format(self.table)
-            if self.filters:
+            if self.filters or self.nulls:
                 # PostgREST-style JSON paths (a->b->>c) compare the text at that path.
                 def where(col):
                     if "->" not in col:
                         return sql.Identifier(col)+sql.SQL("=%s")
                     root, *path = col.replace("->>", "->").split("->")
                     return sql.Identifier(root)+sql.SQL(" #>> ")+sql.Literal(path)+sql.SQL("=%s")
-                stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(where(k) for k,_ in self.filters)
+                stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join([where(k) for k,_ in self.filters]+[sql.Identifier(k)+sql.SQL(" IS NULL") for k in self.nulls])
                 params.extend(v for _,v in self.filters)
             if self.operation == "update": stmt += sql.SQL(" RETURNING to_jsonb({}.*)").format(self.table)
         try:
@@ -287,7 +291,7 @@ def _goal_binding(monkeypatch,tmp_path,mode,steps):
             "app.workflows.definition_resolver.resolve_executable_definition":lambda _c,_o,_w,v,_e:v,
             "app.services.vertical_workflow_helper.enrich_vertical_workflow_parameters":lambda *_a,**_k:{},
             "app.services.work_loop_links.resolve_run_links":lambda *_a,**_k:(None,None),
-            "app.services.org_approval_rules.required_approvals_for_definition":lambda *_:1,
+            "app.services.org_approval_rules.required_approvals_for_definition":lambda *_, **_k:1,
             "app.services.workflow_approval_scope.persist_run_approval_scope":lambda *_:None,
             "app.services.approval_record_service.sync_workflow_pending_approval":lambda *_a,**_k:None,
             "app.services.notification_emitter.emit_notification":lambda *_a,**_k:None,
@@ -383,6 +387,7 @@ def _accept_observed_step(monkeypatch, db, client, target):
     reviewer, member = str(uuid4()), str(uuid4())
     db.execute("CREATE TABLE organization_members(org_id uuid, user_id uuid, role text)")
     db.execute("CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text, UNIQUE(run_id,approver_id))")
+    db.execute("CREATE TABLE approval_policies(id uuid, org_id uuid, workflow_id uuid, run_types text[], required_approvals int, approver_roles text[])")
     # The claim itself is the atomic database function (source-only migration, disposable cluster).
     from tests.db.test_objective_reviewer_eligibility_pg import ATOMIC_CLAIM, _rpc
     db.execute("ALTER TABLE organizations ADD COLUMN settings jsonb")

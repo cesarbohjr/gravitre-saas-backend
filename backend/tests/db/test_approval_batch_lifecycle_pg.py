@@ -32,7 +32,8 @@ SCHEMA = (
     """CREATE SCHEMA IF NOT EXISTS auth;
     CREATE TABLE auth.users(id uuid PRIMARY KEY);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid';
-    CREATE TABLE public.organizations(id uuid PRIMARY KEY);
+    CREATE TABLE public.organizations(id uuid PRIMARY KEY, settings jsonb);
+    CREATE TABLE public.approval_policies(id uuid, org_id uuid, workflow_id uuid, run_types text[], required_approvals int, approver_roles text[]);
     CREATE TABLE public.organization_members(org_id uuid, user_id uuid, role text);
     CREATE TABLE public.workflow_runs(id uuid PRIMARY KEY);
     CREATE FUNCTION public.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS
@@ -64,6 +65,11 @@ class _PgQuery:
 
     def in_(self, col, vals):
         self.filters.append((sql.SQL("{}::text = ANY(%s)").format(sql.Identifier(col)), [str(v) for v in vals]))
+        return self
+
+    def is_(self, col, val):
+        assert val in (None, "null")
+        self.filters.append((sql.SQL("({} IS NULL) = %s").format(sql.Identifier(col)), True))
         return self
 
     def order(self, col, desc=False):

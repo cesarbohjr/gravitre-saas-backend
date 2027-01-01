@@ -15,6 +15,9 @@ This module adds the run's approver list:
   (``/resume`` and each approved batch item) the requester may consent to read-only work continuing
   but never approves a gate that releases a write (owner, #638 7682337319).
 
+The list is also checked as the workspace's policy has it now (``under_rules_now``): one removed since the run was opened still
+applies, and one added or narrowed since applies too.
+
 Where the snapshot came from is recorded when the run is opened, as ``parameters._approver_roles_source``
 (``policy`` or ``safe_default``), by ``create_execute_run`` only, on every new run (Nexus F3). A value in caller parameters is dropped.
 A run without the record, or whose snapshot is not exactly the safe default, is treated as configured,
@@ -30,6 +33,7 @@ SOURCE_KEY = "_approver_roles_source"
 SOURCE_POLICY = "policy"
 SOURCE_SAFE_DEFAULT = "safe_default"
 SOURCES = frozenset({SOURCE_POLICY, SOURCE_SAFE_DEFAULT})
+NOW_KEY = "_approver_rules_now"  # On the copy of a run being decided. Never stored.
 
 DENIED_CODE = "approver_role_not_selected"
 DENIED_MESSAGE = "Your role is not one of the roles allowed to approve this run."
@@ -67,9 +71,25 @@ def role_may_approve(run: dict[str, Any], role: str | None) -> bool:
     """The role rule alone. The caller has already checked membership and ``approve_writes``."""
     if not str(role or "").strip():
         return False
+    now = run.get(NOW_KEY)
+    if isinstance(now, dict) and not role_may_approve(now, role):
+        return False
     if not list_configured(run):
         return True
     return role_satisfies(role, selected_roles(run))
+
+
+def role_may_reject(run: dict[str, Any], role: str | None) -> bool:
+    """Stopping a run is asked of less than letting it go on: a role on its first list or on today's, or an owner or admin.
+    Otherwise a run whose two lists have no role in common could be neither approved nor stopped."""
+    now = run.get(NOW_KEY)
+    return (str(role or "").strip().lower() in {"owner", "admin"} or role_may_approve({**run, NOW_KEY: None}, role)
+            or (isinstance(now, dict) and role_may_approve(now, role)))
+
+
+def with_list_now(run: dict[str, Any], approver_roles: Any, source: str | None) -> dict[str, Any]:
+    """``run`` with the approver list its workspace's policy has now, for ``role_may_approve`` to check as well."""
+    return {**run, NOW_KEY: {"approver_roles": list(approver_roles or []), "parameters": {SOURCE_KEY: source}}}
 
 
 def denied_detail() -> dict[str, str]:

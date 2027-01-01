@@ -73,3 +73,28 @@ def test_a_run_keeps_its_agents_settings_from_the_moment_it_is_created():
             assert "permission denied" in pg.psql(f"SET ROLE {role}; SELECT public.copy_workflow_run_agents('{_id(40)}', '{_id(1)}', '{{}}');", check=False).stderr
         pg.psql(f"DELETE FROM public.workflow_runs WHERE id = '{_id(40)}';")
         assert _names(pg, 40) == []
+
+
+def test_a_run_keeps_the_workspaces_approval_rules_from_when_it_started():
+    """Removing a rule while the run waits leaves the run's own copy as it was. A run already open gets the rules as they are."""
+    later = (MIGRATIONS / "20261230240000_runs_keep_their_approval_rules.sql").read_text()
+    steps = {"steps": [{"type": "agent", "config": {"agentId": _id(11)}}]}
+    with pg_cluster() as pg:
+        pg.psql(BASE + "ALTER TABLE public.organizations ADD COLUMN settings jsonb DEFAULT '{}';"
+                "CREATE TABLE public.hitl_policies (id uuid DEFAULT gen_random_uuid(), org_id uuid, name text, enabled boolean, action_kinds text[], created_at timestamptz DEFAULT now());"
+                f"INSERT INTO public.organizations VALUES ('{_id(1)}', '{{\"approvalRules\": {{\"twoApprovalsHighRisk\": true}}, \"other\": 1}}'), ('{_id(2)}', '{{}}');"
+                f"INSERT INTO public.agents (id, org_id, name) VALUES ('{_id(11)}', '{_id(1)}', 'a');"
+                f"INSERT INTO public.hitl_policies (org_id, name, enabled) VALUES ('{_id(1)}', 'ours', true), ('{_id(1)}', 'off', false), ('{_id(2)}', 'theirs', true);")
+        pg.psql(MIGRATION + _run(50, steps) + _run(51, steps))
+        pg.psql(f"UPDATE public.workflow_runs SET status = 'completed' WHERE id = '{_id(51)}';")
+        pg.psql(later + later + _run(52, steps))
+        pg.psql("DELETE FROM public.hitl_policies; UPDATE public.organizations SET settings = '{}';"
+                f"SELECT public.copy_workflow_run_agents('{_id(52)}', '{_id(1)}', '{json.dumps(steps)}');")
+
+        def kept(n: int):
+            return json.loads(pg.value(f"SELECT coalesce(approval, 'null') FROM public.workflow_run_agents WHERE run_id = '{_id(n)}';"))
+
+        for run in (50, 52):
+            assert kept(run)["rules"] == {"twoApprovalsHighRisk": True} and [p["name"] for p in kept(run)["policies"]] == ["ours"]
+        assert kept(51) is None  # Finished before: nothing left to hold it to.
+        assert "permission denied" in pg.psql(f"SET ROLE authenticated; SELECT public.approval_rules_of('{_id(1)}');", check=False).stderr

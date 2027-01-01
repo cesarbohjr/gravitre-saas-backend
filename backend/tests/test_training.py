@@ -139,7 +139,7 @@ def test_instructions_crud(_mock_list, mock_create):
     sb.table.return_value = table
     mock_create.return_value = sb
 
-    authenticate()
+    authenticate(as_admin=True)
     list_response = client.get("/api/training/instructions")
     assert list_response.status_code == 200
 
@@ -160,7 +160,7 @@ def test_create_guardrail_for_a_department(mock_create):
     sb.table.return_value = table
     mock_create.return_value = sb
 
-    authenticate()
+    authenticate(as_admin=True)
     response = client.post(
         "/api/training/instructions",
         json={"name": "Floor", "content": "Never discount.", "kind": "guardrail", "department": "sales", "is_active": False},
@@ -183,7 +183,7 @@ def test_create_falls_back_until_scope_columns_exist(mock_create):
     sb.table.return_value = table
     mock_create.return_value = sb
 
-    authenticate()
+    authenticate(as_admin=True)
     response = client.post("/api/training/instructions", json={"name": "Tone", "content": "Be brief."})
     assert response.status_code == 201
     assert "kind" not in table.insert.call_args_list[1].args[0]

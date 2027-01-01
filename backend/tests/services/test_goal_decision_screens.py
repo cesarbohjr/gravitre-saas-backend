@@ -8,6 +8,7 @@ from app.services import objective_review_eligibility as rules
 from app.services import run_approver_rules
 from app.services.objective_progress_read import _confirmed_input
 from app.workflows.repository import get_run_rejection
+from tests.support.approval_rules import rules_unchanged  # noqa: F401
 
 ORG, REQUESTER, REVIEWER, MEMBER, OUTSIDER = "org", "requester", "reviewer", "member", "outsider"
 WRITE = "freshservice.tickets.update_status"

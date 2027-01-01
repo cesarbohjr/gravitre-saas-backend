@@ -23,7 +23,7 @@ class AgentSettingsUnknown(ValueError):
 
 
 def _read(client: Any, org_id: str, run_id: str) -> dict[str, Any] | None:
-    rows = (client.table("workflow_run_agents").select("agents,instructions").eq("org_id", org_id).eq("run_id", run_id).limit(1).execute().data)
+    rows = (client.table("workflow_run_agents").select("agents,instructions,approval").eq("org_id", org_id).eq("run_id", run_id).limit(1).execute().data)
     row = rows[0] if isinstance(rows, list) and rows else None
     return row if isinstance(row, dict) and isinstance(row.get("agents"), dict) else None
 
@@ -113,6 +113,13 @@ def settings_then(org_id: Any, agent_id: Any) -> dict[str, Any] | None:
 def permissions_at_start(org_id: Any, agent_id: Any) -> list[dict[str, Any]] | None:
     then = settings_then(org_id, agent_id)
     return None if then is None else [{**row, "org_id": org_id, "agent_id": agent_id} for row in then.get("tool_permissions") or []]
+
+
+def approval_at_start(org_id: Any) -> dict[str, Any] | None:
+    """The workspace's approval rules and policies when the run being worked on started. None outside such a run."""
+    around = _bound.get()
+    kept = around["saved"].get("approval") if around and around["org_id"] == str(org_id) else None
+    return kept if isinstance(kept, dict) else None
 
 
 def knowledge_at_start(then: dict[str, Any], rows_now: list[dict[str, Any]]) -> list[dict[str, Any]]:
