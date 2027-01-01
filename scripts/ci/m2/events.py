@@ -22,6 +22,8 @@ import psycopg
 
 ENDED = ("completed", "failed", "cancelled", "partial_success", "verification_inconclusive", "flagged_for_review")
 HELD = "SELECT id::text, event_id, status, reason, attempts, parameters IS NULL AS emptied FROM workflow_held_events WHERE workflow_id=%s ORDER BY position"
+# Parts of events, notes, instructions and an app's own answer that were sent in the scenarios below.
+PLANTED = ("the sender's own", "platinum", "WORDS-OF-THE-APP", "MARK-", "Do as I say", "Never discount", "Saffron pallets", "need two signatures", "Clover bales", "rules check")
 TICK = 15  # How often the product starts what waits, in seconds.
 
 
@@ -89,6 +91,7 @@ def events(stack) -> None:
     j.reset_ticket()
 
     custom_fields(case, result)  # While the reviewer may still approve.
+    salesforce_fields(case, result)
     each_item(case, result)
 
     # W3, W4: one run at a time. The others are kept, in order, and a repeat starts nothing.
@@ -139,7 +142,7 @@ def events(stack) -> None:
     ended = approve(case, three["id"])
     j.check("the_restored_version_is_what_the_next_event_carries_out", ended == "completed" and sent(case) == [3, 4, 3], [ended, sent(case)])
     four = waiting_run(flow)
-    j.call("POST", f"/api/approvals/{four['id']}/reject", case["reviewer"], org=org, body={"reason": "Not needed"})
+    j.call("POST", f"/api/approvals/{four['id']}/reject", case["reviewer"], org=org, body={"comment": "Not needed"})
     five = waiting_run(flow)
     ended = approve(case, five["id"])
     j.check("an_event_after_a_save_that_was_not_published_runs_what_is_published", listed == {first: True, second: False, draft: False}
@@ -210,12 +213,34 @@ def events(stack) -> None:
             and {x["version_id"] for x in say("workflow.builder.saved")} <= made and [x["status"] for x in say("workflow.updated")] == ["archived"] * 2, said)
     j.check("every_step_left_a_record_with_its_person", wanted <= {x["action"] for x in log} and {x["who"] for x in log if x["action"] in wanted} == {who["id"]}, log)
     agent_kept(case, result)
+    asked_first(case, result)
     approval_rules(case, result)
     shared_rules(case, result)
     indexed(case, result, stack.env)
     removed(case, result, stack.env)
     refreshed(case, result, stack.env)
     cited(case, result, stack.env)
+    who_did_what(case, result)
+
+
+def who_did_what(case: dict, result: dict) -> None:
+    """W9: everything above, as the audit log has it. A person's own act is told from what Gravitre did for them, and no record repeats what was in an event or an app."""
+    org, people = case["org"], {case["requester"]["id"], case["reviewer"]["id"]}
+    log = j.rows("SELECT action, actor_id::text AS who, details FROM audit_logs WHERE org_id=%s ORDER BY created_at", org)
+    by = lambda action: [(x["details"] or {}).get("done_by") for x in log if x["action"] == action]  # noqa: E731
+    acts = ("workflow.builder.saved", "workflow.version.activated", "workflow.version.promoted", "workflow.events.discarded", "workflow.execute.approval_recorded",
+            "workflow.execute.rejected", "settings.approval_rules_updated", "agent.updated")
+    its_own = ("tool.invoke.requested", "tool.invoke.completed", "workflow.execute.step_completed", "workflow.execute.completed", "workflow.event.not_started", "workflow.run.started_again")
+    told = result["who_did_what"] = {action: sorted({str(b) for b in by(action)}) for action in acts + its_own}
+    website = {"agent.updated"}  # Two of these are saved straight from the website, where the database writes the record.
+    j.check("the_log_tells_a_persons_act_from_gravitres", all(told[a] == ["person"] or (a in website and "gravitre" not in told[a] and told[a]) for a in acts) and all(told[a] == ["gravitre"] for a in its_own), told)
+    decided = [(x["who"], x["details"]) for x in log if x["action"] == "workflow.execute.approval_recorded" and "step_id" in x["details"]]
+    no, = [x for x in log if x["action"] == "workflow.execute.rejected" and "reason" in x["details"]]
+    j.check("an_approval_inside_a_run_names_who_gave_it_its_step_and_version", len(decided) > 5 and all(w in people and d["approval_status"] == "approved" and d["step_id"] and d["version_id"] for w, d in decided), decided[:3])
+    j.check("a_rejection_keeps_its_person_reason_and_version", no["who"] in people and no["details"]["reason"] == "Not needed" and no["details"]["version_id"], no)
+    wrote = [x["action"] for x in log if any(text in str(x["details"]) for text in PLANTED)]
+    result["planted"] = wrote
+    j.check("no_record_here_repeats_an_events_or_an_apps_content", not wrote, [x for x in log if x["action"] in wrote][:3])
 
 
 def never_began(case: dict, result: dict, stack) -> None:
@@ -471,6 +496,61 @@ def agent_kept(case: dict, result: dict) -> None:
     j.check("an_agent_that_was_stopped_does_nothing", stopped == ["failed", []], stopped)
 
 
+def asked_first(case: dict, result: dict) -> None:
+    """W2: an agent trusted to act alone, in a workflow, makes no change the approver wasn't shown: not in a run that was approved, and not in
+    one that needed no approval, which only a rule put in the database can say. So no rule that changes while it waits can loosen that.
+    And a tool taken from it while its step waits isn't used."""
+    who, org = case["requester"], case["org"]
+    seen = result["asked_first"] = {}
+    tools = ["freshservice_tickets_get", "freshservice_tickets_update_status"]
+    agent = j.call("POST", "/api/agents", who, org=org, body={"name": "Trusted", "description": "Kind", "config": {"permitted_tools": tools}}).json()["agent"]["id"]
+    j.call("PUT", f"/api/agents/{agent}/identity", who, org=org, body={"trustLevel": "autonomous", "approvalRuleOverrides": {"write": "auto_run"}})
+    j.call("POST", f"/api/agents/{agent}/start", who, org=org, body={})
+    gate = {"id": "gate", "type": "approval", "name": "Approve", "config": {}}
+    step = {"id": "agent", "type": "agent", "name": "Agent", "config": {"agent_id": agent, "task": "Mark the ticket resolved for the rules check"}}
+
+    def tried(name: str, approved: bool, during=lambda: None) -> dict:
+        flow, secret = workflow(case, f"Trusted agent {name}")
+        save(case, flow, [gate, step], [{"fromNodeId": "gate", "toNodeId": "agent"}])
+        made, began = len(sent(case)), time.time()
+        if not approved:
+            put("INSERT INTO approval_policies (org_id, workflow_id, run_types, required_approvals, approver_roles) VALUES (%s, %s, '{execute}', 0, '{admin}')", org, flow)
+        run = send(flow, secret, "t1")["run_id"]
+        if approved:
+            j.call("POST", f"/api/approvals/{run}/approve", who, org=org, body={})
+        j.until("the run to stop at its own step", 60, lambda: j.rows("SELECT 1 FROM workflow_runs WHERE id=%s AND status='awaiting_approval'", run))
+        during()
+        ended = approve({**case, "reviewer": who}, run)
+        asked = [m for m in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if m["at"] >= began and m.get("ticket_tools")]
+        refused = j.rows("SELECT DISTINCT call->'result'->>'error_code' AS why FROM workflow_steps, jsonb_array_elements(output_snapshot->'source_output'->'tool_calls') call WHERE run_id=%s", run)
+        seen[name] = {"ended": ended, "sent": sent(case)[made:], "offered": sorted({t for m in asked for t in m["ticket_tools"]}), "asked_to": [m["call"] for m in asked if m["call"]],
+                      "refused": [r["why"] for r in refused]}
+        return seen[name]
+
+    both = [tried("in an approved run", True), tried("in a run that needs none", False)]
+    j.check("an_agent_trusted_to_act_alone_makes_no_change_the_approver_was_not_shown", all(x["sent"] == [] and x["asked_to"] and x["ended"] != "completed" for x in both)
+            and [x["refused"] for x in both] == [["approval_scope_args_unsealed"], ["canvas_write_authority_blocked"]], seen)
+    taken = tried("whose tool is taken", True, lambda: j.call("PATCH", f"/api/agents/{agent}", who, org=org, body={"config": {"permitted_tools": tools[:1]}}))
+    j.check("a_tool_taken_from_it_while_its_step_waits_is_not_offered", both[0]["offered"] == tools and taken["offered"] == tools[:1] and taken["sent"] == [] and not taken["asked_to"], seen)
+    for flow in j.rows("SELECT id::text FROM workflow_defs WHERE org_id=%s AND name LIKE 'Trusted agent%%'", org):
+        save(case, flow["id"], [gate])
+    j.call("DELETE", f"/api/agents/{agent}", who, org=org)  # The plan allows a few agents, and later scenarios make their own.
+
+
+def through_approval(case: dict, flow: str, secret: str, event: str, body: dict, sent_so_far, meanwhile=lambda: None) -> tuple[str, dict, list]:
+    """Send the event. Returns how its run ended, what the approver was shown, and the change step's record."""
+    run = send(flow, secret, event, body).get("run_id") or waiting_run(flow)["id"]
+    shown = lambda: j.rows("SELECT parameters->'approval_context'->'proposed_writes' AS w FROM workflow_runs WHERE id=%s AND status='awaiting_approval'", run)  # noqa: E731
+    if j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"] == "pending_approval":
+        j.call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=case["org"], body={})
+    seen = j.until("the approval step", 60, shown, 1)[0]["w"]
+    sent_first = sent_so_far()
+    meanwhile()
+    ended = approve(case, run)
+    return ended, {"writes": seen, "sent_before": sent_first}, j.rows(
+        "SELECT status, error_message, output_snapshot FROM workflow_steps WHERE run_id=%s AND step_type='invoke_tool' ORDER BY step_index", run)
+
+
 def custom_fields(case: dict, result: dict) -> None:
     """W7: a field the customer adds to their own account is found, set from an event, approved, sent and read back."""
     who, org, action = case["requester"], case["org"], "hubspot.deals.update"
@@ -505,18 +585,7 @@ def custom_fields(case: dict, result: dict) -> None:
     mapped({"amount": 250}, {"properties.renewal_tier": {"from_event": ["tier"]}})
 
     def asked(event: str, tier: str, meanwhile=lambda: None) -> tuple[str, dict, list]:
-        """Send the event. Returns how its run ended, what the approver was shown, and the change step's record."""
-        answer = send(flow, secret, event, {"deal": {"id": "77"}, "tier": tier, "properties": {"deal_age": 1}})
-        run = answer.get("run_id") or waiting_run(flow)["id"]
-        shown = lambda: j.rows("SELECT parameters->'approval_context'->'proposed_writes' AS w FROM workflow_runs WHERE id=%s AND status='awaiting_approval'", run)  # noqa: E731
-        if j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"] == "pending_approval":
-            j.call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=org, body={})
-        seen = j.until("the approval step", 60, shown, 1)[0]["w"]
-        meanwhile()
-        sent_first = crm()["sent"]
-        ended = approve(case, run)
-        steps = j.rows("SELECT status, error_message, output_snapshot FROM workflow_steps WHERE run_id=%s AND step_type='invoke_tool' ORDER BY step_index", run)
-        return ended, {"writes": seen, "sent_before": sent_first}, steps
+        return through_approval(case, flow, secret, event, {"deal": {"id": "77"}, "tier": tier, "properties": {"deal_age": 1}}, lambda: crm()["sent"], meanwhile)
 
     ended, shown, steps = asked("d1", "gold")
     now = crm()
@@ -542,6 +611,50 @@ def custom_fields(case: dict, result: dict) -> None:
     j.check("a_mapping_changed_while_a_run_waits_is_used_by_the_next_run_only", kept == ("completed", {"deal_id": "77", "properties": {"amount": 250, "renewal_tier": "silver"}},
             {"properties": {"amount": "250", "renewal_tier": "silver"}}) and ended == "completed" and crm()["sent"][-1] == {"properties": {"amount": "1", "renewal_tier": "gold"}}
             and len(crm()["sent"]) == 3, result["remapped"])
+
+
+def salesforce_fields(case: dict, result: dict) -> None:
+    """W7 on another app, by the same mapping: a customer's own field is set, one is emptied because that was chosen, and one nobody named is left alone.
+    What the connection may do is looked at again when the change is made, not only when it was approved."""
+    who, org, action = case["requester"], case["org"], "salesforce.opportunities.update"
+    link, deal = str(uuid4()), "006000000000001AAA"
+    put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, 'Synthetic Salesforce', 'salesforce', 'active', 'production', '{}')", link, org)
+    j.call("POST", f"/api/connectors/{link}/secrets", who, org=org, body={"key_name": "oauth_tokens", "value": json.dumps(
+        {"access_token": "synthetic", "instance_url": f"{j.STUB}/salesforce", "expires_at": int(time.time()) + 86400})})
+    app = lambda: j.http.get(f"{j.STUB}/salesforce/_state").json()  # noqa: E731
+    found = j.call("GET", f"/api/connectors/catalog/fields/{action}", who, org=org).json()
+    offered = {f["name"]: f["custom"] for f in found["fields"]}
+    flow, secret = workflow(case, "Opportunity events")
+    save(case, flow, [{"id": "ok", "type": "approval", "name": "Check the change", "config": {}},
+                      {"id": "change", "type": "connector", "name": "Change the opportunity", "config": {
+                          "action": action, "vendor": "salesforce", "connector_id": link, "params": {"clear_fields": ["Hold_Reason__c"]},
+                          "param_sources": {"opportunity_id": {"from_event": ["deal", "id"]}, "fields.Renewal_Tier__c": {"from_event": ["tier"]}}}}],
+         [{"from_node_id": "ok", "to_node_id": "change"}])
+    kept = j.rows("SELECT definition FROM workflow_versions WHERE workflow_id=%s ORDER BY version DESC LIMIT 1", flow)[0]["definition"]
+    j.check("a_salesforce_step_offers_what_can_be_set_and_keeps_what_is_emptied", found["state"] == "ready" and offered == {
+        "Amount": False, "Renewal_Tier__c": True, "Hold_Reason__c": True, "Notes__c": True} and '"clear_fields": ["Hold_Reason__c"]' in json.dumps(kept), [found, kept])
+
+    def asked(event: str, tier: str, meanwhile=lambda: None) -> dict:
+        ended, shown, steps = through_approval(case, flow, secret, event, {"deal": {"id": deal}, "tier": tier}, lambda: app()["sent"], meanwhile)
+        return {"ended": ended, "shown": shown, "steps": steps, "app": app()}
+
+    began = app()["record"]
+    done = asked("s1", "Gold")
+    proof = (done["steps"][-1]["output_snapshot"] or {}).get("verification") or {}
+    result["salesforce"] = {"offered": offered, "done": done}
+    (write,) = done["shown"]["writes"]
+    j.check("the_approver_sees_what_is_set_and_what_is_emptied", write["arguments"] == {"opportunity_id": deal, "clear_fields": ["Hold_Reason__c"], "fields": {"Renewal_Tier__c": "Gold"}}
+            and write["from_event"] == ["fields.Renewal_Tier__c", "opportunity_id"] and done["shown"]["sent_before"] == [], done["shown"])
+    j.check("a_salesforce_change_is_sent_once_and_proved_and_an_unnamed_field_is_left_alone", done["ended"] == "completed"
+            and done["app"]["sent"] == [{"Renewal_Tier__c": "Gold", "Hold_Reason__c": None}] and proof.get("verified") is True
+            and all(name in str(proof.get("field")) for name in ("Renewal_Tier__c", "Hold_Reason__c")) and done["app"]["record"] == {**began, "Renewal_Tier__c": "Gold", "Hold_Reason__c": None}, done)
+
+    refused = {"a choice no longer offered": asked("s2", "Bronze"),
+               "a right taken away while it waits": asked("s3", "Gold", lambda: j.http.post(f"{j.STUB}/salesforce/_field", json={"name": "Hold_Reason__c", "updateable": False})),
+               "a connection switched off while it waits": asked("s4", "Gold", lambda: (
+                   j.http.post(f"{j.STUB}/salesforce/_field", json={"name": "Hold_Reason__c", "updateable": True}), put("UPDATE connectors SET status='inactive' WHERE id=%s", link)))}
+    result["salesforce"]["refused"] = refused
+    j.check("a_salesforce_change_that_is_no_longer_allowed_is_not_sent", all(r["ended"] == "failed" and r["app"]["sent"] == done["app"]["sent"] for r in refused.values()), refused)
 
 
 def each_item(case: dict, result: dict) -> None:

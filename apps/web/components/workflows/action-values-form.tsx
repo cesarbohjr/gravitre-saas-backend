@@ -105,14 +105,14 @@ function TypedValue({ id, input, value, onChange }: {
   )
 }
 
-function ValueRow({ input, value, earlier, inLoop, onChange, onRemove }: {
-  input: ActionInput; value: ActionValue | undefined; earlier: EarlierStep[]; inLoop: boolean
+function ValueRow({ input, value, earlier, inLoop, canEmpty = false, onChange, onRemove }: {
+  input: ActionInput; value: ActionValue | undefined; earlier: EarlierStep[]; inLoop: boolean; canEmpty?: boolean
   onChange: (next: ActionValue | undefined) => void; onRemove?: () => void
 }) {
   const id = useId()
   const source: ValueSource = value?.source ?? "typed"
   const choose = (next: ValueSource) =>
-    onChange(next === "typed" ? undefined : next === "step" ? { source: "step", stepId: earlier[0]?.id ?? "", path: "" } : { source: next, path: "" })
+    onChange(next === "typed" ? undefined : next === "step" ? { source: "step", stepId: earlier[0]?.id ?? "", path: "" } : next === "clear" ? { source: "clear" } : { source: next, path: "" })
   return (
     <div data-action-value={input.key}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -139,11 +139,13 @@ function ValueRow({ input, value, earlier, inLoop, onChange, onRemove }: {
             <option value="step" disabled={!earlier.length}>From an earlier step</option>
             <option value="event">From the event that starts the run</option>
             {(inLoop || source === "item") && <option value="item">From the item the loop is at</option>}
+            {(canEmpty || source === "clear") && <option value="clear">Empty this field</option>}
           </select>
           {source === "typed" && (
             <TypedValue key={input.key} id={id} input={input} value={value?.value}
               onChange={(next) => onChange(next === undefined ? undefined : { source: "typed", value: next })} />
           )}
+          {source === "clear" && <p className={HELP}>Whatever the record holds here is removed.</p>}
           {source === "step" && (
             <select aria-label={`Step that gives ${input.label}`} className={CONTROL} value={value?.stepId ?? ""}
               onChange={(e) => onChange({ source: "step", stepId: e.target.value, path: value?.path ?? "" })}>
@@ -224,7 +226,7 @@ export function ActionValuesForm({ action, changesRecords, config, earlier, inLo
             return (
               <div key={name}>
                 <ValueRow input={field ? { ...recordInput(holder, field), key, label: label(field), required: needed.includes(name) } : { key, label: name, kind: "text", required: needed.includes(name) }}
-                  value={readValue(config, key)} earlier={earlier} inLoop={inLoop}
+                  value={readValue(config, key)} earlier={earlier} inLoop={inLoop} canEmpty={action.endsWith(".update")}
                   onChange={(next) => {
                     if (!next) setAdding((names) => [...new Set([...names, name])])
                     onChange(writeValue(config, key, next))

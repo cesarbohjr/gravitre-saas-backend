@@ -3,6 +3,8 @@ import React, { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { AuditTrail as AuditPage_ } from "@/components/settings/audit-trail"
+import { eventActor } from "@/components/settings/audit-model"
+import { summarizeAuditDetails } from "@/lib/audit-summary"
 import type { AuditListPayload, AuditSummaryPayload } from "@/lib/settings-api/audit"
 // Audit trail moved to Trust & Safety hub. Tests use the component directly (standalone mode).
 const AuditPage = () => <AuditPage_ standalone />
@@ -215,4 +217,13 @@ it("shows the empty state with a clear action when filters match nothing", () =>
   expect(container.textContent).toContain("No events match these filters.")
   act(() => button("Clear filters").click())
   expect(select("Outcome").value).toBe("all")
+})
+
+it("says when Gravitre did it for someone, and when a person did it", () => {
+  const log = { id: "1", action: "workflow.execute.completed", entity_type: "workflow_run", entity_id: "r", user_name: "Dana Whitfield", created_at: "2027-01-01T00:00:00Z" }
+  expect(eventActor({ ...log, details: { done_by: "gravitre", done_for: "u" } } as never)).toBe("Gravitre, for Dana Whitfield")
+  expect(eventActor({ ...log, user_name: null, details: { done_by: "gravitre" } } as never)).toBe("Gravitre")
+  expect(eventActor({ ...log, details: { done_by: "person" } } as never)).toBe("Dana Whitfield")
+  expect(eventActor({ ...log, details: {} } as never)).toBe("Dana Whitfield")
+  expect(JSON.stringify(summarizeAuditDetails({ done_by: "gravitre", done_for: "u", reason: "Not needed" }))).not.toMatch(/done|gravitre/i)
 })

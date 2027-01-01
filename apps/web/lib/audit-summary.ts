@@ -56,6 +56,10 @@ const ACTION_LABELS: Record<string, string> = {
   "workflow.executed": "Workflow run started",
   "workflow.run.completed": "Workflow run completed",
   "workflow.run.failed": "Workflow run failed",
+  "workflow.execute.pending_approval": "Workflow run waiting for approval",
+  "workflow.execute.approval_recorded": "Workflow approval decided",
+  "workflow.execute.approved": "Workflow run approved",
+  "workflow.execute.rejected": "Workflow run rejected",
   "workflow.event.not_started": "Workflow event couldn't start",
   "workflow.events.discarded": "Waiting workflow events discarded",
   "agent.created": "Agent created",
@@ -125,7 +129,7 @@ export function summarizeAuditDetails(
         : null
 
   const bullets: string[] = []
-  const skipKeys = new Set(["description", "message", "category"])
+  const skipKeys = new Set(["description", "message", "category", "done_by", "done_for"])
 
   for (const [key, value] of Object.entries(details)) {
     if (skipKeys.has(key)) continue

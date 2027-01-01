@@ -210,6 +210,7 @@ class Stack:
                **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("launch", "servers") else {}),
                **({"CONNECTOR_SECRETS_ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("events", "rollback-staging") else {}),  # So a webhook can have its secret.
                **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic",
+                   "SALESFORCE_CLIENT_ID": "synthetic", "SALESFORCE_CLIENT_SECRET": "synthetic",
                    # Off and on trial by default. On here only, to see a deletion in the app reach search.
                    "SOURCE_DELETION_PROPAGATION_ENABLED": "true", "SOURCE_PURGE_DRY_RUN": "false"} if sys.argv[1] == "events" else {}),
                # So an operator's notice comes in seconds. No address is set, so nothing is emailed.

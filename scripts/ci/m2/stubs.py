@@ -52,6 +52,16 @@ APPS: list[dict] = []
 CRM: dict = {"deals": {}, "sent_each": [], "fields": [{"name": "amount", "label": "Amount", "type": "number", "fieldType": "number", "hubspotDefined": True},
                         {"name": "deal_age", "label": "Deal age", "type": "number", "calculated": True, "hubspotDefined": False}],
              "deal": {"amount": "100", "deal_age": "4"}, "sent": [], "notes": [], "down": False}
+# One Salesforce opportunity. The customer added two of its fields; the last one is worked out by the app.
+DEAL = "006000000000001AAA"
+SALES: dict = {"sent": [], "record": {"Id": DEAL, "Name": "Acme renewal", "Amount": 100.0, "Renewal_Tier__c": None, "Hold_Reason__c": "Legal", "Notes__c": "Keep", "Score__c": 4.0},
+               "fields": [{"name": "Amount", "label": "Amount", "type": "currency", "custom": False, "createable": True, "updateable": True},
+                          {"name": "Renewal_Tier__c", "label": "Renewal tier", "type": "picklist", "custom": True, "createable": True, "updateable": True, "restrictedPicklist": True,
+                           "picklistValues": [{"value": "Gold", "label": "Gold", "active": True}, {"value": "Bronze", "label": "Bronze", "active": False}]},
+                          {"name": "Hold_Reason__c", "label": "Hold reason", "type": "string", "custom": True, "createable": True, "updateable": True},
+                          {"name": "Notes__c", "label": "Notes", "type": "string", "custom": True, "createable": True, "updateable": True},
+                          {"name": "Score__c", "label": "Score", "type": "double", "custom": True, "createable": False, "updateable": False, "calculated": True}]}
+SOBJECT = "/salesforce/services/data/v59.0/sobjects/Opportunity"
 
 
 def about(messages: list) -> str:
@@ -160,6 +170,8 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         return ("Because a change isn't made until someone approves it." if told else "I don't know what you mean."), None
     if re.fullmatch(r"yes[.!,]?", low):  # The product answers a yes to a question it asked. This one follows none.
         return "Nothing is waiting for a yes. What would you like to do?", None
+    if low.startswith("mark the ticket resolved for the rules check"):
+        return (None, {"name": "freshservice_tickets_update_status", "arguments": {"ticket_id": 4242, "status": 4}}) if "freshservice_tickets_update_status" in tools else ("I can't change tickets.", None)
     # The Play's own analysis step: it proposes nothing extra. The live path leaves the app's tools out when the app is down.
     if "freshservice_tickets_get" in tools or low.startswith("investigate why the ticket is stalled"):
         return "The ticket is close to its deadline.", None
@@ -199,6 +211,12 @@ class Model(BaseHTTPRequestHandler):
         if other := re.fullmatch(r"/hubspot/crm/v3/objects/deals/(8\d)", url.path):
             deal = CRM["deals"].get(other[1])
             return self.reply(200, {"id": other[1], "properties": deal}) if deal else self.reply(404, {"category": "OBJECT_NOT_FOUND"})
+        if url.path == "/salesforce/_state":
+            return self.reply(200, SALES)
+        if url.path == f"{SOBJECT}/describe":
+            return self.reply(200, {"name": "Opportunity", "fields": SALES["fields"]})
+        if url.path == f"{SOBJECT}/{DEAL}":  # Every field the connection may see, the empty ones as null.
+            return self.reply(200, SALES["record"])
         if kind := re.fullmatch(r"/hubspot/crm/v3/objects/(notes|emails)(?:/(\w+))?", url.path):
             # As the real one does: an archived record is only shown to who asks for archived ones, and a deleted one to nobody.
             if CRM["down"]:
@@ -216,9 +234,15 @@ class Model(BaseHTTPRequestHandler):
         if other := re.fullmatch(r"/hubspot/crm/v3/objects/deals/(8\d)", urlparse(self.path).path):
             CRM["sent_each"].append([other[1], body["properties"]])
             if other[1] not in CRM["deals"]:
-                return self.reply(404, {"category": "OBJECT_NOT_FOUND"})
+                return self.reply(404, {"category": "OBJECT_NOT_FOUND", "message": "WORDS-OF-THE-APP"})
             CRM["deals"][other[1]].update(body["properties"])
             return self.reply(200, {"id": other[1], "properties": CRM["deals"][other[1]]})
+        if urlparse(self.path).path == f"{SOBJECT}/{DEAL}":
+            SALES["sent"].append(body)
+            if not set(body) <= {f["name"] for f in SALES["fields"] if f["updateable"]}:
+                return self.reply(400, [{"errorCode": "INVALID_FIELD_FOR_INSERT_UPDATE"}])
+            SALES["record"].update(body)
+            return self.reply(204, b"")
         if urlparse(self.path).path != "/hubspot/crm/v3/objects/deals/77":
             return self.reply(404, {})
         CRM["sent"].append(body)
@@ -234,6 +258,9 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if self.path == "/hubspot/_field":  # An admin of the account adds a field.
             CRM["fields"].append(body)
+            return self.reply(200, {})
+        if self.path == "/salesforce/_field":  # An admin of the account changes what this connection may set.
+            next(f for f in SALES["fields"] if f["name"] == body["name"]).update(body)
             return self.reply(200, {})
         if self.path == "/hubspot/_note":  # Someone writes a note, or changes one.
             CRM["notes"] = [n for n in CRM["notes"] if n["id"] != body["id"]] + [body]

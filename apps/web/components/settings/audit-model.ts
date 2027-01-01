@@ -24,7 +24,14 @@ export function eventTitle(log: AuditEvent): string {
   return formatAuditActionLabel(log.action)
 }
 
+/** Who did it. What Gravitre did for someone, such as a run's steps, isn't put down as that person's own act. */
 export function eventActor(log: AuditEvent): string {
+  const person = personOf(log)
+  if (log.details?.done_by !== "gravitre") return person
+  return person === "System" ? "Gravitre" : `Gravitre, for ${person}`
+}
+
+function personOf(log: AuditEvent): string {
   const name = String(log.user_name ?? "").trim()
   if (name && !isUuid(name)) return name
   const email = String(log.user_email ?? "").trim()

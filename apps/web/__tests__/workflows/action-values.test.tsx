@@ -3,7 +3,7 @@ import { act, type ReactNode, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ActionValuesForm } from "@/components/workflows/action-values-form"
-import { actionInputs, fieldHolder, isUnfinished, missingValues, otherInputs, readValue, stepConnection, stepsBefore, withoutValues, writeValue } from "@/lib/workflows/action-values"
+import { actionInputs, chosenRecordFields, fieldHolder, isUnfinished, missingValues, otherInputs, readValue, stepConnection, stepsBefore, withoutValues, writeValue } from "@/lib/workflows/action-values"
 import { connectorConfigWithBind } from "@/lib/workflows/builder-connector-bind"
 
 const swr = vi.hoisted(() => ({ answer: {} as Record<string, unknown>, asked: [] as unknown[] }))
@@ -60,6 +60,21 @@ describe("what a step says it sends", () => {
     const config = writeValue(writeValue({}, "deal_id", { source: "item", path: "" }), "owner", { source: "item", path: "owner.id" })
     expect(config).toEqual({ param_sources: { deal_id: { from_item: [] }, owner: { from_item: ["owner", "id"] } } })
     expect([readValue(config, "owner"), isUnfinished(readValue(config, "deal_id"))]).toEqual([{ source: "item", path: "owner.id" }, false])
+  })
+
+  it("empties a field only when that is chosen, and says so in one place", () => {
+    const start = { params: { deal_id: "7", properties: { tier: "gold", note: "x" }, clear_fields: ["old"] } }
+    const config = writeValue(start, "properties.tier", { source: "clear" })
+    expect(config).toEqual({ params: { deal_id: "7", properties: { note: "x" }, clear_fields: ["old", "tier"] } })
+    expect([readValue(config, "properties.tier"), readValue(config, "properties.other")]).toEqual([{ source: "clear" }, undefined])
+    expect(chosenRecordFields(config, "properties")).toEqual(["note", "old", "tier"])
+    expect(otherInputs(config, actionInputs(ACTION, SCHEMA), "properties")).toEqual([])
+    expect(isUnfinished({ source: "clear" })).toBe(false)
+    // Given a value again, or removed: it isn't emptied any more.
+    const again = writeValue(writeValue(config, "properties.tier", { source: "typed", value: "silver" }), "properties.old", undefined)
+    expect(again).toEqual({ params: { deal_id: "7", properties: { note: "x", tier: "silver" } } })
+    // A Salesforce step that keeps its fields under the other name still shows them all.
+    expect(fieldHolder("salesforce.leads.update", { params: { properties: { A__c: 1 }, clear_fields: ["B__c"] } })).toBe("properties")
   })
 
   it("says what is still missing", () => {
@@ -126,6 +141,18 @@ describe("the form", () => {
     expect(saved).toEqual({ params: { deal_id: "77", properties: { renewal_tier: "gold" } } })
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="Remove Renewal tier (custom)"]')!.click())
     expect(saved).toEqual({ params: { deal_id: "77" } })
+  })
+
+  it("can empty a field of a record that exists, and not of one being made", () => {
+    const start = { params: { deal_id: "7", properties: { dealname: "Acme" } } }
+    show(start)
+    const name = [...host.querySelectorAll("select")].map((el) => el.getAttribute("aria-label")).find((l) => l?.startsWith("Where") && !l.includes("Deal ID"))!
+    enter(name, "clear")
+    expect(saved).toEqual({ params: { deal_id: "7", clear_fields: ["dealname"] } })
+    expect(host.textContent).toContain("Whatever the record holds here is removed.")
+    expect(host.textContent).not.toContain("Still needed")
+    show(start, "hubspot.deals.create")
+    expect([...host.querySelectorAll("option")].map((o) => o.textContent)).not.toContain("Empty this field")
   })
 
   it("takes a value from the event, and says someone has to approve it", () => {

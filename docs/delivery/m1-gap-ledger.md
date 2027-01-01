@@ -5897,7 +5897,7 @@ It stays on `development`. Its last build before the pause, `ae030038`, passed t
 | K3 | [Results follow each source's own permissions](https://docs.glean.com/connectors/connectors-power-glean), though [not for every connector](https://docs.glean.com/connectors/native/notion/about) | Two people with different access ask the same question | Partly. Workspace, department and agent rules apply. The provider's own permissions aren't read |
 | K4 | [Search by phrase, field, exclusion and date](https://docs.glean.com/user-guide/advanced/advanced-search-filter) | A labelled set of questions with the right document for each, including dates | **MET for its test** on `a91f6446`. See "Search, freshness and scores" below. By meaning, by words, by date, and now by exact phrase, `-word`, `title:` and `source:`. Meaning is a stand-in in the test, so quality with a real model isn't measured |
 | K5 | Answers cite their sources | Every citation opens the passage it came from | Partly. A passage found only by its words now keeps its document and source. Whether every citation opens its passage hasn't been scored |
-| K6 | Sync state is visible | Queued, indexing, searchable and failed are told apart | **MET for its test** on `a91f6446`: three pages were followed from queued to indexing to found, and a failed one was said to be left out. Counts are per source, not per page. The Knowledge sync list tells syncing, queued, indexing, indexed and partly failed apart, by each page's latest try. A failed page that never became a document and is then deleted at its source can stay listed, and so does any with deletion propagation off. A page archived after its newest version failed, then restored, can read as fine until it's indexed again. The sync history now says how many of each sync's pages are waiting or failed; its `status` still says "completed" once pages are read. A failed search now says so instead of "No matches found". Without embeddings, documents are found by their words, and Chat doesn't say that's all it did. Search by words misses two-letter words such as HR, languages written without spaces, and splits accented words |
+| K6 | Sync state is visible | Queued, indexing, searchable and failed are told apart | **MET for its test** on `a91f6446`: three pages were followed: two from queued to indexing to found, and one that failed, which was said to be left out and was never seen indexing. Counts are per source, not per page. The Knowledge sync list tells syncing, queued, indexing, indexed and partly failed apart, by each page's latest try. A failed page that never became a document and is then deleted at its source can stay listed, and so does any with deletion propagation off. A page archived after its newest version failed, then restored, can read as fine until it's indexed again. The sync history now says how many of each sync's pages are waiting or failed; its `status` still says "completed" once pages are read. A failed search now says so instead of "No matches found". Without embeddings, documents are found by their words, and Chat doesn't say that's all it did. Search by words finds two-letter words such as HR in titles, and in passages only when quoted; it misses languages written without spaces, and splits accented words |
 | K7 | Many sources | The sources each department test needs | Partly. Notion, Confluence, HubSpot notes and emails, solved Zendesk tickets and Workday HR policies |
 
 **Connectors and workflows (Core), against Workato**
@@ -5905,14 +5905,14 @@ It stays on `development`. Its last build before the pause, `ae030038`, passed t
 | # | Published behaviour | Matched synthetic test | Gravitre now |
 |---|---|---|---|
 | W1 | [Each save is a version; an old one can be restored](https://docs.workato.com/recipes/version-management.html) | Save twice, restore the first, compare what runs | **MET for its test** on `18fdd474`: after the restore the next event ran the first version and sent its value. The workflow page now lists versions, says what each changes, and can restore one; that page is tested with stand-in answers, the restore itself through the API |
-| W2 | [A paused job finishes with the version it began with](https://docs.workato.com/recipes/start-and-stop.html) | Save v2 while v1 waits for approval; v1's steps, fields and permissions don't change | **PARTLY MET; only the wording on permissions decides it.** Steps, values, a mapping changed during the wait and an agent's instructions all stayed as they were. Permissions are the stricter of then and now: an added tool isn't gained, one removed meanwhile is lost. And a workspace approval rule removed during the wait stops applying, which loosens what the run must pass. The test says permissions "don't change". Cesar or Algo decides whether both are acceptable; the criterion isn't changed here |
+| W2 | [A paused job finishes with the version it began with](https://docs.workato.com/recipes/start-and-stop.html) | Save v2 while v1 waits for approval; v1's steps, fields and permissions don't change | **PARTLY MET** when last scored, on `68048f0b`; the missing case is covered since and waits for its score (see "Waiting runs, audit and recovery"). Steps, values, a mapping changed during the wait and an agent's instructions all stayed as they were. Permissions are the stricter of then and now: an added tool isn't gained, one removed meanwhile is lost. On 2027-01-01 Cesar decided that a waiting run must meet the stricter of the approval rules it began with and the ones in force, so a rule removed during the wait still holds for it. Built in `68048f0b` |
 | W3 | Triggers run the published version | Save without publishing, then send the event | **MET for its test** on `18fdd474`: an event sent after a version was saved and not published ran the published one. Only the API can save without publishing; the builder publishes at once. Event triggers ran the last save, so restoring an older version left events on the newer one. They now run the published version and record it. An empty published version starts nothing; a version that can't be read starts nothing, and the sender is asked to retry. If versions exist but none is published in Production (or `default`, its old name), nothing starts: a save in Staging alone, or versions never activated. That's new for events and matches a manual run. (A version published only under `default` runs on events, but by hand or on a schedule it's still refused.) Before release, count the live event workflows it would stop. A workflow with no versions at all still runs its last save |
 | W4 | [Each event is handled once, in order, and polling catches up after a stop](https://docs.workato.com/recipes/triggers.html) | Send duplicates, and events while a run is waiting | Built after the M3 candidate. **MET for the test as written**: duplicates, order, a restart, a switched-off workflow and an admin's discard ran end to end. Polling that catches up after a stop isn't covered. One run of a workflow may be open at a time, running or waiting for approval. An event that arrives then is saved, with or without an id, and the sender gets a normal answer. Saved events start in the order they were saved, and the published version, policy, plan and accountable person are looked up at that moment. An event's run has one fixed id, so the database refuses a second run of it even if an answer was lost. An event isn't started, and is closed with its reason in the audit log, if by then the workflow is switched off, nothing is published for it, policy forbids it, or nobody is accountable for it. Any other failure is tried five times first, about half an hour in all, holding up the events behind it. The workflow page shows how many wait, and an admin can discard them. It needs migration `20261230200000`; without it, senders are asked to try again as before |
 | W5 | Loops over a list | A list of three gives three verified results | Missing. The step passed through once and said nothing. The builder no longer offers it, and one already in a workflow says it doesn't repeat yet |
-| W6 | [Up to three retries, by choice](https://docs.workato.com/recipes/best-practices-error-handling.html); [a rerun may duplicate records](https://docs.workato.com/recipes/rerun-job.html) | An uncertain write is looked up and never sent twice | An uncertain write is looked up and not repeated. If it can't be confirmed, it stays unknown |
+| W6 | [Up to three retries, by choice](https://docs.workato.com/recipes/best-practices-error-handling.html); [a rerun may duplicate records](https://docs.workato.com/recipes/rerun-job.html) | An uncertain write is looked up and never sent twice | **MET for its test** on `68048f0b` ([Voice to Web run](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53123454530): app timeout 39 of 39, recovery 22 of 22, access removed 35 of 35). An uncertain write is looked up and not repeated. If it can't be confirmed, it stays unknown. The test is one Freshservice action against a stand-in, and every lookup in it ended unknown. Its restart case needs `STALE_RUN_RECOVERY_ENABLED`, which is off by default; the test turns it on. Starting the workflow again from its page is a new run and can make the change again |
 | W7 | [Custom fields are read from the app](https://docs.workato.com/en/connectors/salesforce/troubleshoot-runtime.html) | Add a custom field, map it, write it, read it back | **MET for its test** on `18fdd474`, with one stand-in HubSpot deal and the mapping saved through the API. Built for HubSpot contacts, deals and new tickets, and Salesforce leads, accounts and opportunities (see "Custom fields and what an action sends"). Salesforce has unit tests only |
-| W8 | [Move from test to production, with optional review](https://docs.workato.com/features/environments/deployment.html) | Promote, then check who may and what changed | **MET for its test** on `18fdd474`: a viewer was refused, an admin promoted, the comparison showed the change (status 3 to 4), and Production kept its version until someone published. The changed version was saved and published in Staging, not run there, and no event ran in Production afterwards. Review before promoting is optional and nothing enforces a second person |
-| W9 | [A record of who changed what](https://docs.workato.com/features/activity-audit-log-reference.html) | Each step above leaves a record | **PARTLY MET** on `18fdd474`. Saving, restoring, promoting, changing the webhook, discarding, approving and rejecting name the person. An event closed by the server names the accountable person, who didn't act. Missing there: changing an agent's instructions left no record, and a save's record didn't say which version it made. Both are built and under review; then this row needs rescoring |
+| W8 | [Move from test to production, with optional review](https://docs.workato.com/features/environments/deployment.html) | Promote, then check who may and what changed | **MET for its test** on `18fdd474`: a viewer was refused, an admin promoted, the comparison showed the change (status 3 to 4), and Production kept its version until someone published. The changed version was saved and published in Staging, not run there, and no event ran in Production afterwards. There is no review step: copying and publishing are separate actions, and one admin can do both |
+| W9 | [A record of who changed what](https://docs.workato.com/features/activity-audit-log-reference.html) | Each step above leaves a record | **PARTLY MET** when last scored, on `68048f0b`: an approval at a step inside a run didn't say who gave it, and work Gravitre did by itself stood under a person's name. Both are changed since and wait for a score (see "Waiting runs, audit and recovery") |
 
 **Speed.** Where a vendor publishes a figure, it's the mark: K2's hours. Otherwise Gravitre's own limits apply. Side-by-side speed is NOT RUN.
 
@@ -5929,7 +5929,7 @@ AI code review 171 accepted the event and loop changes and rejected this section
 - During a step, an agent can hand a task to itself and to agents the workflow names. Any other is refused, because what it was when the run started isn't known.
 - Permission that ran out during the wait and was given again isn't used by that run. Tools a workspace adds from an outside tool server can still be offered, but using one needs permission then and now.
 - An event workflow with no saved version, whose steps are only on the canvas, now has them read when the event arrives, so they are what is checked, approved and kept with the run. One with a write therefore waits for approval at the start, as a published workflow does. Before, it stopped at the write, or finished if that branch wasn't taken. The workspace's step limit, its switch that turns connectors off and the two-approval rule now apply to it too.
-- Not covered: the workspace's own approval rules are read as they are now, so one removed during the wait no longer applies. What an agent has learned and remembers is read as it is now. On an older server after a rollback, waiting runs read today's settings again.
+- Since `68048f0b` the workspace's approval rules are kept too, and the run must meet the stricter of then and now. Not covered: what an agent has learned and remembers is read as it is now. On an older server after a rollback, waiting runs read today's settings again.
 
 **Going back to an older version with events waiting (W4).** A server from before this change doesn't know about events saved for a busy workflow, so they would never have started, in Production either, after their sender was told they were accepted. That includes the certified M3 build. `scripts/release/prepare_rollback.py` now counts them and isn't clear while any are left; with `--events-only` it leaves Staging alone, for an older server that already keeps Staging apart.
 
@@ -5962,7 +5962,7 @@ The five hosted checks passed on `f580be1a` (tree `b1a7ee22`): [static](https://
 
 **Hosted results, 2027-01-01.** On `96eb41a7` (tree `a9dfdf84`) four of the five checks passed: [saved events and rollback with Staging work](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53078547883), [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53078547947), [static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53078547878) and [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53078547811). The [complete backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53078547839) failed: 2 of 26,255 tests. Both were faults in the tests, not the product. One looked in the source for a call that this build moves off the event loop. The other timed the first turn of a fresh process, which takes 0.3 to 0.4 s even on a quiet machine, against a 0.4 s limit. That a busy machine caused the hosted failure is inferred; the log has no time in it. `b1c6d4bf` (tree `d869fee0`) corrects both after review 199, keeps the 0.4 s limit by taking one unmeasured turn first, and its [complete backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53082207083) passed. This is engineering evidence, not certification.
 
-A new case, `events` in `scripts/ci/m2/`, sends signed events to workflows over the product's own webhook and supplies evidence for W1 to W4, W8 and W9, with an agent's step for W2. `rollback-staging` now has saved events in it too. Both ran on one machine with a disposable database, a stand-in ticket system and a stand-in model: 17 of 17 and 26 of 26 checks. The hosted run passed since (53089709731). The ordinary `rollback` case hasn't run on this build; its pass stands for `c692a10e`. None of this is a live, capacity or release result, and M3's certified evidence isn't changed by them.
+A new case, `events` in `scripts/ci/m2/`, sends signed events to workflows over the product's own webhook and supplies evidence for W1 to W4, W8 and W9, with an agent's step for W2. `rollback-staging` now has saved events in it too. Both ran on one machine with a disposable database, a stand-in ticket system and a stand-in model: 17 of 17 and 26 of 26 checks. The hosted run of the 17 passed on `96eb41a7` (53078547883). The ordinary `rollback` case hasn't run on this build; its pass stands for `c692a10e`. None of this is a live, capacity or release result, and M3's certified evidence isn't changed by them.
 
 What they found, all fixed in this change:
 
@@ -6003,7 +6003,7 @@ Before, the builder's form for a connector step asked for values and didn't save
 Limits:
 
 - HubSpot companies and ticket changes, Freshservice custom fields and other apps aren't covered. A new deal can't be linked to a contact from the form.
-- A field can't be cleared: an empty value isn't sent for approval or compared.
+- Left empty means left alone. Since the batch of 2027-01-01 an update can also empty a field on purpose; see "Waiting runs, audit and recovery".
 - A bad choice on a built-in field such as a deal's stage, when only built-in fields change, is refused by the app and not before sending.
 - Outside an approved step, if the second read that compares fields fails, the record's existence is all that was confirmed.
 - After an uncertain send, a HubSpot deal change can only be settled by itself for the next-step field. Any other stays unknown.
@@ -6022,7 +6022,7 @@ Commits on `development`: `18fdd474d5518aa3846c3f511aa258d4bab91699` (tree `5491
 
 | Checks | `0c19e6a7` | `18fdd474` | `a91f6446` |
 |---|---|---|---|
-| Complete backend | [53089709694](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53089709694) **FAILED**: two tests, repaired in `18fdd474` | 53095501735 passed | 53099353579 passed |
+| Complete backend | [53089709694](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53089709694) **FAILED** in parts 3 and 4, repaired in `18fdd474` | 53095501735 passed | 53099353579 passed |
 | Events and rollback | 53089709731 passed, 21 and 26 checks | 53095501691 passed, 25 and 26 | 53099353607 passed, 30 and 26 |
 | Website | 53089709763 passed | 53095501756 passed | 53099353627 passed |
 | Static, startup, accessibility, Voice to Web | passed | 53095501723, 53095501727, 53095501744, 53095501707 passed | 53099353691, 53099353656, 53099353667, 53099353689 passed |
@@ -6033,10 +6033,90 @@ Commits on `development`: `18fdd474d5518aa3846c3f511aa258d4bab91699` (tree `5491
 - Search takes an exact phrase, `-word`, `title:` and `source:`, shows the words around a match, and says when a list isn't complete.
 - Pages waiting to be indexed and pages being indexed are told apart.
 
-**Scores.** An independent AI reviewer that wrote none of the code scored the rows above against the tests as written. They cover synthetic tests with stand-in apps. They aren't parity with either vendor, and aren't Algo's acceptance.
+**Scores.** An independent AI reviewer that wrote none of the code scored W1 to W4, W7 to W9, K4 and K6 against the tests as written. They cover synthetic tests with stand-in apps. They aren't parity with either vendor, and aren't Algo's acceptance.
 
 **How fair K4's questions are.** Fair for the exact rules: 41 questions over 24 documents, each asked in two ways, with near misses, and any extra result fails. Not a measure of search quality: the same author wrote the questions and the code, and most plain questions reuse the document's own words. The reviewer suggests that someone else write 15 to 20 unseen ones.
 
 Limits of search: a phrase or exclusion split across two passages is missed; two-letter words and words in other scripts are found in titles and by meaning, not in passages; how close in meaning is close enough (0.35) was set by hand.
 
-AI code reviews 205 to 211 rejected several earlier versions, for matches dropped without saying so and for a comparison that could take very long on one long value. All are fixed.
+AI code reviews 205 to 211 rejected several earlier versions, for matches dropped without saying so and for a comparison that could take very long on one long value. What they rejected is fixed.
+
+## Waiting runs, audit and recovery, 1 January 2027
+
+| Commit | Tree | What it holds |
+|---|---|---|
+| `68048f0b` | `bdbfa5edfe48ca02b62793d5f35d21d8b801065c` | Approval rules kept with a waiting run; agents' instructions and guardrails changed by owners and admins only |
+| `bb52d909` | `a334bff885e2cbc6811ef556f406846a2f213950` | Loops over a list, scheduled refresh, deletions, exact passages |
+| `3c9d80f6` | `b269bbc1` | An event's run whose server stopped before its first step goes on, once |
+| `496e26d06fecdee0346b5a59b1a2a60181c51001` | `c05031465bef3b5f0be3ec6038c99ec8b23e6855` | The same, with unconnected steps in the same order |
+
+| Hosted checks | `68048f0b` | `bb52d909` | `496e26d0` |
+|---|---|---|---|
+| Complete backend | 53123454650 passed | 53131934082 **FAILED**: one test pins the names Chat's ranking gives out, and the exact passage had added one. The saved list was left alone and the passage moved | 53136516092 passed |
+| Events and rollback | 53123454611 passed, 45 and 26 | 53131934360 passed, 61 and 26 | 53136515939 passed, 66 and 26 |
+| Voice to Web | 53123454530 passed | 53131934142 passed | 53136515973 **FAILED**: 14 of 15 journeys; `unavailable` failed. Cause below |
+| Static, startup | 53123454593, 53123454658 passed | 53131934055, 53131934076 passed | 53136516017, 53136515992 passed |
+| Website, accessibility | 53123454556, 53123454600 passed | 53131934085, 53131934108 passed | not started |
+
+**Two decisions, approved by Cesar on 2027-01-01.**
+
+1. A waiting run must meet the stricter of the approval rules it began with and the ones in force, when it's approved and again before it sends. A rule added or a right removed applies at once; a rule removed still holds for runs that began under it. If the two lists of approvers share nobody, the run has to be started again. A rule removed before the database change is applied can't be recovered.
+2. Instructions and guardrails that others share are changed by owners and admins only, whichever surface asks. Personal preferences stay with each person and can't override them. The "Create agents and workflows" label on roles still lists members.
+
+**Built since, and waiting for a score:** W5, K1, K2, K3, K5, and W2 and W9 again.
+
+- **W5.** A step repeats for each item of a list, and each item has its own result. An item whose outcome is unknown isn't sent again. The list must be known when the run starts, and a run takes at most 50 steps.
+- **K1.** A connection can refresh on a schedule an owner or admin turns on; nobody's schedule was changed. With stand-ins, a changed note was found 6.5 seconds after the refresh was turned on, with the hour's wait skipped. A page is embedded again even if its text didn't change unless `rag_ingest_checksum_skip_enabled` is on, which costs money. A refresh that keeps failing is tried hourly.
+- **K2.** A note deleted in HubSpot stops being found, and Chat stops using it. It needs `SOURCE_DELETION_PROPAGATION_ENABLED` on and `SOURCE_PURGE_DRY_RUN` off; **neither is the default**. One pass removes at most 5 documents or 25%. Notion, Confluence and Zendesk share the code and weren't run. An earlier answer in a conversation keeps its text.
+- **K3.** Gravitre's own workspace, department and agent rules were shown in Chat with two people. **The provider's own permissions aren't read.**
+- **K5.** A citation opens the passage it came from, if the reader may still read it. Sources listed under an answer are what it was given, not which sentence each supports.
+- **W4, catching up after a stop: deferred.** Workato's polling triggers fetch what was missed; its webhook triggers may not. Gravitre's triggers are webhooks, and senders resend (HubSpot up to ten times in a day). Polling as well could start one event twice, because a polled change can't be matched to its webhook without a live account.
+
+**The crash window (W6).** An event's run that stays open for 10 minutes with no step, receipt or progress goes on as the same run, or is closed with a reason and its charge reversed. This is on by default and was shown with a stopped server: one run, one change, and the events behind it went on. A run that stopped partway still needs `STALE_RUN_RECOVERY_ENABLED`. If the first server was stalled rather than stopped, both can work: no second change from a catalog step, but reads and model calls can repeat.
+
+**This batch.**
+
+| Found | What happened | Now |
+|---|---|---|
+| An outage was read as a lost sign-in | If the service that holds an app's sign-in gave no answer during a routine check, the connection was marked as broken and an approved change was refused. That was the failed `unavailable` journey | No answer, a server error or "slow down" leaves the connection as it was. Its page says it couldn't be checked |
+| An approved Salesforce change always ended as unconfirmed | The read-back didn't know Salesforce's own names for a record's ID | It reads the record it changed and compares what it changed. The ID alone no longer counts as proof, for any app |
+| A field couldn't be emptied | Empty and left out were the same | Emptying is its own choice in the builder, is approved by name, is compared afterwards and can be undone. HubSpot contacts and deals; Salesforce leads, accounts and opportunities |
+| Records didn't tell a person's act from Gravitre's | | `done_by` says which, with the person it was done for. Approvals and rejections inside a run, batches included, have the person, step, version and reason |
+| The audit log repeated content | Chat answers, what an app answered when it failed, and an agent's working notes were in it, and outlived their source | They stay with the conversation or the step. `UNIFIED_TURN_AUDIT_KEEPS_WORDS`, off by default, keeps Chat's words for the live check scripts that read them there |
+
+Proof on one machine with stand-ins: a Salesforce opportunity's custom field set and another emptied from an event, approved, sent once and read back, with the change refused when a choice is gone, the right is taken away or the connection is switched off during the wait. An agent trusted to act alone makes no change the approver wasn't shown, whether the rule asking for approval came or went.
+
+Limits:
+
+- Records made before this keep what they hold. One with neither a signed-in person nor server work has no `done_by`. What the assistant does in someone's Chat turn stands under that person.
+- A Salesforce record named by its 15-character ID reads back with 18, so its change stays unconfirmed.
+- A value typed as an empty text still empties a HubSpot field, and the read-back doesn't cover it.
+- Some changes that counted as confirmed because the ID matched now end as unknown.
+- HubSpot events are told apart by more than their ID. One accepted before the release and sent again after it can start a second run, which would ask for its own approval.
+
+**For the release:** apply `20261230230000`, `20261230240000` and `20261230250000` before the server. Count connections whose first scheduled sync never finished: each reads everything once after the release, at embedding cost. Agents stopped, deleted or uninstalled on the website before this can still have an active copy, which needs a one-time clean-up with its own approval.
+
+Checked before publishing, on one machine: every backend folder (24,927 passed; what failed needs Node, a Redis on its usual port or a database set up by a user other than root, none of which this machine has), 1,522 passed against a real database, the website's 3,584, the events journey 76 of 76, and the `unavailable` journey 22 of 22. An earlier attempt at that last one failed because other tests ran beside it.
+
+### How past results change a later decision, 1 January 2027
+
+The first step through the [capability inventory](GRAVITRE_MASTER_PLAN.md): services that were already connected, followed from a recorded result to a later choice, with and without the result. No model was called and nothing was switched on.
+
+| Found | Now |
+|---|---|
+| A suggestion turned down every time was treated as "don't know". One merely shown or waiting counted as a failure. "The last 90 days" was ignored | Only results that say how it went count, in the period asked for |
+| The suggestions page ordered cards by what people used, then sorted that away, and said past results had been used when they hadn't | The order is kept, and the page says so only when it's true |
+| A document nobody had rated ranked below one people disliked | Unrated is neutral, as in training |
+| What was helpful before could only reorder passages already chosen for Chat | Where allowed, it can change which ones are chosen, but only when the relevance model scored them. A liked page about something else isn't chosen |
+| A failed read of those ratings failed the search | The search answers without them |
+| Suggestions, signals, cards and the builder's tips learned from accepting and rejecting in every workspace | They need the same permission as search and model choice (the private-outcome opt-in, off by default). Withdrawn, it stops at once, also for results kept for a moment |
+
+Tests: `backend/tests/services/test_past_results_change_the_order.py`, 45 cases, each order compared with and without the results and with and without the permission.
+
+Still without that permission: optimization suggestions, comparing options, and recent runs mentioned in Chat. Also open: waiting rows still count as failures in `intelligence_evaluation_service`; only the newest 500 results of a workspace are read; five answers by one person are enough to change an order; ranking specialists has no caller. Two live check scripts, `smoke-phase5-cf-soft-rank-live.py` and `smoke-phase5-cf-matrix-factorization-live.py`, now need a workspace that gave the permission.
+
+This shows that a recorded result changes a later choice in a test. It doesn't show that the later choice was better. No inventory grade changed, and production learning is off.
+
+Reviews of both parts by an independent AI reviewer started by this session: 218 to 225. 221 to 224 were held for defects, each fixed; 225 accepted.
+
+These are synthetic engineering results. They aren't parity with either vendor, Algo's acceptance, or anything live.

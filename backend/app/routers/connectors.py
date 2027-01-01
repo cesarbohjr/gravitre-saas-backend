@@ -1005,10 +1005,12 @@ def test_connector_route(
     managed_spec = get_nango_connector_spec(vendor)
     managed_config = safe_normalize_stored_dict(data, key="config")
     if managed_spec and (not managed_spec.native_fallback or managed_config.get("auth_provider") == "managed"):
-        from app.connectors.managed_health import managed_auth_status
+        from app.connectors.managed_health import UNREACHABLE, managed_auth_status
         auth = managed_auth_status(client, org_id, str(connector_id), settings,
                                    environment_name=environment_name, validate_remote=True)
-        return {"success": auth == "connected", "message": "Managed authorization verified" if auth == "connected" else "Reconnect or complete managed connector setup"}
+        return {"success": auth == "connected", "message": "Managed authorization verified" if auth == "connected"
+                else "The connection couldn't be checked just now. Try again in a minute." if auth == UNREACHABLE
+                else "Reconnect or complete managed connector setup"}
     if vendor == "hubspot":
         token, err = ensure_hubspot_access_token(
             client,

@@ -166,8 +166,12 @@ def reconcile_uncertain_write(
     vendor, resource, verb = parts[0], parts[1], parts[-1]
     flat = _flat_args(args)
     try:
+        # The record's own name for its ID first: Salesforce's lead_id, account_id and opportunity_id aren't among the shared ones.
+        from app.services.entity_get_verify import id_param_candidates
+
+        own = [name for name in id_param_candidates(f"{vendor}.{resource}.get") if name != "id"]
         record_id = next(
-            (str(flat[k]).strip() for k in _ID_ARG_KEYS if isinstance(flat.get(k), (str, int)) and str(flat[k]).strip()),
+            (str(flat[k]).strip() for k in (*own, *_ID_ARG_KEYS) if isinstance(flat.get(k), (str, int)) and str(flat[k]).strip()),
             None,
         )
         idempotent = any(v in verb for v in _IDEMPOTENT_VERBS)

@@ -4,7 +4,7 @@
  * `properties.<field>` or `fields.<field>`, the customer's own fields included.
  */
 
-export type ValueSource = "typed" | "step" | "event" | "item" | "template"
+export type ValueSource = "typed" | "step" | "event" | "item" | "clear" | "template"
 
 export interface ActionValue {
   source: ValueSource
@@ -111,6 +111,12 @@ export function recordInput(holder: string, field: RecordField): ActionInput {
   }
 }
 
+/** Record fields the step empties. A field left out is left alone, so emptying one is always said outright. */
+const cleared = (config: Config | undefined): string[] => {
+  const names = record(config?.params).clear_fields
+  return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : []
+}
+
 /** What the step says for one value, or undefined when it says nothing. */
 export function readValue(config: Config | undefined, key: string): ActionValue | undefined {
   const sources = record(config?.param_sources)
@@ -127,6 +133,7 @@ export function readValue(config: Config | undefined, key: string): ActionValue 
   }
   const params = record(config?.params)
   const part = splitKey(key)
+  if (part && cleared(config).includes(part[1])) return { source: "clear" }
   const value = part ? record(params[part[0]])[part[1]] : params[key]
   if (value === undefined) return undefined
   return typeof value === "string" && value.startsWith("$") ? { source: "template", value } : { source: "typed", value }
@@ -135,7 +142,7 @@ export function readValue(config: Config | undefined, key: string): ActionValue 
 /** Values the step already sends that the action's description doesn't name, so nothing it sends stays hidden. */
 export function otherInputs(config: Config | undefined, inputs: ActionInput[], holder?: string): ActionInput[] {
   const params = record(config?.params)
-  const known = new Set([...inputs.map((input) => input.key), "connector_id", ...(holder ? [holder] : [])])
+  const known = new Set([...inputs.map((input) => input.key), "connector_id", ...(holder ? [holder, "clear_fields"] : [])])
   return [...new Set([...Object.keys(params), ...Object.keys(record(config?.param_sources))])]
     .filter((key) => !known.has(key) && !(holder && key.startsWith(`${holder}.`)))
     .map((key) => {
@@ -155,11 +162,13 @@ export function stepConnection(config: Config | undefined): string | undefined {
 /** Where this step keeps its record's fields. Salesforce takes either name but reads only `fields` when both are there. */
 export function fieldHolder(action: string, config: Config | undefined): "properties" | "fields" {
   const salesforce = action.startsWith("salesforce.")
-  return salesforce && (chosenRecordFields(config, "fields").length || !chosenRecordFields(config, "properties").length) ? "fields" : "properties"
+  return salesforce && (setFields(config, "fields").length || !setFields(config, "properties").length) ? "fields" : "properties"
 }
 
-/** The record fields this step already sets. */
-export function chosenRecordFields(config: Config | undefined, holder: string): string[] {
+/** The record fields this step sets or empties. */
+export const chosenRecordFields = (config: Config | undefined, holder: string): string[] => [...new Set([...setFields(config, holder), ...cleared(config)])]
+
+function setFields(config: Config | undefined, holder: string): string[] {
   const typed = Object.keys(record(record(config?.params)[holder]))
   const taken = Object.keys(record(config?.param_sources)).map(splitKey).filter((part) => part?.[0] === holder).map((part) => part![1])
   return [...new Set([...typed, ...taken])]
@@ -175,11 +184,17 @@ export function writeValue(config: Config | undefined, key: string, next: Action
   if (part) {
     const held = without(record(params[part[0]]), part[1])
     params = Object.keys(held).length ? { ...params, [part[0]]: held } : without(params, part[0])
+    if ("clear_fields" in params) {
+      const left = cleared(config).filter((name) => name !== part[1])
+      params = left.length ? { ...params, clear_fields: left } : without(params, "clear_fields")
+    }
   } else params = without(params, key)
 
   if (next?.source === "event" || next?.source === "step" || next?.source === "item") {
     const path = (next.path ?? "").split(".").map((name) => name.trim()).filter(Boolean)
     sources = { ...sources, [key]: next.source === "event" ? { from_event: path } : next.source === "item" ? { from_item: path } : { from_step: next.stepId ?? "", path } }
+  } else if (next?.source === "clear") {
+    if (part) params = { ...params, clear_fields: [...(Array.isArray(params.clear_fields) ? params.clear_fields : []), part[1]] }
   } else if (next && next.value !== undefined) {
     params = part ? { ...params, [part[0]]: { ...record(params[part[0]]), [part[1]]: next.value } } : { ...params, [key]: next.value }
   }
@@ -195,7 +210,7 @@ const empty = (value: unknown) =>
 
 /** True when a value is named but can't give anything yet. */
 export function isUnfinished(value: ActionValue | undefined, whole = false): boolean {
-  if (!value || value.source === "template" || value.source === "item") return false
+  if (!value || ["template", "item", "clear"].includes(value.source)) return false
   if (value.source === "event") return !value.path
   if (value.source === "step") return !value.stepId || !(value.path || whole)
   return empty(value.value)

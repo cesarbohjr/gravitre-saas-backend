@@ -289,6 +289,7 @@ function connectorStatusLabel(connector: Connector): string {
   if (connector.authStatus === "misconfigured" || connector.blockingReason === "misconfigured") {
     return "Setup needed"
   }
+  if (connector.authStatus === "unreachable" || connector.blockingReason === "unreachable") return "Couldn’t be checked"
   if (connector.availability?.executable) return "Connected"
   if (connector.availability?.healthy && !connector.availability.executable) return "Connected, but agents can’t act yet"
   return statusConfig[connector.status]?.label ?? statusConfig.disconnected.label

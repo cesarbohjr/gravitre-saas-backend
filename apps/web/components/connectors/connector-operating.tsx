@@ -138,6 +138,7 @@ const BLOCKING_COPY: Record<string, string> = {
   pending_auth: "Sign-in was started but never finished.",
   misconfigured: "Some connection settings are missing.",
   unsupported_action: "This connection doesn’t support that action.",
+  unreachable: "The service that holds its sign-in didn’t answer. Nothing says the sign-in was lost.",
 }
 
 export function describeBlocking(reason?: string): string | undefined {
@@ -181,6 +182,16 @@ export function deriveConnectorAttention(connector: OperatingConnector): Connect
       evidence: evidence || "A permission it needs wasn’t granted.",
       action: connector.authType === "oauth" ? "reconnect" : "configure",
       actionLabel: "Grant permission",
+    }
+  }
+  if (reason === "unreachable" || connector.authStatus === "unreachable") {
+    return {
+      connector,
+      kind: "failing",
+      problem: `${connector.name} couldn’t be checked just now`,
+      evidence: describeBlocking("unreachable") ?? "",
+      action: "test",
+      actionLabel: "Check again",
     }
   }
   if (reason === "pending_auth" || connector.authStatus === "pending_auth" || (a && a.configured && !a.authenticated)) {

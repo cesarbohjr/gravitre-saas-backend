@@ -125,6 +125,8 @@ def _blocking_details(
                 "connecting Gmail or Analytics alone."
             )
         return "misconfigured", f"Configure {vendor} OAuth in server settings or complete connector setup."
+    if auth_status == "unreachable":  # Neither connected nor lost, as far as anyone knows.
+        return "unreachable", f"The {vendor} connection couldn't be checked just now. Try again in a minute."
     if auth_status == "pending_auth":
         return "pending_auth", f"Finish signing in to {vendor} on the Connectors page."
     if auth_status == "pending_property":
