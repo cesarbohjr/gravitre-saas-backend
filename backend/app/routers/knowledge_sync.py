@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -148,6 +149,33 @@ async def admin_revoke_durable_source_copy(
                                        actor_id=str(user["user_id"]))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class KnowledgeRefreshRequest(BaseModel):
+    every: str = Field(max_length=8)
+
+
+@admin_router.put("/connectors/{connector_id}/refresh")
+async def admin_choose_refresh(
+    connector_id: UUID,
+    body: KnowledgeRefreshRequest,
+    org_id: Annotated[str, Depends(get_org_context)],
+    user_admin: Annotated[tuple, Depends(require_admin)],
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """How often this source is synced by itself: off (the default), 1h, 24h or 7d."""
+    from app.workflows.audit import write_audit_event
+    from app.services.knowledge_refresh import choose_refresh
+
+    user, _org = user_admin
+    client = shared_service_client(settings, create_client)
+    try:
+        every = await asyncio.to_thread(choose_refresh, client, org_id, str(connector_id), every=body.every, actor_id=str(user["user_id"]))
+    except ValueError as exc:
+        raise HTTPException(status_code=404 if str(exc) == "Connector not found" else 400, detail=str(exc)) from exc
+    await asyncio.to_thread(write_audit_event, client, org_id=org_id, actor_id=str(user["user_id"]), action="knowledge.refresh.changed",
+                            resource_type="connector", resource_id=str(connector_id), metadata={"every": every})
+    return {"connectorId": str(connector_id), "refresh": every}
 
 
 async def _list_sync_jobs_handler(

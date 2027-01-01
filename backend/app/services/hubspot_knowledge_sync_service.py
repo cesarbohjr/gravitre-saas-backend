@@ -238,6 +238,7 @@ def run_hubspot_knowledge_sync(
     cursors = config.get(CURSORS_CONFIG_KEY)
     cursors = dict(cursors) if isinstance(cursors, dict) else {}
     has_more: dict[str, bool] = {}
+    unread: list[HubSpotAPIError] = []
 
     for fetcher, formatter, kind in (
         (list_notes_since, _format_note, "note"),
@@ -249,6 +250,7 @@ def run_hubspot_knowledge_sync(
         except HubSpotAPIError as exc:
             # Cursor for this kind stays where it was; the next run retries the same window.
             errors.append(f"{kind}: {exc}")
+            unread.append(exc)
             continue
         has_more[kind] = len(items) >= MAX_OBJECTS_PER_SYNC
         # Advance only to the last record that was queued successfully.
@@ -303,6 +305,10 @@ def run_hubspot_knowledge_sync(
             logger.warning("hubspot_knowledge_sync_cursor_stalled org_id=%s kind=%s since_ms=%s", org_id, kind, since_ms)
         if cursor_ms is not None:
             cursors[kind] = {"since_ms": cursor_ms, "ids_at_since": sorted(ids_at_cursor)}
+
+    if len(unread) == 2:
+        # Neither notes nor emails could be read, so nothing was refreshed: that is a failed sync, not a finished one.
+        raise unread[0]
 
     propagation = _propagate_upstream_removals(
         client, settings, org_id=org_id, source_id=source_id, token=token, config=config, errors=errors

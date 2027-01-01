@@ -425,6 +425,7 @@ def _node_to_step(node: dict[str, Any], nodes_by_id: dict[str, dict], edges: lis
                 "builder_node_type": "loop",
                 "collection": config.get("collection") or metadata.get("collection"),
                 "max_iterations": config.get("max_iterations") or metadata.get("max_iterations") or 10,
+                **({"repeated": config["repeated"]} if "repeated" in config else {}),  # Set by repeat.py when its steps are written out.
             },
             "metadata": {**(metadata or {}), "logic_node": "loop"},
         }

@@ -156,9 +156,10 @@ def _a_produced_input_is_empty(config: dict[str, Any], parameters: dict[str, Any
     A write that is unsealable for another reason (an empty static parameter, no bound
     parameters) is not "unresolved": its gate is still offered, as F1b's scope allows.
     """
+    from app.services.step_values import is_event_value
     from app.services.tool_service import _resolve_param_source
 
-    return any(isinstance(spec, dict) and (spec.get("from_step") or "from_event" in spec)
+    return any(isinstance(spec, dict) and (spec.get("from_step") or is_event_value(spec))
                and _resolve_param_source(spec, parameters, node_outputs) in (None, "", [], {})
                for spec in _bound_specs(config).values())
 
@@ -234,6 +235,9 @@ def matching_gate_seal(scope: dict[str, Any] | None, invoke_action: str, params:
 
 
 SEAL_SPENT_KEY = "seal_spent_by"
+# An approval that showed several writes (a loop's items): which attempt spent it for each of them, and how many have.
+SEALS_SPENT_KEY, SEALS_SPENT_COUNT_KEY = "seals_spent_by", "seals_spent"
+SPENDING_KEYS = frozenset({SEAL_SPENT_KEY, SEALS_SPENT_KEY, SEALS_SPENT_COUNT_KEY})
 
 
 def _gate_rows(client: Any, org_id: str, run_id: str, step_id: str) -> list[dict[str, Any]]:
@@ -249,21 +253,31 @@ def _index(row: dict[str, Any]) -> int:
 
 
 def _spend_on(client: Any, org_id: str, run_id: str, decision_row: dict[str, Any],
-              decision: dict[str, Any], attempt_id: str) -> bool:
+              decision: dict[str, Any], attempt_id: str, one_of_several: str | None = None) -> bool:
     """Bind the approval to this one write attempt, once (a conditional update of the decision row).
 
     The binding lives on the gate's decision row, which a retry of the write never deletes, so
     a retried or re-routed attempt (a new step row) finds the approval already spent.
+
+    ``one_of_several``: the write's node, when the approver was shown more than one write. Each of them is then
+    approved for one attempt of its own. An approval spent before that was kept for each write stays spent for all.
     """
-    spent = decision.get(SEAL_SPENT_KEY)
-    if spent:
+    spent, each = decision.get(SEAL_SPENT_KEY), decision.get(SEALS_SPENT_KEY)
+    if spent and not (one_of_several and isinstance(each, dict)):
         return str(spent) == attempt_id
     if not decision_row.get("id"):
         return False
-    claimed = (client.table("workflow_steps").update({"output_snapshot": {**decision, SEAL_SPENT_KEY: attempt_id}})
-               .eq("id", decision_row["id"]).eq("org_id", org_id).eq("run_id", run_id)
-               .is_(f"output_snapshot->>{SEAL_SPENT_KEY}", "null").execute().data or [])
-    return len(claimed) == 1
+    bound: dict[str, Any] = {SEAL_SPENT_KEY: attempt_id}
+    if one_of_several:
+        each = each if isinstance(each, dict) else {}
+        if one_of_several in each:
+            return str(each[one_of_several]) == attempt_id
+        bound = {SEAL_SPENT_KEY: spent or attempt_id, SEALS_SPENT_KEY: {**each, one_of_several: attempt_id}, SEALS_SPENT_COUNT_KEY: len(each) + 1}
+    claim = (client.table("workflow_steps").update({"output_snapshot": {**decision, **bound}})
+             .eq("id", decision_row["id"]).eq("org_id", org_id).eq("run_id", run_id))
+    # The row is written whole, so it must still hold exactly the bindings that were read.
+    claim = claim.eq(f"output_snapshot->>{SEALS_SPENT_COUNT_KEY}", str(len(each))) if spent else claim.is_(f"output_snapshot->>{SEAL_SPENT_KEY}", "null")
+    return len(claim.execute().data or []) == 1
 
 
 def gate_seal_is_current(client: Any, org_id: str, run_id: str, seal: dict[str, Any]) -> bool:
@@ -275,6 +289,7 @@ def gate_seal_is_current(client: Any, org_id: str, run_id: str, seal: dict[str, 
     - One approval, one write attempt (Nexus 7676939960, N1): after that decision the write
       step must have exactly one row, the running current attempt. Any other row, completed,
       skipped or failed, means an earlier attempt already used the approval.
+    - An approval that showed several writes is spent for each of them on its own, by the same rule.
     - The first admitted dispatch binds the approval to its attempt on the decision row. A
       retry of the write deletes and recreates the write's rows, so the new attempt finds the
       approval bound to another row and is refused. A repeated dispatch inside the same attempt
@@ -300,9 +315,10 @@ def gate_seal_is_current(client: Any, org_id: str, run_id: str, seal: dict[str, 
         if not (decision.get("approved") is True and decision.get("decision") == "approved"
                 and any(isinstance(w, dict) and w == shown for w in context.get("proposed_writes") or [])):
             return False
+        several = len({w.get("node_id") for w in context["proposed_writes"] if isinstance(w, dict)}) > 1
         attempts = [w for w in writes if _index(w) > _index(newest)]
         if len(attempts) != 1 or attempts[0].get("status") != "running" or not attempts[0].get("id"):
             return False
-        return _spend_on(client, org_id, run_id, newest, decision, str(attempts[0]["id"]))
+        return _spend_on(client, org_id, run_id, newest, decision, str(attempts[0]["id"]), node if several else None)
     except Exception:  # noqa: BLE001 - an unreadable or unwritable record cannot vouch for a write
         return False

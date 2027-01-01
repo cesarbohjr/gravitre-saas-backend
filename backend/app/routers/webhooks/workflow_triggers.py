@@ -235,6 +235,8 @@ async def trigger_workflow(
     run_status = str(outcome.get("status") or "")
     if run_status == "failed" and outcome.get("retryable"):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Try again shortly")
+    if run_status == "refused":  # What was sent doesn't fit the workflow. Sending it again wouldn't help.
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(outcome.get("error") or outcome.get("reason")))
     if run_status == "failed":
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Workflow execution failed")
     if run_status == "skipped" and outcome.get("reason") == "duplicate_event":

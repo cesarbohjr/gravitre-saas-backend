@@ -348,6 +348,13 @@ def test_an_update_receipt_never_depends_on_the_create_provenance_columns():
     assert oor.committed_receipt_row(client, ORG, RUN, WRITE)["id"] == "rc-1"
 
 
+def test_two_writes_of_one_run_are_each_found_by_their_own_key_and_never_mixed_up():
+    client = Client(write_invoke_idempotency=[{**_ledger_row(), "idempotency_key": "k-1"}, {**_ledger_row(), "id": "rc-2", "idempotency_key": "k-2"}])
+    assert oor.committed_receipt_row(client, ORG, RUN, WRITE) is None  # Which one isn't known.
+    assert [oor.committed_receipt_row(client, ORG, RUN, WRITE, key)["id"] for key in ("k-1", "k-2")] == ["rc-1", "rc-2"]
+    assert oor.committed_receipt_row(client, ORG, RUN, WRITE, "k-3") is None
+
+
 def test_a_create_without_readable_provenance_earns_nothing():
     row = _create_row(verified_record_id="9002000", verified_record_generation=2)
     receipt = oor.committed_run_receipt(_NoProvenanceColumns(write_invoke_idempotency=[row]), ORG, RUN, CREATE)

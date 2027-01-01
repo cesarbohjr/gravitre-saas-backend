@@ -448,6 +448,7 @@ async def _retrieve_org_rag(
             "last_updated": metadata.get("last_updated")
             or metadata.get("source_updated_at"),
             "effective_at": metadata.get("effective_at"),
+            "passage_id": getattr(chunk, "id", None) or None,  # So that the answer's source opens at the words it came from.
         }
         if liveness:
             # Provenance survives to the prompt boundary: document identity for
@@ -1338,6 +1339,7 @@ async def build_unified_turn_knowledge_context(
                 source.source_id for source in profile.ranked_sources[:20]
             ],
             "selectedSources": explanation["sourcesUsed"][:20],
+            "selectedPassages": [source.metadata.get("passage_id") for source in profile.ranked_sources[:20]],  # In the same order.
             "managedSupplementalSections": bool(
                 active_ranking
                 and any((memory_section, kernel_knowledge_section, outcome_bias_section))

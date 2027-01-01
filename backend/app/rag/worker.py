@@ -14,6 +14,7 @@ from app.core.db import shared_service_client
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.rag.contextual_enrichment import build_document_synopsis, enrichment_enabled
+from app.rag.embedding import EmbeddingUnavailableError
 from app.rag.ingest import (
     activate_document,
     activate_document_version,
@@ -128,6 +129,38 @@ def _discard_if_source_deleted(client: Client, org_id: str, job_id: str, doc_id:
     return True
 
 
+# A page whose meaning couldn't be computed is tried again. It stays claimed, so the queue offers it again after its
+# usual wait for a job that stopped (five minutes): about an hour in all.
+MAX_TRIES = 12
+_TRIES = "_tries"
+
+
+def _try_again_later(client: Client, job: dict, payload: dict[str, Any]) -> bool:
+    tries = int(payload.get(_TRIES) or 0) + 1
+    if tries >= MAX_TRIES:
+        return False
+    # Only while it is still this worker's: a removal at the source may have cancelled it.
+    (client.table("rag_ingest_jobs").update({"request_payload": {**payload, _TRIES: tries}}).eq("id", str(job["id"]))
+     .eq("status", "running").eq("worker_id", str(job.get("worker_id") or "")).execute())
+    return True
+
+
+def _a_newer_one_came(client: Client, org_id: str, job_id: str, source_id: str, external_id: str | None) -> bool:
+    """The record changed while this job waited to be tried again, so what it holds is out of date."""
+    if not external_id:
+        return False
+    mine = client.table("rag_ingest_jobs").select("created_at").eq("id", job_id).limit(1).execute().data
+    return bool(mine) and bool(
+        client.table("rag_ingest_jobs").select("id").eq("org_id", org_id).eq("source_id", source_id).eq("external_id", external_id)
+        .neq("status", "failed").gt("created_at", mine[0]["created_at"]).limit(1).execute().data)
+
+
+def _superseded(settings: Settings, client: Client, org_id: str, job_id: str) -> None:
+    finalize_ingest_job(client, job_id=job_id, status="completed", document_id=None, chunk_count=0, model=settings.embedding_model,
+                        dimension=settings.openai_embedding_dimension, clear_payload=True)
+    logger.info("rag_ingest_superseded org_id=%s job_id=%s", org_id, job_id)
+
+
 def process_job(settings: Settings, client: Client, job: dict) -> None:
     org_id = str(job["org_id"])
     job_id = str(job["id"])
@@ -157,6 +190,8 @@ def process_job(settings: Settings, client: Client, job: dict) -> None:
                 },
             )
         _heartbeat_job(client, job_id, worker_id)
+        if payload.get(_TRIES) and _a_newer_one_came(client, org_id, job_id, source_id, external_id):
+            return _superseded(settings, client, org_id, job_id)
         if (chunks is None and text is None) or (chunks is not None and text is not None):
             raise ValueError("Provide either chunks or text, not both")
         if chunks is not None:
@@ -232,6 +267,9 @@ def process_job(settings: Settings, client: Client, job: dict) -> None:
         _heartbeat_job(client, job_id, worker_id)
         if _discard_if_source_deleted(client, org_id, job_id, str(doc["id"])):
             return
+        if payload.get(_TRIES) and _a_newer_one_came(client, org_id, job_id, source_id, external_id):  # It came while this was indexed.
+            cleanup_document_version(client, org_id, str(doc["id"]))
+            return _superseded(settings, client, org_id, job_id)
         if external_id:
             activate_document_version(client, org_id, source_id, external_id, str(doc["id"]))
         else:
@@ -268,6 +306,10 @@ def process_job(settings: Settings, client: Client, job: dict) -> None:
     except ValueError as e:
         if "doc" in locals():
             cleanup_document_version(client, org_id, str(doc["id"]))
+        unavailable = isinstance(e, EmbeddingUnavailableError)
+        if unavailable and _try_again_later(client, job, payload):
+            logger.warning("rag_ingest_will_retry org_id=%s job_id=%s reason=embedding_unavailable", org_id, job_id)
+            return
         finalize_ingest_job(
             client,
             job_id=str(job["id"]),
@@ -276,7 +318,7 @@ def process_job(settings: Settings, client: Client, job: dict) -> None:
             chunk_count=0,
             model=settings.embedding_model,
             dimension=settings.openai_embedding_dimension,
-            error_code="validation",
+            error_code="embedding_unavailable" if unavailable else "validation",
             clear_payload=True,
         )
         if job.get("created_by"):
@@ -292,7 +334,7 @@ def process_job(settings: Settings, client: Client, job: dict) -> None:
                     "has_external_id": bool(external_id),
                 },
             )
-        logger.warning("rag_ingest_failed org_id=%s job_id=%s error=validation", org_id, str(job["id"]))
+        logger.warning("rag_ingest_failed org_id=%s job_id=%s error=%s", org_id, job_id, "embedding_unavailable" if unavailable else "validation")
     except Exception:
         if "doc" in locals():
             cleanup_document_version(client, org_id, str(doc["id"]))

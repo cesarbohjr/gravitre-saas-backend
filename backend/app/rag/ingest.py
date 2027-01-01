@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
+from uuid import UUID
 
 from supabase import Client
 
@@ -292,6 +293,14 @@ def list_sources(client: Client, org_id: str, environment_name: str = "default")
     return list(r.data or [])
 
 
+def _person(created_by: str | None) -> str | None:
+    """Only a person's id fits the column. What the scheduler starts has none: "system" made the database refuse the row."""
+    try:
+        return str(UUID(str(created_by)))
+    except ValueError:
+        return None
+
+
 def create_source(
     client: Client,
     org_id: str,
@@ -308,7 +317,7 @@ def create_source(
         "title": title,
         "type": type_,
         "metadata": metadata or {},
-        "created_by": created_by,
+        "created_by": _person(created_by),
         "environment": environment_name,
     }
     if department_id:
@@ -584,7 +593,7 @@ def create_ingest_job(
         "source_id": source_id,
         "external_id": external_id,
         "status": "queued",
-        "created_by": created_by,
+        "created_by": _person(created_by),
         "request_payload": request_payload or {},
         "environment": environment_name,
     }

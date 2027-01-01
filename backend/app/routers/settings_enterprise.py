@@ -317,6 +317,8 @@ def build_knowledge_sync_overview(
     now: datetime,
 ) -> dict[str, Any]:
     """Pure aggregation for the Knowledge sync section (jobs: last 14 days, newest first)."""
+    from app.services.knowledge_refresh import refresh_choice
+
     today = now.date()
     days = [today - timedelta(days=offset) for offset in range(KNOWLEDGE_DAYS - 1, -1, -1)]
     per_day: dict[str, int] = {d.isoformat(): 0 for d in days}
@@ -386,7 +388,8 @@ def build_knowledge_sync_overview(
                 "connectorStatus": connector_status or None,
                 "status": status,
                 "syncConfigured": configured,
-                "schedule": schedule_label(connector.get("sync_frequency")),
+                "schedule": schedule_label(refresh) if (refresh := refresh_choice(connector)) != "off" else "No automatic refresh",
+                "refresh": refresh,
                 "docs14d": docs_by_connector.get(cid, 0),
                 "pagesWaiting": pages["waiting"] if pages else 0,
                 "pagesIndexing": pages["running"] if pages else 0,

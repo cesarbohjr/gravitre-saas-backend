@@ -457,6 +457,12 @@ def is_record_id_field(name: Any) -> bool:
     return bool(_RECORD_ID_FIELD.search(text)) or text in _recipe_record_id_names()
 
 
+def _names_part_of_an_item(spec: dict[str, Any]) -> bool:
+    """No names means the item itself, as in a list of IDs."""
+    path = spec["from_item"]
+    return set(spec) == {"from_item"} and isinstance(path, list) and all(isinstance(part, str) and part.strip() for part in path)
+
+
 def validate_bindings(
     definition: dict[str, Any],
     *,
@@ -539,7 +545,10 @@ def validate_bindings(
                     steps_by_id=steps_by_id,
                     errors=errors,
                 )
-            elif is_event_value(spec) and (event_path(spec) is None or param in ROUTING_KEYS):
+            elif is_event_value(spec) and "from_item" in spec and param not in {*ROUTING_KEYS, "connectorId"} and _names_part_of_an_item(spec) and any(
+                    (steps_by_id.get(s, {}).get("config") or {}).get("builder_node_type") == "loop" for s in upstream.get(step_id) or ()):
+                pass  # One part of the item a loop before this step is at.
+            elif is_event_value(spec) and (event_path(spec) is None or param in {*ROUTING_KEYS, "connectorId"}):
                 errors.append(
                     BindingError(
                         code="binding.event_value_refused",

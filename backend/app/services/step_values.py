@@ -49,7 +49,9 @@ def whole_before_part(items: dict[str, Any]) -> list[tuple[str, Any]]:
 
 
 def is_event_value(spec: Any) -> bool:
-    return isinstance(spec, dict) and "from_event" in spec
+    """A value the run was started with. ``from_item`` becomes one when its loop is written out (workflows/repeat.py); until then it gives
+    nothing, so a write that needs it is refused."""
+    return isinstance(spec, dict) and ("from_event" in spec or "from_item" in spec)
 
 
 def event_path(spec: Any) -> list[str] | None:
@@ -68,7 +70,10 @@ def event_value(spec: Any, parameters: dict[str, Any] | None) -> Any:
         return None
     value: Any = parameters or {}
     for part in path:
-        if not isinstance(value, dict):
+        if isinstance(value, list) and part.isdecimal() and int(part) < len(value):  # One item of a list, for a step a loop repeats.
+            value = value[int(part)]
+        elif isinstance(value, dict):
+            value = value.get(part)
+        else:
             return None
-        value = value.get(part)
     return value if isinstance(value, (str, int, float, bool)) else None

@@ -8,7 +8,8 @@ and what was skipped.
 
 Rules:
 - Only what the ranking actually recorded. No source, count or date is invented.
-- No internal identifiers: labels that look like ids are replaced by the kind.
+- No internal identifiers shown: labels that look like ids are replaced by the kind. A document
+  carries the ids of its passages, which open them for whoever may read them.
 - Freshness words only when a real date was recorded for that source.
 """
 from __future__ import annotations
@@ -188,8 +189,9 @@ def build_user_context_sources(
 
     selected = ranking.get("selectedSources") if isinstance(ranking.get("selectedSources"), list) else []
     dates = ranking.get("selectedSourcesAsOf") if isinstance(ranking.get("selectedSourcesAsOf"), list) else []
+    passages = ranking.get("selectedPassages") if isinstance(ranking.get("selectedPassages"), list) else []
     used: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    seen: dict[tuple[str, str], dict[str, Any]] = {}
     by_type: dict[str, int] = {}
     for index, row in enumerate(selected):
         if not isinstance(row, dict):
@@ -197,11 +199,17 @@ def build_user_context_sources(
         source_type = str(row.get("type") or "")
         name = _safe_name(source_type, row.get("label") or row.get("citation"))
         kind = _kind(source_type)[0]
+        passage = str(passages[index] or "") if index < len(passages) else ""
         if (name, kind) in seen:
+            # One line for a document, and every passage of it that was used.
+            if passage and passage not in seen[(name, kind)].setdefault("passages", []):
+                seen[(name, kind)]["passages"].append(passage)
             continue
-        seen.add((name, kind))
         by_type[source_type] = by_type.get(source_type, 0) + 1
         item: dict[str, Any] = {"name": name, "kind": kind}
+        seen[(name, kind)] = item
+        if passage:
+            item["passages"] = [passage]
         words = freshness_words(dates[index] if index < len(dates) else None, now=now)
         if words:
             item["freshness"] = words

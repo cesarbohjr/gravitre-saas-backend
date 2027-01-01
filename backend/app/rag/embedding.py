@@ -36,6 +36,10 @@ class EmbeddingDimensionMismatchError(ValueError):
     """Raised when Voyage embeddings cannot be used against the current corpus."""
 
 
+class EmbeddingUnavailableError(ValueError):
+    """Every provider that was asked failed. It may work later."""
+
+
 def _estimate_tokens(text: str) -> int:
     return max(1, len(text or "") // 4)
 
@@ -169,7 +173,9 @@ def embed_with_failover(
             errors.append(f"voyage: {exc}")
             logger.warning("embedding voyage failed: %s", str(exc))
 
-    raise ValueError(f"No embedding provider available ({'; '.join(errors) or 'none configured'})")
+    if errors:
+        raise EmbeddingUnavailableError(f"No embedding provider available ({'; '.join(errors)})")
+    raise ValueError("No embedding provider available (none configured)")
 
 
 def get_embedding(text: str, settings: Settings, org_id: str | None = None) -> list[float]:

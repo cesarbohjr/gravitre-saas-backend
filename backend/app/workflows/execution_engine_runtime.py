@@ -1818,12 +1818,12 @@ def _without_seal_binding(value: Any) -> Any:
 
     ``gate_write_seal`` binds an approval to its one write attempt on the gate's decision row
     after the decision is carried, so the binding is the seal's bookkeeping, not part of the
-    decision. Only that one key is set aside; every other part must still match exactly.
+    decision. Only its own keys are set aside; every other part must still match exactly.
     """
-    from app.services.gate_write_seal import SEAL_SPENT_KEY
+    from app.services.gate_write_seal import SEAL_SPENT_KEY, SPENDING_KEYS
 
     if isinstance(value, dict) and SEAL_SPENT_KEY in value:
-        return {k: v for k, v in value.items() if k != SEAL_SPENT_KEY}
+        return {k: v for k, v in value.items() if k not in SPENDING_KEYS}
     return value
 
 

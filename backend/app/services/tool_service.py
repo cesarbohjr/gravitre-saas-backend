@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from app.config import Settings
@@ -5313,7 +5314,7 @@ def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id,
             error_message="The write could not be verified or durably settled. Reconcile before any retry.",
             recovery_key=key,
         )
-    return result
+    return replace(result, recovery_key=key)
 
 
 def _write_takes_claim(ctx: ToolContext, action: str, *, run_dispatch_required: bool) -> bool:
@@ -5800,7 +5801,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 "tool.invoke.completed",
                 {"idempotency_replay": True, "idempotency_key": write_idempotency_key[:16]},
             )
-            return claim.replay
+            return replace(claim.replay, recovery_key=write_idempotency_key)
         if claim.outcome == "blocked":
             if run_dispatch_required and claim.reason == "reconciliation_required" and claim.status == "uncertain":
                 # This run's own receipt: an earlier attempt may have reached the

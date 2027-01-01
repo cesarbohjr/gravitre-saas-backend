@@ -395,6 +395,11 @@
     "name": "admin_approve_durable_source_copy"
   },
   {
+    "method": "PUT",
+    "path": "/api/admin/knowledge/connectors/{connector_id}/refresh",
+    "name": "admin_choose_refresh"
+  },
+  {
     "method": "POST",
     "path": "/api/admin/knowledge/connectors/{connector_id}/sync",
     "name": "admin_trigger_connector_sync"
@@ -4048,6 +4053,11 @@
     "method": "GET",
     "path": "/api/rag/ingest/{ingest_id}",
     "name": "get_ingest_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/rag/passages/{passage_id}",
+    "name": "passage"
   },
   {
     "method": "POST",

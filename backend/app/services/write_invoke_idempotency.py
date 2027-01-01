@@ -77,6 +77,10 @@ def build_write_idempotency_key(
         # second provider side effect. Use turn only when no stable pending
         # action identity is available.
         parts = ["chat", logical_id, "" if pending_id else turn, connector, nonce]
+        if ctx.run_id and ctx.step_id and not pending_id:
+            # Two steps of a run that ask for the same change are two changes, each shown to the approver. Without this
+            # the second was answered with the first one's result. A step tried again keeps its key.
+            parts += ["step", str(ctx.run_id), str(ctx.step_id)]
         key = hashlib.sha256(":".join(p for p in parts if p).encode()).hexdigest()
         return f"chat:{key}", logical_id
     lineage = {

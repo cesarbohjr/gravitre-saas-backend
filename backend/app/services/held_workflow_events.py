@@ -143,7 +143,7 @@ async def start_held(settings: Settings, client: Any, held: dict[str, Any]) -> N
     if result.get("status") == "blocked":
         return _close(client, held, "policy_denied")
     reason = str(result.get("reason") or "")
-    if reason in FINAL:
+    if reason in FINAL or result.get("status") == "refused":
         return _close(client, held, reason)
     return _again(client, held, reason if re.fullmatch(r"[a-z_]{1,60}", reason) else "could_not_start")
 

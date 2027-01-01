@@ -235,6 +235,11 @@ async def start_event_triggered_run(
             progress=progress,
             event_run_id=run_id,
         )
+        if result.get("status") == "refused":  # One that was saved first is recorded as it is closed.
+            from app.workflows.repository import write_audit_event
+
+            write_audit_event(client, org_id=org_id, action="workflow.event.not_started", actor_id=actor_id, resource_type="workflow",
+                              resource_id=str(workflow_id), metadata={"reason": result["reason"], "trigger_type": trigger_type, "event_id": provider_event_id})
     except Exception as exc:
         if _this_run_exists(exc):
             return {"workflow_id": workflow_id, "status": "skipped", "reason": "duplicate_event"}
@@ -318,6 +323,19 @@ async def _start_event_triggered_run(
         except Exception as exc:  # noqa: BLE001
             logger.error("%s_canvas_steps_unavailable workflow_id=%s error=%s", source, workflow_id, type(exc).__name__)
             return {"workflow_id": workflow_id, "status": "failed", "reason": "workflow_version_unavailable", "retryable": True}
+
+    from app.workflows.repeat import loops_in, write_out_repeats
+    from app.workflows.schema import WorkflowValidationError
+
+    try:
+        if loops_in(definition):
+            from app.workflows.definition_resolver import resolve_executable_definition
+
+            definition = resolve_executable_definition(client, org_id, workflow_id, definition, environment_name)
+        definition = write_out_repeats(definition, parameters)
+    except WorkflowValidationError as exc:  # The same event would be refused again.
+        logger.warning("%s_loop_refused workflow_id=%s reason=%s", source, workflow_id, exc.errors[0])
+        return {"workflow_id": workflow_id, "status": "refused", "reason": exc.errors[0], "error": exc.message}
 
     run_hash = compute_run_hash(definition, parameters, str(definition.get("schema_version") or "v1"))
     try:

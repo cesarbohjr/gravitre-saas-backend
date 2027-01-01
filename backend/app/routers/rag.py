@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user, get_environment_context, get_org_context
+from app.connectors.constants import normalize_environment_name
 from app.core.db import shared_service_client
 from app.billing.service import (
     apply_usage_with_overage,
@@ -19,6 +20,7 @@ from app.billing.service import (
 )
 from app.config import Settings, get_settings
 from app.core.logging import get_logger, request_id_ctx
+from app.rag.access import document_reader
 from app.services.unified_retrieval_service import get_unified_retrieval_service
 
 logger = get_logger(__name__)
@@ -193,6 +195,53 @@ async def retrieve(
         total=len(chunks_out),
         partial=bool(metrics.get("partial")),
     )
+
+
+class PassageOut(BaseModel):
+    text: str
+    document_title: str | None
+    source_title: str | None
+    source_id: str
+    position: int  # Which passage of the document this is, from 1.
+    passages: int
+
+
+@router.get("/passages/{passage_id}", response_model=PassageOut)
+def passage(
+    passage_id: UUID,
+    user: Annotated[dict, Depends(get_current_user)],
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> PassageOut:
+    """The passage an answer came from, for someone who may read its document now. An answer can outlive either."""
+    if org_id is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required for retrieval")
+    gone = HTTPException(status.HTTP_404_NOT_FOUND, "This passage has changed or been removed since, or you can't open its document.")
+    try:
+        from supabase import create_client
+
+        client = shared_service_client(settings, create_client)
+        reader = document_reader(client, org_id, user["user_id"])
+        places = ["production", "default"] if normalize_environment_name(environment_name) in {"production", "default"} else [environment_name]
+        found = (
+            client.table("rag_chunks")
+            .select("content, chunk_index, document_id, rag_documents!inner(title, is_active, environment), rag_sources!inner(id, title, access, deleted_at, environment)")
+            .eq("org_id", org_id).eq("id", str(passage_id)).in_("environment", places).limit(1).execute().data or []
+        )
+        row = found[0] if found else {}
+        document, source = row.get("rag_documents") or {}, row.get("rag_sources") or {}
+        if not (document.get("is_active") is True and source and source.get("deleted_at") is None and reader.may_read(source)
+                and document.get("environment") in places and source.get("environment") in places):
+            raise gone
+        counted = client.table("rag_chunks").select("id", count="exact").eq("org_id", org_id).eq("document_id", str(row["document_id"])).limit(1).execute()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("rag_passage_failure request_id=%s error=%s", request_id_ctx.get(), type(exc).__name__)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The passage couldn't be opened. Try again.") from exc
+    return PassageOut(text=row["content"], document_title=document.get("title"), source_title=source.get("title"), source_id=str(source["id"]),
+                      position=int(row["chunk_index"]) + 1, passages=max(int(counted.count or 0), int(row["chunk_index"]) + 1))
 
 
 @router.post("/query")

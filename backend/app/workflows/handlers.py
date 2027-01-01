@@ -139,6 +139,10 @@ class NoopHandler(StepHandler):
         return _truncate_output_snapshot({"simulated": True, "message": "No-op (dry-run)"})
 
     def execute(self, context: StepContext) -> dict[str, Any]:
+        config = context.config if isinstance(context.config, dict) else {}
+        if config.get("builder_node_type") == "loop":
+            count = config.get("repeated")
+            return _truncate_output_snapshot({"executed": True, "message": f"Goes through {count} item{'' if count == 1 else 's'}." if isinstance(count, int) else "This loop doesn't repeat: the run is from before loops did."})
         return _truncate_output_snapshot({"executed": True, "message": "No-op"})
 
 
@@ -349,7 +353,7 @@ def _sealed_write_evidence(context: StepContext, action: str, result: Any, data:
     if context.client is None or not context.run_id:
         return closed("no_committed_receipt")
     try:
-        row = committed_receipt_row(context.client, str(context.org_id), str(context.run_id), action)
+        row = committed_receipt_row(context.client, str(context.org_id), str(context.run_id), action, getattr(result, "recovery_key", None))
     except Exception:  # noqa: BLE001
         row = None
     args = row.get("original_args") if isinstance(row, dict) else None
@@ -436,7 +440,7 @@ def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invok
     A ``from_step`` or ``$NAME`` input is judged by its own source, not the merged parameters, so
     an ambient parameter of the same name cannot stand in for it (Nexus finding 7, N4)."""
     from app.services.catalog_write_authority import invoke_action_requires_write_approval
-    from app.services.step_values import get_value
+    from app.services.step_values import get_value, is_event_value
     from app.services.tool_service import _resolve_param_source
 
     sources: dict[str, Any] = {}
@@ -452,7 +456,7 @@ def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invok
             # cannot stand in for an unresolved "$NAME" (Nexus N4).
             or (context is not None
                 and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty)))
-        or (isinstance(spec, dict) and (spec.get("from_step") or "from_event" in spec) and (
+        or (isinstance(spec, dict) and (spec.get("from_step") or is_event_value(spec)) and (
             get_value(invoke_params, key) in empty
             or (context is not None
                 and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty))))

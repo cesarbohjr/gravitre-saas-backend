@@ -92,8 +92,10 @@ def _verified_record(client: Any, row: dict[str, Any]) -> dict[str, Any]:
     return {k: data[0].get(k) for k in ("verified_record_id", "verified_record_generation")}
 
 
-def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str) -> dict[str, Any] | None:
-    """The ledger row of the one committed, completed receipt for ``action`` on ``run_id``, else None."""
+def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str, key: str | None = None) -> dict[str, Any] | None:
+    """The ledger row of the one committed, completed receipt for ``action`` on ``run_id``, else None.
+
+    ``key``: the receipt of that one write, for a run that makes several with the same action."""
     rows = (
         client.table(RECEIPT_LEDGER)
         .select("id,org_id,idempotency_key,invoke_action,status,claim_generation,dispatch_claim_generation,"
@@ -113,6 +115,7 @@ def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str) ->
         and row.get("dispatch_claim_generation") == row.get("claim_generation")
         and str(row.get("authority_run_id")) == str(run_id)
         and str(row.get("org_id")) == str(org_id)
+        and (key is None or row.get("idempotency_key") == key)
     ]
     return committed[0] if len(committed) == 1 else None
 

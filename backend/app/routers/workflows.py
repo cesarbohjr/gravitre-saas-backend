@@ -2011,6 +2011,7 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
         client=client,
         environment_name=environment_name,
     )
+    definition = _repeats_written_out(definition, parameters)
     if prepared_objective_scope is not None or prepared_objective_digest is not None:
         from app.services.objective_capability_binding import (
             BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
@@ -2673,6 +2674,15 @@ def _set_up_pending_approval_run(
     }
 
 
+def _repeats_written_out(definition: dict, parameters: dict) -> dict:
+    from app.workflows.repeat import write_out_repeats
+
+    try:
+        return write_out_repeats(definition, parameters)
+    except WorkflowValidationError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message) from e
+
+
 def _execute_workflow_with_context(
     *,
     client,
@@ -2730,6 +2740,7 @@ def _execute_workflow_with_context(
         client=client,
         environment_name=environment_name,
     )
+    definition = _repeats_written_out(definition, parameters)
     schema_version = active.get("schema_version") or definition.get("schema_version") or SCHEMA_VERSION
     run_hash = compute_run_hash(definition, parameters, schema_version)
 

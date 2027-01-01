@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from app.config import Settings
+from app.connectors.constants import ACTIVE_CONNECTOR_STATUSES
 from app.core.ingestion_kill_switch import INGESTION_DISABLED_DETAIL, IngestionDisabledError
 from app.services.connector_sync_progress import save_sync_progress
 from app.services.hubspot_knowledge_sync_service import (
@@ -25,6 +26,7 @@ from app.core.safe_dict import safe_normalize_stored_dict
 
 logger = logging.getLogger(__name__)
 
+_CONNECTOR_PAGE = 500  # Read in pages, so no source is left out of a large list.
 _SYNC_INTERVAL_RE = re.compile(r"^(\d+)\s*(h|hr|hour|hours|d|day|days|w|week|weeks)$", re.I)
 
 SOURCE_REGISTRY: dict[str, dict[str, Any]] = {
@@ -107,28 +109,41 @@ def connector_is_due(connector: dict[str, Any], *, now: datetime | None = None) 
         if not isinstance(targets, list) or not targets:
             return False
 
+    from app.services.knowledge_refresh import CHOICES, refresh_choice, turn_is_taken
+
+    if turn_is_taken(connector, now):
+        return False
     last = _parse_ts(config.get(spec["last_synced_key"])) or _parse_ts(
         connector.get("last_sync_at") or connector.get("last_synced_at")
     )
     if not last:
         return True
-    interval = parse_sync_interval(connector.get("sync_frequency"))
-    return now >= last + interval
+    every = CHOICES.get(refresh_choice(connector))
+    return now >= last + (every or parse_sync_interval(connector.get("sync_frequency")))
 
 
 def list_due_knowledge_connectors(client: Any, *, environment: str | None = None) -> list[dict[str, Any]]:
-    query = (
-        client.table("connectors")
-        .select("id,org_id,type,vendor,status,config,environment,sync_frequency,last_sync_at")
-        .in_("type", list(SOURCE_REGISTRY.keys()))
-        .eq("status", "active")
-        .is_("deleted_at", "null")
-    )
-    if environment:
-        query = query.eq("environment", environment)
-    result = query.execute()
-    rows = [dict(r) for r in (result.data or [])]
-    return [row for row in rows if connector_is_due(row)]
+    """Sources to sync now. A finished sync marks the connector healthy, so after its first one a source is
+    listed only when an owner or admin turned on its recurring refresh."""
+    from app.services.knowledge_refresh import refresh_choice, turned_off
+
+    rows: list[dict[str, Any]] = []
+    while True:
+        query = (
+            client.table("connectors")
+            .select("id,org_id,type,vendor,status,config,environment,sync_frequency,last_sync_at,last_sync_id")
+            .in_("type", list(SOURCE_REGISTRY.keys()))
+            .in_("status", sorted(ACTIVE_CONNECTOR_STATUSES))
+            .is_("deleted_at", "null")
+        )
+        if environment:
+            query = query.eq("environment", environment)
+        page = query.order("id").range(len(rows), len(rows) + _CONNECTOR_PAGE - 1).execute().data or []
+        rows.extend(dict(r) for r in page)
+        if len(page) < _CONNECTOR_PAGE:
+            break
+    return [row for row in rows if connector_is_due(row)
+            and (refresh_choice(row) != "off" or (row.get("status") == "active" and not turned_off(row)))]
 
 
 def create_knowledge_sync_job(
@@ -389,6 +404,22 @@ def execute_knowledge_sync_job(
     raise failure
 
 
+def _refresh_hold_reason(client: Any, connector: dict[str, Any], *, first: bool) -> str | None:
+    """Why a source isn't synced this time, or None when it is this server's to sync. Its first sync was never held for the plan."""
+    from app.billing.entitlement_service import PlanRequiredError, assert_org_can_start_work
+    from app.services.knowledge_refresh import take_turn
+
+    try:
+        if not first:
+            assert_org_can_start_work(client, str(connector["org_id"]))
+        return None if take_turn(client, connector) else "not_due_any_more"
+    except PlanRequiredError:
+        return "plan_required"
+    except Exception as exc:  # noqa: BLE001 - one source's trouble must not stop the others
+        logger.warning("knowledge_refresh_held connector_id=%s error=%s", connector.get("id"), type(exc).__name__)
+        return "could_not_check"
+
+
 def run_scheduled_knowledge_syncs(
     settings: Settings,
     *,
@@ -414,6 +445,7 @@ def run_scheduled_knowledge_syncs(
         logger.warning("knowledge_sync_held reason=%s", held)
         return {"due_count": 0, "processed": 0, "outcomes": [], "held_reason": held}
 
+    from app.services.knowledge_refresh import refresh_choice
     from app.services.storage_meter import storage_quota_block_reason
 
     client = client or shared_service_client(settings, create_client)
@@ -433,6 +465,10 @@ def run_scheduled_knowledge_syncs(
         if quota is not None:
             # Plan storage limit reached (enforcement flag on): skipped the same way; stays due.
             outcomes.append({"connector_id": connector_id, "status": "held", "reason": "storage_quota_exceeded"})
+            continue
+        reason = _refresh_hold_reason(client, connector, first=refresh_choice(connector) == "off")
+        if reason:
+            outcomes.append({"connector_id": connector_id, "status": "held", "reason": reason})
             continue
         env = str(connector.get("environment") or "production")
         job = create_knowledge_sync_job(

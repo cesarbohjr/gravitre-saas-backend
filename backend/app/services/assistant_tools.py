@@ -75,8 +75,10 @@ def knowledge_base_output_from_retrieval(
     results = []
     sources = []
     for item in rag_sources:
+        # A passage names its document. Its own id isn't a source's, so it is never used as one.
+        of_document = bool(item.get("document_id"))
         source_id = str(
-            item.get("source_id") or item.get("sourceId") or item.get("id") or ""
+            item.get("source_id") or item.get("sourceId") or (None if of_document else item.get("id")) or ""
         ).strip()
         url = str(item.get("url") or item.get("href") or "").strip() or None
         title = str(item.get("source") or item.get("title") or "Knowledge Source")
@@ -93,6 +95,9 @@ def knowledge_base_output_from_retrieval(
         if source_id:
             result_row["sourceId"] = source_id
             source_row["sourceId"] = source_id
+        passage = str(item.get("chunk_id") or (item.get("id") if of_document else None) or "").strip()
+        if passage:
+            result_row["passageId"] = source_row["passageId"] = passage
         if url:
             result_row["url"] = url
             source_row["url"] = url
