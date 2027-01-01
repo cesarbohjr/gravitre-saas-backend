@@ -101,7 +101,8 @@ def test_ensure_marketing_workflow_upserts_rows():
 
 
 @patch("app.services.handoff_service.run_agent_task", new_callable=AsyncMock)
-def test_agent_step_briefing_from_prior_steps(mock_run_agent_task):
+def test_agent_step_briefing_from_prior_steps(mock_run_agent_task, monkeypatch):
+    monkeypatch.setattr("app.services.handoff_service.settings_at_start", lambda *_: None)
     mock_run_agent_task.return_value = {
         "agent_id": "agent-1",
         "summary": "Top campaign: spring-launch",

@@ -177,6 +177,9 @@ class Tables(Table):
 
     insert = update
 
+    def delete(self):
+        return self.update(None)
+
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
@@ -252,3 +255,57 @@ def test_a_stopped_run_with_an_agent_step_left_can_no_longer_be_retried(tool, no
         tool.end_retryable_run(client, {**row, "status": status})
         assert client.saves == [("workflow_runs", {"status": becomes})]
     assert noted[0][2]["was"] == "failed" and noted[0][2]["error"] == "It failed."
+
+
+def _event(**changes) -> dict:
+    return {"id": "e", "org_id": "o", "workflow_id": "w", "environment": "production", "trigger_type": "webhook", "event_id": "evt-1", "status": "waiting", **changes}
+
+
+@pytest.mark.parametrize("row", [_event(), _event(environment="staging"), _event(status="starting")])
+def test_an_event_still_waiting_for_its_turn_is_closed_unstarted_and_written_down(tool, noted, row):
+    client = Tables(workflow_held_events=[row])
+    assert tool.held_events(client) == [row]  # In Production too: the older server wouldn't start it.
+    tool.end_held_event(client, row)
+    [(forgotten, _), (table, saved)] = client.saves  # Its receipt goes, or the next delivery would be taken for a repeat.
+    assert forgotten == "webhook_event_receipts" and table == "workflow_held_events" and saved["finished_at"]
+    assert (saved["status"], saved["reason"], saved["parameters"]) == ("not_started", tool.NOT_STARTED_EVENT, None)
+    assert noted == [("workflow", "w", {"held_event": "e", "event_id": "evt-1", "trigger_type": "webhook", "environment": row["environment"], "was": row["status"], "reason": tool.WHY_EVENT})]
+
+
+def test_an_event_whose_run_had_been_made_is_never_called_not_started(tool, noted):
+    client = Tables(workflow_runs=[{"id": "e"}])
+    tool.end_held_event(client, _event(status="starting"))
+    assert [(saved["status"], saved["reason"]) for _table, saved in client.saves] == [("started", None)] and noted == []
+
+
+@pytest.mark.parametrize(("code", "stops"), [("42P01", False), ("PGRST205", False), ("57014", True)])
+def test_only_a_database_that_never_held_events_counts_as_having_none(tool, code, stops):
+    class Refuses(Tables):
+        def execute(self):
+            error = RuntimeError(code)
+            error.code = code
+            raise error
+
+    if stops:
+        with pytest.raises(RuntimeError):
+            tool.held_events(Refuses())
+    else:
+        assert tool.held_events(Refuses()) == []
+
+
+def test_waiting_events_keep_it_from_being_clear_and_are_ended_before_the_runs_they_may_have_made(tool):
+    assert tool.FOUND["events_waiting_to_start"] is tool.held_events and tool.ENDED["events_waiting_to_start"] is tool.end_held_event
+    order = list(tool.ENDED)
+    assert order.index("events_waiting_to_start") < order.index("runs")
+
+
+@pytest.mark.parametrize("left", [0, 1])
+def test_an_older_build_that_keeps_staging_apart_needs_only_its_waiting_events_closed(tool, monkeypatch, capsys, left):
+    there = [1]
+    monkeypatch.setattr(tool, "FOUND", {"runs": lambda _c: pytest.fail("Staging stays"), tool.ONLY_EVENTS: lambda _c: list(there)})
+    monkeypatch.setattr(tool, "ENDED", {"runs": None, tool.ONLY_EVENTS: lambda _c, _row: None if left else there.clear()})
+    monkeypatch.setattr("app.workflows.repository.get_supabase_client", lambda _s: None)
+    monkeypatch.setattr("app.config.get_settings", lambda: SimpleNamespace(redis_url="redis://x"))
+    monkeypatch.setattr("app.workers.workflow_queue.return_waiting_runs_to_one_list", lambda: pytest.fail("the queue stays"))
+    monkeypatch.setattr("sys.argv", ["prepare_rollback.py", "--servers-stopped", "--events-only"])
+    assert tool.main() == left and ("NOT CLEAR" in capsys.readouterr().out) is bool(left)

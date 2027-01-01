@@ -33,7 +33,17 @@ def require_access(ctx: ToolContext, permission: str) -> None:
     require_member_and_agent(ctx)
     expected=SCOPES[permission]
     now=datetime.now(timezone.utc)
-    for row in list_agent_tool_permissions(ctx.client,ctx.org_id,str(ctx.agent_id)):
+    from app.services.agent_as_started import permissions_at_start
+
+    if not _granted(list_agent_tool_permissions(ctx.client,ctx.org_id,str(ctx.agent_id)),ctx,expected,now):
+        raise ToolPermissionDeniedError('An explicit current native execution or telemetry grant is required')
+    then=permissions_at_start(ctx.org_id,ctx.agent_id)
+    if then is not None and not _granted(then,ctx,expected,now):
+        raise ToolPermissionDeniedError('This run started before that grant was given')
+
+
+def _granted(rows: list[dict], ctx: ToolContext, expected: str, now: datetime) -> bool:
+    for row in rows:
         # No legacy wildcard or default platform grant activates native workers.
         if row.get('org_id')!=ctx.org_id or row.get('agent_id')!=ctx.agent_id or row.get('connector_type')!='platform' or expected not in (row.get('scopes') or []):continue
         expiry=row.get('expires_at')
@@ -42,8 +52,8 @@ def require_access(ctx: ToolContext, permission: str) -> None:
                 date=datetime.fromisoformat(str(expiry).replace('Z','+00:00'))
                 if date.tzinfo is None or date<=now:continue
             except ValueError:continue
-        return
-    raise ToolPermissionDeniedError('An explicit current native execution or telemetry grant is required')
+        return True
+    return False
 
 
 def require_approval(*, human_only: bool=False):

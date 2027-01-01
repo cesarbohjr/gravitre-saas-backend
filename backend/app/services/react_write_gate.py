@@ -287,20 +287,23 @@ def resolve_user_write_approval_required(
     )
 
     from app.connectors.action_catalog.registry import get_action_spec
-    from app.services.agent_identity_service import resolve_effective_identity
+    from app.services.agent_identity_service import identities_to_satisfy
     from app.services.write_governance import resolve_write_user_approval
 
-    identity = resolve_effective_identity(client, str(org_id), str(agent_id or "")) if agent_id else None
+    identities = identities_to_satisfy(client, str(org_id), str(agent_id)) if agent_id else [None]
     spec = get_action_spec(invoke_action) if invoke_action else None
     risk_class = str(getattr(spec, "risk_class", "") or "") if spec is not None else ""
-    requires, _reason = resolve_write_user_approval(
-        is_write=True,
-        invoke_action=invoke_action,
-        action_kind=action_kind,
-        hitl=decision,
-        identity=identity,
-        risk_class=risk_class,
-        rules=rules,
+    requires = any(
+        resolve_write_user_approval(
+            is_write=True,
+            invoke_action=invoke_action,
+            action_kind=action_kind,
+            hitl=decision,
+            identity=identity,
+            risk_class=risk_class,
+            rules=rules,
+        )[0]
+        for identity in identities
     )
 
     return requires, invoke_action, integration, label

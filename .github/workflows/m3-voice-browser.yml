@@ -1,3 +1,4 @@
+# Run once more after M3, for the change that takes a spoken "Yes," with a comma. Recorded speech runs only here.
 # On the build whose document search looks where the app saves documents (application code as f210f492).
 # Twenty-first build, 2026-12-31: the final M3 candidate, with turns between workspaces. Every free check runs on it.
 # DEC-015 and DEC-016: a signed-in person talks on the real website to the real API, loses the network and comes back, and the

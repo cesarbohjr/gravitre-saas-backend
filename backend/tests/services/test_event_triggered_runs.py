@@ -210,3 +210,30 @@ async def test_a_version_published_while_a_run_waits_does_not_change_that_run():
           patch("app.services.execution_service.execute_workflow_steps", return_value=("completed", [], [], False)) as ran):
         await ExecutionService().execute_workflow(org_id="org-1", workflow_id="wf-1", run_id="run-1", user_id="user-1")
     assert [step["type"] for step in ran.call_args.args[4]["steps"]] == ["noop"] and set(asked) == {"workflow_runs"}
+
+
+CANVAS = [{"id": "n1", "node_type": "agent", "config": {"agent_id": "00000000-0000-4000-8000-000000000001"}},
+          {"id": "n2", "node_type": "tool", "config": {"tool_action": "hubspot.contacts.create"}}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty", [{}, {"schema_version": "v1", "steps": []}])
+async def test_steps_that_are_only_on_the_canvas_are_what_is_checked_and_kept_with_the_run(empty):
+    with (patch("app.services.event_triggered_runs.get_active_workflow_version", return_value=None),
+          patch("app.services.event_triggered_runs._has_a_version", return_value=False),
+          patch("app.workflows.definition_resolver.list_workflow_nodes", return_value=CANVAS) as canvas,
+          patch("app.workflows.definition_resolver.list_workflow_edges", return_value=[])):
+        out, _create, pending, _execution = await _start(empty)
+    assert canvas.call_args.args[1:] == ("org-1", "wf-1", "production")  # The environment the event runs in.
+    assert out["status"] == "pending_approval"  # Its write is seen, so it waits for a person.
+    kept = pending.call_args.kwargs["definition"]
+    assert "00000000-0000-4000-8000-000000000001" in str(kept["steps"])
+
+
+@pytest.mark.asyncio
+async def test_when_the_canvas_cannot_be_read_nothing_starts_and_the_sender_may_try_again():
+    with (patch("app.services.event_triggered_runs.get_active_workflow_version", return_value=None),
+          patch("app.services.event_triggered_runs._has_a_version", return_value=False),
+          patch("app.workflows.definition_resolver.list_workflow_nodes", side_effect=RuntimeError)):
+        out, create, pending, _execution = await _start({})
+    assert out["retryable"] is True and not create.called and not pending.called

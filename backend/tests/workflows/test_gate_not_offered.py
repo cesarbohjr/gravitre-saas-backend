@@ -106,6 +106,7 @@ def test_a_failed_source_agent_runs_no_receiver_and_creates_no_handoff(monkeypat
         return {"status": "error", "error": "boom", "error_code": "providers_unavailable"}
 
     monkeypatch.setattr(hs, "run_agent_task", agent_task)
+    monkeypatch.setattr(hs, "settings_at_start", lambda *_: None)
     monkeypatch.setattr(hs, "get_agent", lambda _c, _o, aid: {"id": aid, "status": "active"})
     monkeypatch.setattr(hs, "create_handoff", lambda *a, **k: pytest.fail("no handoff after a failed source"))
     out = asyncio.run(hs.execute_agent_step_with_handoff(
