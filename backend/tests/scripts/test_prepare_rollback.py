@@ -269,6 +269,7 @@ def test_an_event_still_waiting_for_its_turn_is_closed_unstarted_and_written_dow
     [(forgotten, _), (table, saved)] = client.saves  # Its receipt goes, or the next delivery would be taken for a repeat.
     assert forgotten == "webhook_event_receipts" and table == "workflow_held_events" and saved["finished_at"]
     assert (saved["status"], saved["reason"], saved["parameters"]) == ("not_started", tool.NOT_STARTED_EVENT, None)
+    assert saved["id"] != row["id"]  # And under its own id the closed entry would be too, once this build is back.
     assert noted == [("workflow", "w", {"held_event": "e", "event_id": "evt-1", "trigger_type": "webhook", "environment": row["environment"], "was": row["status"], "reason": tool.WHY_EVENT})]
 
 

@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import objective_capability_binding as binding
-from app.services.tool_service import RUNTIME_STEP_CONTEXT_KEYS, params_for_step
+from app.services.tool_service import params_for_step
 from app.services.tool_types import NormalizedResult
 from app.services.workflow_approval_scope import (
     block_invoke_by_approval_scope,
@@ -188,12 +188,26 @@ def test_tampered_definition_after_approval_is_still_refused(monkeypatch):
     assert run.dispatched[-1][2]["error_code"] == "approval_scope_digest_mismatch"
 
 
-def test_runtime_injects_only_the_listed_context_keys(monkeypatch):
-    """Guard: a new runtime-injected key must be added to RUNTIME_STEP_CONTEXT_KEYS."""
+def test_nothing_the_runtime_adds_reaches_the_approved_write(monkeypatch):
     run = _Run(monkeypatch, _candidate())
     run.execute()
-    for action, merged in run.merged.items():
-        assert set(merged) - set(run.parameters) == set(RUNTIME_STEP_CONTEXT_KEYS), action
+    assert set(run.merged[ACTION]) > set(run.parameters)  # It does add some.
+    assert set(run.dispatched[-1][1]) == {"approval_scope", "connector_id", "ticket_id", "status"}
+
+
+@pytest.mark.parametrize(("event", "sent"), [
+    ({"event": "e1", "priority": 4, "status": 2, "ticket_id": 99, "body": {"a": 1}}, True),
+    ({"connector_id": "the-event-names-a-connection"}, False),
+])
+def test_an_events_body_neither_changes_nor_blocks_what_was_approved(event, sent):
+    cfg = {"action": ACTION, **({"connector_id": CONNECTOR} if sent else {}), "params": {"ticket_id": 42, "status": 4}}
+    definition = {"steps": [{"id": "only", "type": "invoke_tool", "config": cfg}]}
+    parameters = {**event, "approval_scope": seal_approval_scope(definition)}
+    payload = params_for_step("invoke_tool", cfg, parameters)
+    assert (payload["ticket_id"], payload["status"]) == (42, 4) and "priority" not in payload and "body" not in payload
+    refused = block_invoke_by_approval_scope(invoke_action=ACTION, run_row={"required_approvals": 1}, run_parameters=parameters,
+                                             definition=definition, invoke_params=payload)
+    assert (refused is None) is sent  # A connection nobody reviewed is still refused.
 
 
 def test_single_step_approved_write_is_unchanged():

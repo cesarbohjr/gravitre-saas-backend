@@ -720,6 +720,10 @@ async def run_unified_turn_shadow(
         )
 
     wall_start = time.perf_counter()
+    from app.services.training_service import custom_instructions_section
+
+    instructions_read = asyncio.create_task(run_io(custom_instructions_section, active, org_id, agent))
+    await asyncio.sleep(0)  # Nothing below waits until they are needed, so without this the read wouldn't have begun. It goes on while the tools are chosen.
     registry = get_tool_registry()
     from app.operators.react_engine import resolve_permitted_tools
     from app.services.conversational_turn_gate import (
@@ -982,6 +986,8 @@ async def run_unified_turn_shadow(
             spoken_user_text=message,
         )
     )
+    if instructions := await instructions_read:
+        system += "\n\n" + instructions
     from app.services.sentiment_friction_service import conversational_adaptation_instruction
 
     adaptation_hint = conversational_adaptation_instruction(

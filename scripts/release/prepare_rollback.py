@@ -29,6 +29,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "backend"))
 
@@ -331,8 +332,9 @@ def end_held_event(client: Any, row: dict[str, Any]) -> None:
         if row.get("event_id"):  # Its receipt would have the next delivery answered as a repeat, and never started.
             (client.table(WEBHOOK_EVENT_RECEIPTS_TABLE).delete().eq("org_id", row["org_id"]).eq("provider", row["trigger_type"])
              .eq("event_id", f"{row['event_id']}:{row['workflow_id']}").execute())
-    (client.table(TABLE).update({"status": "started" if began else "not_started", "reason": None if began else NOT_STARTED_EVENT, "parameters": None,
-                                 "finished_at": datetime.now(timezone.utc).isoformat()})
+    # Under its own id the closed entry would also have it answered as a repeat, once this build is back.
+    (client.table(TABLE).update({**({} if began else {"id": str(uuid4())}), "status": "started" if began else "not_started", "reason": None if began else NOT_STARTED_EVENT,
+                                 "parameters": None, "finished_at": datetime.now(timezone.utc).isoformat()})
      .eq("id", row["id"]).eq("org_id", row["org_id"]).eq("status", row["status"]).execute())
 
 

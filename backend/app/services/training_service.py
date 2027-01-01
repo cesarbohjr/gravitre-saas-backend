@@ -3,8 +3,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.logging import get_logger
 from app.core.supabase_response import response_error
 from app.core.ttl_cache import TTLCache, ttl_from_env
+
+logger = get_logger(__name__)
 
 
 def is_schema_unavailable_error(error: Exception | None) -> bool:
@@ -225,6 +228,33 @@ def load_active_instruction_texts(
     if cacheable:
         _instruction_cache.set(key, texts, tags=[("org", str(org_id))], token=token)
     return texts
+
+
+def custom_instructions_section(settings: Any, org_id: str, agent: dict[str, Any] | None) -> str:
+    """What the workspace told its agents, for a system prompt. Empty if it told them nothing."""
+    from app.services.agent_as_started import AGENT_KEY
+    from app.workflows.repository import get_supabase_client
+
+    agent = agent if isinstance(agent, dict) else {}
+    try:
+        texts = load_active_instruction_texts(
+            get_supabase_client(settings), org_id, agent_id=str(agent.get("id") or "").strip() or None,
+            department=str(agent.get("department") or "").strip() or None, started_with=agent if AGENT_KEY in agent else None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("custom_instructions_not_read org_id=%s error=%s", org_id, type(exc).__name__)
+        return ""
+    if not texts:
+        return ""
+    return "\n".join([
+        "## Custom Training Instructions",
+        "Follow these org-approved instructions when they apply.",
+        "Lines marked [Guardrail] are hard limits: never cross one. If a step "
+        "would cross a guardrail, stop and ask the user before doing it.",
+        "Guidance is listed from broad to specific; when two disagree, follow "
+        "the later, more specific one unless a guardrail says otherwise:",
+        *[f"- {text}" for text in texts],
+    ])
 
 
 def _query_active_instruction_texts(

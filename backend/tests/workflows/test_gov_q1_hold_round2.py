@@ -444,7 +444,7 @@ def test_a_retry_sends_what_was_approved_and_not_the_last_attempts_result():
 
     retried = _retried_with({**scope, **recorded, "region": "EU"})
     assert retried == {**scope, "region": "EU"}  # the run's own inputs stay
-    assert refusal({**scope, **recorded}) == "approval_scope_args_mismatch"
+    assert refusal({**scope, **recorded}) is None  # Nor would the result go along if it were still there.
     assert refusal(_retried_with({**scope, **recorded})) is None
     changed = {**config, "params": {"ticket_id": 42, "status": 5}}
     assert refusal(_retried_with({**scope, **recorded}), changed) == "approval_scope_args_mismatch"

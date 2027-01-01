@@ -916,6 +916,29 @@ def _preflight_builder_definition(
     return definition
 
 
+def _links(raw: dict[str, Any]) -> dict[str, str | None]:
+    """The records a node points to, by its own columns."""
+    config = raw.get("config") if isinstance(raw.get("config"), dict) else {}
+    found = {
+        "operator_id": raw.get("operator_id") or config.get("agent_id") or config.get("agentId"),
+        "connector_id": raw.get("connector_id") or config.get("connector_id"),
+        "source_id": raw.get("source_id"),
+    }
+    return {column: str(value).lower() if value and _is_uuid(str(value)) else None for column, value in found.items()}
+
+
+def _links_that_exist(client: Any, org_id: str, nodes: list[dict[str, Any]]) -> dict[str, set[str]]:
+    """Which of those this workspace has. The database refuses a node that points to anything else, such as an agent deleted
+    since, and by then the saved canvas would be gone. The step's own config still names it, and running it says what's missing."""
+    links = [_links(raw) for raw in nodes]
+    known: dict[str, set[str]] = {}
+    for column, table in (("operator_id", "operators"), ("connector_id", "connectors"), ("source_id", "rag_sources")):
+        ids = sorted({link[column] for link in links if link[column]})
+        rows = client.table(table).select("id").eq("org_id", org_id).in_("id", ids).execute().data if ids else []
+        known[column] = {str(row["id"]).lower() for row in rows or []}
+    return known
+
+
 def sync_builder_graph(
     client: Any,
     *,
@@ -936,6 +959,7 @@ def sync_builder_graph(
     declared = {str(p).strip() for p in declared_parameters or () if str(p).strip()} or None
     # Phase 1 durability: validate compile + bindings BEFORE wiping prior graph.
     _preflight_builder_definition(nodes, edges, declared_parameters=declared)
+    known = _links_that_exist(client, org_id, nodes)
     delete_workflow_graph(client, org_id, workflow_id, environment_name)
 
     # Each node's stored id is fixed before any is written, so the step references inside
@@ -977,9 +1001,7 @@ def sync_builder_graph(
             "position": position,
             "position_x": position["x"],
             "position_y": position["y"],
-            "operator_id": raw.get("operator_id") or config.get("agent_id") or config.get("agentId"),
-            "connector_id": raw.get("connector_id") or config.get("connector_id"),
-            "source_id": raw.get("source_id"),
+            **{column: value if value in known[column] else None for column, value in _links(raw).items()},
         }
         payload["id"] = node_ids[client_id]
         created = create_workflow_node(

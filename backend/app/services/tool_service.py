@@ -6447,14 +6447,9 @@ def _resolve_param_source(
     return spec
 
 
-# Keys the workflow runtime merges into every step's parameters (StepContext
-# run context), not provider arguments a reviewer approved. Every approved
-# static workflow write drops them unless its reviewed step binds one explicitly,
-# so Play, Objective and ordinary Canvas dispatch use the same sealed boundary.
-# tests/services/test_objective_write_after_earlier_steps.py fails if the runtime
-# adds a key that is not listed here.
-RUNTIME_STEP_CONTEXT_KEYS = ("upstream_outputs", "skipped_nodes")
-_APPROVED_WORKFLOW_WRITE_CONTEXT_KEYS = ("_core_objective_environment", "play", *RUNTIME_STEP_CONTEXT_KEYS)
+# An approved write sends what its reviewed step says, and nothing else its run carries. These two go along because the
+# approval check reads them: a connection the step doesn't name is still refused there, not quietly replaced.
+_KEPT_BESIDE_APPROVED_VALUES = frozenset({"approval_scope", "connector_id"})
 
 
 _CLAY_RECORD_WRITES = frozenset({"clay.leads.push", "clay.enrichments.request", "clay.crm.sync"})
@@ -6552,9 +6547,8 @@ def params_for_step(
             and parameters.get("approval_scope")
             and invoke_action_requires_write_approval(str(cfg.get("action") or cfg.get("tool_action") or ""))
         ):
-            for context_key in _APPROVED_WORKFLOW_WRITE_CONTEXT_KEYS:
-                if context_key not in sources:
-                    params.pop(context_key, None)
+            # Everything else the run carries, such as the body of the event that started it, was not part of what was approved.
+            params = {key: value for key, value in params.items() if key in sources or key in _KEPT_BESIDE_APPROVED_VALUES}
         for key, spec in sources.items():
             resolved = _resolve_param_source(spec, parameters, step_outputs)
             if resolved is not None and resolved != "":

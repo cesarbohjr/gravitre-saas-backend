@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.auth.platform_admin import is_org_admin_role
 from app.config import Settings
 from app.workflows.constants import SAFE_DEFAULT_APPROVER_ROLES
 
@@ -141,12 +142,12 @@ def evaluate_policy(context: PolicyContext) -> PolicyDecision:
 
 
 def can_manage_workflow_versions(role: str) -> bool:
-    return role == "admin"
+    return is_org_admin_role(role)
 
 
 def can_activate_workflow_version(role: str) -> bool:
-    return role == "admin"
+    return is_org_admin_role(role)
 
 
 def can_promote_workflow_version(role: str) -> bool:
-    return role == "admin"
+    return is_org_admin_role(role)

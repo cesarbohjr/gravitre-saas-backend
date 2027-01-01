@@ -1544,7 +1544,7 @@ def create_workflow_version_route(
     if not wf:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
     try:
-        role = get_user_role(client, org_id, current_user["user_id"])
+        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
         _refuse_if_not_member(e)
         logger.error("version_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
@@ -1638,7 +1638,7 @@ def activate_workflow_version_route(
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "versioning")
     try:
-        role = get_user_role(client, org_id, current_user["user_id"])
+        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
         _refuse_if_not_member(e)
         logger.error("activate_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
@@ -1727,7 +1727,7 @@ def promote_workflow_version_route(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid target environment")
     client = get_supabase_client(settings)
     try:
-        role = get_user_role(client, org_id, current_user["user_id"])
+        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
         _refuse_if_not_member(e)
         logger.error("promote_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)

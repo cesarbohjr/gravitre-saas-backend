@@ -965,46 +965,14 @@ class AgentIntelligence:
                 sections.extend([response_length_directive(band).strip(), ""])
         # Anti-repeat is per-turn (volatile). Keep it out of the stable prompt-cache prefix.
 
-        # Active Training → Custom instructions (org-wide + this agent).
-        try:
-            org_id_for_instructions = None
-            if isinstance(org_context, dict):
-                org_id_for_instructions = str(
-                    org_context.get("org_id") or org_context.get("id") or ""
-                ).strip() or None
-            agent_id_for_instructions = None
-            agent_department_for_instructions = None
-            if isinstance(agent_config, dict):
-                agent_id_for_instructions = str(agent_config.get("id") or "").strip() or None
-                agent_department_for_instructions = (
-                    str(agent_config.get("department") or "").strip() or None
-                )
-            if org_id_for_instructions:
-                from app.services.training_service import load_active_instruction_texts
-                from app.workflows.repository import get_supabase_client
+        # Training → Custom instructions: the workspace's, the department's and this agent's.
+        org_id_for_instructions = str((org_dict or {}).get("orgId") or (org_dict or {}).get("org_id") or "").strip()
+        if org_id_for_instructions:
+            from app.services.training_service import custom_instructions_section
 
-                instruction_texts = load_active_instruction_texts(
-                    get_supabase_client(self.settings),
-                    org_id_for_instructions,
-                    agent_id=agent_id_for_instructions,
-                    department=agent_department_for_instructions,
-                    started_with=agent_config if isinstance(agent_config, dict) and AGENT_KEY in agent_config else None,
-                )
-                if instruction_texts:
-                    sections.extend(
-                        [
-                            "## Custom Training Instructions",
-                            "Follow these org-approved instructions when they apply.",
-                            "Lines marked [Guardrail] are hard limits: never cross one. If a step "
-                            "would cross a guardrail, stop and ask the user before doing it.",
-                            "Guidance is listed from broad to specific; when two disagree, follow "
-                            "the later, more specific one unless a guardrail says otherwise:",
-                            *[f"- {text}" for text in instruction_texts],
-                            "",
-                        ]
-                    )
-        except Exception:  # noqa: BLE001
-            logger.debug("custom_instructions_prompt_inject_skipped", exc_info=True)
+            instructions = custom_instructions_section(self.settings, org_id_for_instructions, agent_config)
+            if instructions:
+                sections.extend([instructions, ""])
 
         domain_focus = domain_focus_section(persona_modifier)
         if domain_focus:
@@ -1649,7 +1617,8 @@ class AgentIntelligence:
             connected_integrations=list(connected),
             task_state=None,
         )
-        system_prompt = self._build_system_prompt(
+        system_prompt = await run_io(  # It may read the workspace's instructions, and other turns mustn't wait for that.
+            self._build_system_prompt,
             str(params.get("surface") or "agent"),
             agent,
             rag_sources,
