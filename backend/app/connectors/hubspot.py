@@ -80,7 +80,9 @@ def _request(
 
 
 def _as_text(value: Any) -> str:
-    """HubSpot takes every value as text. Its yes/no fields only take lower case."""
+    """HubSpot takes every value as text, and no value as empty text. Its yes/no fields only take lower case."""
+    if value is None:
+        return ""
     return ("true" if value else "false") if isinstance(value, bool) else str(value)
 
 

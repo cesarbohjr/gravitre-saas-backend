@@ -336,6 +336,11 @@ def _audit_summary(event: ExecutionOutcomeEvent, status: TerminalStatus) -> str 
         source=event.source,
     )
 
+
+# The error can repeat what was sent or what an app answered, so the log points to where it's kept.
+FAILED_SEE_THE_RECORD = "It stopped before it finished. Open it to see why."
+_CONTENT_KEYS = frozenset({"action_args", "step_results", "verification", "population_verify", "connector_output_refs", "structured", "result_data", "data"})
+
 _OUTCOME_PROOF_KEYS = (
     "action_args",
     "invoke_action",
@@ -489,7 +494,6 @@ def _write_audit(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         )
         return None
 
-    voiced_error = _audit_summary(event, status) if status == "failed" else event.error_summary
     resource_id = event.run_id
     if resource_id:
         from app.workflows.repository import (
@@ -501,7 +505,7 @@ def _write_audit(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         delivery = ({"delivery_id": outcome_delivery_id(event.org_id, resource_id, status, "audit")}
                     if event.persist_run else {})
         if status == "failed":
-            acknowledged = emit_execute_failed(client, event.org_id, actor, resource_id, voiced_error, **delivery)
+            acknowledged = emit_execute_failed(client, event.org_id, actor, resource_id, **delivery)
         elif status == "cancelled":
             acknowledged = emit_execute_cancelled(client, event.org_id, actor, resource_id, **delivery)
         else:
@@ -531,9 +535,9 @@ def _write_audit(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         metadata={
             "source": event.source,
             "status": status,
-            "error_message": (voiced_error or "")[:200],
-            "error_message_raw": (event.error_summary or "")[:200],
-            **dict(event.metadata or {}),
+            **({"error_message": FAILED_SEE_THE_RECORD} if event.error_summary else {}),
+            # What was sent and what the app answered stay with the work itself.
+            **{key: value for key, value in dict(event.metadata or {}).items() if key not in _CONTENT_KEYS},
         },
     )
     return action if acknowledged is True else None

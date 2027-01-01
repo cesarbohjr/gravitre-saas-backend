@@ -110,10 +110,15 @@ async def test_a_turn_the_live_path_answers_is_saved_as_completed_once(pg):
 
 
 @pytest.mark.asyncio
-async def test_a_promise_to_do_something_is_reworded_and_saved_as_it_was_said(pg):
-    seen = await turn(pg, said("conversational_reply", "I'll look into the export now."))
+@pytest.mark.parametrize("live_checks", [True, False])
+async def test_a_promise_to_do_something_is_reworded_and_saved_as_it_was_said(pg, live_checks):
+    """Its words are in the log only while the live checks, which read them there, are switched on."""
+    with patch.object(live, "get_settings", return_value=SimpleNamespace(unified_turn_audit_keeps_words=live_checks)):
+        seen = await turn(pg, said("conversational_reply", "I'll look into the export now."))
     assert [r.action for r in seen.rows] == ["unified_turn.live.completed"]
-    assert "haven't run it yet" in seen.said and "haven't run it yet" in seen.rows[0].metadata["user_message"]
+    saved = seen.rows[0].metadata
+    assert "haven't run it yet" in seen.said and ("haven't run it yet" in saved["user_message"]) is live_checks
+    assert saved["user_message_chars"] > 20 and (live_checks or saved["user_message"] == "")
 
 
 @pytest.mark.asyncio

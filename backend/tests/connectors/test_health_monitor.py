@@ -115,6 +115,21 @@ def test_a_check_that_finds_nothing_new_leaves_the_connector_revision_alone():
     assert connector_health_latency(client, "org-1")["samples"] == 1
 
 
+@pytest.mark.parametrize("before", ["active", "healthy", "error"])
+def test_an_outage_is_not_a_lost_connection(before):
+    """A check that got no answer used to mark the app broken, which refused actions people had approved."""
+    from app.connectors import health_monitor_service as monitor
+
+    row = {"id": "c-out", "org_id": "org-1", "vendor": "freshservice", "status": before, "environment": "production", "config": {"auth_provider": "managed"}}
+    client = MagicMock()
+    with patch.object(monitor, "resolve_connector_auth_status", return_value="unreachable"), patch.object(monitor, "write_audit_event") as noted:
+        result = check_connector_health(client, row, _settings())
+        monitor._persist_health_result(client, row, result)
+    assert result["changed"] is False and result["status"] == before
+    client.table.assert_not_called()
+    noted.assert_not_called()
+
+
 def test_run_connector_health_monitor_respects_disable_connectors():
     summary = run_connector_health_monitor(_settings(disable_connectors=True))
     assert summary["disabled"] is True

@@ -828,6 +828,18 @@ def test_unified_turn_audit_payload_includes_connected_integrations():
     assert payload["connected_integrations"] == ["gmail", "hubspot"]
 
 
+def test_the_audit_record_says_what_happened_without_what_was_said():
+    """An answer can quote a document, and would still be in the log after the document was removed."""
+    result = UnifiedTurnShadowResult(outcome_kind="conversational_reply", user_message="The notes say: PRIVATE.", tool_name="crm_search", tool_arguments={"query": "PRIVATE"})
+    payload = result.to_audit_payload()
+    assert "PRIVATE" not in str(payload)
+    assert (payload["user_message_chars"], list(payload["tool_arguments"]), payload["tool_name"]) == (23, ["query"], "crm_search")
+    assert "PRIVATE" in result.to_audit_payload(keep_words=True)["user_message"]
+    from app.config import Settings
+
+    assert Settings.model_fields["unified_turn_audit_keeps_words"].default is False
+
+
 @pytest.mark.asyncio
 async def test_workspace_question_is_answered_while_a_draft_waits():
     """A workspace question during a pending email is LIVE's to answer; the draft keeps waiting."""

@@ -68,13 +68,13 @@ def prepare_forward_snapshot(ctx: Any, action: str, params: dict[str, Any]) -> d
                 contact_id = params.get("contact_id") or params.get("contactId")
                 if not contact_id:
                     return None
-                row = get_contact(token, contact_id=str(contact_id))
+                row = get_contact(token, contact_id=str(contact_id), properties=_changed(params) or None)
                 return {"connector_id": cid, "properties": safe_normalize_stored_dict(row, key="properties")}
             if action in {"hubspot.deals.update", "hubspot.deals.update_stage"}:
                 deal_id = params.get("deal_id") or params.get("dealId")
                 if not deal_id:
                     return None
-                row = get_deal(token, str(deal_id))
+                row = get_deal(token, str(deal_id), properties=sorted({*_changed(params), "dealstage"}))
                 return {
                     "connector_id": cid,
                     "properties": safe_normalize_stored_dict(row, key="properties"),
@@ -95,6 +95,23 @@ def prepare_forward_snapshot(ctx: Any, action: str, params: dict[str, Any]) -> d
     except Exception:  # noqa: BLE001
         return None
     return None
+
+
+def _changed(params: dict[str, Any]) -> list[str]:
+    """Every field the change sets or empties."""
+    from app.services.record_fields import cleared
+
+    values = params.get("properties")
+    return sorted({*(values if isinstance(values, dict) else {}), *cleared(params)})
+
+
+def _put_back(params: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
+    """What undoes the change: each field's value from before, and the ones that were empty emptied again."""
+    prior = snapshot.get("properties") if isinstance(snapshot.get("properties"), dict) else {}
+    before = {name: prior[name] for name in _changed(params) if name in prior}
+    values = {name: value for name, value in before.items() if value not in (None, "")}
+    empty = sorted(set(before) - set(values))
+    return {**({"properties": values} if values else {}), **({"clear_fields": empty} if empty else {})}
 
 
 def build_compensation_plan(
@@ -128,21 +145,17 @@ def build_compensation_plan(
 
     if forward_action == "hubspot.contacts.update" and snapshot:
         contact_id = forward_params.get("contact_id") or forward_params.get("contactId")
-        changed = forward_params.get("properties") if isinstance(forward_params.get("properties"), dict) else {}
-        prior = snapshot.get("properties") if isinstance(snapshot.get("properties"), dict) else {}
-        restore = {k: prior[k] for k in changed if k in prior}
+        restore = _put_back(forward_params, snapshot)
         if not contact_id or not restore:
             return None
-        return "hubspot.contacts.update", {**base, "contact_id": str(contact_id), "properties": restore}
+        return "hubspot.contacts.update", {**base, "contact_id": str(contact_id), **restore}
 
     if forward_action == "hubspot.deals.update" and snapshot:
         deal_id = forward_params.get("deal_id") or forward_params.get("dealId")
-        changed = forward_params.get("properties") if isinstance(forward_params.get("properties"), dict) else {}
-        prior = snapshot.get("properties") if isinstance(snapshot.get("properties"), dict) else {}
-        restore = {k: prior[k] for k in changed if k in prior}
+        restore = _put_back(forward_params, snapshot)
         if not deal_id or not restore:
             return None
-        return "hubspot.deals.update", {**base, "deal_id": str(deal_id), "properties": restore}
+        return "hubspot.deals.update", {**base, "deal_id": str(deal_id), **restore}
 
     if forward_action == "hubspot.deals.update_stage" and snapshot:
         deal_id = forward_params.get("deal_id") or forward_params.get("dealId")

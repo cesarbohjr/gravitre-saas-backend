@@ -89,6 +89,7 @@ from app.workflows.repository import (
     create_execute_run,
     create_step,
     emit_execute_approved,
+    emit_step_decision,
     emit_execute_approval_recorded,
     emit_execute_created,
     emit_execute_pending_approval,
@@ -3726,7 +3727,7 @@ def _reject_run(run_id: UUID, body: ApproveRejectRequest, current_user: dict, or
     from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
 
     # Rejection decision audit (distinct from terminal cancelled fanout).
-    emit_execute_rejected(client, org_id, current_user["user_id"], run_id_str)
+    emit_execute_rejected(client, org_id, current_user["user_id"], run_id_str, body.comment)
     finalize_execution_outcome(
         client,
         org_id=org_id,
@@ -4105,6 +4106,10 @@ def decide_run_approval_batch(
     except ApprovalBatchError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    for decided, keys in (("approved", approved_keys), ("rejected", rejected_keys)):
+        if keys:  # Each call records who decided which items, whether or not the run goes on now.
+            said = "; ".join(dict.fromkeys(d.comment.strip() for d in body.decisions if d.comment and d.comment.strip() and str(d.item_key) in keys))
+            emit_step_decision(client, org_id, current_user["user_id"], run_id_str, str(batch.get("node_id") or ""), decided, said, items=keys)
     summary = summarize_batch_items(updated.get("items") or [])
     response: dict[str, Any] = {
         "batch": normalize_batch_for_api(updated),

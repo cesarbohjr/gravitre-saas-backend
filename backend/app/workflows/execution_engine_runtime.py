@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -17,7 +18,7 @@ from app.core.logging import get_logger, request_id_ctx
 from app.services.agent_interrupt_service import AgentExecutionInterrupted, enforce_interrupt
 from app.services.council_workflow_service import resolve_active_branch, should_skip_for_branch
 from app.workflows.agent_dependency import AgentAnalysisFailed, uses_agent_output
-from app.workflows.audit import write_audit_event
+from app.workflows.audit import by_itself, write_audit_event
 from app.workflows.builder_sync import _node_to_step
 from app.workflows.constants import (
     ERROR_CODE_EMAIL_FAILED,
@@ -355,6 +356,7 @@ def _outcome_memory_insight(run_id: Any, final_status: str, errors: list[str] | 
     return insight
 
 
+@by_itself()
 def _finalize_run(
     ctx: _GraphRunContext,
     *,
@@ -651,6 +653,9 @@ def _record_gate_decision(ctx: _GraphRunContext, gate: str, decision: dict[str, 
                 status=STEP_STATUS_SKIPPED if skipped else STEP_STATUS_COMPLETED,
                 input_snapshot={}, output_snapshot=decision, completed_at=now)
     ctx.step_index += 1
+    from app.workflows.repository import emit_step_decision
+
+    emit_step_decision(ctx.client, ctx.org_id, ctx.user_id, ctx.run_id, gate, str(decision.get("decision") or ""), decision.get("comment"))
 
 
 def _gate_record_failed(ctx: _GraphRunContext, exc: Exception) -> tuple[str, list[dict], list[str], bool]:
@@ -2002,6 +2007,7 @@ def _route_is_upstream(graph: ExecutionGraph, route_node: Any, gate: str) -> boo
     return route in graph.nodes_by_id and route != gate and gate in _downstream_node_ids(graph, route)
 
 
+@by_itself()
 def _run_graph_batches(
     ctx: _GraphRunContext,
     batches: list[list[str]],
@@ -2035,6 +2041,7 @@ def _run_graph_batches(
             with ThreadPoolExecutor(max_workers=min(len(node_ids), 8)) as pool:
                 futures = {
                     pool.submit(
+                        copy_context().run,  # So what a step records still says who did it.
                         call_with_resource_retry,
                         _execute_graph_node,
                         ctx,

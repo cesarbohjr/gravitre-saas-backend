@@ -203,6 +203,10 @@ def test_claim_reports_conflict() -> None:
 def test_provider_event_ids() -> None:
     assert hubspot_event_id({"eventId": 42, "portalId": 1}) == "42"
     assert hubspot_event_id({"portalId": 1}) is None
+    sent = {"eventId": 42, "subscriptionId": 7, "subscriptionType": "deal.propertyChange", "objectId": 9, "propertyName": "dealstage", "occurredAt": 1000, "attemptNumber": 0}
+    assert hubspot_event_id(sent) == hubspot_event_id({**sent, "attemptNumber": 3})
+    for other in ({"objectId": 10}, {"occurredAt": 1001}, {"propertyName": "amount"}, {"subscriptionType": "deal.creation"}):
+        assert hubspot_event_id({**sent, **other}) != hubspot_event_id(sent)
     assert segment_event_id({"messageId": "ajs-1", "type": "track"}) == "ajs-1"
     assert pagerduty_event_id({"event": {"id": "01ABC", "event_type": "incident.triggered"}}) == "01ABC"
     assert pagerduty_event_id({"id": "msg-1", "event": "incident.trigger"}) == "msg-1"

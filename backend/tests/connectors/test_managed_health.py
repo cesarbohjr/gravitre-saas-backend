@@ -83,7 +83,9 @@ def test_remote_validation_can_recover_an_account_marked_error(monkeypatch):
     (200,{},'auth_expired'),
     (404,{},'auth_expired'),
     (424,{},'auth_expired'),
-    (503,{},'misconfigured'),
+    (400,{},'misconfigured'),
+    (429,{},'unreachable'),
+    (503,{},'unreachable'),
 ])
 def test_remote_health_uses_current_api_and_rejects_invalid_metadata(monkeypatch,remote_status,body,expected):
     import httpx
@@ -110,3 +112,13 @@ def test_managed_types_migration_covers_registry():
     assert "'custom'" in migration
     for vendor in NANGO_CONNECTOR_REGISTRY.keys() - business:
         assert "'" + vendor + "'" in migration
+
+
+def test_no_answer_at_all_is_not_a_lost_connection(monkeypatch):
+    import httpx
+
+    def get(self, url, **_kwargs):
+        raise httpx.ConnectTimeout("no answer")
+    monkeypatch.setattr(httpx.Client, 'get', get)
+    c = client({'vendor': 'freshservice', 'status': 'active', 'config': {'auth_provider': 'managed', 'managed_connection_id': 'n1', 'managed_integration_id': 'freshservice'}})
+    assert managed_auth_status(c, 'o1', 'c1', settings(), environment_name='production', validate_remote=True) == 'unreachable'

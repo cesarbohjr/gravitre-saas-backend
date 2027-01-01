@@ -153,7 +153,15 @@ def _has_a_version(client: Any, org_id: str, workflow_id: str) -> bool:
     return isinstance(rows, list) and bool(rows)
 
 
-async def start_event_triggered_run(
+async def start_event_triggered_run(settings: Settings, client: Any, **event: Any) -> dict[str, Any]:
+    """An app sent the event, so no one asked for this run: its records say Gravitre started it, for the workflow's owner."""
+    from app.workflows.audit import by_itself
+
+    with by_itself():
+        return await _take_event(settings, client, **event)
+
+
+async def _take_event(
     settings: Settings,
     client: Any,
     *,

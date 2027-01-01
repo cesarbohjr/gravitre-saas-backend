@@ -80,9 +80,10 @@ def execute_workflow_steps(
     import time as _time
 
     from app.services.cost_attribution import attribution
+    from app.workflows.audit import by_itself
 
     started = _time.monotonic()
-    with attribution(run_id=run_id):
+    with attribution(run_id=run_id), by_itself():
         result = _execute_workflow_steps(
             settings,
             org_id,

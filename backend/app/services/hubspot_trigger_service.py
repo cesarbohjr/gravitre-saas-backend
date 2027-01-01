@@ -236,9 +236,15 @@ def _resolve_triggered_by(
 
 
 def hubspot_event_id(event: dict[str, Any]) -> str | None:
-    """HubSpot resends a failed delivery with the same ``eventId``."""
-    value = event.get("eventId")
-    return str(value) if value not in (None, "") else None
+    """What stays the same when HubSpot sends an event again.
+
+    HubSpot doesn't promise that ``eventId`` is unique, so the record, the change and its time are part of it.
+    Without them two events that share a number would pass for one, and the second would be lost.
+    """
+    if event.get("eventId") in (None, ""):
+        return None
+    parts = (event.get(key) for key in ("eventId", "subscriptionId", "subscriptionType", "objectId", "propertyName", "occurredAt"))
+    return ":".join(str(part) for part in parts if part not in (None, ""))
 
 
 def find_hubspot_connector_by_portal(client: Any, portal_id: int | str) -> dict[str, Any] | None:

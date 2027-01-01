@@ -1,4 +1,4 @@
-"""Wave 0 #2 — durable tool observation/args/error on audits + conversation tool_calls."""
+"""Wave 0 #2 — durable tool observation/args/error on conversation tool_calls. The audit log keeps how a call went, not its content."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -89,7 +89,7 @@ def test_format_react_tool_output_includes_error_code():
 
 
 @pytest.mark.asyncio
-async def test_react_tool_audit_includes_args_observation_and_error():
+async def test_react_tool_audit_says_how_it_went_and_not_what_it_held():
     settings = SimpleNamespace(disable_ai=False, ai_pii_redaction_enabled=False)
     registry = MagicMock()
     registry.list_connected_integrations.return_value = ["hubspot"]
@@ -155,8 +155,9 @@ async def test_react_tool_audit_includes_args_observation_and_error():
     ]
     assert len(tool_audits) == 1
     meta = tool_audits[0]
-    assert meta["toolArgs"] == {"query": "acme"}
-    assert meta["error"] == "rate limited"
+    assert meta["toolArgNames"] == ["query"]
     assert meta["errorCode"] == "rate_limited"
     assert meta["toolSuccess"] is False
-    assert "rate limited" in (meta["observation"] or "")
+    assert meta["observationChars"] > 0
+    written = str(audit_mock.call_args_list)
+    assert "acme" not in written and "rate limited" not in written and "Searching." not in written

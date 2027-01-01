@@ -820,7 +820,7 @@ def _alert_extension_finalize_failure(
             run_id or "extension-no-run",
             {
                 "severity": "MODULE_A_FINALIZE_FAILED_FALLBACK_STATUS_STAMP",
-                "error": str(exc)[:500],
+                "error": type(exc).__name__,
                 "path": "browser_extension.execute_extension_action",
                 "invoke_action": action,
             },

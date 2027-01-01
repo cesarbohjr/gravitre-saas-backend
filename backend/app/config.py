@@ -352,6 +352,9 @@ class Settings(BaseSettings):
             "unified_turn_qa_hooks_enabled",
         ),
     )
+    # The audit log also keeps what each Chat answer said. Off: an answer can quote a document, and the log outlives it.
+    # The operators' live check scripts (scripts/verify-unified-turn-*.py) read the words there and need it on while they run.
+    unified_turn_audit_keeps_words: bool = Field(default=False, validation_alias=AliasChoices("UNIFIED_TURN_AUDIT_KEEPS_WORDS", "unified_turn_audit_keeps_words"))
     # G.5.2 — progressive schema loading on A1/A2 (stubs + search_catalog_tools).
     # Candidate narrowing unchanged; full input_schema loaded on demand.
     unified_turn_progressive_schemas: bool = Field(

@@ -194,7 +194,7 @@ from app.connectors.zendesk import (
     update_ticket,
 )
 from app.services.agent_tool_permissions import assert_agent_tool_permission
-from app.services.record_fields import refuse_fields_the_app_does_not_have
+from app.services.record_fields import refuse_fields_the_app_does_not_have, values_to_send
 from app.services.step_values import event_value, is_event_value, set_value, top_level_names, whole_before_part
 from app.services.tool_types import (
     NormalizedResult,
@@ -404,6 +404,10 @@ def _audit_resource_type(ctx: ToolContext) -> str:
     return RESOURCE_TYPE_WORKFLOW_RUN
 
 
+# Of a failure's details, the ones that say how it failed and nothing of what was sent.
+_DETAILS_TO_RECORD = frozenset({"requires_reconciliation", "underlying_code", "attempt", "reason", "status_code"})
+
+
 def _audit_metadata(ctx: ToolContext, action: str, connector_id: str | None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     meta: dict[str, Any] = {
         "action": action,
@@ -606,7 +610,7 @@ def _exec_hubspot_contacts_get(ctx: ToolContext, params: dict[str, Any]) -> Norm
 def _exec_hubspot_contacts_update(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, token = _hubspot_connector_and_token(ctx, params)
     contact_id = params.get("contact_id") or params.get("contactId")
-    properties = params.get("properties")
+    properties = values_to_send("hubspot.contacts.update", params, params.get("properties"))
     if not isinstance(properties, dict) or not properties:
         raise ToolValidationError("hubspot.contacts.update requires properties object")
     try:
@@ -1018,7 +1022,7 @@ def _exec_hubspot_deals_delete(ctx: ToolContext, params: dict[str, Any]) -> Norm
 def _exec_hubspot_deals_update(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, token = _hubspot_connector_and_token(ctx, params)
     deal_id = params.get("deal_id") or params.get("dealId")
-    properties = params.get("properties")
+    properties = values_to_send("hubspot.deals.update", params, params.get("properties"))
     if not deal_id:
         raise ToolValidationError("hubspot.deals.update requires deal_id")
     if not isinstance(properties, dict) or not properties:
@@ -1863,7 +1867,7 @@ def _exec_salesforce_leads_get(ctx: ToolContext, params: dict[str, Any]) -> Norm
 def _exec_salesforce_leads_update(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, token, instance_url = _salesforce_connector_and_session(ctx, params)
     lead_id = params.get("lead_id") or params.get("leadId")
-    fields = params.get("fields") or params.get("properties")
+    fields = values_to_send("salesforce.leads.update", params, params.get("fields") or params.get("properties"))
     if not lead_id:
         raise ToolValidationError("salesforce.leads.update requires lead_id")
     if not isinstance(fields, dict) or not fields:
@@ -2112,7 +2116,7 @@ def _validate_salesforce_shared_deal_update(params: dict[str, Any]) -> None:
     ):
         raise ToolValidationError("Shared CRM update requires one provider-returned opportunity ID")
     properties = params.get("properties")
-    if (not isinstance(properties, dict) or set(properties) != {"NextStep"}
+    if ("clear_fields" in params or not isinstance(properties, dict) or set(properties) != {"NextStep"}
             or not isinstance(properties["NextStep"], str) or not properties["NextStep"].strip()
             or ("fields" in params and params["fields"] != properties)):
         raise ToolValidationError("Qualified shared Salesforce update requires only an exact NextStep")
@@ -2128,7 +2132,7 @@ def _exec_salesforce_opportunities_update(ctx: ToolContext, params: dict[str, An
         _validate_salesforce_shared_deal_update(params)
     if "fields" in params and "properties" in params and params["fields"] != params["properties"]:
         raise ToolValidationError("Conflicting Salesforce field payloads")
-    fields = params.get("fields") or params.get("properties")
+    fields = values_to_send("salesforce.opportunities.update", params, params.get("fields") or params.get("properties"))
     if not isinstance(fields, dict) or not fields:
         raise ToolValidationError("salesforce.opportunities.update requires fields object")
     try:
@@ -2163,7 +2167,7 @@ def _exec_salesforce_accounts_create(ctx: ToolContext, params: dict[str, Any]) -
 def _exec_salesforce_accounts_update(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, token, instance_url = _salesforce_connector_and_session(ctx, params)
     account_id = params.get("account_id") or params.get("accountId")
-    fields = params.get("fields") or params.get("properties")
+    fields = values_to_send("salesforce.accounts.update", params, params.get("fields") or params.get("properties"))
     if not account_id:
         raise ToolValidationError("salesforce.accounts.update requires account_id")
     if not isinstance(fields, dict) or not fields:
@@ -5925,6 +5929,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     # voice turn reads to say what had already been done.
     write_effect = begin_write_effect(ctx, action)
     last_error: ToolError | None = None
+    own_words = True
     # A single autonomous claim may invoke the provider at most once. Even a
     # seemingly pre-send transport failure is not sufficient evidence to issue
     # another request under the same durable authorization without reconciliation.
@@ -6075,6 +6080,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 run_dispatch_committed = True
             else:
                 refuse_fields_the_app_does_not_have(ctx, action, params)
+            own_words = False  # From here on, an error can hold what the app answered.
             result = executor(ctx, params)
             if _is_write_invoke(action) and cid and result.success:
                 if result.connector_id and str(result.connector_id) != cid:
@@ -6211,6 +6217,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 # Once the committed generation may have crossed the provider
                 # boundary, a generic error class is not terminal non-delivery
                 # evidence. Keep it uncertain; the recovery fence prevents retry.
+                own_words = True
                 last_error = ToolOutcomeUncertainError(
                     "Committed provider dispatch requires reconciliation",
                     details={"requires_reconciliation": True, "underlying_code": tool_exc.code},
@@ -6290,10 +6297,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         "tool.invoke.failed",
         {
             "error_code": last_error.code,
-            "error": str(last_error)[:500],
+            # What the app answered can repeat what was sent or what a record holds, so it stays with the step and out of this log.
+            "error": str(last_error)[:500] if own_words else "The details are with the step that failed, not in this log.",
             **(
-                {"vendor_details": last_error.details}
-                if getattr(last_error, "details", None)
+                {"vendor_details": kept}
+                if (kept := {k: v for k, v in (getattr(last_error, "details", None) or {}).items() if k in _DETAILS_TO_RECORD})
                 else {}
             ),
         },

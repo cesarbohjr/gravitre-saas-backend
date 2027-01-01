@@ -602,7 +602,7 @@ async def execute_internal_collaboration_handoff(
             action=COLLAB_AUDIT_FAILED,
             resource_type="agent_handoff",
             resource_id=handoff_id,
-            metadata={"error": str(exc)[:500], "label": label},
+            metadata={"error": type(exc).__name__, "label": label},
         )
         raise
 

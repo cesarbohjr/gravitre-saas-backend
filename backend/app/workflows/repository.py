@@ -1386,7 +1386,34 @@ def emit_execute_approval_recorded(
         action=AUDIT_ACTION_EXECUTE_APPROVAL_RECORDED,
         resource_type=RESOURCE_TYPE_WORKFLOW_RUN,
         resource_id=run_id,
-        metadata={"approval_status": approval_status},
+        metadata={"approval_status": approval_status, **_version_of(client, org_id, run_id)},
+    )
+
+
+def _version_of(client: Client, org_id: str, run_id: str) -> dict[str, str]:
+    """The workflow version a run carries out, for the record of who decided about it."""
+    try:
+        rows = client.table("workflow_runs").select("workflow_version_id").eq("id", run_id).eq("org_id", org_id).limit(1).execute().data
+        version = rows[0].get("workflow_version_id") if rows else None
+    except Exception as exc:  # noqa: BLE001  (a decision is recorded without it)
+        logger.warning("run_version_not_read run_id=%s error=%s", run_id, type(exc).__name__)
+        version = None
+    return {"version_id": version} if isinstance(version, str) else {}
+
+
+def emit_step_decision(client: Client, org_id: str, actor_id: str, run_id: str, step: str, decision: str, comment: str | None,
+                       items: list[str] | None = None) -> None:
+    """Who approved or rejected at a step inside a run. One nobody answered in time is Gravitre's own."""
+    write_audit_event(
+        client,
+        org_id=org_id,
+        actor_id=actor_id,
+        action=AUDIT_ACTION_EXECUTE_APPROVAL_RECORDED,
+        resource_type=RESOURCE_TYPE_WORKFLOW_RUN,
+        resource_id=run_id,
+        metadata={"approval_status": decision, "step_id": step, **_version_of(client, org_id, run_id),
+                  **({"reason": comment[:300]} if comment and decision != "approved" else {}),
+                  **({"items": items[:50], "item_count": len(items)} if items else {})},
     )
 
 
@@ -1412,6 +1439,7 @@ def emit_execute_rejected(
     org_id: str,
     actor_id: str,
     run_id: str,
+    comment: str | None = None,
 ) -> None:
     write_audit_event(
         client,
@@ -1420,7 +1448,7 @@ def emit_execute_rejected(
         action=AUDIT_ACTION_EXECUTE_REJECTED,
         resource_type=RESOURCE_TYPE_WORKFLOW_RUN,
         resource_id=run_id,
-        metadata=None,
+        metadata={**_version_of(client, org_id, run_id), **({"reason": comment[:300]} if comment else {})},
     )
 
 
@@ -1505,9 +1533,11 @@ def emit_execute_failed(
     org_id: str,
     actor_id: str,
     run_id: str,
-    error_message: str | None = None,
     *, delivery_id: str | None = None,
 ) -> bool:
+    """The step's own record has its code. Its words stay with the run: they can repeat what was sent or what an app answered."""
+    from app.services.execution_outcome import FAILED_SEE_THE_RECORD
+
     return write_audit_event(
         client,
         org_id=org_id,
@@ -1515,7 +1545,7 @@ def emit_execute_failed(
         action=AUDIT_ACTION_EXECUTE_FAILED,
         resource_type=RESOURCE_TYPE_WORKFLOW_RUN,
         resource_id=run_id,
-        metadata={"error_message": (error_message or "")[:200]},
+        metadata={"error_message": FAILED_SEE_THE_RECORD},
         **({"delivery_id": delivery_id} if delivery_id else {}),
     )
 

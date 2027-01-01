@@ -399,3 +399,98 @@ def test_what_an_approver_changes_on_a_chat_contact_is_what_is_sent(beside, amon
     assert original == asked and after == stored["parameters"] and stored["binding"]["args_digest"] == digest_plan_args(approved.args)
     goes = compile_write_for_context(ctx=ToolContext(settings=None, client=None, org_id="o1", actor_id="u1"), invoke_action=action, args=approved.args, args_approved=True)
     assert goes.ok and {k: v for k, v in goes.compiled_parameters["properties"].items() if v != ""} == {**sent, "phone": "2"}
+
+
+# --- Emptying a field
+
+
+@pytest.mark.parametrize(("action", "kept", "body"), [
+    ("hubspot.deals.update", {"deal_id": "77", "properties": {"amount": 5}}, {"properties": {"amount": "5", "note": ""}}),
+    ("hubspot.contacts.update", {"contact_id": "77"}, {"properties": {"note": ""}}),
+    ("salesforce.leads.update", {"lead_id": "77", "fields": {"Rating": "Hot"}}, {"Rating": "Hot", "note": None}),
+    ("salesforce.accounts.update", {"account_id": "77"}, {"note": None}),
+    ("salesforce.opportunities.update", {"opportunity_id": "77", "fields": {"Amount": 5}}, {"Amount": 5, "note": None}),
+])
+def test_a_field_is_emptied_in_each_apps_own_way_and_only_when_named(action, kept, body):
+    """Left out, it isn't sent at all, so the app leaves it as it is."""
+    run = getattr(tool_service, "_exec_" + action.replace(".", "_"))
+    with patch.object(tool_service, "_hubspot_connector_and_token", return_value=("c1", "t")), \
+         patch.object(tool_service, "_salesforce_connector_and_session", return_value=("c1", "t", "https://x")), \
+         patch.object(hubspot, "_request", return_value={"id": "77"}) as hs, patch.object(salesforce, "_request", return_value={"id": "77"}) as sf:
+        run(_ctx(), {**kept, "clear_fields": ["note"]})
+        sent = (hs if action.startswith("hubspot") else sf).call_args_list
+        assert [c.kwargs["json_body"] for c in sent if "PATCH" in c.args] == [body]
+        if len(kept) == 2:
+            run(_ctx(), kept)
+            assert "note" not in str(sent[-1].kwargs["json_body"])
+
+
+@pytest.mark.parametrize(("action", "params", "says"), [
+    (ACTION, {"clear_fields": ["score"]}, "doesn't let score be changed"), (ACTION, {"clear_fields": ["nope"]}, "no field called nope"),
+    (ACTION, {"clear_fields": ["amount"], "properties": {"amount": 5}}, "also to be emptied"), (ACTION, {"properties": {"amount": None}}, "has no value"),
+    (ACTION, {"clear_fields": "amount"}, "must be a list"), (ACTION, {"clear_fields": []}, "must be a list"), (ACTION, {"clear_fields": ["amount", 5]}, "must be a list"),
+    ("hubspot.deals.create", {"clear_fields": ["amount"]}, "must be a list"), ("freshservice.tickets.update_status", {"clear_fields": ["status"]}, "can't empty fields"),
+    (ACTION, {"clear_fields": ["amount"]}, None),
+])
+def test_emptying_is_refused_when_it_is_unclear_or_not_allowed(action, params, says):
+    with patch.object(tool_service, "_hubspot_connector_and_token", return_value=("c1", "t")), patch.object(hubspot, "list_properties", return_value=HUBSPOT):
+        if says is None:
+            return record_fields.refuse_fields_the_app_does_not_have(_ctx(), action, params)
+        with pytest.raises(ToolValidationError, match=says):
+            record_fields.refuse_fields_the_app_does_not_have(_ctx(), action, params)
+
+
+@pytest.mark.parametrize("require_all", [False, True])
+@pytest.mark.parametrize(("held", "proved"), [({"note": None}, True), ({"note": ""}, True), ({"note": "still here"}, False), ({}, False)])
+def test_a_field_is_called_empty_only_when_the_record_is_read_and_says_so(held, proved, require_all):
+    for action, name in ((ACTION, "note"), ("salesforce.leads.update", "NOTE")):  # Salesforce takes a name in any case.
+        read = action.replace("update", "get")
+        result = NormalizedResult(success=True, action=read, connector_id="c1", data={"record": {"id": "77", **held}})
+        with patch("app.services.sealed_read_execution.invoke_compiled_read", return_value=result), \
+             patch("app.services.outcome_reconciliation.read_matches_recovery_source", return_value=True):
+            checked = outcome_verification._assert_requested_fields(
+                outcome_verification.VerificationEvidence(True, "entity_get", action=action, read_action=read, resource_id="77"),
+                ctx=_ctx(connector_id="c1"), request_params={"clear_fields": [name]}, require_all=require_all)
+        assert checked.verified is proved, (action, checked)
+
+
+def test_the_approver_sees_what_is_emptied_and_nothing_else_can_be():
+    config = _write(params={"deal_id": "77", "clear_fields": ["note"]})
+    (shown,) = _at_the_gate(proposed_writes, config, EVENT)
+    assert shown["arguments"] == {"deal_id": "77", "clear_fields": ["note"]}
+    scope = {"gate_sealed_writes": [{**shown, "gate_node_id": "gate"}]}
+    for sent, same in (({"deal_id": "77", "clear_fields": ["note"]}, True), ({"deal_id": "77", "clear_fields": ["note", "amount"]}, False), ({"deal_id": "77"}, False)):
+        assert bool(matching_gate_seal(scope, ACTION, sent, "w")) is same
+
+
+def test_undoing_a_change_gives_back_what_was_emptied_and_empties_what_was_empty():
+    from app.services.compensation_service import build_compensation_plan
+
+    undo = build_compensation_plan(
+        forward_action=ACTION, forward_params={"deal_id": "77", "properties": {"amount": 5, "tier": "gold"}, "clear_fields": ["note"]},
+        forward_result={"deal": {"id": "77"}}, connector_id="c1", snapshot={"properties": {"amount": "3", "tier": None, "note": "before", "dealstage": "won"}})
+    assert undo[0] == ACTION and {k: undo[1][k] for k in ("deal_id", "properties", "clear_fields")} == {
+        "deal_id": "77", "properties": {"amount": "3", "note": "before"}, "clear_fields": ["tier"]}
+
+
+@pytest.mark.parametrize(("params", "held", "state"), [
+    ({"fields": {"Tier__c": "Gold"}, "clear_fields": ["Note__c"]}, {"Tier__c": "Gold", "Note__c": None}, "applied"),
+    ({"fields": {"Tier__c": "Gold"}}, {"Tier__c": "Silver"}, "unknown"),
+    ({"fields": {"Tier__c": "Gold"}}, {}, "unknown"),
+    ({"fields": {"Tier__c": "Gold"}}, {"Tier__c": "Gold", "Id": "other"}, "unknown"),
+    ({}, {"Tier__c": "Gold"}, "unknown"),  # The record being there proves no change.
+])
+@pytest.mark.parametrize(("kind", "name"), [("leads", "lead_id"), ("accounts", "account_id"), ("opportunities", "opportunity_id")])
+def test_an_approved_salesforce_change_is_read_back_by_the_records_own_id(kind, name, params, held, state):
+    """The approval's read-back didn't know these ID names, so every such change ended unconfirmed."""
+    from app.services.outcome_reconciliation import reconcile_uncertain_write
+
+    action = f"salesforce.{kind}.update"
+    read = NormalizedResult(success=True, action=f"salesforce.{kind}.get", connector_id="c1", data={"record": {"Id": "77", **held}})
+    with patch("app.services.sealed_read_execution.invoke_compiled_read", return_value=read) as asked, patch.object(record_fields, "same_value", return_value=False):
+        for sealed in (True, False):
+            found = reconcile_uncertain_write(ctx=_ctx(connector_id="c1"), invoke_action=action, args={name: "77", **params}, confirm_sealed_values=sealed, answered=True)
+            if sealed or held.get("Id") is None and held:
+                assert found.state == state, (sealed, found)
+    if params:
+        assert asked.call_args_list[0].args[2] == {name: "77", "connector_id": "c1"}

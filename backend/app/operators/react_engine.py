@@ -1652,12 +1652,8 @@ class ReActEngine:
         if not resource_id:
             return
         obs = observation if isinstance(observation, dict) else None
-        error = None
         error_code = None
         if obs is not None:
-            raw_error = obs.get("error")
-            if raw_error is not None:
-                error = str(raw_error)[:500]
             raw_code = obs.get("error_code")
             if raw_code is not None:
                 error_code = str(raw_code)[:120]
@@ -1674,14 +1670,11 @@ class ReActEngine:
                 "agentId": ctx.agent_id,
                 "taskId": ctx.task_id,
                 "toolName": tool_name,
-                "toolArgs": tool_args,
-                "observation": _truncate_observation(obs, tool_name=tool_name)
-                if obs is not None
-                else None,
-                "error": error,
+                # What was sent, found and thought stays with the step or the conversation. This log says what was done and how it went.
+                "toolArgNames": sorted(tool_args) if tool_args else None,
+                "observationChars": len(_truncate_observation(obs, tool_name=tool_name)) if obs is not None else None,
                 "errorCode": error_code,
                 "toolSuccess": tool_success,
-                "thoughtPreview": (thought or "")[:240] if thought else None,
             },
         )
 

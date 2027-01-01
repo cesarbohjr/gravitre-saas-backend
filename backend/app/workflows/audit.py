@@ -7,16 +7,45 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
 from supabase import Client
 
 from app.core.db import is_shared_service_client
+from app.core.logging import user_id_ctx
 from app.services.compliance_service import redact_metadata
 from app.services.siem_export_service import build_siem_event, dispatch_siem_event, siem_should_forward
 
 logger = logging.getLogger(__name__)
+
+# Set while Gravitre is carrying something out by itself: a run's steps, a saved event, a schedule.
+_BY_ITSELF: contextvars.ContextVar[bool] = contextvars.ContextVar("acting_by_itself", default=False)
+
+
+@contextmanager
+def by_itself() -> Iterator[None]:
+    """Records made inside say Gravitre did it. The person named in them is who it was done for."""
+    token = _BY_ITSELF.set(True)
+    try:
+        yield
+    finally:
+        _BY_ITSELF.reset(token)
+
+
+def by_itself_from_here() -> None:
+    """For the server's own tasks: what they and the ones they start record is Gravitre's doing. Requests are not among them."""
+    _BY_ITSELF.set(True)
+
+
+def _who_did_it(actor_id: Any) -> dict[str, str]:
+    """A person's own request, or Gravitre for a person. Nothing when that isn't known."""
+    if _BY_ITSELF.get() or str(actor_id).startswith("system"):
+        return {"done_by": "gravitre", **({"done_for": str(actor_id)} if _is_uuid(actor_id) else {})}
+    return {"done_by": "person"} if actor_id and user_id_ctx.get() == str(actor_id) else {}
+
 
 _PII_MODE_CACHE: dict[str, tuple[str, float]] = {}
 _PII_MODE_TTL_SECONDS = 300
@@ -143,6 +172,7 @@ def write_audit_event(
     *, delivery_id: str | None = None,
 ) -> bool:
     """Insert audit rows; acknowledge durable audit storage without raising."""
+    metadata = {**_who_did_it(actor_id), **(metadata or {})}
     from app.services.speculative_execution import defer_if_speculative
 
     if defer_if_speculative(

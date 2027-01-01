@@ -45,6 +45,24 @@ _ALWAYS_THERE: dict[RecordType, frozenset[str]] = {
 }
 
 
+# Names the fields a change empties. A field that is only left out, or has no value, is never emptied.
+CLEARING = "clear_fields"
+
+
+def cleared(params: dict[str, Any] | None) -> list[str]:
+    """The fields this change empties, as the approver saw them."""
+    names = (params or {}).get(CLEARING)
+    return [name for name in names if isinstance(name, str) and name.strip()] if isinstance(names, list) else []
+
+
+def values_to_send(action: str, params: dict[str, Any], values: Any) -> Any:
+    """The record's fields as the app takes them, the ones to empty included. HubSpot empties a field with empty text, Salesforce with null."""
+    names = cleared(params)
+    if not names:
+        return values
+    return {**(values if isinstance(values, dict) else {}), **dict.fromkeys(names, "" if action.startswith("hubspot.") else None)}
+
+
 def _choices(rows: Any, on: Any) -> list[dict[str, str]]:
     return [{"value": str(row["value"]), "label": str(row.get("label") or row["value"])}
             for row in rows or [] if isinstance(row, dict) and row.get("value") not in (None, "") and on(row)]
@@ -187,8 +205,22 @@ def refuse_fields_the_app_does_not_have(ctx: ToolContext, action: str, params: d
     When the app can't say which fields it has, the change goes on as before: the app refuses an unknown field itself.
     """
     kind = RECORD_TYPES.get(action)
-    values = (params.get(kind.holder) or params.get("properties")) if kind else None
-    if kind is None or not isinstance(values, dict) or set(values) <= _ALWAYS_THERE[kind]:
+    if kind is None:
+        if CLEARING in params:
+            raise _refused("This action can't empty fields. Nothing was changed.")
+        return
+    values = params.get(kind.holder) or params.get("properties") or {}
+    emptied = cleared(params)
+    same = str.lower if kind.vendor == "salesforce" else str  # HubSpot names are lower case. Salesforce takes any case.
+    if CLEARING in params and (not action.endswith(".update") or not emptied or len(emptied) != len(params[CLEARING])):
+        raise _refused("The fields to empty must be a list of names, on a change to a record that exists. Nothing was changed.")
+    if not isinstance(values, dict):
+        return
+    if both := {same(name) for name in values} & {same(name) for name in emptied}:
+        raise _refused(f"{min(both)} has a value and is also to be emptied. Nothing was changed.")
+    if action.endswith(".update") and (blank := [name for name, value in values.items() if value is None]):
+        raise _refused(f"{blank[0]} has no value. To empty a field, choose that for it. Nothing was changed.")
+    if {*values, *emptied} <= _ALWAYS_THERE[kind]:
         return
     try:
         known = {field["name"]: field for field in _read(kind, action, *_session(kind, ctx, params, admit_read=lambda _id: True)[1:])}
@@ -197,10 +229,9 @@ def refuse_fields_the_app_does_not_have(ctx: ToolContext, action: str, params: d
         return
     if not known:
         return
-    # HubSpot names are lower case. Salesforce takes any case.
-    by_name = {name.lower(): field for name, field in known.items()} if kind.vendor == "salesforce" else known
-    for name, value in values.items():
-        field = by_name.get(name.lower() if kind.vendor == "salesforce" else name)
+    by_name = {same(name): field for name, field in known.items()}
+    for name, value in {**values, **dict.fromkeys(emptied)}.items():
+        field = by_name.get(same(name))
         if field is None:
             raise _refused(f"{kind.vendor} has no field called {name}. Nothing was changed.")
         if not field["can_set"]:

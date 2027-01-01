@@ -372,6 +372,17 @@ def _stored_field(payload: Any, name: str, *, any_case: bool = False) -> Any:
     return None
 
 
+def _field_as_given(payload: Any, name: str, *, any_case: bool = False) -> tuple[bool, Any]:
+    """Whether the read gave this field at all, and what was in it."""
+    from app.services.entity_get_verify import _dict_nodes
+
+    for node in _dict_nodes(payload):
+        for key, value in node.items():
+            if str(key).lower() == name.lower() if any_case else key == name:
+                return True, value
+    return False, None
+
+
 def _flatten_requested(params: dict[str, Any] | None) -> dict[str, str]:
     from app.services.gate_write_seal import ROUTING_KEYS
 
@@ -424,13 +435,22 @@ def _assert_requested_fields(
     field must be returned and equal: a field the read omits leaves the outcome
     unproven (``requested_field_unobserved``) instead of confirmed.
     """
-    requested = _flatten_requested(request_params)
+    from app.services.record_fields import cleared
+
+    emptied = cleared(request_params)
+    requested = {**_flatten_requested(request_params), **dict.fromkeys(emptied, "")}
+    if evidence.read_action and evidence.resource_id:
+        # Which record it is isn't a value it holds. Finding the record by its ID says nothing about the change, least of all for a delete.
+        from app.services.entity_get_verify import id_param_candidates
+
+        named_by = {name for name in id_param_candidates(evidence.read_action) if requested.get(name) == str(evidence.resource_id)}
+        requested = {key: value for key, value in requested.items() if key not in named_by}
     # This sealed field is opaque text. Neither a nested echo nor a normalized
     # (case-folded, trimmed or numeric) value establishes that the edit landed.
     next_step = None
     if (require_all and evidence.action == "hubspot.deals.update"
             and evidence.read_action == "hubspot.deals.get"
-            and isinstance(request_params, dict)
+            and isinstance(request_params, dict) and not emptied
             and isinstance(request_params.get("properties"), dict)
             and "hs_next_step" in request_params["properties"]):
         fields = request_params["properties"]
@@ -459,7 +479,7 @@ def _assert_requested_fields(
             requested["contact_id"] = str(contact)
     if not requested or not evidence.read_action or not evidence.resource_id or ctx is None:
         return evidence
-    sent = _record_fields_sent(request_params)
+    sent = {**_record_fields_sent(request_params), **dict.fromkeys(emptied, "")}
     refused_code = "unavailable"
     allowed_codes = frozenset({
         "ACTION_UNAVAILABLE", "INVALID_PARAMETERS", "PERMISSION_BLOCKED", "PREFLIGHT_REQUIRED",
@@ -531,6 +551,18 @@ def _assert_requested_fields(
             trail: list[dict[str, Any]] = []
             field_list: dict[str, Any] = {}
             for key, expected in requested.items():
+                if key in emptied:
+                    # Only a read that gives the field, with nothing in it, shows it was emptied.
+                    given, held = _field_as_given(payload, key, any_case=every_field)
+                    done = given and held in (None, "")
+                    if require_all:
+                        trail.append({"field": key, "sealed": "", "observed": None if held is None else str(held), "match": done})
+                    if not done:
+                        return replace(evidence, verified=False, method="entity_get+field_assert", field=key, expected="",
+                                       observed=None if held is None else str(held), follow_up_attempted=True, compared=tuple(trail),
+                                       detail="requested_field_differs" if given else "requested_field_unobserved")
+                    compared.append(key)
+                    continue
                 if next_step is not None:
                     properties = deal.get("properties")
                     observed = properties.get(key) if isinstance(properties, dict) else None

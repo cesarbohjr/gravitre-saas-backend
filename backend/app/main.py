@@ -271,6 +271,9 @@ async def lifespan(app: FastAPI):
     from app.core.logging import setup_logging
 
     setup_logging(os.environ.get("LOG_LEVEL"))
+    from app.workflows.audit import by_itself_from_here
+
+    by_itself_from_here()  # Every scheduler below starts from this task. A request never does.
     # Most route handlers are plain `def` (blocking supabase-py I/O), which
     # Starlette runs in AnyIO's worker-thread pool. Its default of 40 threads
     # is low for one process serving every tab's parallel page-load requests.

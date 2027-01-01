@@ -8,6 +8,10 @@ from app.connectors.nango_registry import get_nango_connector_spec
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.core.tls import trusted
 
+# The service that holds the sign-in didn't answer, which says nothing about the sign-in. Taken for a lost connection, one
+# missed answer marked the app as broken, recorded a failed sign-in and refused actions people had approved.
+UNREACHABLE = "unreachable"
+
 
 def managed_auth_status(client: Any, org_id: str, connector_id: str, settings: Any, *, environment_name: str | None, validate_remote: bool = False) -> str:
     if not nango_configured(settings) or not settings.nango_webhook_signing_key.strip():
@@ -53,6 +57,10 @@ def managed_auth_status(client: Any, org_id: str, connector_id: str, settings: A
                     or body["tags"].get("organization_id") != org_id
                     or body["tags"].get("connector_id") != connector_id):
                 return "auth_expired"
+        except httpx.TransportError:
+            return UNREACHABLE
+        except httpx.HTTPStatusError as exc:
+            return UNREACHABLE if exc.response.status_code >= 500 or exc.response.status_code == 429 else "misconfigured"
         except (httpx.HTTPError, ValueError):
             return "misconfigured"
     return "connected"

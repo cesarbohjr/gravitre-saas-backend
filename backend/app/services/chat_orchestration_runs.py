@@ -459,7 +459,7 @@ def finalize_orchestration_run(
                 run_id,
                 {
                     "severity": "MODULE_A_FINALIZE_FAILED_FALLBACK_STATUS_STAMP",
-                    "error": str(exc)[:500],
+                    "error": type(exc).__name__,
                     "intended_status": status,
                     "terminal_stamp_suppressed": True,
                     "path": "chat_orchestration_runs.finalize_orchestration_run",

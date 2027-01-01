@@ -178,12 +178,16 @@ class UnifiedTurnShadowResult:
             and self.error == "stopped"
         )
 
-    def to_audit_payload(self) -> dict[str, Any]:
+    def to_audit_payload(self, *, keep_words: bool = False) -> dict[str, Any]:
+        """What happened in the turn. An answer can quote a document or an app, so its words stay in the conversation and
+        out of this record, where they'd outlive the source. ``keep_words`` is for the live checks, which read them here."""
         payload = asdict(self)
-        payload["user_message"] = "" if self.cancelled else (self.user_message or "")[:1200]
+        said = "" if self.cancelled else self.user_message or ""
+        payload["user_message_chars"] = len(said)
+        payload["user_message"] = said[:1200] if keep_words else ""
         if self.tool_arguments:
             payload["tool_arguments"] = {
-                k: str(v)[:200] for k, v in list(self.tool_arguments.items())[:20]
+                k: str(v)[:200] if keep_words else "" for k, v in list(self.tool_arguments.items())[:20]
             }
         if self.connected_integrations:
             payload["connected_integrations"] = list(self.connected_integrations)
@@ -1969,7 +1973,7 @@ def emit_unified_turn_shadow_audit(
             action,
             "conversation",
             conversation_id or org_id,
-            result.to_audit_payload(),
+            result.to_audit_payload(keep_words=get_settings().unified_turn_audit_keeps_words is True),
         )
     except Exception as exc:  # noqa: BLE001
         logger.debug("unified_turn shadow audit skipped: %s", exc)

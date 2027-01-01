@@ -58,7 +58,7 @@ def _validator_hubspot_deal_create(args: dict[str, Any], field: WorkflowFieldSpe
 
 
 def _validator_hubspot_properties_payload(args: dict[str, Any], field: WorkflowFieldSpec) -> bool:
-    return _dict_has_content(args.get("properties"))
+    return _dict_has_content(args.get("properties")) or bool(args.get("clear_fields"))  # A change may only empty fields.
 
 
 def _validator_jira_issue_ref(args: dict[str, Any], field: WorkflowFieldSpec) -> bool:
@@ -116,7 +116,7 @@ def _validator_object_payload(args: dict[str, Any], field: WorkflowFieldSpec) ->
     for key in field.arg_keys:
         if _dict_has_content(args.get(key)):
             return True
-    return False
+    return "fields" in field.arg_keys and bool(args.get("clear_fields"))
 
 
 def _validator_tags_payload(args: dict[str, Any], field: WorkflowFieldSpec) -> bool:

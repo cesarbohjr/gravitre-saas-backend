@@ -198,7 +198,7 @@ def _classify_connection_state(availability: dict[str, Any] | None) -> Connector
         return ConnectorConnectionState.CONNECTED_HEALTHY
     if display == "error" or str(availability.get("health_status") or "").lower() == "error":
         return ConnectorConnectionState.DEGRADED
-    if reason in {"missing_scope", "unsupported_action", "misconfigured"}:
+    if reason in {"missing_scope", "unsupported_action", "misconfigured", "unreachable"}:
         return ConnectorConnectionState.DEGRADED
     if auth in {"pending_auth", "pending_property", "pending_site", "pending_customer"}:
         return ConnectorConnectionState.NOT_CONNECTED

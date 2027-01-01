@@ -199,7 +199,7 @@ def test_finalize_orchestration_run_failure_emits_audit_and_notification():
     emit_failed.assert_called_once()
     failed_args = emit_failed.call_args[0]
     assert failed_args[:4] == (client, "org-1", "user-1", "run-9")
-    assert "Step X failed" in str(failed_args[4])
+    assert "Step X failed" not in str(emit_failed.call_args)  # The run keeps its words; the audit log points to it.
     emit_note.assert_called_once()
     assert emit_note.call_args.kwargs["event_type"] == "run_failed"
     assert emit_note.call_args.kwargs["entity_ref"]["entity_id"] == "run-9"
