@@ -1657,7 +1657,7 @@ async def test_dec012_agent_write_to_durable_outcome(
                             "AND dispatch_claim_generation=claim_generation "
                             "AND dispatch_committed_at IS NOT NULL") == "1"
             post = urllib.request.Request(receiver.origin + "/write",
-                data=json.dumps({"cap": "dec012"}).encode(),
+                data=json.dumps({"cap": "dec012", "record": {"properties": params["properties"]}}).encode(),
                 headers={"Content-Type": "application/json"}, method="POST")
             with urllib.request.urlopen(post, timeout=5) as response:
                 assert response.status == 204
@@ -1730,7 +1730,7 @@ async def test_dec012_agent_write_to_durable_outcome(
 
         assert result.outcome_verified, result.to_handoff_dict()
         assert observation["outcome_verified"] is True
-        assert observation["verification"]["resource_id"] == "1"
+        assert observation["verification"]["resource_id"] == "1" and "email" in observation["verification"]["field"]
         assert receiver.writes == 1
         assert result.tool_calls[0]["execution_plan_id"]
         assert result.tool_calls[0]["execution_step_id"]

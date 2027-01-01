@@ -370,7 +370,7 @@ def _same_contact_in_both_places(original: dict[str, Any], edited: dict[str, Any
     if not isinstance(after.get("properties"), dict):
         return edited
     was = before.get("properties") if isinstance(before.get("properties"), dict) else {}
-    beside, among = dict(after), dict(after["properties"])
+    beside, among = dict(after), safe_normalize_stored_dict(after, key="properties")
     for name in ("email", "firstname", "lastname"):
         beside_changed, among_changed = beside.get(name) != before.get(name), among.get(name) != was.get(name)
         if beside_changed and among_changed and beside.get(name) and among.get(name) and beside[name] != among[name]:

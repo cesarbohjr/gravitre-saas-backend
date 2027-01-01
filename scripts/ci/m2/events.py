@@ -111,10 +111,11 @@ def events(stack) -> None:
 
     # W1: going back to the first version while the second waits changes what comes next, not what waits, and undoes nothing.
     stranger = j.call("POST", f"/api/workflows/{flow}/versions/{first}/activate", j.person("stranger"), org=org, body={}, ok=None)
+    peek = j.call("GET", f"/api/workflows/{flow}/versions/{first}/changes", j.person("stranger"), org=org, ok=None)
     back = j.call("POST", f"/api/workflows/{flow}/versions/{first}/activate", who, org=org, body={}).json()
     made = sent(case)
     ended = approve(case, two["id"])
-    j.check("restoring_a_version_neither_changes_the_waiting_run_nor_undoes_a_change", stranger.status_code == 403 and back["active_version_id"] == first and made == [3]
+    j.check("restoring_a_version_neither_changes_the_waiting_run_nor_undoes_a_change", stranger.status_code == peek.status_code == 403 and back["active_version_id"] == first and made == [3]
             and ended == "completed" and sent(case) == [3, 4], [stranger.status_code, back, made, ended, sent(case)])
 
     # W4: the server stops with events waiting, and another one starts.
@@ -124,15 +125,33 @@ def events(stack) -> None:
     j.check("after_a_restart_the_next_event_starts_once_on_the_restored_version", three["version"] == first and three["parameters"].get("event") == "e3"
             and len(runs(flow)) == 3 and len({r["id"] for r in runs(flow)}) == 3, [three, runs(flow)])
 
+    # W3: a version that's saved and not published. W1: the restored version is what the next events carry out.
+    draft = j.call("POST", f"/api/workflows/{flow}/versions", who, org=org).json()["id"]
+    listed = {v["id"]: v["active"] for v in j.call("GET", f"/api/workflows/{flow}/versions", who, org=org).json()["versions"]}
+    differs = j.call("GET", f"/api/workflows/{flow}/versions/{draft}/changes", who, org=org).json()
+    for event in ("e5", "e6"):
+        send(flow, secret, event)
+    ended = approve(case, three["id"])
+    j.check("the_restored_version_is_what_the_next_event_carries_out", ended == "completed" and sent(case) == [3, 4, 3], [ended, sent(case)])
+    four = waiting_run(flow)
+    j.call("POST", f"/api/approvals/{four['id']}/reject", case["reviewer"], org=org, body={"reason": "Not needed"})
+    five = waiting_run(flow)
+    ended = approve(case, five["id"])
+    j.check("an_event_after_a_save_that_was_not_published_runs_what_is_published", listed == {first: True, second: False, draft: False}
+            and [s["to"] for row in differs["changed"] for s in row["settings"]] == ["4"] and five["parameters"].get("event") == "e5" and five["version"] == first
+            and ended == "completed" and sent(case) == [3, 4, 3, 3], [listed, differs, five, ended, sent(case)])
+
     # W4: what may not start any more doesn't, and says why. Its content goes.
+    six = waiting_run(flow)
+    send(flow, secret, "e7")
     put("UPDATE workflow_defs SET status='archived' WHERE id=%s", flow)
-    j.call("POST", f"/api/approvals/{three['id']}/reject", case["reviewer"], org=org, body={"reason": "Not needed"})
+    j.call("POST", f"/api/approvals/{six['id']}/reject", case["reviewer"], org=org, body={"reason": "Not needed"})
     closed = j.until("the last event to be closed", 4 * TICK, lambda: [h for h in j.rows(HELD, flow) if h["status"] == "not_started"])
     noted = j.rows("SELECT details FROM audit_logs WHERE org_id=%s AND action='workflow.event.not_started' AND resource_id=%s", org, flow)
-    j.check("an_event_of_a_workflow_switched_off_is_closed_with_its_reason", [(h["event_id"], h["reason"], h["emptied"]) for h in closed] == [("e4", "workflow_not_active", True)]
-            and [n["details"]["reason"] for n in noted] == ["workflow_not_active"] and len(runs(flow)) == 3 and sent(case) == [3, 4], [j.rows(HELD, flow), noted, runs(flow)])
+    j.check("an_event_of_a_workflow_switched_off_is_closed_with_its_reason", [(h["event_id"], h["reason"], h["emptied"]) for h in closed] == [("e7", "workflow_not_active", True)]
+            and [n["details"]["reason"] for n in noted] == ["workflow_not_active"] and len(runs(flow)) == 6 and sent(case) == [3, 4, 3, 3], [j.rows(HELD, flow), noted, runs(flow)])
     result["order"] = [r["parameters"].get("event") for r in runs(flow)]
-    j.check("events_ran_in_the_order_they_came", result["order"] == ["e1", "e2", "e3"], result["order"])
+    j.check("events_ran_in_the_order_they_came", result["order"] == ["e1", "e2", "e3", "e4", "e5", "e6"], result["order"])
 
     # W4: an admin drops what waits. Someone who may only look can't, nor restore or promote a version.
     flow, secret = workflow(case, "Dropped events")
@@ -160,8 +179,22 @@ def events(stack) -> None:
     here = j.call("GET", f"/api/workflows/{flow}/active", who, org=org).json()["id"]
     j.check("a_promoted_version_waits_to_be_published_and_production_keeps_its_own", before == 404 and there == moved["target_version_id"] and here == kept, [moved, before, there, here])
 
+    # W8: a change made in Staging goes to Production, which shows what would change and keeps its own until someone publishes it.
+    j.call("PUT", f"/api/workflows/{flow}/builder", who, org=org, body={"nodes": nodes(case, 4), "edges": []}, headers=at)
+    tested = j.call("GET", f"/api/workflows/{flow}/active", who, org=org, headers=at).json()
+    shown = j.call("GET", f"/api/workflows/{flow}/versions/{tested['id']}/changes?against=production", who, org=org, headers=at).json()
+    target = j.call("POST", f"/api/workflows/{flow}/versions/{tested['id']}/promote", who, org=org, body={"to_environment": "production"}, headers=at).json()["target_version_id"]
+    until_then = j.call("GET", f"/api/workflows/{flow}/active", who, org=org).json()["id"]
+    j.call("POST", f"/api/workflows/{flow}/versions/{target}/activate", who, org=org, body={})
+    live = j.call("GET", f"/api/workflows/{flow}/active", who, org=org).json()
+    result["promoted"] = {"shown": shown, "until_then": until_then, "target": target}
+    j.check("a_change_tested_in_staging_says_what_it_changes_and_reaches_production_when_published",
+            [(row["step"], [(s["setting"], s["from"], s["to"]) for s in row["settings"]]) for row in shown["changed"]] == [("Change the ticket", [("params.status", "3", "4")])]
+            and not shown["added"] + shown["removed"] and not shown["order_changed"] and until_then == kept and live["id"] == target and live["definition"] == tested["definition"],
+            result["promoted"])
+
     # W9: each step above left a record of who did what.
-    wanted = {"workflow.builder.saved", "workflow.version.activated", "workflow.version.promoted", "workflow.webhook_config.updated", "workflow.events.discarded", "workflow.event.not_started"}
+    wanted = {"workflow.builder.saved", "workflow.version.created", "workflow.version.activated", "workflow.version.promoted", "workflow.webhook_config.updated", "workflow.events.discarded", "workflow.event.not_started"}
     log = result["audit"] = j.rows("SELECT action, actor_id::text AS who, count(*) AS n FROM audit_logs WHERE org_id=%s AND action LIKE 'workflow.%%' GROUP BY 1, 2", org)
     j.check("every_step_left_a_record_with_its_person", wanted <= {x["action"] for x in log} and {x["who"] for x in log if x["action"] in wanted} == {who["id"]}, log)
     agent_kept(case, result)
@@ -217,13 +250,17 @@ def custom_fields(case: dict, result: dict) -> None:
     j.check("a_field_the_customer_adds_is_offered_and_one_that_cannot_be_set_is_not", before == [("amount", False)] and after == [("renewal_tier", True), ("amount", False)], result["fields"])
 
     flow, secret = workflow(case, "Deal events")
-    save(case, flow, [{"id": "ok", "type": "approval", "name": "Check the change", "config": {}},
-                      {"id": "change", "type": "connector", "name": "Change the deal", "config": {
-                          "action": action, "vendor": "hubspot", "connector_id": link, "params": {"properties": {"amount": 250}},
-                          "param_sources": {"deal_id": {"from_event": ["deal", "id"]}, "properties.renewal_tier": {"from_event": ["tier"]}}}}],
-         [{"from_node_id": "ok", "to_node_id": "change"}])
 
-    def asked(event: str, tier: str) -> tuple[str, dict, list]:
+    def mapped(values: dict, sources: dict) -> None:
+        save(case, flow, [{"id": "ok", "type": "approval", "name": "Check the change", "config": {}},
+                          {"id": "change", "type": "connector", "name": "Change the deal", "config": {
+                              "action": action, "vendor": "hubspot", "connector_id": link, "params": {"properties": values},
+                              "param_sources": {"deal_id": {"from_event": ["deal", "id"]}, **sources}}}],
+             [{"from_node_id": "ok", "to_node_id": "change"}])
+
+    mapped({"amount": 250}, {"properties.renewal_tier": {"from_event": ["tier"]}})
+
+    def asked(event: str, tier: str, meanwhile=lambda: None) -> tuple[str, dict, list]:
         """Send the event. Returns how its run ended, what the approver was shown, and the change step's record."""
         answer = send(flow, secret, event, {"deal": {"id": "77"}, "tier": tier, "properties": {"deal_age": 1}})
         run = answer.get("run_id") or waiting_run(flow)["id"]
@@ -231,6 +268,7 @@ def custom_fields(case: dict, result: dict) -> None:
         if j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"] == "pending_approval":
             j.call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=org, body={})
         seen = j.until("the approval step", 60, shown, 1)[0]["w"]
+        meanwhile()
         sent_first = crm()["sent"]
         ended = approve(case, run)
         steps = j.rows("SELECT status, error_message, output_snapshot FROM workflow_steps WHERE run_id=%s AND step_type='invoke_tool' ORDER BY step_index", run)
@@ -250,3 +288,13 @@ def custom_fields(case: dict, result: dict) -> None:
     result["refused"] = {"ended": ended, "shown": shown["writes"], "steps": steps, "crm": crm()}
     j.check("a_choice_the_app_does_not_have_is_refused_and_nothing_is_sent", ended == "failed" and crm()["sent"] == now["sent"] and crm()["deal"] == now["deal"]
             and "it sent nothing" in str(steps[-1]["error_message"]), result["refused"])
+
+    # W2: the mapping changes while a run waits. What was approved is what's sent; the next run uses the new one.
+    ended, shown, _steps = asked("d3", "silver", lambda: mapped({"renewal_tier": "gold"}, {"properties.amount": {"from_event": ["properties", "deal_age"]}}))
+    (write,) = shown["writes"]
+    kept = (ended, write["arguments"], crm()["sent"][-1])
+    ended, shown, _steps = asked("d4", "silver")
+    result["remapped"] = {"waiting": kept, "next": [ended, shown, crm()["sent"]]}
+    j.check("a_mapping_changed_while_a_run_waits_is_used_by_the_next_run_only", kept == ("completed", {"deal_id": "77", "properties": {"amount": 250, "renewal_tier": "silver"}},
+            {"properties": {"amount": "250", "renewal_tier": "silver"}}) and ended == "completed" and crm()["sent"][-1] == {"properties": {"amount": "1", "renewal_tier": "gold"}}
+            and len(crm()["sent"]) == 3, result["remapped"])

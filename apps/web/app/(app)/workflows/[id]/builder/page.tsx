@@ -113,6 +113,7 @@ import {
   connectorConfigWithBind,
   resolveConnectorBind,
 } from "@/lib/workflows/builder-connector-bind"
+import { WorkflowVersionsDialog } from "@/components/workflows/workflow-versions-dialog"
 import { ActionValuesForm } from "@/components/workflows/action-values-form"
 import { stepsBefore, withoutValues } from "@/lib/workflows/action-values"
 import {
@@ -194,6 +195,7 @@ import {
   RefreshCw,
   Pause,
   XCircle,
+  Layers,
   PenLine,
 } from "lucide-react"
 import {
@@ -2989,6 +2991,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   const isNarrowViewport = useIsMobile(1024)
   const prevNodeCountRef = useRef(0)
   const [intelligenceOpen, setIntelligenceOpen] = useState(false)
+  const [versionsOpen, setVersionsOpen] = useState(false)
   const [intelligenceInitialTab, setIntelligenceInitialTab] = useState<"simulate" | "risk" | "dryrun">("simulate")
   const [prefetchedDryRun, setPrefetchedDryRun] = useState<WorkflowDryRunResponse | null>(null)
   const [intelligenceSession, setIntelligenceSession] = useState(0)
@@ -4785,6 +4788,14 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
                   onClick: () => setIntelligenceOpen(true),
                   dialog: true,
                 },
+                ...(canPersist ? [{
+                  key: "versions",
+                  label: "Versions",
+                  icon: Layers,
+                  active: versionsOpen,
+                  onClick: () => setVersionsOpen(true),
+                  dialog: true,
+                }] : []),
                 {
                   key: "meson",
                   label: "Meson",
@@ -6559,6 +6570,7 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
         </>
         )}
       </div>
+      {versionsOpen && <WorkflowVersionsDialog workflowId={id} onClose={() => setVersionsOpen(false)} />}
       {intelligenceOpen ? (
         <WorkflowIntelligenceDrawer
           key={`intelligence-${intelligenceSession}`}

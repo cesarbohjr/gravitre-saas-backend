@@ -66,6 +66,8 @@ export interface KnowledgeSource {
   docs14d: number
   /** Read, and waiting to be indexed. An earlier version of the page can still be found. */
   pagesWaiting?: number
+  /** How many of those are being indexed now. */
+  pagesIndexing?: number
   /** Read, but couldn't be indexed. */
   pagesFailed?: number
   /** What the last sync couldn't read: a page, or a whole space or database. */
@@ -252,7 +254,8 @@ export function recommendationLevel(priority: number): { label: "HIGH" | "MEDIUM
   return { label: "LOW", tone: "mute" }
 }
 
-export function sourceStatusMeta(status: KnowledgeSourceStatus): {
+/** What a source is doing. "indexing" covers pages waiting and pages being indexed: with none being indexed yet, it's queued. */
+export function sourceStatusMeta(status: KnowledgeSourceStatus, pages?: Pick<KnowledgeSource, "pagesIndexing">): {
   label: string
   tone: "green" | "blue" | "red" | "neutral" | "amber"
   cta: "Sync now" | "Retry" | "Resume" | null
@@ -263,7 +266,7 @@ export function sourceStatusMeta(status: KnowledgeSourceStatus): {
     case "syncing":
       return { label: "Syncing", tone: "blue", cta: null }
     case "indexing":
-      return { label: "Indexing", tone: "blue", cta: "Sync now" }
+      return { label: pages?.pagesIndexing === 0 ? "Queued" : "Indexing", tone: "blue", cta: "Sync now" }
     case "incomplete":
       return { label: "Not all indexed", tone: "amber", cta: "Sync now" }
     case "synced":
@@ -280,10 +283,12 @@ export function sourceStatusMeta(status: KnowledgeSourceStatus): {
 }
 
 /** What a finished sync hasn't read or indexed, or null when nothing is left out. An ordinary sync may skip a page it has read before. */
-export function pagesLeftOut(source: Pick<KnowledgeSource, "pagesWaiting" | "pagesFailed" | "readProblems">): string | null {
+export function pagesLeftOut(source: Pick<KnowledgeSource, "pagesWaiting" | "pagesIndexing" | "pagesFailed" | "readProblems">): string | null {
   const pages = (n: number) => `${n.toLocaleString()} page${n === 1 ? "" : "s"}`
+  const queued = (source.pagesWaiting ?? 0) - (source.pagesIndexing ?? 0)
   const parts = [
-    source.pagesWaiting ? `${pages(source.pagesWaiting)} waiting to be indexed` : null,
+    queued > 0 ? `${pages(queued)} waiting to be indexed` : null,
+    source.pagesIndexing ? `${pages(source.pagesIndexing)} being indexed` : null,
     source.pagesFailed ? `${pages(source.pagesFailed)} couldn't be indexed (a full sync tries again)` : null,
     source.readProblems ? `${source.readProblems} problem${source.readProblems === 1 ? "" : "s"} while reading` : null,
   ].filter(Boolean)
@@ -293,7 +298,9 @@ export function pagesLeftOut(source: Pick<KnowledgeSource, "pagesWaiting" | "pag
 /** What to call one sync in the history. "Completed" would read as searchable, and it only means the pages were read. */
 export function syncJobLabel(job: Pick<KnowledgeSyncJob, "status" | "ingest_jobs_queued" | "indexing" | "read_problems">): string | null {
   if (job.status !== "completed") return null
-  if (job.indexing?.waiting) return "Indexing"
+  if (job.indexing?.running) return "Indexing"
+  // An earlier server counts both as waiting.
+  if (job.indexing?.waiting) return job.indexing.running === undefined ? "Indexing" : "Queued"
   if (job.indexing?.failed || job.read_problems) return "Not all indexed"
   if (!job.ingest_jobs_queued) return "Nothing new"
   return job.indexing ? "Indexed" : "Pages read"

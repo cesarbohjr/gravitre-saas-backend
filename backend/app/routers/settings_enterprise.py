@@ -256,7 +256,7 @@ def _knowledge_source_id(connector: dict[str, Any]) -> str:
 
 
 def _indexing_of(client: Any, org_id: str, source_id: str) -> dict[str, int]:
-    """How many of a source's pages are waiting to be indexed, and how many couldn't be, by each page's latest try, however old.
+    """How many of a source's pages aren't indexed yet, how many of those are being indexed now, and how many couldn't be, by each page's latest try, however old.
 
     Only unfinished tries are read, and then the later successes of the pages that failed. A page since removed from its
     source, or archived there, isn't a failure."""
@@ -278,6 +278,7 @@ def _indexing_of(client: Any, org_id: str, source_id: str) -> dict[str, int]:
     gone = {SOURCE_DELETED_ERROR_CODE, SOURCE_EXCLUDED_ERROR_CODE}
     failed = {name: row for name, row in latest.items() if row.get("status") == "failed" and row.get("error_code") not in gone}
     waiting = sum(1 for row in latest.values() if row.get("status") != "failed")
+    running = sum(1 for row in latest.values() if row.get("status") == "running")
     names = [name for name, row in failed.items() if row.get("external_id")]
     for i in range(0, len(names), 50):
         some = names[i : i + 50]
@@ -291,7 +292,7 @@ def _indexing_of(client: Any, org_id: str, source_id: str) -> dict[str, int]:
         for name, at in done.items():
             if at > str(failed[name].get("created_at") or ""):
                 del failed[name]
-    return {"waiting": waiting, "failed": len(failed)}
+    return {"waiting": waiting, "running": running, "failed": len(failed)}
 
 
 def _indexing_by_source(client: Any, org_id: str, source_ids: list[str]) -> dict[str, dict[str, int]]:
@@ -388,6 +389,7 @@ def build_knowledge_sync_overview(
                 "schedule": schedule_label(connector.get("sync_frequency")),
                 "docs14d": docs_by_connector.get(cid, 0),
                 "pagesWaiting": pages["waiting"] if pages else 0,
+                "pagesIndexing": pages["running"] if pages else 0,
                 "pagesFailed": pages["failed"] if pages else 0,
                 "readProblems": problems if latest_status == "completed" else 0,
                 "lastSyncAt": last_sync,

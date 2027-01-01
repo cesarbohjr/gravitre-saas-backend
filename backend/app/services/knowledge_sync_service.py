@@ -591,7 +591,8 @@ def _tell_indexing(client: Any, org_id: str, jobs: list[dict[str, Any]]) -> None
             pages = [p for p in pages if str(p["created_at"]) < str(job["created_at"])]
             if job in finished:
                 failed = sum(1 for p in job_pages if p["status"] == "failed")
-                job["indexing"] = {"waiting": len(job_pages) - failed, "failed": failed}
+                running = sum(1 for p in job_pages if p["status"] == "running")
+                job["indexing"] = {"waiting": len(job_pages) - failed, "running": running, "failed": failed}
 
 
 def list_recent_sync_jobs(

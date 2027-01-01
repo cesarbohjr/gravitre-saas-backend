@@ -90,15 +90,15 @@ def test_each_sync_has_its_own_pages(db):
     db.page("completed", "2026-12-01T09:01", source="s2")
     db.page("failed", "2026-12-02T10:01", org="another")
     got = db.history()
-    assert got["old"]["indexing"] == {"waiting": 0, "failed": 1}
-    assert got["new"]["indexing"] == {"waiting": 2, "failed": 0}
-    assert got["other"]["indexing"] == {"waiting": 0, "failed": 0}
+    assert got["old"]["indexing"] == {"waiting": 0, "running": 0, "failed": 1}
+    assert got["new"]["indexing"] == {"waiting": 2, "running": 1, "failed": 0}
+    assert got["other"]["indexing"] == {"waiting": 0, "running": 0, "failed": 0}
 
 
 def test_a_page_removed_from_its_source_isnt_a_failure(db):
     db.sync("a", "2026-12-01T10:00")
     db.page("failed", "2026-12-01T10:01", error=SOURCE_DELETED_ERROR_CODE)
-    assert db.history()["a"]["indexing"] == {"waiting": 0, "failed": 0}
+    assert db.history()["a"]["indexing"] == {"waiting": 0, "running": 0, "failed": 0}
 
 
 def test_pages_of_a_sync_still_running_or_failed_arent_given_to_the_one_before(db):
@@ -106,7 +106,7 @@ def test_pages_of_a_sync_still_running_or_failed_arent_given_to_the_one_before(d
     db.sync("now", "2026-12-02T10:00", status="running", queued=0)
     db.page("queued", "2026-12-02T10:01")
     got = db.history()
-    assert got["before"]["indexing"] == {"waiting": 0, "failed": 0} and got["now"]["indexing"] is None
+    assert got["before"]["indexing"] == {"waiting": 0, "running": 0, "failed": 0} and got["now"]["indexing"] is None
 
 
 def test_what_isnt_known_isnt_called_indexed(db):
@@ -123,7 +123,7 @@ def test_too_many_to_count_isnt_known_and_a_long_list_is_counted_whole(db):
     db.sync("a", "2026-12-01T10:00", queued=9999)
     for _ in range(2500):
         db.page("queued", "2026-12-01T10:01")
-    assert db.history()["a"]["indexing"] == {"waiting": 2500, "failed": 0}
+    assert db.history()["a"]["indexing"] == {"waiting": 2500, "running": 0, "failed": 0}
     for _ in range(8000):
         db.page("queued", "2026-12-01T10:01")
     assert db.history()["a"]["indexing"] is None

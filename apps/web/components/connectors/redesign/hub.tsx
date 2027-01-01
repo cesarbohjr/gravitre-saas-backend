@@ -734,7 +734,7 @@ export function KnowledgeCard() {
         {blocked ? " Syncing is paused for this workspace." : ""}
       </p>
       {sources.slice(0, 5).map((source) => {
-        const meta = sourceStatusMeta(source.status)
+        const meta = sourceStatusMeta(source.status, source)
         const detail =
           source.status === "syncing"
             ? "Syncing now"

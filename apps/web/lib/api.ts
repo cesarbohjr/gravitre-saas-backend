@@ -858,9 +858,14 @@ export const workflowsApi = {
   
   // Versions
   listVersions: (workflowId: string) =>
-    fetcher<{ versions: Workflow["versions"] }>(apiUrl(`/api/workflows/${workflowId}/versions`)),
+    fetcher<{ versions: import("@/lib/workflows/versions").SavedVersion[] }>(apiUrl(`/api/workflows/${workflowId}/versions`)),
+  versionChanges: (workflowId: string, versionId: string, against: string) =>
+    fetcher<import("@/lib/workflows/versions").VersionChanges>(apiUrl(`/api/workflows/${workflowId}/versions/${versionId}/changes?against=${against}`)),
   activateVersion: (workflowId: string, versionId: string) =>
-    postJson<void>(apiUrl(`/api/workflows/${workflowId}/versions/${versionId}/activate`), {}),
+    postJson<{ active_version_id: string; version: number }>(apiUrl(`/api/workflows/${workflowId}/versions/${versionId}/activate`), {}),
+  promoteVersion: (workflowId: string, versionId: string, toEnvironment: string) =>
+    postJson<{ target_version_id: string; version: number; environment: string }>(
+      apiUrl(`/api/workflows/${workflowId}/versions/${versionId}/promote`), { to_environment: toEnvironment }),
   
   // Schedules
   listSchedules: (workflowId: string) =>

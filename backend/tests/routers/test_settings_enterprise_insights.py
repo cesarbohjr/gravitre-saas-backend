@@ -133,7 +133,7 @@ def test_knowledge_sync_overview_aggregates_days_status_and_kill_switch():
         {"connector_id": "c1", "status": "completed", "created_at": _iso(30), "completed_at": _iso(30), "pages_synced": 99},
     ]
     out = mod.build_knowledge_sync_overview(
-        connectors=connectors, jobs=jobs, indexing={"s1": {"waiting": 0, "failed": 0}}, documents_indexed=42, ingestion_off=True,
+        connectors=connectors, jobs=jobs, indexing={"s1": {"waiting": 0, "running": 0, "failed": 0}}, documents_indexed=42, ingestion_off=True,
         hold_reason_for=lambda _v: None, now=NOW,
     )
     assert out["ingestionDisabled"] is True
@@ -186,17 +186,17 @@ def _page(name, status, days, code=None):
 
 
 @pytest.mark.parametrize("pages, errors, missing, status, counts", [
-    ([_page("a", "completed", 1)], None, None, "healthy", (0, 0, 0)),
-    ([_page("a", "queued", 0), _page("b", "running", 0), _page("c", "completed", 0)], None, None, "indexing", (2, 0, 0)),
-    ([_page("a", "failed", 0), _page("b", "completed", 0)], None, None, "incomplete", (0, 1, 0)),
-    ([_page("a", "failed", 20), _page("b", "completed", 0)], None, None, "incomplete", (0, 1, 0)),  # However long ago.
-    ([_page("a", "queued", 20), _page("b", "completed", 0)], None, None, "indexing", (1, 0, 0)),
-    ([_page("a", "completed", 0), _page("a", "failed", 2)], None, None, "healthy", (0, 0, 0)),  # Tried again since.
-    ([_page("a", "failed", 0), _page("a", "completed", 2)], None, None, "incomplete", (0, 1, 0)),
-    ([_page("a", "failed", 0, "source_deleted")], None, None, "healthy", (0, 0, 0)),  # Removed at its source.
-    ([_page(f"p{i}", "completed", 1) for i in range(30_000)], None, None, "healthy", (0, 0, 0)),  # Finished pages aren't read.
-    ([_page("a", "completed", 0)], ["database x: 500"], None, "incomplete", (0, 0, 1)),  # Not a page.
-    ([], None, {"rag_ingest_jobs"}, "synced", (0, 0, 0)),  # Can't be told, so it isn't called healthy.
+    ([_page("a", "completed", 1)], None, None, "healthy", (0, 0, 0, 0)),
+    ([_page("a", "queued", 0), _page("b", "running", 0), _page("c", "completed", 0)], None, None, "indexing", (2, 1, 0, 0)),
+    ([_page("a", "failed", 0), _page("b", "completed", 0)], None, None, "incomplete", (0, 0, 1, 0)),
+    ([_page("a", "failed", 20), _page("b", "completed", 0)], None, None, "incomplete", (0, 0, 1, 0)),  # However long ago.
+    ([_page("a", "queued", 20), _page("b", "completed", 0)], None, None, "indexing", (1, 0, 0, 0)),
+    ([_page("a", "completed", 0), _page("a", "failed", 2)], None, None, "healthy", (0, 0, 0, 0)),  # Tried again since.
+    ([_page("a", "failed", 0), _page("a", "completed", 2)], None, None, "incomplete", (0, 0, 1, 0)),
+    ([_page("a", "failed", 0, "source_deleted")], None, None, "healthy", (0, 0, 0, 0)),  # Removed at its source.
+    ([_page(f"p{i}", "completed", 1) for i in range(30_000)], None, None, "healthy", (0, 0, 0, 0)),  # Finished pages aren't read.
+    ([_page("a", "completed", 0)], ["database x: 500"], None, "incomplete", (0, 0, 0, 1)),  # Not a page.
+    ([], None, {"rag_ingest_jobs"}, "synced", (0, 0, 0, 0)),  # Can't be told, so it isn't called healthy.
 ])
 def test_a_finished_sync_is_healthy_only_once_its_pages_are_indexed(pages, errors, missing, status, counts):
     db = _Db({
@@ -209,7 +209,7 @@ def test_a_finished_sync_is_healthy_only_once_its_pages_are_indexed(pages, error
     }, missing=missing)
     with patch.object(mod, "shared_service_client", return_value=db):
         source = mod.knowledge_sync_overview(ADMIN, SimpleNamespace(disable_ingestion=False))["sources"][0]
-    assert (source["status"], (source["pagesWaiting"], source["pagesFailed"], source["readProblems"])) == (status, counts)
+    assert (source["status"], (source["pagesWaiting"], source["pagesIndexing"], source["pagesFailed"], source["readProblems"])) == (status, counts)
 
 
 # ---------------------------------------------------------------- residency

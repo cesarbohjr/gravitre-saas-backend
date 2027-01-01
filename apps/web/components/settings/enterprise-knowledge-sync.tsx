@@ -74,7 +74,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
   }
 
   const syncable = (data?.sources ?? []).filter((s) => {
-    const meta = sourceStatusMeta(s.status)
+    const meta = sourceStatusMeta(s.status, s)
     return (meta.cta === "Sync now" || meta.cta === "Retry") && !s.heldReason
   })
 
@@ -205,7 +205,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                   </div>
                   {data.sources.map((source) => {
                     const running = Boolean(syncing[source.connectorId])
-                    const meta = sourceStatusMeta(running ? "syncing" : source.status)
+                    const meta = sourceStatusMeta(running ? "syncing" : source.status, source)
                     return (
                       <div key={source.connectorId} className="gs-row">
                         <div className="gs-td">
@@ -284,6 +284,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
             <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
               {jobs.data.jobs.map((job) => {
                 const name = data?.sources.find((s) => s.connectorId === job.connector_id)?.name ?? job.source_type
+                const left = job.status === "completed" ? pagesLeftOut({ pagesWaiting: job.indexing?.waiting, pagesIndexing: job.indexing?.running, pagesFailed: job.indexing?.failed, readProblems: job.read_problems ?? 0 }) : null
                 return (
                   <li key={job.id} className="gs-row-sec">
                     <FileText size={16} aria-hidden style={{ color: "var(--gs-faint)" }} />
@@ -294,9 +295,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                       <span>
                         {job.trigger_type} · {formatMoment(job.created_at) ?? ""}
                         {job.pages_synced != null ? ` · ${job.pages_synced} pages read` : ""}
-                        {job.status === "completed" && job.indexing?.waiting ? ` · ${job.indexing.waiting} waiting to be indexed` : ""}
-                        {job.status === "completed" && job.indexing?.failed ? ` · ${job.indexing.failed} couldn't be indexed` : ""}
-                        {job.status === "completed" && job.read_problems ? ` · ${job.read_problems} problem${job.read_problems === 1 ? "" : "s"} while reading` : ""}
+                        {left ? ` · ${left}` : ""}
                         {job.error_message ? ` · ${job.error_message}` : ""}
                       </span>
                     </div>
