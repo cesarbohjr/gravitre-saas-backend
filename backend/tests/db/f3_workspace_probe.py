@@ -58,7 +58,7 @@ def test_signed_workspace_aggregate_lifecycle(mock_settings, tmp_path):
     INSERT INTO strategy_performance_records(org_id,strategy_key,segment_key,outcome_polarity)
         SELECT '{org}', strategy, 'default:summary', polarity FROM generate_series(1,30)
         CROSS JOIN (VALUES ('llm:standard','loss'),('llm:reasoning','win')) outcomes(strategy,polarity);
-    CREATE TABLE rag_chunk_outcomes(org_id uuid,source_document_id text,message_id text,outcome_helpful boolean);
+    CREATE TABLE rag_chunk_outcomes(org_id uuid,source_document_id text,message_id text,outcome_helpful boolean,recorded_at timestamptz NOT NULL DEFAULT now());
     INSERT INTO rag_chunk_outcomes SELECT '{org}', doc, i::text, doc='b' FROM generate_series(1,10) i
         CROSS JOIN (VALUES ('a'),('b'),('c')) docs(doc);
     {migration.read_text()}
