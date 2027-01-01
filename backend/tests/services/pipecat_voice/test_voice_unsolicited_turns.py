@@ -353,7 +353,7 @@ def test_gate_is_wired_ahead_of_every_transcript_reader_and_silence_is_never_ans
     assert 'user_params_kwargs["empty_user_turn"] = None' in source
 
 
-async def _seconds_to_answer(frames: list[Any]) -> float:
+async def _seconds_to_answer(frames: list[Any], *, wait_for_more: float = 0.5) -> float:
     """From the words reaching the turn strategy the product uses to the brain being asked."""
     from app.services.pipecat_voice.text_turn_kick import TypedTextStopStrategy
 
@@ -365,7 +365,7 @@ async def _seconds_to_answer(frames: list[Any]) -> float:
             asked.append(loop.time())
             return super().execute_task_streaming(**kwargs)
 
-    with patch(f"{__name__}.ExternalUserTurnStopStrategy", TypedTextStopStrategy):
+    with patch(f"{__name__}.ExternalUserTurnStopStrategy", lambda: TypedTextStopStrategy(timeout=wait_for_more)):
         pipeline, _llm = _pipeline(str(uuid.uuid4()))
     sent: list[float] = []
 
@@ -377,7 +377,7 @@ async def _seconds_to_answer(frames: list[Any]) -> float:
             await self.push_frame(frame, direction)
 
     with patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=_Clocked()):
-        await run_test(Pipeline([_Sent(), pipeline]), frames_to_send=[SleepFrame(sleep=0.05), *frames, SleepFrame(sleep=TURN_SETTLE_S)])
+        await run_test(Pipeline([_Sent(), pipeline]), frames_to_send=[SleepFrame(sleep=0.05), *frames, SleepFrame(sleep=TURN_SETTLE_S + wait_for_more)])
     assert len(asked) == 1, "the words were not answered exactly once"
     return asked[0] - sent[-1]
 
@@ -385,7 +385,8 @@ async def _seconds_to_answer(frames: list[Any]) -> float:
 @pytest.mark.asyncio
 async def test_typed_words_are_answered_without_waiting_for_more(db: FakeSupabase) -> None:
     typed = [TranscriptionFrame(text="Hey there", user_id="browser", timestamp="", finalized=True)]
-    assert await _seconds_to_answer(typed) < 0.4  # The wait for more speech is half a second.
+    await _seconds_to_answer(typed)  # The first turn of a process is slower, whatever it waits for.
+    assert await _seconds_to_answer(typed, wait_for_more=3.0) < 0.4
 
 
 @pytest.mark.asyncio

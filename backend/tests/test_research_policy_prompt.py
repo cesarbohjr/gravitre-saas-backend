@@ -1,6 +1,7 @@
 """Tests for universal research policy in AgentIntelligence system prompts."""
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -335,8 +336,9 @@ def test_execute_task_and_streaming_share_build_system_prompt():
 
     text = open(module.__file__, encoding="utf-8").read()
     assert text.count("def _build_system_prompt(") == 1
-    # execute_task calls it directly; streaming runs the same builder off the
-    # event loop via run_io(..., self._build_system_prompt, ...).
-    assert "system_prompt = self._build_system_prompt(" in text
-    assert "self._build_system_prompt,\n" in text
-    assert text.count("self._build_system_prompt") >= 2
+    # Both run the same builder off the event loop.
+    off_the_loop = re.compile(r"await run_io\([^\n]*\n(?:\s+contextvars\.copy_context\(\)\.run,\n)?\s+self\._build_system_prompt,")
+    for entry in ("async def execute_task(", "async def execute_task_streaming("):
+        body = text.split(entry, 1)[1].split("\n    async def ", 1)[0]
+        assert len(off_the_loop.findall(body)) == 1, entry
+    assert text.count("self._build_system_prompt") == 2
