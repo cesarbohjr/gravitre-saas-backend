@@ -191,6 +191,22 @@ if os.environ.get("M2_HUBSPOT"):  # events.py: a stand-in account. Its sign-in i
 
     confluence.confluence_api_base_url = lambda *, cloud_id: os.environ["M2_HUBSPOT"].replace("/hubspot", f"/confluence/{cloud_id}/wiki/api/v2")
 
+    import types
+
+    import httpx
+
+    from app.connectors import notion, zendesk
+
+    notion.NOTION_API_BASE = os.environ["M2_HUBSPOT"].replace("/hubspot", "/notion/v1")
+
+    class Elsewhere(httpx.Client):
+        """An account's address is made from its name, so the call is turned to the stand-in as it leaves."""
+
+        def request(self, method, url, **kw):
+            return super().request(method, str(url).replace("https://synthetic.zendesk.com", os.environ["M2_HUBSPOT"].replace("/hubspot", "/zendesk")), **kw)
+
+    zendesk.httpx = types.SimpleNamespace(**{**vars(httpx), "Client": Elsewhere})
+
 if __name__ == "__main__":
     import uvicorn
 

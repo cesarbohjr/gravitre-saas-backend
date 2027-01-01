@@ -23,8 +23,9 @@ AUDIT_AGENT_MODEL_ASSIGNED = "agent.finetuned_model.assigned"
 AUDIT_AGENT_MODEL_INFERENCE = "agent.model.inference"
 
 DEFAULT_AGENT_BASE_MODEL = "gpt-4.1-mini"
-# Values the creator saves when the user leaves the model to Gravitre.
-AUTO_MODEL_VALUES = frozenset({"", "auto", "automatic", "default"})
+# What the website's picker saves (model-selector.tsx). None is a model a provider has, so each leaves the model to Gravitre.
+PICKER_KINDS = frozenset({"fast", "balanced", "reasoning", "long-context", "low-cost"})
+AUTO_MODEL_VALUES = frozenset({"", "auto", "automatic", "default"}) | PICKER_KINDS
 
 
 def explicit_agent_model(agent: dict[str, Any]) -> str | None:

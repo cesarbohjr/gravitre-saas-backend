@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -64,6 +65,10 @@ SALES: dict = {"sent": [], "record": {"Id": DEAL, "Name": "Acme renewal", "Amoun
 # A Confluence space: two open pages, and one under a folder that only some people may view, or not. "down": it won't say who may view what.
 WIKI: dict = {"limited": ["f1"], "down": False, "pages": {"1": ["Delivery hours", "Amber parcels are signed for at the desk", None], "2": ["Night shift", "Cobalt lamps stay on overnight", None],
                                                          "3": ["Salary bands", "Indigo bands start at level four", ["folder", "f1"]]}}
+# Two pages and a list of pages in Notion, and solved tickets in Zendesk. "gone": put in the trash there, or deleted.
+NOTION: dict = {"gone": [], "lists": {"d1": ["n2"]}, "pages": {"n1": ["Spring campaign", "Fuchsia banners run for two weeks"], "n2": ["Loading bay", "Ochre trolleys return by the east door"]}}
+TICKETS: dict = {"gone": {}, "solved": {"501": ["Parcel arrived open", "Crimson seals mean the parcel was opened and may be sent back free"]}}
+SINCE = datetime.now(timezone.utc).isoformat()
 SOBJECT = "/salesforce/services/data/v59.0/sobjects/Opportunity"
 
 
@@ -233,6 +238,18 @@ class Model(BaseHTTPRequestHandler):
             if (asked := re.fullmatch(r"api/v2/pages/(\w+)", at)) and asked[1] in WIKI["pages"]:
                 return self.reply(200, {**page(asked[1]), "body": {"view": {"value": f"<p>{WIKI['pages'][asked[1]][1]}</p>"}}})
             return self.reply(404, {})
+        if page := re.fullmatch(r"/notion/v1/pages/(\w+)", url.path):
+            title = NOTION["pages"].get(page[1], [None])[0]
+            return self.reply(200, self.notion(page[1])) if title else self.reply(404, {"object": "error", "code": "object_not_found"})
+        if (page := re.fullmatch(r"/notion/v1/blocks/(\w+)/children", url.path)) and page[1] in NOTION["pages"]:
+            words = {"rich_text": [{"plain_text": NOTION["pages"][page[1]][1]}]}
+            return self.reply(200, {"object": "list", "has_more": False, "results": [{"id": f"b{page[1]}", "type": "paragraph", "has_children": False, "paragraph": words}]})
+        if url.path == "/zendesk/api/v2/search.json":
+            return self.reply(200, {"next_page": None, "results": [self.ticket(n) for n in TICKETS["solved"] if n not in TICKETS["gone"]]})
+        if url.path == "/zendesk/api/v2/deleted_tickets.json":
+            return self.reply(200, {"next_page": None, "deleted_tickets": [{"id": int(n), "deleted_at": at} for n, at in TICKETS["gone"].items()]})
+        if (one := re.fullmatch(r"/zendesk/api/v2/tickets/(\d+)\.json", url.path)) and one[1] in TICKETS["solved"]:
+            return self.reply(404, {"error": "RecordNotFound"}) if one[1] in TICKETS["gone"] else self.reply(200, {"ticket": self.ticket(one[1])})
         if kind := re.fullmatch(r"/hubspot/crm/v3/objects/(notes|emails)(?:/(\w+))?", url.path):
             # As the real one does: an archived record is only shown to who asks for archived ones, and a deleted one to nobody.
             if CRM["down"]:
@@ -267,6 +284,14 @@ class Model(BaseHTTPRequestHandler):
         CRM["deal"].update(body["properties"])
         return self.reply(200, {"id": "77", "properties": body["properties"]})
 
+    def notion(self, page: str) -> dict:
+        return {"object": "page", "id": page, "archived": False, "in_trash": page in NOTION["gone"], "last_edited_time": SINCE,
+                "properties": {"Name": {"type": "title", "title": [{"plain_text": NOTION["pages"][page][0]}]}}}
+
+    def ticket(self, n: str) -> dict:
+        subject, said = TICKETS["solved"][n]
+        return {"result_type": "ticket", "id": int(n), "subject": subject, "description": said, "status": "solved", "priority": "normal", "updated_at": SINCE}
+
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         if self.path == "/hubspot/_deals":  # Deals 81 to 89, for the steps that go through a list.
@@ -280,6 +305,12 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if self.path == "/hubspot/_note":  # Someone writes a note, or changes one.
             CRM["notes"] = [n for n in CRM["notes"] if n["id"] != body["id"]] + [body]
+            return self.reply(200, {})
+        if at := re.fullmatch(r"/notion/v1/databases/(\w+)/query", self.path):
+            return self.reply(200, {"object": "list", "has_more": False, "next_cursor": None, "results": [self.notion(p) for p in NOTION["lists"].get(at[1], []) if p not in NOTION["gone"]]})
+        if self.path == "/_m2/gone":  # Someone puts a page in Notion's trash, and deletes a ticket.
+            NOTION["gone"] = body["notion"]
+            TICKETS["gone"] = {n: datetime.now(timezone.utc).isoformat() for n in body["zendesk"]}
             return self.reply(200, {})
         if self.path == "/confluence/_limit":  # Someone changes who may view what.
             WIKI.update(body)
@@ -330,6 +361,9 @@ class Model(BaseHTTPRequestHandler):
         if not self.path.endswith("/chat/completions"):
             MODEL.append({"at": time.time(), "until": time.time(), "refused": self.path})
             return self.reply(503, {"error": {"message": "no such model in this fixture"}})
+        if not re.match(r"(gpt-|claude-|o\d|gemini-)", str(body.get("model") or "")):  # As the provider answers a name it doesn't have.
+            MODEL.append({"at": time.time(), "until": time.time(), "refused": f"model {body.get('model')}"})
+            return self.reply(404, {"error": {"message": "The model does not exist", "type": "invalid_request_error", "code": "model_not_found"}})
         if FAULT["mode"] == "no_analysis" and any(t.get("function", {}).get("name") == "freshservice_tickets_get" for t in body.get("tools") or []):
             FAULT["seen"].append({"at": time.time(), "method": "POST", "path": "model"})
             return self.reply(503, {"error": {"message": "the model is down"}})

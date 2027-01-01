@@ -653,7 +653,9 @@ def _resolve_unified_turn_model(
     if str(reasoning_depth or "").strip().lower() == "conversational":
         return _resolve_model(settings, task_shaped=False, reasoning_depth="conversational")
     if agent:
-        configured = str(agent.get("model") or "").strip()
+        from app.services.agent_finetune_service import explicit_agent_model
+
+        configured = explicit_agent_model(agent)  # "auto", which the website saves unless a model is picked, isn't a model.
         if configured:
             return configured
     return _resolve_model(settings, task_shaped=task_shaped, reasoning_depth=reasoning_depth)

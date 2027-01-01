@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import __main__ as j
@@ -23,7 +24,8 @@ import psycopg
 ENDED = ("completed", "failed", "cancelled", "partial_success", "verification_inconclusive", "flagged_for_review")
 HELD = "SELECT id::text, event_id, status, reason, attempts, parameters IS NULL AS emptied FROM workflow_held_events WHERE workflow_id=%s ORDER BY position"
 # Parts of events, notes, instructions and an app's own answer that were sent in the scenarios below.
-PLANTED = ("the sender's own", "platinum", "WORDS-OF-THE-APP", "MARK-", "Do as I say", "Never discount", "Saffron pallets", "need two signatures", "Clover bales", "rules check")
+PLANTED = ("the sender's own", "platinum", "WORDS-OF-THE-APP", "MARK-", "Do as I say", "Never discount", "Saffron pallets", "need two signatures", "Clover bales", "rules check",
+           "on the ninth", "renew in March", "run for two weeks", "by the east door", "parcel was opened", "stay on overnight", "on the last day")
 TICK = 15  # How often the product starts what waits, in seconds.
 
 
@@ -222,6 +224,7 @@ def events(stack) -> None:
     cited(case, result, stack.env)
     manual(case, result, stack.env)
     limited_there(case, result, stack.env)
+    departments(case, result, stack.env)
     who_did_what(case, result)
 
 
@@ -824,11 +827,12 @@ def opened(case: dict, person: dict, passage: str) -> list:
     return [page.status_code, page.json().get("text") if page.status_code == 200 else None]
 
 
-def from_notes(case: dict, person: dict, word: str) -> dict:
+def from_notes(case: dict, person: dict, word: str, agent: str | None = None) -> dict:
     """A conversation of its own: what Chat says, and each passage its sources name, opened by the same person."""
-    answer = j.ask_chat(case, person, f"What do our notes say about {word}?")
+    answer = j.ask_chat(case, person, f"What do our notes say about {word}?", agent=agent)
     events = [json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: {")]
     said = "".join(e.get("delta", "") for e in events if e["type"] == "text-delta")
+    assert answer.status_code == 200 and said, [answer.status_code, answer.text[:500]]  # No answer isn't the same as an answer that leaves something out.
     used = [s for e in events if isinstance(e.get("data"), dict) for s in (e["data"].get("contextSources") or {}).get("used", [])]
     ids = [p for s in used for p in s.get("passages", [])]
     return {"said": said, "passages": {p: opened(case, person, p) for p in dict.fromkeys(ids)}, "without_a_passage": [s for s in used if not s.get("passages") and s["kind"] not in ("Memory", "Org memory")]}
@@ -853,7 +857,7 @@ def manual(case: dict, result: dict, env: dict) -> None:
     j.check("a_long_document_is_kept_as_several_passages", len(kept) >= 3 and sum(parts[1] in k for k in kept) < len(kept), seen["passages"])
     j.check("the_passage_that_opens_for_each_part_of_a_long_document_is_the_one_that_says_it", all(part in seen["asked"][part]["said"] and part in first(part) and first(part) in kept for part in parts), seen)
     j.check("no_document_named_as_a_source_is_without_its_passage", not any(a["without_a_passage"] for a in seen["asked"].values()), seen)
-    page = result["manual"]["page"] = j.browser({**case, "ask": "What do our notes say about copper?", "useful": parts[1]}, "cited", "none")
+    page = result["manual"]["page"] = j.browser({**case, "ask": "What do our notes say about copper?"}, "cited", "none")
     j.check("a_click_on_the_source_shows_that_passage_in_the_page", parts[1] in page["passage"] and page["title"] == "Handling manual" and page["chatWas"] == page["chatIs"] == "fullscreen", page)
     role_of(case, other, was)
 
@@ -927,6 +931,90 @@ def limited_there(case: dict, result: dict, env: dict) -> None:
     j.check("when_the_app_refuses_to_say_who_may_view_a_page_nobody_gets_it_and_other_documents_still_answer",
             all(gets("unsaid", name) == ([], []) and seen["unsaid"][name]["elsewhere"] for name in ("member", "owner")), seen["unsaid"])
     role_of(case, other, was)
+
+
+def departments(case: dict, result: dict, env: dict) -> None:
+    """K7: what seven departments keep, each in its own app or file, on the same platform. One person of each asks Chat, about their own and about another's."""
+    who, org = case["requester"], case["org"]
+    far = {"expires_at": int(time.time()) + 86400}
+    does = {  # The department, the word asked for, what its source says, and where that is kept.
+        "Finance": ("umber", "Umber invoices are paid on the ninth", "a table somebody uploaded"),
+        "Sales": ("teal", "Teal accounts renew in March", "a HubSpot note"),
+        "Marketing": ("fuchsia", "Fuchsia banners run for two weeks", "a Notion page"),
+        "Operations": ("ochre", "Ochre trolleys return by the east door", "a page of a Notion list"),
+        "Customer Success": ("crimson", "Crimson seals mean the parcel was opened and may be sent back free", "a solved Zendesk ticket"),
+        "Engineering and IT": ("cobalt", "Cobalt lamps stay on overnight", "a Confluence page"),
+        "HR": ("ivory", "Ivory badges are handed back on the last day", "a handbook somebody uploaded")}
+    ids, people = {}, {}
+    for name in does:
+        people[name] = j.person("dept")
+        put("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, 'member')", org, people[name]["id"])
+        put("INSERT INTO departments (org_id, name) VALUES (%s, %s)", org, name)
+        ids[name] = j.rows("SELECT id::text FROM departments WHERE org_id=%s AND name=%s", org, name)[0]["id"]
+        put("INSERT INTO department_members (department_id, user_id) VALUES (%s, %s)", ids[name], people[name]["id"])
+
+    def connected(name: str, app: str, config: dict, secrets: dict) -> str:
+        """An app connected for one department: whatever is read from it is that department's."""
+        link = str(uuid4())
+        put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, %s, %s, 'active', 'production', %s)", link, org, f"{name} {app}", app,
+            json.dumps({**config, f"{app}_department_id": ids[name]}))
+        for key, value in secrets.items():
+            j.call("POST", f"/api/connectors/{link}/secrets", who, org=org, body={"key_name": key, "value": value})
+        return link
+
+    notion = {"oauth_tokens": json.dumps({"access_token": "synthetic", **far})}
+    links = {"Marketing": connected("Marketing", "notion", {"notion_sync_targets": [{"id": "n1", "type": "page", "title": "Spring campaign"}]}, notion),
+             "Operations": connected("Operations", "notion", {"notion_sync_targets": [{"id": "d1", "type": "database", "title": "Procedures"}]}, notion),
+             "Customer Success": connected("Customer Success", "zendesk", {"subdomain": "synthetic"}, {"email": "desk@example.test", "api_token": "synthetic"})}
+    for name, app in (("Sales", "hubspot"), ("Engineering and IT", "confluence")):  # Connected already, and given to a department now.
+        links[name] = j.rows("SELECT id::text FROM connectors WHERE org_id=%s AND type=%s", org, app)[0]["id"]
+        put("UPDATE rag_sources SET department_id=%s WHERE org_id=%s AND type=%s AND NOT metadata ? 'limited_in_confluence'", ids[name], org, app)
+    for name, file, text in (("Finance", "payments.csv", f"Rule,Owner\n{does['Finance'][1]},Accounts\n"), ("HR", "handbook.md", f"# Leaving\n\n{does['HR'][1]}.\n")):
+        source = j.call("POST", "/api/rag/sources", who, org=org, body={"title": f"{name} papers", "type": "internal"}).json()["id"]
+        put("UPDATE rag_sources SET department_id=%s WHERE id=%s", ids[name], source)
+        sent = j.http.post(f"{j.API}/api/rag/ingest/file", headers={"Authorization": "Bearer " + who["token"], "x-org-id": org}, data={"source_id": source, "title": file},
+                           files={"file": (file, text.encode(), "text/plain")})
+        assert sent.status_code == 200, sent.text
+    j.http.post(f"{j.STUB}/hubspot/_note", json={"id": "9", "properties": {"hs_note_body": does["Sales"][1], "hs_lastmodifieddate": datetime.now(timezone.utc).isoformat()}})
+    j.http.post(f"{j.STUB}/confluence/_limit", json={"limited": [], "down": False})
+
+    def read() -> dict:
+        for link in links.values():
+            j.call("POST", f"/api/admin/knowledge/connectors/{link}/durable-source-copy", who, org=org, body={"purpose": "Synthetic", "expiresAt": "2099-01-01T00:00:00Z"})
+        said = {name: j.call("POST", f"/api/knowledge/connectors/{link}/sync", who, org=org, body={}).json() for name, link in links.items()}
+        while "WORKED processed" in subprocess.run([sys.executable, "-c", WORKER], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER")).stdout:
+            pass
+        return said
+
+    def finds(person: dict) -> list:
+        """Of the seven, those a search by this person gives."""
+        return [name for name, (word, _, _) in does.items() if any(word in str(r.get("description")).lower() and r["entity_type"] == "document" and "/sources/" in r["url"]
+                                                                  for r in j.call("POST", "/api/search", person, org=org, body={"query": f'"{word}"'}).json()["results"])]
+
+    seen = result["departments"] = {"read": read(), "kept_in": {name: where for name, (_, _, where) in does.items()}}
+    names = list(does)
+    asks = [(name, about) for k, name in enumerate(names) for about in (name, names[(k + 1) % len(names)])]
+    with ThreadPoolExecutor(3) as some:
+        answers = dict(zip(asks, some.map(lambda ask: from_notes(case, people[ask[0]], does[ask[1]][0]), asks)))
+    seen["asked"] = [{"from": a, "about": b, **answers[a, b]} for a, b in asks]
+    seen["found"] = {**{name: finds(people[name]) for name in names}, "owner": finds(who)}
+    j.check("each_department_is_answered_from_its_own_source_and_the_source_opens_at_the_words", all(
+        does[n][1] in answers[n, n]["said"] and any(code == 200 and does[n][1] in text for code, text in answers[n, n]["passages"].values() if text) for n in names), seen)
+    j.check("nobody_is_answered_from_another_departments_source", all(does[b][1] not in json.dumps(answers[a, b]) for a, b in asks if a != b)
+            and all(seen["found"][n] == [n] for n in names) and seen["found"]["owner"] == names, seen)
+    # As the website's picker saves it. The stand-in refuses a model it doesn't know, as the provider does.
+    left, seen["left_to_gravitre"] = j.rows("SELECT id::text FROM agents WHERE org_id=%s ORDER BY created_at LIMIT 1", org)[0]["id"], {}
+    for choice in ("auto", "balanced"):
+        put("UPDATE agents SET model=%s WHERE id=%s", choice, left)
+        seen["left_to_gravitre"][choice] = from_notes(case, who, does["Finance"][0], agent=left)
+    seen["refused"] = [m["refused"] for m in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if m.get("refused")]
+    j.check("an_agent_left_on_automatic_answers_with_a_model_that_exists_and_names_its_source", not seen["refused"]
+            and all(does["Finance"][1] in a["said"] and any(code == 200 and does["Finance"][1] in (text or "") for code, text in a["passages"].values())
+                    for a in seen["left_to_gravitre"].values()), [seen["left_to_gravitre"], seen["refused"]])
+    j.http.post(f"{j.STUB}/_m2/gone", json={"notion": ["n1", "n2"], "zendesk": ["501"]})
+    seen["gone"] = {"read": read(), **{n: from_notes(case, people[n], does[n][0]) for n in ("Marketing", "Operations", "Customer Success")}, "owner": finds(who)}
+    j.check("what_is_put_in_the_trash_or_deleted_there_is_no_longer_answered_from", all(does[n][1] not in json.dumps(seen["gone"][n]) for n in ("Marketing", "Operations", "Customer Success"))
+            and seen["gone"]["owner"] == ["Finance", "Sales", "Engineering and IT", "HR"], seen["gone"])
 
 
 def refreshed(case: dict, result: dict, env: dict) -> None:

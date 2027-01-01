@@ -10,6 +10,7 @@ from app.core.logging import get_logger
 from app.knowledge_fabric.router import KnowledgeRoute, classify_knowledge_query
 from app.knowledge_fabric.temporal import attach_temporal_aliases, document_is_currently_valid
 from app.rag.embedding import get_embedding
+from app.rag.hybrid_rerank import _FTS_STOPWORDS
 from app.services.retrieval_provenance import build_provenance_envelope
 
 logger = get_logger(__name__)
@@ -27,18 +28,6 @@ FTS_OPTIONS = {"type": "web_search", "config": "english"}
 # would have removed the exception and left the keyword arm contributing nothing
 # -- fixed one layer too low.
 _FTS_WORD = re.compile(r"[a-zA-Z][a-zA-Z0-9\-]{2,}")
-
-# Interrogatives and filler carry no retrieval signal but do drag in noise once
-# terms are ORed. Deliberately short: over-pruning here silently narrows recall.
-_FTS_STOPWORDS = frozenset(
-    {
-        "the", "and", "are", "for", "with", "what", "how", "why", "when", "where",
-        "who", "does", "did", "our", "your", "their", "this", "that", "these",
-        "those", "from", "into", "under", "about", "any", "all", "can", "should",
-        "would", "could", "must", "have", "has", "had", "was", "were", "been",
-        "please", "tell", "explain", "describe", "there", "then", "than",
-    }
-)
 
 # Enough terms to express the question, few enough that an ORed tsquery stays
 # selective.

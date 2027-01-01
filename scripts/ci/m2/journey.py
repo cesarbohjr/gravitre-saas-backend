@@ -544,7 +544,7 @@ def browser(case: dict, phase: str, run: str, *, background: bool = False):
                                   **({"outsider": {k: case["outsider"][k] for k in ("email", "password")}, "ownGoal": case["ownGoal"],
                                       "ownOrg": case["ownOrg"], "otherOrg": case["otherOrg"]} if phase == "outsider" else {}),
                                   **({"outsider": {k: case["outsider"][k] for k in ("email", "password")},
-                                      "conversation": case["conversation"]} if phase == "talk" else {"conversation": case["conversation"], "useful": case.get("useful", "")} if phase in ("overtalk", "matched") else {"useful": case["useful"]} if phase == "cited" else {})}))
+                                      "conversation": case["conversation"]} if phase == "talk" else {"conversation": case["conversation"], "useful": case.get("useful", "")} if phase in ("overtalk", "matched") else {})}))
     config.chmod(0o600)
     for made in ("json", "ready", "go"):
         (OUT / f"web-{phase}.{made}").unlink(missing_ok=True)
@@ -1183,9 +1183,10 @@ def voice_refusal(case: dict, who: dict) -> dict:
         return {**first, "close_code": ws.close_code}
 
 
-def ask_chat(case: dict, who: dict, text: str, conversation: str | None = None):
+def ask_chat(case: dict, who: dict, text: str, conversation: str | None = None, agent: str | None = None):
     return call("POST", "/api/assistant/chat", who, org=case["org"], ok=None, body={
-        "messages": [{"role": "user", "content": text}], "conversation_id": conversation or str(uuid4()), "org_id": case["org"]})
+        "messages": [{"role": "user", "content": text}], "conversation_id": conversation or str(uuid4()), "org_id": case["org"],
+        **({"agent_id": agent} if agent else {})})
 
 
 def attempts(case: dict, who: dict, run: str) -> dict:

@@ -84,3 +84,23 @@ def test_full_depth_keeps_task_tier_and_agent_pin(monkeypatch):
         )
         == "gpt-4o"
     )
+
+
+@pytest.mark.parametrize("left_to_gravitre", ["auto", "Automatic", "default", "fast", "balanced", "reasoning", "long-context", "low-cost", "", None])
+@pytest.mark.parametrize("depth", ["full", "conversational"])
+def test_an_agent_left_on_automatic_gets_a_model_that_exists(left_to_gravitre, depth):
+    settings = SimpleNamespace(preferred_ai_provider="openai", unified_turn_task_model_tier="low", voice_conversational_model="")
+    chosen = _resolve_unified_turn_model(settings, agent={"model": left_to_gravitre}, task_shaped=True, reasoning_depth=depth)
+    assert chosen == _resolve_model(settings, task_shaped=True, reasoning_depth=depth)
+
+
+def test_every_choice_of_the_websites_picker_is_known_here():
+    """A choice added there and not here would be sent to a provider as the name of a model."""
+    import re
+    from pathlib import Path
+
+    from app.services.agent_finetune_service import AUTO_MODEL_VALUES
+
+    picker = Path(__file__).parents[3] / "apps/web/components/gravitre/model-selector.tsx"
+    offered = set(re.findall(r'^    id: "([^"]+)"', picker.read_text(), re.M))
+    assert len(offered) >= 6 and offered <= AUTO_MODEL_VALUES

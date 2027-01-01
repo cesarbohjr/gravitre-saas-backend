@@ -150,6 +150,18 @@ def _lexical_rank_rows(query: str, rows: list[dict[str, Any]], top_k: int) -> li
     return ranked[:top_k]
 
 
+# Interrogatives and filler carry no retrieval signal but do drag in noise once
+# terms are ORed. Deliberately short: over-pruning here silently narrows recall.
+_FTS_STOPWORDS = frozenset(
+    {
+        "the", "and", "are", "for", "with", "what", "how", "why", "when", "where",
+        "who", "does", "did", "our", "your", "their", "this", "that", "these",
+        "those", "from", "into", "under", "about", "any", "all", "can", "should",
+        "would", "could", "must", "have", "has", "had", "was", "were", "been",
+        "please", "tell", "explain", "describe", "there", "then", "than",
+    }
+)
+
 # Words that say nothing about what is asked, beside those the keyword search already leaves out.
 _ORDINARY = frozenset("a an as at be by do get give i if in is it its know like me my need not now of on or people say says so some to up us use we which will you".split())
 _UNSPACED = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]")  # Thai, Lao, Burmese, Khmer, Japanese, Chinese.
@@ -165,8 +177,6 @@ def _has_word(term: str, content: str, words: set[str]) -> bool:
 def _lexical_rerank(query: str, rows: list[dict[str, Any]], *, top_k: int) -> list[dict[str, Any]]:
     """The order without the relevance model. A word of the question counts by how few of these passages have it: "do" and "our" are
     in any long page, and counted alike they put such a page above the one passage about what was asked."""
-    from app.knowledge_fabric.retrieval import _FTS_STOPWORDS
-
     every = set(tokenize_for_bm25(query))
     # "Who runs IT?" is about IT: in capitals it is a name. (Not when everything is.)
     named = set() if query.isupper() else {word.lower() for word in _TOKEN_PATTERN.findall(query) if len(word) > 1 and word.isupper()}
