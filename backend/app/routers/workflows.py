@@ -742,6 +742,7 @@ def save_workflow_builder(
             update_payload["description"] = body.description
         client.table("workflow_defs").update(update_payload).eq("id", str(workflow_id)).eq("org_id", org_id).execute()
 
+    published: dict[str, Any] = {}
     try:
         # Prefer snake_case field names for sync_builder_graph. by_alias=True
         # previously emitted fromNodeId/toNodeId which sync ignored, wiping edges.
@@ -763,6 +764,7 @@ def save_workflow_builder(
             nodes=nodes_payload,
             edges=edges_payload,
             created_by=user.get("user_id"),
+            published=published,
             declared_parameters=bound_play_runtime_inputs(client, org_id, str(workflow_id)),
         )
     except WorkflowValidationError as exc:
@@ -788,7 +790,7 @@ def save_workflow_builder(
         action="workflow.builder.saved",
         resource_type="workflow",
         resource_id=str(workflow_id),
-        metadata={"node_count": len(stored_nodes), "edge_count": len(stored_edges)},
+        metadata={"node_count": len(stored_nodes), "edge_count": len(stored_edges), "environment": environment_name, **published},
     )
     return {
         "workflow_id": str(workflow_id),
@@ -6080,7 +6082,7 @@ async def update_workflow_route(
         action="workflow.updated",
         resource_type="workflow",
         resource_id=str(workflow_id),
-        metadata={"environment": environment_name, "fields": list(payload.keys())},
+        metadata={"environment": environment_name, "fields": list(payload.keys()), **({"status": payload["status"]} if "status" in payload else {})},
     )
     return await get_workflow(workflow_id, _admin[0], org_id, environment_name, settings)
 

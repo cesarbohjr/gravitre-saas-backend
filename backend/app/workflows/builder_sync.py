@@ -949,8 +949,9 @@ def sync_builder_graph(
     edges: list[dict[str, Any]],
     created_by: str | None,
     declared_parameters: set[str] | None = None,
+    published: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
-    """Replace workflow graph, compile definition, publish active version.
+    """Replace workflow graph, compile definition, publish active version. ``published`` is given that version's id and number.
 
     ``declared_parameters`` is only for server-side materialization that knows
     the workflow's published per-run inputs (Marketplace Play install). Canvas
@@ -1114,6 +1115,8 @@ def sync_builder_graph(
         version_id=str(version_row["id"]),
         updated_by=created_by,
     )
+    if published is not None:
+        published.update(version_id=str(version_row["id"]), version=version_number)
     wf_meta = (
         client.table("workflow_defs")
         .select("name, description, status, config, version, created_by")
