@@ -47,6 +47,8 @@ def test_loopback(mock_settings, tmp_path, artifact_delay_ms):
     CREATE TABLE organization_members(org_id uuid,user_id uuid,role text,created_at timestamptz DEFAULT now());
     INSERT INTO organization_members(org_id,user_id,role) VALUES ('{org}','{admin}','admin'),('{org}','{member}','member');
     CREATE TABLE platform_admins(user_id uuid);
+    CREATE FUNCTION rag_reader(p_org_id uuid, p_user_id uuid DEFAULT NULL) RETURNS jsonb LANGUAGE sql AS -- Without an answer to who may read, nothing is cached.
+        $$ SELECT '{{"readable": [], "everything": false, "version": "1"}}'::jsonb $$;
     CREATE TABLE trained_models(id text,org_id uuid,name text,description text,model_type text,status text,current_version int,deployed_version int,dataset_id text,base_model text,task_type text,created_at timestamptz,updated_at timestamptz,created_by text);
     INSERT INTO trained_models VALUES ('local','{org}','company-retrieval-ranker',null,'classifier','deployed',1,1,null,null,null,now(),now(),null);
     CREATE TABLE model_versions(model_id text,version int,artifact_url text);

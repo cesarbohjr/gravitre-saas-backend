@@ -66,6 +66,27 @@ async def fetch_source_reliability_scores(org_id: str, client: Any) -> dict[str,
     return scores
 
 
+def earlier_reliability(rows: list[dict[str, Any]]) -> Any:
+    """How each document was rated before a given moment.
+
+    To learn whether a good rating predicts a helpful answer, the rating can't already include that answer: with it, ratings
+    decided by a coin taught the highest weight there is."""
+    rated: dict[str, dict[str, tuple[str, set[bool]]]] = {}
+    for row in rows:
+        doc_id, message_id, helpful = str(row.get("source_document_id") or ""), str(row.get("message_id") or ""), row.get("outcome_helpful")
+        if not doc_id or not message_id or type(helpful) is not bool:
+            continue
+        at, labels = rated.setdefault(doc_id, {}).get(message_id, ("", set()))
+        rated[doc_id][message_id] = (max(at, str(row.get("recorded_at") or "")), labels | {helpful})
+
+    def before(doc_id: str, moment: str) -> float:
+        earlier = [next(iter(labels)) for at, labels in rated.get(doc_id, {}).values() if at < moment and len(labels) == 1]
+        known = compute_source_reliability(sum(earlier), len(earlier))
+        return 0.5 if known is None else known
+
+    return before
+
+
 def apply_reliability_adjustment(
     rows: list[dict[str, Any]],
     reliability_scores: dict[str, float],

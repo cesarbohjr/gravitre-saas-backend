@@ -15,6 +15,13 @@ from app.ml.base import BaseMLModel, ModelMetrics, ModelType
 logger = get_logger(__name__)
 
 
+def feature_basis(names: list[str] | None) -> dict[str, str]:
+    """Says that a score was made from what is known before a run, so it isn't held against one that wasn't."""
+    from app.ml.feature_extraction import KNOWN_BEFORE_THE_RUN
+
+    return {"feature_basis": "known_before_the_run"} if names and set(names) <= set(KNOWN_BEFORE_THE_RUN) else {}
+
+
 class WorkflowForecaster(BaseMLModel):
     """Forecast workflow execution times and outcomes."""
 
@@ -107,6 +114,7 @@ class WorkflowForecaster(BaseMLModel):
                 "rmse": float(np.sqrt(mean_squared_error(y_val, y_pred))),
                 "target": self.target,
                 "algorithm": self.algorithm,
+                **feature_basis(self.feature_names),
             },
         )
         logger.info(
@@ -242,6 +250,7 @@ class WorkflowSuccessPredictor(WorkflowForecaster):
             training_samples=len(X_train),
             validation_samples=len(X_val),
             training_duration_seconds=time.time() - start_time,
+            custom_metrics=feature_basis(self.feature_names),
         )
 
     async def predict_success(self, X: np.ndarray | list[dict]) -> list[dict]:

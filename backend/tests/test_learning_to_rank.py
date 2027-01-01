@@ -105,32 +105,29 @@ async def test_training_features_distinguish_observed_zero_from_missing_reliabil
     from types import SimpleNamespace
 
     db = MagicMock()
-    outcomes, documents, feedback = MagicMock(), MagicMock(), MagicMock()
-    db.table.side_effect = [outcomes, documents, feedback]
+    outcomes, documents = MagicMock(), MagicMock()
+    db.table.side_effect = [outcomes, documents]  # The ratings are read once: what each answer is judged by comes from the earlier ones.
     outcome_rows = [
         {"source_document_id": doc, "rerank_score": 0.7, "rank_position": 1,
          "outcome_helpful": True, "recorded_at": "2026-10-01T00:00:00+00:00"}
         for doc in ("known-zero", "unknown", "known-positive")
     ]
-    outcomes.select.return_value.eq.return_value.not_.is_.return_value.execute.return_value = (
-        SimpleNamespace(data=outcome_rows)
-    )
     documents.select.return_value.eq.return_value.in_.return_value.execute.return_value = (
         SimpleNamespace(data=[])
     )
     feedback_rows = [
-        {"source_document_id": doc, "message_id": f"{doc}-{i}", "outcome_helpful": helpful}
+        {"source_document_id": doc, "message_id": f"{doc}-{i}", "outcome_helpful": helpful,
+         "recorded_at": "2026-09-01T00:00:00+00:00"}
         for doc, helpful in (("known-zero", False), ("known-positive", True)) for i in range(10)
     ]
-    feedback.select.return_value.eq.return_value.not_.is_.return_value.order.return_value.limit.return_value.execute.return_value = (
-        SimpleNamespace(data=feedback_rows)
+    outcomes.select.return_value.eq.return_value.not_.is_.return_value.order.return_value.limit.return_value.execute.return_value = (
+        SimpleNamespace(data=outcome_rows + feedback_rows)
     )
 
     rows = await collect_training_examples("org-1", db)
-    assert [row["source_reliability_score"] for row in rows] == [0.0, 0.5, 1.0]
+    assert [row["source_reliability_score"] for row in rows[:3]] == [0.0, 0.5, 1.0]
     outcomes.select.return_value.eq.assert_called_once_with("org_id", "org-1")
     documents.select.return_value.eq.assert_called_once_with("org_id", "org-1")
-    feedback.select.return_value.eq.assert_called_once_with("org_id", "org-1")
 
 
 @pytest.mark.asyncio

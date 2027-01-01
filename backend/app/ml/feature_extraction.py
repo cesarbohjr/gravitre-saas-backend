@@ -30,6 +30,11 @@ _ML_FEATURE_KEYS = (
     "run_is_weekend",
 )
 
+# Counted from the steps a run took, so only known once it's over. Learned from, they give the answer away: with outcomes decided
+# by a coin, the success predictor scored 100%.
+_KNOWN_ONLY_AFTERWARDS = {"step_count", "error_count", "retry_count", "longest_step_duration_ms", "avg_step_duration_ms"}
+KNOWN_BEFORE_THE_RUN = tuple(key for key in _ML_FEATURE_KEYS if key not in _KNOWN_ONLY_AFTERWARDS)
+
 
 @dataclass
 class WorkflowRunFeatures:
@@ -338,6 +343,18 @@ def features_to_anomaly_input(feature_rows: list[dict[str, Any]]) -> list[dict[s
     ]
 
 
+def features_to_score(feature_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every feature: a model kept from before picks the ones it was trained on by name."""
+    return [{key: row.get(key, 0) for key in _ML_FEATURE_KEYS} for row in feature_rows]
+
+
+def _known_before(row: dict[str, Any]) -> dict[str, Any]:
+    known = {key: row.get(key, 0) for key in KNOWN_BEFORE_THE_RUN}
+    if row.get("is_approximated"):  # No shape was saved, so the size was guessed from the steps it took.
+        known["node_count"] = 0
+    return known
+
+
 def features_to_forecaster_train(
     feature_rows: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[float]]:
@@ -351,7 +368,7 @@ def features_to_forecaster_train(
             y_values.append(float(duration))
         except (TypeError, ValueError):
             continue
-        x_rows.append({key: row.get(key, 0) for key in _ML_FEATURE_KEYS})
+        x_rows.append(_known_before(row))
     return x_rows, y_values
 
 
@@ -359,7 +376,7 @@ def features_to_success_train(
     feature_rows: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[bool]]:
     resolved = [row for row in feature_rows if row.get("status") in {"completed", "failed"}]
-    x_rows = [{key: row.get(key, 0) for key in _ML_FEATURE_KEYS} for row in resolved]
+    x_rows = [_known_before(row) for row in resolved]
     y_values = [row["status"] == "completed" for row in resolved]
     return x_rows, y_values
 

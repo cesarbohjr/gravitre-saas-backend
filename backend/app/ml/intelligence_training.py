@@ -112,6 +112,8 @@ PRIMARY_METRIC_PRIORITY: tuple[tuple[str, bool], ...] = (
     ("mse", False),
 )
 
+MIN_LABELS_UNLIKE_THE_RULE = 20
+
 REASON_ARTIFACT_STORAGE_UNAVAILABLE = "artifact_storage_unavailable"
 
 
@@ -182,11 +184,25 @@ def champion_challenger_decision(
     primary = _held_out_primary(challenger_metrics)
     if primary is None:
         return False, "not_deployed_no_held_out_metric", {}
+    basis = safe_normalize_stored_dict(custom).get("feature_basis")
+    current = safe_normalize_stored_dict(_metrics_dict(champion).get("custom_metrics")) if has_champion else {}
+    # A federated one was scored on separate messages, with features kept from before the rating.
+    if has_champion and current.get("algorithm") != ALGORITHM and basis != current.get("feature_basis"):
+        if not basis:
+            return False, "not_deployed_scored_on_features_that_hold_the_answer", {}
+        # The current one was. An honest score would lose to it for ever, so this one has to be better than chance instead.
+        auc, fit = _finite(challenger_metrics.get("auc_roc")), _finite(challenger_metrics.get("r2_score"))
+        if auc is None and fit is None:
+            return False, "not_deployed_not_shown_better_than_chance", {}
+        has_champion = False
     if not has_champion:
         name, higher_is_better, value = primary
         evaluation = {"primary_metric": name, "higher_is_better": higher_is_better, "challenger": value}
         if name == "auc_roc" and value <= 0.5:
             return False, "not_deployed_first_version_not_better_than_chance", evaluation
+        fit = _finite(challenger_metrics.get("r2_score"))
+        if basis and fit is not None and fit <= 0:
+            return False, "not_deployed_first_version_not_better_than_the_average", evaluation
         return True, "first_deployment_with_held_out_metric", evaluation
     champion_metrics = _metrics_dict(champion)
     from app.core.safe_dict import safe_normalize_stored_dict
@@ -377,6 +393,14 @@ async def train_v2_intent_classifier(
             "query_rows": len(texts),
             "required": MIN_QUERY_ROWS,
         }
+    # Chat files each question under what the word rule said. Learned from that alone, a model can only copy the rule, and its
+    # accuracy is how well it copies. Someone has to have said otherwise at least sometimes.
+    from app.services.user_intelligence import classify_query
+
+    # A question is kept up to 2,000 characters but filed by its full text, so a longer one can seem to differ.
+    differing = sum(len(text) < 2000 and label != classify_query(text) for text, label in zip(texts, labels, strict=True))
+    if differing < MIN_LABELS_UNLIKE_THE_RULE:
+        return {"trained": False, "reason": "labels_only_repeat_the_rule", "query_rows": len(texts), "differing": differing}
     classifier = IntentClassifier()
     metrics = await classifier.train_from_text(texts, labels)
     registration = await register_trained_artifact_detailed(
@@ -473,16 +497,32 @@ async def train_v4_memory_promotion_scorer(
     db = client or get_supabase_client(active)
     result = (
         db.table("memory_promotion_candidates")
-        .select("candidate_type, memory_category, status, frequency, department_count, content")
+        .select("id, candidate_type, memory_category, status, frequency, department_count, content")
         .eq("org_id", org_id)
         .execute()
     )
     candidates = list(result.data or [])
+    written = [str(row.get("id")) for row in candidates if row.get("status") == "written"]
+    approved_by_someone = {
+        str(row.get("candidate_id"))
+        for start in range(0, len(written), 20)  # A record per agent, and the database gives at most 1,000 rows.
+        for row in db.table("agent_memory_promotion_audit")
+        .select("candidate_id")
+        .eq("org_id", org_id)
+        .eq("promotion_path", "manual_approval")
+        .eq("action", "promote")
+        .in_("candidate_id", written[start : start + 20])
+        .execute()
+        .data
+        or []
+    }
     scorer = MemoryPromotionScorer()
     resolved = [
         row
         for row in candidates
         if MemoryPromotionScorer.label_from_status(row.get("status")) is not None
+        # One the fixed limits promoted by themselves would only teach those limits.
+        and (row.get("status") != "written" or str(row.get("id")) in approved_by_someone)
     ]
     if len(resolved) < scorer.MIN_TRAINING_EXAMPLES:
         return {
@@ -529,7 +569,10 @@ async def train_v5_retrieval_ranker(
         }
     examples = await collect_training_examples(org_id, db)
     ranker = RetrievalRanker()
-    metrics = await ranker.train(examples)
+    try:
+        metrics = await ranker.train(examples)
+    except ValueError:
+        return {"trained": False, "reason": "ratings_say_too_little", "training_examples": len(examples)}
     registration = await register_trained_artifact_detailed(
         org_id,
         name=registry_name or CATALOG_MODEL_NAMES["retrieval_ranker"],

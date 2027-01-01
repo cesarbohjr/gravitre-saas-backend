@@ -96,7 +96,7 @@ def storage(tmp_path):
 
 
 async def trained(name):
-    rows = [{"step_count": n, "duration_ms": n * 100, "status": "completed" if n <= 20 else "failed"}
+    rows = [{"node_count": n, "duration_ms": n * 100, "status": "completed" if n <= 20 else "failed"}
             for n in range(1, 41)]
     if name == "workflow_success_predictor":
         model = WorkflowSuccessPredictor()

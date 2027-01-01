@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score, roc_auc_score
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GroupShuffleSplit, train_test_split
 from sklearn.preprocessing import StandardScaler
 
 from app.core.logging import get_logger
@@ -28,6 +28,9 @@ FEATURE_NAMES = [
     "rank_position",
     "source_document_age_days",
 ]
+
+# One saved without this learned from ratings that held the answer.
+FEATURE_BASIS = "ratings_before_the_answer"
 
 RETRIEVAL_RANKER_MODEL_NAME = "company-retrieval-ranker"
 
@@ -68,9 +71,17 @@ class RetrievalRanker(BaseMLModel):
 
         matrix = np.array([[float(ex.get(name) or 0.0) for name in FEATURE_NAMES] for ex in examples])
         y_arr = np.array(labels, dtype=int)
-        x_train, x_test, y_train, y_test = train_test_split(
-            matrix, y_arr, test_size=0.2, random_state=42, stratify=y_arr if len(set(y_arr)) > 1 else None
-        )
+        answers = [str(ex.get("message_id") or "") for ex in examples]
+        if all(answers) and len(set(answers)) > 1:
+            # One rating covers every passage of an answer. An answer on both sides would be tested on what it taught.
+            train, test = next(GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42).split(matrix, y_arr, answers))
+            x_train, x_test, y_train, y_test = matrix[train], matrix[test], y_arr[train], y_arr[test]
+        else:
+            x_train, x_test, y_train, y_test = train_test_split(
+                matrix, y_arr, test_size=0.2, random_state=42, stratify=y_arr if len(set(y_arr)) > 1 else None
+            )
+        if len(set(y_train)) < 2 or len(set(y_test)) < 2:
+            raise ValueError("Every rating to learn from, or to test with, is the same")
         x_train_scaled = self.scaler.fit_transform(x_train)
         x_test_scaled = self.scaler.transform(x_test)
 
@@ -80,7 +91,8 @@ class RetrievalRanker(BaseMLModel):
 
         rel_idx = FEATURE_NAMES.index("source_reliability_score")
         raw_coef = float(self.model.coef_[0][rel_idx])
-        self.learned_reliability_weight = clip_reliability_weight(abs(raw_coef))
+        # Where well-rated documents helped less, being well rated mustn't count for more.
+        self.learned_reliability_weight = clip_reliability_weight(raw_coef)
 
         predictions = self.model.predict(x_test_scaled)
         metrics = ModelMetrics(
@@ -89,6 +101,7 @@ class RetrievalRanker(BaseMLModel):
             training_samples=len(x_train),
             validation_samples=len(x_test),
             custom_metrics={
+                "feature_basis": FEATURE_BASIS,
                 "learned_reliability_weight": self.learned_reliability_weight,
             },
         )
@@ -133,6 +146,7 @@ class RetrievalRanker(BaseMLModel):
             "scaler": self.scaler,
             "learned_reliability_weight": self.learned_reliability_weight,
             "feature_names": FEATURE_NAMES,
+            "feature_basis": FEATURE_BASIS,
             "federation": self.federation,
         }
         return pickle.dumps(payload)
@@ -147,15 +161,19 @@ class RetrievalRanker(BaseMLModel):
         self.model = payload.get("model")
         self.scaler = payload.get("scaler") or StandardScaler()
         self.learned_reliability_weight = payload.get("learned_reliability_weight")
+        if payload.get("feature_basis") != FEATURE_BASIS and raw_federation is None:
+            self.learned_reliability_weight = None  # The fixed weight is used.
 
 
 async def collect_training_examples(org_id: str, client: Any) -> list[dict[str, Any]]:
     """Build training rows from rag_chunk_outcomes with resolved feedback."""
     outcomes = (
         client.table("rag_chunk_outcomes")
-        .select("rerank_score, rank_position, source_document_id, outcome_helpful, recorded_at")
+        .select("rerank_score, rank_position, source_document_id, message_id, outcome_helpful, recorded_at")
         .eq("org_id", org_id)
         .not_.is_("outcome_helpful", "null")
+        .order("recorded_at", desc=True)
+        .limit(1000)
         .execute()
         .data
         or []
@@ -177,9 +195,9 @@ async def collect_training_examples(org_id: str, client: Any) -> list[dict[str, 
         )
         doc_updated = {str(row["id"]): str(row.get("updated_at") or "") for row in docs}
 
-    from app.ml.source_reliability import fetch_source_reliability_scores
+    from app.ml.source_reliability import earlier_reliability
 
-    reliability_scores = await fetch_source_reliability_scores(org_id, client)
+    reliability_before = earlier_reliability(outcomes)
     now = datetime.now(timezone.utc)
     examples: list[dict[str, Any]] = []
     for row in outcomes:
@@ -196,9 +214,10 @@ async def collect_training_examples(org_id: str, client: Any) -> list[dict[str, 
             {
                 "rerank_score": float(row.get("rerank_score") or 0.0),
                 # Zero is observed reliability, not missing evidence.
-                "source_reliability_score": float(reliability_scores.get(doc_id, 0.5)),
+                "source_reliability_score": reliability_before(doc_id, str(row.get("recorded_at") or "")),
                 "rank_position": float(row.get("rank_position") or 1),
                 "source_document_age_days": age_days,
+                "message_id": row.get("message_id"),
                 "outcome_helpful": bool(row.get("outcome_helpful")),
             }
         )

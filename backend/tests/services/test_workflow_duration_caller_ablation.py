@@ -16,10 +16,10 @@ from app.services.predictive_operations_engine import PredictiveOperationsEngine
 async def test_consent_changes_router_evidence_for_observed_runs(name):
     org = "synthetic-duration-org"
     engine = PredictiveOperationsEngine()
-    training = [{"step_count": n, "duration_ms": n * 100} for n in range(1, 41)]
+    training = [{"node_count": n, "duration_ms": n * 100} for n in range(1, 41)]
     if name == "workflow_success_predictor":
         for row in training:
-            row["status"] = "completed" if row["step_count"] <= 20 else "failed"
+            row["status"] = "completed" if row["node_count"] <= 20 else "failed"
         features, targets = features_to_success_train(training)
         artifact = WorkflowSuccessPredictor()
     else:
@@ -32,7 +32,7 @@ async def test_consent_changes_router_evidence_for_observed_runs(name):
     ]
     registry.load_model_artifact.return_value = artifact.save()
     runs = [
-        {"run_id": key, "duration_ms": duration, "step_count": steps, "graph_features_from_snapshot": True}
+        {"run_id": key, "duration_ms": duration, "node_count": steps, "graph_features_from_snapshot": True}
         for key, duration, steps in [("short", 1050, 10), ("long", 3050, 30), ("unmeasured", None, 20)]
     ]
     assert name in engine.DOMAIN_PREDICTION_PACKS["operations"]

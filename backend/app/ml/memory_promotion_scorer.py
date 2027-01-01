@@ -11,7 +11,8 @@ from sklearn.model_selection import train_test_split
 
 from app.ml.base import BaseMLModel, ModelMetrics, ModelStatus, ModelType
 
-PROMOTION_POSITIVE_STATUSES = frozenset({"approved", "auto_promoted", "written"})
+# What the fixed limits promoted isn't someone's opinion. It ends as "written" too, so training asks the record who decided.
+PROMOTION_POSITIVE_STATUSES = frozenset({"approved", "written"})
 PROMOTION_NEGATIVE_STATUSES = frozenset({"rejected", "rolled_back", "expired"})
 
 CANDIDATE_TYPE_INDEX = {

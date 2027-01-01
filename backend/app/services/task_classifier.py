@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.core.logging import get_logger
 from app.config import Settings, get_settings
 from app.services.confidence_honesty import (
     CONFIDENCE_SOURCE_HEURISTIC,
@@ -30,6 +31,8 @@ RUN_STATUS_QUESTION = re.compile(
     r"(?:my|our|the|that|this)\s+(?:[\w-]+\s+){0,3}(?:workflows?|runs?|plays?)\b",
     re.I,
 )
+
+logger = get_logger(__name__)
 
 TASK_TYPE_PIPELINE_MAP: dict[str, dict[str, Any]] = {
     "question_answering": {
@@ -258,8 +261,8 @@ class TaskClassifier:
                         source = CONFIDENCE_SOURCE_MODEL
                         confidence_is_estimate = False
                         live_path = LIVE_PATH_LOADED_ARTIFACT
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001 - the rules answer
+            logger.warning("intent_model_not_used org_id=%s error=%s", org_id, type(exc).__name__)
 
         return {
             "intent": intent,

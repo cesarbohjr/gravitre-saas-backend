@@ -166,7 +166,7 @@ def candidate_ranker(parameters, round_id, audit_digest) -> RetrievalRanker:
     result.scaler = StandardScaler()
     result.scaler.mean_, result.scaler.scale_, result.scaler.var_ = np.zeros(4), np.ones(4), np.ones(4)
     result.scaler.n_features_in_, result.scaler.n_samples_seen_ = 4, 0
-    result.learned_reliability_weight = clip_reliability_weight(abs(vector[1]))
+    result.learned_reliability_weight = clip_reliability_weight(float(vector[1]))
     result.federation = {"round_id": round_id, "audit_digest": audit_digest}
     return result
 

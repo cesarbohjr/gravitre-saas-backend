@@ -168,7 +168,7 @@ class PredictiveOperationsEngine:
 
     async def _predict_workflow_runs(self, org_id: str, model_name: str) -> dict[str, Any]:
         from app.core.io_pool import run_io
-        from app.ml.feature_extraction import collect_workflow_run_features, features_to_anomaly_input, features_to_forecaster_train
+        from app.ml.feature_extraction import collect_workflow_run_features, features_to_anomaly_input, features_to_score
         from app.ml.model_catalog import infer_catalog_capability
         from app.ml.training_consent import training_is_approved
 
@@ -181,7 +181,7 @@ class PredictiveOperationsEngine:
                 and row["duration_ms"] > 0][:10]
         if not rows:
             return {"status": "not_available", "model": model_name, "reason": "measured_workflow_features_required", "advisory_only": True}
-        inputs = features_to_anomaly_input(rows) if model_name == "workflow_anomaly_detector" else features_to_forecaster_train(rows)[0]
+        inputs = features_to_anomaly_input(rows) if model_name == "workflow_anomaly_detector" else features_to_score(rows)
         result = await infer_catalog_capability(org_id, model_name, {"inputs": inputs}, settings=self.settings, source="predictive_operations")
         return {**result, "run_ids": [row["run_id"] for row in rows],
                 "scope_note": "Scores observed workflow runs; this is not a forecast of unobserved future runs."}

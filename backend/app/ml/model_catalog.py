@@ -295,7 +295,7 @@ def _count_org_data_points(org_id: str, model_name: str, settings: Settings) -> 
                 client.table("memory_promotion_candidates")
                 .select("id", count="exact")
                 .eq("org_id", org_id)
-                .in_("status", ["approved", "auto_promoted", "written", "rejected", "rolled_back", "expired"])
+                .in_("status", ["approved", "written", "rejected", "rolled_back", "expired"])
                 .execute()
             )
             counts["resolved_candidates"] = int(rows.count or 0)
