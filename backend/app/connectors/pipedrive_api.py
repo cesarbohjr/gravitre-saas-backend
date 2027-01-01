@@ -148,8 +148,11 @@ def list_deals(
     api_base: str,
     status: str | None = None,
     limit: int = 10,
+    start: int = 0,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {"limit": max(1, min(limit, 100))}
+    if start:
+        params["start"] = start
     if status:
         params["status"] = status
     return _request("GET", "deals", access_token, api_base=api_base, params=params)

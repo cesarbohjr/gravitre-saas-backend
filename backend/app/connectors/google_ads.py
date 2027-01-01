@@ -132,6 +132,8 @@ def _search(
             )
             _raise_for_status(response, action="googleAds:search")
             data = response.json() or {}
+            if "error" in data or not isinstance(data.get("results", []), list):
+                raise GoogleAdsAPIError("Google Ads didn't answer with a list of results")  # It leaves the list out when there are none.
             rows.extend(list(data.get("results") or []))
             if len(rows) >= want:
                 return rows[:want]

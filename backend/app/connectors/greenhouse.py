@@ -78,5 +78,5 @@ def list_applications(api_key: str, *, job_id: str | None = None) -> dict[str, A
     return _request("GET", api_key, "applications", params=params)
 
 
-def list_jobs(api_key: str) -> dict[str, Any]:
-    return _request("GET", api_key, "jobs")
+def list_jobs(api_key: str, *, page: int = 1) -> Any:
+    return _request("GET", api_key, "jobs", params={"page": page} if page > 1 else None)

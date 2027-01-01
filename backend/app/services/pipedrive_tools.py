@@ -112,6 +112,7 @@ def _exec_pipedrive_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Norm
             api_base=api_base,
             status=params.get("status"),
             limit=int(params.get("limit") or 10),
+            start=int(params.get("start") or 0),
         )
     except PipedriveAPIError as exc:
         raise _handle_error(exc) from exc

@@ -28,6 +28,7 @@ from app.connectors.oauth_provider_registry import (
 from app.public_urls import connector_oauth_callback_url, is_legacy_platform_host
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.connectors.provider_adapter_authority import MANAGED_AUTH_UNAVAILABLE, shopify_store_slug
+from app.connectors.repository import get_decrypted_secret
 
 logger = logging.getLogger(__name__)
 
@@ -572,7 +573,7 @@ def generic_connection_auth_status(
     *,
     vendor: str,
     environment_name: str | None = None,
-) -> str:
+) -> str | None:
     env = environment_name or _connector_environment(client, org_id, connector_id)
     managed = _managed_generic_session(
         client, org_id, connector_id, settings, vendor=vendor, environment_name=env,
@@ -580,9 +581,13 @@ def generic_connection_auth_status(
     if managed is not None:
         token, err = managed
         return "connected" if token and not err else "auth_expired"
+    tokens = load_oauth_tokens(client, connector_id, settings, org_id=org_id)
+    if vendor == "zendesk" and not (tokens or {}).get("access_token") and all(
+        get_decrypted_secret(client, connector_id, name, settings, org_id=org_id) for name in ("email", "api_token")
+    ):
+        return None  # Signed in with an API token, which Zendesk reads accept. Nothing here to check or renew.
     if not generic_oauth_configured(settings, vendor, env):
         return "misconfigured"
-    tokens = load_oauth_tokens(client, connector_id, settings, org_id=org_id)
     if not tokens or not tokens.get("access_token"):
         return "pending_auth"
     token, err = ensure_generic_session(

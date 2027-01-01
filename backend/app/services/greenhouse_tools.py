@@ -71,7 +71,7 @@ def _exec_greenhouse_applications_list(ctx: ToolContext, params: dict[str, Any])
 def _exec_greenhouse_jobs_list(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, api_key = _session(ctx, params)
     try:
-        data = list_jobs(api_key)
+        data = list_jobs(api_key, page=int(params.get("page") or 1))
     except GreenhouseAPIError as exc:
         raise _handle_error(exc) from exc
     return NormalizedResult(success=True, action="greenhouse.jobs.list", connector_id=cid, data=data)

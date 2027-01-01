@@ -161,8 +161,12 @@ def list_incidents(
     service_ids: list[str] | None = None,
     urgencies: list[str] | None = None,
     limit: int = 25,
+    offset: int = 0,
+    since: str | None = None,
+    until: str | None = None,
 ) -> dict[str, Any]:
     query: list[tuple[str, str]] = [("limit", str(max(1, min(int(limit), 100))))]
+    query += [(name, str(value)) for name, value in (("offset", offset), ("since", since), ("until", until)) if value]
     for status in statuses or []:
         query.append(("statuses[]", status))
     for service_id in service_ids or []:

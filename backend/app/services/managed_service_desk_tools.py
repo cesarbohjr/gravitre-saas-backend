@@ -222,7 +222,9 @@ def _freshservice_tickets_list(ctx: ToolContext, params: dict[str, Any]) -> Norm
         endpoint="/api/v2/tickets",
         query=query or None,
     )
-    tickets = data.get("tickets") if isinstance(data.get("tickets"), list) else []
+    tickets = data.get("tickets")
+    if not isinstance(tickets, list):  # Not the same as having no tickets.
+        raise ToolError("Freshservice didn't answer with a list of tickets")
     return NormalizedResult(
         success=True,
         action="freshservice.tickets.list",

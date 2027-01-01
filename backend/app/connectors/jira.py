@@ -176,6 +176,7 @@ def search_issues(
     *,
     max_results: int = 50,
     fields: list[str] | None = None,
+    next_page_token: str | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "jql": jql,
@@ -183,6 +184,8 @@ def search_issues(
     }
     if fields:
         body["fields"] = fields
+    if next_page_token:
+        body["nextPageToken"] = next_page_token
     return _request("POST", cloud_id, access_token, "/search/jql", json_body=body)
 
 

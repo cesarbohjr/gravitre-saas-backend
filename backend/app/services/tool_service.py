@@ -2071,6 +2071,8 @@ def _exec_salesforce_query(ctx: ToolContext, params: dict[str, Any]) -> Normaliz
     try:
         data = query_soql(instance_url, token, soql.strip())
     except SalesforceAPIError as exc:
+        if exc.status_code == 400 and "INVALID_FIELD" in str(exc.details):
+            raise ToolValidationError(f"{exc} INVALID_FIELD") from exc
         raise _handle_salesforce_error(exc) from exc
     records = data.get("records") if isinstance(data, dict) else None
     count = len(records) if isinstance(records, list) else data.get("totalSize") if isinstance(data, dict) else None
@@ -2817,6 +2819,9 @@ def _exec_pagerduty_incidents_list(ctx: ToolContext, params: dict[str, Any]) -> 
             service_ids=_pagerduty_str_list(params, "service_ids", "serviceIds", "service_id"),
             urgencies=_pagerduty_str_list(params, "urgencies", "urgency"),
             limit=int(params.get("limit") or params.get("max_results") or 25),
+            offset=int(params.get("offset") or 0),
+            since=params.get("since"),
+            until=params.get("until"),
         )
     except PagerDutyAPIError as exc:
         raise _handle_pagerduty_error(exc) from exc
@@ -3100,7 +3105,7 @@ def _exec_jira_issues_search(ctx: ToolContext, params: dict[str, Any]) -> Normal
     field_list = fields if isinstance(fields, list) else None
     limit = int(params.get("limit") or params.get("max_results") or 50)
     try:
-        data = search_issues(cloud_id, token, str(jql), max_results=limit, fields=field_list)
+        data = search_issues(cloud_id, token, str(jql), max_results=limit, fields=field_list, next_page_token=params.get("next_page_token"))
     except JiraAPIError as exc:
         raise _handle_jira_error(exc) from exc
     return NormalizedResult(
@@ -4202,6 +4207,8 @@ def _exec_zendesk_tickets_list(ctx: ToolContext, params: dict[str, Any]) -> Norm
             token,
             status=params.get("status"),
             limit=int(params.get("limit") or 25),
+            page=int(params.get("page") or 1),
+            newest_first=params.get("newest_first") is True,
             oauth_access_token=oauth_token,
         )
     except ZendeskAPIError as exc:

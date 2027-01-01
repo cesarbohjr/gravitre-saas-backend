@@ -231,3 +231,20 @@ def test_no_event_is_written_when_no_actor_can_be_resolved(monkeypatch) -> None:
     )
 
     assert written == [], "an actorless event would be silently dropped; skip loudly instead"
+
+
+def test_zendesk_signed_in_with_an_api_token_is_not_marked_broken(monkeypatch):
+    """Its reads accept the token. The check used to look only for a login, and switched the app to "error"."""
+    from types import SimpleNamespace
+
+    from app.connectors import generic_oauth
+
+    kept = {"email": "desk@example.test", "api_token": "synthetic"}
+    monkeypatch.setattr(generic_oauth, "_managed_generic_session", lambda *_a, **_k: None)
+    monkeypatch.setattr(generic_oauth, "load_oauth_tokens", lambda *_a, **_k: None)
+    monkeypatch.setattr(generic_oauth, "generic_oauth_configured", lambda *_a: False)
+    monkeypatch.setattr(generic_oauth, "get_decrypted_secret", lambda _c, _i, name, *_a, **_k: kept.get(name))
+    ask = lambda vendor: generic_oauth.generic_connection_auth_status(None, "org", "c", SimpleNamespace(), vendor=vendor, environment_name="production")  # noqa: E731
+    assert (ask("zendesk"), ask("linear")) == (None, "misconfigured")
+    kept.pop("api_token")
+    assert ask("zendesk") == "misconfigured"

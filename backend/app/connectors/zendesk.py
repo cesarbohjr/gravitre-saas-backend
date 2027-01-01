@@ -259,10 +259,16 @@ def list_tickets(
     *,
     status: str | None = None,
     limit: int = 25,
+    page: int = 1,
+    newest_first: bool = False,
     oauth_access_token: str | None = None,
 ) -> list[dict[str, Any]]:
     per_page = min(max(int(limit), 1), 100)
     params: dict[str, Any] = {"per_page": per_page}
+    if page > 1:
+        params["page"] = page
+    if newest_first:  # Zendesk lists the oldest first.
+        params |= {"sort_by": "created_at", "sort_order": "desc"}
     if status:
         params["status"] = status
     data = _request(
@@ -274,7 +280,9 @@ def list_tickets(
         oauth_access_token=oauth_access_token,
         params=params,
     )
-    tickets = data.get("tickets") or []
+    tickets = data.get("tickets")
+    if not isinstance(tickets, list):  # Not the same as having no tickets.
+        raise ZendeskAPIError("Zendesk didn't answer with a list of tickets")
     return [dict(t) for t in tickets if isinstance(t, dict)]
 
 
