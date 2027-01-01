@@ -3,7 +3,7 @@
 # is sent after it. Beside it, events sent to a workflow, and versions changed, restored, saved unpublished and copied between environments while they wait,
 # with custom fields read from, sent to and read back from a stand-in app, and pages followed from queued to found, and an agent made, changed and stopped.
 # Also approval rules changed while a run waits, records archived, deleted and put back in the app after they were indexed, a step done for each item of a
-# list, a source refreshed by itself once that is turned on, and the sources of a Chat answer opened. Disposable stack, no hosted service, no deployment.
+# list, a source refreshed by itself once that is turned on, the sources of a Chat answer opened, and the server stopped between a run and its first step. Disposable stack, no hosted service, no deployment.
 # On the frozen M3 candidate c692a10e this workflow ran [rollback, rollback-staging]: 53042719323. That evidence stands.
 name: M3 rollback
 on:

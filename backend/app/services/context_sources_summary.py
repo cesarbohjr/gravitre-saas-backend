@@ -189,7 +189,6 @@ def build_user_context_sources(
 
     selected = ranking.get("selectedSources") if isinstance(ranking.get("selectedSources"), list) else []
     dates = ranking.get("selectedSourcesAsOf") if isinstance(ranking.get("selectedSourcesAsOf"), list) else []
-    passages = ranking.get("selectedPassages") if isinstance(ranking.get("selectedPassages"), list) else []
     used: list[dict[str, Any]] = []
     seen: dict[tuple[str, str], dict[str, Any]] = {}
     by_type: dict[str, int] = {}
@@ -199,7 +198,7 @@ def build_user_context_sources(
         source_type = str(row.get("type") or "")
         name = _safe_name(source_type, row.get("label") or row.get("citation"))
         kind = _kind(source_type)[0]
-        passage = str(passages[index] or "") if index < len(passages) else ""
+        passage = str(row.get("passageId") or "")
         if (name, kind) in seen:
             # One line for a document, and every passage of it that was used.
             if passage and passage not in seen[(name, kind)].setdefault("passages", []):

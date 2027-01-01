@@ -1338,8 +1338,9 @@ async def build_unified_turn_knowledge_context(
             "selectedSourceIds": [
                 source.source_id for source in profile.ranked_sources[:20]
             ],
-            "selectedSources": explanation["sourcesUsed"][:20],
-            "selectedPassages": [source.metadata.get("passage_id") for source in profile.ranked_sources[:20]],  # In the same order.
+            # Each with the passage it came from, when that can be opened.
+            "selectedSources": [{**used, **({"passageId": source.metadata["passage_id"]} if source.metadata.get("passage_id") else {})}
+                                for used, source in zip(explanation["sourcesUsed"][:20], profile.ranked_sources, strict=False)],
             "managedSupplementalSections": bool(
                 active_ranking
                 and any((memory_section, kernel_knowledge_section, outcome_bias_section))

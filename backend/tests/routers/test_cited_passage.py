@@ -68,12 +68,13 @@ def test_a_read_that_fails_is_not_called_gone(world, monkeypatch):
 
 
 def test_the_answers_sources_name_every_passage_used_under_one_line_for_each_document():
-    meta = {"contextRanking": {"selectedSources": [{"type": "rag", "label": "Refunds"}, {"type": "internet", "label": "a.test"}, {"type": "rag", "label": "Refunds"}, {"type": "rag", "label": "Returns"}],
-                               "selectedPassages": ["p1", None, "p2", "p3"]}}
+    meta = {"contextRanking": {"selectedSources": [{"type": "rag", "label": "Refunds", "passageId": "p1"}, {"type": "internet", "label": "a.test"},
+                                                   {"type": "rag", "label": "Refunds", "passageId": "p2"}, {"type": "rag", "label": "Returns", "passageId": "p3"}]}}
     told = build_user_context_sources(meta)
     assert told["used"] == [{"name": "Refunds", "kind": "Your knowledge", "passages": ["p1", "p2"]}, {"name": "a.test", "kind": "Web"}, {"name": "Returns", "kind": "Your knowledge", "passages": ["p3"]}]
     assert told["summary"] == "Used 2 documents from your knowledge and 1 web result."
-    del meta["contextRanking"]["selectedPassages"]  # A turn recorded before.
+    for source in meta["contextRanking"]["selectedSources"]:  # A turn recorded before.
+        source.pop("passageId", None)
     assert all("passages" not in row for row in build_user_context_sources(meta)["used"])
 
 

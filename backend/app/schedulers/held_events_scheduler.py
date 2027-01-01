@@ -9,6 +9,7 @@ from supabase import create_client
 from app.config import get_settings
 from app.core.db import shared_service_client
 from app.core.logging import get_logger
+from app.services import unstarted_event_runs
 from app.services.held_workflow_events import claim_next, forget_closed, holding, settle_unanswered, start_held
 
 logger = get_logger(__name__)
@@ -31,6 +32,12 @@ async def _apart(what: str, work: Any, *args: Any) -> Any:
     return done
 
 
+def _keep(running: set[asyncio.Task], work: Any) -> None:
+    task = asyncio.create_task(work)
+    running.add(task)
+    task.add_done_callback(running.discard)
+
+
 async def _start(settings: Any, client: Any, held: dict[str, Any]) -> None:
     try:
         await start_held(settings, client, held)
@@ -43,9 +50,7 @@ async def tick(settings: Any, client: Any, running: set[asyncio.Task]) -> None:
     await _apart("settle", settle_unanswered, client)
     free = AT_ONCE - len(running)
     for held in (await _apart("claim", claim_next, client, free) or []) if free > 0 else []:
-        task = asyncio.create_task(_start(settings, client, held))
-        running.add(task)
-        task.add_done_callback(running.discard)
+        _keep(running, _start(settings, client, held))
 
 
 async def _loop(settings: Any, seconds: int) -> None:
@@ -58,6 +63,9 @@ async def _loop(settings: Any, seconds: int) -> None:
             await tick(settings, client, running)
             if ticks % max(3600 // seconds, 1) == 0:
                 await _apart("cleanup", forget_closed, client)
+            if ticks % max(60 // seconds, 1) == 0 and len(running) < AT_ONCE:
+                for run in (await _apart("unstarted", unstarted_event_runs.find, settings, client) or [])[:AT_ONCE - len(running)]:
+                    _keep(running, unstarted_event_runs.start_again(settings, client, run))
             ticks += 1
     finally:
         for task in running:

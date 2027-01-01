@@ -13,6 +13,7 @@ import json
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import __main__ as j
@@ -157,6 +158,8 @@ def events(stack) -> None:
     result["order"] = [r["parameters"].get("event") for r in runs(flow)]
     j.check("events_ran_in_the_order_they_came", result["order"] == ["e1", "e2", "e3", "e4", "e5", "e6"], result["order"])
 
+    never_began(case, result, stack)
+
     # W4: an admin drops what waits. Someone who may only look can't, nor restore or promote a version.
     flow, secret = workflow(case, "Dropped events")
     kept = save(case, flow, nodes(case, 3))
@@ -204,7 +207,7 @@ def events(stack) -> None:
     made = {str(v["id"]) for v in j.rows("SELECT id FROM workflow_versions WHERE org_id=%s", org)}
     say = lambda action: [x["said"] for x in said if x["action"] == action]  # noqa: E731
     j.check("a_save_names_the_version_it_published_and_switching_off_is_recorded", len(say("workflow.builder.saved")) > 1
-            and {x["version_id"] for x in say("workflow.builder.saved")} <= made and [x["status"] for x in say("workflow.updated")] == ["archived"], said)
+            and {x["version_id"] for x in say("workflow.builder.saved")} <= made and [x["status"] for x in say("workflow.updated")] == ["archived"] * 2, said)
     j.check("every_step_left_a_record_with_its_person", wanted <= {x["action"] for x in log} and {x["who"] for x in log if x["action"] in wanted} == {who["id"]}, log)
     agent_kept(case, result)
     approval_rules(case, result)
@@ -213,6 +216,86 @@ def events(stack) -> None:
     removed(case, result, stack.env)
     refreshed(case, result, stack.env)
     cited(case, result, stack.env)
+
+
+def never_began(case: dict, result: dict, stack) -> None:
+    """W4, W6: the server stops after a run is created, or approved, and before its first step. The same run goes on, once, and then the next event.
+
+    The ten minutes the product waits first are skipped by moving the time the run was set running. Every setting is the default.
+    An event's run waits for approval unless the workspace says otherwise, so for the second workflow a rule that says so is put in the database.
+    """
+    who, org = case["requester"], case["org"]
+    change, read = workflow(case, "Stopped after approval"), workflow(case, "Stopped after it was created")
+    save(case, change[0], nodes(case, 3))
+    save(case, read[0], [{"id": "look", "type": "connector", "name": "Read the ticket", "config": {
+        "action": "freshservice.tickets.get", "connector_id": case["connector"], "params": {"ticket_id": 4242}}}])
+    put("INSERT INTO approval_policies (org_id, workflow_id, run_types, required_approvals, approver_roles) VALUES (%s, %s, '{execute}', 0, '{admin}')", org, read[0])
+    both = [change[0], read[0]]
+    look = lambda run: {  # noqa: E731
+        "run": j.rows("SELECT status, error_message FROM workflow_runs WHERE id=%s", run)[0], "charges": j.rows("SELECT quantity, source FROM usage_tracking WHERE source_id=%s ORDER BY created_at", run),
+        "steps": [s["status"] for s in j.rows("SELECT status FROM workflow_steps WHERE run_id=%s", run)],
+        "approvals": len(j.rows("SELECT 1 FROM run_approvals WHERE run_id=%s", run)),
+        "again": len(j.rows("SELECT 1 FROM audit_logs WHERE resource_id=%s AND action='workflow.run.started_again'", run))}
+    later = lambda run: put("UPDATE workflow_runs SET running_since = running_since - interval '11 minutes' WHERE id=%s", run)  # noqa: E731
+    ended = lambda run, seconds=8 * TICK: j.until("the run that never began to end", seconds, lambda: next((r["status"] for r in runs(change[0]) + runs(read[0]) if r["id"] == run and r["status"] in ENDED), None))  # noqa: E731
+
+    def stopped_at_first_step(act) -> None:
+        """``act`` gets a run going, and the server is stopped while its first step is being saved, which then never happens."""
+        with psycopg.connect(j.CONFIG["DB_URL"], autocommit=True) as db, ThreadPoolExecutor(1) as pool:
+            db.execute("SELECT pg_advisory_lock(775)")
+            db.execute("""CREATE OR REPLACE FUNCTION public.m3_hold_first_step() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
+                IF EXISTS (SELECT 1 FROM public.workflow_runs WHERE id = NEW.run_id AND workflow_id::text = ANY (string_to_array(TG_ARGV[0], ',')))
+                THEN PERFORM pg_advisory_xact_lock_shared(775); END IF; RETURN NEW; END $f$""")
+            db.execute(f"""CREATE TRIGGER m3_hold_775 BEFORE INSERT OR UPDATE ON public.workflow_steps FOR EACH ROW EXECUTE FUNCTION public.m3_hold_first_step('{",".join(both)}')""")
+            asked = pool.submit(act)
+            held = "SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype='advisory' AND l.objid=775 AND NOT l.granted"
+            j.until("the first step to be held", 60, lambda: j.rows(held), 0.5)
+            stack.kill()
+            for row in j.rows(held):
+                db.execute("SELECT pg_terminate_backend(%s)", (row["pid"],))
+            asked.exception()  # The sender, or the approver, never got an answer.
+            db.execute("DROP TRIGGER m3_hold_775 ON public.workflow_steps")
+            db.execute("SELECT pg_advisory_unlock(775)")
+        stack.start()
+
+    # Approved, and stopped before its change was sent.
+    made = sent(case)
+    send(*change, "s1")
+    send(*change, "s2")
+    first = waiting_run(change[0])["id"]
+    before = look(first)
+    stopped_at_first_step(lambda: j.call("POST", f"/api/approvals/{first}/approve", case["reviewer"], org=org, body={}))
+    left = look(first)
+    time.sleep(5 * TICK)
+    early = look(first)
+    later(first)
+    done, after = ended(first), look(first)
+    second = waiting_run(change[0])
+    seen = result["stopped_after_approval"] = {"before": before, "left": left, "early": early, "after": after, "sent": sent(case)[len(made):], "next": second, "runs": [r["id"] for r in runs(change[0])]}
+    j.check("a_run_stopped_between_approval_and_its_first_step_is_left_open_with_nothing_done", left["run"]["status"] == "running" and set(left["steps"]) == {"pending"} and early == left, seen)
+    j.check("the_same_run_then_goes_on_once_with_no_second_change_charge_or_approval", done == "completed" and seen["sent"] == [3] and after["again"] == 1 and after["steps"] == ["completed"]
+            and after["charges"] == before["charges"] and len(before["charges"]) == 1 and after["approvals"] == 1, seen)
+    j.check("and_the_event_behind_it_gets_its_own_run", second["parameters"].get("event") == "s2" and len(seen["runs"]) == 2, seen)
+
+    # Nothing to approve: stopped right after it was created. The sender had no answer and sends the event again.
+    stopped_at_first_step(lambda: send(*read, "r1"))
+    again, behind = send(*read, "r1"), send(*read, "r2")
+    lone = runs(read[0])
+    later(lone[0]["id"])
+    done = ended(lone[0]["id"])
+    both_done = j.until("the event behind it to be done", 6 * TICK, lambda: r if len(r := runs(read[0])) == 2 and r[1]["status"] in ENDED else None)
+    seen = result["stopped_after_creation"] = {"again": again, "behind": behind, "first": look(lone[0]["id"]), "runs": both_done}
+    j.check("a_run_stopped_right_after_it_was_created_goes_on_and_then_the_next", len(lone) == 1 and again["status"] == "duplicate" and behind["status"] == "waiting" and done == "completed"
+            and [(r["parameters"].get("event"), r["status"]) for r in both_done] == [("r1", "completed"), ("r2", "completed")] and seen["first"]["again"] == 1, seen)
+
+    # Switched off before it could go on: it is closed, says so, and its charge is taken back.
+    stopped_at_first_step(lambda: j.call("POST", f"/api/approvals/{second['id']}/approve", case["reviewer"], org=org, body={}))
+    j.call("PATCH", f"/api/workflows/{change[0]}", who, org=org, body={"status": "archived"})
+    later(second["id"])
+    done = ended(second["id"])
+    seen = result["stopped_and_switched_off"] = {**look(second["id"]), "sent": sent(case)[len(made):]}
+    j.check("one_whose_workflow_was_switched_off_since_is_closed_with_its_charge_taken_back", done == "failed" and "switched off" in seen["run"]["error_message"] and seen["sent"] == [3]
+            and sum(c["quantity"] for c in seen["charges"]) == 0 and len(seen["charges"]) == 2 and seen["again"] == 0, seen)
 
 
 def role_of(case: dict, who: dict, role: str | None = None) -> str:
