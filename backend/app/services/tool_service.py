@@ -5730,6 +5730,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     if idempotency_enabled:
         from app.services.write_invoke_idempotency import (
             WriteIdempotencyUnavailable,
+            begun_under_older_key,
             build_write_idempotency_key,
             claim_write_invoke,
             inject_provider_idempotency,
@@ -5753,6 +5754,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             resolved_implicit_connector = True
             cid = recovery_connector_id
         write_idempotency_key, write_logical_action_id = build_write_idempotency_key(ctx, action, params)
+        if begun_under_older_key(ctx, action, params, write_idempotency_key):
+            raise WriteIdempotencyUnavailable("This run began this change on an earlier server, so it isn't sent again. Check the connected "
+                                              "app before starting a new run.", code="write_idempotency_blocked")
         if run_dispatch_required:
             from app.services.write_invoke_idempotency import claim_approved_autonomous_write
             if getattr(ctx.settings, "nexus_durable_core_handoff_enabled", False) is True:

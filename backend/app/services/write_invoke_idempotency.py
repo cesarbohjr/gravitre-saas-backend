@@ -48,6 +48,8 @@ def build_write_idempotency_key(
     ctx: ToolContext,
     action: str,
     params: dict[str, Any] | None,
+    *,
+    _without_step: bool = False,
 ) -> tuple[str, str | None]:
     """Return (idempotency_key, logical_action_id)."""
     params = params if isinstance(params, dict) else {}
@@ -77,7 +79,7 @@ def build_write_idempotency_key(
         # second provider side effect. Use turn only when no stable pending
         # action identity is available.
         parts = ["chat", logical_id, "" if pending_id else turn, connector, nonce]
-        if ctx.run_id and ctx.step_id and not pending_id:
+        if ctx.run_id and ctx.step_id and not pending_id and not _without_step:
             # Two steps of a run that ask for the same change are two changes, each shown to the approver. Without this
             # the second was answered with the first one's result. A step tried again keeps its key.
             parts += ["step", str(ctx.run_id), str(ctx.step_id)]
@@ -96,6 +98,19 @@ def build_write_idempotency_key(
     raw = json.dumps(lineage, sort_keys=True, default=str)
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     return f"invoke:{digest}", logical_id
+
+
+def begun_under_older_key(ctx: ToolContext, action: str, params: dict[str, Any] | None, key: str) -> bool:
+    """Whether this run already claimed this write before keys named the step.
+
+    Only a server from before that made such a claim, so the write began there and may have been sent. Without this a run
+    handed from that server to this one could send it a second time.
+    """
+    older, _ = build_write_idempotency_key(ctx, action, params, _without_step=True)
+    if older == key or not ctx.run_id:
+        return False
+    return bool(ctx.client.table("write_invoke_idempotency").select("idempotency_key").eq("org_id", ctx.org_id)
+                .eq("idempotency_key", older).eq("authority_run_id", str(ctx.run_id)).limit(1).execute().data)
 
 
 def _row_to_result(payload: dict[str, Any] | None) -> NormalizedResult | None:
