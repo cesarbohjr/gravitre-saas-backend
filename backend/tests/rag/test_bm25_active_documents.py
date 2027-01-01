@@ -33,6 +33,8 @@ class _Client:
     def table(self, name: str):
         if name == "rag_documents":
             return _Builder([], [{"id": "d-active", "title": "Current"}])
+        if name == "org_glossary_terms":
+            return _Builder([], [])
         return _Builder(self.chunk_calls, self.rows)
 
 
@@ -71,6 +73,7 @@ async def test_glossary_extraction_reads_only_active_documents(monkeypatch):
     select = next(a for name, a in client.chunk_calls if name == "select")
     assert "rag_documents!inner(is_active)" in select[0]
     assert ("eq", ("rag_documents.is_active", True)) in client.chunk_calls
+    assert ("is_", ("rag_sources.deleted_at", "null")) in client.chunk_calls
 
 
 @pytest.mark.parametrize("query_text", ["payroll policy", ""])

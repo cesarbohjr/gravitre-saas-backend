@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 import hashlib
 import json
+import random
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -122,6 +123,7 @@ def get_active_org_ids(
     limit: int = 20,
     client: Any | None = None,
 ) -> list[str]:
+    """Workspaces with something new, ``limit`` of them at random. Always the same ones, and the others' results are never measured."""
     db = client or get_supabase_client(settings)
     since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
     org_ids: set[str] = set()
@@ -132,24 +134,19 @@ def get_active_org_ids(
         ("agent_memories", "org_id"),
     ):
         try:
-            rows = (
-                db.table(table)
-                .select(org_column)
-                .gte("created_at", since)
-                .limit(500)
-                .execute()
-                .data
-                or []
-            )
-            for row in rows:
-                value = str(row.get(org_column) or "").strip()
-                if value:
-                    org_ids.add(value)
+            for _ in range(20):
+                query = db.table(table).select(org_column).gte("created_at", since).not_.is_(org_column, "null")
+                if org_ids:  # Asked again without those found, or one busy workspace fills the answer.
+                    query = query.not_.in_(org_column, sorted(org_ids)[:200])
+                rows = query.limit(500).execute().data or []
+                before = len(org_ids)
+                org_ids.update(str(row[org_column]) for row in rows)
+                if len(rows) < 500 or len(org_ids) == before or len(org_ids) >= 200:
+                    break
         except Exception:  # noqa: BLE001
             continue
 
-    ranked = sorted(org_ids)
-    return ranked[:limit]
+    return random.sample(sorted(org_ids), min(limit, len(org_ids)))
 
 
 async def fetch_active_workflow_definitions(

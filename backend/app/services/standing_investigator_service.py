@@ -1,6 +1,7 @@
 """Standing unprompted investigators — read-scoped, advisory-only, admin-notified."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -236,7 +237,7 @@ async def run_standing_investigators_tick(settings: Settings | None = None) -> d
     from app.services.company_intelligence_collectors import get_active_org_ids
 
     cfg = settings or get_settings()
-    org_ids = get_active_org_ids(cfg, since_days=7, limit=20)
+    org_ids = await asyncio.to_thread(get_active_org_ids, cfg, since_days=7, limit=20)
     service = get_standing_investigator_service(cfg)
     results = []
     for org_id in org_ids:

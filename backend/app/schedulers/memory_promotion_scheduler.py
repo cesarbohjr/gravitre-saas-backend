@@ -48,6 +48,12 @@ async def _run_expiration_check(settings: Settings) -> None:
             logger.info("memory_expiration_check org_id=%s summary=%s", org_id, summary)
         except Exception as exc:  # noqa: BLE001
             logger.warning("memory_expiration_check_failed org_id=%s error=%s", org_id, exc)
+    try:
+        from app.services.knowledge_intelligence_service import refresh_old_document_words
+
+        logger.info("document_words_refreshed workspaces=%s", len(await refresh_old_document_words(settings)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("document_words_refresh_failed error=%s", type(exc).__name__)
 
 
 async def _promotion_loop(interval: int, settings: Settings) -> None:

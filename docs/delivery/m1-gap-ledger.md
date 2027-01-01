@@ -5892,13 +5892,13 @@ It stays on `development`. Its last build before the pause, `ae030038`, passed t
 
 | # | Published behaviour | Matched synthetic test | Gravitre now |
 |---|---|---|---|
-| K1 | [Full and incremental crawls, and webhooks](https://docs.glean.com/connectors/key-terms) | A new record and a changed one are found by Chat; time from change to found is recorded | **PARTLY MET** on `71d934c4`: a new and a changed note are both found by search after a scheduled pass, and Chat answers from a new one. Chat wasn't asked about the changed one, and the time from the change itself isn't recorded (see "Waiting runs, audit and recovery") |
+| K1 | [Full and incremental crawls, and webhooks](https://docs.glean.com/connectors/key-terms) | A new record and a changed one are found by Chat; time from change to found is recorded | **MET for its synthetic test** on `9a03c4f4` ([events run](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53180062885)): Chat answered from a new HubSpot note 11.0 seconds after it was written and from a changed one after 10.4, with the wait for the next hourly refresh skipped. In use, add up to the chosen interval (an hour at the shortest) and any queue. Not shown: another source, webhooks, or times without Redis |
 | K2 | [Deletions follow, in minutes to hours when notified, otherwise at the next full crawl](https://docs.glean.com/connectors/crawling-deletion) | A deleted record stops being found, and an answer no longer cites it | **MET for its test, only with two settings that are off by default** (`SOURCE_DELETION_PROPAGATION_ENABLED` on, `SOURCE_PURGE_DRY_RUN` off), on `71d934c4`; as shipped it isn't met. A deleted note left search, storage and Chat. An archived one stopped being cited, but its text stays stored. HubSpot notes only, by a sync started by hand (see "Waiting runs, audit and recovery") |
-| K3 | [Results follow each source's own permissions](https://docs.glean.com/connectors/connectors-power-glean), though [not for every connector](https://docs.glean.com/connectors/native/notion/about) | Two people with different access ask the same question | **PARTLY MET** on `71d934c4`: a member gets neither the answer nor the passage of a restricted source, and the owner gets both. The provider's own permissions aren't read, which is what Glean publishes (see "Waiting runs, audit and recovery") |
+| K3 | [Results follow each source's own permissions](https://docs.glean.com/connectors/connectors-power-glean), though [not for every connector](https://docs.glean.com/connectors/native/notion/about) | Two people with different access ask the same question | **PARTLY MET** on `9a03c4f4`: a page limited in Confluence is kept from members in search and Chat, and follows changes there after the next sync. Who may view it there isn't matched to people here: owners and admins always read it, and a member allowed in Confluence doesn't until it's assigned. Space permissions, live lookups and other apps aren't covered |
 | K4 | [Search by phrase, field, exclusion and date](https://docs.glean.com/user-guide/advanced/advanced-search-filter) | A labelled set of questions with the right document for each, including dates | **MET for its test** on `a91f6446`. See "Search, freshness and scores" below. By meaning, by words, by date, and now by exact phrase, `-word`, `title:` and `source:`. Meaning is a stand-in in the test, so quality with a real model isn't measured |
-| K5 | Answers cite their sources | Every citation opens the passage it came from | **PARTLY MET** on `71d934c4`: an answer's sources open at their passage, shown with short HubSpot notes. Not shown: a long document, another kind of source, or a click in a real browser. Web results and sources without a passage don't open at one. The tests of who may open a passage didn't run hosted on that commit (see "Waiting runs, audit and recovery") |
+| K5 | Answers cite their sources | Every citation opens the passage it came from | **PARTLY MET** on `9a03c4f4`: every document listed as a source in these tests opened at a passage, including the right part of a long one and by a click in a browser. Memory, company definitions, web results and connected-tool records are listed too and don't open at one |
 | K6 | Sync state is visible | Queued, indexing, searchable and failed are told apart | **MET for its test** on `a91f6446`: three pages were followed: two from queued to indexing to found, and one that failed, which was said to be left out and was never seen indexing. Counts are per source, not per page. The Knowledge sync list tells syncing, queued, indexing, indexed and partly failed apart, by each page's latest try. A failed page that never became a document and is then deleted at its source can stay listed, and so does any with deletion propagation off. A page archived after its newest version failed, then restored, can read as fine until it's indexed again. The sync history now says how many of each sync's pages are waiting or failed; its `status` still says "completed" once pages are read. A failed search now says so instead of "No matches found". Without embeddings, documents are found by their words, and Chat doesn't say that's all it did. Search by words finds two-letter words such as HR in titles, and in passages only when quoted; it misses languages written without spaces, and splits accented words |
-| K7 | Many sources | The sources each department test needs | Partly. Notion, Confluence, HubSpot notes and emails, solved Zendesk tickets and Workday HR policies |
+| K7 | Many sources | The sources each department test needs | Not scored yet. Its two checks passed on `9a03c4f4`, in a run that failed at a later check, so the score waits for a full green run. Seven departments, one source each, as the events journey defines them; no list of department tests was fixed beforehand |
 
 **Connectors and workflows (Core), against Workato**
 
@@ -6167,12 +6167,12 @@ These are synthetic engineering results. They aren't parity with either vendor, 
 | Sources were missing in Chat with an agent | The floating window, the full-screen one and the phone sheet dropped them, and a passage opened behind the window. Escape closed the window as well as the passage | They are listed in all four and open in front. Escape closes one thing at a time |
 | An open passage closed by itself | A saved conversation loading again gave its messages new identities | They keep their place |
 | Without the relevance model, filler ranked like the subject | "Do our notes say..." counted as much as the thing asked about, so a long page could come first | A word counts by how few passages have it, and "IT" in capitals is a name |
-| A Confluence page limited to some people was found by everyone | Gravitre didn't read the limit | It goes to a source of its own that only owners and admins read until they assign it. When Confluence won't say, the page stays as it was |
+| A Confluence page limited to some people was found by everyone | Gravitre didn't read the limit | It goes to a source of its own that only owners and admins read until they assign it. When Confluence refuses to say, the page is hidden from everyone it was shared with. When it's busy or down, the page stays as it was until the next sync |
 | An agent whose model wasn't picked answered without its sources | The website saves "auto", and Chat asked the provider for a model of that name. Refused, it answered by an older path. "Fast", "Balanced", "Reasoning", "Long context" and "Low cost" did the same | All six leave the model to Gravitre. A test reads the website's list, so a new choice can't be missed |
 
-**K7, seven departments on one platform.** Each has one source and one person: Finance a table and HR a handbook, both uploaded; Sales a HubSpot note; Marketing a Notion page; Operations a page of a Notion list; Customer Success a solved Zendesk ticket; Engineering and IT a Confluence page. Each person asked Chat about their own department's subject and another's. All seven got their own answer with a source that opens at the words, and nothing from the other. A search by each of the seven finds only their own; the owner's finds all seven. After a page was put in Notion's trash and a ticket deleted in Zendesk, Chat and search stopped using them (with the two K2 settings on).
+**K7, seven departments on one platform.** Each has one source and one person: Finance a table and HR a handbook, both uploaded; Sales a HubSpot note; Marketing a Notion page; Operations a page of a Notion list; Customer Success a solved Zendesk ticket; Engineering and IT a Confluence page. Each person asked Chat about their own department's subject and another's. All seven got their own answer with a source that opens at the words, and nothing from the other. A search by each of the seven finds only their own; the owner's finds all seven. After a page was put in Notion's trash and a ticket deleted in Zendesk, Chat and search stopped using them (with the two K2 settings on; shown on one machine, not yet hosted).
 
-Proof on one machine with stand-ins: the events journey, 88 of 88, before the change for "Automatic"; then the department step with it, 4 of 4. With the older code that step fails on the refused model. The whole journey with everything in it runs hosted on this commit.
+Proof on one machine with stand-ins: the events journey, 88 of 88, before the change for "Automatic"; then the department step with it, 4 of 4. With the older code that step fails on the refused model. Hosted on `9a03c4f4`, run 53180062885 **FAILED** at check 84, and the checks after it didn't run. See the next section.
 
 Limits:
 
@@ -6190,4 +6190,48 @@ Two other paths were followed by reading and need no new test:
 - Results of past Plays reorder the next plan once five are verified, and stop when permission is withdrawn: `backend/tests/services/test_nexus_dg_learning_adversarial_matrix.py`.
 - A learned choice of model never reaches Chat. The main path uses the agent's model or the configured one. The older path asks for it, then always replaces it by the one set for how hard the question is.
 
-Reviews 232 to 237 by an independent AI reviewer started by this session: 232, 234 and 236 held for defects, each fixed; 233, 235 and 237 accepted. K1, K3, K5 and K7 are scored after the hosted run. These are synthetic engineering results: not parity, not Algo's acceptance, nothing live, production learning off.
+Reviews 232 to 237 by an independent AI reviewer started by this session: 232, 234 and 236 held for defects, each fixed; 233, 235 and 237 accepted. These are synthetic engineering results: not parity, not Algo's acceptance, nothing live, production learning off.
+
+### A recommender scored on what it hasn't seen, and learning that forgets, 1 January 2027
+
+| Hosted checks on `9a03c4f4e4b1dd87f631a9af76dede345b335e24`, tree `aa8fc1c19186105baa5fb7621a79f7e56bef12f3` | Result |
+|---|---|
+| Complete backend, 53180062778 | passed on its second attempt. In the first, one part stopped before its tests: a downloaded package didn't match its expected hash |
+| Static 53180062760, startup 53180062766, Voice to Web 53180062701 | passed |
+| Rollback, in 53180062885 | passed |
+| Events, in 53180062885 | **FAILED**: 83 passed, 1 failed, and the rest didn't run. The check itself was wrong. Both answers had the right words and a source that opens at them, but it also counted 57 embedding calls the stand-in had refused on purpose in an earlier step. It now counts from its own start |
+
+An independent AI evidence reviewer started by this session scored the rows again: K1 is met for its test, K3 and K5 stay partly met, K7 waits for a green run, K2 is unchanged. That makes 13 of 16 met for their tests (K2 only with its two settings on). It isn't parity, nor Algo's acceptance.
+
+| Found | What happened | Now |
+|---|---|---|
+| The card recommender was graded on its own training data | Its error was called a test result. On hidden answers it did about as well as chance, even with clear groups of taste in the data: it copied what it was given, and popularity was added on top | The size of the model is chosen on hidden answers, and its score comes from hiding others, in the order people are shown. It's used only if clearly better than popularity alone, for at least six people. Taste and popularity are put on one scale before they are added |
+| It would have been tried every 8 hours until a lucky one passed | A refused version left no trace | It's kept, unused, and the next try waits two weeks |
+| Waiting recommendations counted as failures | Comparisons of models divided by everything shown | Only results that say how it went count. Approvals and won deals count as good there too |
+| Words learned from a document outlived it | The glossary kept a word, and 240 characters around it, after the document was deleted or limited to some people. Words can reach Chat; the text, the admin page | They go at the next look at the documents, at most about a day later with up to 50 such workspaces waiting. A word a decision hangs on keeps its row, without the text, and isn't shown |
+| The document ranker learned from deleted documents | And took them for brand new | Only documents still in use |
+| Some workspaces were never looked at | The passes that learn, and the one that measures Play results, took the first 20 active workspaces by ID. One busy workspace could also hide the rest | The search repeats without the workspaces it already found, and 20 are picked at random each time |
+
+How often a model was kept, 40 synthetic workspaces each:
+
+| What the data holds | 60 uses | 150 | 400 |
+|---|---|---|---|
+| Chance | 0 | 0 | 1 |
+| Popularity only | 0 | 0 | 0 |
+| Real groups of taste | 4 | 37 | 40 |
+
+The data, people and tastes are made up, and nothing was trained in production. Tests: `backend/tests/ml/test_recommender_is_scored_on_what_it_has_not_seen.py` and `backend/tests/db/test_learning_forgets_gone_documents_pg.py` (PostgreSQL and PostgREST; with the older code they fail).
+
+Limits:
+
+- A newer recommender must match the score of the one in use, measured on another month. So one in use can outlive the month it came from.
+- An old recommender already saved keeps its old scoring until replaced.
+- The glossary reads 200 passages. In a larger workspace, words from other passages go too, confirmed ones included.
+- A slow pass can write a gone word back until the next one. A memory already made from a word stays until it expires or is removed, and a suggestion still waiting keeps the word.
+- Ratings of documents limited to some people still count, as numbers only. Counts on status pages and the federated test set still include deleted documents.
+- Churn is split at random unless `ML_TIME_SPLIT_ENABLED` is on.
+- Picking at random sets no longest wait for a workspace. The search stops at 200 workspaces or 20 repeats, so with very much recent work some can still be missed in a round. Above 10 active workspaces, none is sure to have its cache warmed.
+- With several servers, each looks at the quiet workspaces' documents. That repeats work and changes nothing. The manual expiry route doesn't do it.
+- **For Cesar (K5):** memory, company definitions, web results and connected-tool records are listed as sources but have no passage to open. Either they get another name, or the row's wording is narrowed.
+
+Reviews 238 to 241 by an independent AI reviewer started by this session: 238 held for two defects, both fixed; 239 and 240 accepted; 241 held for two defects, both fixed; 242 accepted. These are synthetic engineering results: not parity, not Algo's acceptance, nothing live, production learning off.

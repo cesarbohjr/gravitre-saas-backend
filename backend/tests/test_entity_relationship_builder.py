@@ -23,7 +23,7 @@ def _glossary_client():
     def table(name):
         t = MagicMock()
         if name == "org_glossary_terms":
-            t.select.return_value.eq.return_value.execute.return_value = MagicMock(
+            t.select.return_value.eq.return_value.neq.return_value.execute.return_value = MagicMock(
                 data=[
                     {
                         "id": "term-1",
@@ -69,7 +69,7 @@ async def test_builds_memory_glossary_relationships():
     def table(name):
         t = MagicMock()
         if name == "org_glossary_terms":
-            t.select.return_value.eq.return_value.execute.return_value = MagicMock(
+            t.select.return_value.eq.return_value.neq.return_value.execute.return_value = MagicMock(
                 data=[{"id": "term-1", "term": "QBR", "frequency": 5}]
             )
         elif name == "agent_memories":
@@ -105,7 +105,7 @@ async def test_builds_cluster_glossary_relationships():
     def table(name):
         t = MagicMock()
         if name == "org_glossary_terms":
-            t.select.return_value.eq.return_value.execute.return_value = MagicMock(
+            t.select.return_value.eq.return_value.neq.return_value.execute.return_value = MagicMock(
                 data=[{"id": "term-1", "term": "QBR", "frequency": 3}]
             )
         elif name == "org_query_clusters":

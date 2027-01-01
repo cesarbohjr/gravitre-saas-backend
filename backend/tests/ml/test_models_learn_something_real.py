@@ -48,7 +48,7 @@ def ratings(seed, helpful):
 async def test_the_ranker_learns_from_ratings_only_when_they_say_something(seed):
     async def learned(helpful):
         ranker = RetrievalRanker()
-        metrics = await ranker.train(await collect_training_examples("org", _Rows({"rag_chunk_outcomes": ratings(seed, helpful)})))
+        metrics = await ranker.train(await collect_training_examples("org", _Rows({"rag_chunk_outcomes": ratings(seed, helpful), "rag_documents": [{"id": f"d{d}"} for d in range(24)]})))
         return ranker.get_learned_weight(), metrics
 
     by_chance, metrics = await learned(lambda _d: 0.5)

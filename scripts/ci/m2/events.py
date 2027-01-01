@@ -1004,10 +1004,12 @@ def departments(case: dict, result: dict, env: dict) -> None:
             and all(seen["found"][n] == [n] for n in names) and seen["found"]["owner"] == names, seen)
     # As the website's picker saves it. The stand-in refuses a model it doesn't know, as the provider does.
     left, seen["left_to_gravitre"] = j.rows("SELECT id::text FROM agents WHERE org_id=%s ORDER BY created_at LIMIT 1", org)[0]["id"], {}
+    refusals = lambda: [m["refused"] for m in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if m.get("refused")]  # noqa: E731
+    earlier = len(refusals())  # Steps before this one have the stand-in refuse on purpose.
     for choice in ("auto", "balanced"):
         put("UPDATE agents SET model=%s WHERE id=%s", choice, left)
         seen["left_to_gravitre"][choice] = from_notes(case, who, does["Finance"][0], agent=left)
-    seen["refused"] = [m["refused"] for m in j.http.get(f"{j.STUB}/_m2/state").json()["model"] if m.get("refused")]
+    seen["refused"] = refusals()[earlier:]
     j.check("an_agent_left_on_automatic_answers_with_a_model_that_exists_and_names_its_source", not seen["refused"]
             and all(does["Finance"][1] in a["said"] and any(code == 200 and does["Finance"][1] in (text or "") for code, text in a["passages"].values())
                     for a in seen["left_to_gravitre"].values()), [seen["left_to_gravitre"], seen["refused"]])

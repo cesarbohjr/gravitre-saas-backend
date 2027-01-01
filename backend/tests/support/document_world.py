@@ -87,6 +87,12 @@ class _Query:
     def eq(self, column: str, value: Any) -> "_Query":
         return self._add(lambda r: str(self._get(r, column)) == str(value))
 
+    def neq(self, column: str, value: Any) -> "_Query":
+        return self._add(lambda r: str(self._get(r, column)) != str(value))
+
+    def lt(self, column: str, value: Any) -> "_Query":
+        return self._add(lambda r: str(self._get(r, column)) < str(value))
+
     def in_(self, column: str, values: Any) -> "_Query":
         values = [str(v) for v in values]
         return self._add(lambda r: str(self._get(r, column)) in values)

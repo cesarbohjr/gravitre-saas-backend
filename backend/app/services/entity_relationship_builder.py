@@ -196,6 +196,7 @@ def _load_glossary_terms(client: Any, org_id: str) -> list[dict[str, Any]]:
         client.table("org_glossary_terms")
         .select("id, term, associated_department, frequency")
         .eq("org_id", org_id)
+        .neq("status", "rejected")
         .execute()
         .data
         or []
