@@ -39,6 +39,7 @@ def _no_live_provider_lookups(monkeypatch):
     # (a 404 from a fake cloud id reads as "deleted"). Tests that exercise it
     # patch these again with their own answers.
     monkeypatch.setattr(conf, "get_page_status", lambda *_a, **_k: "current")
+    monkeypatch.setattr("app.connectors.confluence.only_some_may_view", lambda *_a: False)
     monkeypatch.setattr(hs, "crm_object_state", lambda *_a, **_k: "present")
 
 
@@ -87,6 +88,15 @@ class _Query:
         self.filters.append(("is", col, val))
         return self
 
+    def contains(self, col, val):
+        self.filters.append(("contains", col, val))
+        return self
+
+    def insert(self, payload):
+        self.op = "insert"
+        self.payload = payload
+        return self
+
     def gt(self, col, val):
         self.filters.append(("gt", col, val))
         return self
@@ -114,12 +124,17 @@ class _Query:
                 return False
             if kind == "is" and val == "null" and v is not None:
                 return False
+            if kind == "contains" and not val.items() <= (v or {}).items():
+                return False
             if kind == "gt" and not str(v or "") > val:
                 return False
         return True
 
     def execute(self):
         rows = self.client.tables.setdefault(self.table, [])
+        if self.op == "insert":
+            rows.append({"id": f"{self.table}-{len(rows) + 1}", **(self.payload or {})})
+            return SimpleNamespace(data=[rows[-1]])
         hits = [r for r in rows if self._match(r)]
         if self.op == "select":
             if self.order_col:
@@ -514,7 +529,7 @@ def _run_confluence(client, settings, default_pages, trashed_pages, statuses=Non
 
     def fake_list(token, cloud_id, space_id, *, status=None, limit=250):
         listing_calls.append(status)
-        return trashed_pages if status == "trashed" else default_pages
+        return [{"parent": None, **page} for page in (trashed_pages if status == "trashed" else default_pages)]
 
     ingest = MagicMock(return_value="job")
     with patch.object(conf, "ensure_confluence_session", return_value=("tok", "cloud", None)), patch.object(

@@ -93,6 +93,29 @@ describe("GravitreAIMobileSheetBridge — same-conversation proof (test requirem
     expect(forwarded.conversationId).toBe("conv-real-1")
   })
 
+  it("gives the answer's sources to the transcript, as the full page does", () => {
+    const basis = { contextSources: { summary: "", used: [], skipped: [] }, contextExplanation: "Used 1 document.", explainability: { summary: "From the manual" } }
+    root = createRoot(container)
+    act(() => {
+      root!.render(
+        createElement(GravitreAIMobileSheetBridge, {
+          ...basis,
+          presence: "ready",
+          onClose: vi.fn(),
+          messages: [],
+          status: "ready",
+          input: "",
+          onInputChange: vi.fn(),
+          onSubmit: vi.fn(),
+          canSubmit: false,
+          voiceEntitled: false,
+        }),
+      )
+    })
+    const shown = stubCalls.transcript.at(-1)!
+    for (const [name, value] of Object.entries(basis)) expect(shown[name]).toBe(value)
+  })
+
   it("forwards the exact same onSubmit/onInputChange function identity given by the /ai caller", () => {
     const realOnSubmit = vi.fn()
     const realOnInputChange = vi.fn()

@@ -271,7 +271,9 @@ export function ChatTranscript({
           const relativeLabel = createdAt ? formatMessageRelativeTime(createdAt) : null
 
           return (
-            <div key={message.id || `msg-${sourceIndex}`} className="contents">
+            // By place, not by id: a message gets another id when its saved copy is loaded, seconds after the answer, and what
+            // somebody had opened under it would close.
+            <div key={`${conversationId ?? ""}:${sourceIndex}`} className="contents">
             {showDay && dayLabel ? (
               <div className="flex justify-center py-1">
                 <span className="rounded-full bg-[color:var(--chat-surface,var(--muted))] px-2.5 py-0.5 text-[10px] text-[color:var(--chat-surface-muted,var(--g-text-muted))]">

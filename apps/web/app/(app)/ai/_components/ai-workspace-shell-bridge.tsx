@@ -39,6 +39,7 @@ import { hasWorkArtifact, shouldRevealInspector } from "@/lib/gravitre-command-o
 import {
   GravitreAIConversationComposer,
   GravitreAIConversationTranscript,
+  type GravitreAIConversationTranscriptProps,
 } from "@/components/gravitre/ai-conversation-core"
 import type { UIMessage } from "ai"
 import type { ChatExecutionResult, ChatPendingTask } from "@/components/gravitre/assistant/chat-execution-panel"
@@ -79,6 +80,10 @@ export interface GravitreAIWorkspaceShellBridgeProps {
   status: "ready" | "submitted" | "streaming" | "error"
   isBusy?: boolean
   agentStatusLabel?: string
+  /** What the last answer was built from. Shown under it, as on the full page. */
+  explainability?: GravitreAIConversationTranscriptProps["explainability"]
+  contextExplanation?: GravitreAIConversationTranscriptProps["contextExplanation"]
+  contextSources?: GravitreAIConversationTranscriptProps["contextSources"]
   dialogueMode?: string | null
   executionResult?: ChatExecutionResult | null
   pendingTask?: ChatPendingTask | null
@@ -133,6 +138,9 @@ export function GravitreAIWorkspaceShellBridge({
   status,
   isBusy,
   agentStatusLabel,
+  explainability,
+  contextExplanation,
+  contextSources,
   dialogueMode,
   executionResult,
   pendingTask,
@@ -300,6 +308,9 @@ export function GravitreAIWorkspaceShellBridge({
             status={status}
             isBusy={isBusy}
             agentStatusLabel={agentStatusLabel}
+            explainability={explainability}
+            contextExplanation={contextExplanation}
+            contextSources={contextSources}
             dialogueMode={dialogueMode}
             executionResult={executionResult}
             pendingTask={pendingTask}

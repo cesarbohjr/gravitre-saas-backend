@@ -105,3 +105,49 @@ def test_rerank_rows_falls_back_when_cross_encoder_disabled():
     )
     assert method == "lexical_overlap"
     assert reranked[0]["id"] == "a"
+
+
+def _without_the_model(query, rows, top_k=1):
+    ranked, method = hybrid.rerank_rows(query, rows, top_k=top_k, settings=_settings(rag_disable_cross_encoder=True))
+    assert method == "lexical_overlap"
+    return [row["id"] for row in ranked]
+
+
+@pytest.mark.parametrize("with_ordinary_words", [19, 8, 2])
+def test_the_passage_about_what_was_asked_comes_before_long_pages_with_its_ordinary_words(with_ordinary_words):
+    """A question about copper was answered from a product guide, whose pages have "do", "our", "say" and "about" in them."""
+    guide = "What to do first: our docs say all there is to say about your account, and what people do in it."
+    rows = [{"id": f"guide {n}", "content": guide if n < with_ordinary_words else "Set up a connection.", "score": 0.016} for n in range(19)]
+    rows.append({"id": "asked", "content": "Copper drums are stacked two high", "score": 0.0155})
+    assert _without_the_model("What do our notes say about copper?", rows) == ["asked"]
+
+
+@pytest.mark.parametrize("query, content", [("Which tax applies?", "Taxes of 20% on sales"), ("fee", "Fees: 5%"), ("lead", "New leads this week"),
+                                           ("铜桶", "我们的铜桶堆放两层高"), ("ทองแดง", "ถังทองแดงซ้อนสอง"), ("銅", "銅のドラム缶")])
+def test_a_plural_and_a_word_in_a_language_without_spaces_are_found(query, content):
+    rows = [{"id": f"other {n}", "content": "A list of names", "score": 0.016} for n in range(19)] + [{"id": "asked", "content": content, "score": 0.01}]
+    assert _without_the_model(query, rows) == ["asked"]
+
+
+def test_a_word_is_not_found_inside_another():
+    rows = [{"id": "inside", "content": "The category list", "score": 0.016}, {"id": "asked", "content": "The cat sleeps", "score": 0.015}]
+    assert _without_the_model("cat", rows) == ["asked"]
+
+
+@pytest.mark.parametrize("query", ["what do we do", "", "?"])
+def test_a_question_with_no_word_of_its_own_still_gets_an_order(query):
+    rows = [{"id": "a", "content": "one", "score": 0.1}, {"id": "b", "content": "two", "score": 0.2}]
+    assert _without_the_model(query, rows, top_k=2) == ["b", "a"]
+
+
+@pytest.mark.parametrize("query, content", [("What about invoice 4421?", "4421 was paid"), ("Что про медь?", "медь лежит на складе"), ("Who is in HR?", "HR is on floor two")])
+def test_numbers_short_names_and_other_alphabets_count(query, content):
+    rows = [{"id": "other", "content": "What about the rest of it", "score": 0.016}, {"id": "asked", "content": content, "score": 0.015}]
+    assert _without_the_model(query, rows) == ["asked"]
+
+
+@pytest.mark.parametrize("query, content", [("Who runs IT?", "IT: Sam Lee, extension 12"), ("Do we ship to the US?", "US orders leave on Mondays"), ("WHAT DO WE SAY ABOUT COPPER", "Copper drums")])
+def test_a_name_in_capitals_is_not_an_ordinary_word(query, content):
+    guide = "What to do first: our docs say all there is to say about your account."
+    rows = [{"id": f"guide {n}", "content": guide, "score": 0.016} for n in range(19)] + [{"id": "asked", "content": content, "score": 0.01}]
+    assert _without_the_model(query, rows) == ["asked"]

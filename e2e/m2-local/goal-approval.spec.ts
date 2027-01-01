@@ -15,11 +15,12 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 // plan, all on the website.
 // "member": the reviewer keeps the run, Goal and Chat pages open while the journey removes them or makes them a viewer (or, in the
 // control, doesn't), then uses those same pages. What they show is recorded; the journey decides what is right.
+// "cited": a member asks Chat, opens the answer's sources and clicks the document. What opens is recorded.
 type Person = { email: string; password: string }
 type Input = {
-  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "cancel" | "run" | "retry" | "outsider" | "customer"; run: string; goal: string; org: string; orgName: string; statement: string
+  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "cancel" | "run" | "retry" | "outsider" | "customer" | "cited"; run: string; goal: string; org: string; orgName: string; statement: string
   change: "removed" | "viewer" | "none"; ask: string; start: string; out: string; reviewer: Person; requester: Person
-  provider?: string; outsider?: Person; ownGoal?: string; ownOrg?: { id: string; name: string }; otherOrg?: { id: string; name: string }
+  useful?: string; provider?: string; outsider?: Person; ownGoal?: string; ownOrg?: { id: string; name: string }; otherOrg?: { id: string; name: string }
 }
 const input = JSON.parse(fs.readFileSync(process.env.M2_BROWSER ?? "", "utf-8")) as Input
 const write = (value: unknown) => fs.writeFileSync(input.out, JSON.stringify(value, null, 2))
@@ -349,6 +350,29 @@ test("read the ended run on the run, Goal and Chat pages", async ({ browser }) =
     write(seen)
     await context.close()
   }
+})
+
+test("open the passage an answer came from", async ({ page }) => {
+  test.skip(input.phase !== "cited")
+  await signIn(page, input.reviewer)
+  await openChat(page)
+  const said = await say(page, input.ask)
+  const sources = page.locator("details", { has: page.locator('[aria-label="Context used for this answer"]') }).last()
+  await sources.locator("summary").click({ timeout: 60_000 })
+  const list = (await sources.innerText()).slice(0, 2000)
+  await sources.getByRole("button", { name: "Handling manual" }).first().click({ timeout: 60_000 })
+  const chat = page.locator("[data-gravitre-ai-shell]")
+  const chatWas = await chat.getAttribute("data-gravitre-ai-shell-mode")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.locator("blockquote")).toBeVisible()
+  await page.waitForTimeout(6_000) // The saved copy of the conversation is loaded a few seconds after the answer.
+  await dialog.locator("blockquote").click({ trial: true, timeout: 10_000 }) // Nothing lies over it.
+  const shown = { title: await dialog.getByRole("heading").innerText(), passage: await dialog.locator("blockquote").innerText(), where: await dialog.getByText(/^Passage \d+ of \d+/).innerText() }
+  await page.screenshot({ path: input.out.replace(/json$/, "png") })
+  await page.keyboard.press("Escape")
+  await expect(dialog.locator("blockquote")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Handling manual" }).first()).toBeVisible() // The Sources are still open.
+  write({ said, list, ...shown, chatWas, chatIs: await chat.getAttribute("data-gravitre-ai-shell-mode") })
 })
 
 test("read a workflow run on the run and Chat pages", async ({ browser }) => {

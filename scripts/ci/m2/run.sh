@@ -54,7 +54,7 @@ if [[ -n ${M2_BEFORE:-} ]]; then  # The build to compare with, beside this commi
   git archive "$M2_BEFORE" backend/app | tar xf - -C "$j/previous"
   export M2_PREVIOUS_SHA="$M2_BEFORE"
 fi
-if [[ $1 == launch || $1 == rollback || $1 == rollback-staging || $1 == servers ]]; then
+if [[ $1 == launch || $1 == rollback || $1 == rollback-staging || $1 == servers || $1 == events ]]; then
   sudo apt-get update -qq  # The runner's own list names packages that are gone.
   sudo apt-get install -y -qq redis-server >/dev/null
   redis-server --port 6399 --bind 127.0.0.1 --save '' --appendonly no --daemonize yes >/dev/null
@@ -116,7 +116,7 @@ sudo chmod -R g+w "$j/src/apps/web" "$j/out" "$j/home"
 sudo find "$j/out" "$j/home" -type d -exec chmod 2770 {} +
 
 nodebin=$(dirname "$(command -v node)")
-if [[ $1 == recovery || $1 == joined || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == cancel || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback || $1 == talk || $1 == opening || $1 == overtalk || $1 == matched ]]; then
+if [[ $1 == recovery || $1 == joined || $1 == reconnect || $1 == denial || $1 == revoked || $1 == unavailable || $1 == timeout || $1 == cancel || $1 == partial || $1 == goal-partial || $1 == outsider || $1 == customer || $1 == rollback || $1 == events || $1 == talk || $1 == opening || $1 == overtalk || $1 == matched ]]; then
   eval "$(python - "$d/config/local.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))

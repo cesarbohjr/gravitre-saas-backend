@@ -308,6 +308,8 @@ EXCLUSION_METADATA_KEY = "source_exclusion"
 # Verdict an ``is_gone`` checker returns for "the provider still has it, archived or
 # trashed": exclude from retrieval, never delete. True means confirmed deleted, False live.
 EXCLUDE = "exclude"
+# And this one: nothing can be said of it now, so it stays as it is, in search or out.
+KEEP = "keep"
 _AUDIT_ID_SAMPLE = 50
 
 
@@ -585,6 +587,7 @@ def exclude_source_documents(
     external_ids: set[str] | list[str],
     signal: str,
     reason: str = "archived",
+    always: bool = False,
 ) -> int:
     """Hide the named records' documents from retrieval without deleting anything.
 
@@ -596,13 +599,15 @@ def exclude_source_documents(
     are failed with ``source_excluded`` so a job cannot re-activate the record. Honours
     the flag and dry-run, writes an audit receipt, and is idempotent (an already
     excluded record has no active version left to exclude). Returns documents excluded.
+
+    ``always`` is for a change in who may read a record: that isn't a deletion, and neither setting holds it back.
     """
-    if not deletion_propagation_enabled(settings):
+    if not always and not deletion_propagation_enabled(settings):
         return 0
     wanted = sorted({str(e) for e in external_ids if e})
     if not org_id or not source_id or not wanted:
         return 0
-    dry_run = deletion_dry_run(settings)
+    dry_run = not always and deletion_dry_run(settings)
     jobs = _select_in(
         client, "rag_ingest_jobs", org_id=org_id, source_id=source_id, values=wanted, statuses=["queued", "running"]
     )
@@ -918,7 +923,8 @@ def verify_source_documents(
     the trash). Each pass reads ``batch_size`` documents after ``position["after"]``
     (ordered by external_id) and asks the provider for each by id; ``is_gone`` returns
     True only on confirmed deletion, ``EXCLUDE`` for archived/trashed (excluded from
-    retrieval, not deleted) and False for live (an excluded document is restored). Only
+    retrieval, not deleted), ``KEEP`` to leave it as it is, and False for live (an excluded
+    document is restored). Only
     confirmed deletions count toward the safety cap. The position wraps, so
     every indexed document is checked once per cycle. A provider error stops the pass at
     that document (the position stays before it); the safety cap applies per batch.
@@ -955,7 +961,7 @@ def verify_source_documents(
             excluded.append(ext)
         elif verdict is True:
             gone.append(ext)
-        else:
+        elif verdict != KEEP:
             live.append(ext)
         checked.append(ext)
     _apply_reversible_verdicts(

@@ -25,7 +25,8 @@ export function CitedPassage({ name, passages }: { name: string; passages?: stri
         {name}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        {/* Above the Chat window (z-[85]), which it is opened from. */}
+        <DialogContent className="z-[90]" overlayClassName="z-[90]">
           <DialogHeader>
             <DialogTitle>{data?.document_title || name}</DialogTitle>
             <DialogDescription>

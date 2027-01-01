@@ -11,7 +11,9 @@ from app.connectors.confluence import (
     get_page_status,
     get_page_view_text,
     list_space_pages,
+    may_answer_later,
     search_spaces,
+    view_limits,
 )
 from app.connectors.confluence_oauth import ensure_confluence_session
 from app.rag.ingest import create_ingest_job, create_source, get_source
@@ -31,15 +33,18 @@ REMOVED_PAGE_STATUSES = EXCLUDED_PAGE_STATUSES | DELETED_PAGE_STATUSES
 # Check-by-id of indexed pages, for pages purged from the trash (in no listing).
 VERIFY_POSITION_CONFIG_KEY = "confluence_verify_position"
 VERIFY_BATCH_PER_SYNC = 25
+_STORED_PER_READ = 500
 
 
-def _page_gone_checker(token: str, cloud_id: str):
+def _page_gone_checker(token: str, cloud_id: str, belongs: Any = None):
     """``is_gone`` for the check-by-id pass.
 
     True (purge) only on 404 or a ``deleted`` status; ``EXCLUDE`` for archived/trashed;
-    False for anything else (live, which also restores an excluded page).
+    False for anything else (live, which also restores an excluded page). A page that
+    ``belongs`` says is kept in the connection's other source stays excluded from this one,
+    and one it can't tell of stays as it is.
     """
-    from app.services.source_lifecycle import EXCLUDE
+    from app.services.source_lifecycle import EXCLUDE, KEEP
 
     def is_gone(external_id: str) -> bool | str:
         status = get_page_status(token, cloud_id, external_id.removeprefix("confluence:page:"))
@@ -47,7 +52,8 @@ def _page_gone_checker(token: str, cloud_id: str):
             return True
         if status in EXCLUDED_PAGE_STATUSES:
             return EXCLUDE
-        return False
+        here = belongs is None or belongs(external_id.removeprefix("confluence:page:"))
+        return KEEP if here is None else False if here else EXCLUDE
 
     return is_gone
 
@@ -164,6 +170,28 @@ def ensure_confluence_rag_source(
     return source_id
 
 
+LIMITED = "limited_in_confluence"
+
+
+def _limited_source(client: Any, org_id: str, connector: dict[str, Any], *, created_by: str | None = None) -> str | None:
+    """Where pages go that only some people may view in Confluence. Restricted: owners and admins read it, and whoever it is assigned to.
+    Who exactly may view them there isn't known here. Made, if need be, for created_by."""
+    environment = str(connector.get("environment") or "production")
+    mark = {"connector_id": connector.get("id"), LIMITED: True}
+    found = (
+        client.table("rag_sources").select("id").eq("org_id", org_id).eq("type", "confluence").eq("environment", environment)
+        .contains("metadata", mark).is_("deleted_at", "null").order("created_at").limit(1).execute().data or []
+    )
+    if found or created_by is None:
+        return str(found[0]["id"]) if found else None
+    config = safe_normalize_stored_dict(connector, key="config")
+    source = create_source(
+        client, org_id, title=f"Confluence — {config.get('site_name') or connector.get('name') or 'Confluence'} (limited pages)", type_="confluence",
+        metadata={**mark, "cloud_id": config.get("cloud_id")}, created_by=created_by, environment_name=environment, access="restricted",
+    )
+    return str(source["id"])
+
+
 def search_confluence_spaces(
     client: Any,
     org_id: str,
@@ -215,6 +243,48 @@ def _queue_page_ingest(
     return str(job["id"])
 
 
+def _hide_limited_since(
+    client: Any, settings: Settings, org_id: str, source_id: str, limited_now: Any, *, skip: set[str], position: dict[str, Any], errors: list[str],
+) -> None:
+    """A few stored pages no listing named are asked about each pass, in turn: one that Confluence now limits is hidden. Nothing is deleted or put back.
+
+    One that it refuses to show this connection, or no longer has, is left to the settings for deletions: it may be gone or only kept from us."""
+    from app.services.source_lifecycle import exclude_source_documents
+
+    query = (
+        client.table("rag_documents").select("id, external_id").eq("org_id", org_id).eq("source_id", source_id).eq("is_active", True)
+        .like("external_id", "confluence:page:%")
+    )
+    if position.get("limits_after"):
+        query = query.gt("external_id", str(position["limits_after"]))
+    try:
+        rows = query.order("external_id").limit(_STORED_PER_READ).execute().data or []
+        asked = 0
+        for row in rows:
+            ext = str(row["external_id"])
+            hide = False
+            if ext not in skip:
+                if asked >= VERIFY_BATCH_PER_SYNC:
+                    return
+                asked += 1
+                try:
+                    hide = limited_now(ext.removeprefix("confluence:page:"))
+                except Exception as exc:
+                    if may_answer_later(exc):
+                        raise
+                    errors.append(f"page {ext}, who may view it: {exc}")
+            if hide:
+                exclude_source_documents(
+                    client, settings, org_id=org_id, source_id=source_id, external_ids={ext}, signal="confluence_view_limit",
+                    reason="limited_at_source", always=True,
+                )
+            position["limits_after"] = ext
+        if len(rows) < _STORED_PER_READ:
+            position.pop("limits_after", None)
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"who may view pages no longer listed: {type(exc).__name__}")
+
+
 def run_confluence_sync(
     client: Any,
     org_id: str,
@@ -264,6 +334,7 @@ def run_confluence_sync(
     pages_synced = 0
     errors: list[str] = []
     from app.services.source_lifecycle import (
+        deletion_dry_run,
         deletion_propagation_enabled,
         exclude_source_documents,
         remove_source_documents,
@@ -276,6 +347,9 @@ def run_confluence_sync(
     excluded_external_ids: set[str] = set()
     removed_external_ids: set[str] = set()
     live_external_ids: set[str] = set()
+    # Some pages may be viewed by only some people in Confluence. They are kept apart, in a source that isn't shared.
+    limited_id = _limited_source(client, org_id, connector)
+    live_in: dict[bool, set[str]] = {False: set(), True: set()}
 
     for target in targets:
         space_id = str(target.get("id") or "")
@@ -293,22 +367,55 @@ def run_confluence_sync(
             except ConfluenceAPIError as exc:
                 errors.append(f"space {space_id} trashed: {exc}")
 
+        limited_here = view_limits(token, cloud_id, pages)
+        found: dict[bool, list[dict[str, Any]]] = {False: [], True: []}
+        unsaid: set[str] = set()
         for page in pages:
             page_id = str(page.get("id") or "")
             if not page_id:
                 continue
+            external_id = f"confluence:page:{page_id}"
             status = str(page.get("status") or "").lower()
             if propagate and status in REMOVED_PAGE_STATUSES:
-                bucket = removed_external_ids if status in DELETED_PAGE_STATUSES else excluded_external_ids
-                bucket.add(f"confluence:page:{page_id}")
+                (removed_external_ids if status in DELETED_PAGE_STATUSES else excluded_external_ids).add(external_id)
                 continue
-            live_external_ids.add(f"confluence:page:{page_id}")
+            live_external_ids.add(external_id)
+            try:
+                found[limited_here(page_id)].append(page)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"page {page_id}, who may view it: {exc}")
+                # Refused, or no answer to go by: it isn't shared. Otherwise it stays as it was, and is asked about again next time.
+                if not may_answer_later(exc):
+                    unsaid.add(external_id)
+        # Out of the one place before it is copied to the other, and before the slow reading of the pages begins.
+        try:
+            for elsewhere, moved, why in (
+                (source_id, unsaid | {f"confluence:page:{page['id']}" for page in found[True]}, "limited_at_source"),
+                (limited_id, {f"confluence:page:{page['id']}" for page in found[False]}, "open_at_source"),
+            ):
+                if elsewhere and moved:
+                    exclude_source_documents(
+                        client, settings, org_id=org_id, source_id=elsewhere, external_ids=moved, signal="confluence_view_limit",
+                        reason=why, always=True,
+                    )
+        except Exception as exc:  # noqa: BLE001 - nothing of this space is copied while it may still be found in the wrong place
+            errors.append(f"space {space_id}, who may view its pages: {type(exc).__name__}")
+            continue
+        if found[True] and limited_id is None:
+            try:
+                limited_id = _limited_source(client, org_id, connector, created_by=actor_id)
+            except Exception as exc:  # noqa: BLE001 - the limited ones wait; the others don't
+                errors.append(f"space {space_id}, a place for its limited pages: {type(exc).__name__}")
+                found[True] = []
+        for limited, page in [(limited, page) for limited in (False, True) for page in found[limited]]:
+            page_id = str(page["id"])
+            live_in[limited].add(f"confluence:page:{page_id}")
             try:
                 title, body, version_created_at = get_page_view_text(token, cloud_id, page_id)
                 job_id = _queue_page_ingest(
                     client,
                     org_id=org_id,
-                    source_id=source_id,
+                    source_id=str(limited_id) if limited else source_id,
                     page_id=page_id,
                     title=title or str(page.get("title") or page_id),
                     text=body,
@@ -327,64 +434,67 @@ def run_confluence_sync(
     documents_restored = 0
     removed_external_ids -= live_external_ids
     excluded_external_ids -= live_external_ids | removed_external_ids
-    if removed_external_ids:
-        try:
-            documents_removed = remove_source_documents(
-                client,
-                settings,
-                org_id=org_id,
-                source_id=source_id,
-                external_ids=removed_external_ids,
-                signal="confluence_page_status",
-            )
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"removed pages: {exc}")
-    if excluded_external_ids:
-        try:
-            documents_excluded = exclude_source_documents(
-                client,
-                settings,
-                org_id=org_id,
-                source_id=source_id,
-                external_ids=excluded_external_ids,
-                signal="confluence_page_status",
-            )
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"excluded pages: {type(exc).__name__}: {exc}")
-    if propagate and live_external_ids:
-        # A page unarchived or restored from the trash is live again: undo its exclusion.
-        try:
-            documents_restored = restore_source_documents(
-                client,
-                settings,
-                org_id=org_id,
-                source_id=source_id,
-                external_ids=live_external_ids,
-                signal="confluence_page_status",
-            )
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"restored pages: {type(exc).__name__}: {exc}")
+    limits_of_all: dict[str, bool] = {ext: limited for limited, pages_in in live_in.items() for ext in pages_in}
+
+    def belongs_in(limited: bool) -> Any:
+        """For the check by id, which would otherwise show a page again in the place it was moved from."""
+        anywhere = view_limits(token, cloud_id, [])
+
+        def belongs(page_id: str) -> bool | None:
+            ext = f"confluence:page:{page_id}"
+            try:
+                return (limits_of_all[ext] if ext in limits_of_all else anywhere(page_id)) is limited
+            except Exception as exc:
+                if may_answer_later(exc):
+                    raise
+                # No answer to go by: not kept where everyone may read it. What only owners and admins read stays as it was,
+                # so an old copy, hidden when the page was opened to all, doesn't come back.
+                return None if limited else False
+
+        return belongs
 
     config = safe_normalize_stored_dict(connector, key="config")
-    if propagate:
-        position = config.get(VERIFY_POSITION_CONFIG_KEY)
-        position = dict(position) if isinstance(position, dict) else {}
-        try:
-            documents_removed += verify_source_documents(
-                client,
-                settings,
-                org_id=org_id,
-                source_id=source_id,
-                external_id_prefix="confluence:page:",
-                is_gone=_page_gone_checker(token, cloud_id),
-                position=position,
-                batch_size=VERIFY_BATCH_PER_SYNC,
-                errors=errors,
-                signal="confluence_page_by_id",
-            )
-            config[VERIFY_POSITION_CONFIG_KEY] = position
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"verify pages: {type(exc).__name__}: {exc}")
+    position = config.get(VERIFY_POSITION_CONFIG_KEY)
+    position = dict(position) if isinstance(position, dict) else {}
+    limited_position = dict(position.pop("limited", None) or {})
+    for kept_in, limited in [(source_id, False), *([(limited_id, True)] if limited_id else [])]:
+        for act, pages_of, name in (
+            (remove_source_documents, removed_external_ids, "removed"),
+            (exclude_source_documents, excluded_external_ids, "excluded"),
+            # A page unarchived or restored from the trash is live again: undo its exclusion.
+            (restore_source_documents, live_in[limited] if propagate else set(), "restored"),
+        ):
+            if not pages_of:
+                continue
+            try:
+                done = act(client, settings, org_id=org_id, source_id=kept_in, external_ids=pages_of, signal="confluence_page_status")
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{name} pages: {type(exc).__name__}: {exc}")
+                continue
+            documents_removed += done if name == "removed" else 0
+            documents_excluded += done if name == "excluded" else 0
+            documents_restored += done if name == "restored" else 0
+        if propagate:
+            try:
+                documents_removed += verify_source_documents(
+                    client,
+                    settings,
+                    org_id=org_id,
+                    source_id=kept_in,
+                    external_id_prefix="confluence:page:",
+                    is_gone=_page_gone_checker(token, cloud_id, belongs_in(limited)),
+                    position=limited_position if limited else position,
+                    batch_size=VERIFY_BATCH_PER_SYNC,
+                    errors=errors,
+                    signal="confluence_page_by_id",
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"verify pages: {type(exc).__name__}: {exc}")
+    if not (propagate and not deletion_dry_run(settings)):
+        # That check also hides what was limited since. Without it, the shared pages no listing named are still asked about.
+        _hide_limited_since(client, settings, org_id, source_id, view_limits(token, cloud_id, []), skip=live_external_ids, position=position, errors=errors)
+    if propagate or position or VERIFY_POSITION_CONFIG_KEY in config:
+        config[VERIFY_POSITION_CONFIG_KEY] = {**position, **({"limited": limited_position} if limited_position else {})}
     config["confluence_last_synced_at"] = _now_iso()
     config["confluence_rag_source_id"] = source_id
     save_sync_progress(client, org_id, connector_id, config)

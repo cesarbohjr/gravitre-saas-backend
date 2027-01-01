@@ -1,6 +1,7 @@
 """Hybrid RAG retrieval helpers — BM25, RRF, cross-encoder rerank (STA-150)."""
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -149,15 +150,31 @@ def _lexical_rank_rows(query: str, rows: list[dict[str, Any]], top_k: int) -> li
     return ranked[:top_k]
 
 
+# Words that say nothing about what is asked, beside those the keyword search already leaves out.
+_ORDINARY = frozenset("a an as at be by do get give i if in is it its know like me my need not now of on or people say says so some to up us use we which will you".split())
+_UNSPACED = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]")  # Thai, Lao, Burmese, Khmer, Japanese, Chinese.
+
+
+def _has_word(term: str, content: str, words: set[str]) -> bool:
+    """A whole word, its plural, or a longer one that starts with it. Anywhere, where words aren't written apart."""
+    if term in words or f"{term}s" in words or f"{term}es" in words:
+        return True
+    return term in content if _UNSPACED.search(term) else len(term) > 3 and any(word.startswith(term) for word in words)
+
+
 def _lexical_rerank(query: str, rows: list[dict[str, Any]], *, top_k: int) -> list[dict[str, Any]]:
-    q_terms = set(tokenize_for_bm25(query))
-    ranked: list[dict[str, Any]] = []
-    for row in rows:
-        item = dict(row)
-        content = str(item.get("content") or "").lower()
-        overlap = len([term for term in q_terms if term in content])
-        item["score"] = float(item.get("score") or 0.0) + overlap * 0.05
-        ranked.append(item)
+    """The order without the relevance model. A word of the question counts by how few of these passages have it: "do" and "our" are
+    in any long page, and counted alike they put such a page above the one passage about what was asked."""
+    from app.knowledge_fabric.retrieval import _FTS_STOPWORDS
+
+    every = set(tokenize_for_bm25(query))
+    # "Who runs IT?" is about IT: in capitals it is a name. (Not when everything is.)
+    named = set() if query.isupper() else {word.lower() for word in _TOKEN_PATTERN.findall(query) if len(word) > 1 and word.isupper()}
+    asked = every - ((_FTS_STOPWORDS | _ORDINARY) - named) or every
+    contents = [str(row.get("content") or "").lower() for row in rows]
+    has = [{term for term in asked if _has_word(term, content, words)} for content in contents for words in (set(tokenize_for_bm25(content)),)]
+    worth = {term: math.log(1 + len(rows) / max(1, sum(term in found for found in has))) / math.log(1 + len(rows)) for term in asked} if rows else {}
+    ranked = [{**row, "score": float(row.get("score") or 0.0) + 0.05 * sum(worth[term] for term in found)} for row, found in zip(rows, has, strict=True)]
     ranked.sort(key=lambda item: float(item.get("score") or 0.0), reverse=True)
     return ranked[:top_k]
 

@@ -194,6 +194,8 @@ class Stack:
                **({"USAGE_ATOMIC_ENABLED": "true"} if sys.argv[1] in ("restart", "launch", "rollback", "rollback-staging") else {}),
                # The durable queue a release needs, on this machine; without it a run is worked where it was asked for.
                **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_FAIL_CLOSED": "true"} if sys.argv[1] in ("launch", "rollback", "rollback-staging", "servers") else {}),
+               # So the process that indexes can tell the server that documents changed. Runs stay as they are in this phase.
+               **({"REDIS_URL": "redis://127.0.0.1:6399/0", "WORKFLOW_QUEUE_ENABLED": "false"} if sys.argv[1] == "events" else {}),
                # Queued runs in a process of their own, so they don't share one core with people's pages.
                **({"WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED": "true"} if sys.argv[1] in ("launch", "servers") else {}),
                **({"M2_WATCH_LOOP": "1", "M2_STAGES": str(OUT / "stages.jsonl"), "M2_LOOK": os.environ.get("M2_LOOK", "")} if sys.argv[1] == "launch" and float(sys.argv[2]) < 60 else {}),
@@ -210,7 +212,7 @@ class Stack:
                **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("launch", "servers") else {}),
                **({"CONNECTOR_SECRETS_ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("events", "rollback-staging") else {}),  # So a webhook can have its secret.
                **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic",
-                   "SALESFORCE_CLIENT_ID": "synthetic", "SALESFORCE_CLIENT_SECRET": "synthetic",
+                   "SALESFORCE_CLIENT_ID": "synthetic", "SALESFORCE_CLIENT_SECRET": "synthetic", "CONFLUENCE_CLIENT_ID": "synthetic", "CONFLUENCE_CLIENT_SECRET": "synthetic",
                    # Off and on trial by default. On here only, to see a deletion in the app reach search.
                    "SOURCE_DELETION_PROPAGATION_ENABLED": "true", "SOURCE_PURGE_DRY_RUN": "false"} if sys.argv[1] == "events" else {}),
                # So an operator's notice comes in seconds. No address is set, so nothing is emailed.
@@ -236,7 +238,7 @@ class Stack:
                                     **as_user("M2_API_USER"))
         self.wait(f"{API}/health", self.api)
         EVIDENCE["settings"] = {k: v for k, v in http.get(f"{API}/health").json().items() if k.startswith(("unified_", "convergence_", "internet_"))}
-        if "REDIS_URL" in env:  # Without this the server quietly does queued runs in the request, and nothing here tests the queue.
+        if "REDIS_URL" in env and env.get("WORKFLOW_QUEUE_ENABLED") != "false":  # Without this the server quietly does queued runs in the request, and nothing here tests the queue.
             import redis
 
             with redis.from_url(env["REDIS_URL"], decode_responses=True) as line:
@@ -542,7 +544,7 @@ def browser(case: dict, phase: str, run: str, *, background: bool = False):
                                   **({"outsider": {k: case["outsider"][k] for k in ("email", "password")}, "ownGoal": case["ownGoal"],
                                       "ownOrg": case["ownOrg"], "otherOrg": case["otherOrg"]} if phase == "outsider" else {}),
                                   **({"outsider": {k: case["outsider"][k] for k in ("email", "password")},
-                                      "conversation": case["conversation"]} if phase == "talk" else {"conversation": case["conversation"], "useful": case.get("useful", "")} if phase in ("overtalk", "matched") else {})}))
+                                      "conversation": case["conversation"]} if phase == "talk" else {"conversation": case["conversation"], "useful": case.get("useful", "")} if phase in ("overtalk", "matched") else {"useful": case["useful"]} if phase == "cited" else {})}))
     config.chmod(0o600)
     for made in ("json", "ready", "go"):
         (OUT / f"web-{phase}.{made}").unlink(missing_ok=True)

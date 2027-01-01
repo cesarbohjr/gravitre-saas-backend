@@ -2642,6 +2642,9 @@ export function AiWorkspace({
           status={status}
           isBusy={sessionBusy || isChatBusy}
           agentStatusLabel={agentStatusLabel}
+          explainability={explainability}
+          contextExplanation={contextExplanation}
+          contextSources={contextSources}
           dialogueMode={dialogueMode}
           executionResult={lifecycleExecutionResult}
           pendingTask={pendingTask}
@@ -2741,6 +2744,9 @@ export function AiWorkspace({
           status={status}
           isBusy={sessionBusy || isChatBusy}
           agentStatusLabel={agentStatusLabel}
+          explainability={explainability}
+          contextExplanation={contextExplanation}
+          contextSources={contextSources}
           dialogueMode={dialogueMode}
           executionResult={lifecycleExecutionResult}
           pendingTask={pendingTask}
@@ -2790,6 +2796,9 @@ export function AiWorkspace({
         status={status}
         isBusy={sessionBusy || isChatBusy}
         agentStatusLabel={agentStatusLabel}
+        explainability={explainability}
+        contextExplanation={contextExplanation}
+        contextSources={contextSources}
         dialogueMode={dialogueMode}
         executionResult={lifecycleExecutionResult}
         pendingTask={pendingTask}

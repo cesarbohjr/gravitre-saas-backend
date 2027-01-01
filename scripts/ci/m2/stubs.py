@@ -61,6 +61,9 @@ SALES: dict = {"sent": [], "record": {"Id": DEAL, "Name": "Acme renewal", "Amoun
                           {"name": "Hold_Reason__c", "label": "Hold reason", "type": "string", "custom": True, "createable": True, "updateable": True},
                           {"name": "Notes__c", "label": "Notes", "type": "string", "custom": True, "createable": True, "updateable": True},
                           {"name": "Score__c", "label": "Score", "type": "double", "custom": True, "createable": False, "updateable": False, "calculated": True}]}
+# A Confluence space: two open pages, and one under a folder that only some people may view, or not. "down": it won't say who may view what.
+WIKI: dict = {"limited": ["f1"], "down": False, "pages": {"1": ["Delivery hours", "Amber parcels are signed for at the desk", None], "2": ["Night shift", "Cobalt lamps stay on overnight", None],
+                                                         "3": ["Salary bands", "Indigo bands start at level four", ["folder", "f1"]]}}
 SOBJECT = "/salesforce/services/data/v59.0/sobjects/Opportunity"
 
 
@@ -217,6 +220,19 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {"name": "Opportunity", "fields": SALES["fields"]})
         if url.path == f"{SOBJECT}/{DEAL}":  # Every field the connection may see, the empty ones as null.
             return self.reply(200, SALES["record"])
+        if url.path.startswith("/confluence/c1/wiki/"):
+            at, trashed = url.path.removeprefix("/confluence/c1/wiki/"), parse_qs(url.query).get("status") == ["trashed"]
+            page = lambda n: {"id": n, "title": WIKI["pages"][n][0], "status": "current", **dict(zip(("parentType", "parentId"), WIKI["pages"][n][2] or (None, None)))}  # noqa: E731
+            if at == "api/v2/spaces/S1/pages":
+                return self.reply(200, {"results": [] if trashed else [page(n) for n in WIKI["pages"]]})
+            if asked := re.fullmatch(r"rest/api/content/(\w+)/restriction/byOperation/read", at):
+                found = [{"accountId": "someone"}] if asked[1] in WIKI["limited"] else []
+                return self.reply(403, {}) if WIKI["down"] else self.reply(200, {"operation": "read", "restrictions": {"user": {"results": found}, "group": {"results": []}}})
+            if at == "api/v2/folders/f1":
+                return self.reply(200, {"id": "f1"})
+            if (asked := re.fullmatch(r"api/v2/pages/(\w+)", at)) and asked[1] in WIKI["pages"]:
+                return self.reply(200, {**page(asked[1]), "body": {"view": {"value": f"<p>{WIKI['pages'][asked[1]][1]}</p>"}}})
+            return self.reply(404, {})
         if kind := re.fullmatch(r"/hubspot/crm/v3/objects/(notes|emails)(?:/(\w+))?", url.path):
             # As the real one does: an archived record is only shown to who asks for archived ones, and a deleted one to nobody.
             if CRM["down"]:
@@ -264,6 +280,9 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {})
         if self.path == "/hubspot/_note":  # Someone writes a note, or changes one.
             CRM["notes"] = [n for n in CRM["notes"] if n["id"] != body["id"]] + [body]
+            return self.reply(200, {})
+        if self.path == "/confluence/_limit":  # Someone changes who may view what.
+            WIKI.update(body)
             return self.reply(200, {})
         if self.path == "/hubspot/_remove":  # Someone archives a note, puts it back, or deletes it for good; or the account refuses these reads.
             CRM["down"] = bool(body.get("down"))

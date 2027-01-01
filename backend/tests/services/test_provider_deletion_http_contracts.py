@@ -133,7 +133,11 @@ def _confluence_provider(provider: _Provider, *, page_105_rate_limited_once: boo
         return _reply(data["page_by_id"][pid])
 
     provider.on("GET", lambda r: r.url.path == f"{CONF_BASE}/spaces/S1/pages", listing)
+    # The space's home page, which the others are under. Asked for only to learn what it is under itself.
+    provider.on("GET", lambda r: r.url.path == f"{CONF_BASE}/pages/100", lambda _r: httpx.Response(200, json={"id": "100", "status": "current"}))
     provider.on("GET", lambda r: r.url.path.startswith(f"{CONF_BASE}/pages/"), page)
+    everyone = {"operation": "read", "restrictions": {"user": {"results": []}, "group": {"results": []}}}
+    provider.on("GET", lambda r: r.url.path.endswith("/restriction/byOperation/read"), lambda _r: httpx.Response(200, json=everyone))
 
 
 def _run_confluence_sync(client, settings):
@@ -172,7 +176,7 @@ def test_confluence_contract_archived_and_trashed_excluded_only_404_purges(provi
     for r in by_id:
         assert sorted(r.url.params.get_list("status")) == ["archived", "current", "deleted", "trashed"]
         assert r.headers["authorization"] == "Bearer tok"
-    assert provider.paths().count(f"{CONF_BASE}/pages/105") == 2  # retried once after 429
+    assert provider.paths().count(f"{CONF_BASE}/pages/105") == 3  # retried once after 429, and asked what it is under
     trashed = [r for r in provider.requests if r.url.params.get("status") == "trashed"]
     assert len(trashed) == 1 and trashed[0].url.path == f"{CONF_BASE}/spaces/S1/pages"
     assert "source.documents_excluded" in _actions(audits) and "source.documents_removed" in _actions(audits)

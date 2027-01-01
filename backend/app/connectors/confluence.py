@@ -37,8 +37,11 @@ def _request(
     path: str,
     *,
     params: dict[str, Any] | None = None,
+    v1: bool = False,
 ) -> dict[str, Any]:
     base = confluence_api_base_url(cloud_id=cloud_id)
+    if v1:
+        base = base.removesuffix("/api/v2") + "/rest/api"
     url = f"{base}{path}"
     headers = {
         "Authorization": f"Bearer {access_token}",
@@ -182,9 +185,66 @@ def list_space_pages(
                 # from the trashed listing is never read as current.
                 "status": str(page.get("status") or status or "current"),
                 "space_id": str(space_id),
+                **({"parent": _parent(page)} if "parentId" in page else {}),
             }
         )
     return normalized
+
+
+def _parent(row: dict[str, Any]) -> tuple[str, str] | None:
+    return (str(row.get("parentType") or "page"), str(row["parentId"])) if row.get("parentId") else None
+
+
+def may_answer_later(exc: Exception) -> bool:
+    """Busy, down or not signed in says nothing about the page that was asked about."""
+    code = getattr(exc, "status_code", None)
+    return code in (401, 429) or (code or 0) >= 500 or isinstance(exc.__cause__, httpx.HTTPError)
+
+
+PARENTS = {"page": "pages", "folder": "folders", "whiteboard": "whiteboards", "database": "databases", "embed": "embeds"}
+
+
+def only_some_may_view(access_token: str, cloud_id: str, content_id: str) -> bool:
+    """Whether Confluence limits who may view this one, by a restriction of its own. What an answer doesn't say isn't a no."""
+    said = _request("GET", cloud_id, access_token, f"/content/{content_id}/restriction/byOperation/read", v1=True).get("restrictions")
+    lists = [(said.get(who) or {}).get("results") for who in ("user", "group")] if isinstance(said, dict) else []
+    if not any(lists) and (not lists or any(not isinstance(found, list) for found in lists)):
+        raise ConfluenceAPIError(f"Confluence didn't say who may view {content_id}")
+    return any(lists)
+
+
+def view_limits(access_token: str, cloud_id: str, pages: list[dict[str, Any]]) -> Any:
+    """Whether a page may be viewed by some people only. In Confluence a limit on a page or folder holds for everything under it.
+    Each is asked about once. Raises when Confluence doesn't say, so that it's never read as open."""
+    parents = {page["id"]: page["parent"] for page in pages if "parent" in page}
+    known: dict[str, bool] = {}
+
+    def limited(page_id: str) -> bool:
+        at: tuple[str, str] | None = ("page", page_id)
+        way: list[str] = []
+        answer = False
+        while at:
+            kind, here = at
+            if here in known:
+                answer = known[here]
+                break
+            if here in way or kind not in PARENTS:
+                raise ConfluenceAPIError(f"Confluence didn't say what {page_id} is under")
+            way.append(here)
+            if only_some_may_view(access_token, cloud_id, here):
+                answer = True
+                break
+            if here in parents:
+                at = parents[here]
+            else:
+                row = _request("GET", cloud_id, access_token, f"/{PARENTS[kind]}/{here}", params={"status": list(PAGE_STATUSES_BY_ID)} if kind == "page" else None)
+                if str(row.get("id") or "") != here:
+                    raise ConfluenceAPIError(f"Confluence didn't say what {page_id} is under")
+                at = _parent(row)
+        known.update(dict.fromkeys(way, answer))
+        return answer
+
+    return limited
 
 
 def get_page_view_text(access_token: str, cloud_id: str, page_id: str) -> tuple[str, str, str | None]:

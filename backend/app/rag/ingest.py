@@ -311,8 +311,10 @@ def create_source(
     environment_name: str = "default",
     department_id: str | None = None,
     agent_id: str | None = None,
+    access: str | None = None,
 ) -> dict:
     row = {
+        **({"access": access} if access else {}),
         "org_id": org_id,
         "title": title,
         "type": type_,

@@ -139,6 +139,20 @@ describe("GravitreAIWorkspaceShell — Fullscreen mode", () => {
     expect(onExitFullscreen).toHaveBeenCalledTimes(1)
   })
 
+  it("an Escape that closed a pop-up inside it doesn't also leave full screen", () => {
+    const onExitFullscreen = vi.fn()
+    root = createRoot(container)
+    act(() => {
+      root!.render(createElement(GravitreAIWorkspaceShell, baseProps({ mode: "fullscreen", onExitFullscreen })))
+    })
+    const taken = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    taken.preventDefault()
+    act(() => {
+      window.dispatchEvent(taken)
+    })
+    expect(onExitFullscreen).not.toHaveBeenCalled()
+  })
+
   it("renders an 'Exit fullscreen' control that calls onExitFullscreen", () => {
     const onExitFullscreen = vi.fn()
     root = createRoot(container)

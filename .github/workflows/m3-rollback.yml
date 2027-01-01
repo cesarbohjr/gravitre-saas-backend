@@ -6,6 +6,7 @@
 # list, a source refreshed by itself once that is turned on, the sources of a Chat answer opened, the server stopped between a run and its first step,
 # a stand-in Salesforce record set and emptied, a trusted agent whose ask-first rule or tool changes while it waits, and the audit log read at the end. Disposable stack, no hosted service, no deployment.
 # On the frozen M3 candidate c692a10e this workflow ran [rollback, rollback-staging]: 53042719323. That evidence stands.
+# Also there: pages that only some people may view in a stand-in Confluence, and a click on an answer's source in the browser.
 name: M3 rollback
 on:
   push:

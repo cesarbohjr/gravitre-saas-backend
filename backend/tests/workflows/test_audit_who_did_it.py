@@ -140,7 +140,7 @@ def test_a_batch_decision_names_its_step_its_items_and_the_reason(log, signed_in
     assert (no["approval_status"], no["items"], no["reason"], "reason" in yes) == ("rejected", ["two"], "Wrong price", False)
 
 
-@pytest.mark.parametrize("run", [RUN, None])
+@pytest.mark.parametrize("run", [RUN, None], ids=["in a run", "outside one"])  # The id is made up each time; the name must not be.
 def test_a_failure_says_where_to_look_and_not_what_an_app_answered(log, run):
     from app.services import execution_outcome as outcome
 

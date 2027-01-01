@@ -113,7 +113,7 @@ export function GravitreAIWorkspaceShell({
   useEffect(() => {
     if (!isFullscreen) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
+      if (event.key !== "Escape" || event.defaultPrevented) return // A pop-up inside it took this one.
       // Escape must NOT close Float (no modal semantics there) — this
       // listener only exists while mode === "fullscreen", so it structurally
       // cannot fire for Float. It also does nothing in Expanded mode itself

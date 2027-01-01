@@ -220,6 +220,8 @@ def events(stack) -> None:
     removed(case, result, stack.env)
     refreshed(case, result, stack.env)
     cited(case, result, stack.env)
+    manual(case, result, stack.env)
+    limited_there(case, result, stack.env)
     who_did_what(case, result)
 
 
@@ -817,6 +819,45 @@ print("TICK", json.dumps([[o.get("reason") or o["status"], o["connector_id"]] fo
 """
 
 
+def opened(case: dict, person: dict, passage: str) -> list:
+    page = j.call("GET", f"/api/rag/passages/{passage}", person, org=case["org"], ok=None)
+    return [page.status_code, page.json().get("text") if page.status_code == 200 else None]
+
+
+def from_notes(case: dict, person: dict, word: str) -> dict:
+    """A conversation of its own: what Chat says, and each passage its sources name, opened by the same person."""
+    answer = j.ask_chat(case, person, f"What do our notes say about {word}?")
+    events = [json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: {")]
+    said = "".join(e.get("delta", "") for e in events if e["type"] == "text-delta")
+    used = [s for e in events if isinstance(e.get("data"), dict) for s in (e["data"].get("contextSources") or {}).get("used", [])]
+    ids = [p for s in used for p in s.get("passages", [])]
+    return {"said": said, "passages": {p: opened(case, person, p) for p in dict.fromkeys(ids)}, "without_a_passage": [s for s in used if not s.get("passages") and s["kind"] not in ("Memory", "Org memory")]}
+
+
+def manual(case: dict, result: dict, env: dict) -> None:
+    """K5: a long document somebody uploaded. The answer's source opens at the part that says it, through the API and by a click in the page."""
+    who, other, org = case["requester"], case["reviewer"], case["org"]
+    was = role_of(case, other)
+    role_of(case, other, "member")
+    parts = ["Walnut boards need a dry shelf", "Copper drums are stacked two high", "Velvet rolls hang from the rail", "Granite slabs wait by the crane"]
+    text = "\n\n".join(f"{part}. " + " ".join(f"this line {n} of part {k} is about how the store is run day by day and names nothing else." for n in range(16)) for k, part in enumerate(parts))
+    source = j.call("POST", "/api/rag/sources", who, org=org, body={"title": "Store handbook", "type": "internal"}).json()["id"]
+    sent = j.http.post(f"{j.API}/api/rag/ingest/file", headers={"Authorization": "Bearer " + who["token"], "x-org-id": org}, data={"source_id": source, "title": "Handling manual"},
+                       files={"file": ("manual.txt", text.encode(), "text/plain")})
+    assert sent.status_code == 200, sent.text
+    while "WORKED processed" in subprocess.run([sys.executable, "-c", WORKER], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER")).stdout:
+        pass
+    kept = [r["content"] for r in j.rows("SELECT c.content FROM rag_chunks c JOIN rag_documents d ON d.id=c.document_id WHERE d.source_id=%s ORDER BY c.chunk_index", source)]
+    seen = result["manual"] = {"passages": [len(k) for k in kept], "asked": {part: from_notes(case, other, part.split()[0].lower()) for part in parts}}
+    first = lambda part: next((t for _, t in seen["asked"][part]["passages"].values() if t in kept), "")  # noqa: E731 - of this document, the one that opens
+    j.check("a_long_document_is_kept_as_several_passages", len(kept) >= 3 and sum(parts[1] in k for k in kept) < len(kept), seen["passages"])
+    j.check("the_passage_that_opens_for_each_part_of_a_long_document_is_the_one_that_says_it", all(part in seen["asked"][part]["said"] and part in first(part) and first(part) in kept for part in parts), seen)
+    j.check("no_document_named_as_a_source_is_without_its_passage", not any(a["without_a_passage"] for a in seen["asked"].values()), seen)
+    page = result["manual"]["page"] = j.browser({**case, "ask": "What do our notes say about copper?", "useful": parts[1]}, "cited", "none")
+    j.check("a_click_on_the_source_shows_that_passage_in_the_page", parts[1] in page["passage"] and page["title"] == "Handling manual" and page["chatWas"] == page["chatIs"] == "fullscreen", page)
+    role_of(case, other, was)
+
+
 def cited(case: dict, result: dict, env: dict) -> None:
     """K5, and K2 and K3 in Chat: an answer's source opens at the words it came from, for who may read it now, and not once the note is gone."""
     who, other, org = case["requester"], case["reviewer"], case["org"]
@@ -826,35 +867,65 @@ def cited(case: dict, result: dict, env: dict) -> None:
     source = j.rows("SELECT id::text FROM rag_sources WHERE org_id=%s AND type='hubspot'", org)[0]["id"]
     words = "Saffron pallets go out on Tuesdays"
 
-    def ask(person: dict, word: str = "saffron") -> dict:
-        """A conversation of its own: what Chat says, and each passage its sources name, opened by the same person."""
-        answer = j.ask_chat(case, person, f"What do our notes say about {word}?")
-        events = [json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: {")]
-        said = "".join(e.get("delta", "") for e in events if e["type"] == "text-delta")
-        ids = [p for e in events for s in ((e.get("data") or {}).get("contextSources") or {}).get("used", []) if isinstance(e.get("data"), dict) for p in s.get("passages", [])]
-        return {"said": said, "passages": {p: opened(person, p) for p in dict.fromkeys(ids)}}
-
-    def opened(person: dict, passage: str) -> list:
-        page = j.call("GET", f"/api/rag/passages/{passage}", person, org=org, ok=None)
-        return [page.status_code, page.json().get("text") if page.status_code == 200 else None]
-
+    ask = lambda person, word="saffron": from_notes(case, person, word)  # noqa: E731
     seen = result["cited"] = {"first": ask(other)}
     saffron = next((p for p, (_, text) in seen["first"]["passages"].items() if text and words in text), None)
     j.check("a_source_of_an_answer_opens_at_the_words_it_came_from", words in seen["first"]["said"] and saffron is not None
             and all(code == 200 and text for code, text in seen["first"]["passages"].values()), seen)
     j.check("a_person_outside_the_workspace_cannot_open_it", j.call("GET", f"/api/rag/passages/{saffron}", j.person("stranger"), org=org, ok=None).status_code in (403, 404), seen)
     put("UPDATE rag_sources SET access='restricted' WHERE id=%s", source)
-    seen["restricted"] = {"member": ask(other), "opened": opened(other, saffron), "owner": ask(who)}
+    seen["restricted"] = {"member": ask(other), "opened": opened(case, other, saffron), "owner": ask(who)}
     j.check("when_its_source_is_restricted_a_member_gets_neither_the_answer_nor_the_passage", words not in json.dumps(seen["restricted"]["member"])
             and seen["restricted"]["opened"] == [404, None] and words in seen["restricted"]["owner"]["said"], seen["restricted"])
     put("UPDATE rag_sources SET access='workspace' WHERE id=%s", source)
     j.http.post(f"{j.STUB}/hubspot/_remove", json={"archived": ["1"], "deleted": [], "down": False})
     j.call("POST", f"/api/knowledge/connectors/{link}/sync", who, org=org, body={})
-    seen["archived"] = {"member": ask(other), "opened": opened(other, saffron), "owner": ask(who), "another": ask(other, "juniper")}
+    seen["archived"] = {"member": ask(other), "opened": opened(case, other, saffron), "owner": ask(who), "another": ask(other, "juniper")}
     j.check("when_the_note_is_archived_the_same_question_no_longer_gets_it", words not in json.dumps([seen["archived"]["member"], seen["archived"]["owner"]])
             and seen["archived"]["opened"] == [404, None], seen["archived"])
     j.check("chat_answers_from_what_the_note_says_now", "Juniper crates leave by canal" in seen["archived"]["another"]["said"]
             and "two signatures" not in json.dumps(seen["archived"]["another"]), seen["archived"])
+    role_of(case, other, was)
+
+
+def limited_there(case: dict, result: dict, env: dict) -> None:
+    """K3: a page only some people may view in Confluence. A member and the owner ask Chat the same, before and after that changes there."""
+    who, other, org = case["requester"], case["reviewer"], case["org"]
+    was = role_of(case, other)
+    role_of(case, other, "member")
+    link = str(uuid4())
+    put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, 'Synthetic wiki', 'confluence', 'active', 'production', %s)", link, org,
+        json.dumps({"cloud_id": "c1", "confluence_sync_targets": [{"id": "S1", "type": "space", "title": "Store"}]}))
+    j.call("POST", f"/api/connectors/{link}/secrets", who, org=org, body={"key_name": "oauth_tokens", "value": json.dumps(
+        {"access_token": "synthetic", "refresh_token": "synthetic", "expires_at": int(time.time()) + 86400})})
+    j.call("POST", f"/api/admin/knowledge/connectors/{link}/durable-source-copy", who, org=org, body={"purpose": "Synthetic", "expiresAt": "2099-01-01T00:00:00Z"})
+    words = {"amber": "Amber parcels are signed for at the desk", "cobalt": "Cobalt lamps stay on overnight", "indigo": "Indigo bands start at level four"}
+
+    def after(**there) -> dict:
+        """It changes there, then a sync. Who gets what: by a search, and by asking Chat."""
+        j.http.post(f"{j.STUB}/confluence/_limit", json=there)
+        sync = j.call("POST", f"/api/knowledge/connectors/{link}/sync", who, org=org, body={}).json()
+        while "WORKED processed" in subprocess.run([sys.executable, "-c", WORKER], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER")).stdout:
+            pass
+        return {"sync": sync, **{name: {"found": [w for w in words if any(w in str(r.get("description")).lower() and r["entity_type"] == "document" and "/sources/" in r["url"]
+                                                                         for r in j.call("POST", "/api/search", person, org=org, body={"query": f'"{w}"'}).json()["results"])],
+                                       "chat": {w: from_notes(case, person, w) for w in words},
+                                       "elsewhere": "Copper drums" in from_notes(case, person, "copper")["said"]} for name, person in (("member", other), ("owner", who))}}
+
+    seen = result["limited_there"] = {"first": after(limited=["f1"], down=False)}
+    gets = lambda at, name: (seen[at][name]["found"], [w for w, text in words.items() if text in json.dumps(seen[at][name]["chat"][w])])  # noqa: E731
+    everything, two, one = list(words), ["amber", "cobalt"], ["cobalt"]
+    j.check("a_page_limited_in_the_app_is_kept_from_a_member_and_not_from_the_owner", gets("first", "member") == (two, two) and gets("first", "owner") == (everything, everything), seen)
+    passage = next(p for p, (_, text) in seen["first"]["member"]["chat"]["amber"]["passages"].items() if text and words["amber"] in text)
+    seen["limited"] = after(limited=["f1", "1"])
+    j.check("once_it_is_limited_there_the_same_question_no_longer_answers_a_member_from_it", gets("limited", "member") == (one, one) and gets("limited", "owner") == (everything, everything)
+            and opened(case, other, passage) == [404, None], seen["limited"])
+    seen["open"] = after(limited=[])
+    j.check("once_it_is_opened_there_a_member_gets_it", gets("open", "member") == (everything, everything), seen["open"])
+    seen["unsaid"] = after(down=True)
+    # The owner keeps only what was already in the source for limited pages, which here is nothing: all three had been opened.
+    j.check("when_the_app_refuses_to_say_who_may_view_a_page_nobody_gets_it_and_other_documents_still_answer",
+            all(gets("unsaid", name) == ([], []) and seen["unsaid"][name]["elsewhere"] for name in ("member", "owner")), seen["unsaid"])
     role_of(case, other, was)
 
 
@@ -880,8 +951,11 @@ def refreshed(case: dict, result: dict, env: dict) -> None:
     choose = lambda every, person: j.call("PUT", f"/api/admin/knowledge/connectors/{link}/refresh", person, org=org, body={"every": every}, ok=None).status_code  # noqa: E731
     note("5", "Thistle rolls arrive by rail")
     seen = result["refreshed"] = {"unasked": [hour_later(), found("thistle")], "member": choose("1h", case["member"]) if "member" in case else None}
-    seen["on"], began = choose("1h", who), time.time()
-    seen["new"] = [hour_later(), found("thistle"), round(time.time() - began, 1)]
+    seen["on"] = choose("1h", who)
+    began = time.time()
+    note("7", "Nutmeg tins travel by road")
+    seen["new"] = [hour_later(), found("thistle"), found("nutmeg")]
+    seen["new_in_chat"] = {**from_notes(case, who, "nutmeg"), "seconds_since_written": round(time.time() - began, 1)}
     note("6", "Juniper crates leave by canal")
     j.http.post(f"{j.STUB}/_m2/pace", json={"embed": 0})  # The service that turns text into vectors stops answering.
     page = lambda: j.rows("SELECT status, coalesce((request_payload->>'_tries')::int, 0) AS tries FROM rag_ingest_jobs WHERE org_id=%s AND external_id='hubspot:note:6' ORDER BY created_at DESC LIMIT 1", org)  # noqa: E731
@@ -891,12 +965,18 @@ def refreshed(case: dict, result: dict, env: dict) -> None:
     while "WORKED processed" in python(WORKER):
         pass
     seen["after_outage"] = [found("juniper"), page()]
+    seen["before_the_change"] = from_notes(case, who, "clover")
+    began = time.time()
     note("4", "Heather bales wait at dock nine")
     seen["changed"] = [hour_later(), found("heather"), found("clover")]
+    seen["changed_in_chat"] = {**from_notes(case, who, "heather"), "seconds_since_written": round(time.time() - began, 1), "what_it_said_before": from_notes(case, who, "clover")}
     seen["same_hour"] = json.loads(python(refresh).split("TICK ")[1])
     seen["off"] = [choose("off", who), hour_later()]
     j.check("nothing_is_refreshed_until_an_admin_turns_it_on", seen["unasked"] == [[], False], seen)
-    j.check("a_new_and_a_changed_note_are_found_after_a_refresh_nobody_asked_for_by_hand", seen["new"][:2] == [["completed"], True] and seen["changed"] == [["completed"], True, False], seen)
+    j.check("a_new_and_a_changed_note_are_found_after_a_refresh_nobody_asked_for_by_hand", seen["new"] == [["completed"], True, True] and seen["changed"] == [["completed"], True, False], seen)
+    j.check("chat_answers_from_the_new_and_the_changed_note_and_how_long_that_took_is_kept", "Nutmeg tins travel by road" in seen["new_in_chat"]["said"]
+            and "Clover bales" in seen["before_the_change"]["said"] and "Heather bales wait" in seen["changed_in_chat"]["said"]
+            and "Clover bales" not in json.dumps(seen["changed_in_chat"]), seen)
     j.check("a_page_that_could_not_be_indexed_during_an_outage_is_indexed_after_it", seen["outage"] == [["completed"], False, [{"status": "running", "tries": 1}]]
             and seen["after_outage"][0] and seen["after_outage"][1][0]["status"] == "completed", seen)
     j.check("it_waits_for_its_hour_and_stops_when_turned_off", link not in str(seen["same_hour"]) and seen["off"] == [200, []], seen)
