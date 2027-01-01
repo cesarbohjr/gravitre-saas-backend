@@ -1,5 +1,6 @@
 "use client"
 
+import { useSharedAgentsLocked } from "@/lib/use-shared-agents-locked"
 import { use, useMemo, useState, useEffect, Suspense } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -54,6 +55,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
   )
   const [addOpen, setAddOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const locked = useSharedAgentsLocked()
   const [itemToDelete, setItemToDelete] = useState<{ id: string; name: string } | null>(null)
   const [mutatingId, setMutatingId] = useState<string | null>(null)
 
@@ -245,6 +247,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
                       </div>
                       <p className="mt-1 whitespace-pre-line break-words text-xs text-muted-foreground">{instruction.content}</p>
                     </div>
+                    {locked ? null : (
                     <div className="flex flex-wrap gap-2">
                       <Button
                         type="button"
@@ -270,6 +273,7 @@ function AgentKnowledgePageBody({ agentId }: { agentId: string }) {
                         Delete
                       </Button>
                     </div>
+                    )}
                   </div>
                 ))
               )}

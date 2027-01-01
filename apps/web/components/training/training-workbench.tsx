@@ -1,5 +1,6 @@
 "use client"
 
+import { SHARED_AGENTS_NOTE, useSharedAgentsLocked } from "@/lib/use-shared-agents-locked"
 import { agentDisplayName } from "@/lib/agents-roster"
 import { plainLabel } from "@/lib/display-names"
 import { useMemo, useState, useEffect, useRef } from "react"
@@ -130,6 +131,7 @@ export function TrainingWorkbench({
   const [datasetDescription, setDatasetDescription] = useState("")
   const [datasetType, setDatasetType] =
     useState<TrainingDatasetType>("examples")
+  const instructionsLocked = useSharedAgentsLocked()
   const [instructionName, setInstructionName] = useState("")
   const [instructionContent, setInstructionContent] = useState("")
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
@@ -1684,6 +1686,7 @@ export function TrainingWorkbench({
                     without waiting for a fine-tune.
                   </p>
                 </div>
+                {instructionsLocked ? <p className="text-sm text-muted-foreground">{SHARED_AGENTS_NOTE}</p> : (
                 <div className="grid grid-cols-1 gap-2 rounded-xl border border-border/50 bg-background/40 p-3">
                   <input
                     aria-label="Instruction name"
@@ -1733,6 +1736,7 @@ export function TrainingWorkbench({
                       : "Create Instruction"}
                   </Button>
                 </div>
+                )}
 
                 <div className="space-y-2">
                   <AnimatePresence initial={false}>
@@ -1781,6 +1785,7 @@ export function TrainingWorkbench({
                         <p className="mt-2 text-sm text-muted-foreground whitespace-pre-wrap">
                           {instruction.content}
                         </p>
+                        {instructionsLocked ? null : (
                         <div className="mt-3 flex gap-2">
                           <Button
                             size="sm"
@@ -1810,6 +1815,7 @@ export function TrainingWorkbench({
                             Delete
                           </Button>
                         </div>
+                        )}
                       </motion.div>
                     ))}
                   </AnimatePresence>

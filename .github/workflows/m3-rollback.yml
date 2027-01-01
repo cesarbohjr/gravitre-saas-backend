@@ -1,7 +1,8 @@
 # A release is taken back to a build that doesn't keep Staging apart from Production or know about saved events.
 # scripts/release/prepare_rollback.py closes what waits before that older server starts; this shows what happens without it, and that nothing of it runs or
 # is sent after it. Beside it, events sent to a workflow, and versions changed, restored, saved unpublished and copied between environments while they wait,
-# with custom fields read from, sent to and read back from a stand-in app, and pages followed from queued to found, and an agent made, changed and stopped. Disposable stack, no hosted service, no deployment.
+# with custom fields read from, sent to and read back from a stand-in app, and pages followed from queued to found, and an agent made, changed and stopped.
+# Also approval rules changed while a run waits, and records archived, deleted and put back in the app after they were indexed. Disposable stack, no hosted service, no deployment.
 # On the frozen M3 candidate c692a10e this workflow ran [rollback, rollback-staging]: 53042719323. That evidence stands.
 name: M3 rollback
 on:

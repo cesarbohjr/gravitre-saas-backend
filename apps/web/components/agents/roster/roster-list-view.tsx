@@ -1,5 +1,6 @@
 "use client"
 
+import { useSharedAgentsLocked } from "@/lib/use-shared-agents-locked"
 import Link from "next/link"
 import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
@@ -205,6 +206,7 @@ export function RosterListView({
   const [sel, setSel] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [rowBusy, setRowBusy] = useState<string | null>(null)
+  const locked = useSharedAgentsLocked()
 
   const counts = useMemo(() => {
     const map = new Map<AgentDepartmentId, number>()
@@ -346,7 +348,7 @@ export function RosterListView({
             <select
               id="rs-bulk-dept"
               value=""
-              disabled={busy}
+              disabled={locked || busy}
               onChange={(e) => {
                 const to = e.target.value as AgentDepartmentId
                 if (!to) return
@@ -369,7 +371,7 @@ export function RosterListView({
             <select
               id="rs-bulk-model"
               value=""
-              disabled={busy}
+              disabled={locked || busy}
               onChange={(e) => {
                 const model = e.target.value
                 if (!model) return
@@ -465,7 +467,7 @@ export function RosterListView({
                         <select
                           aria-label={`Change department for ${a.name}`}
                           value={a.department}
-                          disabled={rowBusy === a.id}
+                          disabled={locked || rowBusy === a.id}
                           onChange={(e) => void moveOne(a, e.target.value as AgentDepartmentId)}
                         >
                           {ROSTER_DEPARTMENTS.map((d) => (

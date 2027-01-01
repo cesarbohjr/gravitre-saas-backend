@@ -1,5 +1,6 @@
 "use client"
 
+import { useSharedAgentsLocked } from "@/lib/use-shared-agents-locked"
 import { useRef, useState } from "react"
 import { mutate as globalMutate } from "swr"
 import { toast } from "@/components/agents/overlays/toast"
@@ -67,6 +68,7 @@ export function AgentIdentityEditor({ agent, trigger = "button" }: AgentIdentity
   const [error, setError] = useState<string | null>(null)
   const busyRef = useRef(false)
   const busy = saving || uploading
+  const locked = useSharedAgentsLocked()
   function changeOpen(next: boolean) {
     if (busyRef.current) return
     if (next) {
@@ -176,7 +178,9 @@ export function AgentIdentityEditor({ agent, trigger = "button" }: AgentIdentity
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[460px]">
         <DialogHeader>
           <DialogTitle>Edit identity</DialogTitle>
-          <DialogDescription>Shown everywhere this agent appears.</DialogDescription>
+          <DialogDescription>
+            {locked ? "You can change the photo. Only an owner or admin can change the rest." : "Shown everywhere this agent appears."}
+          </DialogDescription>
         </DialogHeader>
 
         <IdentityPreview name={name.trim()} department={department} avatarUrl={avatarUrl} />
@@ -192,6 +196,7 @@ export function AgentIdentityEditor({ agent, trigger = "button" }: AgentIdentity
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder="Agent name"
+              disabled={locked}
             />
           </div>
 
@@ -201,6 +206,7 @@ export function AgentIdentityEditor({ agent, trigger = "button" }: AgentIdentity
             </label>
             <select
               id="agent-identity-department"
+              disabled={locked}
               value={department}
               onChange={(event) => setDepartment(event.target.value as NonNullable<Agent["department"]>)}
               className="min-h-11 w-full rounded-[10px] border border-[#e4e4df] bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#19c37d]/40 dark:border-[#2a2c29] dark:bg-[#171917]"
@@ -223,6 +229,7 @@ export function AgentIdentityEditor({ agent, trigger = "button" }: AgentIdentity
             </label>
             <textarea
               id="agent-identity-description"
+              disabled={locked}
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               rows={3}
@@ -270,7 +277,7 @@ export function AgentIdentityEditor({ agent, trigger = "button" }: AgentIdentity
           <Button variant="outline" className="min-h-11" onClick={() => changeOpen(false)} disabled={busy}>
             Cancel
           </Button>
-          <Button className="min-h-11" onClick={handleSave} disabled={busy || !name.trim()}>
+          <Button className="min-h-11" onClick={handleSave} disabled={locked || busy || !name.trim()}>
             {saving ? (
               <>
                 <LoadingIndicator size="xs" className="mr-2" />

@@ -1,5 +1,6 @@
 "use client"
 
+import { useSharedAgentsLocked } from "@/lib/use-shared-agents-locked"
 import Link from "next/link"
 import { useState } from "react"
 import { toast } from "@/components/agents/overlays/toast"
@@ -144,6 +145,7 @@ export function RosterNodeSheet({
   rawById?: Map<string, Record<string, unknown>>
   onChanged?: () => Promise<unknown> | void
 }) {
+  const locked = useSharedAgentsLocked()
   const [busy, setBusy] = useState(false)
   const byId = new Map(model.agents.map((a) => [a.id, a]))
   const goalsFor = (agentId: string) => model.goals.filter((g) => (model.goalAgents.get(g.id) ?? []).includes(agentId))
@@ -183,7 +185,7 @@ export function RosterNodeSheet({
             successRateDisplay={inspector.stats.successRate}
             onStart={(a) => act(`${a.name} is active`, () => agentsApi.start(a.id))}
             onStop={(a) => act(`${a.name} is paused`, () => agentsApi.stop(a.id))}
-            onDepartmentChange={(id, department) =>
+            onDepartmentChange={locked ? undefined : (id, department) =>
               void act(`${agent.name} moved to ${department}`, () => agentsApi.update(id, { department }))
             }
           />

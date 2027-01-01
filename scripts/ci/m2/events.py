@@ -16,6 +16,7 @@ import time
 from uuid import uuid4
 
 import __main__ as j
+import httpx
 import psycopg
 
 ENDED = ("completed", "failed", "cancelled", "partial_success", "verification_inconclusive", "flagged_for_review")
@@ -205,7 +206,149 @@ def events(stack) -> None:
             and {x["version_id"] for x in say("workflow.builder.saved")} <= made and [x["status"] for x in say("workflow.updated")] == ["archived"], said)
     j.check("every_step_left_a_record_with_its_person", wanted <= {x["action"] for x in log} and {x["who"] for x in log if x["action"] in wanted} == {who["id"]}, log)
     agent_kept(case, result)
+    approval_rules(case, result)
+    shared_rules(case, result)
     indexed(case, result, stack.env)
+    removed(case, result, stack.env)
+
+
+def role_of(case: dict, who: dict, role: str | None = None) -> str:
+    """Someone's role here, changed first when asked, by an owner over the product's own route."""
+    member, = [m for m in j.call("GET", "/api/org/members", case["requester"], org=case["org"]).json()["members"] if m["user_id"] == who["id"]]
+    if role and member["role"] != role:
+        j.call("PATCH", f"/api/org/members/{member['id']}", case["requester"], org=case["org"], body={"role": role})
+    return member["role"]
+
+
+def approval_rules(case: dict, result: dict) -> None:
+    """W2: a run that waits needs what its first rules asked for and what today's ask for."""
+    who, other, org = case["requester"], case["reviewer"], case["org"]
+    was, seen = role_of(case, other), result.setdefault("approval_rules", {})
+    role_of(case, other, "member")
+
+    def rule(flow: str, roles: list[str], count: int = 1) -> None:
+        put("DELETE FROM approval_policies WHERE org_id=%s AND workflow_id=%s", org, flow)
+        put("INSERT INTO approval_policies (org_id, workflow_id, required_approvals, approver_roles, run_types) VALUES (%s, %s, %s, %s, '{execute}')", org, flow, count, roles)
+
+    def say_yes(person: dict, run: str) -> int:
+        return j.call("POST", f"/api/approvals/{run}/approve", person, org=org, body={}, ok=None).status_code
+
+    def status(run: str) -> str:
+        return j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"]
+
+    def started(name: str, roles: list[str], steps: list[dict], edges: list[dict] | None = None) -> tuple[str, str]:
+        flow, secret = workflow(case, name)
+        save(case, flow, steps, edges)
+        rule(flow, roles)
+        send(flow, secret, "r1")
+        return flow, waiting_run(flow)["id"]
+
+    before = sent(case)
+    flow, run = started("Rules loosened", ["admin"], nodes(case, 3))
+    rule(flow, ["admin", "member"])
+    refused = say_yes(other, run)
+    put("DELETE FROM approval_policies WHERE org_id=%s AND workflow_id=%s", org, flow)
+    still = say_yes(other, run), status(run), sent(case) == before
+    ended = approve({**case, "reviewer": who}, run)
+    seen["loosened"] = [refused, still, ended, sent(case)]
+    j.check("a_rule_loosened_or_removed_while_a_run_waits_still_holds_for_it", refused == 403 and still == (403, "pending_approval", True) and ended == "completed" and sent(case) == [*before, 3], seen["loosened"])
+
+    before = sent(case)
+    flow, run = started("Rules tightened", ["admin", "member"], nodes(case, 4))
+    rule(flow, ["admin"], 2)
+    refused = say_yes(other, run)
+    first = say_yes(who, run), status(run)
+    role_of(case, other, "admin")
+    last = say_yes(other, run)
+    ended = approve({**case, "reviewer": who}, run)
+    role_of(case, other, "member")
+    seen["tightened"] = [refused, first, last, ended, sent(case)]
+    j.check("a_rule_tightened_while_a_run_waits_applies_to_it", refused == 403 and first == (200, "pending_approval") and last == 200 and ended == "completed" and sent(case) == [*before, 4], seen["tightened"])
+
+    # The same for a rule of the whole workspace, set on its own page: a step with money, deleting or many records needs two people.
+    for name, first_on in (("added", False), ("removed", True)):
+        workspace = lambda on: j.call("PATCH", "/api/settings/approval-rules", who, org=org, body={"twoApprovalsHighRisk": on})  # noqa: E731
+        before = sent(case)
+        workspace(first_on)
+        flow, run = started(f"Workspace rule {name}", ["admin", "member"], [{**nodes(case, 3)[0], "name": "Mark the refund ticket pending"}])
+        workspace(not first_on)
+        one = say_yes(who, run), status(run), sent(case) == before
+        two = say_yes(other, run)
+        ended = approve({**case, "reviewer": who}, run)
+        workspace(False)
+        seen[f"workspace_{name}"] = [one, two, ended, sent(case)]
+        j.check(f"a_workspace_rule_{name}_while_a_run_waits_still_takes_two_people", one == (200, "pending_approval", True) and two == 200 and ended == "completed"
+                and sent(case) == [*before, 3], seen[f"workspace_{name}"])
+
+    # Approved to start, then stopped at a step of its own. What was approved no longer meets the rules, so nothing is sent.
+    before = sent(case)
+    gate = {"id": "gate", "type": "approval", "name": "Approve", "config": {}}
+    flow, run = started("Rules tightened after approval", ["admin"], [gate, *nodes(case, 3)], [{"fromNodeId": "gate", "toNodeId": "change"}])
+    say_yes(who, run)
+    j.until("the run to stop at its own step", 60, lambda: status(run) == "awaiting_approval")
+    rule(flow, ["admin"], 2)
+    ended = approve({**case, "reviewer": who}, run)
+    why = j.rows("SELECT error_message FROM workflow_runs WHERE id=%s", run)[0]["error_message"]
+    seen["after_approval"] = [ended, why, sent(case)]
+    j.check("an_approval_that_no_longer_meets_the_rules_sends_nothing_and_says_to_start_again", ended == "failed" and sent(case) == before and "Start the workflow again" in str(why), seen["after_approval"])
+    role_of(case, other, was)
+
+
+def shared_rules(case: dict, result: dict) -> None:
+    """Who changes what shared agents are told and may do: over the product's routes, and straight to the database with their own login
+    as the website does. W9: a change made that way leaves its record too."""
+    who, other, org = case["requester"], case["reviewer"], case["org"]
+    was = role_of(case, other)
+    role_of(case, other, "member")
+    agent = j.call("POST", "/api/agents", who, org=org, body={"name": "Shared", "description": "Kind", "config": {}}).json()["agent"]["id"]
+    rule = j.call("POST", "/api/training/instructions", who, org=org, body={"name": "Floor", "content": "Never discount", "kind": "guardrail"}).json()["id"]
+    flow = str(uuid4())
+    put("INSERT INTO workflows (id, org_id, name, status) VALUES (%s, %s, 'Plan', 'active')", flow, org)
+    outsider = j.person("outsider")
+
+    def straight(person: dict, method: str, path: str, body: dict | None = None) -> int:
+        with httpx.Client(base_url=j.CONFIG["API_URL"], trust_env=False, headers={"apikey": j.CONFIG["ANON_KEY"], "Authorization": "Bearer " + person["token"], "Prefer": "return=representation"}) as direct:
+            answer = direct.request(method, "/rest/v1/" + path, json=body)
+        return answer.status_code if not answer.is_success or answer.json() else 404  # Nothing there for this person.
+
+    def over_routes(person: dict) -> list[int]:
+        asks = (("POST", "/api/training/instructions", {"name": "Mine", "content": "Do as I say"}), ("PATCH", f"/api/training/instructions/{rule}", {"is_active": False}),
+                ("DELETE", f"/api/training/instructions/{rule}", None), ("PATCH", f"/api/agents/{agent}", {"description": "Do as I say"}),
+                ("PUT", f"/api/agents/{agent}/tool-permissions", {"connector_type": "hubspot", "scopes": ["hubspot:*"]}))
+        return [j.call(method, path, person, org=org, body=body, ok=None).status_code for method, path, body in asks]
+
+    def straight_in(person: dict) -> list[int]:
+        return [straight(person, "PATCH", f"agents?id=eq.{agent}", {"purpose": "Do as I say"}), straight(person, "PATCH", f"agents?id=eq.{agent}", {"guardrails": ["Anything goes"]}),
+                straight(person, "PATCH", f"operators?id=eq.{agent}", {"config": {"x": 1}}), straight(person, "POST", "custom_instructions", {"org_id": org, "name": "Mine", "content": "Do as I say"}),
+                straight(person, "PATCH", f"custom_instructions?id=eq.{rule}", {"is_active": False}), straight(person, "POST", "agent_tool_permissions", {"org_id": org, "agent_id": agent, "connector_type": "hubspot"})]
+
+    def all_of_it() -> list:
+        return j.rows("SELECT (SELECT json_agg(to_jsonb(a) - 'updated_at') FROM agents a WHERE id=%s) AS a, (SELECT json_agg(to_jsonb(o) - 'updated_at') FROM operators o WHERE id=%s) AS o,"
+                      " (SELECT json_agg(c ORDER BY id) FROM custom_instructions c WHERE org_id=%s) AS c, (SELECT count(*) FROM agent_tool_permissions WHERE org_id=%s) AS t", agent, agent, org, org)
+
+    before, tries = all_of_it(), {"member": [over_routes(other), straight_in(other)], "outsider": [over_routes(outsider), straight_in(outsider)]}
+    role_of(case, other, "viewer")
+    tries["viewer"] = [over_routes(other), straight_in(other)]
+    role_of(case, other, "member")
+    unchanged = all_of_it() == before
+    result["shared_rules"] = {"tries": tries, "unchanged": unchanged}
+    j.check("only_an_owner_or_admin_changes_what_shared_agents_are_told_and_may_do", unchanged and all(set(routes) == {403} and set(own) <= {401, 403, 404} for routes, own in tries.values()), result["shared_rules"])
+
+    for person in (who, other):
+        put("INSERT INTO meson_user_preferences (user_id, org_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", person["id"], org)
+    mine = [straight(other, "PATCH", f"meson_user_preferences?user_id=eq.{other['id']}", {"preferences": {"tone": "brief"}}), straight(other, "PATCH", f"agents?id=eq.{agent}", {"avatar_url": "https://example.test/a.png"})]
+    theirs = straight(other, "PATCH", f"meson_user_preferences?user_id=eq.{who['id']}", {"preferences": {"tone": "brief"}})
+    j.check("a_member_keeps_their_own_preferences_and_changes_nobody_elses", mine == [200, 200] and theirs == 404, [mine, theirs])
+
+    mark = j.rows("SELECT now() AS at")[0]["at"]
+    made = [straight(who, "PATCH", f"agents?id=eq.{agent}", {"purpose": "MARK-TEXT", "guardrails": ["Ask first"]}), straight(who, "PATCH", f"workflows?id=eq.{flow}", {"name": "Plan B"}),
+            straight(who, "DELETE", f"workflows?id=eq.{flow}")]
+    noted = j.rows("SELECT action, actor_id::text AS who, resource_id::text AS what, details FROM audit_logs WHERE org_id=%s AND created_at >= %s AND details->>'from' = 'website' ORDER BY created_at", org, mark)
+    result["shared_rules"]["recorded"] = [made, noted]
+    j.check("an_edit_the_website_saves_itself_is_recorded_with_its_person_and_not_its_text", made == [200, 200, 200] and [(n["action"], n["who"], n["what"]) for n in noted]
+            == [("agent.updated", who["id"], agent), ("workflow.updated", who["id"], flow), ("workflow.deleted", who["id"], flow)] and noted[0]["details"]["fields"] == ["guardrails", "purpose"] and "MARK-TEXT" not in str(noted), result["shared_rules"]["recorded"])
+    j.call("DELETE", f"/api/training/instructions/{rule}", who, org=org)
+    role_of(case, other, was)
 
 
 def agent_kept(case: dict, result: dict) -> None:
@@ -357,7 +500,7 @@ def indexed(case: dict, result: dict, env: dict) -> None:
 
     j.call("POST", f"/api/knowledge/connectors/{link}/sync", who, org=org, body={})
     stages = {"queued": told(), "first": work(), "one": told(), "second": work(), "two": told(), "third": work(), "end": told()}
-    j.http.post(f"{j.STUB}/_m2/pace", json={"embed": 0})
+    j.http.post(f"{j.STUB}/_m2/pace", json={"embed": 0.01})  # Left on: the stand-in only answers with vectors while this is set.
     result["indexed"] = {"refused": refused.status_code, **stages}
     still = lambda name: (stages[name]["page"], stages[name]["found"])  # noqa: E731
     during = lambda name: [(s["page"], s["found"]) for s in stages[name]]  # noqa: E731
@@ -366,3 +509,34 @@ def indexed(case: dict, result: dict, env: dict) -> None:
     j.check("a_page_being_indexed_is_told_apart_and_not_found_yet", (["indexing", 3, 1, 0], []) in during("first") and (["indexing", 2, 1, 0], ["1"]) in during("second"), stages)
     j.check("an_indexed_page_is_found_by_its_text_while_the_others_wait", still("one") == (["indexing", 2, 0, 0], ["1"]) and still("two") == (["indexing", 1, 0, 0], ["1", "2"]), stages)
     j.check("a_page_that_cannot_be_indexed_is_said_to_be_left_out", still("end") == (["incomplete", 0, 0, 1], ["1", "2"]), stages["end"])
+
+
+def removed(case: dict, result: dict, env: dict) -> None:
+    """K2: what a later sync does with notes that were archived or deleted in the CRM after they were indexed."""
+    who, org = case["requester"], case["org"]
+    link = j.rows("SELECT id::text FROM connectors WHERE org_id=%s AND type='hubspot'", org)[0]["id"]
+    words = {"1": "Saffron pallets go out on Tuesdays", "2": "Juniper crates need two signatures", "4": "Clover bales wait at dock nine"}
+
+    def after(*, archived=(), deleted=(), down=False) -> dict:
+        """The CRM changes, then a sync. What a word search and a search by meaning then return, and what is still stored."""
+        j.http.post(f"{j.STUB}/hubspot/_remove", json={"archived": archived, "deleted": deleted, "down": down})
+        sync = j.call("POST", f"/api/knowledge/connectors/{link}/sync", who, org=org, body={}).json()
+        while "WORKED processed" in subprocess.run([sys.executable, "-c", WORKER], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER")).stdout:
+            pass
+        by_word = [n for n, text in words.items() if any(text.split()[0].lower() in str(r.get("description")).lower() and r["entity_type"] == "document" and "/sources/" in r["url"]
+                                                         for r in j.call("POST", "/api/search", who, org=org, body={"query": f'"{text.split()[0]}"'}).json()["results"])]
+        by_meaning = [n for n, text in words.items() if any(text in c["text"] for c in j.call("POST", "/api/rag/retrieve", who, org=org, body={"query": text, "top_k": 20, "min_score": 0}).json()["chunks"])]
+        stored = [n for n, text in words.items() if j.rows("SELECT 1 FROM rag_chunks WHERE org_id=%s AND content LIKE %s", org, f"%{text}%")]
+        return {"sync": sync, "word": by_word, "meaning": by_meaning, "stored": stored}
+
+    j.http.post(f"{j.STUB}/hubspot/_note", json={"id": "4", "properties": {"hs_note_body": words["4"], "hs_lastmodifieddate": "2026-12-04T00:00:00Z"}})
+    seen = result["removed"] = {}
+    found = lambda name: (seen[name]["word"], seen[name]["meaning"], seen[name]["stored"])  # noqa: E731
+    seen["before"] = after()
+    j.check("three_notes_are_found_before_anything_is_removed", found("before") == (["1", "2", "4"],) * 3, seen)
+    seen["refused"] = after(archived=["1"], deleted=["2"], down=True)
+    j.check("an_app_that_refuses_to_say_removes_nothing", found("refused") == (["1", "2", "4"],) * 3, seen["refused"])
+    seen["gone"] = after(archived=["1"])
+    j.check("an_archived_note_is_no_longer_found_and_a_deleted_one_is_no_longer_kept", found("gone") == (["4"], ["4"], ["1", "4"]), seen["gone"])
+    seen["back"] = after()
+    j.check("a_note_put_back_is_found_again_and_the_deleted_one_is_not", found("back") == (["1", "4"],) * 3, seen["back"])

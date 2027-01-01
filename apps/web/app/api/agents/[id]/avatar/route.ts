@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseRouteClient, resolveOrgId } from "@/lib/supabase/server"
-import { syncOperatorMirror } from "@/lib/agent-operator-mirror"
+import { agentWriteRefused, syncOperatorEdit } from "@/lib/agent-operator-mirror"
 import { isAgentAvatarColorId, isAgentIconId } from "@/lib/agent-identity"
 
 interface RouteParams {
@@ -49,14 +49,21 @@ async function updateAvatarUrl(
     .single()
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    const refused = agentWriteRefused(error)
+    return NextResponse.json(refused.body, { status: refused.status })
   }
   if (!data) {
     return NextResponse.json({ error: "Agent not found" }, { status: 404 })
   }
 
   const { data: userData } = await supabase.auth.getUser()
-  await syncOperatorMirror(supabase, orgId, data as Record<string, unknown>, userData.user?.id ?? null)
+  await syncOperatorEdit(
+    supabase as unknown as Parameters<typeof syncOperatorEdit>[0],
+    orgId,
+    data as Record<string, unknown>,
+    { avatar_url: avatarUrl },
+    userData.user?.id ?? null,
+  )
 
   return NextResponse.json({
     agent: mapAgentRow(data as Record<string, unknown>),

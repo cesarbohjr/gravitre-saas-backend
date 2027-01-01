@@ -209,7 +209,9 @@ class Stack:
                # So a source with connection details can be saved; a key of this run's own.
                **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("launch", "servers") else {}),
                **({"CONNECTOR_SECRETS_ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("events", "rollback-staging") else {}),  # So a webhook can have its secret.
-               **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic"} if sys.argv[1] == "events" else {}),
+               **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic",
+                   # Off and on trial by default. On here only, to see a deletion in the app reach search.
+                   "SOURCE_DELETION_PROPAGATION_ENABLED": "true", "SOURCE_PURGE_DRY_RUN": "false"} if sys.argv[1] == "events" else {}),
                # So an operator's notice comes in seconds. No address is set, so nothing is emailed.
                **({"OPERATOR_ALERT_INTERVAL_SECONDS": "5"} if sys.argv[1] == "servers" else {}),
                "TIKTOKEN_CACHE_DIR": os.environ.get("TIKTOKEN_CACHE_DIR", ""),
@@ -1423,6 +1425,7 @@ def waiting_goal(label: str) -> dict:
 def approve_and_read(label: str, case: dict, *, meanwhile=None, once_ended=None) -> dict:
     """The reviewer approves the waiting run in Web. Once it ends, everything Core stored and all three surfaces are read."""
     run, before = case["run"], len(writes_of(case))
+    asked = len(http.get(f"{STUB}/_m2/state").json()["asked"])  # Before it: the page and the approval read the ticket too.
     page = browser(case, "approve", run, background=True)
     if meanwhile:
         meanwhile()
@@ -1438,7 +1441,7 @@ def approve_and_read(label: str, case: dict, *, meanwhile=None, once_ended=None)
         raise
     if page.wait(300):
         raise SystemExit(f"FIRST_BREAK: browser approve failed ({label})")
-    seen: dict = {"ids": {k: case[k] for k in ("goal", "revision", "org", "run")}, "ended": ended,
+    seen: dict = {"ids": {k: case[k] for k in ("goal", "revision", "org", "run")}, "ended": ended, "asked": asked,
                   "web_approval": json.loads((OUT / "web-approve.json").read_text()),
                   "provider": http.get(f"{STUB}/_m2/state").json()["fault"]}
     if once_ended:
@@ -1551,8 +1554,15 @@ def timeout(stack: Stack) -> None:
         check(f"the_source_did_not_prove_it_{label}", recon["state"] == "unknown" and recon["detail"] == why, recon)
         says(label, seen, UNCONFIRMED)
 
+    def sent_once_after_the_sweep(label: str, seen: dict) -> None:
+        """The recovery sweep has had a full interval. The app keeps every request it got, applied or not."""
+        time.sleep(max(0, seen["ended"]["completed_at"] + RECOVERY_INTERVAL_S + 10 - time.time()))
+        asked = [p["method"] for p in http.get(f"{STUB}/_m2/state").json()["asked"][seen["asked"]:]]
+        check(f"the_app_was_asked_for_it_once_{label}", asked.count("PUT") == 1, asked)
+
     # The write did land, but nothing ties the ticket's new status to it: unconfirmed too, and not sent again.
     unconfirmed("applied", applied, 4, "change_not_attributable", sent=1)
+    sent_once_after_the_sweep("applied", applied)
 
     case = waiting_goal("not_applied")
     fault("silent")
@@ -1560,6 +1570,7 @@ def timeout(stack: Stack) -> None:
     unconfirmed("not_applied", seen, 2, "record_field_mismatch_not_authoritative")
     # The recovery sweep has had a full interval by now or gets one: it must not send the write either.
     time.sleep(max(0, seen["ended"]["completed_at"] + RECOVERY_INTERVAL_S + 10 - time.time()))
+    sent_once_after_the_sweep("not_applied", seen)
     check("nothing_retries_it_later", not writes_of(case) and fixture()["ticket"]["ticket"]["status"] == 2
           and [r["status"] for r in receipts_of(case)] == ["uncertain"] and len(runs_of(case)) == 1, [writes_of(case), receipts_of(case)])
 
@@ -1572,8 +1583,9 @@ def timeout(stack: Stack) -> None:
         time.sleep(3)  # Seconds after the write, as if it were this run's own.
         http.post(f"{NANGO}/_fixture/mutate", json={"ticket": {"status": 4, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}})
 
-    unconfirmed("someone_else", approve_and_read("someone_else", case, meanwhile=someone_else), 4, "change_not_attributable")
-    time.sleep(RECOVERY_INTERVAL_S + 10)
+    seen = approve_and_read("someone_else", case, meanwhile=someone_else)
+    unconfirmed("someone_else", seen, 4, "change_not_attributable")
+    sent_once_after_the_sweep("someone_else", seen)
     check("the_run_never_earns_their_change", not writes_of(case) and [(r["status"], r["settlement"]) for r in receipts_of(case)] == [("uncertain", None)],
           receipts_of(case))
 
@@ -1592,6 +1604,38 @@ def timeout(stack: Stack) -> None:
     check("the_run_page_names_the_step_that_failed", all(
         re.search(r"3 of 4 steps finished\. “[^”]+” failed, and the run carried on without it\.", text)
         and not re.search(r"All 4 steps finished|every step finished", text, re.I) for text in shown.values()), shown)
+    unanswered_by_hand()
+
+
+def unanswered_by_hand() -> None:
+    """W6 of the benchmark in docs/delivery/m1-gap-ledger.md: a workflow's own change that the app never answered, and a person who tries
+    to have it made again."""
+    reset_ticket()
+    case = saved_goal()
+    who, org = case["requester"], case["org"]
+    workflow = call("POST", "/api/workflows", who, org=org, body={"name": WORKFLOW, "description": "Synthetic"}).json()["id"]
+    call("PUT", f"/api/workflows/{workflow}/builder", who, org=org, body={"edges": [], "nodes": [{"id": "close", "type": "connector", "name": "Mark the ticket resolved", "config": {
+        "action": WRITE, "connector_id": case["connector"], "params": {"ticket_id": 4242, "status": 4}}}]})
+    for mode, ticket in (("applied_then_silent", 4), ("silent", 2)):
+        reset_ticket()
+        run, before = workflow_run(case, workflow), len(writes_of(case))
+        fault(mode)
+        approved_in_web(case, run)
+        seen = EVIDENCE[f"by_hand_{mode}"] = {"run": run, **run_state(case, run, before)}
+        check(f"a_workflows_unanswered_change_is_not_called_made_{mode}", seen["status"] == "verification_inconclusive" and seen["ticket"] == ticket and seen["receipts"] == [("uncertain", True)]
+              and [s["error_code"] for s in seen["steps"]] == ["outcome_uncertain"], seen)
+        seen["web"] = browser(case, "run", run)
+        # Asked for again while the app still doesn't answer changes, so that a second one couldn't hide as a change it made.
+        step = call("POST", f"/api/runs/{run}/steps/{seen['steps'][0]['id']}/retry", who, org=org, body={}, ok=None)
+        again = call("POST", f"/api/runs/{run}/retry", who, org=org, body={}, ok=None)
+        time.sleep(RECOVERY_INTERVAL_S + 10)
+        asked = [p["method"] for p in http.get(f"{STUB}/_m2/state").json()["fault"]["seen"]]
+        seen["retried"] = {"step": [step.status_code, step.text[:300]], "run": [again.status_code, again.text[:300]], "asked": asked, **run_state(case, run, before)}
+        save()
+        check(f"a_person_cant_have_it_sent_twice_{mode}", step.status_code == 400 and "could create a duplicate" in step.text and again.status_code == 409
+              and asked.count("PUT") == 1 and seen["retried"]["receipts"] == [("uncertain", True)] and seen["retried"]["ticket"] == ticket
+              and len(rows("SELECT 1 FROM workflow_runs WHERE workflow_id=%s AND created_at >= (SELECT created_at FROM workflow_runs WHERE id=%s)", workflow, run)) == 1, seen["retried"])
+    fault(None)
 
 
 CHANGE_MADE = ("The run was cancelled, but its change had already been made in the connected app. "

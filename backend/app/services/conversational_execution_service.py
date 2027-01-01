@@ -1,6 +1,7 @@
 """Post-dialogue task execution for universal and per-agent chat surfaces."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, replace
@@ -19,6 +20,8 @@ from app.services.entity_link_service import (
 from app.core.safe_dict import safe_normalize_stored_dict
 
 logger = get_logger(__name__)
+
+SHARED_AGENT_REFUSAL = "Only an owner or admin can create a shared agent. Ask one of them to add it."
 
 # Pending-task states that mean this confirmation was already acted on.
 _ALREADY_RUN_STATUSES = frozenset({"executing", "executed", "verifying", "completed"})
@@ -585,9 +588,15 @@ class ConversationalExecutionService:
         )
         if not task_type:
             return None
-
         pending_early = task_state.get("pending_task") if isinstance(task_state.get("pending_task"), dict) else {}
         pending_status = str(pending_early.get("status") or "")
+        if (task_type == "create_agent" and pending_status not in {"executing", "verifying"} and not self.is_decline(message)
+                and not await self._may_change_shared_agents(client, org_id, user_id)):
+            if pending_early.get("type") == "create_agent":  # Asked before their role changed. Kept, it would answer everything they say next.
+                await self._state.update_task_state(conversation_id, org_id, {"pending_task": None, "clarified_params": {}}, client=client)
+                task_state = await self._state.get_task_state(conversation_id, org_id, client=client)
+            return {"stop_pipeline": True, "dialogue_mode": "answer", "task_state": task_state, "message": SHARED_AGENT_REFUSAL}
+
         if pending_early.get("type") == task_type and pending_status in {"executing", "verifying"} and not self.is_confirmation(message):
             # Work that is running, or may have run, is never offered again: its record would be lost.
             from app.services.react_write_gate import same_work
@@ -1214,10 +1223,20 @@ class ConversationalExecutionService:
             )
 
         if result.outcome_verified or (
-                not result.success and result.error_code not in {"OUTCOME_UNCERTAIN", "goal_run_rejected"}):
+                not result.success and result.error_code not in {"OUTCOME_UNCERTAIN", "goal_run_rejected", "AGENT_NOT_ALLOWED"}):
             # A person's "no" is a decision, not a failed execution to learn from.
             await self._record_learning_outcome(org_id, user_id, result, classification)
         return result
+
+    @staticmethod
+    async def _may_change_shared_agents(client: Any, org_id: str, user_id: str) -> bool:
+        from app.auth.dependencies import may_change_shared_agents
+
+        try:
+            return await asyncio.to_thread(may_change_shared_agents, client, org_id, user_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("shared_agent_role_unreadable org_id=%s error=%s", org_id, type(exc).__name__)
+            return False
 
     async def _create_agent(
         self,
@@ -1234,6 +1253,9 @@ class ConversationalExecutionService:
         name = str(clarified.get("agent_name") or "New Agent").strip()[:120]
         purpose = str(clarified.get("agent_purpose") or "").strip()
         invoke_action = "assistant.create_agent"
+        if not await self._may_change_shared_agents(client, org_id, user_id):  # Their role may have changed since they were asked.
+            return ExecutionResult(success=False, entity_type="agent", entity_id="", title="Agent not created",
+                                   body=SHARED_AGENT_REFUSAL, error_code="AGENT_NOT_ALLOWED")
         write_audit_event(
             client,
             org_id=org_id,

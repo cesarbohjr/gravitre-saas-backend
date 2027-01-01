@@ -13,7 +13,7 @@ import {
   personalityFromAvatarColor,
   type AgentAvatarColorId,
 } from "@/lib/agent-identity"
-import { syncOperatorMirror } from "@/lib/agent-operator-mirror"
+import { agentWriteRefused, syncOperatorEdit } from "@/lib/agent-operator-mirror"
 import {
   guardrailLimitsConfigFromBody,
   readGuardrailLimitsFromConfig,
@@ -394,14 +394,16 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     .single()
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    const refused = agentWriteRefused(error)
+    return NextResponse.json(refused.body, { status: refused.status })
   }
 
   const { data: userData } = await supabase.auth.getUser()
-  await syncOperatorMirror(
-    supabase,
+  await syncOperatorEdit(
+    supabase as unknown as Parameters<typeof syncOperatorEdit>[0],
     orgId,
     data as Record<string, unknown>,
+    updatePayload,
     userData.user?.id ?? null,
   )
 

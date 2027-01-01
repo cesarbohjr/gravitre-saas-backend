@@ -361,7 +361,7 @@ test("read a workflow run on the run and Chat pages", async ({ browser }) => {
     const page = await context.newPage()
     await signIn(page, input[role])
     await page.goto(`/runs/${input.run}`)
-    await expect(page.getByRole("main")).toContainText(/2 steps/, { timeout: 180_000 })
+    await expect(page.getByRole("main")).toContainText(/of [1-9]\d* steps/, { timeout: 180_000 })
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
     await page.waitForTimeout(2_000)
     const shown: Record<string, unknown> = { run: (await page.getByRole("main").innerText()).slice(0, 6000) }

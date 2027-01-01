@@ -18,7 +18,7 @@ import {
   type AgentAvatarColorId,
   type AgentIconId,
 } from "@/lib/agent-identity"
-import { syncOperatorMirror } from "@/lib/agent-operator-mirror"
+import { agentWriteRefused, syncOperatorMirror } from "@/lib/agent-operator-mirror"
 import {
   guardrailLimitsConfigFromBody,
   readGuardrailLimitsFromConfig,
@@ -525,7 +525,8 @@ export async function POST(request: NextRequest) {
     const { data, error } = await supabase.from("agents").insert(insertPayload).select("*").single()
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 })
+      const refused = agentWriteRefused(error)
+      return NextResponse.json(refused.body, { status: refused.status })
     }
 
     await syncOperatorMirror(

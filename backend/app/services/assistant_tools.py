@@ -702,6 +702,7 @@ def tool_create_agent(
     name: str | None = None,
     purpose: str | None = None,
 ) -> dict[str, Any]:
+    from app.auth.dependencies import may_change_shared_agents
     from app.operators.repository import create_operator
     from app.services.entity_link_service import build_entity_url
     from app.workflows.audit import write_audit_event
@@ -710,6 +711,8 @@ def tool_create_agent(
     agent_purpose = (purpose or query or "").strip()[:500] or None
     try:
         client = get_supabase_client(settings)
+        if not user_id or not may_change_shared_agents(client, org_id, user_id):
+            return {"error": "Only an owner or admin can create a shared agent. Ask one of them to add it."}
         write_audit_event(
             client,
             org_id=org_id,

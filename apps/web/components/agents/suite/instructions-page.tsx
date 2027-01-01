@@ -2,6 +2,7 @@
 
 // Agents > Instructions ("Gravitre Agents" design): guidance and guardrails for one
 // agent, a department or the whole team, on /api/training/instructions.
+import { SHARED_AGENTS_NOTE, useSharedAgentsLocked } from "@/lib/use-shared-agents-locked"
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -108,6 +109,7 @@ export function InstructionsPage() {
   const { summonWorkspace, pageContext } = useGravitreAIWorkspace()
   const formRef = useRef<HTMLElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
+  const locked = useSharedAgentsLocked()
   const [orgReady, setOrgReady] = useState(false)
   const [orgError, setOrgError] = useState<string | null>(null)
   const [orgAttempt, setOrgAttempt] = useState(0)
@@ -441,6 +443,12 @@ export function InstructionsPage() {
         ) : null}
 
         <div className="in-row">
+          {locked ? (
+          <section aria-labelledby="new-heading" className="as-panel in-form">
+            <h2 id="new-heading">Instructions are read-only for you</h2>
+            <p>{SHARED_AGENTS_NOTE} The ones in force are listed below.</p>
+          </section>
+          ) : (
           <section ref={formRef} aria-labelledby="new-heading" className="as-panel in-form" style={{ scrollMarginTop: 80 }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <h2 id="new-heading">New instruction</h2>
@@ -589,6 +597,7 @@ export function InstructionsPage() {
               {summary}
             </p>
           </section>
+          )}
 
           <aside aria-labelledby="stack-heading" className="as-dark in-stack">
             <span className="eb">Rule order</span>
@@ -636,9 +645,11 @@ export function InstructionsPage() {
                 </div>
                 <b>{t.name}</b>
                 <p>{t.text}</p>
-                <button type="button" className="gv-btn outline sm" onClick={() => applyTemplate(t)}>
-                  Use template
-                </button>
+                {locked ? null : (
+                  <button type="button" className="gv-btn outline sm" onClick={() => applyTemplate(t)}>
+                    Use template
+                  </button>
+                )}
               </article>
             ))}
           </div>
@@ -724,11 +735,12 @@ export function InstructionsPage() {
                         data-compact-control
                         aria-checked={i.is_active}
                         aria-label={`${i.is_active ? "Switch off" : "Switch on"} ${i.name}`}
-                        disabled={busyId === i.id}
+                        disabled={locked || busyId === i.id}
                         onClick={() => void toggle(i)}
                       >
                         <span className="k" />
                       </button>
+                      {locked ? null : (
                       <button
                         type="button"
                         className="gv-btn plain sm"
@@ -738,6 +750,7 @@ export function InstructionsPage() {
                       >
                         Delete
                       </button>
+                      )}
                     </div>
                   </li>
                 )

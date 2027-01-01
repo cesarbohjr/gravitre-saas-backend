@@ -51,7 +51,7 @@ APPS: list[dict] = []
 # A HubSpot account: the fields its deals have, its one deal, each change that was sent to it, and its notes.
 CRM: dict = {"fields": [{"name": "amount", "label": "Amount", "type": "number", "fieldType": "number", "hubspotDefined": True},
                         {"name": "deal_age", "label": "Deal age", "type": "number", "calculated": True, "hubspotDefined": False}],
-             "deal": {"amount": "100", "deal_age": "4"}, "sent": [], "notes": []}
+             "deal": {"amount": "100", "deal_age": "4"}, "sent": [], "notes": [], "down": False}
 
 
 def about(messages: list) -> str:
@@ -184,7 +184,7 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {"text": words.pop(0)}) if words else self.reply(404, {})
         if url.path == "/_m2/state":
             return self.reply(200, {"held": HOLD["engaged"].is_set(), "reading": HOLD["reading"].is_set(), "writes": len(STATE.writes), "applied_at": TIMES,
-                                    "fault": {"mode": FAULT["mode"], "seen": FAULT["seen"]},
+                                    "asked": ASKED, "fault": {"mode": FAULT["mode"], "seen": FAULT["seen"]},
                                     "model": MODEL, "apps": APPS, "pace": PACE})
         if url.path == "/hubspot/_state":
             return self.reply(200, CRM)
@@ -193,6 +193,16 @@ class Model(BaseHTTPRequestHandler):
         if url.path == "/hubspot/crm/v3/objects/deals/77":  # As the real one does, it returns only the fields asked for.
             asked = parse_qs(url.query).get("properties", [""])[0].split(",")
             return self.reply(200, {"id": "77", "properties": {name: CRM["deal"].get(name) for name in asked if name in {f["name"] for f in CRM["fields"]}}})
+        if kind := re.fullmatch(r"/hubspot/crm/v3/objects/(notes|emails)(?:/(\w+))?", url.path):
+            # As the real one does: an archived record is only shown to who asks for archived ones, and a deleted one to nobody.
+            if CRM["down"]:
+                return self.reply(403, {"category": "MISSING_SCOPES"})
+            archived = parse_qs(url.query).get("archived") == ["true"]
+            shown = [n for n in CRM["notes"] if kind[1] == "notes" and bool(n.get("archived")) is archived]
+            if not kind[2]:
+                return self.reply(200, {"results": shown})
+            one = next((n for n in shown if n["id"] == kind[2]), None)
+            return self.reply(200, one) if one else self.reply(404, {"category": "OBJECT_NOT_FOUND"})
         return self.reply(404, {})
 
     def do_PATCH(self):  # noqa: N802
@@ -213,8 +223,12 @@ class Model(BaseHTTPRequestHandler):
         if self.path == "/hubspot/_note":  # Someone writes a note, or changes one.
             CRM["notes"] = [n for n in CRM["notes"] if n["id"] != body["id"]] + [body]
             return self.reply(200, {})
+        if self.path == "/hubspot/_remove":  # Someone archives a note, puts it back, or deletes it for good; or the account refuses these reads.
+            CRM["down"] = bool(body.get("down"))
+            CRM["notes"] = [{**n, "archived": n["id"] in body["archived"]} for n in CRM["notes"] if n["id"] not in body["deleted"]]
+            return self.reply(200, {})
         if re.fullmatch(r"/hubspot/crm/v3/objects/\w+/search", self.path):
-            found = CRM["notes"] if "/notes/" in self.path else []
+            found = [n for n in CRM["notes"] if not n.get("archived")] if "/notes/" in self.path else []
             return self.reply(200, {"total": len(found), "results": found})
         if self.path == "/_m2/say":
             SAY[body["conversation"]].append(body["text"])
@@ -309,7 +323,17 @@ class Model(BaseHTTPRequestHandler):
         return self.reply(200, (raw + "data: [DONE]\n\n").encode(), "text/event-stream")
 
 
+ASKED: list[dict] = []  # Every request about a ticket, answered or not, whatever the fault. Never cleared.
+
+
 def faults(handler) -> None:
+    def kept(work):
+        def one(self):
+            if re.search(r"/tickets/\d+$", urlparse(self.path).path):
+                ASKED.append({"at": time.time(), "method": self.command})
+            return work(self)
+        return one
+
     get, put = handler.do_GET, handler.do_PUT
 
     def seen(self) -> None:
@@ -372,7 +396,7 @@ def faults(handler) -> None:
                 APPS.append({**entry, "until": time.time()})
         return one
 
-    handler.do_GET, handler.do_PUT = paced(do_get), paced(do_put)
+    handler.do_GET, handler.do_PUT = kept(paced(do_get)), kept(paced(do_put))
 
 
 def main() -> None:
