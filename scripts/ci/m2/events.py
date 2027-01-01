@@ -1,6 +1,6 @@
 """journey.py events: events sent to a workflow, and what changes while they or a run wait.
 
-Rows W1 to W4, W8 and W9 of the benchmark in docs/delivery/m1-gap-ledger.md. Signed events arrive over the product's own
+Rows W1 to W4, W7, W8 and W9 of the benchmark in docs/delivery/m1-gap-ledger.md. Signed events arrive over the product's own
 webhook, the workflow is saved, restored and promoted over its own routes, and a person approves each change to the one
 ticket. The first save marks the ticket pending (3) and the second marks it resolved (4), so the change that was sent says
 which version ran. The agent and the plan are put straight into the disposable database.
@@ -84,6 +84,8 @@ def events(stack) -> None:
     result = j.EVIDENCE["events"] = {}
     j.reset_ticket()
 
+    custom_fields(case, result)  # While the reviewer may still approve.
+
     # W3, W4: one run at a time. The others are kept, in order, and a repeat starts nothing.
     flow, secret = workflow(case, "Ticket events")
     first = save(case, flow, nodes(case, 3))
@@ -142,6 +144,7 @@ def events(stack) -> None:
     tries = {name: j.call(method, f"/api/workflows/{flow}/{path}", viewer, org=org, body=body, ok=None).status_code for name, method, path, body in (
         ("drop", "DELETE", "held-events", None), ("restore", "POST", f"versions/{kept}/activate", {}), ("promote", "POST", f"versions/{kept}/promote", {"to_environment": "staging"}),
         ("save", "PUT", "builder", {"nodes": nodes(case, 4), "edges": []}))}
+    tries["read_fields"] = j.call("GET", "/api/connectors/catalog/fields/hubspot.deals.update", viewer, org=org, ok=None).status_code
     j.check("a_viewer_cannot_drop_restore_promote_or_save", set(tries.values()) == {403} and len([h for h in j.rows(HELD, flow) if h["status"] == "waiting"]) == 2, tries)
     dropped = j.call("DELETE", f"/api/workflows/{flow}/held-events", who, org=org).json()
     late = send(flow, secret, "d2")
@@ -189,3 +192,61 @@ def agent_kept(case: dict, result: dict) -> None:
     flat = lambda seen: {m for marks in seen[1] for m in marks}  # noqa: E731
     j.check("an_agents_waiting_step_uses_what_the_agent_was_when_it_started", waited[0] == "completed" and flat(waited) == {"MARK-BEFORE", "freshservice_tickets_get"}, result["agent"])
     j.check("the_next_run_uses_what_the_agent_is_now", fresh[0] == "completed" and flat(fresh) == {"MARK-AFTER", "MARK-ADDED", "freshservice_tickets_get", "freshservice_tickets_update_status"}, result["agent"])
+
+
+def custom_fields(case: dict, result: dict) -> None:
+    """W7: a field the customer adds to their own account is found, set from an event, approved, sent and read back."""
+    who, org, action = case["requester"], case["org"], "hubspot.deals.update"
+    link = str(uuid4())
+    put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, 'Synthetic CRM', 'hubspot', 'active', 'production', '{}')", link, org)
+    j.call("POST", f"/api/connectors/{link}/secrets", who, org=org, body={"key_name": "oauth_tokens", "value": json.dumps({"access_token": "synthetic", "expires_at": int(time.time()) + 86400})})
+    crm = lambda: j.http.get(f"{j.STUB}/hubspot/_state").json()  # noqa: E731
+
+    def offered() -> list[tuple]:
+        def read() -> dict | None:  # Two reads in a row can meet the product's own limit for the app. It says so, and a person tries again.
+            found = j.call("GET", f"/api/connectors/catalog/fields/{action}", who, org=org).json()
+            assert found["state"] in ("ready", "busy"), found
+            return found if found["state"] == "ready" else None
+        return [(f["name"], f["custom"]) for f in j.until("the app's fields", 20, read, 1)["fields"]]
+
+    before = offered()
+    j.http.post(f"{j.STUB}/hubspot/_field", json={"name": "renewal_tier", "label": "Renewal tier", "type": "enumeration", "fieldType": "select", "hubspotDefined": False,
+                                                  "options": [{"value": "gold", "label": "Gold"}, {"value": "silver", "label": "Silver"}]})
+    after = offered()
+    result["fields"] = {"before": before, "after": after}
+    j.check("a_field_the_customer_adds_is_offered_and_one_that_cannot_be_set_is_not", before == [("amount", False)] and after == [("renewal_tier", True), ("amount", False)], result["fields"])
+
+    flow, secret = workflow(case, "Deal events")
+    save(case, flow, [{"id": "ok", "type": "approval", "name": "Check the change", "config": {}},
+                      {"id": "change", "type": "connector", "name": "Change the deal", "config": {
+                          "action": action, "vendor": "hubspot", "connector_id": link, "params": {"properties": {"amount": 250}},
+                          "param_sources": {"deal_id": {"from_event": ["deal", "id"]}, "properties.renewal_tier": {"from_event": ["tier"]}}}}],
+         [{"from_node_id": "ok", "to_node_id": "change"}])
+
+    def asked(event: str, tier: str) -> tuple[str, dict, list]:
+        """Send the event. Returns how its run ended, what the approver was shown, and the change step's record."""
+        answer = send(flow, secret, event, {"deal": {"id": "77"}, "tier": tier, "properties": {"deal_age": 1}})
+        run = answer.get("run_id") or waiting_run(flow)["id"]
+        shown = lambda: j.rows("SELECT parameters->'approval_context'->'proposed_writes' AS w FROM workflow_runs WHERE id=%s AND status='awaiting_approval'", run)  # noqa: E731
+        if j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"] == "pending_approval":
+            j.call("POST", f"/api/approvals/{run}/approve", case["reviewer"], org=org, body={})
+        seen = j.until("the approval step", 60, shown, 1)[0]["w"]
+        sent_first = crm()["sent"]
+        ended = approve(case, run)
+        steps = j.rows("SELECT status, error_message, output_snapshot FROM workflow_steps WHERE run_id=%s AND step_type='invoke_tool' ORDER BY step_index", run)
+        return ended, {"writes": seen, "sent_before": sent_first}, steps
+
+    ended, shown, steps = asked("d1", "gold")
+    now = crm()
+    proof = (steps[-1]["output_snapshot"] or {}).get("verification") or {} if steps else {}
+    result["approved"] = {"ended": ended, "shown": shown, "steps": steps, "crm": now}
+    wanted = {"deal_id": "77", "properties": {"amount": 250, "renewal_tier": "gold"}}
+    (write,) = shown["writes"]
+    j.check("the_approver_sees_the_events_values_and_nothing_else_it_carried", write["arguments"] == wanted and write["from_event"] == ["deal_id", "properties.renewal_tier"] and shown["sent_before"] == [], shown)
+    j.check("the_custom_field_is_sent_once_and_proved_by_reading_it_back", ended == "completed" and now["sent"] == [{"properties": {"amount": "250", "renewal_tier": "gold"}}]
+            and now["deal"]["renewal_tier"] == "gold" and proof.get("verified") is True and "renewal_tier" in str(proof.get("field")), [ended, now, proof])
+
+    ended, shown, steps = asked("d2", "platinum")
+    result["refused"] = {"ended": ended, "shown": shown["writes"], "steps": steps, "crm": crm()}
+    j.check("a_choice_the_app_does_not_have_is_refused_and_nothing_is_sent", ended == "failed" and crm()["sent"] == now["sent"] and crm()["deal"] == now["deal"]
+            and "it sent nothing" in str(steps[-1]["error_message"]), result["refused"])

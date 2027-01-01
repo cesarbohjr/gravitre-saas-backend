@@ -27,6 +27,8 @@ export interface ProposedWrite {
   fields: ProposedWriteEntry[]
   /** Provider routing, shown for completeness; not part of the seal. */
   routing: ProposedWriteEntry[]
+  /** Names of the values that came with the event that started the run, hidden characters made visible. */
+  fromEvent: string[]
   fingerprint: string
   fingerprintShort: string
   /** Some action, argument name or value contains characters that would otherwise be invisible. */
@@ -123,8 +125,12 @@ export function readProposedWrites(approvalContext: unknown): ProposedWritesRead
       else fields.push(item)
     }
     if (target.length + fields.length === 0) return { state: "unreadable" }
+    const outside = entry.from_event ?? []
+    if (!Array.isArray(outside) || !outside.every((name) => typeof name === "string")) return { state: "unreadable" }
+    const fromEvent = outside.map((name: string) => revealHidden(name))
+    hidden = hidden || fromEvent.some((name) => name.hidden)
     writes.push({
-      nodeId, action: shownAction.text, target, fields, routing, fingerprint,
+      nodeId, action: shownAction.text, target, fields, routing, fromEvent: fromEvent.map((name) => name.text), fingerprint,
       fingerprintShort: fingerprint.slice(0, 12), hasHiddenCharacters: hidden,
     })
   }

@@ -1,6 +1,7 @@
 /**
  * Setup readiness for workflow builder ConfigPanel (required vs optional guidance).
  */
+import { isUnfinished, readValue } from "@/lib/workflows/action-values"
 import type { CanvasWorkflowNode, DecisionPath } from "@/lib/workflows/builder-persistence"
 import { resolveConnectorBind } from "@/lib/workflows/builder-connector-bind"
 
@@ -94,6 +95,9 @@ export function evaluateNodeReadiness(node: CanvasWorkflowNode): NodeReadiness {
       if (!nonEmpty(bind.vendor)) missing.push("choose a connector vendor")
       if (!nonEmpty(bind.selectedAction) && !nonEmpty(bind.action)) {
         missing.push("select an action")
+      }
+      if (Object.keys((node.config?.param_sources as Record<string, unknown> | undefined) ?? {}).some((key) => isUnfinished(readValue(node.config, key)))) {
+        missing.push("finish choosing where its values come from")
       }
       return finalize(missing, "Connector ready — connect to the next step")
     }

@@ -46,6 +46,17 @@ describe("reading proposed writes", () => {
     }
   })
 
+  it("says which values came with the event, and blocks Approve when that can't be read", () => {
+    const write = { ...CONTEXT.proposed_writes[0], from_event: ["deal_id", "properties.renewal_tier"] }
+    const r = readProposedWrites({ proposed_writes: [write] })
+    if (r.state !== "ready") throw new Error(r.state)
+    act(() => root.render(<ProposedWritesPanel writes={r.writes} writesKey={r.key} onShown={() => {}} />))
+    expect(el.querySelector("[data-from-event]")?.textContent).toMatch(/event that started this run: Deal ID, Renewal tier\. Check them/i)
+    expect(readProposedWrites({ proposed_writes: [{ ...write, from_event: "deal_id" }] }).state).toBe("unreadable")
+    act(() => root.render(<ProposedWritesPanel writes={(readProposedWrites(CONTEXT) as typeof r).writes} writesKey="k" onShown={() => {}} />))
+    expect(el.querySelector("[data-from-event]")).toBeNull()
+  })
+
   it("gate: closed until these exact writes were shown; a different set closes it again", () => {
     const r = readProposedWrites(CONTEXT)
     expect(proposedWritesGateClosed({ state: "none" }, null)).toBe(false)

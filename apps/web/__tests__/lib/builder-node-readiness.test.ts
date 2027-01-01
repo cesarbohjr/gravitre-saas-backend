@@ -59,6 +59,12 @@ describe("builder-node-readiness", () => {
     ).toBe(true)
   })
 
+  it("says when a value's place was chosen and its name wasn't", () => {
+    const step = (path: string[]) => evaluateNodeReadiness(base({ type: "connector", name: "Deal", vendor: "hubspot", selectedAction: "deals.update",
+      config: { param_sources: { deal_id: { from_event: path }, owner: "$owner" } } })).ready
+    expect([step([]), step(["deal", "id"])]).toEqual([false, true])
+  })
+
   it("AI decision needs named paths + instructions; not per-path conditions", () => {
     const missingPaths = evaluateNodeReadiness(
       base({

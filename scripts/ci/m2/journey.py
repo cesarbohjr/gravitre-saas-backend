@@ -209,6 +209,7 @@ class Stack:
                # So a source with connection details can be saved; a key of this run's own.
                **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("launch", "servers") else {}),
                **({"CONNECTOR_SECRETS_ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("events", "rollback-staging") else {}),  # So a webhook can have its secret.
+               **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic"} if sys.argv[1] == "events" else {}),
                # So an operator's notice comes in seconds. No address is set, so nothing is emailed.
                **({"OPERATOR_ALERT_INTERVAL_SECONDS": "5"} if sys.argv[1] == "servers" else {}),
                "TIKTOKEN_CACHE_DIR": os.environ.get("TIKTOKEN_CACHE_DIR", ""),

@@ -48,6 +48,10 @@ def embedded(text: str, size: int) -> list[float]:
 
 
 APPS: list[dict] = []
+# A HubSpot account: the fields its deals have, its one deal, and each change that was sent to it.
+CRM: dict = {"fields": [{"name": "amount", "label": "Amount", "type": "number", "fieldType": "number", "hubspotDefined": True},
+                        {"name": "deal_age", "label": "Deal age", "type": "number", "calculated": True, "hubspotDefined": False}],
+             "deal": {"amount": "100", "deal_age": "4"}, "sent": []}
 
 
 def about(messages: list) -> str:
@@ -182,10 +186,30 @@ class Model(BaseHTTPRequestHandler):
             return self.reply(200, {"held": HOLD["engaged"].is_set(), "reading": HOLD["reading"].is_set(), "writes": len(STATE.writes), "applied_at": TIMES,
                                     "fault": {"mode": FAULT["mode"], "seen": FAULT["seen"]},
                                     "model": MODEL, "apps": APPS, "pace": PACE})
+        if url.path == "/hubspot/_state":
+            return self.reply(200, CRM)
+        if url.path == "/hubspot/crm/v3/properties/deals":
+            return self.reply(200, {"results": CRM["fields"]})
+        if url.path == "/hubspot/crm/v3/objects/deals/77":  # As the real one does, it returns only the fields asked for.
+            asked = parse_qs(url.query).get("properties", [""])[0].split(",")
+            return self.reply(200, {"id": "77", "properties": {name: CRM["deal"].get(name) for name in asked if name in {f["name"] for f in CRM["fields"]}}})
         return self.reply(404, {})
+
+    def do_PATCH(self):  # noqa: N802
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if urlparse(self.path).path != "/hubspot/crm/v3/objects/deals/77":
+            return self.reply(404, {})
+        CRM["sent"].append(body)
+        if not set(body["properties"]) <= {f["name"] for f in CRM["fields"]}:
+            return self.reply(400, {"category": "VALIDATION_ERROR"})
+        CRM["deal"].update(body["properties"])
+        return self.reply(200, {"id": "77", "properties": body["properties"]})
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path == "/hubspot/_field":  # An admin of the account adds a field.
+            CRM["fields"].append(body)
+            return self.reply(200, {})
         if self.path == "/_m2/say":
             SAY[body["conversation"]].append(body["text"])
             return self.reply(200, {})

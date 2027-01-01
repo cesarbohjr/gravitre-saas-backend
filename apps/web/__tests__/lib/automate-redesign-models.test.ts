@@ -191,7 +191,9 @@ describe("Workflow fleet model", () => {
   })
 
   it("shows dates and statuses in plain words", () => {
-    expect(lastRunDay(new Date(2026, 11, 28, 12).toISOString())).toBe("Dec 28")
+    const year = new Date().getFullYear()
+    expect(lastRunDay(new Date(year, 11, 28, 12).toISOString())).toBe("Dec 28")
+    expect(lastRunDay(new Date(year - 1, 11, 28, 12).toISOString())).toBe(`Dec 28, ${year - 1}`)
     expect(runStatusLabel("pending_approval")).not.toContain("_")
   })
 

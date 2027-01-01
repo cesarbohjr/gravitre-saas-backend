@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
+from app.services.gate_write_seal import ROUTING_KEYS
+from app.services.step_values import event_path, is_event_value
 from app.workflows.schema import WorkflowValidationError
 
 # Runtime-injected execute params (not install variables, not step outputs).
@@ -536,6 +538,15 @@ def validate_bindings(
                     upstream=upstream,
                     steps_by_id=steps_by_id,
                     errors=errors,
+                )
+            elif is_event_value(spec) and (event_path(spec) is None or param in ROUTING_KEYS):
+                errors.append(
+                    BindingError(
+                        code="binding.event_value_refused",
+                        message=f"step {step_id!r} param {param!r} can't be filled from the event",
+                        step_id=step_id,
+                        param=param,
+                    )
                 )
             elif isinstance(spec, str) and spec.startswith("$"):
                 _validate_dollar(

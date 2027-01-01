@@ -5910,13 +5910,13 @@ It stays on `development`. Its last build before the pause, `ae030038`, passed t
 | W4 | [Each event is handled once, in order, and polling catches up after a stop](https://docs.workato.com/recipes/triggers.html) | Send duplicates, and events while a run is waiting | Built after the M3 candidate. Duplicates, order, a restart, a switched-off workflow and an admin's discard ran end to end; independent scoring is still to come. One run of a workflow may be open at a time, running or waiting for approval. An event that arrives then is saved, with or without an id, and the sender gets a normal answer. Saved events start in the order they were saved, and the published version, policy, plan and accountable person are looked up at that moment. An event's run has one fixed id, so the database refuses a second run of it even if an answer was lost. An event isn't started, and is closed with its reason in the audit log, if by then the workflow is switched off, nothing is published for it, policy forbids it, or nobody is accountable for it. Any other failure is tried five times first, about half an hour in all, holding up the events behind it. The workflow page shows how many wait, and an admin can discard them. It needs migration `20261230200000`; without it, senders are asked to try again as before |
 | W5 | Loops over a list | A list of three gives three verified results | Missing. The step passed through once and said nothing. The builder no longer offers it, and one already in a workflow says it doesn't repeat yet |
 | W6 | [Up to three retries, by choice](https://docs.workato.com/recipes/best-practices-error-handling.html); [a rerun may duplicate records](https://docs.workato.com/recipes/rerun-job.html) | An uncertain write is looked up and never sent twice | An uncertain write is looked up and not repeated. If it can't be confirmed, it stays unknown |
-| W7 | [Custom fields are read from the app](https://docs.workato.com/en/connectors/salesforce/troubleshoot-runtime.html) | Add a custom field, map it, write it, read it back | Missing. Fields come from the built-in list |
+| W7 | [Custom fields are read from the app](https://docs.workato.com/en/connectors/salesforce/troubleshoot-runtime.html) | Add a custom field, map it, write it, read it back | Built for HubSpot contacts, deals and new tickets, and Salesforce leads, accounts and opportunities; independent scoring is still to come (see "Custom fields and what an action sends"). HubSpot ran end to end against a stand-in; Salesforce has unit tests only |
 | W8 | [Move from test to production, with optional review](https://docs.workato.com/features/environments/deployment.html) | Promote, then check who may and what changed | Partly. Through the API, a promoted version waited to be published in Staging, Production kept its own, and a viewer was refused. There's no page for it. Saving in the builder publishes at once |
 | W9 | [A record of who changed what](https://docs.workato.com/features/activity-audit-log-reference.html) | Each step above leaves a record | Saving, restoring, promoting, changing the webhook, discarding and closing an event each left a record naming the person. Independent scoring is still to come |
 
 **Speed.** Where a vendor publishes a figure, it's the mark: K2's hours. Otherwise Gravitre's own limits apply. Side-by-side speed is NOT RUN.
 
-**Order of work (owner: Integration).** 1. W4: held events, built, to be scored. 2. K6's sync history and K4's dates, built, to be scored. 3. W2's agent settings, built, to be scored. 4. W7. 5. Loops that repeat, if a department test needs one. 6. K2 and K3, which need each provider's own rules. K1 waits for Cesar.
+**Order of work (owner: Integration).** 1. W4: held events, built, to be scored. 2. K6's sync history and K4's dates, built, to be scored. 3. W2's agent settings, built, to be scored. 4. W7, built, to be scored. 5. Loops that repeat, if a department test needs one. 6. K2 and K3, which need each provider's own rules. K1 waits for Cesar.
 
 AI code review 171 accepted the event and loop changes and rejected this section's first wording. It also found that events for a busy workflow were lost, which is now fixed as far as W4 says. Review 172 found that versions published under `default` would have stopped; they now run, and review 173 accepted it. None of these is Algo's acceptance.
 
@@ -5980,8 +5980,38 @@ Limits and what this doesn't show:
 
 - Agents now work from longer prompts, so their calls cost more input tokens and may take longer. That wasn't measured with a real model. Answers may also change, since rules and sources that were missing are now there.
 - A guardrail written in Training is an instruction to the model. It isn't an enforced block; permissions and approvals are.
-- A change approved before the run starts can only send fixed values. A change can't take a value straight from the event, with or without an approval step: it's refused. A value that an earlier step gave out, before an approval step, can be shown and approved. Filling a change from an event is therefore still missing, and belongs with field mapping (W7).
+- A change approved before the run starts can only send fixed values. A value that an earlier step gave out, before an approval step, can be shown and approved. On this build a change couldn't take a value straight from the event; W7's work below adds that, with an approval step.
 - Other places still compare a role with "admin" alone and leave owners out, among them operator sessions and seats. Some of them would show one person's work to another, so they are left for a decision of their own.
 - A saved event whose workflow was switched off, or that an admin discarded, isn't started by a late repeat. That's intended.
 
 AI code review 198 rejected the first version of this change: a line starting "VOICE:" in a customer's own words still cut what followed, Chat waited for the instructions after choosing its tools instead of during, and two claims here went too far. All four are corrected, and the review accepted the result. It also asked that the waiting agent be shown to keep the tool it started with, which the test now checks. None of this is Algo's acceptance.
+
+### Custom fields and what an action sends (W7) · 2027-01-01
+
+Before, the builder's form for a connector step asked for values and didn't save them, and its fields came from a built-in list.
+
+| Part | Now |
+|---|---|
+| Fields | Read from the customer's own app through the connection the step uses, custom fields and choices included. Fields that can't be set aren't offered. When the app can't be read, the form says why |
+| Values | Typed, taken from an earlier step, or taken from the event that started the run (`{"from_event": [...]}`), and saved on the step |
+| Approval | A change that takes a value from an event needs an approval step before it. The person sees the actual values, and that they came with the event. Only those are sent |
+| Before sending | A field or choice the app doesn't have, or won't let change, stops the step before anything is committed or sent, with a reason the person can act on. If the list can't be read, the change goes on and the app decides |
+| Reading back | Each custom field is compared with what the app holds. The same choices in another order, the same moment written differently and a Salesforce ID's long form count as the same, going by the field's own type. Free text doesn't get that |
+
+**Proof.** The `events` case adds a field to a stand-in HubSpot, finds it in the list, sends it from an event, has it approved, reads it back, and sees a bad choice refused with nothing sent: 21 of 21 checks on one machine. Unit tests cover both apps, the order of check, commitment and sending, and the contact form's shape through the approval match. The form was opened on the real builder page, on desktop and phone sizes, with stand-in answers. No live account was used.
+
+Limits:
+
+- HubSpot companies and ticket changes, Freshservice custom fields and other apps aren't covered. A new deal can't be linked to a contact from the form.
+- A field can't be cleared: an empty value isn't sent for approval or compared.
+- A bad choice on a built-in field such as a deal's stage, when only built-in fields change, is refused by the app and not before sending.
+- Outside an approved step, if the second read that compares fields fails, the record's existence is all that was confirmed.
+- After an uncertain send, a HubSpot deal change can only be settled by itself for the next-step field. Any other stays unknown.
+- Reading the list to check a change isn't counted against the connector's own limit, so a busy limit can't turn a good change away.
+- A workflow step that names one email for a new contact beside its properties and another among them is now refused after approval; before, the second was sent. A step that names a HubSpot account number itself, on a connection that has none saved, is refused too.
+- The Chat card shows a list or a group of values as plain code text.
+- A Chat request for a new contact can also hold the address under "to". Changing only that one changes nothing, and removing the email without it sends the old one.
+
+**Found on the way, in Chat's "create contact".** The card could show the email a person typed while the one the model guessed was sent. The one shown is now the one sent, and the card lists every other field too. When an approver changes an email or name that the request holds in two places, both change; if the two are made different, the edit is refused.
+
+AI code reviews 200 to 203 rejected earlier versions: correct Salesforce changes were reported as unconfirmed, a new contact made from the form could never be sent, for two separate reasons, and an approver's edit to one copy of an email could be lost. All are fixed. Review 204 accepted the result. None of this is Algo's acceptance.

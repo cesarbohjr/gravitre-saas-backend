@@ -181,6 +181,12 @@ def later():
 
 objective_capability_composer._now = objective_run_readback._now = later
 
+if os.environ.get("M2_HUBSPOT"):  # events.py: a stand-in account. Its sign-in is taken as good; the rest is asked over HTTP as usual.
+    from app.connectors import hubspot, hubspot_oauth
+
+    hubspot.HUBSPOT_API_BASE = os.environ["M2_HUBSPOT"]
+    hubspot_oauth.introspect_hubspot_access_token = lambda _token: {"hub_id": 1, "scopes": ["crm.objects.deals.read", "crm.objects.deals.write"], "expires_in": 1800}
+
 if __name__ == "__main__":
     import uvicorn
 

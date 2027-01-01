@@ -113,6 +113,8 @@ import {
   connectorConfigWithBind,
   resolveConnectorBind,
 } from "@/lib/workflows/builder-connector-bind"
+import { ActionValuesForm } from "@/components/workflows/action-values-form"
+import { stepsBefore, withoutValues } from "@/lib/workflows/action-values"
 import {
   collectInstalledAgentIds,
   resolveCouncilAgentDefaults,
@@ -1191,74 +1193,6 @@ function DecisionSummaryToast({
 }
 
 // Dynamic Form Field Component
-function DynamicFormField({
-  field,
-  value,
-  onChange,
-}: {
-  field: { name: string; type: string; required: boolean; placeholder?: string; options?: string[] }
-  value: string
-  onChange: (value: string) => void
-}) {
-  const inputClass = "w-full h-9 rounded-md border border-border bg-secondary px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-  
-  return (
-    <div>
-      <FieldLabel required={field.required}>
-        {field.name.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase())}
-      </FieldLabel>
-
-      {field.type === "select" && field.options && (
-        <select
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className={inputClass}
-        >
-          <option value="">Select...</option>
-          {field.options.map((opt) => (
-            <option key={opt} value={opt}>{opt}</option>
-          ))}
-        </select>
-      )}
-      
-      {field.type === "textarea" && (
-        <textarea
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={field.placeholder}
-          className="w-full h-24 rounded-md border border-border bg-secondary px-3 py-2 text-sm font-mono resize-none focus:outline-none focus:ring-1 focus:ring-ring"
-        />
-      )}
-      
-      {field.type === "checkbox" && (
-        <div className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={value === "true"}
-            onChange={(e) => onChange(e.target.checked ? "true" : "false")}
-            className="rounded border-border"
-          />
-          <span className="text-sm text-muted-foreground">{field.placeholder || "Enable"}</span>
-        </div>
-      )}
-      
-      {["text", "email", "number", "date", "datetime-local"].includes(field.type) && (
-        <Input
-          type={field.type}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={field.placeholder}
-          className="h-9 text-sm bg-secondary border-border"
-        />
-      )}
-      
-      {field.placeholder && field.type !== "checkbox" && (
-        <p className="text-[10px] text-muted-foreground mt-1">{field.placeholder}</p>
-      )}
-    </div>
-  )
-}
-
 // Agent Council Node Component - Multi-agent collaboration.
 // Rectangular group node in the same family as every other step; the group
 // is carried by one glyph, a participant count and an inner participant row.
@@ -1824,15 +1758,8 @@ function ConfigPanel({
   /** Every canvas node, for branch targets and step-output field suggestions. */
   allNodes?: WorkflowNode[]
 }) {
-  const [formValues, setFormValues] = useState<Record<string, string>>({})
   const [showDecisionHelp, setShowDecisionHelp] = useState(true)
   
-  useEffect(() => {
-    // Reset form values when node changes
-    const timer = setTimeout(() => setFormValues({}), 0)
-    return () => clearTimeout(timer)
-  }, [node?.id])
-
   useEffect(() => {
     const timer = setTimeout(() => setShowDecisionHelp(true), 0)
     return () => clearTimeout(timer)
@@ -1893,7 +1820,7 @@ function ConfigPanel({
   const catalogVendor = actionCatalog?.vendors?.find((v) => v.vendor === boundVendor)
   const catalogActions: ConnectorActionDefinition[] = catalogVendor ? allActions(catalogVendor) : []
   const legacyActions = boundVendor ? connectorActions[boundVendor]?.actions || [] : []
-  const availableCatalogActions = catalogActions.length
+  const availableCatalogActions: ConnectorActionDefinition[] = catalogActions.length
     ? catalogActions
     : legacyActions.map((a) => ({
         id: a.id,
@@ -1908,8 +1835,6 @@ function ConfigPanel({
   const selectedCatalogAction = availableCatalogActions.find(
     (a) => a.id === boundActionId || a.tool === connectorBind.action || a.tool.endsWith(`.${boundActionId}`),
   )
-  const availableActions = legacyActions
-  const selectedAction = availableActions.find((a) => a.id === boundActionId)
 
   const liveConnector =
     orgConnectors.find((c) => c.vendor === boundVendor && isUsableConnectorStatus(c.status)) ||
@@ -2109,7 +2034,7 @@ function ConfigPanel({
                   value={boundVendor || ""}
                   onChange={(e) => {
                     const vendor = e.target.value
-                    const cleared = { ...node.config }
+                    const cleared = withoutValues(node.config)
                     delete cleared.action
                     delete cleared.tool_action
                     delete cleared.selectedAction
@@ -2176,7 +2101,7 @@ function ConfigPanel({
                       name: catalogHit?.name
                         ? `${boundVendor}: ${catalogHit.name}`
                         : node.name,
-                      config: connectorConfigWithBind(node.config, {
+                      config: connectorConfigWithBind(withoutValues(node.config), {
                         vendor: boundVendor,
                         selectedAction,
                         action,
@@ -2211,25 +2136,20 @@ function ConfigPanel({
                 )}
               </div>
 
-              {/* Dynamic Form Fields (legacy mock vendors) */}
-              {selectedAction && (
-                <div className="space-y-4 p-4 rounded-lg bg-muted/30 border border-border">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Workflow className="h-4 w-4 text-[color:var(--info)]" />
-                    <span className="text-sm font-medium">Action details</span>
-                  </div>
-                  {selectedAction.fields.map((field) => (
-                    <DynamicFormField
-                      key={field.name}
-                      field={field}
-                      value={formValues[field.name] || ""}
-                      onChange={(value) => setFormValues(prev => ({ ...prev, [field.name]: value }))}
-                    />
-                  ))}
-                </div>
+              {connectorBind.action && (
+                <ActionValuesForm
+                  key={`${node.id}:${connectorBind.action}`}
+                  action={connectorBind.action}
+                  changesRecords={selectedCatalogAction?.kind !== "read"}
+                  config={node.config}
+                  earlier={stepsBefore(allNodes, node.id)
+                    .filter((n) => n.type === "connector" || n.type === "agent" || n.type === "task")
+                    .map((n) => ({ id: n.id, name: n.name }))}
+                  onChange={(config) => onUpdate({ config })}
+                />
               )}
 
-              {selectedCatalogAction && !selectedAction && (
+              {selectedCatalogAction && (
                 <div className="flex items-center gap-4 p-3 rounded-lg bg-muted/20 border border-border text-xs text-muted-foreground">
                   <div className="flex items-center gap-1.5">
                     <Activity className="h-3.5 w-3.5" />
