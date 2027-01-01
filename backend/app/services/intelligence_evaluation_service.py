@@ -7,7 +7,7 @@ from typing import Any
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.services.model_selector import get_model_selector
-from app.services.outcome_learning_service import get_outcome_learning_service
+from app.services.outcome_learning_service import get_outcome_learning_service, success_rate
 from app.services.response_evaluation_service import consolidate_evaluation
 from app.workflows.repository import get_supabase_client
 
@@ -171,15 +171,9 @@ class IntelligenceEvaluationService:
             by_model.setdefault(name, []).append(row)
         comparisons: dict[str, Any] = {}
         for model_name, events in by_model.items():
-            if len(events) < MIN_EVALUATIONS:
-                comparisons[model_name] = {"status": "insufficient_data", "evaluations": len(events)}
-                continue
-            positive = sum(1 for e in events if e.get("outcome_event") in {"user_feedback_positive", "prediction_validated"})
-            comparisons[model_name] = {
-                "status": "ok",
-                "score": round(positive / len(events), 4),
-                "evaluations": len(events),
-            }
+            score, told = success_rate(events)
+            comparisons[model_name] = ({"status": "ok", "score": score, "evaluations": told} if told >= MIN_EVALUATIONS
+                                       else {"status": "insufficient_data", "evaluations": told})
         if not comparisons or all(v.get("status") == "insufficient_data" for v in comparisons.values()):
             return {"status": "insufficient_data", "task_type": task_type, "department": department}
         return {"status": "ok", "task_type": task_type, "department": department, "models": comparisons}
@@ -250,11 +244,8 @@ class IntelligenceEvaluationService:
             by_dept.setdefault(dept, []).append(row)
         result: dict[str, Any] = {}
         for dept, events in by_dept.items():
-            if len(events) < MIN_EVALUATIONS:
-                result[dept] = {"status": "insufficient_data", "count": len(events)}
-            else:
-                positive = sum(1 for e in events if e.get("outcome_event") in {"user_feedback_positive"})
-                result[dept] = {"status": "ok", "score": round(positive / len(events), 4), "count": len(events)}
+            score, told = success_rate(events)
+            result[dept] = {"status": "ok", "score": score, "count": told} if told >= MIN_EVALUATIONS else {"status": "insufficient_data", "count": told}
         return {"model_name": model_name, "by_department": result}
 
     async def get_model_performance_by_task_type(self, org_id: str, model_name: str) -> dict[str, Any]:
@@ -267,11 +258,8 @@ class IntelligenceEvaluationService:
             by_task.setdefault(task, []).append(row)
         result: dict[str, Any] = {}
         for task, events in by_task.items():
-            if len(events) < MIN_EVALUATIONS:
-                result[task] = {"status": "insufficient_data", "count": len(events)}
-            else:
-                positive = sum(1 for e in events if e.get("outcome_event") in {"user_feedback_positive"})
-                result[task] = {"status": "ok", "score": round(positive / len(events), 4), "count": len(events)}
+            score, told = success_rate(events)
+            result[task] = {"status": "ok", "score": score, "count": told} if told >= MIN_EVALUATIONS else {"status": "insufficient_data", "count": told}
         return {"model_name": model_name, "by_task_type": result}
 
     async def run_benchmark(self, org_id: str, department: str) -> dict[str, Any]:

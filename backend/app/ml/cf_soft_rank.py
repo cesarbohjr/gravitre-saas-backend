@@ -3,11 +3,31 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from app.ml.cf_interaction_ingest import (
     item_key_card,
     item_key_connector,
     item_key_pack,
 )
+
+
+LIKED_BY_PEOPLE_LIKE_THEM = 0.7  # The rest is how much the workspace uses it.
+
+
+def one_order(factors: np.ndarray, popular: np.ndarray) -> np.ndarray:
+    """What people like them chose and what is popular, each from 0 to 1 over the items compared (the last axis), then added.
+
+    Popularity is a sum over everybody. Added as it is, it grows with the workspace until it decides the order alone.
+    An item the factors don't know (NaN) is neither liked nor disliked.
+    """
+    def scaled(values: np.ndarray) -> np.ndarray:
+        known = ~np.isnan(values)
+        low = np.min(values, axis=-1, keepdims=True, where=known, initial=np.inf)
+        span = np.max(values, axis=-1, keepdims=True, where=known, initial=-np.inf) - low
+        return np.where(known & (span > 1e-12), (values - low) / np.where(span > 1e-12, span, 1.0), 0.5)
+
+    return LIKED_BY_PEOPLE_LIKE_THEM * scaled(factors) + (1.0 - LIKED_BY_PEOPLE_LIKE_THEM) * scaled(popular)
 
 
 def card_item_keys(card: dict[str, Any]) -> list[str]:
@@ -49,23 +69,8 @@ def card_item_keys(card: dict[str, Any]) -> list[str]:
     return out
 
 
-def score_card(
-    card: dict[str, Any],
-    affinity: dict[str, float],
-    *,
-    mf_scores: dict[str, float] | None = None,
-    mf_weight: float = 0.7,
-) -> float:
-    keys = card_item_keys(card)
-    if not keys:
-        return 0.0
-    affinity_score = float(max(float(affinity.get(k) or 0.0) for k in keys))
-    if not mf_scores:
-        return affinity_score
-    mf_score = float(max(float(mf_scores.get(k) or 0.0) for k in keys))
-    # Blend MF latent score with item affinity (fallback for unseen items).
-    w = min(1.0, max(0.0, float(mf_weight)))
-    return (w * mf_score) + ((1.0 - w) * affinity_score)
+def _best(card: dict[str, Any], scores: dict[str, float], missing: float) -> float:
+    return max((float(scores[key]) for key in card_item_keys(card) if key in scores), default=missing)
 
 
 def soft_rank_cards(
@@ -76,10 +81,12 @@ def soft_rank_cards(
     method: str = "item_affinity",
 ) -> list[dict[str, Any]]:
     """Stable soft-rank by CF affinity / MF. Never drops cards. Advisory annotations only."""
-    indexed = list(enumerate(cards))
+    scores = np.array([_best(card, affinity, 0.0) for card in cards])
+    if mf_scores and cards:
+        scores = one_order(np.array([_best(card, mf_scores, np.nan) for card in cards]), scores)
     scored: list[tuple[float, int, dict[str, Any]]] = []
-    for idx, card in indexed:
-        cf_score = score_card(card, affinity, mf_scores=mf_scores)
+    for idx, card in enumerate(cards):
+        cf_score = float(scores[idx])
         enriched = dict(card)
         enriched["cf_score"] = round(cf_score, 4)
         enriched["cf_ranked"] = True

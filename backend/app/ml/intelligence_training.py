@@ -181,6 +181,9 @@ def champion_challenger_decision(
         return False, refusal, {
             "baseline_gate": {k: v for k, v in (custom or {}).items() if str(k).startswith("bg_")}
         }
+    if isinstance(custom, dict) and custom.get("better_than_popular") is False:
+        # Without a model the cards are ranked by what is popular. Kept as a version, so that the next try waits as after any other.
+        return False, "not_deployed_not_better_than_what_is_popular", {"popularity": _finite(custom.get("popularity_auc")), "challenger": _finite(challenger_metrics.get("auc_roc"))}
     primary = _held_out_primary(challenger_metrics)
     if primary is None:
         return False, "not_deployed_no_held_out_metric", {}
@@ -892,6 +895,8 @@ async def train_cf_matrix_factorizer(
     interactions = load_scored_interactions(db, org_id)
     factorizer = CfMatrixFactorizer()
     metrics = await factorizer.train(interactions=interactions)
+    shown = {**(metrics.custom_metrics or {}), "auc_roc": metrics.auc_roc}
+    reported = {key: shown.get(key) for key in ("n_users", "n_items", "n_components", "auc_roc", "popularity_auc", "training_rmse")}
     registration = await register_trained_artifact_detailed(
         org_id,
         name=CATALOG_MODEL_NAMES["cf_matrix_factorizer"],
@@ -906,13 +911,7 @@ async def train_cf_matrix_factorizer(
         "training_examples": len(interactions),
         "gate": gate,
         "method": "truncated_svd",
-        "metrics": {
-            "n_users": (metrics.custom_metrics or {}).get("n_users"),
-            "n_items": (metrics.custom_metrics or {}).get("n_items"),
-            "n_components": (metrics.custom_metrics or {}).get("n_components"),
-            "rmse": (metrics.custom_metrics or {}).get("rmse"),
-            "explained_variance": (metrics.custom_metrics or {}).get("explained_variance"),
-        },
+        "metrics": reported,
     }
 
 
