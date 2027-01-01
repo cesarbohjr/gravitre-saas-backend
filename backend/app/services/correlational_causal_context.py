@@ -1,11 +1,16 @@
 """Causal enrichment slot with honest correlational fallback."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.config import Settings, get_settings
 from app.ml.causal_analysis import CausalImpactAnalyzer
 from app.services.outcome_attribution_service import CONFIDENCE_NOTE, get_outcome_attribution_service
+from app.services.word_match import mentions_any
+
+_ABOUT_DEALS = ("deal", "sales", "revenue", "pipeline", "opportunit", "booking", "win rate", "close rate", "quota")
+_NOT_DEALS = re.compile(r"salesforce|(?<!\bthe )(?<!\ba )(?<!\bour )(?<!\bthis )(?<!\bthat )(?<!\bmy )\bdeals?\s+with\b|\bdeal(?:ing|t)\s+with\b")
 
 
 async def load_causal_enrichment_context(
@@ -17,9 +22,11 @@ async def load_causal_enrichment_context(
     Prefer PLANNED causal analyzer when available; otherwise surface v8 correlational
     attribution with mandatory disclosure — never imply causality.
     """
-    _ = request
     analyzer = CausalImpactAnalyzer()
-    causal = await analyzer.predict_structured(org_id=org_id, settings=settings or get_settings())
+    if mentions_any(_NOT_DEALS.sub("", request.lower()), _ABOUT_DEALS):
+        causal = await analyzer.predict_structured(org_id=org_id, settings=settings or get_settings())
+    else:  # It compares deal amounts before and after, which says nothing about why tickets went up.
+        causal = {"model": analyzer.catalog_name, "advisory_only": True, "status": "not_available", "reason": "only_deal_amounts_are_measured"}
     if causal.get("status") != "not_available":
         return causal
 

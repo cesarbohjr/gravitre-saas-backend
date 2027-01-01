@@ -6,6 +6,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.word_match import mentions_any
 
 logger = get_logger(__name__)
 
@@ -26,7 +27,7 @@ DEPARTMENT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "finance": ("revenue", "budget", "invoice", "mrr", "arr", "forecast"),
     "sales": ("pipeline", "deal", "prospect", "crm", "quota"),
     "marketing": ("campaign", "audience", "ads", "content", "seo"),
-    "engineering": ("deploy", "bug", "api", "code", "incident"),
+    "engineering": ("deploy", "bug", "api", "code", "incident", "debug", "codebase"),
     "support": ("ticket", "customer", "escalation", "sla"),
     "hr": ("hiring", "employee", "onboarding", "payroll"),
     "operations": ("workflow", "process", "efficiency", "bottleneck"),
@@ -273,9 +274,8 @@ class ContextualUnderstandingService:
     @staticmethod
     def _infer_department(entities: list[dict[str, Any]], message: str) -> str | None:
         _ = entities
-        lowered = message.lower()
         for dept, keywords in DEPARTMENT_KEYWORDS.items():
-            if any(keyword in lowered for keyword in keywords):
+            if mentions_any(message, keywords):
                 return dept
         return None
 

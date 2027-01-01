@@ -447,6 +447,7 @@ class OutcomeLearningService:
         entity_type: str | None = None,
         entity_id: str | None = None,
         since_days: int = 30,
+        strict: bool = False,
     ) -> list[dict[str, Any]]:
         try:
             since = datetime.now(timezone.utc) - timedelta(days=since_days)
@@ -466,6 +467,8 @@ class OutcomeLearningService:
             return (await run_io(q.execute)).data or []
         except Exception as exc:  # noqa: BLE001
             logger.debug("outcome_learning_fetch_skipped org_id=%s error=%s", org_id, exc)
+            if strict:
+                raise
             return []
 
     async def calculate_outcome_score(
@@ -509,17 +512,17 @@ class OutcomeLearningService:
     async def get_agent_success_rate(self, org_id: str, agent_id: str) -> dict[str, Any]:
         return await self.calculate_outcome_score(org_id, "agent", agent_id)
 
-    async def fetch_recent_events(self, org_id: str, *, since_hours: int = 24) -> list[dict[str, Any]]:
+    async def fetch_recent_events(self, org_id: str, *, since_hours: int = 24, strict: bool = False) -> list[dict[str, Any]]:
         """Public, org-wide (no entity filter) window of real outcome events.
 
         Added for Phase 2 Intelligence Core (2026-09-11): the Core visualization needs a
         recent-activity window per department, not per-entity, so this wraps `_fetch_events`
         with a precise hour-level cutoff instead of `_fetch_events`'s day-granular `since_days`.
         Returns only real rows already present in `intelligence_outcome_events` — never
-        synthesizes data when the table is empty or unreachable.
+        synthesizes data when the table is empty or unreachable. With `strict`, unreachable raises.
         """
         since_days = max(1, (since_hours + 23) // 24)
-        rows = await self._fetch_events(org_id, since_days=since_days)
+        rows = await self._fetch_events(org_id, since_days=since_days, **({"strict": True} if strict else {}))
         cutoff = datetime.now(timezone.utc) - timedelta(hours=since_hours)
         recent: list[dict[str, Any]] = []
         for row in rows:

@@ -82,6 +82,7 @@ class BusinessSignalsEngine:
         db_client = client or self._client()
         signals: list[dict[str, Any]] = []
         graph_payload: dict[str, Any] = {}
+        unavailable: list[str] = []
 
         async def _with_timeout(label: str, coro):
             try:
@@ -93,6 +94,7 @@ class BusinessSignalsEngine:
                     label,
                     exc,
                 )
+                unavailable.append(label)
                 return None
 
         async def _graph():
@@ -322,6 +324,7 @@ class BusinessSignalsEngine:
             "graph": graph_payload,
             "signal_scoring": signal_scoring_payload,
             "signal_source_audit": source_audit_payload,
+            "unavailable": unavailable,
             "collected_at": datetime.now(timezone.utc).isoformat(),
         }
         if use_cache and await self._quality.opted_in(org_id) == opted_in:

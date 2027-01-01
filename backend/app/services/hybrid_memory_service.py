@@ -11,6 +11,8 @@ from app.core.turn_read_memo import memo_read_async
 from app.services.query_normalization import normalize_query
 from app.workflows.repository import get_supabase_client
 
+_MEMORIES_READ = 200  # The last changed or used. The best of them for the question are kept.
+
 
 class HybridMemoryService:
     """
@@ -52,7 +54,8 @@ class HybridMemoryService:
             .eq("is_active", True)
             .eq("is_current", True)
             .or_(f"expires_at.is.null,expires_at.gt.{now_iso}")
-            .limit(top_k)
+            .order("updated_at", desc=True)
+            .limit(max(top_k, _MEMORIES_READ))
         )
         if agent_id:
             q = q.eq("agent_id", agent_id)
@@ -68,11 +71,13 @@ class HybridMemoryService:
                 surface="hybrid_memory",
             )
         needle = normalize_query(query).lower()
-        scored = []
-        for row in rows:
-            content = str(row.get("content") or "")
-            score = 1.0 if needle and needle in normalize_query(content).lower() else 0.2
-            scored.append({**row, "score": score})
+        # By the words of the question, the last changed or used first where they say nothing. Taking the first few rows made recall a matter of chance.
+        from app.rag.hybrid_rerank import _lexical_rerank
+
+        scored = await asyncio.to_thread(_lexical_rerank, query, [{**row, "score": 0.2} for row in rows], top_k=len(rows))
+        for row in scored:
+            if needle and needle in normalize_query(str(row.get("content") or "")).lower():
+                row["score"] = 1.0
         scored.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
         return scored[:top_k]
 

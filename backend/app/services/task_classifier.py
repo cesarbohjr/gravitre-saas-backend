@@ -13,6 +13,7 @@ from app.services.confidence_honesty import (
     LIVE_PATH_LOADED_ARTIFACT,
 )
 from app.services.user_intelligence import classify_query
+from app.services.word_match import mentions
 
 REVENUE_PATTERN = re.compile(r"revenue|mrr|arr|churn|forecast|pipeline|deal", re.I)
 WORKFLOW_PATTERN = re.compile(r"workflow|run|execute|automation|approve", re.I)
@@ -209,9 +210,8 @@ class TaskClassifier:
         if not department and understanding:
             department = understanding.get("department_inference")
         if not department:
-            lowered = request.lower()
             for dept in ("finance", "sales", "marketing", "hr", "engineering", "support"):
-                if dept in lowered:
+                if mentions(request, dept):
                     department = dept
                     break
 
