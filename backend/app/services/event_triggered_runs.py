@@ -309,6 +309,15 @@ async def _start_event_triggered_run(
         if not definition.get("steps") and not (definition.get("graph") or {}).get("nodes"):
             # Execution would fill an empty definition from the canvas as it is now, which nobody published.
             return {"workflow_id": workflow_id, "status": "skipped", "reason": "published_version_empty"}
+    elif not definition.get("steps") and not (definition.get("graph") or {}).get("nodes"):
+        # Its steps are only on the canvas. They are read now, so what is checked, approved and kept with the run is what runs.
+        from app.workflows.definition_resolver import resolve_executable_definition
+
+        try:
+            definition = resolve_executable_definition(client, org_id, workflow_id, definition, environment_name)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("%s_canvas_steps_unavailable workflow_id=%s error=%s", source, workflow_id, type(exc).__name__)
+            return {"workflow_id": workflow_id, "status": "failed", "reason": "workflow_version_unavailable", "retryable": True}
 
     run_hash = compute_run_hash(definition, parameters, str(definition.get("schema_version") or "v1"))
     try:

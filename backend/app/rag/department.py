@@ -38,6 +38,11 @@ def resolve_department_id_for_agent(
         return None, agent_id
     row = r.data[0]
     dept_name = (row.get("department") or "").strip()
+    from app.services.agent_as_started import settings_then
+
+    then = settings_then(org_id, agent_id)
+    if then is not None and (then.get("department") or "").strip() != dept_name:
+        return None, agent_id  # It moved while the run waited: neither department's.
     if not dept_name:
         return None, agent_id
     dept_r = (

@@ -33,6 +33,15 @@ class AgentKnowledgeAssignmentService:
         agent = ensure_agent_in_org(client, org_id, agent_id)
         return self.resolve_assignments(agent)
 
+    def assignments_as_started(self, client: Any, org_id: str, agent: dict[str, Any]) -> list[dict[str, Any]]:
+        """For a step of a run that keeps its agents' settings (``agent_as_started``)."""
+        from app.services.agent_as_started import AGENT_KEY, knowledge_at_start
+
+        then = agent[AGENT_KEY]
+        if not then.get("knowledge"):
+            return self.resolve_assignments(agent)
+        return [self._serialize_row(row) for row in knowledge_at_start(then, self._load_db_assignments(client, org_id, str(agent["id"])))]
+
     def resolve_assignments(self, agent: dict[str, Any]) -> list[dict[str, Any]]:
         config = agent.get("config") if isinstance(agent.get("config"), dict) else {}
         assignments: list[dict[str, Any]] = []

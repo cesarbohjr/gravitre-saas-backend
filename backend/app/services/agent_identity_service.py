@@ -134,8 +134,43 @@ def resolve_effective_identity(
 ) -> EffectiveAgentIdentity | None:
     if not is_persisted_agent_id(agent_id):
         return None
-    record = get_agent_identity_record(client, org_id, agent_id)
-    delegation = _active_delegation_for_agent(client, org_id, agent_id)
+    return _effective_identity(
+        org_id, agent_id, get_agent_identity_record(client, org_id, agent_id), _active_delegation_for_agent(client, org_id, agent_id)
+    )
+
+
+def identities_to_satisfy(client: Any, org_id: str, agent_id: str) -> list[EffectiveAgentIdentity | None]:
+    """The agent's identity now and, for a run that waited, as it was when it started. Each has its say; the stricter wins.
+
+    What was delegated to it then counts only while it still is.
+    """
+    from app.services.agent_as_started import settings_then
+
+    now = resolve_effective_identity(client, org_id, agent_id)
+    then = settings_then(org_id, agent_id)
+    if then is None:
+        return [now]
+    given = [row for row in then.get("delegations") or [] if isinstance(row, dict)]
+    if given:
+        live = (
+            client.table("agent_delegation_grants")
+            .select("id")
+            .eq("org_id", org_id)
+            .in_("id", [str(row.get("id")) for row in given])
+            .filter("revoked_at", "is", "null")
+            .gt("expires_at", datetime.now(timezone.utc).isoformat())
+            .execute()
+            .data
+            or []
+        )
+        still = {str(row["id"]) for row in live}
+        given = [row for row in given if str(row.get("id")) in still]
+    return [now, _effective_identity(org_id, agent_id, then.get("identity"), given[0] if given else None)]
+
+
+def _effective_identity(
+    org_id: str, agent_id: str, record: dict[str, Any] | None, delegation: dict[str, Any] | None
+) -> EffectiveAgentIdentity | None:
     if not record and not delegation:
         return None
 
@@ -335,10 +370,29 @@ def enforce_agent_identity_before_tool(
     """Raise AgentIdentityDeniedError or AgentSpendLimitExceededError when blocked."""
     if not agent_id or not is_persisted_agent_id(agent_id):
         return None
-    identity = resolve_effective_identity(client, org_id, agent_id)
-    if identity is None:
-        return None
+    now, *then = identities_to_satisfy(client, org_id, agent_id)
+    for identity in [*then, now]:
+        if identity is not None:
+            _enforce_identity(
+                client, org_id, agent_id, identity, tool_name=tool_name, invoke_action=invoke_action, action_kind=action_kind,
+                actor_id=actor_id, projected_spend_usd=projected_spend_usd, note_delegation=identity is now,
+            )
+    return now
 
+
+def _enforce_identity(
+    client: Any,
+    org_id: str,
+    agent_id: str,
+    identity: EffectiveAgentIdentity,
+    *,
+    tool_name: str,
+    invoke_action: str,
+    action_kind: str,
+    actor_id: str | None,
+    projected_spend_usd: float,
+    note_delegation: bool,
+) -> None:
     kind = (action_kind or "write").strip().lower()
     if kind not in identity.allowed_action_kinds:
         write_audit_event(
@@ -415,7 +469,7 @@ def enforce_agent_identity_before_tool(
         )
         raise
 
-    if identity.active_delegation_id:
+    if identity.active_delegation_id and note_delegation:
         write_audit_event(
             client,
             org_id=org_id,

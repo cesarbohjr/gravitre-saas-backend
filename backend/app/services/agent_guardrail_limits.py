@@ -92,6 +92,11 @@ def resolve_agent_limits(agent: dict[str, Any] | None) -> AgentLimits:
     )
 
 
+def _stricter(now: AgentLimits, then: AgentLimits) -> AgentLimits:
+    hourly = [n for n in (now.max_actions_per_hour, then.max_actions_per_hour) if n is not None]
+    return AgentLimits(max_actions_per_hour=min(hourly) if hourly else None, live_read_only=now.live_read_only or then.live_read_only)
+
+
 def load_agent_limits(client: Any, org_id: str, agent_id: str) -> AgentLimits:
     """Read limits for a saved agent, cached briefly so each tool call isn't a query."""
     cache_key = (str(org_id), str(agent_id))
@@ -183,6 +188,9 @@ def enforce_agent_guardrail_limits(ctx: Any, action: str) -> None:
     if not agent_id or not is_persisted_agent_id(agent_id):
         return
     limits = load_agent_limits(ctx.client, ctx.org_id, str(agent_id))
+    from app.services.agent_as_started import settings_then
+
+    limits = _stricter(limits, resolve_agent_limits(settings_then(ctx.org_id, agent_id)))
     if not limits.active:
         return
     check_agent_limits(

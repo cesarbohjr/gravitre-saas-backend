@@ -1,10 +1,13 @@
 """Run once before an older server takes over: end the Staging work it would do in Production, then hand it the queue.
 
 Servers from before environment marks don't read them. A yes or an approval given in Production there runs what was prepared
-in Staging, and a Staging run's agent steps use Production's connections. So, with every server of this build stopped:
+in Staging, and a Staging run's agent steps use Production's connections. Servers from before events waited for a busy
+workflow never start those, in Production either. Stop new events coming in first, and let these start on this build while
+they can (--check counts them). What is left is closed unstarted. Then, with every server of this build stopped:
 
     python scripts/release/prepare_rollback.py --check             # only counts
     python scripts/release/prepare_rollback.py --servers-stopped   # ends it, looks again, then moves the queue
+    python scripts/release/prepare_rollback.py --servers-stopped --events-only   # an older server that has the marks but not waiting events
 
 Nothing is sent to a connected app and nothing is started. What waited is cancelled or rejected, by the app's own rules, so a
 run that never started isn't charged. What may have been sent already is left for a person to check, never repeated or called
@@ -30,6 +33,8 @@ from typing import Any
 sys.path.append(str(Path(__file__).resolve().parents[2] / "backend"))
 
 WHY = "Closed before going back to an older version of Gravitre, which can't keep Staging work apart from Production. Closing it sent nothing. Start it again if you still need it."
+WHY_EVENT = "An event that waited for its workflow was closed before going back to an older version of Gravitre, which would never have started it. Nothing was sent. The app it came from can send it again."
+NOT_STARTED_EVENT = "going_back_to_an_older_version"
 RESULT = "This result can be read but no longer sent: Gravitre went back to an older version, which can't keep Staging work apart from Production. Ask for it again to send it."
 NO_RETRY = "This run had already stopped. Its steps can't be retried now that Gravitre is going back to an older version, which would run its agent steps in Production."
 MAYBE_SENT = "Stopped before going back to an older version of Gravitre, while it was working. It may or may not have changed something: check the connected app before starting it again. Nothing was repeated."
@@ -162,6 +167,18 @@ def interrupted_answers() -> list[str]:
         return [key for key, raw in zip(found, line.mget(found) if found else [], strict=True) if raw and elsewhere(json.loads(raw).get("environment_name"))]
 
 
+def held_events(client: Any) -> list[dict[str, Any]]:
+    """Events saved for their turn, which have no run yet. In Production too: the older server wouldn't start them either."""
+    from app.services.held_workflow_events import TABLE, _no_table
+
+    try:
+        return list(paged(lambda: client.table(TABLE).select("id,org_id,workflow_id,environment,trigger_type,event_id,status").in_("status", ["waiting", "starting"])))
+    except Exception as exc:
+        if _no_table(exc):  # This database never held any.
+            return []
+        raise
+
+
 def queue() -> Any:
     import redis
 
@@ -170,9 +187,10 @@ def queue() -> Any:
     return redis.from_url(get_settings().redis_url, decode_responses=True, socket_connect_timeout=5, socket_timeout=5)
 
 
+ONLY_EVENTS = "events_waiting_to_start"
 FOUND: dict[str, Callable[[Any], list[Any]]] = {
     "chats": conversations, "approvals": approvals, "runs": runs, "stopped_runs_to_retry": retryable_runs, "assignments": assignments, "schedules": schedules,
-    "goals_that_carry_on": follow_ups, "interrupted_answers": lambda _client: interrupted_answers()}
+    "events_waiting_to_start": held_events, "goals_that_carry_on": follow_ups, "interrupted_answers": lambda _client: interrupted_answers()}
 
 
 # ---- Ending it
@@ -301,13 +319,30 @@ def end_schedule(client: Any, row: dict[str, Any]) -> None:
     client.table("workflow_schedules").update({"enabled": False}).eq("id", row["id"]).eq("org_id", row["org_id"]).execute()
 
 
+def end_held_event(client: Any, row: dict[str, Any]) -> None:
+    """Its run was never made, so nothing was sent or charged. If a start had got as far as its run, that run follows the rules for runs."""
+    from app.services.event_triggered_runs import WEBHOOK_EVENT_RECEIPTS_TABLE
+    from app.services.held_workflow_events import TABLE, _has_its_run
+
+    began = _has_its_run(client, row)
+    if not began:
+        audit(client, row["org_id"], "workflow", row["workflow_id"], held_event=row["id"], event_id=row.get("event_id"), trigger_type=row.get("trigger_type"),
+              environment=row.get("environment"), was=row["status"], reason=WHY_EVENT)
+        if row.get("event_id"):  # Its receipt would have the next delivery answered as a repeat, and never started.
+            (client.table(WEBHOOK_EVENT_RECEIPTS_TABLE).delete().eq("org_id", row["org_id"]).eq("provider", row["trigger_type"])
+             .eq("event_id", f"{row['event_id']}:{row['workflow_id']}").execute())
+    (client.table(TABLE).update({"status": "started" if began else "not_started", "reason": None if began else NOT_STARTED_EVENT, "parameters": None,
+                                 "finished_at": datetime.now(timezone.utc).isoformat()})
+     .eq("id", row["id"]).eq("org_id", row["org_id"]).eq("status", row["status"]).execute())
+
+
 def end_answer(_client: Any, key: str) -> None:
     with queue() as line:
         line.delete(key)
 
 
 ENDED: dict[str, Callable[[Any, Any], None]] = {
-    "chats": end_conversation, "approvals": end_approval, "runs": end_run, "stopped_runs_to_retry": end_retryable_run, "assignments": end_assignment, "schedules": end_schedule,
+    "events_waiting_to_start": end_held_event, "chats": end_conversation, "approvals": end_approval, "runs": end_run, "stopped_runs_to_retry": end_retryable_run, "assignments": end_assignment, "schedules": end_schedule,
     "interrupted_answers": end_answer}
 
 
@@ -341,12 +376,17 @@ def main() -> int:
     what.add_argument("--check", action="store_true", help="count it and change nothing")
     what.add_argument("--servers-stopped", action="store_true", help="every server and worker of this build has stopped: end it and move the queue")
     asked.add_argument("--no-queue", action="store_true", help="this installation has no Redis, so there is no queue to look in or move")
+    asked.add_argument("--events-only", action="store_true", help="the older server keeps Staging apart, but doesn't know of waiting events: count or close only those")
     chosen = asked.parse_args()
+    if chosen.events_only:
+        for kinds in (FOUND, ENDED):
+            for kind in [k for k in kinds if k != ONLY_EVENTS]:
+                del kinds[kind]
 
     from app.config import get_settings
     from app.workflows.repository import get_supabase_client
 
-    if not (get_settings().redis_url or "").strip() and not chosen.no_queue:
+    if not (get_settings().redis_url or "").strip() and not (chosen.no_queue or chosen.events_only):
         print("NOT CLEAR: REDIS_URL isn't set here, so the queue can't be looked at. Do not start the older server.")
         return 1
     client = get_supabase_client(get_settings())
@@ -355,7 +395,7 @@ def main() -> int:
         print("ROLLBACK " + json.dumps({"left": left, "clear": not any(left.values())}))
         return 0 if not any(left.values()) else 1
     result = close(client)
-    if result["clear"] and (get_settings().redis_url or "").strip():
+    if result["clear"] and not chosen.events_only and (get_settings().redis_url or "").strip():
         from app.workers.workflow_queue import return_waiting_runs_to_one_list
 
         result["queued_runs_moved"] = asyncio.run(return_waiting_runs_to_one_list())

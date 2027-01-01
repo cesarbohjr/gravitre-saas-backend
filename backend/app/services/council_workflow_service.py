@@ -6,6 +6,7 @@ import uuid
 from typing import Any
 
 from app.config import Settings
+from app.services.agent_as_started import as_started, settings_at_start
 from app.services.council_service import AgentCouncilService, DecisionMethod, get_council_service
 from app.services.handoff_service import get_agent
 from app.workflows.constants import SCHEMA_VERSION
@@ -102,12 +103,18 @@ def should_escalate_to_council(
     return value < threshold
 
 
-def load_council_agents(client: Any, org_id: str, agent_ids: list[str]) -> list[dict[str, Any]]:
+def load_council_agents(client: Any, org_id: str, agent_ids: list[str], run_id: str | None = None) -> list[dict[str, Any]]:
+    started = settings_at_start(client, org_id, run_id)
     agents: list[dict[str, Any]] = []
+    switched_off = 0
     for agent_id in agent_ids:
         row = get_agent(client, org_id, str(agent_id))
         if not row:
             continue
+        if (row.get("status") or "active") != "active":
+            switched_off += 1
+            continue
+        row = as_started(row, started)
         agents.append(
             {
                 "id": str(row["id"]),
@@ -116,6 +123,8 @@ def load_council_agents(client: Any, org_id: str, agent_ids: list[str]) -> list[
                 "weight": float((row.get("config") or {}).get("council_weight") or 1.0),
             }
         )
+    if switched_off and not agents:  # The built-in council isn't who was asked, and may have one of them on it.
+        raise ValueError("None of this council's agents is active")
     return agents
 
 
@@ -198,7 +207,7 @@ async def execute_council_step(
         }
 
     agent_ids = merged.get("agent_ids") or merged.get("agentIds") or []
-    agents = load_council_agents(client, org_id, [str(a) for a in agent_ids]) if agent_ids else []
+    agents = load_council_agents(client, org_id, [str(a) for a in agent_ids], run_id) if agent_ids else []
     if not agents:
         agents = default_council_agents(org_id)
 

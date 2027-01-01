@@ -196,16 +196,24 @@ def load_active_instruction_texts(
     agent_id: str | None = None,
     department: str | None = None,
     limit: int = 12,
+    started_with: dict[str, Any] | None = None,
 ) -> list[str]:
     """Active custom instructions for prompt injection.
 
     Order: guardrails first (marked ``[Guardrail]``), then guidance from broad to
     specific (whole team, the agent's department, the agent itself), so a later
-    line is the more specific one.
+    line is the more specific one. ``started_with`` is the agent of a run that keeps
+    the instructions it started with.
     """
     from app.core.org_state_cache import cache_allowed
 
     dept = fleet_department(department)
+    if started_with is not None:
+        from app.services.agent_as_started import instructions_at_start
+
+        rows = instructions_at_start(started_with, _select_instructions(client, org_id, active_only=True))
+        guardrails = sum(row.get("kind") == "guardrail" for row in rows)  # Then and since: none is cut.
+        return _rank_instructions(rows, agent_id=agent_id, department=dept, limit=max(limit, guardrails))
     cacheable = cache_allowed(client)
     key = (str(org_id), str(agent_id or ""), str(dept or ""), int(limit))
     if cacheable:
@@ -228,6 +236,12 @@ def _query_active_instruction_texts(
     limit: int,
 ) -> list[str]:
     rows = _select_instructions(client, org_id, active_only=True, limit=max(1, min(limit * 3, 60)))
+    return _rank_instructions(rows, agent_id=agent_id, department=department, limit=limit)
+
+
+def _rank_instructions(
+    rows: list[dict[str, Any]], *, agent_id: str | None, department: str | None, limit: int
+) -> list[str]:
     agent_key = str(agent_id or "").strip()
     ranked: list[tuple[int, int, str]] = []
     for index, row in enumerate(rows):

@@ -73,6 +73,7 @@ from app.operators.react_engine import ReActEngine, ReActStatus, get_react_engin
 from app.services.approval_expectation import in_its_environment
 from app.operators.said_first import keeps_what_was_said_first, told_this_turn
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
+from app.services.agent_as_started import AGENT_KEY
 from app.services.agent_tool_permissions import is_persisted_agent_id
 from app.services.assistant_availability import (
     apply_bounded_answer_if_needed,
@@ -987,6 +988,7 @@ class AgentIntelligence:
                     org_id_for_instructions,
                     agent_id=agent_id_for_instructions,
                     department=agent_department_for_instructions,
+                    started_with=agent_config if isinstance(agent_config, dict) and AGENT_KEY in agent_config else None,
                 )
                 if instruction_texts:
                     sections.extend(
@@ -1420,6 +1422,8 @@ class AgentIntelligence:
         svc = get_agent_knowledge_assignment_service(self.settings)
         agent = agent if isinstance(agent, dict) else {}
         agent_id = str(agent.get("id") or "")
+        if AGENT_KEY in agent:
+            return list(await run_io(svc.assignments_as_started, client, org_id, agent))
         try:
             if agent_id and is_persisted_agent_id(agent_id):
                 return list(await run_io(svc.list_assignments, client, org_id, agent_id) or [])

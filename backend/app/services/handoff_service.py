@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.config import Settings
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.agent_as_started import as_started, settings_at_start, working_as_started
 from app.services.approval_expectation import in_its_environment
 from app.workflows.audit import write_audit_event
 from app.workflows.repository import get_supabase_client
@@ -195,18 +196,19 @@ async def run_agent_task(
     from app.operators.agent_intelligence import get_agent_intelligence
 
     client = get_supabase_client(settings)
-    result = await get_agent_intelligence().execute_task(
-        settings=settings,
-        org_id=org_id,
-        agent=agent,
-        task=task,
-        briefing=briefing,
-        parameters=parameters,
-        actor_id=actor_id,
-        run_id=run_id,
-        task_id=run_id,
-        client=client,
-    )
+    with working_as_started(agent) as agent:
+        result = await get_agent_intelligence().execute_task(
+            settings=settings,
+            org_id=org_id,
+            agent=agent,
+            task=task,
+            briefing=briefing,
+            parameters=parameters,
+            actor_id=actor_id,
+            run_id=run_id,
+            task_id=run_id,
+            client=client,
+        )
     return result.to_handoff_dict()
 
 
@@ -236,6 +238,19 @@ async def execute_agent_step_with_handoff(
         raise ValueError(f"Agent not found: {agent_id}")
     if (source_agent.get("status") or "active") != "active":
         raise ValueError(f"Agent is not active: {agent_id}")
+    started = settings_at_start(client, org_id, run_id)
+    source_agent = as_started(source_agent, started)
+
+    def receiver() -> dict[str, Any]:
+        found = get_agent(client, org_id, next_agent_id)
+        if not found:
+            raise ValueError(f"Next agent not found: {next_agent_id}")
+        if (found.get("status") or "active") != "active":
+            raise ValueError(f"Next agent is not active: {next_agent_id}")
+        return as_started(found, started)
+
+    if next_agent_id:
+        receiver()  # Before the first agent does anything that would be left half done.
 
     metadata = step_def.get("metadata") if isinstance(step_def.get("metadata"), dict) else {}
     config = step_def.get("config") if isinstance(step_def.get("config"), dict) else {}
@@ -296,9 +311,7 @@ async def execute_agent_step_with_handoff(
         output["summary"] = source_output.get("summary")
         return output
 
-    receiver_agent = get_agent(client, org_id, next_agent_id)
-    if not receiver_agent:
-        raise ValueError(f"Next agent not found: {next_agent_id}")
+    receiver_agent = receiver()
 
     briefing = build_handoff_briefing(
         parameters=parameters,

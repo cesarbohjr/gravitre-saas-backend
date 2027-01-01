@@ -307,7 +307,17 @@ def assert_agent_tool_permission(
 
     required = required_scopes_for_action(action)
     ctype = connector_type or (action.split(".", 1)[0] if "." in action else action)
-    rows = list_agent_tool_permissions(ctx.client, ctx.org_id, ctx.agent_id)
+    _rows_allow(list_agent_tool_permissions(ctx.client, ctx.org_id, ctx.agent_id), ctx, action, required, ctype, connector_id)
+    from app.services.agent_as_started import permissions_at_start
+
+    then = permissions_at_start(ctx.org_id, ctx.agent_id)
+    if then is not None:  # A run doesn't gain what was granted after it started.
+        _rows_allow(then, ctx, action, required, ctype, connector_id)
+
+
+def _rows_allow(
+    rows: list[dict[str, Any]], ctx: ToolContext, action: str, required: Any, ctype: str, connector_id: str | None
+) -> None:
     active = [r for r in rows if not _is_expired(r)]
     if not active:
         raise ToolPermissionDeniedError(f"Agent {ctx.agent_id} has no tool permissions")
