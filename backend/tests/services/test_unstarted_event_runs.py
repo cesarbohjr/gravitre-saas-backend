@@ -73,7 +73,7 @@ def db(monkeypatch):
     monkeypatch.setattr("app.services.interrupted_start_recovery.close_unstarted_run", lambda _c, run, why, *_a: client.closed.append(why))
     monkeypatch.setattr("app.workflows.audit.write_audit_event", lambda _c, **k: store.setdefault("audit_logs", []).append(
         {"id": "a", "org_id": k["org_id"], "action": k["action"], "resource_id": k["resource_id"]}) or True)
-    monkeypatch.setattr("app.workflows.execute.execute_workflow_steps", lambda *a: client.did.append((a[3], a[8])))
+    monkeypatch.setattr("app.workflows.execute.execute_workflow_steps", lambda *a: client.did.append((a[3], a[8])) or client.store.update(carried=a[4]))
     return client
 
 
@@ -87,6 +87,15 @@ def test_two_servers_that_read_it_together_go_on_with_it_once(db):
     assert _found(db) == []  # Just taken, so it gets its ten minutes again.
     again._carry_out(SimpleNamespace(), db, run)
     assert db.did == [("r", True)]  # The steps made when it was created for approval are used, not made again.
+
+
+@pytest.mark.parametrize(("approvals", "edges"), [(0, [("a", "z")]), (1, [])])
+def test_steps_nobody_connected_run_in_the_order_they_did_the_first_time(db, approvals, edges):
+    """Without an approval the first start puts them one after another. An approved run is carried out as it was saved."""
+    nodes = [{"id": n, "type": "noop", "name": n, "config": {}} for n in ("a", "z")]
+    db.store["workflow_runs"][0].update(required_approvals=approvals, definition_snapshot={"graph": {"nodes": nodes, "edges": []}, "steps": nodes})
+    again._carry_out(SimpleNamespace(), db, again.unstarted(db, datetime.now(UTC))[0])
+    assert [(e["from_node_id"], e["to_node_id"]) for e in db.store["carried"]["graph"]["edges"]] == edges
 
 
 @pytest.mark.parametrize("change", [

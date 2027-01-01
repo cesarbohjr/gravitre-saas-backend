@@ -97,12 +97,16 @@ def _ready(client: Any, run: dict[str, Any]) -> bool:
 
 def _carry_out(settings: Settings, client: Any, run: dict[str, Any]) -> None:
     from app.services.trigger_run_finalize import finalize_trigger_exception
+    from app.workflows.definition_resolver import resolve_executable_definition
     from app.workflows.execute import execute_workflow_steps
 
     try:
-        execute_workflow_steps(settings, str(run["org_id"]), str(run["triggered_by"]), str(run["id"]), run.get("definition_snapshot") or {},
-                               run.get("parameters") or {}, client, str(run.get("environment") or "default"),
-                               int(run.get("required_approvals") or 0) > 0, "worker")
+        definition, environment = run.get("definition_snapshot") or {}, str(run.get("environment") or "default")
+        approved = int(run.get("required_approvals") or 0) > 0
+        if not approved:  # As its first start did: steps nobody connected run one after another.
+            definition = resolve_executable_definition(client, str(run["org_id"]), str(run["workflow_id"]), definition, environment)
+        execute_workflow_steps(settings, str(run["org_id"]), str(run["triggered_by"]), str(run["id"]), definition,
+                               run.get("parameters") or {}, client, environment, approved, "worker")
     except Exception as exc:  # noqa: BLE001
         logger.error("unstarted_event_run_failed run_id=%s error=%s", run["id"], type(exc).__name__)
         finalize_trigger_exception(client, org_id=str(run["org_id"]), run_id=str(run["id"]), actor_id=str(run["triggered_by"]),
