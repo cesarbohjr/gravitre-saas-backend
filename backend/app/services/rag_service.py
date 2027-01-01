@@ -345,38 +345,51 @@ class RAGService:
         retrieval_ms = int((time.monotonic() - retrieval_started) * 1000)
         # The reranker drops what it finds unlikely. What was asked for exactly is not for it to drop.
         disable_rerank = bool((filters or {}).get("disable_rerank") or asked)
+        # Where a workspace lets its own feedback count, that is applied before the list is cut, or it could only reorder what was already
+        # chosen. Only with the model that scores relevance: by place alone, being liked would outweigh being about the question.
+        rerank_k = max(merge_k, top_k) if stamp else top_k
         rerank_started = time.monotonic()
         rerank_row_ids = tuple(str(r.get("id") or "") for r in merged[: merge_k])
-        rerank_cache_parts = (org_id, query, rerank_row_ids, top_k, *epochs)  # It keeps the passages whole.
+        rerank_cache_parts = (org_id, query, rerank_row_ids, rerank_k, *epochs)  # It keeps the passages whole.
         cached_rerank = cache.get_sync("rerank", *rerank_cache_parts)
+        scored_by = ""
+        if isinstance(cached_rerank, dict):
+            scored_by, cached_rerank = str(cached_rerank.get("method") or ""), cached_rerank.get("rows")
         if isinstance(cached_rerank, list) and cached_rerank:
-            reranked = [normalize_chunk_row(row) for row in cached_rerank[:top_k]]
+            reranked = [normalize_chunk_row(row) for row in cached_rerank[:rerank_k]]
             rerank_method = "cached"
         elif disable_rerank:
             await cache.record_hit("rerank")
-            reranked = merged[:top_k]
+            reranked = merged[:rerank_k]
             rerank_method = "disabled"
         else:
             reranked, rerank_method = rerank_rows(
                 query,
                 merged,
-                top_k=top_k,
+                top_k=rerank_k,
                 settings=self.settings,
             )
+            scored_by = rerank_method
             cache.set_sync(
                 "rerank",
-                reranked,
+                {"rows": reranked, "method": rerank_method} if stamp else reranked,
                 300,
                 *rerank_cache_parts,
             )
+        # When even the best passage isn't held relevant, every passage comes back, and the same applies.
+        if scored_by != "cross_encoder" or not reranked or float(reranked[0].get("score") or 0.0) < rerank_score_threshold(self.settings):
+            reranked = reranked[:top_k]
         rerank_ms = int((time.monotonic() - rerank_started) * 1000)
         # The retrieval may have outlived consent while the embedding was running.
         reliability_scores = {}
         if stamp and stamp == await profile.current_private_outcome_opt_in(org_id):
-            reliability_scores = await fetch_source_reliability_scores(org_id, client)
+            try:
+                reliability_scores = await fetch_source_reliability_scores(org_id, client)
+            except Exception as exc:  # noqa: BLE001 - what was learned is an extra; the search itself worked
+                logger.warning("source_reliability_not_read org_id=%s error=%s", org_id, type(exc).__name__)
         if stamp and stamp != await profile.current_private_outcome_opt_in(org_id):
             reliability_scores, learned_weight, cache_parts = {}, RELIABILITY_WEIGHT, neutral_parts
-        reranked = apply_reliability_adjustment(reranked, reliability_scores, learned_weight)
+        reranked = apply_reliability_adjustment(reranked, reliability_scores, learned_weight)[:top_k]
         retrieval_latency_ms = int((time.monotonic() - retrieval_started) * 1000)
         if message_id:
             asyncio.create_task(

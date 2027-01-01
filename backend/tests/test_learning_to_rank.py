@@ -122,7 +122,7 @@ async def test_training_features_distinguish_observed_zero_from_missing_reliabil
         {"source_document_id": doc, "message_id": f"{doc}-{i}", "outcome_helpful": helpful}
         for doc, helpful in (("known-zero", False), ("known-positive", True)) for i in range(10)
     ]
-    feedback.select.return_value.eq.return_value.not_.is_.return_value.execute.return_value = (
+    feedback.select.return_value.eq.return_value.not_.is_.return_value.order.return_value.limit.return_value.execute.return_value = (
         SimpleNamespace(data=feedback_rows)
     )
 

@@ -172,6 +172,11 @@ def meson_suggestions_route(
     resolved_org = _require_org(org_id)
     client = shared_service_client(settings, create_client)
     feedback_summary = meson.load_feedback_summary(client, resolved_org, workflow_id=body.workflow_id)
+    from app.services.org_learning_profile_service import get_org_learning_profile_service
+
+    # What was dismissed stays away. Counting who accepted what, to order and weigh the rest, is for workspaces that allowed it.
+    if feedback_summary and not get_org_learning_profile_service(settings).private_outcome_opt_in(resolved_org):
+        feedback_summary = {**feedback_summary, "by_suggestion": {}}
     return meson.get_workflow_suggestions(
         workflow_state=body.workflow_state,
         last_added_node=body.last_added_node,

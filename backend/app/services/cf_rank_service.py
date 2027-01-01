@@ -165,7 +165,14 @@ async def soft_rank_heuristic_payload_async(
     actor_id: str | None = None,
     settings: Any | None = None,
 ) -> dict[str, Any]:
-    """Async variant that can load trained MF artifacts from the registry."""
+    """Async variant that can load trained MF artifacts from the registry. What people used counts only where the workspace said it may."""
+    from app.services.org_learning_profile_service import get_org_learning_profile_service
+
+    opted_in = get_org_learning_profile_service(settings).current_private_outcome_opt_in
+    as_given = {**payload, "advisoryOnly": True, "cfRanked": False, "cfMethod": "not_opted_in"}
+    stamp = await opted_in(org_id)
+    if not stamp:
+        return as_given
     factorizer = None
     try:
         from app.ml.model_catalog import load_org_trained_catalog_model
@@ -178,7 +185,7 @@ async def soft_rank_heuristic_payload_async(
     except Exception as exc:  # noqa: BLE001
         logger.debug("cf_mf_async_load_skipped org_id=%s err=%s", org_id, exc)
 
-    return soft_rank_heuristic_payload(
+    ranked = soft_rank_heuristic_payload(
         client,
         org_id,
         payload,
@@ -187,6 +194,7 @@ async def soft_rank_heuristic_payload_async(
         settings=settings,
         factorizer=factorizer,
     )
+    return ranked if await opted_in(org_id) == stamp else as_given
 
 
 def _assert_no_execute(payload: dict[str, Any]) -> None:

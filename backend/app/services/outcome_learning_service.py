@@ -85,6 +85,33 @@ POSITIVE_EVENTS = frozenset(
     }
 )
 
+NEGATIVE_EVENTS = frozenset(
+    {
+        "recommendation_rejected",
+        "prediction_missed",
+        "business_metric_declined",
+        "user_feedback_negative",
+        "approval_denied",
+        "crm_lost",
+    }
+)
+# For an agent or a workflow, whether its work finished is the question.
+RUN_SUCCESS_EVENTS = frozenset({"workflow_executed", "connector_action_executed"})
+RUN_FAILURE_EVENTS = frozenset({"workflow_failed", "connector_action_failed"})
+
+
+def success_rate(rows: list[dict[str, Any]], *, of_runs: bool = False) -> tuple[float, int]:
+    """The share that went well, and how many rows say how it went.
+
+    Something made, shown or waiting hasn't gone well or badly yet, so it isn't counted: counting it
+    as a failure lowered whatever was suggested most often.
+    """
+    good = POSITIVE_EVENTS | RUN_SUCCESS_EVENTS if of_runs else POSITIVE_EVENTS
+    bad = NEGATIVE_EVENTS | RUN_FAILURE_EVENTS if of_runs else NEGATIVE_EVENTS
+    told = [row.get("outcome_event") for row in rows if row.get("outcome_event") in good | bad]
+    return (round(sum(1 for event in told if event in good) / len(told), 4) if told else 0.0), len(told)
+
+
 MEMORY_LAYERS = (
     "conversation_memory",
     "task_state",
@@ -422,12 +449,13 @@ class OutcomeLearningService:
         since_days: int = 30,
     ) -> list[dict[str, Any]]:
         try:
-            since = datetime.now(timezone.utc).replace(microsecond=0)
+            since = datetime.now(timezone.utc) - timedelta(days=since_days)
             q = (
                 self._client()
                 .table(self.TABLE)
                 .select("*")
                 .eq("org_id", org_id)
+                .gte("created_at", since.isoformat())
                 .order("created_at", desc=True)
                 .limit(500)
             )
@@ -448,20 +476,19 @@ class OutcomeLearningService:
         since_days: int = 30,
     ) -> dict[str, Any]:
         rows = await self._fetch_events(org_id, entity_type=entity_type, entity_id=entity_id, since_days=since_days)
-        if len(rows) < MIN_OUTCOMES:
+        score, told = success_rate(rows, of_runs=entity_type in ("agent", "workflow"))
+        if told < MIN_OUTCOMES:
             return {
                 "status": "insufficient_data",
                 "min_required": MIN_OUTCOMES,
-                "events_found": len(rows),
+                "events_found": told,
                 "entity_type": entity_type,
                 "entity_id": entity_id,
             }
-        positive = sum(1 for row in rows if row.get("outcome_event") in POSITIVE_EVENTS)
-        score = positive / len(rows) if rows else 0.0
         return {
             "status": "ok",
-            "score": round(score, 4),
-            "events_count": len(rows),
+            "score": score,
+            "events_count": told,
             "entity_type": entity_type,
             "entity_id": entity_id,
         }
@@ -469,14 +496,14 @@ class OutcomeLearningService:
     async def get_model_outcome_score(self, org_id: str, model_name: str) -> dict[str, Any]:
         rows = await self._fetch_events(org_id)
         model_rows = [r for r in rows if str(r.get("model_name") or "") == model_name]
-        if len(model_rows) < MIN_OUTCOMES:
+        score, told = success_rate(model_rows)
+        if told < MIN_OUTCOMES:
             return {"status": "insufficient_data", "min_required": MIN_OUTCOMES, "model_name": model_name}
-        positive = sum(1 for row in model_rows if row.get("outcome_event") in POSITIVE_EVENTS)
         return {
             "status": "ok",
             "model_name": model_name,
-            "score": round(positive / len(model_rows), 4),
-            "events_count": len(model_rows),
+            "score": score,
+            "events_count": told,
         }
 
     async def get_agent_success_rate(self, org_id: str, agent_id: str) -> dict[str, Any]:
@@ -513,14 +540,14 @@ class OutcomeLearningService:
     async def get_department_outcome_summary(self, org_id: str, department: str) -> dict[str, Any]:
         rows = await self._fetch_events(org_id)
         dept_rows = [r for r in rows if str(r.get("department") or "").lower() == department.lower()]
-        if len(dept_rows) < MIN_OUTCOMES:
+        score, told = success_rate(dept_rows)
+        if told < MIN_OUTCOMES:
             return {"status": "insufficient_data", "department": department, "min_required": MIN_OUTCOMES}
-        positive = sum(1 for row in dept_rows if row.get("outcome_event") in POSITIVE_EVENTS)
         return {
             "status": "ok",
             "department": department,
-            "score": round(positive / len(dept_rows), 4),
-            "events_count": len(dept_rows),
+            "score": score,
+            "events_count": told,
         }
 
     async def get_training_signal_candidates(self, org_id: str) -> list[dict[str, Any]]:

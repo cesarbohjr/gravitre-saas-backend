@@ -49,10 +49,11 @@ def learning_rows_from_promotion_payload(promo: dict[str, Any] | None) -> list[d
 
 
 class _CacheEntry:
-    def __init__(self, snapshot: IntelligenceSnapshot, graph: IntelligenceGraph, expires_at: float) -> None:
+    def __init__(self, snapshot: IntelligenceSnapshot, graph: IntelligenceGraph, expires_at: float, opted_in: str | None = None) -> None:
         self.snapshot = snapshot
         self.graph = graph
         self.expires_at = expires_at
+        self.opted_in = opted_in  # What the workspace allowed when this was made. Its past results may have chosen the signals.
 
 
 class IntelligenceProjectionService:
@@ -77,9 +78,12 @@ class IntelligenceProjectionService:
         use_cache: bool = True,
     ) -> IntelligenceSnapshot:
         cache_key = f"{org_id}:{environment_name}:{window_hours}"
+        from app.services.org_learning_profile_service import get_org_learning_profile_service
+
+        opted_in = await get_org_learning_profile_service(self.settings).current_private_outcome_opt_in(org_id)
         if use_cache:
             entry = self._cache.get(cache_key)
-            if entry and entry.expires_at > time.time():
+            if entry and entry.expires_at > time.time() and entry.opted_in == opted_in:
                 return entry.snapshot
 
         window_hours = min(max(window_hours, 1), 168)
@@ -393,7 +397,7 @@ class IntelligenceProjectionService:
         )
 
         graph = build_intelligence_graph(snapshot, field_sample=field_sample)
-        self._cache[cache_key] = _CacheEntry(snapshot, graph, time.time() + _CACHE_TTL_SECONDS)
+        self._cache[cache_key] = _CacheEntry(snapshot, graph, time.time() + _CACHE_TTL_SECONDS, opted_in)
         return snapshot
 
     async def build_page_context(

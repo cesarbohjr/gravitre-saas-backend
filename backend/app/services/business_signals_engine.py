@@ -70,6 +70,9 @@ class BusinessSignalsEngine:
         include_predictive: bool = True,
     ) -> dict[str, Any]:
         cache_key = f"{self._cache_key(org_id, department, query)}|pred={int(include_predictive)}"
+        # Kept apart by what the workspace allows now: an order its past results made isn't shown after it withdrew them.
+        opted_in = await self._quality.opted_in(org_id) if use_cache else None
+        cache_key = f"{cache_key}|{opted_in or ''}"
         if use_cache:
             hit = _SIGNALS_CACHE.get(cache_key)
             if hit and (time.monotonic() - hit[0]) < _SIGNALS_CACHE_TTL_S:
@@ -321,7 +324,7 @@ class BusinessSignalsEngine:
             "signal_source_audit": source_audit_payload,
             "collected_at": datetime.now(timezone.utc).isoformat(),
         }
-        if use_cache:
+        if use_cache and await self._quality.opted_in(org_id) == opted_in:
             _SIGNALS_CACHE[cache_key] = (time.monotonic(), payload)
         return payload
 

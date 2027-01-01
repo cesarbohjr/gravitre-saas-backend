@@ -47,10 +47,10 @@ class Query:
         self.changes = changes
         return self
 
-    def select(self, *args):
+    def select(self, *args, **kwargs):
         return self
 
-    limit = gte = or_ = is_ = select
+    order = limit = gte = or_ = is_ = select
     not_ = property(lambda self: self)
 
     def execute(self):

@@ -46,6 +46,11 @@ class _OutcomeRows:
         assert (name, value) == ("outcome_helpful", "null")
         return self
 
+    def order(self, *_args, **_kwargs):
+        return self
+
+    limit = order
+
     def execute(self):
         from types import SimpleNamespace
 

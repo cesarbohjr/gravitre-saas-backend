@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.io_pool import run_io
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -35,12 +36,14 @@ async def fetch_source_reliability_scores(org_id: str, client: Any) -> dict[str,
     confidence. Conflicting or unattributed labels are not usable evidence.
     This is a response-quality proxy, not a verified business outcome.
     """
-    result = (
+    result = await run_io(
         client.table("rag_chunk_outcomes")
         .select("source_document_id, message_id, outcome_helpful")
         .eq("org_id", org_id)
         .not_.is_("outcome_helpful", "null")
-        .execute()
+        .order("recorded_at", desc=True)  # The database gives a limited number of rows: the newest, not any.
+        .limit(1000)
+        .execute
     )
     observations: dict[str, dict[str, set[bool]]] = {}
     for row in result.data or []:
@@ -84,11 +87,9 @@ def apply_reliability_adjustment(
         item["rerank_score"] = rerank_score
         doc_id = str(item.get("document_id") or item.get("source_document_id") or "").strip()
         reliability = reliability_scores.get(doc_id)
-        if reliability is None:
-            item["final_score"] = rerank_score
-        else:
-            item["final_score"] = rerank_score + bounded_weight * reliability
-            item["score"] = item["final_score"]
+        # Nobody rated it: neither good nor bad, as in training. Left at nothing, it ranked below what people disliked.
+        item["final_score"] = rerank_score + bounded_weight * (0.5 if reliability is None else reliability)
+        item["score"] = item["final_score"]
         adjusted.append(item)
     adjusted.sort(key=lambda item: float(item.get("final_score") or item.get("score") or 0.0), reverse=True)
     return adjusted

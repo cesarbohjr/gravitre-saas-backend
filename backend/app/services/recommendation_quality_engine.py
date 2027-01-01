@@ -39,6 +39,18 @@ class RecommendationQualityEngine:
         self.settings = settings or get_settings()
         self._outcomes = get_outcome_learning_service(self.settings)
 
+    async def opted_in(self, org_id: str) -> str | None:
+        """Past results count only where the workspace said its own may be used again. Off unless it did."""
+        from app.services.org_learning_profile_service import get_org_learning_profile_service
+
+        return await get_org_learning_profile_service(self.settings).current_private_outcome_opt_in(org_id)
+
+    async def _while_opted_in(self, org_id: str, rank: Any) -> list[dict[str, Any]]:
+        """Withdrawn while the results were being read: they don't count."""
+        stamp = await self.opted_in(org_id)
+        ranked = await rank(bool(stamp))
+        return ranked if not stamp or await self.opted_in(org_id) == stamp else await rank(False)
+
     async def rank_recommendations(
         self,
         recommendations: list[dict[str, Any]],
@@ -46,9 +58,16 @@ class RecommendationQualityEngine:
         org_id: str,
         department: str | None = None,
     ) -> list[dict[str, Any]]:
+        if not recommendations:
+            return []
+        return await self._while_opted_in(org_id, lambda learns: self._rank_recommendations(recommendations, org_id, department, learns))
+
+    async def _rank_recommendations(
+        self, recommendations: list[dict[str, Any]], org_id: str, department: str | None, learns: bool
+    ) -> list[dict[str, Any]]:
         dept_summary = (
             await self._outcomes.get_department_outcome_summary(org_id, department)
-            if department
+            if department and learns
             else {"status": "insufficient_data"}
         )
         dept_score = float(dept_summary.get("score") or 0.0) if dept_summary.get("status") == "ok" else 0.5
@@ -60,12 +79,14 @@ class RecommendationQualityEngine:
                 raw_conf = row.get("score")
             base = float(raw_conf) if raw_conf is not None else 0.5
             rec_id = str(row.get("id") or row.get("recommendation_id") or "")
-            historical = await self._historical_success_rate(org_id, rec_id, row)
+            known = await self._known_success_rate(org_id, rec_id, row) if learns else None
+            historical = 0.5 if known is None else known
             quality = round(min(1.0, 0.55 * base + 0.25 * historical + 0.2 * dept_score), 4)
             enriched = dict(row)
             enriched["quality_score"] = quality
             enriched["historical_success_rate"] = historical
             enriched["department_outcome_score"] = dept_score if dept_summary.get("status") == "ok" else None
+            enriched["past_results_used"] = known is not None  # The department's score is the same for every row.
             if quality >= MIN_QUALITY_THRESHOLD:
                 ranked.append((quality, enriched))
         ranked.sort(key=lambda item: item[0], reverse=True)
@@ -275,17 +296,22 @@ class RecommendationQualityEngine:
         department: str | None = None,
     ) -> list[dict[str, Any]]:
         """Rank department/persona candidates using historical outcome quality."""
+        return await self._while_opted_in(org_id, lambda learns: self._rank_specialists(org_id, candidates, department, learns))
+
+    async def _rank_specialists(
+        self, org_id: str, candidates: list[dict[str, Any]], department: str | None, learns: bool
+    ) -> list[dict[str, Any]]:
         scored: list[tuple[float, dict[str, Any]]] = []
         dept_summary = (
             await self._outcomes.get_department_outcome_summary(org_id, department)
-            if department
+            if department and learns
             else {"status": "insufficient_data"}
         )
         dept_score = float(dept_summary.get("score") or 0.0) if dept_summary.get("status") == "ok" else 0.5
         for row in candidates:
             persona_key = str(row.get("persona_key") or row.get("department") or "")
             historical = 0.5
-            if persona_key:
+            if persona_key and learns:
                 result = await self._outcomes.calculate_outcome_score(
                     org_id,
                     "persona",
@@ -293,7 +319,7 @@ class RecommendationQualityEngine:
                     since_days=90,
                 )
                 if result.get("status") == "ok":
-                    historical = float(result.get("score") or 0.5)
+                    historical = float(result["score"])
             raw_base = row.get("score")
             if raw_base is None:
                 raw_base = row.get("confidence")
@@ -326,6 +352,11 @@ class RecommendationQualityEngine:
         recommendation_id: str,
         row: dict[str, Any],
     ) -> float:
+        known = await self._known_success_rate(org_id, recommendation_id, row)
+        return 0.5 if known is None else known
+
+    async def _known_success_rate(self, org_id: str, recommendation_id: str, row: dict[str, Any]) -> float | None:
+        """What its past results say, or None when too few do. Nothing going well (0) is an answer too."""
         if recommendation_id:
             result = await self._outcomes.calculate_outcome_score(
                 org_id,
@@ -334,20 +365,20 @@ class RecommendationQualityEngine:
                 since_days=90,
             )
             if result.get("status") == "ok":
-                return float(result.get("score") or 0.5)
+                return float(result["score"])
         play_key = _row_play_key(row)
         if play_key and outcome_learning_enabled(self.settings):
             result = await self._outcomes.calculate_outcome_score(
                 org_id, "recommendation", f"{PLAY_RECOMMENDATION_PREFIX}{play_key}", since_days=90
             )
             if result.get("status") == "ok":
-                return float(result.get("score") or 0.5)
+                return float(result["score"])
         source = str(row.get("source") or row.get("suggestion_type") or row.get("suggestionType") or "")
         if source:
             result = await self._outcomes.calculate_outcome_score(org_id, "recommendation_type", source, since_days=90)
             if result.get("status") == "ok":
-                return float(result.get("score") or 0.5)
-        return 0.5
+                return float(result["score"])
+        return None
 
 
 _engine: RecommendationQualityEngine | None = None

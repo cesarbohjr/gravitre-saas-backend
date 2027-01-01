@@ -221,8 +221,10 @@ async def intelligence_heuristic_recommendations(
                 if cid and cid not in ranked_ids:
                     ranked.append(card)
             payload = dict(payload)
-            payload["recommendations"] = ranked
-            payload["outcomeRanked"] = True
+            payload["outcomeRanked"] = any(card.get("past_results_used") for card in ranked)
+            # With no past results the sort goes by fixed confidence alone, which would undo the order learned just above.
+            if payload["outcomeRanked"] or not payload.get("cfRanked"):
+                payload["recommendations"] = ranked
         else:
             payload = dict(payload)
             payload["outcomeRanked"] = False
