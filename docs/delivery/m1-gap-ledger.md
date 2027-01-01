@@ -5579,7 +5579,37 @@ The same on every machine:
 - **All four processors were recent Intel Xeons.** The AMD EPYC 7763 that missed on an earlier build wasn't drawn, and no AMD machine was. The pass is for the machines drawn.
 - Earlier scored misses stay recorded. An hour-long load, split hosts and real devices stay **DEFERRED / NOT PASSED**.
 
+### M3 is certified: `c692a10e`
+
+**COMPLETION NOTICE · M3A, M3B, M3C and integrated M3: CERTIFIED by Algo, 2026-12-31, approved synthetic engineering scope only.** Recorded by Algo in [`65ba3f90`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/65ba3f90960130ef4afa7e27c99fcc554fcf43a7) (Master Plan, "M3 status") and confirmed by Cesar. Algo downloaded the four original artifacts and recalculated the comparisons.
+
+| Item | Result |
+|---|---|
+| Certified build | `c692a10e27e18f5719e097b085ae0e0ab9fb5541`, tree `af77537e5aec046b53c9d6afb15dd69d790ae7ee`. No other build |
+| Four machines, exact build | 1.3333, 1.3750, 1.2692, 1.2800, limit 1.50; 80 of 80 checks; approved work started in at most 131 ms (p95), limit 2 s; [53045320702](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53045320702) |
+| Rollback | 21 of 21 and 17 of 17, [53042719323](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53042719323), with Algo's release conditions |
+| Ticket journey, typed and spoken | 25 of 25, [53031017940](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53031017940); [browser Voice](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585481) |
+| Still **DEFERRED / NOT PASSED** | Hour-long load, split hosts, real devices, the 300 ms interruption and first-audio goals on a device, production's recogniser, live providers, human accessibility checks |
+| Not authorized by this | Deployment, opening the pilot, production learning, live customer data |
+| Separate and still open | The 43 findings (none closed), comparison with other products, the expansion |
+| What it unlocks | "Yes," with a comma (next entry), then the paused expansion, in its existing order |
+
+M1 stays certified on `e03579a4` and M2 on `0d95fd0a`. `development` now has later changes, which this certification doesn't cover: they need their own checks. Direct notice to Cesar: given in the active conversation.
+
+### "Yes," with a comma counts as a yes
+
+Cesar's decision of 2026-12-31, built after the certification. It applies to typed and spoken replies. It isn't part of the certified build.
+
+- **The change:** the consent rule also takes the one word "yes" followed by one comma. "Yes, but…", "Yes, wait" and every longer reply are judged as before. "Okay,", "Sure," and the other short words with a comma still don't count, because only "Yes," was decided.
+- **Nothing is skipped:** it goes through the same checks as "yes": the version that was read back, the right person, workspace and conversation, expiry, and whether it was already sent.
+- **Tests:** 81 in `test_platform_execution_3_0_i_spoken_write.py`, 13 of which fail on the old rule, and a Voice test that "Yes," is held like "yes" and that "wait" or "but change the title" within the hold undoes it. 152 test files that touch consent or Voice turns passed locally (3,818 tests; 88 that need a database or service were skipped).
+- **AI review 194:** accept. It tried every combination of up to five pieces from 15 words, marks and spaces: the only new matches are "yes" and one comma, with optional spaces.
+- **Limit:** someone who says "Yes,", pauses longer than the 0.6 s hold and then adds "but change the title" has already approved, as with a plain "yes" today. How production's recogniser writes a spoken yes is still unknown. If it often writes "Yes," mid-sentence, a longer hold after a comma would be the fix.
+- **Hosted checks:** running on this change; the result goes here. They also cover the expansion work already on `development`, which until now was tested locally only.
+
 ### Closeout packet for Algo: the two remaining M3A gaps
+
+**Answered: Algo accepted both gaps and certified M3 in `65ba3f90`.** The text below is as it was sent.
 
 **Candidate, frozen and unchanged:** `c692a10e27e18f5719e097b085ae0e0ab9fb5541`, tree `af77537e5aec046b53c9d6afb15dd69d790ae7ee`. Synthetic only. This answers the two gaps in Algo's review of 2026-12-31 and nothing else. The rest of the evidence is in the [certification packet](#m3-certification-packet-for-algo-c692a10e), as Algo already reviewed it. **M3 is OPEN / NOT CERTIFIED until Algo decides.**
 
@@ -5639,13 +5669,13 @@ Not asked: real devices and live providers, the hour-long and split-host load, h
 
 ### For acceptance: one page
 
-Candidate `c692a10e`. The two remaining gaps are in the [closeout packet](#closeout-packet-for-algo-the-two-remaining-m3a-gaps); the full packet is [below](#m3-certification-packet-for-algo-c692a10e).
+**Accepted by Algo, 2026-12-31: M3 is certified on this build.** Candidate `c692a10e`. The two remaining gaps are in the [closeout packet](#closeout-packet-for-algo-the-two-remaining-m3a-gaps); the full packet is [below](#m3-certification-packet-for-algo-c692a10e).
 
 | Gate | Evidence for it | Doesn't cover | AI reviewer | Algo |
 |---|---|---|---|---|
-| M3A | [Four machines on this exact build](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53045320702): 1.33, 1.38, 1.27, 1.28, limit 1.50, no errors; [Staging work closed before a rollback, and the ordinary rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53042719323); [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585494); [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | No AMD machine was drawn. The longer, unscored turns are still over 1.50. Hour-long and split-host load | Accept, after corrections to how the test's documents and the rollback tries were described | Rollback accepted; four machines owed |
-| M3B | [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585478); [corrected scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); matched comparison with `f0cc196a`: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this build | Accept | Evidence accepted; waits for M3A |
-| M3C | [Joined typed and spoken journey, Staging and Production](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53031017940); [browser Voice, recorded speech and a slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585481) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model. **A spoken yes often needed repeating, and on the slow connection it had to be typed** | Accept | Evidence accepted; waits for M3A |
+| M3A | [Four machines on this exact build](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53045320702): 1.33, 1.38, 1.27, 1.28, limit 1.50, no errors; [Staging work closed before a rollback, and the ordinary rollback](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53042719323); [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585494); [scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); [restart](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448666), [two servers](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448760), [restore](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/52987448602) | No AMD machine was drawn. The longer, unscored turns are still over 1.50. Hour-long and split-host load | Accept, after corrections to how the test's documents and the rollback tries were described | **Accepted** |
+| M3B | [Voice to Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585478); [corrected scorecard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585496); matched comparison with `f0cc196a`: Goal status first words 4.4–4.9 to 0.08–0.10 s; Goal and documents, whole answer 4.3–4.4 to 2.1–2.2 s | Simple questions and approved work are no faster. The comparison ran `44334de0`, not this build | Accept | **Accepted** |
+| M3C | [Joined typed and spoken journey, Staging and Production](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53031017940); [browser Voice, recorded speech and a slow connection](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/53025585481) | First-audio and 300 ms interruption goals on real devices; production's recogniser. Speakers are a voice model. **A spoken yes often needed repeating, and on the slow connection it had to be typed** | Accept | **Accepted** |
 
 ### 148 of 150 pages opened, and what that found
 
