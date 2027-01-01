@@ -234,3 +234,55 @@ def test_ambiguous_speech_never_authorizes_write(utterance: str) -> None:
     result = classify_spoken_write_approval(utterance, task_state=PENDING)
     assert result.invoke_allowed is False
     assert will_execute_staged_connector_write(PENDING, utterance) is False
+
+
+YES_COMMA = ("Yes,", "yes,", " YES , ", "Yes ,")
+NOT_A_PLAIN_YES = (
+    "Yes, but change the subject", "Yes, but", "Yes, and", "Yes, if it's under ten", "Yes, no", "Yes, wait", "Yes, hold on",
+    "Yes, maybe", "Yes, I think so", "Yes, what does it do?", "Yes, send it to Dana instead", "Yes, the other one",
+    "Yes, yes", "Yes,,", "Yes,?", "Yes?", "Yes...", "Yes -", "Yes;", ", yes but", "Yes,\nbut not today",
+    # Only the word itself was agreed. The others still need to be said without a comma.
+    "Okay,", "Ok,", "Sure,", "Yeah,", "Yep,", "Y,", "Go ahead,", "Do it,", "Confirm,", "Approve,", "Approved,", "Sounds good,",
+)
+
+
+@pytest.mark.parametrize("said", YES_COMMA)
+def test_yes_with_a_comma_counts_as_yes(said: str) -> None:
+    spoken = classify_spoken_write_approval(said, task_state=PENDING)
+    assert (spoken.decision, spoken.invoke_allowed, spoken.pending_action_id) == ("confirm", True, "pa-write-1")
+    assert resolve_reference(said, PENDING) == resolve_reference("yes", PENDING)
+    assert classify_pending_reply_fast(said, build_pending_snapshot(PENDING)) == "confirm"
+    assert is_confirm_utterance(said) is True
+    assert will_execute_staged_connector_write(PENDING, said) is True
+
+
+@pytest.mark.parametrize("said", NOT_A_PLAIN_YES)
+def test_anything_more_than_yes_and_a_comma_approves_nothing(said: str) -> None:
+    from app.services.conversational_execution_service import CONFIRM_PATTERN
+
+    assert CONFIRM_PATTERN.match(said) is None
+    assert classify_spoken_write_approval(said, task_state=PENDING).invoke_allowed is False
+    assert resolve_reference(said, PENDING).kind != "confirm"
+    assert will_execute_staged_connector_write(PENDING, said) is False
+
+
+@pytest.mark.parametrize("change, asked, reason", [
+    ({}, {"expected_pending_id": "other-id"}, "pending_action_mismatch"),
+    ({"org_id": "org-1"}, {"expected_org_id": "org-2"}, "foreign_org"),
+    ({"actor_id": "ana"}, {"expected_actor_id": "ben"}, "foreign_actor"),
+    ({"conversation_id": "c-1"}, {"expected_conversation_id": "c-2"}, "foreign_conversation"),
+    ({"expires_at": "2020-01-01T00:00:00+00:00"}, {}, "pending_expired"),
+    ({"status": "executed"}, {}, "already_done"),
+    ({"status": "executing"}, {}, "already_claimed"),
+    ({"status": "awaiting_params"}, {}, "pending_collecting_details"),
+])
+def test_yes_with_a_comma_is_refused_wherever_yes_is(change: dict, asked: dict, reason: str) -> None:
+    state = {"pending_task": {**PENDING["pending_task"], **change}}
+    for said in ("yes", "Yes,"):
+        spoken = classify_spoken_write_approval(said, task_state=state, **asked)
+        assert (spoken.invoke_allowed, spoken.reason) == (False, reason), said
+
+
+def test_yes_with_a_comma_and_nothing_waiting_approves_nothing() -> None:
+    assert classify_spoken_write_approval("Yes,", task_state={}) == classify_spoken_write_approval("yes", task_state={})
+    assert classify_spoken_write_approval("Yes,", task_state={}).invoke_allowed is False

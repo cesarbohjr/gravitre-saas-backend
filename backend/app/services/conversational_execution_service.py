@@ -26,9 +26,10 @@ _ALREADY_RUN_STATUSES = frozenset({"executing", "executed", "verifying", "comple
 # creates are cheap to redo, so the claim is released rather than stuck forever.
 _EXECUTING_LEASE_SECONDS = 600
 
+# Speech recognisers often write a spoken yes as "Yes,". That one word takes a comma; anything after it still isn't a plain yes.
 CONFIRM_PATTERN = re.compile(
     r"^\s*(yes|yeah|yep|y|confirm|confirmed|go ahead|proceed|create it|do it|"
-    r"sounds good|approve|approved|sure|ok|okay|please do|let's do it|lets do it)\s*[.!]?\s*$",
+    r"sounds good|approve|approved|sure|ok|okay|please do|let's do it|lets do it)\s*[.!]?\s*$|^\s*yes\s*,\s*$",
     re.I,
 )
 DECLINE_PATTERN = re.compile(

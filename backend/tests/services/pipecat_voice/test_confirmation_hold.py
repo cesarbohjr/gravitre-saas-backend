@@ -26,8 +26,10 @@ from app.services.pipecat_voice.backchannel_turn_strategy import BackchannelAwar
 from app.services.pipecat_voice.cognitive_llm import (
     answers_assistant_question,
     confirmation_hold_seconds,
+    merge_unanswered_turn,
 )
 from app.services.pipecat_voice.voice_audio_origin import VoicePipelineSession
+from app.services.spoken_write_approval import classify_spoken_write_approval
 
 
 @pytest.mark.parametrize(
@@ -59,6 +61,15 @@ def test_yes_to_a_question_is_held_and_nothing_else_is() -> None:
     assert not answers_assistant_question("yes", told)
     assert not answers_assistant_question("what's on my calendar today", ASKED)
     assert not answers_assistant_question("yes", [])
+
+
+@pytest.mark.parametrize("rest", ["wait", "but change the title", "and send it to Mike instead", "no"])
+def test_yes_with_a_comma_is_held_and_what_follows_undoes_it(rest: str) -> None:
+    assert answers_assistant_question("Yes,", ASKED)  # Held for the rest, exactly like "yes".
+    pending = {"pending_task": {"id": "w1", "type": "connector_action", "status": "awaiting_confirm", "invoke_action": "gmail.messages.send"}}
+    assert classify_spoken_write_approval("Yes,", task_state=pending).invoke_allowed is True
+    said, _ = merge_unanswered_turn("Yes,", rest, [*ASKED, {"role": "user", "content": "Yes,"}], fragment=True)
+    assert classify_spoken_write_approval(said, task_state=pending).invoke_allowed is False, said
 
 
 def test_hold_is_on_by_default_capped_and_switchable() -> None:

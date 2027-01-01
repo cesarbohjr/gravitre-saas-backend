@@ -30,7 +30,7 @@ class ReferenceResolution:
 
 _CONFIRM_RE = re.compile(
     r"^\s*(yes|yeah|yep|y|confirm|confirmed|go ahead|proceed|do it|"
-    r"sounds good|approved|sure|ok|okay|please do|let's do it|lets do it)\s*[.!]?\s*$",
+    r"sounds good|approved|sure|ok|okay|please do|let's do it|lets do it)\s*[.!]?\s*$|^\s*yes\s*,\s*$",
     re.I,
 )
 

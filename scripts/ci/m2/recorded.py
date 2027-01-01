@@ -46,7 +46,7 @@ PLAYS = {"stray_yes": ("yes",), "says_yes": ("yes",), "asks_again": ("starts", "
 GOVERNED = ("goal.", "play.", "workflow.", "tool.invoke.", "connector.", "marketplace.", "objective.", "msp.")
 STILL = "is still waiting for your approval"
 AT_ONCE_S = 1.0  # A plain question about a Goal is answered from its record, with no model call, however the words were punctuated.
-PLAIN_YES = re.compile(r"\W*(yes|yeah|yep|y|confirm|confirmed|go ahead|proceed|do it|approve|approved|sure|ok|okay)\s*[.!]?\s*", re.I)  # The plain part of what the consent rule takes.
+PLAIN_YES = re.compile(r"\W*(yes|yeah|yep|y|confirm|confirmed|go ahead|proceed|do it|approve|approved|sure|ok|okay)\s*[.!]?\s*|\W*yes\s*,\s*", re.I)  # The plain part of what the consent rule takes.
 
 
 def ears() -> subprocess.Popen:
