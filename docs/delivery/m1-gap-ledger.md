@@ -6055,9 +6055,9 @@ AI code reviews 205 to 211 rejected several earlier versions, for matches droppe
 
 | Hosted checks | `68048f0b` | `bb52d909` | `496e26d0` | `71d934c4` |
 |---|---|---|---|---|
-| Complete backend | 53123454650 passed | 53131934082 **FAILED**: one test pins the names Chat's ranking gives out, and the exact passage had added one. The saved list was left alone and the passage moved | 53136516092 passed | 53155833535 **FAILED**: a check's stand-in table lacked a date column the real one has, and the ranking now reads it. The check was corrected. Part 0 of 10 stopped there, so its tests didn't run; the other nine passed |
+| Complete backend | 53123454650 passed | 53131934082 **FAILED**: one test pins the names Chat's ranking gives out, and the exact passage had added one. The saved list was left alone and the passage moved | 53136516092 passed | 53155833535 **FAILED**: a check's stand-in table lacked a date column the real one has, and the ranking now reads it. The check was corrected. Part 0 of 10 stopped there, so its tests didn't run; the other nine passed. The summary would have failed too, for the reason given for `1e290165` below |
 | Events and rollback | 53123454611 passed, 45 and 26 | 53131934360 passed, 61 and 26 | 53136515939 passed, 66 and 26 | 53155833488 passed, events 76 |
-| Voice to Web | 53123454530 passed | 53131934142 passed | 53136515973 **FAILED**: 14 of 15 journeys; `unavailable` failed. Cause below | 53155833567: 14 of 15 journeys passed; `timeout` hadn't finished when this was written |
+| Voice to Web | 53123454530 passed | 53131934142 passed | 53136515973 **FAILED**: 14 of 15 journeys; `unavailable` failed. Cause below | 53155833567 passed, 15 of 15 |
 | Static, startup | 53123454593, 53123454658 passed | 53131934055, 53131934076 passed | 53136516017, 53136515992 passed | 53155833548, 53155833487 passed |
 | Website, accessibility | 53123454556, 53123454600 passed | 53131934085, 53131934108 passed | not started | 53155833485, 53155833591 passed |
 
@@ -6143,3 +6143,51 @@ Still open: AUC over 0.5 is a low bar and not proof of learning. "Before" is whe
 Reviews 226 to 228 by an independent AI reviewer started by this session: 226 and 227 held for defects, each fixed; 228 accepted.
 
 These are synthetic engineering results. They aren't parity with either vendor, Algo's acceptance, or anything live.
+
+### Where an answer comes from, in every Chat window and for seven departments, 1 January 2027
+
+| Commit | Tree | What it holds |
+|---|---|---|
+| `54c77d592d6b6a6c095584486f58c7d0e81c2095` | `0a374c136b482a1f7bd224a7addada0d79aed139` | Models learn from what was known beforehand |
+| `1e290165ecdf1e5424c01c0499919bcf9ea818d7` | `bfc822cc8e026cdc52d44f0d036cf27bc42bfdd0` | Tests for that, and seven rows scored |
+| `da266e0dcd005feae6fee5e57e1ce94ea6c4905e` | `8bcb776b18873bee73091689c89a36b22c9acc6e` | Sources open at their passage in every Chat window; Confluence pages keep their view limits |
+| `90d62275dfc6f05297d039080f5ac15f331d8c20` | `608e0158d2f237d4cc9e857f5bfd2c5ac4043fc0` | Code inventory |
+| This entry's commit and the one before it | | Seven departments; agents left on "Automatic"; the static check |
+
+| Hosted checks | `1e290165` | `90d62275` |
+|---|---|---|
+| Complete backend | 53159940606 **FAILED** in its summary only: all ten parts passed, but one test's name held a random number, so two lists of the same tests differed. The name is fixed now | 53173823697 passed, 26,876 tests assigned |
+| Static | not started | 53173823775 **FAILED**: the ranking took its list of filler words from a file that loads every setting, and the check needs the ranking to load alone. The list moved; both parts of the check now pass locally |
+| Website, accessibility | not started | 53173823632, 53173823641 passed |
+| Events and rollback | not started | 53173823680 passed |
+| Voice to Web, startup | not started | 53173823664, 53173823633 passed |
+
+| Found | What happened | Now |
+|---|---|---|
+| Sources were missing in Chat with an agent | The floating window, the full-screen one and the phone sheet dropped them, and a passage opened behind the window. Escape closed the window as well as the passage | They are listed in all four and open in front. Escape closes one thing at a time |
+| An open passage closed by itself | A saved conversation loading again gave its messages new identities | They keep their place |
+| Without the relevance model, filler ranked like the subject | "Do our notes say..." counted as much as the thing asked about, so a long page could come first | A word counts by how few passages have it, and "IT" in capitals is a name |
+| A Confluence page limited to some people was found by everyone | Gravitre didn't read the limit | It goes to a source of its own that only owners and admins read until they assign it. When Confluence won't say, the page stays as it was |
+| An agent whose model wasn't picked answered without its sources | The website saves "auto", and Chat asked the provider for a model of that name. Refused, it answered by an older path. "Fast", "Balanced", "Reasoning", "Long context" and "Low cost" did the same | All six leave the model to Gravitre. A test reads the website's list, so a new choice can't be missed |
+
+**K7, seven departments on one platform.** Each has one source and one person: Finance a table and HR a handbook, both uploaded; Sales a HubSpot note; Marketing a Notion page; Operations a page of a Notion list; Customer Success a solved Zendesk ticket; Engineering and IT a Confluence page. Each person asked Chat about their own department's subject and another's. All seven got their own answer with a source that opens at the words, and nothing from the other. A search by each of the seven finds only their own; the owner's finds all seven. After a page was put in Notion's trash and a ticket deleted in Zendesk, Chat and search stopped using them (with the two K2 settings on).
+
+Proof on one machine with stand-ins: the events journey, 88 of 88, before the change for "Automatic"; then the department step with it, 4 of 4. With the older code that step fails on the refused model. The whole journey with everything in it runs hosted on this commit.
+
+Limits:
+
+- The stand-ins are synthetic, answer in one page, don't check who signs in, and have no meaning in their embeddings. Zendesk's ignores the search words, so "solved only" isn't tested. Only the trash and a recoverable deletion are shown.
+- Departments and their members were put in the database, not made in a page. HubSpot, Confluence and uploads were given to a department there too; Notion and Zendesk through the connection's own setting.
+- From Zendesk only a ticket's subject and description are read, not the replies. Workday isn't part of scheduled sync.
+- K3 covers Confluence only. Its readers aren't matched to people in Gravitre, and space permissions aren't checked. Reading the limits needs a live check before release. Live lookups through the connection still return limited pages. Pages refused to the connection stay until deletions are switched on.
+- The list of sources is sorted again after the search, slightly in favour of long passages, so the right one is often listed last. Where the newer context ranking is on (off by default) and space is tight, or a longer passage contains the same words, it can drop the right passage or name the longer one.
+- **For Cesar:** should "Fast", "Reasoning" and the others each choose their own model? It changes cost. Until then they do nothing, and the page doesn't say so.
+
+**What the question classifier learns, followed to Chat.** A model made from synthetic questions decides whether the workspace's ranked signals are looked up. For new questions of the same two kinds: right half the time without it, always with it. Without permission it's as if nothing was learned. Learned from a coin it's no better than the rule. It can't turn an action into something that needs no approval. This shows new examples of known wording, not new wording, and that the signals are looked up, not that the answer is better. Tests: `backend/tests/services/test_learned_question_kind.py`.
+
+Two other paths were followed by reading and need no new test:
+
+- Results of past Plays reorder the next plan once five are verified, and stop when permission is withdrawn: `backend/tests/services/test_nexus_dg_learning_adversarial_matrix.py`.
+- A learned choice of model never reaches Chat. The main path uses the agent's model or the configured one. The older path asks for it, then always replaces it by the one set for how hard the question is.
+
+Reviews 232 to 237 by an independent AI reviewer started by this session: 232, 234 and 236 held for defects, each fixed; 233, 235 and 237 accepted. K1, K3, K5 and K7 are scored after the hosted run. These are synthetic engineering results: not parity, not Algo's acceptance, nothing live, production learning off.
