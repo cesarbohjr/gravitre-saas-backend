@@ -235,7 +235,7 @@ def _sides(campaigns: list[_Campaign], falls: dict[str, tuple[float, float]], ho
         if wide and "accepted" not in reasons:
             held = ("The other campaigns brought too few opportunities to compare with." if brought < MIN_TO_GIVE
                     else f"The difference between campaigns over {2 * WINDOW_DAYS} days is small or gone in the last {WINDOW_DAYS}." if sure["accepted"] < SURE["accepted"]
-                    else "The signs point different ways.")
+                    else "One campaign costs more for each opportunity, but another shows a recent fall or weaker deals.")
         if to is None:
             continue
         made = {"from": c, "to": to, "reasons": reasons, "score": score, "gap": whole, "sure": sure, "more": min(worth[to.id] - worth[c.id], lately(to) - lately(c)), "left": falls.get(c.id, (1.0,))[0], "hold": weaker.get(c.id, (1.0,))[0]}
