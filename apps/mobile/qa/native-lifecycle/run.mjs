@@ -63,7 +63,7 @@ function probe(platform) {
       if (!have("xcodebuild", ["-version"])) missing.push("Xcode (xcodebuild)")
     }
     if (!targets.some((t) => t.endsWith("apple-ios-sim") || t.endsWith("apple-ios"))) missing.push("Rust iOS targets (rustup target add aarch64-apple-ios-sim)")
-    if (!existsSync(join(app, "src-tauri", "gen", "apple"))) missing.push("generated iOS project (src-tauri/gen/apple: run tauri ios init on the runner)")
+    if (!existsSync(join(app, "src-tauri", "gen", "apple"))) missing.push("generated iOS project (src-tauri/gen/apple: run pnpm ios:init on the runner)")
   } else {
     const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT
     if (!sdk || !existsSync(sdk)) missing.push("Android SDK (ANDROID_HOME)")

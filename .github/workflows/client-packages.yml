@@ -127,7 +127,8 @@ jobs:
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           pnpm install --frozen-lockfile --silent
           pnpm --dir ../desktop install --frozen-lockfile --silent  # The phone app is built from the desktop app's shared code.
-          pnpm tauri ios init --ci
+          pnpm ios:init  # The project Tauri makes has Tauri's own icons; this puts Gravitre's in.
+          ls src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
           pnpm tauri ios build --ci --debug --target aarch64-sim -- --locked
       - name: Identity, version and the reasons iPhone shows people
         run: |

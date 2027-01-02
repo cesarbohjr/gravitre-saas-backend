@@ -29,6 +29,8 @@ function png(path: string) {
 describe("app icons", () => {
   it("the bundle uses the phone app's own icon, from a 1024 px source kept with its vector", () => {
     expect(JSON.parse(text[`${TAURI}tauri.conf.json`]).bundle.icon).toEqual(["icons/icon.png"])
+    // The app is compiled with this one built in, and Tauri refuses a picture without an alpha channel. No store sees it.
+    expect(png(`${TAURI}icons/icon.png`)).toEqual({ width: 512, height: 512, colorType: 6 })
     expect(png(`${TAURI}icons/app-icon-1024.png`)).toEqual({ width: 1024, height: 1024, colorType: 2 })
     expect(text[`${TAURI}icons/app-icon.svg`]).toContain('fill="#16a374"')
   })

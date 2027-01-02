@@ -53,7 +53,7 @@ A signed app doesn't yet update itself: it tells people a new version is out and
 2. **Desktop.** **Any merge to `main` that touches the desktop app publishes 0.5.0 by itself once all four builds pass, signed or not.** So signing comes first: you add the secrets named in `docs/desktop/SIGNING_AND_LATENCY.md`, and an engineer connects them in `.github/workflows/desktop-tauri.yml` and the Windows settings, which isn't done. The download page offers the new version as soon as it is published. Then update `apps/web/public/desktop/latest.json` to 0.5.0, with `signed` true only if it is. Installed apps read that file to learn about a new version, so they say nothing until it changes.
 3. **Chrome.** Steps in `apps/extension/store/SUBMISSION_CHECKLIST.md`.
 4. **Android.** Upload the signed bundle to Play's internal test, install it from there on a phone, then ask for review. Turn on Play App Signing.
-5. **iPhone.** Upload to TestFlight, test on a phone, then ask for review.
+5. **iPhone.** On a Mac, make the project with `pnpm ios:init` in `apps/mobile`, which puts Gravitre's icons in. Upload to TestFlight, test on a phone, then ask for review.
 
 To go back: for the desktop, turn the bad release on GitHub back into a draft, which takes it off the download page, and set `latest.json` to the earlier version, which stops the notice in installed apps. Then raise the version number before the next desktop merge, or the same bad number is published again and people who have it aren't told. Chrome and both phone stores can't return to an old file; upload the old code under a higher number.
 
