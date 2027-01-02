@@ -107,14 +107,26 @@ def _proven(row: dict[str, Any]) -> bool:
 
 
 def _once_per_run(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """How each run turned out in the end: one lost deal is measured three ways, and is still one result."""
-    last: dict[str, dict[str, Any]] = {}
-    rank = lambda row: (str(row.get("created_at") or ""), row.get("outcome_event") in NEGATIVE_EVENTS)  # noqa: E731
+    """One result for each run, however many records and measures it was checked by: one lost deal is measured three ways.
+
+    A record went well if none of its checks says otherwise, and the run if more of its records did than didn't.
+    When, or in what order, they were written has no say.
+    """
+    runs: dict[str, dict[str, dict[str, Any]]] = {}
     for row in rows:
-        run = str(row["metadata"].get("workflow_run_id") or row["metadata"]["source_play_result_id"])
-        if run not in last or rank(row) > rank(last[run]):
-            last[run] = row
-    return list(last.values())
+        if row.get("outcome_event") not in POSITIVE_EVENTS | NEGATIVE_EVENTS:
+            continue
+        told = row["metadata"]
+        records = runs.setdefault(str(told.get("workflow_run_id") or told["source_play_result_id"]), {})
+        record = str(told.get("source_record") or told["source_play_result_id"])
+        if record not in records or row["outcome_event"] in NEGATIVE_EVENTS:
+            records[record] = row
+    results = []
+    for records in runs.values():
+        bad = [row for row in records.values() if row["outcome_event"] in NEGATIVE_EVENTS]
+        good = [row for row in records.values() if row["outcome_event"] in POSITIVE_EVENTS]
+        results.append((good if len(good) > len(bad) else bad)[0])
+    return results
 
 
 def success_rate(rows: list[dict[str, Any]], *, of_runs: bool = False) -> tuple[float, int]:

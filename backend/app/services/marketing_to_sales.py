@@ -211,6 +211,7 @@ def _sides(campaigns: list[_Campaign], falls: dict[str, tuple[float, float]], ho
     worth = {c.id: (len(c.deals) + 0.5) / spend[c.id] * falls.get(c.id, (1.0,))[0] * weaker.get(c.id, (1.0,))[0] for c in campaigns}
     best: dict[str, Any] | None = None
     signs: list[tuple[_Campaign, str]] = []
+    held: str | None = None  # Why a gap too wide for chance still isn't acted on.
     for c in campaigns:
         others = [o for o in campaigns if o is not c]
         if not others:
@@ -223,6 +224,7 @@ def _sides(campaigns: list[_Campaign], falls: dict[str, tuple[float, float]], ho
         fit = [o for o in others if len(o.now) >= MIN_TO_GIVE and worth[o.id] > worth[c.id] and lately(o) > lately(c)]
         to = max(fit, key=lambda o: (worth[o.id], o.id)) if fit else None
         brought = sum(len(o.now) for o in others)
+        wide = gap >= MIN_GAP and sure["accepted"] >= SURE["accepted"]
         if brought < MIN_TO_GIVE or brought / sum(o.spend for o in others) < exp(MIN_GAP) * len(c.now) / c.spend:
             sure["accepted"] = min(sure["accepted"], SURE["accepted"] - 0.5)
         against = log(sum(worth[o.id] * spend[o.id] for o in others) / sum(spend[o.id] for o in others) / worth[c.id])
@@ -230,15 +232,19 @@ def _sides(campaigns: list[_Campaign], falls: dict[str, tuple[float, float]], ho
         reasons = [k for k, v in sure.items() if v >= SURE[k]] if whole >= MIN_GAP else []
         score = max(v - SURE[k] for k, v in sure.items()) if whole >= MIN_GAP else -2.0
         signs += [(c, k) for k in reasons]
+        if wide and "accepted" not in reasons:
+            held = ("The other campaigns brought too few opportunities to compare with." if brought < MIN_TO_GIVE
+                    else f"The difference between campaigns over {2 * WINDOW_DAYS} days is small or gone in the last {WINDOW_DAYS}." if sure["accepted"] < SURE["accepted"]
+                    else "The signs point different ways.")
         if to is None:
             continue
         made = {"from": c, "to": to, "reasons": reasons, "score": score, "gap": whole, "sure": sure, "more": min(worth[to.id] - worth[c.id], lately(to) - lately(c)), "left": falls.get(c.id, (1.0,))[0], "hold": weaker.get(c.id, (1.0,))[0]}
         if best is None or (bool(reasons), whole if reasons else score) > (bool(best["reasons"]), best["gap"] if best["reasons"] else best["score"]):
             best = made
-    if not best and not signs:
+    if not best and not signs and not held:
         return None
     best = best or {"from": None, "to": None}
-    return {**best, "signs": sorted(signs, key=lambda one: one[0] is not best["from"]), "left_by": {i: f[0] for i, f in falls.items()}}
+    return {**best, "signs": sorted(signs, key=lambda one: one[0] is not best["from"]), "left_by": {i: f[0] for i, f in falls.items()}, "held": held}
 
 
 def _confidence(score: float) -> float:
@@ -459,6 +465,7 @@ async def investigate_marketing_to_sales(
             "Earlier results here count against the other choices." if ranker_line["changed"]
             else "What is said above isn't enough by itself to act on." if findings
             else "There are fewer than two campaigns that can be compared." if len(settled) < 2
+            else sides["held"] if sides and sides["held"]
             else "The differences between campaigns are small enough to be chance."))
     if past:
         text.append("Earlier results here, checked at their source, had a say in this order.")

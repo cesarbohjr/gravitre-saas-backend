@@ -27,6 +27,13 @@ def outcome_learning_enabled(settings: Any) -> bool:
     return getattr(settings, "outcome_learning_handler_enabled", False) is True
 
 
+def _source_record(meta: dict[str, Any]) -> dict[str, str]:
+    """The record a result was checked on, so several measures of one record can be told from several records."""
+    refs = meta.get("source_records")
+    named = ["/".join(str(ref.get(k) or "") for k in ("system", "record_type", "record_id")) for ref in refs if isinstance(ref, dict)] if isinstance(refs, list) else []
+    return {"source_record": ",".join(sorted(named))} if named else {}
+
+
 def _row_play_key(row: dict[str, Any]) -> str:
     play = row.get("play") if isinstance(row.get("play"), dict) else {}
     return str(row.get("play_key") or row.get("playKey") or play.get("key") or "").strip()
@@ -228,7 +235,7 @@ class RecommendationQualityEngine:
                 event,
                 department=department,
                 task_type="play_business_result",
-                metadata={"source_play_result_id": str(row["id"]), "workflow_run_id": run_id},
+                metadata={"source_play_result_id": str(row["id"]), "workflow_run_id": run_id, **_source_record(meta)},
                 outcome_id=learning_id,
                 client=client,
                 strict=True,

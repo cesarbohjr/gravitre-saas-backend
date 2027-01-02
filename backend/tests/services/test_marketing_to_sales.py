@@ -294,6 +294,11 @@ def test_changing_nothing_says_why_and_calls_it_chance_only_where_it_is():
     assert small["findings"] and "isn't enough by itself" in last(small)[0]
 
 
+def test_a_wide_gap_that_is_not_acted_on_is_not_called_chance():
+    wide = look(read(ads(("a", 3000, 3), ("b", 100, 3)), deals("a", 30) + deals("b", 4)), approved_spend=None)
+    assert wide["first"] == "no_change" and "too few opportunities to compare with" in " ".join(wide["text"]) and "chance" not in " ".join(wide["text"])
+
+
 def test_nothing_looks_fine_in_ads_without_conversions():
     out = look(read(ads(("a", 300, 0), ("b", 300, 0)), uneven()[1].rows))
     assert out["findings"][0]["relationship"] == "spend_without_sales" and "look fine" not in " ".join(out["text"])
@@ -330,20 +335,21 @@ def test_a_later_choice_changes_only_once_earlier_ones_were_checked_at_their_sou
 
 
 def finished(db, n, play_key, *, deals_now, read=True):
-    """An approved change to one deal each, ended, recorded, measured again at its source a day later, and learned from: each by the code that does it."""
+    """A finished run with a change to each deal, marked approved, recorded, measured again at its source a day later, and learned from: each by the code that does it."""
     made = ranker(db, opted_in=(ORG,))
     started = datetime.now(timezone.utc) - timedelta(days=3)
     for k in range(n):
-        run, deal = f"run-{k}", str(900 + k)
+        run, ids = f"run-{k}", [str(900 + k + 100 * i) for i in range(len(deals_now))]
         db.tables.setdefault("workflow_runs", []).append({"id": run, "org_id": ORG, "status": "completed", "parameters": {"play": {"key": play_key, "version": "1"}}, "definition_snapshot": {}})
         ended = ExecutionOutcomeEvent(org_id=ORG, status="completed", source="workflow", run_id=run, workflow_id="wf-1", approval_status="approved",
-                                      metadata={"connector_output_refs": [{"success": True, "invoke_action": "hubspot.deals.update", "deal_id": deal}]})
+                                      metadata={"connector_output_refs": [{"success": True, "invoke_action": "hubspot.deals.update", "deal_id": deal} for deal in ids]})
         assert _record_play_actioned_result(db, ended, "completed", started.isoformat())
-        (did,) = [r for r in db.tables["intelligence_outcome_events"] if r.get("workflow_run_id") == run]
-        assert did["metadata"]["verification_state"] == "ACTIONED" and did["metadata"]["play_key"] == play_key
-        did["created_at"] = started.isoformat()
-        evidence = {"stage_outcome": deals_now, "amount": 500, "currency": "USD", "createdate": ago(20), "closedate": ago(1)}
-        measure_actioned_row(db, ORG, did, now=datetime.now(timezone.utc), reader=lambda recipe, asked, _w, d=deal, e=evidence: {"current": {"evidence": e}} if read and asked == d else {"current": None})
+        did = [r for r in db.tables["intelligence_outcome_events"] if r.get("workflow_run_id") == run]
+        assert len(did) == len(ids) and all(r["metadata"]["verification_state"] == "ACTIONED" and r["metadata"]["play_key"] == play_key for r in did)
+        told = {deal: {"evidence": {"stage_outcome": now, "amount": 500, "currency": "USD", "createdate": ago(20), "closedate": ago(1)}} for deal, now in zip(ids, deals_now)}
+        for row in did:
+            row["created_at"] = started.isoformat()
+            measure_actioned_row(db, ORG, row, now=datetime.now(timezone.utc), reader=lambda recipe, asked, _w, t=told: {"current": t[asked] if read else None})
         asyncio.run(made.learn_from_run_outcome(db, org_id=ORG, run_id=run, play_key=play_key, department="marketing"))
     return [r for r in db.tables["intelligence_outcome_events"] if r["outcome_event"] == "play_business_result"]
 
@@ -362,17 +368,28 @@ def test_an_approved_option_checked_at_its_source_changes_the_next_choice_and_an
         results = finished(db, n, chosen["play_key"], **how)
         return look(uneven(), ranker=ranker(db, opted_in=(ORG,))), results
 
-    now, results = after(5, deals_now="lost")
+    now, results = after(5, deals_now=["lost"])
     checked = [r for r in results if r["metadata"]["verified"]]
     assert len(checked) == 15 and {r["metadata"]["verification_state"] for r in checked} == {"VERIFIED FAILURE"}
     assert {(s["system"], s["record_type"], s["record_id"]) for r in checked for s in r["metadata"]["source_records"]} == {("hubspot", "deal", str(900 + k)) for k in range(5)}
     assert now["first"] == "no_change" and line(now, m.RANKER)["changed"] is True and now["options"] == before["options"]
     assert any("Earlier results here count against" in t for t in now["text"])
     # Measured three ways, four lost deals are still four results: too few.
-    for n, how in ((4, {"deals_now": "lost"}), (5, {"deals_now": "lost", "read": False})):
+    for n, how in ((4, {"deals_now": ["lost"]}), (5, {"deals_now": ["lost"], "read": False})):
         same, results = after(n, **how)
         assert (same["first"], line(same, m.RANKER)["state"]) == ("move_budget", "skipped"), how
         assert any(r["metadata"]["verified"] for r in results) is how.get("read", True)
+
+
+@pytest.mark.parametrize("deals_now, score", [(["won", "lost"], 0.0), (["lost", "won"], 0.0), (["open", "lost"], 0.0), (["lost", "won", "open"], 1.0), (["won", "open", "lost"], 1.0), (["lost"], 0.0), (["won"], 1.0)])
+def test_a_run_is_one_result_whichever_of_its_checks_was_written_first(deals_now, score):
+    for turned in (False, True):
+        db = FakeSupabaseDB(range_filters=True)
+        finished(db, 5, "marketing_to_sales_move_budget", deals_now=deals_now)
+        if turned:
+            db.tables["intelligence_outcome_events"].reverse()
+        told = asyncio.run(ranker(db, opted_in=(ORG,))._outcomes.calculate_outcome_score(ORG, "recommendation", "play:marketing_to_sales_move_budget", 90, proven_only=True))
+        assert (told["score"], told["events_count"]) == (score, 5)
 
 
 @pytest.mark.parametrize("how", ["not verified", "only reported", "approved", "another workspace", "no consent", "withdrawn", "too few", "too old", "learning off", "ranker off"])
@@ -455,6 +472,16 @@ def test_the_briefing_shows_it_with_its_records_and_a_goal_to_approve(briefed):
     assert set(filters) == {"hs_is_closed", "closedate", "createdate"}
     days = (briefed.now.date() - datetime.fromtimestamp(int(filters["createdate"]["value"]) / 1000, timezone.utc).date()).days
     assert filters["createdate"]["operator"] == "GTE" and days == 60, filters  # Both periods it compares.
+
+
+def test_a_goal_that_rests_on_a_fall_says_so_whichever_finding_carries_it(briefed):
+    week = {(briefed.now - timedelta(days=d)).strftime("%Y-%m-%d") for d in range(7)}
+    fallen = [{**x, "metrics": {**x["metrics"], "conversions": (2 if x["segments"]["date"] in week else 20) if x["campaign"]["id"] == "dear" else 20}} for x in briefed.ads]
+    brief, _ = briefed({"google_ads": fallen, "hubspot": apps.hubspot(*briefed.deals)})
+    found = {f["id"].split(":")[1]: f for f in brief["findings"] if f["id"].startswith("google_ads:") and "sales" in f["areas"]}
+    assert "recent_fall" in found and len(found) == 2, found.keys()
+    (carries,) = [f for f in found.values() if "keeps the total the same" in f["why"]]
+    assert carries["id"] != "google_ads:recent_fall" and "The goal assumes the fall lasts." in carries["why"]
 
 
 def test_an_app_removed_since_takes_the_comparison_with_it(briefed):
