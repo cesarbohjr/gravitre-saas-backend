@@ -108,7 +108,8 @@ function AgentsRoster() {
     const url = new URL(window.location.href)
     if (url.pathname !== "/agents" || isRosterView(url.searchParams.get("view"))) return
     url.searchParams.set("view", prefs.view)
-    window.history.replaceState(null, "", url)
+    // Next's own state marks this as not a navigation. With null, Next cancels a click that is still opening a page.
+    window.history.replaceState(window.history.state, "", url)
   }, [hydrated, param, pathname, prefs.view, router, searchParams])
 
   useEffect(() => {

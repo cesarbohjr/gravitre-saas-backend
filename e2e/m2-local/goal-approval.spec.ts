@@ -226,7 +226,11 @@ async function say(page: Page, words: string) {
 /** Chat as someone opens it from an agent's page. General Chat runs in Fast mode, which has no Goal tools. */
 async function openChat(page: Page) {
   await page.goto("/home")
-  await page.getByRole("link", { name: /Msp Service Coordinator/i }).first().click({ timeout: 180_000 })
+  const agent = page.getByRole("link", { name: /Msp Service Coordinator/i }).first()
+  const all = page.getByRole("link", { name: /^All \d+ agents/ }) // Home names only the first few.
+  await expect(agent.or(all).first()).toBeVisible({ timeout: 180_000 })
+  if (!(await agent.isVisible())) await all.click()
+  await agent.click({ timeout: 180_000 })
   await page.getByRole("button", { name: "Chat with agent" }).click({ timeout: 180_000 })
   await expect(page.getByRole("textbox", { name: "Message Gravitre" })).toBeEditable({ timeout: 180_000 })
   await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined)
