@@ -5,7 +5,7 @@
   "DEC-020"
  ],
  "recorded_at": "2026-12-31",
- "source": "8cfacbfb2ce5387532b64dc3c5c57483bb3f49a2",
+ "source": "b5cbe19038b5c71d785d0bd4f3eabb27dec80ee5",
  "how": "Each module, route, database function and background loop is one of: * active: it ran in a synthetic journey. * unknown: something in the app or a client can reach it, or nothing names it but a path built at run time still could. * inactive: nothing in the app reaches it. Only tests or scripts do, or nobody. \"Inactive\" never means \"remove\": retirement needs an owner's decision, and what real traffic uses isn't known here.",
  "journeys": [
   {
@@ -2263,14 +2263,14 @@
   {"method": "POST", "path": "/api/intelligence/forecasts/unsnooze", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/api.ts"]},
   {"method": "GET", "path": "/api/intelligence/models/catalog", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/api.ts", "apps/web/lib/e2e-shot-fixtures.ts"]},
   {"method": "POST", "path": "/api/intelligence/optimize", "class": "unknown", "seen_in": [], "named_by": []},
-  {"method": "GET", "path": "/api/intelligence/overview", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/api.ts", "apps/web/lib/e2e-shot-fixtures.ts"]},
+  {"method": "GET", "path": "/api/intelligence/overview", "class": "unknown", "seen_in": [], "named_by": ["apps/desktop/src/lib/api.ts", "apps/extension/background.js", "apps/web/lib/api.ts", "apps/web/lib/e2e-shot-fixtures.ts"]},
   {"method": "GET", "path": "/api/intelligence/overview/action-candidates", "class": "unknown", "seen_in": [], "named_by": []},
   {"method": "GET", "path": "/api/intelligence/overview/evidence-recommendations", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/e2e-shot-fixtures.ts", "apps/web/lib/intelligence-evidence-api.ts"]},
   {"method": "GET", "path": "/api/intelligence/overview/evidence-recommendations/{recommendation_id}/handoffs", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/e2e-shot-fixtures.ts", "apps/web/lib/intelligence-evidence-api.ts"]},
   {"method": "POST", "path": "/api/intelligence/overview/evidence-recommendations/{recommendation_id}/play-runs", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/intelligence-evidence-api.ts"]},
   {"method": "PATCH", "path": "/api/intelligence/overview/profile", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/api.ts"]},
   {"method": "GET", "path": "/api/intelligence/overview/sweep-usage", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/e2e-shot-fixtures.ts", "apps/web/lib/intelligence-evidence-api.ts"]},
-  {"method": "POST", "path": "/api/intelligence/overview/sweeps", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/api.ts"]},
+  {"method": "POST", "path": "/api/intelligence/overview/sweeps", "class": "unknown", "seen_in": [], "named_by": ["apps/desktop/src/lib/api.ts", "apps/extension/background.js", "apps/web/lib/api.ts"]},
   {"method": "GET", "path": "/api/intelligence/overview/sweeps/{sweep_id}", "class": "unknown", "seen_in": [], "named_by": []},
   {"method": "GET", "path": "/api/intelligence/page-context", "class": "unknown", "seen_in": [], "named_by": ["apps/web/lib/e2e-shot-fixtures.ts"]},
   {"method": "POST", "path": "/api/intelligence/plan", "class": "unknown", "seen_in": [], "named_by": []},
