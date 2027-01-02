@@ -140,12 +140,30 @@ def briefing_for_org(client: Any, settings: Settings, org_id: str, sweep_id: str
     now = datetime.now(timezone.utc)
     readings, not_supported = read_business(client, org_id, connected, settings, now=now, on_read=on_read, started=started)
     try:
-        return assess(readings, now=now, not_supported=not_supported, compared=_campaigns_and_sales(settings, org_id, readings, now))
+        compared = _campaigns_and_sales(settings, org_id, readings, now)
     except Exception as exc:  # noqa: BLE001 — comparing campaigns with sales must not cost the rest of the briefing.
-        from app.services.marketing_to_sales import stopped
-
         logger.warning("campaign comparison failed error=%s", type(exc).__name__)
-        return assess(readings, now=now, not_supported=not_supported, compared=stopped("Your campaigns and sales records couldn't be compared this time."))
+        compared = _uncompared()
+    renewals = _renewals(client, settings, org_id, readings, {str(c["vendor"]) for c in connected if c.get("executable")}, now)
+    deliveries = _deliveries(client, org_id, readings, now)
+    try:
+        return assess(readings, now=now, not_supported=not_supported, compared=compared, renewals=renewals, deliveries=deliveries)
+    except Exception as exc:  # noqa: BLE001 — nor must showing any of them.
+        logger.warning("briefing parts failed error=%s", type(exc).__name__)
+    return assess(readings, now=now, not_supported=not_supported, compared=compared and _uncompared(), renewals=renewals and _not_worked_out(),
+                  deliveries=deliveries and _deliveries_unknown())
+
+
+def _uncompared() -> dict[str, Any]:
+    from app.services.marketing_to_sales import stopped
+
+    return stopped("Your campaigns and sales records couldn't be compared this time.")
+
+
+def _not_worked_out() -> dict[str, Any]:
+    from app.services.renewals import stopped
+
+    return stopped(["Your customers' renewals couldn't be worked out this time."])
 
 
 def _campaigns_and_sales(settings: Settings, org_id: str, readings: list[Any], now: datetime) -> dict[str, Any] | None:
@@ -169,6 +187,49 @@ def _campaigns_and_sales(settings: Settings, org_id: str, readings: list[Any], n
                                                     revenue_history=[], ranker=RecommendationQualityEngine(settings))
 
     return asyncio.run(compare())
+
+
+def _renewals(client: Any, settings: Settings, org_id: str, readings: list[Any], connected: set[str], now: datetime) -> dict[str, Any] | None:
+    """Who is due to renew, and how the customers an earlier briefing listed turned out."""
+    from app.services.recommendation_quality_engine import RecommendationQualityEngine
+    from app.services.renewals import DUE_DAYS, SETTLED_DAYS, investigate_renewals, last_list
+
+    if all(r.kind != "subscriptions" for r in readings):
+        return None
+    try:
+        rows = _kept_lists(client, org_id, "renewals", now, DUE_DAYS + SETTLED_DAYS + 45)
+        return asyncio.run(investigate_renewals(readings, now=now, org_id=org_id, connected=connected, ranker=RecommendationQualityEngine(settings), earlier=last_list(rows, now)))
+    except Exception as exc:  # noqa: BLE001 — neither must this.
+        logger.warning("renewals failed error=%s", type(exc).__name__)
+        return _not_worked_out()
+
+
+def _kept_lists(client: Any, org_id: str, part: str, now: datetime, days: int) -> list[dict[str, Any]]:
+    """What this workspace's own briefings kept of one part, newest first."""
+    return (client.table("intelligence_overview_sweeps").select(f"created_at,{part}:results->briefing->{part}").eq("org_id", org_id).in_("status", ["completed", "partial"])
+            .gte("created_at", (now - timedelta(days=days)).isoformat()).lte("created_at", now.isoformat()).order("created_at", desc=True).limit(100).execute().data or [])
+
+
+def _deliveries_unknown() -> dict[str, Any]:
+    from app.services.late_deliveries import stopped
+
+    return stopped(["Your promised orders couldn't be worked out this time."])
+
+
+def _deliveries(client: Any, org_id: str, readings: list[Any], now: datetime) -> dict[str, Any] | None:
+    """Which promised orders are late or may be, and how those an earlier briefing listed turned out."""
+    from app.services.late_deliveries import DEFINITION, DUE_DAYS, investigate_deliveries
+    from app.services.renewals import last_list
+
+    if all(r.kind != "orders" for r in readings):
+        return None
+    try:
+        # No older than the orders read: one promised before those would look gone.
+        rows = _kept_lists(client, org_id, "deliveries", now, 2 * DUE_DAYS - 15)
+        return investigate_deliveries(readings, now=now, earlier=last_list(rows, now, part="deliveries", version=DEFINITION["version"], settled=1))
+    except Exception as exc:  # noqa: BLE001 — nor must this.
+        logger.warning("deliveries failed error=%s", type(exc).__name__)
+        return _deliveries_unknown()
 
 
 def _settle_completed_sweep(client: Any, org_id: str, sweep_id: str) -> None:

@@ -4633,6 +4633,13 @@
       "style": "rest",
       "vendor_validated": false
     },
+    "odoo.sales.orders.promised": {
+      "api_reference": "POST /jsonrpc (execute_kw)",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/odoo.py:119",
+      "style": "rest",
+      "vendor_validated": false
+    },
     "outlook.batch.send": {
       "api_reference": "POST /$batch",
       "provenance": "dedicated",
@@ -5889,6 +5896,16 @@
       "api_reference": "GET /v1/subscriptions/{subscription_id}",
       "provenance": "manual_verified",
       "source": "backend/app/connectors/stripe_api.py:120 (stripe.Subscription.retrieve)",
+      "base_url": "https://api.stripe.com",
+      "vendor_contract": "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",
+      "vendor_contract_type": "openapi",
+      "vendor_validated": false,
+      "note": "Issued by the Stripe Python SDK."
+    },
+    "stripe.subscriptions.list": {
+      "api_reference": "GET /v1/subscriptions",
+      "provenance": "manual_verified",
+      "source": "backend/app/connectors/stripe_api.py:119 (stripe.Subscription.list)",
       "base_url": "https://api.stripe.com",
       "vendor_contract": "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",
       "vendor_contract_type": "openapi",

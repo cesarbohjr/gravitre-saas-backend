@@ -92,6 +92,8 @@ class Provider:
     ``apps`` is each app's own answer, a function of what was asked, or how it fails.
     """
 
+    plans = staticmethod(lambda _asked: {"data": [], "has_more": False})  # Stripe's subscriptions, which ``test_renewals`` fills.
+
     def __init__(self, monkeypatch, apps):
         from app.connectors import google_ads, greenhouse, hubspot, jira, pagerduty, pipedrive_api, quickbooks, salesforce, stripe_api, zendesk
         from app.services import greenhouse_tools, intelligence_pack_tools, managed_service_desk_tools as desk, pipedrive_tools, tool_service as tools
@@ -105,6 +107,7 @@ class Provider:
         put(salesforce, "_request", lambda *_a, params, **_k: self.answer("salesforce", params))
         put(pipedrive_api, "_request", lambda *_a, params, **_k: self.answer("pipedrive", params))
         put(stripe_api.stripe.Invoice, "list", lambda **k: self.answer("stripe", k))
+        put(stripe_api.stripe.Subscription, "list", lambda **k: self.plans(k))
         put(quickbooks, "_query", lambda _b, _t, sql: self.answer("quickbooks", {"sql": sql}))
         put(zendesk, "_request", lambda *_a, params, **_k: self.answer("zendesk", params))
         put(desk, "_request", lambda ctx, *_a, query, **_k: (ctx.connector_id, self.answer("freshservice", query)))
@@ -644,7 +647,7 @@ def test_more_than_a_hundred_are_read_from_each_app_that_gives_a_hundred_at_a_ti
             "stripe": lambda q: {"has_more": q.get("starting_after") != "in_199", "data": [
                 {"id": f"in_{n}", "status": "paid", "currency": "usd", "amount_remaining": 0, "total": 100, "created": int(NOW.timestamp())} for n in part(int((q.get("starting_after") or "in_-1")[3:]) + 1)]}}
     brief, _ = company(monkeypatch, apps)
-    assert {x["app"]: (x["records"], x["state"]) for a in brief["coverage"]["areas"] for x in a["apps"] if x["app"] != "gravitre"} == dict.fromkeys(apps, (250, "checked"))
+    assert {x["app"]: (x["records"], x["state"]) for a in brief["coverage"]["areas"] for x in a["apps"] if x["app"] != "gravitre" and x["label"] != "Stripe subscriptions"} == dict.fromkeys(apps, (250, "checked"))
 
 
 @pytest.mark.parametrize(("source", "left", "shown"), [("c-hubspot", {"zendesk"}, False), ("c-hubspot", {"zendesk", "hubspot"}, True), (None, {"zendesk"}, False),

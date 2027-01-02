@@ -199,6 +199,10 @@ if os.environ.get("M2_HUBSPOT"):  # events.py: a stand-in account. Its sign-in i
 
     google_ads.GOOGLE_ADS_API_BASE = os.environ["M2_HUBSPOT"].replace("/hubspot", "/google_ads")
 
+    import stripe
+
+    stripe.api_base = os.environ["M2_HUBSPOT"].replace("/hubspot", "/stripe")
+
     import types
 
     import httpx

@@ -1,6 +1,11 @@
 """Tests for Operational Intelligence Layer patterns (fail-open wiring)."""
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
 from app.services.context_distiller import distill_text
 from app.services.context_registry import plan_context_registry
 from app.services.operational_intelligence_layer import get_operational_intelligence_layer
@@ -84,6 +89,41 @@ def test_reflection_loop_flags_low_confidence():
     )
     assert decision["should_revise"] is True
     assert "retrieve_more" in decision["actions"]
+
+
+def test_reflection_loop_sees_a_failed_tool_as_chat_records_it():
+    """Chat's record of a failed tool has `error` and no `success`; one that worked has neither."""
+    look = lambda row: ReflectionLoopService().evaluate(  # noqa: E731
+        critic={"passed": True}, confidence={"score": 0.8}, tool_results=[row])
+    failed = look({"name": "crmSearch", "output": {}, "error": "Connection refused"})
+    assert failed["reasons"] == ["tool_failures"] and "self_heal_suggest" in failed["actions"]
+    assert look({"name": "crmSearch", "output": {"results": []}})["reasons"] == []
+
+
+@pytest.mark.parametrize("confidence,polarity", [({"score": 0.9}, "positive"), (0.9, "positive"), ({"score": 0.2}, "neutral"), (None, "neutral")])
+def test_an_answers_confidence_is_read_from_chats_record_and_from_the_routers_number(monkeypatch, confidence, polarity):
+    from app.services import (
+        adaptive_learning_service, learning_feedback_loop, meta_learning_service, outcome_learning_service,
+    )
+    from app.services.intelligence_outcome_coordinator import IntelligenceOutcomeCoordinator
+
+    kept = []
+
+    async def nothing(*_a, **_k):
+        return None
+
+    async def keep(_org, _segment, family, _key, value, **_k):
+        kept.append((family, value))
+
+    meta = SimpleNamespace(is_enabled=lambda: True, record_strategy_outcome=keep)
+    monkeypatch.setattr(meta_learning_service, "get_meta_learning_service", lambda *_: meta)
+    monkeypatch.setattr(adaptive_learning_service, "get_adaptive_learning_service", lambda *_: SimpleNamespace(is_enabled=lambda: False))
+    monkeypatch.setattr(learning_feedback_loop, "get_learning_feedback_loop", lambda *_: SimpleNamespace(process_feedback=nothing))
+    monkeypatch.setattr(outcome_learning_service, "get_outcome_learning_service", lambda *_: SimpleNamespace())
+    asyncio.run(IntelligenceOutcomeCoordinator(SimpleNamespace()).record_response(
+        f"org-{confidence}", agent_id=None, message_id=None, action_taken=None,
+        response={"confidence": confidence}, classification={"intent": "ask"}))
+    assert kept == [("model", polarity)]
 
 
 def test_self_heal_permission_and_backup():

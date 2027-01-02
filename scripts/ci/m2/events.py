@@ -228,6 +228,7 @@ def events(stack) -> None:
     departments(case, result, stack.env)
     briefing(case, result)
     moved_budget(result, stack.env)
+    renewals(result)
     who_did_what(case, result)
 
 
@@ -1261,6 +1262,86 @@ db = create_client(s.supabase_url, s.supabase_service_role_key)
 print("CHECKED", asyncio.run(OutcomeAttributionService(settings=s)._measure_play_results_due(db, sys.argv[1])))
 """
 MOVE = "marketing_to_sales_move_budget"
+
+
+def renewals(result: dict) -> None:
+    """Who is due to renew, kept with a briefing, and the same customers counted again once their dates have passed. Asked for and worked through
+    as anyone's briefing is. Only the 35 days between the two are skipped, by moving the first briefing's dates back; billing then says what happened."""
+    owner, org = j.person("owner"), str(uuid4())
+    put("INSERT INTO organizations (id, name, slug) VALUES (%s, 'Synthetic renewals', %s)", org, f"renew-{org[:8]}")
+    put("INSERT INTO environments (org_id, name, is_active) VALUES (%s, 'production', true)", org)
+    put("INSERT INTO org_billing (org_id, plan_code) VALUES (%s, 'command') ON CONFLICT (org_id) DO UPDATE SET plan_code='command'", org)
+    put("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, 'owner')", org, owner["id"])
+    for app, config, secrets in (("stripe", {}, {"secret_key": "synthetic"}), ("zendesk", {"subdomain": "synthetic"}, {"email": "desk@example.test", "api_token": "synthetic"}),
+                                 ("odoo", {"odoo_url": f"{j.STUB}/odoo", "database": "synthetic"}, {"username": "desk@example.test", "api_key": "synthetic"})):
+        link = str(uuid4())
+        put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, %s, %s, 'inactive', 'production', %s)", link, org, app, app, json.dumps(config))
+        for key, value in secrets.items():
+            j.call("POST", f"/api/connectors/{link}/secrets", owner, org=org, body={"key_name": key, "value": value})
+        put("UPDATE connectors SET status='active' WHERE id=%s", link)
+    now = time.time()
+    at = lambda days: int(now + days * 86400)  # noqa: E731
+
+    def plan(name: str, due: float, status: str = "active", **more) -> dict:
+        return {"id": f"sub_{name}", "object": "subscription", "status": status, "currency": "usd", "created": at(-700), "start_date": at(-700), "cancel_at_period_end": False,
+                "customer": {"id": f"cus_{name}", "object": "customer", "name": f"{name.title()} Ltd", "email": f"billing@{name}.example"},
+                "items": {"object": "list", "has_more": False, "data": [{"id": f"si_{name}", "object": "subscription_item", "quantity": 1, "price": {"id": "p", "object": "price", "unit_amount": 50000},
+                                                                         "current_period_start": at(due - 365), "current_period_end": at(due)}]}, **more}
+
+    def orders(*each) -> dict:
+        """Number, promised in days, its delivery's state, when it left, what is in it, and how many."""
+        when = lambda days: days if days is False else datetime.fromtimestamp(at(days), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
+        return {"sale.order": [{"id": n, "name": f"S{n}", "partner_id": [n, f"Customer {n}"], "amount_total": 100, "currency_id": [1, "USD"], "state": "sale", "date_order": when(-50), "commitment_date": when(promised), "picking_ids": [n]} for n, promised, *_ in each],
+                "sale.order.line": [{"id": n, "order_id": [n, f"S{n}"], "product_uom_qty": many, "qty_delivered": many if state == "done" else 0, "qty_delivered_method": "stock_move"} for n, _, state, _, many in each],
+                "stock.picking": [{"id": n, "name": f"OUT{n}", "state": state, "scheduled_date": when(promised), "date_done": when(sent), "location_id": [8, "Stock"], "picking_type_code": "outgoing"} for n, promised, state, sent, _ in each],
+                "stock.move": [{"id": n, "picking_id": [n, "OUT"], "product_id": [1, "Desk"], "product_uom_qty": many, "product_uom": [1, "Units"], "state": state} for n, _, state, _, many in each]}
+
+    app = lambda plans, bills=(), **there: j.http.post(f"{j.STUB}/_m2/business", json={  # noqa: E731
+        "hubspot": [], "salesforce": [], "stripe": {"subscriptions": plans, "invoices": list(bills)}, "down": [], "slow": 0,
+        "zendesk": [{"id": 1, "subject": "Cannot export", "created_at": (datetime.now(timezone.utc) - timedelta(days=12)).isoformat(), "status": "open", "requester_id": 5}],
+        "people": [{"id": 5, "email": "someone@fern.example"}], **there})
+
+    def briefed() -> dict:
+        sweep = j.call("POST", "/api/intelligence/overview/sweeps", owner, org=org, body={}, ok=(202,)).json()["sweep"]["id"]
+        ended = j.until("the briefing", 90, lambda: next((r["status"] for r in j.rows("SELECT status FROM intelligence_overview_sweeps WHERE id=%s", sweep) if r["status"] not in ("queued", "running")), None), 0.3)
+        return {"id": sweep, "status": ended, **j.call("GET", "/api/intelligence/overview", owner, org=org).json()["briefing"]}
+
+    app([plan("aster", 6, cancel_at_period_end=True), plan("birch", 9), plan("cedar", 12), plan("fern", 15), plan("maple", 20, customer={"id": "cus_maple", "object": "customer", "name": None, "email": "someone@maple.example"}), plan("olive", 90), plan("poppy", 8, "trialing", trial_end=at(8))],
+        [{"id": "in_1", "object": "invoice", "number": "INV-1", "status": "open", "currency": "usd", "amount_remaining": 50000, "total": 50000, "customer": "cus_birch", "customer_name": "Birch Ltd", "created": at(-40), "due_date": at(-10)}],
+        odoo=orders((1, 3, "confirmed", False, 2), (2, 25, "assigned", False, 2), (3, 10, "assigned", False, 1)))
+    seen = result["renewals"] = {"first": briefed()}
+    asked = j.http.get(f"{j.STUB}/_m2/business").json()["asked"]
+    kept = j.rows("SELECT results FROM intelligence_overview_sweeps WHERE id=%s", seen["first"]["id"])[0]["results"]
+    seen["address_kept"] = ".example" in json.dumps(kept)
+    earlier = lambda text: (datetime.fromisoformat(text) - timedelta(days=35)).isoformat()  # noqa: E731
+    orders_block = kept["briefing"]["deliveries"]
+    orders_block |= {"from": earlier(orders_block["from"]), "to": earlier(orders_block["to"]), "due": [{**d, "due": earlier(d["due"])} for d in orders_block["due"]]}
+    block = kept["briefing"]["renewals"]
+    block |= {"from": earlier(block["from"]), "to": earlier(block["to"]), "due": [{**d, "due": earlier(d["due"]), "plans": [{**p, "due": earlier(p["due"])} for p in d["plans"]]} for d in block["due"]]}
+    put("UPDATE intelligence_overview_sweeps SET results=%s, created_at=created_at - interval '35 days' WHERE id=%s", json.dumps(kept), seen["first"]["id"])
+    # Aster ended. Birch and Cedar began a new year on their dates. Fern hasn't paid. Maple's date was only moved.
+    app([plan("aster", -29, "canceled", ended_at=at(-29)), plan("birch", -26 + 365), plan("cedar", -23 + 365), plan("fern", -20 + 365, "past_due"), plan("maple", 40), plan("olive", 55)],
+        odoo=orders((1, -32, "done", -33, 2), (2, 20, "done", -2, 2), (3, -25, "done", -20, 1)))  # The second one's date was moved, and it left long after the first.
+    seen["later"] = briefed()
+    app([], down=["stripe", "odoo"])
+    seen["billing_silent"] = briefed()
+    app([], zendesk=[], people=[])
+    first, later = seen["first"], seen["later"]
+    due = {d["id"]: d["reasons"] for d in first["renewals"]["due"]}
+    figure = lambda b, key: next((m["value"] for m in b["metrics"] if m["id"] == f"stripe:{key}"), None)  # noqa: E731
+    advice = next((r for r in first["recommendations"] if r["id"] == "stripe:renewals_at_risk"), {})
+    j.check("who_is_due_to_renew_and_what_stands_in_the_way_comes_from_the_apps", due == {"cus_aster": ["leaving"], "cus_birch": ["unpaid"], "cus_cedar": [], "cus_fern": ["waiting"], "cus_maple": []}
+            and figure(first, "renewals_due") == 5 and (advice.get("goal") or {}).get("target") == 4, [due, advice])
+    j.check("customers_addresses_are_used_to_match_and_not_kept", seen["address_kept"] is False and {m for name, m, _ in asked if name in ("stripe", "zendesk")} == {"GET"}, asked)
+    j.check("the_same_customers_are_counted_again_after_their_dates", {k: later["renewals"]["last"][k] for k in ("renewed", "ended", "pending", "unknown", "total", "how")}
+            == {"renewed": 2, "ended": 1, "pending": 1, "unknown": 1, "total": 5, "how": "same_customers"} and figure(later, "renewed") == 0.4, later["renewals"]["last"])
+    to_send = first["deliveries"]
+    j.check("promised_orders_that_may_be_late_are_named_with_what_could_be_done", {d["id"]: d["reasons"] for d in to_send["due"]} == {"1": ["stock"], "2": [], "3": []} and next(m["value"] for m in first["metrics"] if m["id"] == "odoo:orders_due") == 3
+            and [(s["name"], s["moves"][0]["from_name"]) for s in to_send["moves"]] == [("S1", "S2")] and to_send["first"] == "move_stock" and {verb for name, verb, _ in asked if name == "odoo"} == {"search_read"}, to_send)
+    j.check("an_order_is_late_by_the_date_first_promised_though_it_was_moved", {k: later["deliveries"]["last"][k] for k in ("in_time", "late", "counted", "how")}
+            == {"in_time": 1, "late": 2, "counted": 3, "how": "same_orders"}, later["deliveries"]["last"])
+    j.check("renewals_are_not_guessed_when_billing_does_not_answer", seen["billing_silent"]["status"] == "partial" and seen["billing_silent"]["renewals"]["state"] == "couldnt_check"
+            and figure(seen["billing_silent"], "renewed") is None and seen["billing_silent"]["deliveries"]["state"] == "couldnt_check" and any("Stripe subscriptions couldn't be read" in x for x in seen["billing_silent"]["limits"]), seen["billing_silent"])
 
 
 def moved_budget(result: dict, env: dict) -> None:

@@ -174,6 +174,49 @@ def list_sale_orders(
     )
 
 
+def list_promised_orders(
+    base_url: str,
+    database: str,
+    uid: int,
+    api_key: str,
+    *,
+    promised_from: str,
+    promised_to: str,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Orders with a promised date in the window, each with how much of it was delivered, and its deliveries with what is in them. Reads only."""
+
+    def read(model: str, domain: list[Any], fields: list[str], **more: Any) -> list[dict[str, Any]]:
+        return execute_kw(base_url, database, uid, api_key, model, "search_read", [domain], {"fields": fields, "order": "id", **more}) or []
+
+    orders = read(
+        "sale.order", [["state", "in", ["sale", "done", "cancel"]], ["commitment_date", ">=", promised_from], ["commitment_date", "<=", promised_to]],
+        ["id", "name", "partner_id", "amount_total", "currency_id", "state", "date_order", "commitment_date", "picking_ids"], limit=limit, offset=offset,
+    )
+    lines = read(
+        "sale.order.line", [["order_id", "in", [o["id"] for o in orders]], ["qty_delivered_method", "=", "stock_move"]], ["id", "order_id", "product_uom_qty", "qty_delivered"]
+    ) if orders else []
+    ids = sorted({i for o in orders for i in o.get("picking_ids") or []})
+    deliveries = read(
+        "stock.picking", [["id", "in", ids]], ["id", "name", "state", "picking_type_code", "scheduled_date", "date_done", "location_id"]
+    ) if ids else []
+    items = read(
+        "stock.move", [["picking_id", "in", [d["id"] for d in deliveries]]], ["id", "picking_id", "product_id", "product_uom_qty", "product_uom", "state"]
+    ) if deliveries else []
+    inside: dict[Any, list[dict[str, Any]]] = {}
+    for item in items:
+        inside.setdefault((item.get("picking_id") or [None])[0], []).append(item)
+    goods: dict[Any, list[dict[str, Any]]] = {}
+    for line in lines:
+        goods.setdefault((line.get("order_id") or [None])[0], []).append(line)
+    known = {d["id"]: {**d, "items": inside.get(d["id"], [])} for d in deliveries}
+    return {
+        "orders": [{**o, "goods": goods.get(o["id"], []), "deliveries": [known[i] for i in dict.fromkeys(o.get("picking_ids") or []) if i in known]} for o in orders],
+        "next_offset": offset + len(orders) if len(orders) >= limit else None,
+    }
+
+
 def list_products(
     base_url: str,
     database: str,

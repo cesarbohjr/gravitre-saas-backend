@@ -475,6 +475,8 @@ def _moved(w: _Work, r: Reading, m: dict[str, Any] | None, worse: str, better: s
 _BY_KIND: dict[str, Callable[[_Work, Reading], None]] = {
     "deals": _deals, "invoices": _invoices, "tickets": _tickets, "incidents": _incidents, "issues": _issues, "ads": _ads,
     "runs": _runs, "jobs": _jobs, "moods": _moods,
+    "subscriptions": lambda _w, _r: None,  # Read with the other apps, in ``renewals``.
+    "orders": lambda _w, _r: None,  # In ``late_deliveries``.
 }
 
 
@@ -575,7 +577,7 @@ def _recommend(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 SIGN_IN = "It needs to be signed in again."
-_NOUNS = {"deals": "deal", "invoices": "invoice", "tickets": "ticket", "incidents": "incident", "issues": "issue", "runs": "workflow run", "jobs": "job", "moods": "message"}
+_NOUNS = {"deals": "deal", "invoices": "invoice", "tickets": "ticket", "incidents": "incident", "issues": "issue", "runs": "workflow run", "jobs": "job", "moods": "message", "subscriptions": "subscription", "orders": "order"}
 
 
 def _counted(r: Reading) -> str:
@@ -658,8 +660,76 @@ def _campaigns(w: _Work, readings: list[Reading], compared: dict[str, Any]) -> N
                         "baseline": goal["baseline"], "target": goal["target"], "unit": goal["unit"], "days": goal["days"], "needs": [ads.label, crm.label], "play": "marketing_to_sales_move_budget"} if mine and move and goal else None)
 
 
-def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] | None = None, compared: dict[str, Any] | None = None) -> dict[str, Any]:
-    """``compared`` is what ``marketing_to_sales`` made of the same readings, where there was an ads app and a CRM to compare."""
+_NEXT_STEP = {
+    "follow_up": "Someone could look at each one before its date. You can also write to them, or leave it.",
+    "outreach": "You could write to them about the payment. Someone can also look at each one first, or you can leave it.",
+    "no_change": "Earlier results here don't speak for stepping in, so leaving it comes first.",
+}
+
+
+def _renewals(w: _Work, readings: list[Reading], renewals: dict[str, Any]) -> None:
+    """What ``renewals`` found, as figures and a finding like any other."""
+    from app.services.renewals import reasons_told
+
+    plans = [r for r in readings if r.kind == "subscriptions"]
+    r, due, risky, last = plans[0], renewals["due"], [d for d in renewals["due"] if d["reasons"]], renewals["last"]
+    part = not all(x.complete for x in plans)
+    m = w.metric(r, "renewals_due", "Customers due to renew", len(due), "count", "Customers whose paid plan reaches its next renewal date. A customer with several plans counts once.",
+                 period=f"Next {WINDOW_DAYS} days", part=part)
+    if last:
+        rest = [f"{last[k]} {words}" for k, words in (("ended", "ended since"), ("pending", "waiting for payment or its date"), ("unknown", "couldn't be told")) if last[k]]
+        since, until = (_day(moment(last[k]), w.now) for k in ("from", "to"))  # type: ignore[arg-type]
+        w.metric(r, "renewed", "Customers who renewed", round(last["renewed"] / last["total"], 3), "share",
+                 f"{last['renewed']} of {last['total']} that were due{'. ' + ', '.join(rest) if rest else ''}. This doesn't say why.", period=f"{since} to {until}", part=part)
+    if not risky:
+        return
+    ids = {i for d in risky for i in d["evidence"]}
+    others = [x for x in readings if x.kind in ("invoices", "tickets") and x.area in ("finance", "customers") and any(row["id"] in ids for row in x.rows or [])]
+    goal = renewals["goal"]
+    until = _day(moment(due[-1]["due"]), w.now)  # type: ignore[arg-type]
+    w.finding(r, "renewals_at_risk", "risk", f"{len(risky)} of {count(len(due), 'customer')} due to renew {'needs' if len(risky) == 1 else 'need'} a look",
+              f"{_first_up(reasons_told(risky))}. The first is due {_day(moment(risky[0]['due']), w.now)}.",  # type: ignore[arg-type]
+              _NEXT_STEP[renewals["first"]] + " These signs don't prove anyone will leave.", metrics=[m], urgency=3 if (moment(risky[0]["due"]) - w.now).days <= 7 else 2,  # type: ignore[operator]
+              records=_shown([{**d, "due": moment(d["due"])} for d in risky], value="amount"), size=len(risky) / len(due), part=part, short="customers who may not renew", noun="customer", order="Soonest first",
+              areas=["customers", "finance"] if any(x.area == "finance" for x in others) else None, sources=[*(x.label for x in plans), *(x.label for x in others)],
+              chart=_share(len(risky), len(due), "customers due to renew", ("Need a look", "The others")),
+              goal={"text": f"Renew {goal['target']} of the {count(goal['of'], 'customer')} due by {until}", "metric": goal["metric"], "baseline": goal["baseline"], "target": goal["target"],
+                    "unit": goal["unit"], "days": goal["days"], "needs": [x.label for x in plans]} if goal else None)
+
+
+def _deliveries(w: _Work, readings: list[Reading], deliveries: dict[str, Any]) -> None:
+    """What ``late_deliveries`` found, as figures and a finding like any other."""
+    from app.services.late_deliveries import next_step, reasons_told
+
+    books = [r for r in readings if r.kind == "orders"]
+    r, due, last = books[0], deliveries["due"], deliveries["last"]
+    risky = [d for d in due if d["reasons"]]
+    part = not all(x.complete for x in books)
+    m = w.metric(r, "orders_due", "Orders to send", len(due), "count", "Confirmed orders with a promised date that haven't all left.", period=f"Up to {WINDOW_DAYS} days ahead", part=part)
+    if last:
+        rest = [f"{last[k]} {words}" for k, words in (("late", "late"), ("part", "sent only in part"), ("unknown", "couldn't be told")) if last[k]]
+        also = f" {count(last['cancelled'], 'more was', 'more were')} cancelled." if last["cancelled"] else ""
+        since, until = (_day(moment(last[k]), w.now) for k in ("from", "to"))  # type: ignore[arg-type]
+        w.metric(r, "sent_in_time", "Orders that left in time", round(last["in_time"] / last["counted"], 3), "share",
+                 f"{last['in_time']} of {last['counted']} that were due{'. ' + ', '.join(rest) if rest else ''}.{also} It doesn't say when they arrived.", period=f"{since} to {until}", part=part)
+    if not risky:
+        return
+    goal = deliveries["goal"]
+    w.finding(r, "orders_at_risk", "risk", f"{len(risky)} of {count(len(due), 'order')} to send {'is' if len(risky) == 1 else 'are'} late or may be",
+              f"{_first_up(reasons_told(risky))}.", next_step(deliveries), metrics=[m], urgency=3 if any("past" in d["reasons"] for d in risky) else 2,
+              records=_shown([{**d, "due": moment(d["due"])} for d in risky], value="amount"), size=len(risky) / len(due), part=part, short="orders that are late or may be", noun="order", order="Oldest promise first",
+              sources=[x.label for x in books], chart=_share(len(risky), len(due), "orders to send", ("Late or may be", "The others")),
+              goal={"text": f"Send the {count(goal['target'], 'order')} due in the next {WINDOW_DAYS} days in time", "metric": goal["metric"], "baseline": goal["baseline"], "target": goal["target"],
+                    "unit": goal["unit"], "days": goal["days"], "needs": [x.label for x in books]} if goal else None)
+
+
+def _first_up(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] | None = None, compared: dict[str, Any] | None = None, renewals: dict[str, Any] | None = None,
+           deliveries: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``compared`` is what ``marketing_to_sales`` made of the same readings, where there was an ads app and a CRM to compare; ``renewals`` and ``deliveries`` what their modules made of them."""
     work = _Work(now)
     for r in readings:
         if r.rows is not None:
@@ -667,6 +737,10 @@ def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] |
     _across(work, readings)
     if compared and compared["state"] == "compared":
         _campaigns(work, readings, compared)
+    if renewals and (renewals["due"] or renewals["last"]):
+        _renewals(work, readings, renewals)
+    if deliveries and (deliveries["due"] or deliveries["last"]):
+        _deliveries(work, readings, deliveries)
     findings = sorted(work.findings, key=_rank)
     coverage = _coverage(readings, not_supported or [])
     whole = bool(readings) and all(r.rows is not None and r.whole for r in readings) and not not_supported
@@ -677,25 +751,36 @@ def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] |
         "no_action": "You can leave all of this as it is. Nothing is changed unless you start it.",
         "limits": ["Figures come from your apps' own records. Gravitre hasn't corrected them.",
                    "Things that happen together are shown together. That doesn't mean one caused the other.",
-                   *((compared["notes"] if compared["state"] == "compared" else compared["text"][:1]) if compared else [])],
+                   *((compared["notes"] if compared["state"] == "compared" else compared["text"][:1]) if compared else []),
+                   *(line for part in (renewals, deliveries) if part and (part["due"] or part["last"] or part["state"] == "couldnt_check") for line in part["text"])],
         **({"marketing_to_sales": {**compared, "apps": sorted({r.app for r in readings if r.kind in ("ads", "deals")})}} if compared else {}),
+        **({"renewals": {**renewals, "apps": sorted({r.app for r in readings if r.kind in ("subscriptions", "invoices", "tickets") and r.area in ("finance", "customers") and r.rows is not None}),
+                          "figures": ["renewals_due", "renewed"], "figures_from": sorted({r.app for r in readings if r.kind == "subscriptions"})}} if renewals else {}),
+        **({"deliveries": {**deliveries, "apps": sorted({r.app for r in readings if r.kind == "orders"}),
+                            "figures": ["orders_due", "sent_in_time"], "figures_from": sorted({r.app for r in readings if r.kind == "orders"})}} if deliveries else {}),
     }
 
 
 def without_removed_apps(briefing: dict[str, Any], connected: set[str]) -> dict[str, Any]:
     """An earlier briefing as it may be shown now. An app removed since takes its records, figures and findings with it."""
     rows = [x for a in briefing["coverage"]["areas"] for x in a["apps"] if x.get("connector")]
-    gone = {x["app"]: x["label"] for x in rows if isinstance(x["connector"], str) and x["connector"] not in connected}
+    gone: dict[str, str] = {}
+    for x in rows:  # An app read for two things has a name for each. Its first is the app's own.
+        if isinstance(x["connector"], str) and x["connector"] not in connected:
+            gone.setdefault(x["app"], x["label"])
     removed = sorted(gone.values())
     # Messages are kept together, so one app's removal takes them all. With only the app known, losing any account of it counts.
     lost = {f"app:{app.split('-')[0]}" for app in gone}
     mixed = {x["app"]: x["label"] for x in rows if isinstance(x["connector"], list) and any(c not in connected or c in lost for c in x["connector"])}
     gone |= mixed
+    labels = {x["label"] for x in rows if x["app"] in gone}
     if not gone:
         return briefing
-    metrics = [m for m in briefing["metrics"] if m["app"] not in gone]
+    # A figure over two accounts of one app carries the first one's name, and goes when either does.
+    shared = {key for part in ("renewals", "deliveries") if set((briefing.get(part) or {}).get("figures_from", [])) & set(gone) for key in briefing[part]["figures"]}
+    metrics = [m for m in briefing["metrics"] if m["app"] not in gone and m["key"] not in shared]
     kept = {m["id"] for m in metrics}
-    findings = [f for f in briefing["findings"] if set(f["metrics"]) <= kept and not set(f["sources"]) & set(gone.values()) and f["id"].split(":")[0] not in gone]
+    findings = [f for f in briefing["findings"] if set(f["metrics"]) <= kept and not set(f["sources"]) & labels and f["id"].split(":")[0] not in gone]
     shown = {f["id"] for f in findings}
     areas = []
     for a in briefing["coverage"]["areas"]:
@@ -705,8 +790,9 @@ def without_removed_apps(briefing: dict[str, Any], connected: set[str]) -> dict[
     coverage = {**briefing["coverage"], "areas": areas}
     notices = [*([f"{_listed(removed)} {'has' if len(removed) == 1 else 'have'} been removed since, so {'its' if len(removed) == 1 else 'their'} records aren't shown."] if removed else []),
                *(["Customer messages aren't shown, because an app they may have come from has been removed."] if mixed else [])]
-    block = briefing.get("marketing_to_sales")
-    if block and set(block["apps"]) & set(gone):
-        briefing = {k: v for k, v in briefing.items() if k != "marketing_to_sales"} | {"limits": [x for x in briefing["limits"] if x not in block["text"]]}
+    for part in ("marketing_to_sales", "renewals", "deliveries"):
+        block = briefing.get(part)
+        if block and set(block["apps"]) & set(gone):
+            briefing = {k: v for k, v in briefing.items() if k != part} | {"limits": [x for x in briefing["limits"] if x not in block["text"]]}
     return {**briefing, "metrics": metrics, "findings": findings, "coverage": coverage, "recommendations": [x for x in briefing["recommendations"] if x["finding_id"] in shown],
             "summary": [*_summary(findings, coverage), *notices], "removed": notices}

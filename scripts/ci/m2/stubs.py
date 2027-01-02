@@ -70,7 +70,7 @@ NOTION: dict = {"gone": [], "lists": {"d1": ["n2"]}, "pages": {"n1": ["Spring ca
 TICKETS: dict = {"gone": {}, "solved": {"501": ["Parcel arrived open", "Crimson seals mean the parcel was opened and may be sent back free"]}}
 SINCE = datetime.now(timezone.utc).isoformat()
 # What a whole company's apps answer when everything is asked for: deals, opportunities, tickets. "down": the ones that don't answer.
-BUSINESS: dict = {"hubspot": [], "salesforce": [], "zendesk": [], "down": [], "slow": 0, "asked": []}
+BUSINESS: dict = {"hubspot": [], "salesforce": [], "zendesk": [], "people": [], "stripe": {"subscriptions": [], "invoices": []}, "odoo": {"sale.order": [], "sale.order.line": [], "stock.picking": [], "stock.move": []}, "down": [], "slow": 0, "asked": []}
 ADS: dict = {"campaigns": {}, "days": [], "moved": []}  # Campaigns by number, with their daily budgets; what each spent per day; each change asked for.
 SOBJECT = "/salesforce/services/data/v59.0/sobjects/Opportunity"
 
@@ -238,7 +238,10 @@ class Model(BaseHTTPRequestHandler):
         if url.path == "/salesforce/services/data/v59.0/query":
             return self.business("salesforce", {"done": True, "totalSize": len(BUSINESS["salesforce"]), "records": BUSINESS["salesforce"]})
         if url.path == "/zendesk/api/v2/tickets.json":
-            return self.business("zendesk", {"tickets": BUSINESS["zendesk"], "next_page": None})
+            return self.business("zendesk", {"tickets": BUSINESS["zendesk"], "next_page": None, **({"users": BUSINESS["people"]} if "include=users" in url.query else {})})
+        if url.path in ("/stripe/v1/subscriptions", "/stripe/v1/invoices"):
+            what = url.path.rsplit("/", 1)[1]
+            return self.business("stripe", {"object": "list", "url": f"/v1/{what}", "has_more": False, "data": BUSINESS["stripe"][what]})
         if url.path == "/hubspot/_state":
             return self.reply(200, CRM)
         if url.path == "/hubspot/crm/v3/properties/deals":
@@ -384,6 +387,16 @@ class Model(BaseHTTPRequestHandler):
             CRM["down"] = bool(body.get("down"))
             CRM["notes"] = [{**n, "archived": n["id"] in body["archived"]} for n in CRM["notes"] if n["id"] not in body["deleted"]]
             return self.reply(200, {})
+        if self.path == "/odoo/jsonrpc":
+            asked = body["params"]
+            if asked["method"] == "authenticate":
+                return self.reply(200, {"result": 7})
+            model, verb, (domain,), more = asked["args"][3:7]
+            BUSINESS["asked"].append(["odoo", verb, model])
+            fits = {"in": lambda a, b: a in b, "=": lambda a, b: a == b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b}
+            value = lambda row, key: row[key][0] if isinstance(row[key], list) and key != "picking_ids" else row[key]  # noqa: E731
+            rows = [r for r in BUSINESS["odoo"][model] if all(fits[op](value(r, key), wanted) for key, op, wanted in domain)][more.get("offset", 0):][:more.get("limit") or None]
+            return self.reply(200, {"result": [{k: r[k] for k in ("id", *more["fields"])} for r in rows]}) if verb == "search_read" and "odoo" not in BUSINESS["down"] else self.reply(503, {})
         if self.path == "/_m2/business":
             BUSINESS.update(body, asked=[])
             return self.reply(200, {})

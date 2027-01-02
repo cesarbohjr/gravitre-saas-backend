@@ -85,6 +85,7 @@ _BUILTIN_ACTION_SCOPES: dict[str, list[str]] = {
     "workday.positions.list": ["workday:positions:read", "workday:*"],
     "stripe.invoices.list": ["stripe:invoices:read", "stripe:*"],
     "stripe.subscriptions.get": ["stripe:subscriptions:read", "stripe:*"],
+    "stripe.subscriptions.list": ["stripe:subscriptions:read", "stripe:*"],
     "pagerduty.incidents.acknowledge": ["pagerduty:incidents:write", "pagerduty:*"],
     "pagerduty.incidents.add_note": ["pagerduty:incidents:write", "pagerduty:*"],
     "pagerduty.incidents.escalate": ["pagerduty:incidents:write", "pagerduty:*"],

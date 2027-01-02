@@ -301,7 +301,7 @@ export function briefingView(briefing: BusinessBriefing | null, sweep: BriefingS
   const first = briefing.findings.filter((f) => f.kind !== "strength").slice(0, 2).flatMap((f) => f.short ?? [])
   const lead = [first.length ? `Start with ${listed(first)}.` : "", good[0] ? `${good[0].title}.` : ""].filter(Boolean).join(" ")
   // Gravitre's own runs are always read. Alone, they say nothing about a connected app.
-  const apps = new Set(read.filter((x) => x.app !== "gravitre").map((x) => x.label)).size
+  const apps = new Set(read.filter((x) => x.app !== "gravitre").map((x) => x.app)).size
   // With nothing found and no connected app read, an app that failed is the news, not a quiet day.
   const nothing = read.length === 0 || (apps === 0 && failed.length > 0 && rest.length === 0)
   const mood: Mood = nothing ? "failed" : rest.length === 0 ? "quiet" : "ready"

@@ -1,6 +1,7 @@
 """Odoo agent tool executors (API key auth)."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from app.connectors.odoo import (
@@ -15,6 +16,7 @@ from app.connectors.odoo import (
     create_sale_order,
     get_partner,
     list_products,
+    list_promised_orders,
     list_sale_orders,
     post_invoice,
     resolve_odoo_credentials,
@@ -104,6 +106,25 @@ def _exec_odoo_sales_orders_list(ctx: ToolContext, params: dict[str, Any]) -> No
     except OdooAPIError as exc:
         raise _handle_error(exc) from exc
     return NormalizedResult(success=True, action="odoo.sales.orders.list", connector_id=cid, data={"orders": data})
+
+
+def _odoo_time(params: dict[str, Any], key: str) -> str:
+    try:
+        when = datetime.fromisoformat(str(params.get(key) or "").replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ToolValidationError(f"odoo.sales.orders.promised requires {key} as a date") from exc
+    return (when.astimezone(timezone.utc) if when.tzinfo else when).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _exec_odoo_sales_orders_promised(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    since, until = _odoo_time(params, "promised_from"), _odoo_time(params, "promised_to")
+    limit, offset = max(1, min(int(params.get("limit") or 50), 100)), max(0, int(params.get("offset") or 0))
+    cid, base_url, database, uid, api_key = _odoo_session(ctx, params)
+    try:
+        data = list_promised_orders(base_url, database, uid, api_key, promised_from=since, promised_to=until, limit=limit, offset=offset)
+    except OdooAPIError as exc:
+        raise _handle_error(exc) from exc
+    return NormalizedResult(success=True, action="odoo.sales.orders.promised", connector_id=cid, data=data)
 
 
 def _exec_odoo_inventory_products_list(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
@@ -255,6 +276,7 @@ def _exec_odoo_invoices_post(ctx: ToolContext, params: dict[str, Any]) -> Normal
 ODOO_TOOL_EXECUTORS = {
     "odoo.partners.get": _exec_odoo_partners_get,
     "odoo.sales.orders.list": _exec_odoo_sales_orders_list,
+    "odoo.sales.orders.promised": _exec_odoo_sales_orders_promised,
     "odoo.inventory.products.list": _exec_odoo_inventory_products_list,
     "odoo.partners.create": _exec_odoo_partners_create,
     "odoo.sales.orders.create": _exec_odoo_sales_orders_create,

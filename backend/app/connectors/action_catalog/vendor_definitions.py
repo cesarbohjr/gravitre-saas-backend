@@ -801,6 +801,7 @@ VENDOR_DEFINITIONS: tuple = (
         v1=(
             action("stripe", "invoices.list", "List invoices", tier="v1", kind="read", scope_suffix="invoices:read", idempotent=True),
             action("stripe", "subscriptions.get", "Get subscription", tier="v1", kind="read", scope_suffix="subscriptions:read", idempotent=True),
+            action("stripe", "subscriptions.list", "List subscriptions", tier="v1", kind="read", scope_suffix="subscriptions:read", idempotent=True),
             action("stripe", "customers.get", "Get customer", tier="v1", kind="read", scope_suffix="customers:read", idempotent=True),
         ),
         v2=(
@@ -1747,6 +1748,7 @@ VENDOR_DEFINITIONS: tuple = (
         v1=(
             action("odoo", "partners.get", "Get partner", tier="v1", kind="read", scope_suffix="partners:read", idempotent=True),
             action("odoo", "sales.orders.list", "List sales orders", tier="v1", kind="read", scope_suffix="sales:read", idempotent=True),
+            action("odoo", "sales.orders.promised", "List promised orders and deliveries", tier="v1", kind="read", scope_suffix="sales:read", idempotent=True),
             action("odoo", "inventory.products.list", "List products", tier="v1", kind="read", scope_suffix="inventory:read", idempotent=True),
         ),
         v2=(

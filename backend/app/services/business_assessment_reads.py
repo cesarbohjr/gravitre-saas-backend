@@ -113,8 +113,70 @@ def _stripe(i: dict[str, Any]) -> dict[str, Any] | None:
     if not status or not currency or owed is None or total is None:
         return None
     return {"id": i.get("id"), "name": i.get("number") or i.get("id"), "customer": i.get("customer_name"), "currency": currency,
-            "amount": owed / unit, "total": total / unit,
-            "state": "open" if status == "open" else "other", "created": moment(i.get("created")), "due": moment(i.get("due_date"))}
+            "customer_id": _one_id(i.get("customer")), "plan": _one_id(i.get("subscription") or ((i.get("parent") or {}).get("subscription_details") or {}).get("subscription")), "amount": owed / unit, "total": total / unit,
+            "state": "open" if status == "open" else "other", "paid": status == "paid", "created": moment(i.get("created")), "due": moment(i.get("due_date"))}
+
+
+def _one_id(value: Any) -> str | None:
+    """Stripe names another record by its ID, or sends the whole of it."""
+    return (value.get("id") if isinstance(value, dict) else value) or None
+
+
+def _subscription(s: dict[str, Any]) -> dict[str, Any] | None:
+    """One customer's plan. Its period is on the plan in older answers and on each of its items in newer ones."""
+    status, who = str(s.get("status") or ""), s.get("customer")
+    if status in {"incomplete", "incomplete_expired"}:
+        return NOT_COUNTED  # It never began.
+    items = [i for i in (s.get("items") or {}).get("data") or [] if isinstance(i, dict)]
+    first = min((i for i in items if moment(i.get("current_period_end"))), key=lambda i: moment(i["current_period_end"]), default={})  # type: ignore[arg-type,return-value]
+    began, until = (moment(s.get(k) or first.get(k)) for k in ("current_period_start", "current_period_end"))
+    created, trial_end = moment(s.get("start_date") or s.get("created")), moment(s.get("trial_end"))
+    if not status or not s.get("id") or not _one_id(who) or not created or (until is None and status != "canceled"):
+        return None
+    currency = _currency(s.get("currency"))
+    # Items on one plan can run for different times. Only those that end with the first are due with it.
+    due = [i for i in items if not (ends := moment(i.get("current_period_end"))) or until is None or ends <= until + timedelta(days=1)]
+    prices = [(number((i.get("price") or {}).get("unit_amount")), number(i.get("quantity", 1))) for i in due]
+    known = bool(prices) and not (s.get("items") or {}).get("has_more") and all(p is not None and q is not None for p, q in prices)
+    told = who if isinstance(who, dict) else {}
+    leaves = moment(s.get("cancel_at"))
+    return {"id": s["id"], "customer_id": _one_id(who), "name": told.get("name"), "email": str(told.get("email") or "").strip().lower() or None,
+            "amount": sum(p * q for p, q in prices) / (1 if currency in NO_CENTS else 100) if known else None, "currency": currency,  # type: ignore[operator,misc]
+            "state": {"active": "active", "trialing": "active", "past_due": "late", "unpaid": "late", "canceled": "ended"}.get(status, "other"),
+            "began": began, "until": until, "ended": moment(s.get("ended_at") or s.get("canceled_at")), "created": created, "trial_now": status == "trialing",
+            "trial": trial_end is not None and (began is None or began <= trial_end + timedelta(days=1)),
+            "paused": bool(s.get("pause_collection")), "invoiced": s.get("collection_method") == "send_invoice",
+            "leaving": s.get("cancel_at_period_end") is True or (leaves is not None and until is not None and leaves <= until)}
+
+
+def _pair(value: Any, at: int = 0) -> Any:
+    """Odoo names another record by its ID and name together, and says False for none."""
+    return value[at] if isinstance(value, (list, tuple)) and len(value) > at else None
+
+
+def _odoo(o: dict[str, Any]) -> dict[str, Any] | None:
+    """An order with the date promised for it. Its lines say how much left, and its deliveries when."""
+    promised, state = moment(o.get("commitment_date") or None), {"sale": "confirmed", "done": "confirmed", "cancel": "cancelled"}.get(str(o.get("state")))
+    if not promised or not state or not o.get("id") or not isinstance(o.get("deliveries"), list) or not isinstance(o.get("goods"), list):
+        return None
+    goods = [(number(g.get("product_uom_qty")), number(g.get("qty_delivered"))) for g in o["goods"]]
+    if any(None in g for g in goods):
+        return None
+    deliveries = []
+    for d in o["deliveries"]:
+        items = [{"id": f"{i.get('id')}", "product": _pair(i.get("product_id")), "product_name": str(_pair(i.get("product_id"), 1) or "a product"), "unit": _pair(i.get("product_uom")),
+                  "quantity": number(i.get("product_uom_qty")), "state": str(i.get("state"))} for i in d.get("items") or []]
+        if not d.get("state") or any(i["quantity"] is None for i in items):
+            return None
+        deliveries.append({"id": str(d.get("id")), "state": str(d["state"]), "way": str(d.get("picking_type_code")), "planned": moment(d.get("scheduled_date") or None), "sent": moment(d.get("date_done") or None), "place": _pair(d.get("location_id")), "items": items})
+    return {"id": str(o["id"]), "name": o.get("name") or str(o["id"]), "customer": _pair(o.get("partner_id"), 1), "amount": number(o.get("amount_total")), "currency": _currency(_pair(o.get("currency_id"), 1)),
+            "state": state, "promised": promised, "created": moment(o.get("date_order") or None), "deliveries": deliveries,
+            "left": None if not any(wanted > 0 for wanted, _ in goods) else "all" if all(sent >= wanted for wanted, sent in goods) else "some" if any(sent > 0 for _, sent in goods) else "none"}  # type: ignore[operator]
+
+
+def _odoo_page(d: Any, _: dict[str, Any]) -> Page:
+    following = d.get("next_offset") if isinstance(d, dict) else None
+    return _rows(d, "orders"), {"offset": following} if following else None, following is None
 
 
 def _quickbooks(i: dict[str, Any]) -> dict[str, Any] | None:
@@ -129,7 +191,7 @@ def _quickbooks(i: dict[str, Any]) -> dict[str, Any] | None:
 def _zendesk(t: dict[str, Any]) -> dict[str, Any] | None:
     if not t.get("status") or not moment(t.get("created_at")):
         return None
-    return {"id": str(t.get("id")), "name": t.get("subject"), "created": moment(t.get("created_at")),
+    return {"id": str(t.get("id")), "name": t.get("subject"), "created": moment(t.get("created_at")), "email": str(t.get("requester_email") or "").strip().lower() or None,
             "state": "other" if t.get("status") in {"solved", "closed", "deleted"} else "open"}
 
 
@@ -199,9 +261,9 @@ def _freshservice_page(d: Any, asked: dict[str, Any]) -> Page:
     return _paged(_rows(d, "tickets"), asked)
 
 
-def _stripe_page(d: Any, _: dict[str, Any]) -> Page:
-    rows = _rows(d, "invoices", "data")
-    more = (d.get("invoices") or {}).get("has_more") if rows is not None else None
+def _stripe_page(d: Any, _: dict[str, Any], what: str = "invoices") -> Page:
+    rows = _rows(d, what, "data")
+    more = (d.get(what) or {}).get("has_more") if rows is not None else None
     return rows, {"starting_after": rows[-1].get("id")} if more and rows and isinstance(rows[-1], dict) else None, more is False
 
 
@@ -245,8 +307,9 @@ SOURCES = (
                lambda now: _salesforce_query(now, more=", Campaign.Name, Campaign.Type"), lambda now: _salesforce_query(now, more=", CurrencyIsoCode"), _salesforce_query)),
     Source("pipedrive", "Pipedrive", "sales", "deals", "pipedrive.deals.list", lambda _: {"limit": 100}, _pipedrive_page, _pipedrive),
     Source("stripe", "Stripe", "finance", "invoices", "stripe.invoices.list", lambda _: {"limit": 100}, _stripe_page, _stripe, newest_first=True),
+    Source("stripe", "Stripe subscriptions", "customers", "subscriptions", "stripe.subscriptions.list", lambda _: {"limit": 100}, lambda d, asked: _stripe_page(d, asked, "subscriptions"), _subscription),
     Source("quickbooks", "QuickBooks", "finance", "invoices", "quickbooks.invoices.list", lambda _: {"limit": MAX_ROWS}, _quickbooks_page, _quickbooks),
-    Source("zendesk", "Zendesk", "customers", "tickets", "zendesk.tickets.list", lambda _: {"limit": 100, "newest_first": True},
+    Source("zendesk", "Zendesk", "customers", "tickets", "zendesk.tickets.list", lambda _: {"limit": 100, "newest_first": True, "with_requester": True},
            lambda d, asked: _paged(_rows(d, "tickets"), asked), _zendesk, newest_first=True),
     Source("freshservice", "Freshservice", "engineering", "tickets", "freshservice.tickets.list", lambda now: {"updated_since": _since(now), "per_page": 100},
            _freshservice_page, _freshservice, newest_first=True, old_open_known=False,
@@ -258,6 +321,9 @@ SOURCES = (
                         "fields": ["summary", "created", "resolutiondate"], "limit": 100}, _jira_page, _jira, newest_first=True),
     Source("google_ads", "Google Ads", "marketing", "ads", "googleads.reports.performance",
            lambda now: {"start_date": _since(now), "end_date": now.strftime("%Y-%m-%d"), "limit": MAX_ROWS}, lambda d, _: _full(_rows(d, "rows"), MAX_ROWS), _google_ads, newest_first=True),
+    # Far enough back for the orders an earlier briefing listed, and ahead for one whose date was moved.
+    Source("odoo", "Odoo", "operations", "orders", "odoo.sales.orders.promised",
+           lambda now: {"promised_from": (now - timedelta(days=60)).isoformat(), "promised_to": (now + timedelta(days=45)).isoformat(), "limit": 100}, _odoo_page, _odoo),
     Source("greenhouse", "Greenhouse", "people", "jobs", "greenhouse.jobs.list", lambda _: {}, lambda d, asked: _paged(d if isinstance(d, list) else None, asked), _greenhouse),
 )
 SUPPORTED = {s.vendor for s in SOURCES}

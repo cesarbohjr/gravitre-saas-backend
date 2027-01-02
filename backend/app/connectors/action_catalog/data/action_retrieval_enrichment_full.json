@@ -9766,6 +9766,25 @@
         "lookup"
       ]
     },
+    "odoo.sales.orders.promised": {
+      "examples": [
+        "Which Odoo orders are due to be delivered this week?",
+        "Show me the promised delivery dates of our Odoo orders.",
+        "Which orders in Odoo are late?",
+        "List Odoo orders with their deliveries and when they left.",
+        "Which promised orders in Odoo are still waiting for stock?"
+      ],
+      "tags": [
+        "odoo",
+        "sales",
+        "delivery",
+        "promised",
+        "late",
+        "stock",
+        "read",
+        "operations"
+      ]
+    },
     "outlook.batch.send": {
       "examples": [
         "I need to batch send messages through Outlook.",
@@ -12660,6 +12679,27 @@
         "payments",
         "lookup",
         "get",
+        "finance"
+      ]
+    },
+    "stripe.subscriptions.list": {
+      "examples": [
+        "Show me all our Stripe subscriptions.",
+        "Which customers have a subscription in Stripe?",
+        "List the active and ended subscriptions from Stripe.",
+        "Get the subscriptions that renew next month.",
+        "I need the list of subscriptions in our Stripe account."
+      ],
+      "tags": [
+        "stripe",
+        "subscriptions",
+        "read",
+        "api",
+        "list",
+        "billing-data",
+        "renewals",
+        "customers",
+        "search",
         "finance"
       ]
     },
