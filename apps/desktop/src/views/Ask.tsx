@@ -27,6 +27,8 @@ type Msg = {
   /** What went with the question. */
   files?: Attachment[]
   thinking?: boolean
+  /** Stopped by the person. Its work may have run, so asking again isn't offered. */
+  stopped?: boolean
   status?: string
   steps?: ChatStep[]
   suggestions?: string[]
@@ -181,7 +183,6 @@ export function Ask() {
       const now = new Date().toISOString()
       setMsgs([...before, { id: mid(), role: "user", text: t, at: now, files }, { id: botId, role: "assistant", text: "", thinking: true, at: now }])
       const patch = (p: Partial<Msg>) => setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, ...p } : m)))
-      let ran = false
       const ctl = new AbortController()
       abort.current = ctl
       // Requests go out with the session current when sent: after a switch, a message whose
@@ -202,10 +203,7 @@ export function Ask() {
           {
             onText: (sofar) => patch({ text: sofar, thinking: false }),
             onStatus: (status) => patch({ status }),
-            onSteps: (steps) => {
-              ran = true
-              patch({ steps })
-            },
+            onSteps: (steps) => patch({ steps }),
           },
           ctl.signal,
         )
@@ -215,9 +213,9 @@ export function Ask() {
         void loadConvs()
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
-          setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, thinking: false, text: m.text || "Stopped." } : m)))
+          setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, thinking: false, text: m.text || "Stopped.", stopped: true } : m)))
         } else {
-          patch({ thinking: false, error: askFailure(err, ran, "The answer didn't come through.") })
+          patch({ thinking: false, error: askFailure(err, "The answer didn't come through.") })
         }
       } finally {
         if (abort.current === ctl) abort.current = null
@@ -404,7 +402,7 @@ export function Ask() {
                           {m.sources ? <AnswerSources sources={m.sources} passage={api.passage} openPage={web} logo={(k, onWhite) => <SourceLogo kind={k} onWhite={onWhite} />} /> : null}
                           <AnswerActions
                             copy={() => navigator.clipboard.writeText(m.text)}
-                            retry={again && !m.error ? () => void send(again.text, { files: again.files ?? [] }) : undefined}
+                            retry={again && !m.error && !m.stopped ? () => void send(again.text, { files: again.files ?? [] }) : undefined}
                             aloud={canSpeak ? { playing: playing === m.id, toggle: () => (playing === m.id ? aloud.current?.() : listen(m.id, m.text)) } : undefined}
                             good={answerId ? () => api.goodAnswer(answerId).catch((err) => { toast(errorText(err, "Couldn't save that"), "error"); throw err }) : undefined}
                           />

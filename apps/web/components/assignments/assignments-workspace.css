@@ -179,8 +179,6 @@
 .gv-ws .asgd-warn { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; background: var(--gv-amber-bg); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; color: var(--gv-amber-text); }
 .gv-ws .asgd-sources { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
 .gv-ws .asgd-sources li { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }
-.gv-ws .asgd-ask { margin-top: 12px; padding: 0 6px 0 12px; min-height: 48px; }
-.gv-ws .asgd-ask .gv-btn { min-height: 36px; }
 .gv-ws .asgd-loading { padding: 64px 0; font-size: 14px; color: var(--gv-muted); display: flex; align-items: center; gap: 10px; }
 .gv-ws .asgd-notfound { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 32px 0; }
 .gv-ws .asgd-notfound img { width: 220px; max-width: 100%; height: auto; }

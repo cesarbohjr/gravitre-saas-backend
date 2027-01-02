@@ -359,6 +359,11 @@ test("chat: asking again is offered only when Gravitre turned the message away",
   await expect(page.locator(".gc-u")).toHaveCount(1)
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0)
   expect(asked).toHaveLength(2)
+  // Core also answers 400 when a turn fails partway through.
+  answers.push({ status: 400, body: { detail: "Something was wrong with that" } })
+  await ask(page, "Update them")
+  await expect(page.getByRole("alert").last()).toContainText("Check this conversation and Approvals before asking again.")
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0)
 })
 
 test("chat: a plan staged by the answer is approved in the chat", async ({ page }) => {

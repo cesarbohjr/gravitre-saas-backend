@@ -487,7 +487,7 @@ export function AiWorkspace({
   const [connectedIntegrations, setConnectedIntegrations] = useState<string[]>([])
   const notifications = useNotifications()
 
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const sentFilesRef = useRef<{ prompt: string; files: ConnectedFileAttachment[] } | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const activeConversationIdRef = useRef<string | null>(activeConversationId)
   const stopVoiceForSwitchRef = useRef<(() => void) | null>(null)
@@ -1156,16 +1156,6 @@ export function AiWorkspace({
     setMessages,
   ])
 
-  useEffect(() => {
-    // Keep auto-scroll inside the chat canvas so the history sidebar is not yanked.
-    const canvas = document.querySelector(".ai-chat-canvas") as HTMLElement | null
-    if (canvas) {
-      canvas.scrollTo({ top: canvas.scrollHeight, behavior: "smooth" })
-      return
-    }
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-  }, [messages, inlineTurns, status, conversationLoading])
-
   const resolveEngine = useCallback(
     async (prompt: string, selectedMode: ModeId): Promise<AiEngine> => {
       if (isConversationalOperatorPrompt(prompt)) {
@@ -1553,6 +1543,7 @@ export function AiWorkspace({
       startChatPerf("first_token")
       lastUserPromptRef.current = prompt
       connectedFileRefsRef.current = attachments
+      sentFilesRef.current = { prompt: prompt.trim(), files: attachments }
       voiceReplyClaimRef.current =
         modalityRef.current === "voice"
           ? { kind: "after", afterAssistantId: lastAssistantMessageId(messagesRef.current) }
@@ -1592,7 +1583,10 @@ export function AiWorkspace({
       if (idx < 0) return
       // Truncate local UI from the edited message; prior DB rows remain recoverable.
       setMessages(messages.slice(0, idx))
-      void runChat(text.trim())
+      // The same question again takes the files it was asked about with it.
+      const sent = sentFilesRef.current
+      const latest = !messages.slice(idx + 1).some((message) => message.role === "user")
+      void runChat(text.trim(), latest && sent?.prompt === text.trim() ? sent.files : [])
     },
     [messages, runChat, setMessages],
   )
@@ -2445,8 +2439,8 @@ export function AiWorkspace({
     const frame = window.requestAnimationFrame(() => {
       const el = document.getElementById(`msg-${resolvedInitialMessageId}`)
       if (!el) return
-      el.scrollIntoView({ behavior: "smooth", block: "center" })
       el.classList.add("ai-message-deep-link-target")
+      el.scrollIntoView({ behavior: "smooth", block: "center" })
       window.setTimeout(() => {
         el.classList.remove("ai-message-deep-link-target")
       }, 2200)

@@ -133,3 +133,54 @@ describe("GravitreAIMobileSheet — float/expanded (non-modal snap points)", () 
     expect(onModeChange).toHaveBeenCalledWith("fullscreen")
   })
 })
+
+describe("GravitreAIMobileSheet — fullscreen (modal snap point)", () => {
+  it("renders a backdrop overlay at fullscreen (the one state that IS modal, matching desktop Fullscreen)", () => {
+    render({ mode: "fullscreen" })
+    expect(document.body.querySelector("[data-gravitre-mobile-sheet-overlay]")).not.toBeNull()
+  })
+
+  it("does not render the drag handle at fullscreen", () => {
+    render({ mode: "fullscreen" })
+    expect(document.body.querySelector("[data-gravitre-mobile-sheet-handle]")).toBeNull()
+  })
+
+  it("renders 'Exit fullscreen' (not 'Fullscreen') and no 'Expand' control", () => {
+    render({ mode: "fullscreen" })
+    expect(
+      document.body.querySelector("[data-gravitre-mobile-sheet] button[aria-label='Exit fullscreen']"),
+    ).not.toBeNull()
+    expect(document.body.querySelector("[data-gravitre-mobile-sheet] button[aria-label='Expand']")).toBeNull()
+    expect(document.body.querySelector("[data-gravitre-mobile-sheet] button[aria-label='Fullscreen']")).toBeNull()
+  })
+
+  it("'Exit fullscreen' calls onModeChange('expanded'), not onClose", () => {
+    const onModeChange = vi.fn()
+    const onClose = vi.fn()
+    render({ mode: "fullscreen", onModeChange, onClose })
+    const button = document.body.querySelector(
+      "[data-gravitre-mobile-sheet] button[aria-label='Exit fullscreen']",
+    ) as HTMLButtonElement
+    act(() => button.click())
+    expect(onModeChange).toHaveBeenCalledWith("expanded")
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it("engages a real focus trap on mount (useFocusTrap, `active=isFullscreen`) — focus lands inside the sheet", async () => {
+    // `vaul`'s Drawer.Portal (built on Radix's Portal) resolves its mount
+    // gate one render pass after useFocusTrap's mount effect first checks
+    // for a container — see the file header on `useFocusTrap` in
+    // hooks/use-focus-trap.ts for the full explanation (a real timing gap
+    // this phase found and fixed in the shared hook, not a test-only
+    // workaround). useFocusTrap retries via `requestAnimationFrame` until
+    // the ref attaches, so this test awaits a couple of real animation
+    // frames to observe that retry resolve, mirroring a real browser paint
+    // cycle rather than asserting synchronously.
+    render({ mode: "fullscreen" })
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    })
+    const sheet = document.body.querySelector("[data-gravitre-mobile-sheet]") as HTMLElement
+    expect(sheet.contains(document.activeElement)).toBe(true)
+  })
+})

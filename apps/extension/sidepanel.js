@@ -725,7 +725,7 @@ function thinking(label) {
 function answerActions(m, question) {
   const act = (icon, label, onclick, extra) => h("button", { class: "gc-ico", "aria-label": label, title: label, onclick, ...extra }, gvIcon(icon))
   const copied = state.copied === m
-  const reading = state.reading === m
+  const reading = state.reading?.m === m
   return [
     act(copied ? "check" : "copy", copied ? "Copied" : "Copy", async () => {
       try {
@@ -917,8 +917,11 @@ function pageContextForChat(plain) {
   return { url: state.page.url, context: ctx }
 }
 
-/** Gravitre turned the message away before doing anything, so sending it again can't do the work twice. */
-const wasRefused = (res) => res.status >= 400 && res.status < 500 && res.status !== 408
+/**
+ * Gravitre turned the message away before doing anything, so sending it again can't do the work twice.
+ * A 400 isn't proof of that: Core also answers it when something goes wrong partway through a turn.
+ */
+const wasRefused = (res) => res.status > 400 && res.status < 500 && res.status !== 408
 
 async function send(raw, opts = {}) {
   const text = String(raw || "").trim()
@@ -1223,21 +1226,21 @@ async function speak(text) {
 
 /** Reads one written answer; pressed again, or on another answer, it stops. */
 async function readAloud(m) {
-  const stop = state.reading === m
+  const stop = state.reading?.m === m
   stopVoice()
   if (stop) return renderAll()
-  state.reading = m
+  const reading = (state.reading = { m })
   renderAll()
   if (voiceEnabled == null) {
     const r = await gvSend({ type: "VOICE_STATUS" })
     voiceEnabled = Boolean(r.ok && r.enabled)
-    if (state.reading !== m) return
+    if (state.reading !== reading) return
   }
   await sayAloud(m.text, () => {
-    if (state.reading !== m) return
+    if (state.reading !== reading) return
     state.reading = null
     renderAll()
-  }, () => state.reading === m)
+  }, () => state.reading === reading)
 }
 
 function renderVoice() {

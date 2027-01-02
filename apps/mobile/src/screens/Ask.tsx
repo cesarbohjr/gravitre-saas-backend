@@ -25,6 +25,8 @@ type Msg = {
   text: string
   files?: Attachment[]
   thinking?: boolean
+  /** Stopped by the person. Its work may have run, so asking again isn't offered. */
+  stopped?: boolean
   status?: string
   steps?: ChatStep[]
   suggestions?: string[]
@@ -227,7 +229,6 @@ export function Ask({ api, stillCurrent, openApprovals, openPage = () => {}, ini
     const ctl = new AbortController()
     abort.current = ctl
     let id = convId
-    let ran = false
     try {
       const spoken = read && Boolean(api.speak) && (await api.voiceStatus?.().catch(() => null))?.enabled === true
       if (!stillCurrent()) return
@@ -241,7 +242,7 @@ export function Ask({ api, stillCurrent, openApprovals, openPage = () => {}, ini
       }
       const result = await api.chat(
         { history, message: withAttachments(text, files), conversationId: id, agentId: null, surface: null, spoken },
-        { onText: (sofar) => patch({ text: sofar, thinking: false }), onStatus: (status) => patch({ status }), onSteps: (steps) => { ran = true; patch({ steps }) } },
+        { onText: (sofar) => patch({ text: sofar, thinking: false }), onStatus: (status) => patch({ status }), onSteps: (steps) => patch({ steps }) },
         ctl.signal,
       )
       patch({ text: result.text || (result.pendingTask ? "" : "Done."), thinking: false, sources: result.sources, pending: result.pendingTask, steps: result.steps, suggestions: result.suggestions, saved: result.messageId })
@@ -249,9 +250,9 @@ export function Ask({ api, stillCurrent, openApprovals, openPage = () => {}, ini
       if (stillCurrent()) void loadConvs(query)
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
-        if (stillCurrent()) setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, thinking: false, text: m.text || "Stopped." } : m)))
+        if (stillCurrent()) setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, thinking: false, text: m.text || "Stopped.", stopped: true } : m)))
       } else {
-        patch({ thinking: false, error: askFailure(err, ran, "Gravitre didn't take that message.") })
+        patch({ thinking: false, error: askFailure(err, "Gravitre didn't take that message.") })
       }
     } finally {
       if (abort.current === ctl) abort.current = null
@@ -398,7 +399,7 @@ export function Ask({ api, stillCurrent, openApprovals, openPage = () => {}, ini
                       {m.sources ? <AnswerSources sources={m.sources} passage={api.passage} openPage={openPage} logo={(k, onWhite) => (providerMark(k) ? <AppLogo app={k} size={18} dark={dark && !onWhite} base={appBase} /> : <span className="gcm-doc"><ChatIcon name="doc" /></span>)} /> : null}
                       <AnswerActions
                         copy={() => navigator.clipboard.writeText(m.text)}
-                        retry={again && !m.error ? () => void send(again.text, false, { files: again.files ?? [] }) : undefined}
+                        retry={again && !m.error && !m.stopped ? () => void send(again.text, false, { files: again.files ?? [] }) : undefined}
                         aloud={canSpeak ? { playing: playing === m.id, toggle: () => (playing === m.id ? aloud.current?.() : listen(m.id, m.text)) } : undefined}
                         good={saved && api.goodAnswer ? () => api.goodAnswer!(saved).then(() => undefined, (err) => { setNotice(errorText(err, "Couldn't save that")); throw err }) : undefined}
                       />

@@ -23,7 +23,7 @@ export function ChatApproval({ request: a }: { request: Approval }) {
   return (
     <div className="gc-ok" role="group" aria-label={`Needs approval: ${askedFor(a)}`}>
       <div className="gc-ok-h">
-        <span className="ic"><Logo system={a.context.integration || a.steps.find((s) => s.access === "write")?.app || null} fallback="·" /></span>
+        <span className="ic"><Logo system={a.context.integration || a.steps.find((s) => s.access === "write")?.app || null} fallback="·" onWhite /></span>
         <div>
           <p>{askedFor(a)}</p>
           <small>{rowMeta(a)}</small>
@@ -53,7 +53,7 @@ export function PendingCard({ task }: { task: PendingTask }) {
   return (
     <div className="gc-ok" role="group" aria-label={`Needs approval: ${task.title}`}>
       <div className="gc-ok-h">
-        <span className="ic"><Logo fallback="·" /></span>
+        <span className="ic"><Logo fallback="·" onWhite /></span>
         <div>
           <p>{task.title}</p>
           {task.steps.length ? <small>{task.steps.length} {task.steps.length === 1 ? "step" : "steps"}</small> : null}

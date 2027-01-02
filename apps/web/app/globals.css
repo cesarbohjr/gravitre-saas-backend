@@ -985,7 +985,7 @@
  * Unlayered, so it outranks every Tailwind text-* utility (those live in a
  * cascade layer), but wrapped in :where() for zero specificity and not
  * !important, so the redesign's own unlayered field styles still apply. The
- * larger ones (home .gv-input 18px, assignments composer 17px) keep their size;
+ * larger ones (assignments composer 17px) keep their size;
  * the few smaller ones carry their own iOS 16px rule next to their definition.
  */
 @supports (-webkit-touch-callout: none) {

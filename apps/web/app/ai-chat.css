@@ -155,6 +155,8 @@
 .gc-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .gc-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 6px 3px 10px; border-radius: 99px; background: var(--gc-sunk); border: 1px solid var(--gc-line); font-size: 12.5px; color: var(--gc-ink-2); }
 @media (pointer: coarse) { .gc-tb { height: 44px; min-width: 44px; } .gc-cmp, .gc-ask { --go: 44px; --gap: 6px; } }
+/* iPhone and iPad zoom the page in on a smaller field, and leave it that way. */
+@supports (-webkit-touch-callout: none) { .gc-cmp textarea, .gc-ask input { font-size: 16px; } }
 
 /* Start */
 .gc-start { display: flex; flex-direction: column; align-items: center; text-align: center; width: 100%; max-width: 720px; margin: 0 auto; padding: 24px 0 0; }

@@ -28,6 +28,8 @@ const ANSWER = [
   ev({ type: "data-intelligence", data: { messageId: "answer-1", contextSources: { used: [{ name: "SLA tickets", kind: "Zendesk", texts: ["41 tickets passed their SLA."] }, { name: "Support team", kind: "Memory" }], skipped: [{ reason: "not_connected", label: "HubSpot", count: 2 }], summary: null } } }),
   ev({ type: "data-suggestions", data: { suggestions: ["What's driving it?"] } }),
 ].join("")
+/** Turned down before it began. */
+const BUSY = "busy"
 const FAILED = ev({ type: "error", errorText: "HubSpot stopped responding." })
 
 const request = (extra: object = {}) => ({
@@ -56,6 +58,7 @@ async function open(opts: { approvals?: unknown[]; role?: string; replies?: stri
     if (pathname === "/api/conversations") return json({ conversations: [{ id: "c1", title: "SLA goal", preview: "Down 14%", surface: "web", created_at: now, updated_at: now, message_count: 2 }] })
     if (pathname === "/api/conversations/c1/messages" || pathname === "/api/conversations/c1") return json({ messages: [{ id: "m1", role: "user", content: "How is it going?", created_at: now }, { id: "m2", role: "assistant", content: "Well.", created_at: now }] })
     if (pathname === "/api/approvals") return json({ approvals: opts.approvals ?? [] })
+    if (pathname === "/api/assistant/chat" && replies[0] === BUSY) return replies.shift(), new Response(JSON.stringify({ detail: "Too many requests." }), { status: 429, headers: { "content-type": "application/json" } })
     if (pathname === "/api/assistant/chat") return new Response(replies.shift() ?? ANSWER, { status: 200, headers: { "content-type": "text/event-stream" } })
     return json({})
   }))
@@ -147,14 +150,15 @@ it("the message box attaches, picks an agent, talks and sends; the header contin
   expect(vi.mocked(window.open).mock.calls[0]?.[0]).toMatch(/^https:\/\/app\.test\/ai\?c=c1\b/)
 })
 
-it("trying a failed question again replaces it instead of asking twice in the thread", async () => {
-  const { host, press, ask } = await open({ replies: [FAILED, ANSWER] })
+it("a question Core turned down can be tried again in its place; one that began can't", async () => {
+  const { host, button, press, ask } = await open({ replies: [BUSY, FAILED] })
   await ask("Update the dates")
-  expect(host.querySelector("[role='alert']")?.textContent).toContain("HubSpot stopped responding.")
   await press("Try again")
-  expect(host.querySelector("[role='alert']")).toBeNull()
   expect(host.querySelectorAll(".gc-u")).toHaveLength(1)
   expect(calls.filter((c) => c.path === "/api/assistant/chat")).toHaveLength(2)
+  // No step was shown, and a typed "yes" shows none even when it writes.
+  expect(host.querySelector("[role='alert']")?.textContent).toContain("HubSpot stopped responding. Check this conversation and Approvals before asking again.")
+  expect(button("Try again")).toBeNull()
 })
 
 it("a waiting request is decided in its own conversation", async () => {

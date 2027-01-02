@@ -193,8 +193,9 @@ body{background:#f4f4f1}
 .gc-turn:hover .gc-when,.gc-turn:focus-within .gc-when{opacity:1}
 .gc-why-h{margin:8px 0 4px;font-size:12px;font-weight:600;color:var(--gc-ink-2)}
 .gc-src{display:flex;align-items:flex-start;gap:8px;padding:4px 0;font-size:13px;color:var(--gc-ink-2)}
-.gc .lg b .logo{width:100%;height:100%;border:0;border-radius:50%;padding:2px;font-size:8px}
-.gc .gc-ok-h .ic .logo{border:0;width:22px;height:22px}
+.gc .lg b .logo{width:100%;height:100%;border:0;background:none;color:inherit;border-radius:50%;padding:2px;font-size:8px}
+.gc .gc-ok-h>.ic{width:30px;height:30px}
+.gc .gc-ok-h .ic .logo{border:0;width:22px;height:22px;background:none;color:inherit}
 .gc .gc-ok-b ol{padding-left:18px}
 .gc .lg .logo svg{width:10px;height:10px}
 .gcd-side{width:240px;flex:none;display:flex;flex-direction:column;min-height:0;padding:12px 10px;background:var(--gc-sunk);border-right:1px solid var(--gc-line-2)}

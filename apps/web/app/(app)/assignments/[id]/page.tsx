@@ -9,6 +9,7 @@ import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
 import {
   AlertTriangle,
+  ArrowUp,
   ArrowUpRight,
   Check,
   ChevronRight,
@@ -1194,18 +1195,18 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
           {agentId ? (
             <div id="ask" className="gv-card asgd-side">
               <div className="gv-eyebrow">Ask {agentName}</div>
-              <form onSubmit={askAgent}>
-                <label className="gv-field asgd-ask">
+              <form onSubmit={askAgent} className="gc mt-3">
+                <div className="gc-ask">
                   <input
                     value={question}
                     onChange={(event) => setQuestion(event.target.value)}
                     placeholder="Ask about this assignment"
                     aria-label={`Ask ${agentName}`}
                   />
-                  <button type="submit" className="gv-btn dark sm" disabled={!question.trim()}>
-                    Ask
+                  <button type="submit" className="gc-go" disabled={!question.trim()} aria-label="Ask">
+                    <ArrowUp strokeWidth={2.4} aria-hidden />
                   </button>
-                </label>
+                </div>
               </form>
             </div>
           ) : null}

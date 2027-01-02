@@ -171,7 +171,8 @@ export function ConnectedFilePickerDialog({ open, onOpenChange, selected, onConf
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-2xl" showCloseButton>
+      {/* Above the Chat window (z-[85]), which it is opened from. */}
+      <DialogContent className="z-[90] flex max-h-[85vh] flex-col sm:max-w-2xl" overlayClassName="z-[90]" showCloseButton>
         <DialogHeader>
           <DialogTitle>Browse connected files</DialogTitle>
           <DialogDescription>

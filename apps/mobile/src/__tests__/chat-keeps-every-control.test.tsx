@@ -86,9 +86,9 @@ for (const platform of ["ios", "android"] as const) {
   })
 }
 
-it("asking again is offered only when nothing was done, and takes the failed question's place", async () => {
+it("asking again is offered only when Core turned the question down, and takes its place", async () => {
   const chat = vi.fn(async (_a: unknown, _e: { onSteps?: (s: unknown[]) => void }) => answer)
-  chat.mockRejectedValueOnce(new StreamError("HubSpot stopped responding.", 500))
+  chat.mockRejectedValueOnce(new ApiError("Too many requests.", 429))
   await show(fake({ chat }), "ios")
   await press("New conversation")
   await say("Update the dates")
@@ -96,13 +96,15 @@ it("asking again is offered only when nothing was done, and takes the failed que
   expect(host.querySelector('[role="alert"]')).toBeNull()
   expect(host.querySelectorAll(".gc-u")).toHaveLength(1)
 
-  chat.mockImplementationOnce(async (_a, events) => { events.onSteps?.(answer.steps); throw new StreamError("HubSpot stopped responding.", 500) })
+  // It began, and a typed "yes" shows no step even when it writes.
+  chat.mockRejectedValueOnce(new StreamError("HubSpot stopped responding.", 500))
   await say("Update them")
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Check this conversation and Approvals before asking again.")
   expect(button("Try again")).toBeUndefined()
-  chat.mockRejectedValueOnce(new ApiError("Too many requests.", 429))
+  chat.mockRejectedValueOnce(new DOMException("Stopped", "AbortError"))
   await say("Once more")
-  expect(button("Try again")).toBeDefined()
+  expect(host.textContent).toContain("Stopped.")
+  expect(button("Ask again")).toBeUndefined()
 })
 
 it("copied text goes with the question, can be taken off, and a blocked clipboard says what to do", async () => {

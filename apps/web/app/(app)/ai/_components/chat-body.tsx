@@ -180,7 +180,8 @@ export function ChatBody({
   }, [lastUserId])
   useLayoutEffect(() => {
     const el = scroller.current
-    if (el && following.current) el.scrollTop = el.scrollHeight
+    // A linked message is being scrolled to.
+    if (el && following.current && !el.querySelector(".ai-message-deep-link-target")) el.scrollTop = el.scrollHeight
   })
 
   const composer = (

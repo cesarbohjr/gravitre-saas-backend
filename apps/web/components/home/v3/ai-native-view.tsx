@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, useSyncExternalStore } from "react"
 import Link from "next/link"
+import { ArrowUp } from "lucide-react"
 import { toast } from "@/components/agents/overlays/toast"
 import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
 import { workforceState } from "@/components/home/operating-flow"
@@ -469,17 +470,13 @@ export function AiNativeView({
       </section>
 
       <section className="gv-rise" style={{ animationDelay: "200ms" }}>
-        <form onSubmit={submit} className="gv-card gv-composer" style={{ display: "flex", alignItems: "center", gap: 14, padding: "10px 10px 10px 22px", borderRadius: 14 }}>
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0B8A5C" strokeWidth={1.8} strokeLinecap="round" aria-hidden>
-            <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />
-          </svg>
-          <label htmlFor="gvAsk" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
-            Ask Gravitre
-          </label>
-          <input id="gvAsk" className="gv-input" placeholder="Ask about your work" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
-          <button type="submit" className="gv-btn dark" style={{ minHeight: 48, padding: "0 20px" }}>
-            Ask <span className="gv-mono" style={{ fontSize: 12, opacity: 0.6 }}>↵</span>
-          </button>
+        <form onSubmit={submit} className="gc">
+          <div className="gc-ask">
+            <input id="gvAsk" aria-label="Ask Gravitre" placeholder="Ask about your work" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
+            <button type="submit" className="gc-go" disabled={!query.trim()} aria-label="Ask">
+              <ArrowUp strokeWidth={2.4} aria-hidden />
+            </button>
+          </div>
         </form>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 14 }}>
           {suggestions.map((s) => (

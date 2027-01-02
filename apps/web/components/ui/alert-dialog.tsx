@@ -62,14 +62,15 @@ function AlertDialogOverlay({
 
 function AlertDialogContent({
   className,
+  overlayClassName,
   tone,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Content> & { tone?: AlertTone }) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Content> & { tone?: AlertTone; overlayClassName?: string }) {
   const agents = useAgentsSurface()
   return (
     <AlertToneContext.Provider value={tone}>
       <AlertDialogPortal>
-        <AlertDialogOverlay />
+        <AlertDialogOverlay className={overlayClassName} />
         <AlertDialogPrimitive.Content
           data-slot="alert-dialog-content"
           data-tone={tone}

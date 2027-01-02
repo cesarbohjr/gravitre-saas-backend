@@ -7,12 +7,12 @@ export const ASK_UNCONFIRMED =
 
 /**
  * What to say when a question failed, and whether asking again is safe to offer. It is offered only when Gravitre
- * turned the question down, or stopped before doing any step. After anything else, asking twice could do work twice.
+ * turned the question down before starting. Once an answer has begun, work can have run without a step being shown,
+ * so asking twice could do it twice.
  */
-export function askFailure(err: unknown, stepsRan: boolean, fallback: string): { title: string; message: string; again: boolean } {
+export function askFailure(err: unknown, fallback: string): { title: string; message: string; again: boolean } {
   if (err instanceof StreamError) {
-    const again = !stepsRan
-    return { title: "This didn’t finish.", message: again ? err.message : `${err.message.replace(/[.\s]*$/, ".")} Check this conversation and Approvals before asking again.`, again }
+    return { title: "This didn’t finish.", message: `${err.message.replace(/[.\s]*$/, ".")} Check this conversation and Approvals before asking again.`, again: false }
   }
   // A 503 carries Core's own reason, such as being busy, which is worth reading.
   if (err instanceof ApiError && err.status === 503) return { title: "Not confirmed.", message: `${err.message.replace(/[.\s]*$/, ".")} Check this conversation and Approvals before asking again.`, again: false }

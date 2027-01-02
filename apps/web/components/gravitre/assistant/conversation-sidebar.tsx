@@ -475,6 +475,7 @@ export function ConversationSidebar({
                 autoFocus
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
+                    e.preventDefault() // Closes the search, not the Chat window around it.
                     setActiveSearch("")
                     setSearchOpen(false)
                   }
@@ -640,6 +641,7 @@ export function ConversationSidebar({
                                       setRenamingId(null)
                                     }
                                     if (e.key === "Escape") {
+                                      e.preventDefault()
                                       renameCommitted.current = true
                                       setRenamingId(null)
                                     }
@@ -752,7 +754,7 @@ export function ConversationSidebar({
           if (!deletionLock.current) setDeleteDialogOpen(open)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="z-[90]" overlayClassName="z-[90]">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -781,7 +783,7 @@ export function ConversationSidebar({
           if (!deletionLock.current) setBulkDeleteOpen(open)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="z-[90]" overlayClassName="z-[90]">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Delete {selectedIds.size} conversation
