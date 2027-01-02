@@ -188,6 +188,23 @@ def how_it_goes(client: Any, org_id: str, goal_id: str) -> dict[str, Any] | None
             "title": {"under_way": f"{good} so far", "recorded": "Counted", "reached": "Reached", "missed": "Missed", "not_known": "Couldn't be told"}[state]}
 
 
+def tied_goals(client: Any, org_id: str, limit: int) -> list[dict[str, Any]]:
+    """This workspace's goals that are counted from a briefing, newest first. Each member can see every goal on the Goals page."""
+    links = client.table("briefing_goals").select("goal_id").eq("org_id", org_id).order("created_at", desc=True).limit(limit).execute().data or []
+    return _goals(client, org_id, [str(x["goal_id"]) for x in links])
+
+
+def _goals(client: Any, org_id: str, ids: list[str]) -> list[dict[str, Any]]:
+    return (client.table("goals").select("id,objective,status").eq("org_id", org_id).in_("id", ids).order("created_at", desc=True).execute().data or []) if ids else []
+
+
+def told_goal(client: Any, org_id: str, goal_id: str) -> dict[str, Any] | None:
+    """One such goal and how it goes, in the words its page shows. None when it isn't counted from a briefing."""
+    went = how_it_goes(client, org_id, goal_id)
+    goal = next(iter(_goals(client, org_id, [goal_id])), None) if went else None
+    return {"objectiveId": goal["id"], "statement": goal["objective"], "status": goal["status"], "countedFromBriefing": went} if goal else None
+
+
 def _before(kept: dict[str, Any], what: dict[str, Any]) -> dict[str, Any] | None:
     """How the last ones had gone when the goal was suggested, where that was known."""
     last = kept.get("last")

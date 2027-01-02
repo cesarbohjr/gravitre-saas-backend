@@ -165,6 +165,11 @@ def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | N
     if not _is_bound_here(result, conversation_id):
         return None
 
+    if isinstance(counted := result.get("countedFromBriefing"), dict):
+        # Counted over the list a business briefing kept, and said in the words the Goal page shows.
+        told, goal = str(counted.get("text") or "").strip(), str(result.get("statement") or "").strip().rstrip(".")
+        return (f"On {goal}: {told}" if goal else told) or None if told else None
+
     metric = _metric_words(result.get("metricKey"))
     parts: list[str] = [line for line in [_run_line(result.get("latestRun"))] if line]
     before_results = len(parts)

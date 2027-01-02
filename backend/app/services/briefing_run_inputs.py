@@ -263,13 +263,15 @@ def _first_way(client: Any, org_id: str, briefing: dict[str, Any], play_key: str
     no, instead = _not_ready(client, org_id, play_key, slug, briefing, now)
     if no:
         return instead
-    why, runs = None, _runs_of(client, org_id, play_key)
+    why, runs, again = None, _runs_of(client, org_id, play_key), ""
     for item, name, one in each:
-        told = why_not(client, org_id, runs, one, now) or (ALREADY_STARTED if started_from(client, org_id, briefing.get("sweep_id"), play_key, item) else None)
+        told = why_not(client, org_id, runs, one, now)
         if told is None:
-            return {"play": play_key, "item": item, "about": name}
+            if not started_from(client, org_id, briefing.get("sweep_id"), play_key, item):
+                return {"play": play_key, "item": item, "about": name}
+            told = again = ALREADY_STARTED  # It changed nothing, so a newer briefing can offer it again.
         why = told if why is None or "can be asked for after it" in told else why  # That one says when the next can be.
-    return {"waiting": why if len(each) == 1 or "after it" in str(why) else none_left}  # type: ignore[dict-item]
+    return {"waiting": why if len(each) == 1 or "after it" in str(why) else f"{none_left} Refresh the briefing to ask again for one that wasn't made." if again else none_left}  # type: ignore[dict-item]
 
 
 def _way_to_move(client: Any, org_id: str, briefing: dict[str, Any]) -> dict[str, str] | None:

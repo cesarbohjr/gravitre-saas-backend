@@ -114,7 +114,8 @@ def _stripe(i: dict[str, Any]) -> dict[str, Any] | None:
         return None
     return {"id": i.get("id"), "name": i.get("number") or i.get("id"), "customer": i.get("customer_name"), "currency": currency,
             "customer_id": _one_id(i.get("customer")), "plan": _one_id(i.get("subscription") or ((i.get("parent") or {}).get("subscription_details") or {}).get("subscription")), "amount": owed / unit, "total": total / unit,
-            "state": "open" if status == "open" else "other", "paid": status == "paid", "created": moment(i.get("created")), "due": moment(i.get("due_date"))}
+            "state": "open" if status == "open" else "other", "paid": status == "paid", "created": moment(i.get("created")), "due": moment(i.get("due_date")),
+            "renews": i.get("billing_reason") in (None, "subscription_cycle")}  # One for a change of plan isn't the renewal's own.
 
 
 def _one_id(value: Any) -> str | None:

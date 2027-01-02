@@ -69,7 +69,7 @@ def _paid(plan: dict[str, Any], since: datetime, bills: list[dict[str, Any]], no
         return "pending"
     if any(not b["paid"] for b in new):
         return "unknown"  # Written off isn't paid, though the plan runs on.
-    if any(b["plan"] for b in new):
+    if any(b["plan"] and b["renews"] for b in new):
         return "renewed"
     if now < since + timedelta(days=SETTLED_DAYS):
         return "pending"  # Its invoice may still be a draft, which isn't read.
@@ -79,7 +79,7 @@ def _paid(plan: dict[str, Any], since: datetime, bills: list[dict[str, Any]], no
 def _left_later(plan: dict[str, Any], since: datetime, bills: list[dict[str, Any]], now: datetime) -> bool:
     """It ended, at least a week into a new period that was paid for. So it did renew, whenever this is asked."""
     long = plan["began"] and plan["began"] >= since - timedelta(days=1) and plan["ended"] and plan["ended"] >= since + timedelta(days=SETTLED_DAYS)
-    return bool(long) and any(b["plan"] == plan["id"] and b["created"] and b["created"] >= since - timedelta(days=1) for b in bills) and _paid(plan, since, bills, now) == "renewed"
+    return bool(long) and any(b["plan"] == plan["id"] and b["renews"] and b["created"] and b["created"] >= since - timedelta(days=1) for b in bills) and _paid(plan, since, bills, now) == "renewed"
 
 
 def _how_it_went(due: dict[str, Any], plans: dict[tuple[str, str], dict[str, Any]], mine: list[dict[str, Any]], bills: list[dict[str, Any]], now: datetime) -> str:

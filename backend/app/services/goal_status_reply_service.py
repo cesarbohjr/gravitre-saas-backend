@@ -14,7 +14,6 @@ import re
 from typing import Any
 
 from app.services.assistant_goal_start import as_said
-from app.services.objective_progress_read import _LIST_LIMIT
 
 _OPENING = r"(?:(?:hey|hi|hello|ok|okay|so|please)[,!.]?\s+)*"
 _WHOSE = r"(?:my|our|the)\s+(?:goal|objective)"
@@ -81,15 +80,15 @@ def goal_asked_first(message: str) -> str | None:
     return None
 
 
-def _the_one(listed: list[dict[str, Any]], name: str) -> str | None:
+def _the_one(read: dict[str, Any], name: str) -> str | None:
     """The only Goal with exactly this name; with no name, the only Goal there is. Otherwise nobody can say which."""
     def named(goal: dict[str, Any]) -> bool:
         said = _plain(goal.get("statement"))
         return bool(said) and name in (said, f"to {said}", f"of {said}", f"for {said}")
 
-    if len(listed) >= _LIST_LIMIT:
-        return None  # The list was cut short, so another Goal may have this name.
-    fits = [goal for goal in listed if not name or named(goal)]
+    if read.get("listCut"):
+        return None  # Another Goal may have this name.
+    fits = [goal for goal in read.get("objectives") or [] if not name or named(goal)]
     return str(fits[0].get("objectiveId") or "") or None if len(fits) == 1 else None
 
 
@@ -105,11 +104,11 @@ def goal_named_in(message: str, *, client: Any, org_id: str, user_id: str | None
         return None
     from app.services.objective_progress_read import assistant_objective_progress
 
-    listed = assistant_objective_progress(client, org_id=org_id, environment_name=environment_name, actor_id=user_id,
-                                          conversation_id=conversation_id, turn_id=turn_id, objective_id=None).get("objectives") or []
-    if len(listed) >= _LIST_LIMIT:
+    found = assistant_objective_progress(client, org_id=org_id, environment_name=environment_name, actor_id=user_id,
+                                          conversation_id=conversation_id, turn_id=turn_id, objective_id=None, to_match=True)
+    if found.get("listCut"):
         return None
-    named = [(goal, said) for goal in listed if (said := _in_words(goal.get("statement"))) and f" {said} " in f" {text} "]
+    named = [(goal, said) for goal in found.get("objectives") or [] if (said := _in_words(goal.get("statement"))) and f" {said} " in f" {text} "]
     if len(named) != 1 or not re.search(f"{_NAMES_ONE.pattern}{re.escape(named[0][1])}{_THEN}", text):
         return None
     return str(named[0][0].get("objectiveId") or "") or None
@@ -132,9 +131,9 @@ def goal_status_answer(message: str, *, client: Any, org_id: str, user_id: str |
 
     def read(objective_id: str | None) -> dict[str, Any]:
         return assistant_objective_progress(client, org_id=org_id, environment_name=environment_name, actor_id=user_id,
-                                            conversation_id=conversation_id, turn_id=turn_id, objective_id=objective_id)
+                                            conversation_id=conversation_id, turn_id=turn_id, objective_id=objective_id, to_match=objective_id is None)
 
-    chosen = _the_one(read(None).get("objectives") or [], name)
+    chosen = _the_one(read(None), name)
     if chosen is None:
         return None
     progress = read(chosen)

@@ -56,7 +56,7 @@ class Client(_LedgerClient):
 
 @contextmanager
 def _seeded(monkeypatch, *, promoted=False):
-    with pg_cluster(DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY);",
+    with pg_cluster(DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY); CREATE TABLE briefing_goals(goal_id uuid, org_id uuid, created_at timestamptz);",
                     "CREATE TABLE organization_members(org_id uuid, user_id uuid, role text);",
                     *_ledger_sql()) as pg, psycopg.connect(
             host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:

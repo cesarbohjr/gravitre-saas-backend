@@ -172,6 +172,10 @@ def test_the_briefing_offers_the_next_customer_who_was_not_followed_up_yet(monke
     assert start(birch, elm, runs=[("awaiting_approval", "sub_Birch", birch["due"])], play_installations=[mine])["item"] == "sub_Elm"
     assert "already asked for" in start(birch, runs=[asked], play_installations=[mine])["waiting"]
     assert start(birch, play_runs=[begun], play_installations=[mine]) == {"waiting": ALREADY_STARTED}
+    # Birch's ended without a task and Elm's was made: a newer briefing can offer Birch's again.
+    left = start(birch, elm, runs=[("completed", "sub_Elm", elm["due"])], play_runs=[begun], play_installations=[mine])["waiting"]
+    assert left.startswith("A follow-up was already asked for") and left.endswith("Refresh the briefing to ask again for one that wasn't made.")
+    assert "Refresh" not in start(birch, elm, runs=[asked, ("completed", "sub_Elm", elm["due"])], play_installations=[mine])["waiting"]
     assert start(birch, marketplace_assets=[listing]) == {"listing": listing["slug"]}
     assert "over a week old" in start(birch, days=8, play_installations=[mine])["waiting"]
     assert start(birch) is None and start(customer("Birch", 9, owner=False), play_installations=[mine]) is None
@@ -255,10 +259,11 @@ PAID = {**bill(1, "cus_1", 16, "paid"), "amount_remaining": 0, "subscription": "
 
 @pytest.mark.parametrize("now_, bills, when, said", [
     (plan(1, 5), [], -1, ("pending", True)), (plan(1, 9), [], -1, ("pending", False)), (plan(1, 370, began=5), [], 11, ("pending", False)), (plan(1, 370, began=5), [], 13, ("renewed", False)),
-    (plan(1, 370, began=5), [PAID], 6, ("renewed", False)), (plan(1, 36, "canceled", began=5, ended_at=at(36)), [PAID], 40, ("renewed", False)), (plan(1, 36, "canceled", began=5, ended_at=at(11)), [PAID], 40, ("ended", False)),
+    (plan(1, 370, began=5), [{**PAID, "billing_reason": "subscription_update"}], 6, ("pending", False)),
+    (plan(1, 370, began=5), [{**PAID, "billing_reason": "subscription_cycle"}], 6, ("renewed", False)), (plan(1, 36, "canceled", began=5, ended_at=at(36)), [PAID], 40, ("renewed", False)), (plan(1, 36, "canceled", began=5, ended_at=at(11)), [PAID], 40, ("ended", False)),
     (plan(1, 370, began=5), [bill(1, "cus_1", 16)], 9, ("pending", False)), (plan(1, 5, "canceled", ended_at=at(5)), [], 9, ("ended", False)),
     (plan(1, 40, began=-25), [], 13, ("unknown", False)),
-], ids=["still-to-come", "date-moved", "payment-not-known-yet", "renewed", "paid", "left-later", "left-within-a-week", "not-paid", "ended", "moved-and-past"])
+], ids=["still-to-come", "date-moved", "payment-not-known-yet", "renewed", "paid-for-a-change-of-plan", "paid", "left-later", "left-within-a-week", "not-paid", "ended", "moved-and-past"])
 def test_one_renewal_is_told_as_the_briefing_tells_it(now_, bills, when, said):
     told = one_renewal(now_, [now_], bills, due=THEN + timedelta(days=5), now=THEN + timedelta(days=when), followed_up=THEN)
     assert (told["state"], told["open"]) == said

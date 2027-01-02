@@ -10,6 +10,8 @@ import pytest
 
 from app.services.briefing_goals import CannotCount, count_goals, how_it_goes, tie
 from app.services.goal_records import create_goal, update_goal
+from app.services.goal_status_reply_service import _the_one, goal_status_answer
+from app.services.objective_progress_read import _readable_objectives, assistant_objective_progress
 from tests.db.pg_harness import pg_cluster, requires_pg
 from tests.db.test_memory_candidate_decisions_pg import BEFORE, BINARY, ORG, connect  # noqa: F401 - a fixture
 from tests.services.test_business_assessment import NOW
@@ -26,6 +28,7 @@ def pg():
         CREATE TABLE public.intelligence_overview_sweeps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE, status text NOT NULL, results jsonb NOT NULL DEFAULT '{{}}', created_at timestamptz NOT NULL);
         CREATE TABLE IF NOT EXISTS public.goals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE, objective text NOT NULL, category text, priority text, frequency text, department text,
             success_metrics jsonb NOT NULL DEFAULT '{{}}', connected_systems text[] NOT NULL DEFAULT '{{}}', status text NOT NULL DEFAULT 'draft', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+        CREATE TABLE public.goal_plans (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, goal_id uuid, version integer, status text, plan_data jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
         GRANT USAGE ON SCHEMA public TO service_role, authenticated, anon; GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
         {OURS} {OURS}""") as server:
         yield server
@@ -138,6 +141,51 @@ def test_a_counted_briefing_stays_and_a_deleted_workspace_takes_all(db, pg):
         db.table("intelligence_overview_sweeps").delete().eq("id", key).execute()
     pg.psql(f"DELETE FROM public.organizations WHERE id = '{org}'")
     assert pg.value(f"SELECT count(*) FROM public.briefing_goals WHERE org_id = '{org}'") == "0"
+
+
+def test_chat_and_voice_say_what_the_goals_page_says_and_to_the_same_people(db, pg):
+    member, outsider, talk = str(uuid4()), str(uuid4()), {"conversation_id": str(uuid4()), "turn_id": str(uuid4()), "environment_name": "production"}
+    pg.psql(f"INSERT INTO public.organization_members VALUES ('{ORG}', '{member}'), ('{OTHER}', '{outsider}')")
+    told = look(order(1, 2, parcel(1, planned=5)), order(2, 3, parcel(2, planned=5)))[0]
+    goal = create_goal(db, ORG, {"objective": "Send the 2 orders in time"})["id"]
+    unseen = create_goal(db, ORG, {"objective": "Not counted from a briefing"})["id"]
+    tie(db, ORG, goal, sweep(db, told), FINDING, None, NOW)
+    ask = lambda who=member, org=ORG, spoken=False, name="Send the 2 orders in time": goal_status_answer(f"How is my goal {name} doing?", client=db, org_id=org, user_id=who, spoken=spoken, **talk)  # noqa: E731
+    counted(db, 2, order(1, 2, parcel(1, "done", sent=1)), order(2, 3, parcel(2)))
+    page = went(db, goal)["text"]
+    assert page.startswith("1 of 2 orders left in time so far") and ask()[0] == ask(spoken=True)[0] == f"On Send the 2 orders in time: {page}" and ask()[1]["countedFromBriefing"] == went(db, goal)
+    # Not to someone outside the workspace, nor in another workspace, and a goal without a count isn't told as one.
+    assert ask(outsider) is None and ask(outsider, OTHER) is None and ask(name="Not counted from a briefing") is None
+    read = lambda who, org, one: assistant_objective_progress(db, org_id=org, actor_id=who, objective_id=one, **talk)  # noqa: E731
+    assert read(outsider, OTHER, goal)["refusal"] == read(member, ORG, unseen)["refusal"] == "objective_not_found" and read(outsider, ORG, goal)["refusal"] == "actor_not_authorized"
+    assert [g["objectiveId"] for g in read(member, ORG, None)["objectives"]].count(goal) == 1
+    before = db.table("briefing_goals").select("*").eq("goal_id", goal).execute().data
+    ask()
+    assert db.table("briefing_goals").select("*").eq("goal_id", goal).execute().data == before
+
+
+def test_goals_from_briefings_and_ordinary_ones_do_not_crowd_each_other_out(db, pg, monkeypatch):
+    org, member = str(uuid4()), str(uuid4())
+    pg.psql(f"INSERT INTO public.organizations (id) VALUES ('{org}'); INSERT INTO public.organization_members VALUES ('{org}', '{member}')")
+    told = look(order(1, 2, parcel(1, planned=5)))[0]
+    ordinary = [db.table("goals").insert({"org_id": org, "objective": f"Ordinary {n}", "category": "objective"}).execute().data[0]["id"] for n in range(6)]
+    for n in range(12):
+        tie(db, org, create_goal(db, org, {"objective": f"Briefing {n}"})["id"], sweep(db, told, org=org), FINDING, None, NOW)
+    talk = {"org_id": org, "environment_name": "production", "actor_id": member, "conversation_id": str(uuid4()), "turn_id": str(uuid4()), "objective_id": None}
+    found = assistant_objective_progress(db, to_match=True, **talk)
+    assert (len(found["objectives"]), found["listCut"]) == (18, False) and _the_one(found, "ordinary 0") == ordinary[0] and _the_one(found, "briefing 11")
+    shown = assistant_objective_progress(db, **talk)
+    assert (len(shown["objectives"]), shown["listCut"]) == (16, True)
+    # Starting a goal looks at the ordinary ones alone, so one from a briefing with the same name can't stand in its way.
+    tie(db, org, create_goal(db, org, {"objective": "Ordinary 0"})["id"], sweep(db, told, org=org), FINDING, None, NOW)
+    assert sorted(g["objectiveId"] for g in _readable_objectives(db, org, "production")) == sorted(ordinary)
+    assert _the_one(assistant_objective_progress(db, to_match=True, **talk), "ordinary 0") is None  # Asked how it goes, nobody can say which.
+
+    def away(*_a):
+        raise RuntimeError("away")
+    monkeypatch.setattr("app.services.briefing_goals.tied_goals", away)
+    found = assistant_objective_progress(db, to_match=True, **talk)
+    assert len(found["objectives"]) == 6 and found["listCut"] is True
 
 
 def test_only_the_server_can_read_or_change_the_link(pg):

@@ -38,7 +38,7 @@ def records(monkeypatch):
         if state.refused:
             return {"error": "You can't read this.", "refusal": "actor_not_authorized", "scope": scope}
         if objective_id is None:
-            return {"objectives": state.goals, "scope": scope}
+            return {"objectives": state.goals, "listCut": len(state.goals) >= objective_progress_read._LIST_LIMIT, "scope": scope}
         goal = next(g for g in state.goals if g["objectiveId"] == objective_id)
         return _progress(goal, **state.changed, scope=scope)
 
@@ -270,7 +270,7 @@ def test_a_list_that_was_cut_short_or_refused_names_nothing(records):
     asked = "How is my goal Reduce SLA breaches and refunds doing?"
     records.refused = True
     assert _named(asked) is None
-    records.refused, records.goals = False, [SLA] + [{**SALES, "statement": f"Goal {n}"} for n in range(replies._LIST_LIMIT - 1)]
+    records.refused, records.goals = False, [SLA] + [{**SALES, "statement": f"Goal {n}"} for n in range(objective_progress_read._LIST_LIMIT - 1)]
     assert _named(asked) is None
     before = len(records.asked)
     assert _named(asked, user_id=None) is None and _named(asked, turn_id=None) is None and len(records.asked) == before

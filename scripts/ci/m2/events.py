@@ -229,7 +229,7 @@ def events(stack) -> None:
     departments(case, result, stack.env)
     briefing(case, result)
     moved_budget(result, stack.env)
-    followed_up_renewal(result, stack.env)
+    followed_up_renewal(result, stack)
     brought_forward(result, stack.env)
     renewals(result)
     who_did_what(case, result)
@@ -1349,9 +1349,9 @@ def renewals(result: dict) -> None:
             and figure(seen["billing_silent"], "renewed") is None and seen["billing_silent"]["deliveries"]["state"] == "couldnt_check" and any("Stripe subscriptions couldn't be read" in x for x in seen["billing_silent"]["limits"]), seen["billing_silent"])
 
 
-def followed_up_renewal(result: dict, env: dict) -> None:
+def followed_up_renewal(result: dict, stack) -> None:
     """A briefing's follow-up with a customer, from the suggestion to the renewal: started for one customer, approved or refused, asked for in the CRM,
-    counted by billing after the date, and weighed in a later briefing once five are known. Only the days until then are skipped, by moving what the run recorded back."""
+    counted by billing after the date, and weighed in a later briefing once five are known. The server is killed while one waits, and access is taken away while another does. Only the days until then are skipped, by moving what the run recorded back."""
     owner, other, member = j.person("owner"), j.person("approver"), j.person("plain")
     org, play = str(uuid4()), "renewals_follow_up"
     put("INSERT INTO organizations (id, name, slug) VALUES (%s, 'Synthetic follow-ups', %s)", org, f"follow-{org[:8]}")
@@ -1381,7 +1381,7 @@ def followed_up_renewal(result: dict, env: dict) -> None:
     j.http.post(f"{j.STUB}/hubspot/_companies", json={"companies": [firm(1, "aster", "51"), firm(2, "birch", "52"), firm(3, "cedar", None), firm(4, "fern", "54"), firm(5, "fern", "55")]})
     app([plan(name, due, "past_due") for name, due in (("cedar", 4), ("fern", 5), ("aster", 6), ("birch", 9))] + [plan("maple", 12, cancel_at_period_end=True)])
     tasks = lambda: j.http.get(f"{j.STUB}/hubspot/_state").json()["tasks"]  # noqa: E731
-    python = lambda code, arg: subprocess.run([sys.executable, "-c", code, arg], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER"))  # noqa: E731
+    python = lambda code, arg: subprocess.run([sys.executable, "-c", code, arg], cwd=j.ROOT / "backend", env=stack.env, capture_output=True, text=True, **j.as_user("M2_API_USER"))  # noqa: E731
     said = lambda done, word: done.stdout.split(word)[1].strip() if word in done.stdout else j.until(f"{word}: {done.stderr[-1500:]}", 0, lambda: None)  # noqa: E731
     checked = lambda: said(python(CHECK_RESULTS.replace("HUBSPOT\"", f"{j.STUB}/hubspot\"").replace("STRIPE\"", f"{j.STUB}/stripe\""), org), "CHECKED")  # noqa: E731
 
@@ -1392,12 +1392,18 @@ def followed_up_renewal(result: dict, env: dict) -> None:
     def start(item: str | None, who: dict = owner, briefing: str | None = None):
         return j.call("POST", f"/api/plays/{play}/runs", who, org=org, ok=None, body={"installationId": setup, "briefingId": briefing or sweep, **({"briefingItem": item} if item else {})})
 
-    def decided(run: str, decision: str) -> dict:
-        j.call("POST", f"/api/approvals/{run}/approve", other, org=org, body={})
+    def decided(run: str, decision: str, meanwhile=None) -> dict:
+        if j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"] == "pending_approval":
+            j.call("POST", f"/api/approvals/{run}/approve", other, org=org, body={})
         shown = j.until("the approval step", 90, lambda: next((r["w"] for r in j.rows(
             "SELECT status, parameters->'approval_context'->'proposed_writes' AS w FROM workflow_runs WHERE id=%s", run) if r["status"] in ("awaiting_approval", *ENDED)), None), 1)
         before = len(tasks())
-        j.call("POST", f"/api/workflows/runs/{run}/resume", other, org=org, body={"decision": decision})
+        if meanwhile:
+            meanwhile()
+        said = j.call("POST", f"/api/workflows/runs/{run}/resume", other, org=org, ok=None, body={"decision": decision})
+        if said.status_code == 403:
+            return {"refused": said.json().get("detail"), "after": len(tasks()), "ended": j.rows("SELECT status FROM workflow_runs WHERE id=%s", run)[0]["status"]}
+        assert said.status_code == 200, said.text
         ended = j.until("the run to end", 90, lambda: next((r["status"] for r in j.rows("SELECT status FROM workflow_runs WHERE id=%s", run) if r["status"] in ENDED), None), 1)
         return {"shown": shown, "before": before, "after": len(tasks()), "ended": ended}
 
@@ -1448,12 +1454,33 @@ def followed_up_renewal(result: dict, env: dict) -> None:
     # Four more, whose customers then left. Another customer needs a look before and after that is known.
     four = ("elm", "gorse", "hazel", "larch")
     j.http.post(f"{j.STUB}/hubspot/_companies", json={"companies": [firm(n, name, str(50 + n)) for n, name in enumerate((*four, "rowan"), 11)]})
-    app([plan(name, 6, "past_due") for name in four] + [plan("maple", 12, cancel_at_period_end=True)])
+    app([plan(name, 6, "past_due") for name in (*four, "rowan")] + [plan("maple", 12, cancel_at_period_end=True)])
     sweep, _ = briefed()
-    seen["four"] = []
+
+    def killed() -> None:
+        stack.kill()
+        stack.start()
+
+    def role(who: dict, now_: str) -> None:
+        one, = [m for m in j.call("GET", "/api/org/members", owner, org=org).json()["members"] if m["user_id"] == who["id"]]
+        j.call("PATCH", f"/api/org/members/{one['id']}", owner, org=org, body={"role": now_})
+
+    linked = lambda state: put("UPDATE connectors SET status=%s WHERE id=%s", state, links["hubspot"])  # noqa: E731
+    seen["four"], made = [], len(tasks())
     for name in four:
         begun = start(f"sub_{name}").json()
-        seen["four"].append(decided(begun["workflowRuns"][0]["runId"], "approved")["ended"])
+        seen["four"].append(decided(begun["workflowRuns"][0]["runId"], "approved", killed if name == "elm" else None)["ended"])
+    seen["tasks_after_the_kill"] = len(tasks()) - made
+    # Rowan's waits while the approver is made a viewer, and then while the CRM is disconnected. Each time nothing may be sent.
+    rowan = start("sub_rowan").json()["workflowRuns"][0]["runId"]
+    seen["made_a_viewer"] = decided(rowan, "approved", lambda: role(other, "viewer"))
+    role(other, "admin")
+    seen["disconnected"] = decided(rowan, "approved", lambda: linked("inactive"))
+    linked("active")
+    seen["why"] = j.rows("SELECT error_code, error_message FROM workflow_steps WHERE run_id=%s AND step_id='create-follow-up'", rowan)[0]
+    seen["asked_again"] = [offered()]
+    sweep, _ = briefed()
+    seen["asked_again"].append(offered())
     j.until("the four to be recorded", 60, lambda: len({r["run"] for r in results()}) == 5, 1)
     for name in four:
         two_weeks_pass(name, 6)
@@ -1481,6 +1508,11 @@ def followed_up_renewal(result: dict, env: dict) -> None:
             and final[0]["records"][0]["system"] == "stripe" and seen["checked"][2] == "0" and seen["checked"][3] == len(seen["checked"][1]), [seen["too_early"], seen["checked"]])
     j.check("customers_who_left_count_against_it_and_each_result_is_learned_once", seen["four"] == ["completed"] * 4 and sorted(seen["four_checked"][1]) == ["VERIFIED FAILURE"] * 4 + ["VERIFIED SUCCESS"]
             and seen["four_checked"][2] == "0" and sorted(r["n"] for r in seen["learned"]) == [1, 4], [seen["four"], seen["four_checked"], seen["learned"]])
+    j.check("one_that_waits_while_the_server_is_killed_is_made_once", seen["four"][0] == "completed" and seen["tasks_after_the_kill"] == 4, seen["tasks_after_the_kill"])
+    j.check("access_taken_away_while_one_waits_stops_it_and_it_can_be_asked_for_again", seen["made_a_viewer"]["ended"] == "awaiting_approval" and seen["made_a_viewer"]["refused"]
+            and seen["disconnected"]["ended"] == "failed" and seen["disconnected"]["before"] == seen["disconnected"]["after"] == seen["made_a_viewer"]["after"]
+            and rowan not in str(results()) and seen["why"]["error_code"] == "connector_not_connected" and "Reconnect the app" in seen["why"]["error_message"]
+            and "Refresh the briefing" in seen["asked_again"][0]["waiting"] and seen["asked_again"][1].get("item") == "sub_rowan", [seen["made_a_viewer"], seen["disconnected"], seen["why"], seen["asked_again"]])
     j.check("checked_renewals_change_what_a_later_briefing_puts_first_and_it_says_so", seen["before"]["first"] == "follow_up" and seen["before"]["ranker"]["changed"] is False and seen["before"]["way"]["item"] == "sub_rowan"
             and seen["after"]["first"] not in (None, "follow_up") and seen["after"]["ranker"]["changed"] is True and seen["after"]["options"] == seen["before"]["options"]
             and "Earlier results here, checked in billing, had a say in what is put first. 1 of 5 renewed after a follow-up." in seen["after"]["said"] and seen["after"]["way"] == seen["before"]["way"], [seen["before"], seen["after"]])
@@ -1600,6 +1632,10 @@ def brought_forward(result: dict, env: dict) -> None:
     j.call("PATCH", f"/api/goals/{case['goal']}", owner, org=org, body={"successMetrics": {"target": 1, "briefing": {"id": newest, "finding": "odoo:orders_at_risk"}}})
     seen["goal"]["repointed"] = [repoint(member, sweep), repoint(owner, newest), repoint(owner, sweep)]
     seen["goal"] |= {"after": measured(member).json()["measured"], "outsider": measured(j.person("outsider")).status_code, "pages": j.browser(case, "counted", "none")["seen"]}
+    # Asked in Chat and aloud, it is said in the page's words.
+    named = j.rows("SELECT objective FROM goals WHERE id=%s", case["goal"])[0]["objective"]
+    ask = f"How is my goal {named} doing?"
+    seen["goal"] |= {"chat": j.ask_chat(case, member, ask).text, "voice": j.speak(case | {"conversation": str(uuid4())}, ask)["delivered"]}
     orders()
     shown = next((w for w in seen["approved"]["shown"] or []), {"arguments": {}})["arguments"]
     j.check("an_earlier_date_is_offered_only_for_a_delivery_that_is_ready_and_planned_too_late", seen["told"] == {"1": [["planned_late"], True], "2": [["planned_late"], True], "3": [["planned_late"], True], "4": [["stock"], False], "5": [["planned_late"], True]}
@@ -1617,6 +1653,7 @@ def brought_forward(result: dict, env: dict) -> None:
     goal = seen["goal"]
     j.check("a_goal_made_from_the_briefing_is_counted_over_its_own_list_on_its_page", (goal["before"]["state"], goal["before"]["counts"]["pending"]) == ("under_way", 5) and goal["after"]["state"] == "missed" and goal["after"]["counts"]["in_time"] == 1 and (goal["after"]["target"], goal["after"]["total"]) == (5, 5) and goal["repointed"] == [403, 409, 200]
             and goal["outsider"] in {403, 404} and "Not counted yet" in seen["page"]["shown"] and len(goal["pages"]) == 2 and all(goal["after"]["text"] in page and "Missed" in page for page in goal["pages"]), goal)
+    j.check("chat_and_voice_say_what_the_goals_page_says", goal["after"]["text"] in goal["chat"] and goal["after"]["text"].split(".")[0] in goal["voice"], [goal["after"]["text"], goal["chat"][-1500:], goal["voice"]])
     j.check("a_promise_moved_before_another_briefing_is_still_late", seen["moved"] is True and {k: seen["later"][k] for k in ("in_time", "late", "counted", "how")} == {"in_time": 1, "late": 4, "counted": 5, "how": "same_orders"}, seen["later"])
 
 

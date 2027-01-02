@@ -410,6 +410,29 @@ def test_on_failure_skip_continues_graph(monkeypatch):
     assert executed == ["bad", "next"]
 
 
+def test_a_step_whose_connection_was_gone_says_to_reconnect(monkeypatch):
+    from app.services.run_stop_reason import STEP_NOT_CONNECTED
+    from app.services.tool_types import ToolConnectorNotConnectedError, ToolValidationError
+
+    saved: list[tuple] = []
+    for raised in (ToolConnectorNotConnectedError("no HubSpot for org 42"), ToolValidationError("bad id 42")):
+        class Gone:
+            supports_execute = True
+
+            def execute(self, ctx, raised=raised):
+                raise raised
+
+        _patch_runtime(monkeypatch, lambda _t: Gone())
+        monkeypatch.setattr(f"{_RUNTIME}.update_step", lambda *a, **k: saved.append((k.get("error_code"), k.get("error_message"))) if k.get("error_code") else None)
+        execute_workflow_graph(
+            MagicMock(), "org-1", "user-1", "run-1",
+            [{"id": "s1", "node_type": "source", "title": "Trigger"}, {"id": "a1", "node_type": "agent", "title": "A", "metadata": {"agent_id": "a", "task": "x"}}],
+            [{"from_node_id": "s1", "to_node_id": "a1"}], {}, MagicMock(),
+        )
+    assert ("connector_not_connected", STEP_NOT_CONNECTED) in saved and ("step_failed", "Step execution failed") in saved and len(saved) == 2
+    assert "42" not in str(saved)
+
+
 def test_execute_workflow_steps_delegates_to_graph_engine(monkeypatch):
     from app.workflows.execute import execute_workflow_steps
 
