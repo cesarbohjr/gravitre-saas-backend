@@ -42,6 +42,7 @@ export const NOTIFICATION_GROUPS: Array<{ label: string; rows: NotificationEvent
     rows: [
       { id: "goal_behind_pace", label: "A Goal is behind pace", hint: "Measured against a target you confirmed", dot: "amber" },
       { id: "sales_down", label: "Won sales are down", hint: "When a Goal's approved research compares two equal periods", dot: "amber" },
+      { id: "briefing_ready", label: "Your business briefing is ready", hint: "When one you asked for ends, finished or not", dot: "green" },
     ],
   },
   {
@@ -66,6 +67,7 @@ export const FALLBACK_DEFAULTS: Matrix = {
   run_completed: { email_enabled: false, slack_enabled: false, bell_enabled: true },
   goal_behind_pace: { email_enabled: false, slack_enabled: false, bell_enabled: true },
   sales_down: { email_enabled: false, slack_enabled: false, bell_enabled: true },
+  briefing_ready: { email_enabled: false, slack_enabled: false, bell_enabled: true },
   weekly_summary: { email_enabled: false, slack_enabled: false, bell_enabled: true },
 }
 

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ART } from "../art"
-import type { ContextSourcesSummary } from "@web/lib/context-sources"
+import { splitSources, type ContextSourcesSummary } from "@web/lib/context-sources"
 import { askedFor, rowMeta } from "../lib/decision"
 import { useStore } from "../store"
 import { AgentAvatar, Art, ErrorLine, Icon, Logo, MOD, type IconName } from "../ui"
@@ -412,20 +412,25 @@ export function Ask() {
         <aside aria-label="Context" className="ctx">
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600, flex: 1 }}>Sources used</h3>
+              <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600, flex: 1 }}>What the answer used</h3>
               <button className="ib ctxx" aria-label="Close context" onClick={() => setCtxOpen(false)}>
                 <Icon name="x" />
               </button>
             </div>
             {lastSources?.used.length ? (
-              lastSources.used.map((s, i) => (
-                <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                  <Logo system={s.kind} fallback="·" />
-                  <span className="wrap" style={{ flex: 1 }}>
-                    {s.name}
-                  </span>
-                  {s.freshness ? <span className="sub">{s.freshness}</span> : null}
-                </div>
+              [{ label: "", rows: splitSources(lastSources.used).sources }, { label: "Also used", rows: splitSources(lastSources.used).alsoUsed }].filter((g) => g.rows.length).map((g) => (
+                <Fragment key={g.label}>
+                  {g.label ? <span className="sub">{g.label}</span> : null}
+                  {g.rows.map((s, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                      <Logo system={s.kind} fallback="·" />
+                      <span className="wrap" style={{ flex: 1 }}>
+                        {s.name}
+                      </span>
+                      {s.freshness ? <span className="sub">{s.freshness}</span> : null}
+                    </div>
+                  ))}
+                </Fragment>
               ))
             ) : (
               <span className="sub">{lastSources?.summary || "Sources show here after an answer uses them."}</span>

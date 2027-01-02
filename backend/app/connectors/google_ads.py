@@ -111,6 +111,7 @@ def _search(
     developer_token: str,
     login_customer_id: str | None = None,
     page_size: int = 50,
+    max_pages: int = MAX_PAGES,
 ) -> list[dict[str, Any]]:
     cid = normalize_customer_id(customer_id)
     headers = _ads_headers(
@@ -124,7 +125,7 @@ def _search(
     rows: list[dict[str, Any]] = []
     page_token: str | None = None
     with httpx.Client(timeout=TIMEOUT_SEC) as client:
-        for _ in range(MAX_PAGES):
+        for _ in range(max_pages):
             payload: dict[str, Any] = {"query": query}
             if page_token:
                 payload["pageToken"] = page_token
@@ -143,7 +144,7 @@ def _search(
             page_token = str(data.get("nextPageToken") or "").strip() or None
             if not page_token:
                 return rows
-    raise GoogleAdsAPIError(f"Google Ads still had more after {MAX_PAGES} pages")  # A cut list must not pass for a whole one.
+    raise GoogleAdsAPIError(f"Google Ads still had more after {max_pages} {'page' if max_pages == 1 else 'pages'}")  # A cut list must not pass for a whole one.
 
 
 def list_campaigns(
@@ -381,7 +382,7 @@ def performance_report(
         "metrics.impressions, metrics.clicks, metrics.cost_micros, "
         "metrics.conversions, metrics.ctr, metrics.average_cpc "
         f"FROM campaign WHERE {where} "
-        "ORDER BY segments.date DESC, metrics.cost_micros DESC"
+        f"ORDER BY segments.date DESC, metrics.cost_micros DESC LIMIT {max(1, min(int(limit), 10000))}"
     )
     results = _search(
         access_token,
@@ -390,6 +391,7 @@ def performance_report(
         developer_token=developer_token,
         login_customer_id=login_customer_id,
         page_size=limit,
+        max_pages=1,  # The limit fits in one of Google's pages, so this is a single request.
     )
     rows_out: list[dict[str, Any]] = []
     for row in results[:limit]:

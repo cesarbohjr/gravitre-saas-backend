@@ -1089,6 +1089,11 @@ def briefing(case: dict, result: dict) -> None:
     seen["stranger"] = j.call("GET", "/api/intelligence/overview", j.person("outside"), org=org, ok=None).status_code
     seen["audit"] = j.rows("SELECT action, count(*) AS n FROM audit_logs WHERE org_id=%s AND created_at > now() - interval '5 minutes' AND action LIKE ANY (ARRAY['%%read%%', '%%sweep%%', '%%tool%%', '%%connector%%']) GROUP BY 1", org)
     whole, down = seen["whole"], seen["zendesk_down"]
+    notices = seen["notices"] = j.rows("SELECT user_id::text AS who, entity_id::text AS sweep, title, body, url FROM notifications WHERE org_id=%s AND entity_type='business_briefing'", org)
+    of = lambda sweep: [(n["who"], n["title"]) for n in notices if n["sweep"] == sweep]  # noqa: E731
+    j.check("who_asked_is_told_once_how_each_briefing_ended_and_nobody_else_is", of(whole["id"]) == of(down["id"]) == [(who["id"], "Your business briefing is ready")]
+            and of(seen["after_a_failure"]["cut"]) == [(who["id"], "Your business briefing couldn't be finished")]
+            and {n["url"] for n in notices} == {"/intelligence/briefing"} and not any(w in n["body"] for n in notices for w in ("Acme", "Deal", "$")), notices)
     figures = {m["id"]: m["value"] for m in whole["briefing"]["metrics"] if m["app"] in company}
     j.check("the_briefing_has_the_apps_own_figures_and_keeps_two_apps_apart", figures.get("hubspot:open_pipeline") == 80000 and figures.get("salesforce:open_pipeline") == 20000
             and figures.get("hubspot:won") == 1000 and figures.get("zendesk:new_tickets") == 14 and 100000 not in figures.values()

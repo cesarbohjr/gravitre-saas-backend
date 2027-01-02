@@ -54,3 +54,66 @@ def test_atomic_claim_prevents_duplicate_processing():
         assert process_queued_sweep(db, row)["status"] == "partial"
         assert process_queued_sweep(db, row)["status"] == "already_claimed"
     assert db.item["status"] == "partial"
+
+
+ASKED, ORG, SWEEP = "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000c1"
+
+
+def _briefing(found, complete=True, state="checked"):
+    return {"briefing": {"complete": complete, "recommendations": [{"title": "Acme owes $9,000"}] * found,
+                         "coverage": {"areas": [{"apps": [*([{"app": "hubspot", "state": state}] if state else []), {"app": "gravitre", "state": "checked"}]}]}}}
+
+
+def _told(row, role="owner", calls=1):
+    """What the person who asked is told when an analysis ends."""
+    from app.services import intelligence_overview_sweep_worker as worker
+    from tests.services.fake_supabase_db import FakeSupabaseDB
+
+    db = FakeSupabaseDB()
+    db.tables["intelligence_overview_sweeps"] = [{"id": SWEEP, "org_id": ORG, "requested_by": ASKED, "completed_at": "2027-01-02T00:00:00+00:00", **row}]
+    with patch("app.services.ops_notifications.org_member_user_ids", side_effect=lambda _c, org, roles: [ASKED] if org == ORG and role in roles else []), \
+         patch("app.services.notification_emitter.emit_notification") as emit, patch.object(worker, "_settle_completed_sweep") as settled:
+        for _ in range(calls):
+            worker._finish(db, ORG, SWEEP)
+    assert settled.call_count == calls
+    return [c.kwargs for c in emit.call_args_list]
+
+
+def test_who_asked_is_told_how_it_ended_without_anything_from_the_records():
+    for row, title, body in (
+        ({"status": "completed", "results": _briefing(4)}, "Your business briefing is ready", "4 things stood out."),
+        ({"status": "partial", "results": _briefing(1, False)}, "Your business briefing is ready", "1 thing stood out. Not everything could be read, and it says what."),
+        ({"status": "completed", "results": _briefing(0)}, "Your business briefing is ready", "Nothing stood out in what was read."),
+        ({"status": "partial", "results": _briefing(0, False, "couldnt_check")}, "Your business briefing couldn't read your apps", "Open it to see what happened."),
+        ({"status": "partial", "results": _briefing(0, False, None)}, "Your business briefing had nothing to read", "No connected app has records it can read yet."),
+        *(({"status": "partial", "results": _briefing(1, False, state)}, "Your business briefing is ready", "1 thing stood out. Not everything could be read, and it says what.") for state in (None, "couldnt_check")),
+        ({"status": "failed", "results": {"progress": {"done": 1}}}, "Your business briefing couldn't be finished", "It stopped before the end. Open it to try again."),
+    ):
+        (told,) = _told(row)
+        assert (told["title"], told["body"], told["user_id"], told["org_id"], told["event_type"]) == (title, body, ASKED, ORG, "briefing_ready")
+        assert told["entity_ref"] == {"entity_type": "business_briefing", "entity_id": SWEEP, "result_url": "/intelligence/briefing"} and "Acme" not in str(told)
+
+
+def test_nobody_is_told_who_may_not_see_it_or_when_there_is_nothing_to_open():
+    ready = {"status": "completed", "results": _briefing(4)}
+    assert _told(ready, role="member") == [] and _told({**ready, "requested_by": None}) == [] and _told({**ready, "results": {}}) == []
+
+
+def test_a_second_pass_after_a_crash_names_the_same_notice():
+    first, second = _told({"status": "completed", "results": _briefing(4)}, calls=2)
+    assert first["delivery_id"] == second["delivery_id"] and first["happened_at"] == "2027-01-02T00:00:00+00:00"
+
+
+def test_a_notice_that_fails_never_holds_up_the_count():
+    from app.services import intelligence_overview_sweep_worker as worker
+
+    with patch.object(worker, "_tell_who_asked", side_effect=RuntimeError("down")), patch.object(worker, "_settle_completed_sweep") as settled:
+        worker._finish(object(), ORG, SWEEP)
+    settled.assert_called_once()
+
+
+def test_it_is_in_app_only_until_someone_asks_for_more():
+    from app.services.notification_preference_service import default_preferences_payload
+
+    chosen = default_preferences_payload()
+    assert chosen["bell_briefing_ready"] and not chosen["email_briefing_ready"] and not chosen["slack_briefing_ready"]

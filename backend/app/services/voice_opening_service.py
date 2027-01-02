@@ -20,8 +20,8 @@ _MOST_GOALS = 3  # Each is measured again before Voice opens. More than that wou
 _RUN_ENDED = {"run_completed": "completed", "scheduled_run_completed": "completed", "run_failed": "failed", "scheduled_run_failed": "failed"}
 # What needs the person comes before what is only news.
 _RANK = {"approval_needed": 0, "run_failed": 1, "scheduled_run_failed": 1, "source_attention": 2, "sales_down": 3,
-         "goal_behind_pace": 4, "run_completed": 5, "scheduled_run_completed": 5}
-_STORED_AS_SYSTEM = {"source": "source_attention", "goal": "goal_behind_pace", "sales_change": "sales_down"}
+         "goal_behind_pace": 4, "briefing_ready": 5, "run_completed": 5, "scheduled_run_completed": 5}
+_STORED_AS_SYSTEM = {"source": "source_attention", "goal": "goal_behind_pace", "sales_change": "sales_down", "business_briefing": "briefing_ready"}
 _NUMBER = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
 
@@ -52,6 +52,13 @@ def _still_true(client: Any, org_id: str, user_id: str, row: dict[str, Any]) -> 
 
         return bool(row.get("entity_id")) and sales_change_notices.notice_still_true(
             client, org_id=org_id, user_id=user_id, notification_id=str(row["id"]), entity_id=str(row["entity_id"]))
+    if _kind(row) == "briefing_ready":  # Until a newer one is asked for.
+        from app.services.ops_notifications import org_member_user_ids
+
+        if user_id not in org_member_user_ids(client, org_id, ["owner", "admin"]):
+            return False  # They could open it when it was sent, and can't now.
+        newest = (client.table("intelligence_overview_sweeps").select("id").eq("org_id", org_id).order("created_at", desc=True).limit(1).execute().data or [])
+        return bool(newest) and str(newest[0]["id"]) == str(row.get("entity_id"))
     if row.get("entity_type") == "approval" and row.get("entity_id"):
         waiting = client.table("approvals").select("status").eq("org_id", org_id).eq("id", row["entity_id"]).limit(1).execute().data or []
         return bool(waiting) and waiting[0].get("status") == "pending"
@@ -110,6 +117,7 @@ def choose_voice_opening(client: Any, *, org_id: str, user_id: str, now: datetim
     # Asked only when Voice can answer it: it can look up a run. An approval's "yes" must never be loose in a conversation.
     then = ("It's on the Approvals page." if first["type"] == "approval_needed" else
             "It's in your notifications." if _kind(first) == "source_attention" else
+            "It's on the Business briefing page." if _kind(first) == "briefing_ready" else
             "Want to talk about what you could do next?" if _kind(first) == "sales_down" else "Do you want to know more?")
     return VoiceOpening(said + then, (str(first["id"]),), len(title)) if title else None
 

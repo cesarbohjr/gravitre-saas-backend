@@ -136,6 +136,27 @@ def test_a_source_that_recovered_is_no_longer_said_and_other_system_notices_neve
     assert world.choose() is None
 
 
+def test_a_finished_briefing_is_said_until_a_newer_one_is_asked_for(world, monkeypatch):
+    bosses = [ME]
+    monkeypatch.setattr("app.services.ops_notifications.org_member_user_ids", lambda _c, org, roles: bosses if (org, roles) == (ORG, ["owner", "admin"]) else [])
+    world.conn.execute("CREATE TABLE IF NOT EXISTS intelligence_overview_sweeps (id uuid PRIMARY KEY, org_id uuid, created_at timestamptz); "
+                       "GRANT SELECT ON intelligence_overview_sweeps TO reader; NOTIFY pgrst, 'reload schema'")
+    world.prefer("details")
+    _, sweep = world.notice("system", "Your business briefing is ready", entity="business_briefing")
+    world.conn.execute("INSERT INTO intelligence_overview_sweeps VALUES (%s, %s, now())", (sweep, ORG))
+    for _ in range(100):
+        if world.choose():
+            break
+        time.sleep(0.1)
+    assert world.choose().text == "Your business briefing is ready. It's on the Business briefing page."
+    bosses.clear()  # No longer an owner or admin: they couldn't open it.
+    assert world.choose() is None
+    bosses.append(ME)
+    assert world.choose()
+    world.conn.execute("INSERT INTO intelligence_overview_sweeps VALUES (%s, %s, now() + interval '1 minute')", (str(uuid4()), ORG))
+    assert world.choose() is None
+
+
 def test_an_uncounted_rest_is_not_numbered(world):
     world.prefer("neutral")
     ids = [world.notice("run_failed", f"Run {n} failed", "failed") for n in range(20)]

@@ -6397,7 +6397,7 @@ Limits:
 - The desktop, phone and side panel were checked as simulated clients with stand-in data. No installed app, real phone or real voice was used.
 - If a briefing finishes while the list of connected apps keeps failing to load, the website goes on saying it is reading until that list loads.
 - A repeated-incident title still carries the service name from the incident app when it is sent to Chat.
-- No notice is sent when a briefing is ready.
+- No notice was sent when a briefing was ready. One is now; see below.
 
 **Second score, on `af7a6227f4b197a1efc4fb1ed21e07a3fef339ce` (tree `0d6e58195094ebae42414c86a2e7d7f883abdee1`).** The same reviewer, with cases of its own: **9 of 14 met (A1 to A4, A9 to A12, A14)**; A5 to A8 and A13 partly. A5 had been met before and slipped with the new page's wording.
 
@@ -6405,14 +6405,28 @@ Limits:
 |---|---|---|
 | A5 | Two connected apps with no records at all were titled "Nothing needs you right now" | The title needs a record from a connected app. Otherwise it says there were no recent records to look at, and so does each area |
 | A6 | With a list cut short, repeat tickets had no figure behind them | A "New tickets read" figure, marked partial, and a title that says "At least" |
-| A7 | Nobody could see that a finding was observed | "Observed in your records" on each finding, on every app, right after its figures. How customers sound says it was scored by Gravitre |
+| A7 | Nobody could see that a finding was observed | "Observed in your records" on each finding, on every app, right after its figures (checked in component tests; no browser check looked for it). How customers sound says it was scored by Gravitre |
 | A8 | Clicks without conversions could not become a goal, and the line saying everything can be left was no longer shown | Both are there. The goal goes back to the conversions of the days before. Having a next step, this finding now comes before campaigns without a conversion |
-| A13 | Salesforce's second request didn't check the time first | It does. Google Ads still has no check between its own pages; they hold 10,000 rows, so one page normally ends the read |
+| A13 | Salesforce's second request didn't check the time first | It does. Google Ads was still open; see the third score |
 
 Hosted checks on `af7a6227`, passed: static 53227438652, startup 53227438543, accessibility 53227438636, web 53227438624, complete backend 53227438616. Website Voice recovery 53227438647 was still running when this was written.
 
-An amount under one unit of its currency is now shown with its cents; it was rounded to 0 before. These fixes have not been scored yet. Code review 255 held them on two points: the title first said the apps had no records, though most are asked only for recent ones, and the label first followed the opinion instead of the figures. Both were corrected, and review 256 accepted them.
+An amount under one unit of its currency is now shown with its cents; it was rounded to 0 before. Code review 255 held them on two points: the title first said the apps had no records, though most are asked only for recent ones, and the label first followed the opinion instead of the figures. Both were corrected, and review 256 accepted them.
 
 Run on these fixes: side panel in a browser 24 passed, desktop 207, phone 339, side panel 13, related backend tests 241 passed and 2 skipped. The full local stack was not run again; its results above are from before them.
 
-Status: IMPLEMENTED and TESTED on synthetic data. The Master Plan item stays OPEN. Missing beyond A1 to A14, and this may not be every item: qualifying the Nexus capabilities first, or a recorded reason for not using each; outside research; forecasts kept apart from facts; more depth in each department; incremental updates and stale evidence; work that resumes after an interruption; ranking by value and cost; whether a newcomer understands the page; quality thresholds; a notice when a briefing is ready; expectations labelled independently; a goal followed through approval and refusal to a verified result; and measured cost.
+**Third score, on `e2e10d908ba5c8455f1c7d49042493d9d6d07e49` (tree `4b982867877edc3595888e74acdeb509b62fe4e1`).** The same reviewer scored the five again and looked for slips in the other nine: **13 of 14 met; A13 partly.** Google was asked for the whole list, up to 10,000 rows a page, and 1,000 were kept afterwards; and further pages were asked for without checking the time. The report now asks Google for no more than it keeps, in one request. Should Google say there is more after fewer rows than that, the read fails and the app is named as not checked; with exactly that many, it is named as partly read. Either way a cut list doesn't pass for a whole one. This last fix has not been scored yet.
+
+**A notice when a briefing ends.** The person who asked gets one message in the shared notifications, also when the briefing failed or no app could be read. It says how many things stood out and never names a customer, a deal or an amount. It is in the app only unless they choose email or Slack in Settings. Voice can say it at opening, for people who turned that on, until a newer briefing is asked for. It is sent before the count is settled, so a server that stops in between sends it on the next pass, and nobody gets it twice. If the notice itself can't be saved, it is lost; the briefing and the count are not. A person who is no longer an owner or admin isn't told. The desktop and phone apps don't show the shared notifications yet, so there it is seen only on the website, by email or in Slack.
+
+**K5: what is called a source.** On the website an answer's list now has two headings. "Sources" holds only what opens at the passage that was used. Memory, company definitions, web results and app records come after it under "Also used", so they are still shown and no longer promise a passage. Passages open on the website only. The desktop app lists the two kinds apart, as plain text; the extension's side panel only counts them apart; the phone app shows no such list. A found web page is there too, with its own link. Not scored yet.
+
+The briefing's own reading no longer tries to put a notice in an inbox that doesn't exist; the database refused it each time.
+
+At a first sign-in the website could ask twice at once for the example agents, and one request failed with the database's own words on it. It asks once, and a failure is a plain sentence.
+
+Code reviews 257 and 258 held this batch on the notice's wording for a workspace with nothing readable, on unsent documents being counted as "also used", and on a sentence here that said too much about the desktop app and the side panel. Review 259 accepted it.
+
+**Hosted checks.** `af7a6227`: server, website, accessibility, static, startup and website Voice recovery passed. `e2e10d90`: the same five passed. The briefing part of the local journey passed 13 of 13 with the new notice check. The source lists, the wording for a workspace with nothing to read and Voice's check of the role were changed after that run, and are covered by component and database tests.
+
+Status: IMPLEMENTED and TESTED on synthetic data. The Master Plan item stays OPEN. Missing beyond A1 to A14, and this may not be every item: qualifying the Nexus capabilities first, or a recorded reason for not using each; outside research; forecasts kept apart from facts; more depth in each department; incremental updates and stale evidence; work that resumes after an interruption; ranking by value and cost; whether a newcomer understands the page; quality thresholds; expectations labelled independently; a goal followed through approval and refusal to a verified result; and measured cost.

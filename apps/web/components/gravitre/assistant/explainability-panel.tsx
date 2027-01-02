@@ -11,7 +11,7 @@ import { RetrievalSummaryPanel } from "@/components/intelligence/retrieval-summa
 import { SourceIntelligencePanel } from "@/components/intelligence/source-intelligence-panel"
 import { ToolChip, type ToolInvocation } from "@/components/gravitre/assistant/tool-chip"
 import type { DecisionTransparencyEnvelope } from "@/lib/intelligence/visibility-types"
-import { CONTEXT_HELP_HREF, type ContextSourcesSummary } from "@/lib/context-sources"
+import { CONTEXT_HELP_HREF, splitSources, type ContextSourcesSummary } from "@/lib/context-sources"
 
 type ExplainabilityEnvelope = DecisionTransparencyEnvelope & {
   evidence?: Array<{ label?: string; kind?: string; relevance?: number }>
@@ -40,13 +40,15 @@ function asTransparencyEnvelope(
 /** The sources an answer was built from, and what was left out and why. */
 export function ContextSourcesList({ sources }: { sources: ContextSourcesSummary }) {
   const hidden = Math.max(0, (sources.usedCount ?? sources.used.length) - sources.used.length)
+  const split = splitSources(sources.used)
+  const groups = [{ label: "Sources", rows: split.sources }, { label: "Also used", rows: split.alsoUsed }].filter((g) => g.rows.length)
   return (
     <div className="space-y-2">
-      {sources.used.length ? (
-        <div>
-          <p className="font-medium text-foreground">Sources</p>
+      {groups.map(({ label, rows }) => (
+        <div key={label}>
+          <p className="font-medium text-foreground">{label}</p>
           <ul className="mt-1 space-y-1">
-            {sources.used.map((row) => (
+            {rows.map((row) => (
               <li key={`${row.kind}:${row.name}`} className="leading-snug">
                 <CitedPassage name={row.name} passages={row.passages} />
                 <span className="text-muted-foreground">
@@ -56,10 +58,10 @@ export function ContextSourcesList({ sources }: { sources: ContextSourcesSummary
                 </span>
               </li>
             ))}
-            {hidden > 0 ? <li className="text-muted-foreground">and {hidden} more</li> : null}
           </ul>
         </div>
-      ) : null}
+      ))}
+      {hidden > 0 ? <p className="text-muted-foreground">and {hidden} more that this answer used</p> : null}
       {sources.skipped.length ? (
         <div>
           <p className="font-medium text-foreground">Left out</p>

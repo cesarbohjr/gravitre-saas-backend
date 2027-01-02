@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from time import monotonic
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 from app.config import Settings, get_settings
 from app.services.recommendation_heuristics_service import (
@@ -147,6 +148,43 @@ def _settle_completed_sweep(client: Any, org_id: str, sweep_id: str) -> None:
     settle_sweep(client, org_id, sweep_id)
 
 
+def _tell_who_asked(client: Any, org_id: str, sweep_id: str) -> None:
+    """One notice to the person who asked, if they may still see the briefing. It has no customer, amount or quote: it can go to email and Slack."""
+    from app.services.notification_emitter import emit_notification
+    from app.services.ops_notifications import org_member_user_ids
+
+    rows = (client.table("intelligence_overview_sweeps").select("id,requested_by,status,results,completed_at")
+            .eq("org_id", org_id).eq("id", sweep_id).limit(1).execute()).data or []
+    row = rows[0] if rows else {}
+    user, briefing = str(row.get("requested_by") or ""), (row.get("results") or {}).get("briefing")
+    failed, found = row.get("status") == "failed", len((briefing or {}).get("recommendations") or [])
+    if not user or not (failed or briefing) or user not in org_member_user_ids(client, org_id, ["owner", "admin"]):
+        return
+    if failed:
+        title, body = "Your business briefing couldn't be finished", "It stopped before the end. Open it to try again."
+    elif not (states := [x["state"] for a in briefing["coverage"]["areas"] for x in a["apps"] if x["app"] != "gravitre"]) and not found:  # Gravitre's own runs can still have a finding.
+        title, body = "Your business briefing had nothing to read", "No connected app has records it can read yet."
+    elif set(states) == {"couldnt_check"} and not found:
+        title, body = "Your business briefing couldn't read your apps", "Open it to see what happened."
+    else:
+        title = "Your business briefing is ready"
+        body = f"{found} {'thing' if found == 1 else 'things'} stood out." if found else "Nothing stood out in what was read."
+        body += "" if briefing.get("complete") else " Not everything could be read, and it says what."
+    emit_notification(client, org_id=org_id, user_id=user, event_type="briefing_ready", title=title, body=body,
+                      entity_ref={"entity_type": "business_briefing", "entity_id": sweep_id, "result_url": "/intelligence/briefing"},
+                      channel_hints={"bell": True, "email": True, "slack": True}, email_context={"kind": "notice", "cta_label": "Open the briefing"},
+                      delivery_id=str(uuid5(NAMESPACE_URL, f"gravitre:briefing:{org_id}:{sweep_id}:{user}")), happened_at=row.get("completed_at"))
+
+
+def _finish(client: Any, org_id: str, sweep_id: str) -> None:
+    """Told first, then settled: a server that stops in between leaves the unit reserved, so the next pass does both. Nobody is told twice."""
+    try:
+        _tell_who_asked(client, org_id, sweep_id)
+    except Exception:
+        pass  # The briefing is saved and the count must not wait for a notice.
+    _settle_completed_sweep(client, org_id, sweep_id)
+
+
 def _has_reserved_sweep_unit(client: Any, org_id: str, sweep_id: str) -> bool:
     rows = (client.table("intelligence_sweep_usage_ledger")
             .select("sweep_id,state").eq("org_id", org_id)
@@ -181,7 +219,7 @@ def process_queued_sweep(client: Any, row: dict[str, Any], settings: Settings | 
         if not completed.data:
             return {"id": sweep_id, "status": "completion_conflict"}
         try:
-            _settle_completed_sweep(client, org_id, sweep_id)
+            _finish(client, org_id, sweep_id)
         except Exception:
             pass  # Keep reserved; recovery reconciles without rerunning work.
         return {"id": sweep_id, "status": status, "analysis_type": "integration_telemetry_only"}
@@ -191,7 +229,7 @@ def process_queued_sweep(client: Any, row: dict[str, Any], settings: Settings | 
          .update({"status": "failed", "error_code": "assessment_failed", "completed_at": _sweep_utc_timestamp()})
          .eq("org_id", org_id).eq("id", sweep_id).eq("status", "running").execute())
         try:
-            _settle_completed_sweep(client, org_id, sweep_id)
+            _finish(client, org_id, sweep_id)
         except Exception:
             pass  # Durable reserved unit is reconciled on a later recovery tick.
         return {"id": sweep_id, "status": "failed"}
@@ -216,7 +254,7 @@ def recover_stale_sweeps(client: Any, *, max_age_minutes: int = 30) -> int:
                   .eq("status", "running").execute())
         if result.data:
             try:
-                _settle_completed_sweep(client, str(row["org_id"]), str(row["id"]))
+                _finish(client, str(row["org_id"]), str(row["id"]))
             except Exception:
                 pass  # Pending ledger remains reserved, never over-admits.
         recovered += bool(result.data)
@@ -236,7 +274,7 @@ def reconcile_unsettled_sweep_usage(client: Any, limit: int = 100) -> int:
                  .limit(1).execute()).data or []
         if sweep and sweep[0]["status"] in {"partial", "completed", "failed"}:
             try:
-                _settle_completed_sweep(client, org_id, sweep_id)
+                _finish(client, org_id, sweep_id)
                 settled += 1
             except Exception:
                 continue

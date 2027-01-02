@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import type { ToolInvocation } from "@/components/gravitre/assistant/tool-chip"
-import { CONTEXT_HELP_HREF, type ContextSourcesSummary } from "@/lib/context-sources"
+import { CONTEXT_HELP_HREF, splitSources, type ContextSourceUsed, type ContextSourcesSummary } from "@/lib/context-sources"
 
 function connectorNeedsAuth(result: unknown): boolean {
   if (!result || typeof result !== "object") return false
@@ -58,6 +58,44 @@ function knowledgeCitations(result: unknown): Citation[] {
     })
   }
   return citations.slice(0, 5)
+}
+
+function ContextRows({ label, rows }: { label: string; rows: ContextSourceUsed[] }) {
+  return (
+    <ul className="space-y-1" aria-label={label}>
+      {rows.map((row) => (
+        <li key={`${row.kind}:${row.name}`} className="leading-snug">
+          <CitedPassage name={row.name} passages={row.passages} />
+          <span>
+            {" · "}
+            {row.kind}
+            {row.freshness ? ` · ${row.freshness}` : ""}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function CitationRows({ rows }: { rows: Citation[] }) {
+  return (
+    <ol className="list-decimal space-y-1 pl-4">
+      {rows.map((citation) => (
+        <li key={`${citation.passage ?? citation.href}:${citation.title}`} className="leading-snug">
+          {citation.passage ? (
+            <CitedPassage name={citation.title} passages={[citation.passage]} />
+          ) : (
+            <Link href={citation.href} className="text-foreground underline-offset-2 hover:underline">
+              {citation.title}
+            </Link>
+          )}
+          {citation.snippet ? (
+            <span className="mt-0.5 block text-[11px] text-muted-foreground line-clamp-2">{citation.snippet}</span>
+          ) : null}
+        </li>
+      ))}
+    </ol>
+  )
 }
 
 export function AssistantSourceLinks({
@@ -133,10 +171,17 @@ export function AssistantSourceLinks({
 
   if (!links.length && !citations.length && !webOrKbInvoked && !contextUsed.length) return null
 
-  const sourceCount = citations.length + contextUsed.length
+  const split = splitSources(contextUsed)
+  // A found web page opens as a page, not at a passage.
+  const passages = citations.filter((c) => c.passage)
+  const pages = citations.filter((c) => !c.passage)
+  const sourceCount = passages.length + split.sources.length
+  const alsoCount = pages.length + split.alsoUsed.length
   const summary =
     sourceCount > 0
       ? `Sources (${sourceCount})`
+      : alsoCount
+        ? `Also used (${alsoCount})`
       : webOrKbInvoked
         ? "Sources"
         : "Related"
@@ -145,45 +190,16 @@ export function AssistantSourceLinks({
     <details className="not-prose mt-3 text-xs text-muted-foreground">
       <summary className="cursor-pointer text-foreground/80">{summary}</summary>
       <div className="mt-2 space-y-2">
-      {contextUsed.length ? (
-        <ul className="space-y-1" aria-label="Context used for this answer">
-          {contextUsed.map((row) => (
-            <li key={`${row.kind}:${row.name}`} className="leading-snug">
-              <CitedPassage name={row.name} passages={row.passages} />
-              <span>
-                {" · "}
-                {row.kind}
-                {row.freshness ? ` · ${row.freshness}` : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {citations.length ? (
+      {split.sources.length ? <ContextRows label="Context used for this answer" rows={split.sources} /> : null}
+      {passages.length ? <CitationRows rows={passages} /> : null}
+      {alsoCount ? (
         <div className="space-y-1.5">
-          <ol className="list-decimal space-y-1 pl-4">
-            {citations.map((citation) => (
-              <li key={`${citation.passage ?? citation.href}:${citation.title}`} className="leading-snug">
-                {citation.passage ? (
-                  <CitedPassage name={citation.title} passages={[citation.passage]} />
-                ) : (
-                  <Link
-                    href={citation.href}
-                    className="text-foreground underline-offset-2 hover:underline"
-                  >
-                    {citation.title}
-                  </Link>
-                )}
-                {citation.snippet ? (
-                  <span className="mt-0.5 block text-[11px] text-muted-foreground line-clamp-2">
-                    {citation.snippet}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ol>
+          {sourceCount ? <p className="font-medium text-foreground/80">Also used</p> : null}
+          {split.alsoUsed.length ? <ContextRows label="Also used" rows={split.alsoUsed} /> : null}
+          {pages.length ? <CitationRows rows={pages} /> : null}
         </div>
-      ) : webOrKbInvoked ? (
+      ) : null}
+      {webOrKbInvoked && !citations.length ? (
         <p className="text-[11px] leading-snug text-muted-foreground">
           No relevant sources found for this question.
         </p>

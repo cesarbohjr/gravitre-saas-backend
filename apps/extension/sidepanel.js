@@ -625,8 +625,11 @@ function sourcesLine(src) {
     const k = String(u.kind || u.name || "").toLowerCase()
     if (!apps.includes(k)) apps.push(k)
   }
-  const n = Number(src.usedCount) || used.length
-  const text = [`${n} ${n === 1 ? "source" : "sources"}`, skipped ? `${skipped} left out` : null].filter(Boolean).join(" · ")
+  // A source opens at the passage that was used. Memory and the like are counted apart, as on the website.
+  const n = used.filter((u) => u.passages?.length).length
+  const also = used.length - n
+  const more = Math.max(0, (Number(src.usedCount) || 0) - used.length) // Not sent, so not known to be either.
+  const text = [n ? `${n} ${n === 1 ? "source" : "sources"}` : null, also ? `${also} also used` : null, more ? `${more} more` : null, skipped ? `${skipped} left out` : null].filter(Boolean).join(" · ")
   return h(
     "div",
     { class: "row sub xs", style: { gap: "4px" }, title: used.map((u) => u.name).join(", ") },

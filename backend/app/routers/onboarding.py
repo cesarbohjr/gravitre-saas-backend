@@ -1,6 +1,7 @@
 """Onboarding progress API."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -13,6 +14,8 @@ from app.auth.dependencies import get_current_user, get_org_context
 from app.config import Settings, get_settings
 from app.connectors.constants import ACTIVE_CONNECTOR_STATUSES
 from app.services.org_seed_service import seed_org_if_needed
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
 
@@ -326,7 +329,8 @@ def bootstrap_org(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        logger.exception("workspace_examples_not_added org_id=%s", org_id)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The example agents and workflows couldn't be added. Try again.") from exc
 
 
 @router.post("/reset")

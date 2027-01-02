@@ -1,6 +1,7 @@
 """Unit tests for Google Ads GAQL wrappers (no live network)."""
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from app.connectors.google_ads import (
@@ -146,6 +147,28 @@ def test_performance_report_safe_dates(monkeypatch):
     assert "7daysAgo" not in captured["query"]
     assert out["rows"] == []
     assert "ads.google.com" in out["result_url"]
+
+
+def test_a_report_asks_google_for_no_more_than_it_keeps_and_only_once(monkeypatch):
+    asked = []
+
+    class Client:
+        def __init__(self, **_kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *_exc): return None
+
+        def post(self, _url, headers=None, json=None):
+            asked.append(json)
+            return httpx.Response(200, json={"results": [{"campaign": {"id": "1"}}] * 10, "nextPageToken": more}, request=httpx.Request("POST", "https://ads.test"))
+
+    monkeypatch.setattr("app.connectors.google_ads.httpx.Client", Client)
+    more = ""
+    assert len(performance_report("token", "1234567890", developer_token="dev", limit=1000)["rows"]) == 10
+    assert asked[0]["query"].endswith(" LIMIT 1000") and len(asked) == 1
+    more = "again"  # Short of the limit and still more: not a whole list, and no second request.
+    with pytest.raises(GoogleAdsAPIError, match="still had more after 1 page"):
+        performance_report("token", "1234567890", developer_token="dev", limit=1000)
+    assert len(asked) == 2
 
 
 def test_set_campaign_status_pause(monkeypatch):

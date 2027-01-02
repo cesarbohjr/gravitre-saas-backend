@@ -32,6 +32,11 @@ export const CONTEXT_HELP_HREF = "/ai/help/context"
 /** Settings › AI models › Customer data (the customer-context opt-in). */
 export const CUSTOMER_DATA_SETTINGS_HREF = "/settings?section=ai-models#customer-data"
 
+/** A source opens at the passage the answer used. Memory, company definitions, web results and app records don't, so they are named apart. */
+export function splitSources(used: ContextSourceUsed[]): { sources: ContextSourceUsed[]; alsoUsed: ContextSourceUsed[] } {
+  return { sources: used.filter((u) => u.passages?.length), alsoUsed: used.filter((u) => !u.passages?.length) }
+}
+
 function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : ""
 }

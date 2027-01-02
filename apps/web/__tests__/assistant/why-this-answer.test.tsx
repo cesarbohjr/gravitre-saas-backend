@@ -44,8 +44,8 @@ const streamed = {
   summary:
     "Used 2 documents from your knowledge and your conversation memory, and left out 1 out-of-date source.",
   used: [
-    { name: "Pricing FAQ 2026", kind: "Your knowledge", freshness: "updated 2 hours ago" },
-    { name: "Discount policy", kind: "Your knowledge", freshness: "updated 5 weeks ago" },
+    { name: "Pricing FAQ 2026", kind: "Your knowledge", freshness: "updated 2 hours ago", passages: ["p-1"] },
+    { name: "Discount policy", kind: "Your knowledge", freshness: "updated 5 weeks ago", passages: ["p-2"] },
     { name: "Conversation and agent memory", kind: "Memory" },
   ],
   usedCount: 3,
@@ -78,6 +78,7 @@ describe("Why this answer?", () => {
     // The summary is not repeated when contextExplanation carries the same sentence.
     expect(text.split(streamed.summary).length - 1).toBe(1)
     expect(text).toContain("Sources")
+    expect(text).toMatch(/Discount policy.*Also usedConversation and agent memory · Memory/)
     expect(text).toContain("Pricing FAQ 2026 · Your knowledge · updated 2 hours ago")
     expect(text).toContain("Left out")
     expect(text).toContain("Out of date (1)")
@@ -94,9 +95,30 @@ describe("Sources under a reply", () => {
   it("lists context sources even when no tool ran", async () => {
     await render(<AssistantSourceLinks invocations={[]} contextSources={parseContextSources(streamed)} />)
     const text = host.textContent ?? ""
-    expect(text).toContain("Sources (3)")
+    expect(text).toContain("Sources (2)")
+    expect([...host.querySelectorAll("ul")].map((l) => [l.getAttribute("aria-label"), l.children.length])).toEqual([["Context used for this answer", 2], ["Also used", 1]])
     expect(text).toContain("Discount policy")
     expect(host.querySelector('a[href="/ai/help/context"]')).toBeTruthy()
+  })
+
+  it("never calls something a source that doesn't open at a passage", async () => {
+    await render(<AssistantSourceLinks invocations={[]} contextSources={parseContextSources({ ...streamed, used: [streamed.used[2], { name: "Industry report", kind: "Web" }] })} />)
+    expect(host.querySelector("summary")?.textContent).toBe("Also used (2)")
+    expect(host.textContent).not.toContain("Sources")
+    expect(host.querySelectorAll("li button").length).toBe(0)
+  })
+
+  it("lists a found web page under Also used, and a searched document under Sources", async () => {
+    const found = (toolName: string, row: object) => ({ toolCallId: toolName, toolName, state: "result", args: {}, result: { results: [row] } }) as never
+    await render(
+      <AssistantSourceLinks
+        invocations={[found("searchWeb", { title: "Industry page", url: "https://example.com/a" }), found("searchKnowledgeBase", { title: "Returns policy", sourceId: "s-1", passageId: "p-9" })]}
+        contextSources={null}
+      />,
+    )
+    expect(host.querySelector("summary")?.textContent).toBe("Sources (1)")
+    expect(host.textContent).toMatch(/Returns policy.*Also used.*Industry page/)
+    expect(host.querySelector('a[href="https://example.com/a"]')).toBeTruthy()
   })
 
   it("stays hidden with no tools and no context", async () => {

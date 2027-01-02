@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef, startTransition } from "react"
+import { useState, useEffect, useRef } from "react"
 import { AgentsSurfaceProvider } from "@/components/agents/overlays/agents-surface"
 import useSWR, { mutate } from "swr"
 import { mspProgramApi } from "@/lib/msp-program"
@@ -164,7 +164,8 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
       typeof window !== "undefined" &&
       localStorage.getItem("gravitre-welcome-dismissed") === "true",
   )
-  const [bootstrapAttempted, setBootstrapAttempted] = useState(false)
+  // A ref: this effect can run again before a state change lands, and would ask twice.
+  const bootstrapAttempted = useRef(false)
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false)
   const [planRequired, setPlanRequired] = useState<PlanRequiredDetail | null>(null)
   const router = useRouter()
@@ -344,10 +345,10 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
 
   // Auto-bootstrap for OAuth users who skip /get-started
   useEffect(() => {
-    if (!user || !canAccessApp || !meData || bootstrapAttempted) return
+    if (!user || !canAccessApp || !meData || bootstrapAttempted.current) return
     if (meData.onboarding?.seeded === true) return
 
-    startTransition(() => setBootstrapAttempted(true))
+    bootstrapAttempted.current = true
 
     void (async () => {
       try {
@@ -359,7 +360,7 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
         // Non-blocking — user still sees app
       }
     })()
-  }, [user, canAccessApp, meData, bootstrapAttempted])
+  }, [user, canAccessApp, meData])
 
   // Handle trial banner dismiss
   const handleDismissTrialBanner = () => {

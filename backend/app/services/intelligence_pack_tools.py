@@ -71,7 +71,7 @@ def emit_pack_source_notification(
     Public so CRM/support executors (HubSpot/Zendesk) can reuse the same cohesion path.
     """
     actor = str(getattr(ctx, "actor_id", None) or "").strip()
-    if not actor or not ctx.org_id:
+    if not actor or not ctx.org_id or actor == "business-assessment":  # Gravitre's own reading for the briefing. It has no inbox.
         return
     try:
         from app.services.notification_emitter import emit_notification
