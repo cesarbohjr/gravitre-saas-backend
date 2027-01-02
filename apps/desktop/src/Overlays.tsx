@@ -200,6 +200,7 @@ export const VIEW_KEYS: [View, string, IconName, string][] = [
   ["appr", "Approvals", "appr", "4"],
   ["act", "Activity", "act", "5"],
   ["voice", "Voice", "voice", "6"],
+  ["inbox", "Notifications", "bell", "8"],
 ]
 
 export function CommandBar() {

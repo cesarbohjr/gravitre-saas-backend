@@ -3,6 +3,7 @@ import type { BriefingSweep } from "@web/components/briefing/briefing-model"
 import type { BriefingAnswer } from "@web/components/briefing/use-briefing"
 import { personName } from "@web/lib/display-names"
 import { safeLink, type LinkScope } from "./links"
+import type { InboxRow } from "./inbox"
 import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
 import type { DesktopSession } from "./session"
 import { BUILD_PROFILE } from "./profile"
@@ -468,6 +469,23 @@ export function createApi(store: SessionStore) {
     async activity(limit = 50): Promise<ActivityEvent[]> {
       const body = await json<{ events?: ActivityEvent[] }>(`/api/activity/recent?limit=${limit}`, {}, "Couldn't load activity")
       return body.events || []
+    },
+
+    /** The shared notifications, newest first: what the website's bell lists. `unread` counts all of them, not only these. */
+    async notifications(limit = 50): Promise<{ rows: InboxRow[]; unread: number }> {
+      const body = await json<{ notifications?: InboxRow[]; unread_count?: number }>(`/api/notifications?limit=${limit}`, {}, "Couldn't load notifications")
+      return { rows: body.notifications || [], unread: body.unread_count || 0 }
+    },
+
+    /** The passage of a document an answer used, if the person may still read it. */
+    async passage(id: string): Promise<string> {
+      return (await json<{ text: string }>(`/api/rag/passages/${encodeURIComponent(id)}`, {}, "The passage couldn't be opened")).text
+    },
+
+    /** Marks these as read on every device; without ids, all of them. */
+    async readNotifications(ids?: string[]): Promise<void> {
+      if (!ids) return void (await post("/api/notifications/read-all", {}, "Couldn't mark them as read"))
+      await Promise.all(ids.map((id) => post(`/api/notifications/${encodeURIComponent(id)}/read`, {}, "Couldn't mark it as read")))
     },
 
     /** The business briefing. Core gives it to owners and admins only. */

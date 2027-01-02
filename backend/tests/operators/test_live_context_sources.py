@@ -129,6 +129,7 @@ async def test_live_turn_streams_context_sources_and_no_fake_confidence() -> Non
             "message": "The Pro plan is listed at the price in your pricing FAQ.",
             "dialogue_mode": "answer",
             "latency_breakdown": {"unifiedTurnKnowledge": meta},
+            "used_text": {"graph:abc": {"text": "Acme has 3 open deals."}},
         }
 
     timeline = await _run_typed_turn(fake_live, streaming=False)
@@ -143,6 +144,7 @@ async def test_live_turn_streams_context_sources_and_no_fake_confidence() -> Non
     assert frame["contextSources"] is not None
     names = [row["name"] for row in frame["contextSources"]["used"]]
     assert "Pricing FAQ 2026" in names
+    assert [u["texts"] for u in frame["contextSources"]["used"] if "texts" in u] == [["Acme has 3 open deals."]]
     assert frame["contextExplanation"] == frame["contextSources"]["summary"]
     assert "score" not in (frame["confidence"] or {})
     complete = next(e for _, e in timeline if isinstance(e, AssistantStreamComplete))

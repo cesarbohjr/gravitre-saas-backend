@@ -1,4 +1,4 @@
-import { withoutIds } from "@/lib/plain-english"
+import { withoutIds } from "./plain-english"
 
 type Row = { title: string; url?: string; read: boolean }
 

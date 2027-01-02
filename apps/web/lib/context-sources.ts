@@ -11,6 +11,10 @@ export type ContextSourceUsed = {
   freshness?: string
   /** The passages of this document the answer used. Each opens through /api/rag/passages. */
   passages?: string[]
+  /** What a web page, an app's record or a library article said, as the answer read it. Sent with the answer, never saved. */
+  texts?: string[]
+  /** The page the text is from. */
+  url?: string
 }
 
 export type ContextSourceSkipped = {
@@ -32,9 +36,10 @@ export const CONTEXT_HELP_HREF = "/ai/help/context"
 /** Settings › AI models › Customer data (the customer-context opt-in). */
 export const CUSTOMER_DATA_SETTINGS_HREF = "/settings?section=ai-models#customer-data"
 
-/** A source opens at the passage the answer used. Memory, company definitions, web results and app records don't, so they are named apart. */
+/** A source opens at the text the answer used. Memory and company definitions don't, so they are named apart. */
 export function splitSources(used: ContextSourceUsed[]): { sources: ContextSourceUsed[]; alsoUsed: ContextSourceUsed[] } {
-  return { sources: used.filter((u) => u.passages?.length), alsoUsed: used.filter((u) => !u.passages?.length) }
+  const opens = (u: ContextSourceUsed) => Boolean(u.passages?.length || u.texts?.length)
+  return { sources: used.filter(opens), alsoUsed: used.filter((u) => !opens(u)) }
 }
 
 function str(value: unknown): string {
@@ -54,7 +59,9 @@ export function parseContextSources(value: unknown): ContextSourcesSummary | nul
         if (!name) return []
         const freshness = str(rec.freshness)
         const passages = Array.isArray(rec.passages) ? rec.passages.map(str).filter(Boolean) : []
-        return [{ name, kind: str(rec.kind) || "Source", ...(freshness ? { freshness } : {}), ...(passages.length ? { passages } : {}) }]
+        const texts = Array.isArray(rec.texts) ? rec.texts.map(str).filter(Boolean) : []
+        const url = str(rec.url)
+        return [{ name, kind: str(rec.kind) || "Source", ...(freshness ? { freshness } : {}), ...(passages.length ? { passages } : {}), ...(texts.length ? { texts } : {}), ...(/^https?:\/\//.test(url) ? { url } : {}) }]
       })
     : []
   const skipped: ContextSourceSkipped[] = Array.isArray(row.skipped)

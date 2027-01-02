@@ -16,6 +16,7 @@ vi.mock("swr", () => ({ default: (key: unknown) => (swr.asked.push(key), key ? {
 
 import { ApiError } from "@/lib/fetcher"
 import { ExplainabilityPanel } from "@/components/gravitre/assistant/explainability-panel"
+import { KnowledgeCitationCard } from "@/components/intelligence/knowledge-citation-card"
 import { AssistantSourceLinks } from "@/components/gravitre/assistant/assistant-source-links"
 import { RetrievalSummaryPanel } from "@/components/intelligence/retrieval-summary-panel"
 import { DecisionTransparencyCard, answerMethodLabel } from "@/components/intelligence/decision-transparency-card"
@@ -195,5 +196,47 @@ describe("a cited document opens the passage it was used for", () => {
     swr.answer = { error: new ApiError("no", 503) }
     await press("Passage used 2")
     expect(document.body.textContent).toContain("Try again")
+  })
+
+  it("a web page, an app's record and a library article open at what was read, and memory doesn't", async () => {
+    const used = [
+      { name: "Rates", kind: "Web", texts: ["4.5% in May"], url: "https://a.test/1" },
+      { name: "Rates", kind: "Web", texts: ["5% in June"], url: "https://a.test/2" },
+      { name: "Records from your connected tools", kind: "Connected tools", texts: ["Acme has 3 open deals."] },
+      { name: "FTC", kind: "Gravitre library", texts: ["Rule one", "Rule two"], url: "javascript:alert(1)" },
+      { name: "Memory", kind: "Memory" },
+    ]
+    swr.answer = {}
+    swr.asked.length = 0
+    await render(<AssistantSourceLinks invocations={[]} contextSources={parseContextSources({ summary: "", used, skipped: [] })} />)
+    expect(host.textContent).toContain("Sources (4)")
+    await press("FTC")
+    expect(document.querySelector("blockquote")!.textContent).toBe("Rule one")
+    expect(document.body.textContent).not.toContain("Open page")
+    await press("Passage used 2")
+    expect(document.querySelector("blockquote")!.textContent).toBe("Rule two")
+    await press("Close")
+    await press("Records from your connected tools")
+    expect(document.querySelector("blockquote")!.textContent).toBe("Acme has 3 open deals.")
+    await press("Close")
+    await press("Rates")
+    expect(document.querySelector("blockquote")!.textContent).toBe("4.5% in May")
+    expect([...document.querySelectorAll("a")].find((a) => a.textContent === "Open page")!.getAttribute("href")).toBe("https://a.test/1")
+    expect(swr.asked.filter((k) => k)).toEqual([])
+  })
+
+  it("a page found by a web search opens at the text that was found", async () => {
+    const found = { toolCallId: "t", toolName: "searchWeb", state: "result", args: {}, result: { results: [{ title: "Rates", url: "https://a.test/1", snippet: "4.5% in May" }, { title: "Empty", url: "https://a.test/2" }] } }
+    await render(<AssistantSourceLinks invocations={[found as never]} />)
+    expect(host.textContent).toContain("Sources (1)")
+    await press("Rates")
+    expect(document.querySelector("blockquote")!.textContent).toBe("4.5% in May")
+  })
+
+  it("a library article on the answer's card opens too", async () => {
+    await render(<KnowledgeCitationCard citations={[{ citation: "FTC", text: "Rule one", web_link: "https://ftc.test" }]} />)
+    expect(host.textContent).not.toMatch(/pack/i)
+    await press("FTC")
+    expect(document.querySelector("blockquote")!.textContent).toBe("Rule one")
   })
 })

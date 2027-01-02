@@ -1,4 +1,4 @@
-import { plainLabel } from "@/lib/display-names"
+import { plainLabel } from "./display-names"
 
 /** Convert structured/JSON strings into user-facing plain English. */
 

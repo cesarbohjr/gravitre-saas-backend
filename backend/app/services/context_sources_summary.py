@@ -154,6 +154,7 @@ def build_user_context_sources(
     knowledge_meta: dict[str, Any] | None,
     *,
     now: datetime | None = None,
+    used_text: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Summarize ``unifiedTurnKnowledge`` meta for the user. None when nothing was recorded."""
     if not isinstance(knowledge_meta, dict) or not knowledge_meta:
@@ -190,7 +191,7 @@ def build_user_context_sources(
     selected = ranking.get("selectedSources") if isinstance(ranking.get("selectedSources"), list) else []
     dates = ranking.get("selectedSourcesAsOf") if isinstance(ranking.get("selectedSourcesAsOf"), list) else []
     used: list[dict[str, Any]] = []
-    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    seen: dict[tuple[str, str, str], dict[str, Any]] = {}
     by_type: dict[str, int] = {}
     for index, row in enumerate(selected):
         if not isinstance(row, dict):
@@ -199,16 +200,27 @@ def build_user_context_sources(
         name = _safe_name(source_type, row.get("label") or row.get("citation"))
         kind = _kind(source_type)[0]
         passage = str(row.get("passageId") or "")
-        if (name, kind) in seen:
-            # One line for a document, and every passage of it that was used.
-            if passage and passage not in seen[(name, kind)].setdefault("passages", []):
-                seen[(name, kind)]["passages"].append(passage)
+        said = (used_text or {}).get(str(row.get("id") or "")) if not passage else None
+        text = str(said.get("text") or "").strip() if isinstance(said, dict) else ""
+        url = str(said.get("url") or "") if text else ""
+        url = url if url.startswith(("https://", "http://")) else ""
+        if (name, kind, url) in seen:
+            # One line for a source, and every passage of it that was used.
+            same = seen[(name, kind, url)]
+            if passage and passage not in same.setdefault("passages", []):
+                same["passages"].append(passage)
+            if text and text not in same.setdefault("texts", []):
+                same["texts"].append(text)
             continue
         by_type[source_type] = by_type.get(source_type, 0) + 1
         item: dict[str, Any] = {"name": name, "kind": kind}
-        seen[(name, kind)] = item
+        seen[(name, kind, url)] = item
         if passage:
             item["passages"] = [passage]
+        if text:
+            item["texts"] = [text]
+        if url:
+            item["url"] = url
         words = freshness_words(dates[index] if index < len(dates) else None, now=now)
         if words:
             item["freshness"] = words

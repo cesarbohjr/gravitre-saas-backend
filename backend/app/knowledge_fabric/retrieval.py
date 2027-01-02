@@ -453,6 +453,7 @@ def retrieve_knowledge_fabric(
                 "jurisdiction": row.get("jurisdiction"),
                 "license_type": src.get("license_type"),
                 "web_link": src.get("url"),
+                "text": row.get("content"),  # A citation opens at what was read.
                 "match": row.get("match"),
                 # Which arms surfaced this chunk. `match` alone cannot distinguish
                 # "keyword found it too" from "keyword was the only thing that did".

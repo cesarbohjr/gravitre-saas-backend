@@ -187,6 +187,10 @@ if os.environ.get("M2_HUBSPOT"):  # events.py: a stand-in account. Its sign-in i
     hubspot.HUBSPOT_API_BASE = os.environ["M2_HUBSPOT"]
     hubspot_oauth.introspect_hubspot_access_token = lambda _token: {"hub_id": 1, "scopes": ["crm.objects.deals.read", "crm.objects.deals.write"], "expires_in": 1800}
 
+    from app.services import web_research
+
+    web_research.TAVILY_SEARCH_URL = os.environ["M2_HUBSPOT"].replace("/hubspot", "/web/search")
+
     from app.connectors import confluence
 
     confluence.confluence_api_base_url = lambda *, cloud_id: os.environ["M2_HUBSPOT"].replace("/hubspot", f"/confluence/{cloud_id}/wiki/api/v2")

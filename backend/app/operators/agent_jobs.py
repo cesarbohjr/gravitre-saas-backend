@@ -1067,12 +1067,8 @@ async def _notify_operator_job_finished(
     from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
 
     payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
-    session_id = str(payload.get("session_id") or payload.get("sessionId") or "").strip()
-    url = (
-        build_entity_url("approval", str(job["id"]))
-        if result.get("requires_approval")
-        else (f"/ai?session={session_id}" if session_id else "/ai")
-    )
+    # The assignment itself: every app can open it, and knows the notification by it.
+    url = build_entity_url("approval", str(job["id"])) if result.get("requires_approval") else f"/assignments/{job['id']}"
     task = str(payload.get("task") or job.get("kind") or "operator task").strip()
     job_status = str(job.get("status") or "").strip().lower()
     terminal_status = "completed" if job_status == "completed" else "failed"

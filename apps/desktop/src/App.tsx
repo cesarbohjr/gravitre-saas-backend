@@ -15,6 +15,7 @@ import { Voice } from "./views/Voice"
 import { Assignments } from "./views/Assignments"
 import { Approvals } from "./views/Approvals"
 import { Activity } from "./views/Activity"
+import { Inbox } from "./views/Inbox"
 import { Settings, useAppVersion } from "./views/Settings"
 import { viewKey } from "./lib/view-key"
 
@@ -25,6 +26,7 @@ const NAV: [View, string, IconName][] = [
   ["assign", "Assignments", "assign"],
   ["appr", "Approvals", "appr"],
   ["act", "Activity", "act"],
+  ["inbox", "Notifications", "bell"],
   ["voice", "Voice", "voice"],
 ]
 
@@ -128,12 +130,12 @@ function useTight(): boolean {
 }
 
 function Rail() {
-  const { nav, go, setOverlay, me, session, approvals, web, synced } = useStore()
+  const { nav, go, setOverlay, me, session, approvals, inbox, web, synced } = useStore()
   const tight = useTight()
   const view = nav.view
   const ws = me?.organizations.find((o) => o.id === session.orgId)
   const wsName = ws?.name || "Workspace"
-  const n = approvals.data.length
+  const count = (v: View) => (v === "appr" ? approvals.data.length : v === "inbox" ? inbox.data.unread : 0)
   const syncLabel = synced.offline ? "Offline" : synced.at ? "Synced" : "Connecting…"
   const syncDot = synced.offline ? "var(--ap)" : synced.at ? "var(--ok)" : "var(--bx)"
 
@@ -146,7 +148,7 @@ function Rail() {
         {NAV.map(([v, label, icon]) => (
           <button key={v} className={`cn ${view === v ? "on" : ""}`} aria-current={view === v ? "page" : undefined} aria-label={label} title={label} onClick={() => go(v)}>
             <Icon name={icon} />
-            {v === "appr" && n ? <span className="badge">{n}</span> : null}
+            {count(v) ? <span className="badge">{count(v)}</span> : null}
           </button>
         ))}
         <span style={{ flex: 1 }} />
@@ -172,7 +174,7 @@ function Rail() {
           <button key={v} className={`nv ${view === v ? "on" : ""}`} aria-current={view === v ? "page" : undefined} onClick={() => go(v)}>
             <Icon name={icon} />
             <span style={{ flex: 1 }}>{label}</span>
-            {v === "appr" && n ? <span className="count">{n}</span> : null}
+            {count(v) ? <span className="count">{count(v)}</span> : null}
           </button>
         ))}
       </div>
@@ -285,6 +287,7 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
             {view === "assign" ? <Assignments /> : null}
             {view === "appr" ? <Approvals /> : null}
             {view === "act" ? <Activity /> : null}
+            {view === "inbox" ? <Inbox /> : null}
             {view === "settings" ? <Settings release={release} /> : null}
           </div>
         </main>

@@ -105,6 +105,8 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         if '{"is_valid": true/false' in spoken:
             return json.dumps({"is_valid": True, "issues": [], "confidence": 1.0, "revised_answer": None}), None
         if "You judge whether retrieved evidence is sufficient to answer" in spoken:
+            if "Larkspur" in spoken and "Larkspur has these links" not in spoken:  # Only the connected tools' records know it.
+                return json.dumps({"stance": "ambiguous", "keep": [], "reason": "Nothing names it.", "gaps": ["Larkspur"], "confidence": 1.0}), None
             return json.dumps({"stance": "correct", "keep": [], "reason": "It names what was asked.", "gaps": [], "confidence": 1.0}), None
         if "Extract goal and constraints" in spoken:
             return json.dumps({"goal": "", "constraints": []}), None
@@ -310,6 +312,9 @@ class Model(BaseHTTPRequestHandler):
         if self.path == "/hubspot/_deals":  # Deals 81 to 89, for the steps that go through a list.
             CRM["deals"].update(body)
             return self.reply(200, {})
+        if self.path == "/web/search":  # The web has one page, about juniper.
+            found = [{"title": "Juniper prices", "url": "https://juniper.example.com/prices", "content": "Juniper oil is sold by the litre this year."}]
+            return self.reply(200, {"results": found if "juniper" in str(body.get("query")).lower() else []})
         if self.path == "/hubspot/_field":  # An admin of the account adds a field.
             CRM["fields"].append(body)
             return self.reply(200, {})

@@ -625,16 +625,49 @@ function sourcesLine(src) {
     const k = String(u.kind || u.name || "").toLowerCase()
     if (!apps.includes(k)) apps.push(k)
   }
-  // A source opens at the passage that was used. Memory and the like are counted apart, as on the website.
-  const n = used.filter((u) => u.passages?.length).length
+  // A source opens at the text that was used. Memory and the like are counted apart, as on the website.
+  const n = used.filter((u) => u.passages?.length || u.texts?.length).length
   const also = used.length - n
   const more = Math.max(0, (Number(src.usedCount) || 0) - used.length) // Not sent, so not known to be either.
   const text = [n ? `${n} ${n === 1 ? "source" : "sources"}` : null, also ? `${also} also used` : null, more ? `${more} more` : null, skipped ? `${skipped} left out` : null].filter(Boolean).join(" · ")
+  // What is open stays open when the panel is drawn again.
   return h(
-    "div",
-    { class: "row sub xs", style: { gap: "4px" }, title: used.map((u) => u.name).join(", ") },
-    apps.slice(0, 3).map((a) => gvBadge(a, 16)),
-    h("span", { style: { marginLeft: "4px" } }, text),
+    "details",
+    { class: "src sub xs", open: src.isOpen || null, ontoggle: (e) => (src.isOpen = e.currentTarget.open) },
+    h("summary", {}, apps.slice(0, 3).map((a) => gvBadge(a, 16)), h("span", { style: { marginLeft: "4px" } }, text)),
+    used.map(sourceRow),
+  )
+}
+
+/** One source, opening at what the answer read of it. */
+function sourceRow(u) {
+  const line = `${u.name} · ${u.kind}${u.freshness ? ` · ${u.freshness}` : ""}`
+  if (!u.passages?.length && !u.texts?.length) return h("div", { class: "src-row" }, line)
+  const body = h("div", {})
+  const show = (texts) => gvSet(body, texts.map((t) => h("blockquote", {}, t)), /^https?:\/\//.test(u.url || "") ? h("a", { href: u.url, target: "_blank", rel: "noreferrer" }, "Open page") : null)
+  const load = async () => {
+    if (u.texts?.length || u.read) return show(u.texts?.length ? u.texts : u.read) // Kept, as the panel is drawn again with every word someone says.
+    gvSet(body, h("span", { role: "status" }, "Opening the passage…"))
+    const orgId = state.orgId
+    const got = await Promise.all(u.passages.map((id) => gvSend({ type: "GET_PASSAGE", id, orgId })))
+    const failed = got.find((r) => !r.ok)
+    if (failed) return gvSet(body, errorLine(failed.error || "The passage couldn't be opened.", load))
+    show((u.read = got.map((r) => r.text)))
+  }
+  if (u.isOpen) void load()
+  return h(
+    "details",
+    {
+      class: "src-row",
+      open: u.isOpen || null,
+      ontoggle: (e) => {
+        const open = e.currentTarget.open
+        if (open && !u.isOpen) void load()
+        u.isOpen = open
+      },
+    },
+    h("summary", {}, line),
+    body,
   )
 }
 

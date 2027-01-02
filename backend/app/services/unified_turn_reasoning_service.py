@@ -158,6 +158,7 @@ class UnifiedTurnShadowResult:
     live_served: bool = False  # Phase 4: outcome used for user-visible response
     # Phase timings + tool payload (see latency_breakdown keys in run_unified_turn_shadow).
     latency_breakdown: dict[str, Any] = field(default_factory=dict)
+    used_text: dict[str, Any] = field(default_factory=dict)  # What a source said. For the answer's reader only, never a record.
     # R1: why LIVE returned None (intentional tool defer vs error). Empty when served.
     fallthrough_reason: str | None = None
     # F2: structured defer signal from LIVE reasoning (not bare vendor keyword match).
@@ -182,6 +183,7 @@ class UnifiedTurnShadowResult:
         """What happened in the turn. An answer can quote a document or an app, so its words stay in the conversation and
         out of this record, where they'd outlive the source. ``keep_words`` is for the live checks, which read them here."""
         payload = asdict(self)
+        payload.pop("used_text", None)
         said = "" if self.cancelled else self.user_message or ""
         payload["user_message_chars"] = len(said)
         payload["user_message"] = said[:1200] if keep_words else ""
@@ -1377,6 +1379,9 @@ async def run_unified_turn_shadow(
         "context_size_breakdown": context_size_breakdown,
         "context_real_tokens_total": context_real_tokens_total,
     }
+    from app.services.unified_turn_knowledge_context import without_used_text
+
+    unified_turn_knowledge_meta, used_text = without_used_text(unified_turn_knowledge_meta)
     if isinstance(unified_turn_knowledge_meta, dict) and unified_turn_knowledge_meta.get(
         "contextRanking"
     ):
@@ -1648,6 +1653,7 @@ async def run_unified_turn_shadow(
         tool_stats=tool_stats,
         model=model,
         latency_breakdown=breakdown,
+        used_text=used_text,
         connected_integrations=list(connected),
     )
 
@@ -2097,6 +2103,7 @@ def _unified_live_turn_payload(
         "latency_ms": result.latency_ms,
         "first_token_ms": result.first_token_proxy_ms,
         "latency_breakdown": dict(result.latency_breakdown or {}),
+        "used_text": dict(result.used_text or {}),
         "confidence": getattr(result, "confidence", None),
     }
     out = attach_evidence_envelope(

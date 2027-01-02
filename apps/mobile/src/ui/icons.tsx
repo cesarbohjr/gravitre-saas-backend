@@ -5,6 +5,7 @@ import { currentPlatform } from "../lib/platform"
  * the style of SF Symbols (from the founder's design). Android glyphs follow Material Symbols' shapes.
  */
 const IOS: Record<string, string> = {
+  bell: "M6 16.5c1-1.2 1.5-2.6 1.5-5.5a4.5 4.5 0 0 1 9 0c0 2.9.5 4.3 1.5 5.5z|M10.3 19.5a2 2 0 0 0 3.4 0",
   today: "M5 5.5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z|M4 9.5h16|M8.5 3.5v3|M15.5 3.5v3|M8 13h3v3H8z",
   shield: "M12 3l7.5 3v5.2c0 4.6-3.1 8.4-7.5 9.8-4.4-1.4-7.5-5.2-7.5-9.8V6z|M8.6 12.1l2.4 2.4 4.4-4.7",
   list: "M10 6.5h10|M10 12h10|M10 17.5h10|M3.8 6.4l1.4 1.4 2.4-2.6|M3.8 11.9l1.4 1.4 2.4-2.6|M4 17.5h3",
@@ -43,6 +44,7 @@ const IOS: Record<string, string> = {
 
 /** Material Symbols shapes (filled), Apache 2.0. */
 const ANDROID: Record<string, string> = {
+  bell: "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z",
   today: "M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z",
   shield: "M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z",
   list: "M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z",

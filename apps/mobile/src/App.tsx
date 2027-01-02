@@ -21,6 +21,8 @@ import { Agents } from "./screens/Agents"
 import { Settings } from "./screens/Settings"
 import { Briefing } from "./screens/Briefing"
 import { Today } from "./screens/Today"
+import { Inbox } from "./screens/Inbox"
+import { onResume } from "./lib/lifecycle"
 import pkg from "../package.json"
 import { confirmWithLock, NO_DEVICE_LOCK, readLockPreference, writeLockPreference, type ConfirmApprove, type DeviceLock, type LockStatus } from "./lib/approval-lock"
 import { readTheme, saveTheme, type ThemeChoice } from "./lib/theme"
@@ -181,6 +183,15 @@ export function App(props: {
     if (!session && keeper.ended()) setLinks((q) => (q.some((l) => !l.owner) ? q.map((l) => (l.owner ? l : { ...l, owner: lastAccount.current })) : q))
   }, [session, keeper])
 
+  // Unread notifications in this workspace: read on opening it, on coming back to the app and with the account sheet.
+  const [unread, setUnread] = useState<{ scope: string; count: number } | null>(null)
+  const loadUnread = useCallback(() => {
+    if (!pinOrg || !pinEnv) return setUnread(null)
+    void api.notifications(1).then((n) => { if (stillCurrent()) setUnread({ scope: scopeKey(pinOrg, pinEnv), count: n.unread }) }).catch(() => {})
+  }, [api, pinOrg, pinEnv, stillCurrent])
+  useEffect(() => { loadUnread() }, [loadUnread, account])
+  useEffect(() => onResume(loadUnread), [loadUnread])
+
   const sheetScope = session ? scopeKey(session.orgId, session.environment) : null
   useEffect(() => {
     if (!account || !sheetScope) return
@@ -224,6 +235,7 @@ export function App(props: {
       if (now?.orgId === p.orgId) showTarget(p.target, scopeKey(now.orgId, now.environment))
     })
   }
+  const news = unread?.scope === scope ? unread.count : 0
   const role = workspaceChoices(me).find((o) => o.id === pinned.orgId)?.role
   const boss = role === "owner" || role === "admin"
   /** A page of the website, or a record in the app it came from. Anything else isn't opened. */
@@ -237,9 +249,10 @@ export function App(props: {
       <header className="top">
         <button className="avatar-btn" aria-haspopup="dialog" onClick={() => setAccount(true)}>
           <span aria-hidden="true">{me ? initials(me.name) : <Icon name="person" size={22} />}</span>
-          <span className="sr-only">Account</span>
+          <span className="sr-only">Account{news ? `, ${news} new` : ""}</span>
+          {news ? <i className="avatar-dot" aria-hidden="true" /> : null}
         </button>
-        <h1 className="lt">{shown === "briefing" ? "Briefing" : shown === "today" ? "Today" : shown ? "Account" : TABS.find((t) => t.id === tab)?.label}</h1>
+        <h1 className="lt">{shown === "briefing" ? "Briefing" : shown === "today" ? "Today" : shown === "inbox" ? "Notifications" : shown ? "Account" : TABS.find((t) => t.id === tab)?.label}</h1>
         <WorkspacePicker
           choices={workspaceChoices(me)}
           current={pinned.orgId}
@@ -269,6 +282,19 @@ export function App(props: {
           onBack={() => setPage({ id: "today", scope })}
           onTalk={(ask) => (setPage(null), setTalk(false), setTalkFrom(null), setTab("ask"), setAskAt({ id: null, title: "Business briefing", scope, ask }))}
           openPage={(path) => void openPage(path)}
+        />
+      ) : shown === "inbox" ? (
+        <Inbox
+          key={scope}
+          api={api}
+          stillCurrent={stillCurrent}
+          onBack={() => setPage(null)}
+          onUnread={(count) => setUnread({ scope, count })}
+          onOpen={(to) => {
+            if (to.kind === "web") return void openPage(to.path)
+            if (to.kind === "briefing") return setPage({ id: "briefing", scope })
+            showTarget({ tab: to.kind, select: to.select }, scope)
+          }}
         />
       ) : shown === "agents" ? (
         <Agents
@@ -312,6 +338,7 @@ export function App(props: {
             api={api}
             stillCurrent={stillCurrent}
             openApprovals={() => setTab("approvals")}
+            openPage={(url) => void openPage(url)}
             openAt={askOpen?.ask ? null : askOpen}
             askFirst={askOpen?.ask ?? null}
             onAsked={() => setAskAt((at) => at && { ...at, ask: undefined })}
@@ -356,6 +383,7 @@ export function App(props: {
           counts={{
             waiting: waiting?.scope === scope ? waiting.count : null,
             agents: agentCount?.scope === scope ? agentCount.count : null,
+            unread: news,
           }}
           onClose={() => { setAccount(false); (document.querySelector(".avatar-btn") as HTMLButtonElement | null)?.focus() }}
           onOpen={(id) => { setAccount(false); setAskAt((at) => (at?.id ? at : null)); setPage({ id, scope }) }}

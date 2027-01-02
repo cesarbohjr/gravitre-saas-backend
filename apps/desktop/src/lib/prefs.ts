@@ -9,6 +9,8 @@ export type Prefs = {
   notifyApprovals: boolean
   notifyDone: boolean
   notifyFailed: boolean
+  /** Everything else in the shared notifications, such as a finished briefing. */
+  notifyNews: boolean
   quietHours: boolean
   micId: string
   /** Show the tray / menu bar icon. */
@@ -30,6 +32,7 @@ export const DEFAULT_PREFS: Prefs = {
   notifyApprovals: true,
   notifyDone: false,
   notifyFailed: true,
+  notifyNews: true,
   quietHours: false,
   micId: "",
   tray: true,

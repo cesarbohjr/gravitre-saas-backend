@@ -64,8 +64,8 @@ function ContextRows({ label, rows }: { label: string; rows: ContextSourceUsed[]
   return (
     <ul className="space-y-1" aria-label={label}>
       {rows.map((row) => (
-        <li key={`${row.kind}:${row.name}`} className="leading-snug">
-          <CitedPassage name={row.name} passages={row.passages} />
+        <li key={`${row.kind}:${row.name}:${row.url ?? ""}`} className="leading-snug">
+          <CitedPassage name={row.name} passages={row.passages} texts={row.texts} url={row.url} />
           <span>
             {" · "}
             {row.kind}
@@ -84,6 +84,8 @@ function CitationRows({ rows }: { rows: Citation[] }) {
         <li key={`${citation.passage ?? citation.href}:${citation.title}`} className="leading-snug">
           {citation.passage ? (
             <CitedPassage name={citation.title} passages={[citation.passage]} />
+          ) : citation.snippet && /^https?:\/\//.test(citation.href) ? (
+            <CitedPassage name={citation.title} texts={[citation.snippet]} url={citation.href} />
           ) : (
             <Link href={citation.href} className="text-foreground underline-offset-2 hover:underline">
               {citation.title}
@@ -172,9 +174,10 @@ export function AssistantSourceLinks({
   if (!links.length && !citations.length && !webOrKbInvoked && !contextUsed.length) return null
 
   const split = splitSources(contextUsed)
-  // A found web page opens as a page, not at a passage.
-  const passages = citations.filter((c) => c.passage)
-  const pages = citations.filter((c) => !c.passage)
+  // A found web page opens at what the answer read of it. One that came without any text only opens as a page.
+  const opens = (c: Citation) => Boolean(c.passage || (c.snippet && /^https?:\/\//.test(c.href)))
+  const passages = citations.filter(opens)
+  const pages = citations.filter((c) => !opens(c))
   const sourceCount = passages.length + split.sources.length
   const alsoCount = pages.length + split.alsoUsed.length
   const summary =

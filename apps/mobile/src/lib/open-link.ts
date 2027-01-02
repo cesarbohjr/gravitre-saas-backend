@@ -11,7 +11,7 @@ import { decideOpenLink, parseOpenLink, type OpenLink } from "@companion/open-li
 import type { PhoneProfile } from "./profile"
 
 export type PhoneTab = "approvals" | "assignments"
-export type PhoneTarget = { tab: PhoneTab; select: string }
+export type PhoneTarget = { tab: PhoneTab; select: string | null }
 export type PhoneOpenLink = { link: OpenLink; target: PhoneTarget }
 
 const TAB_FOR: Partial<Record<OpenLink["view"], PhoneTab>> = { appr: "approvals", assign: "assignments" }

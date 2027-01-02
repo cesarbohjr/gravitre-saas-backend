@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
 import { toAssignment, type Assignment } from "./lib/model"
+import { inboxItems, inboxTarget, type InboxRow } from "./lib/inbox"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
 import { applyZoom, nextZoom, zoomKeyOf, zoomLabel } from "./lib/zoom"
 import { askedFor } from "./lib/decision"
@@ -13,7 +14,7 @@ import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
 import { decideOpenLink, parseOpenLink, takeNativeTarget, type NativeTarget } from "./lib/open-links"
 import { BUILD_PROFILE } from "./lib/profile"
 
-export type View = "home" | "brief" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
+export type View = "home" | "brief" | "ask" | "voice" | "assign" | "appr" | "act" | "inbox" | "settings"
 export type Overlay = null | "ws" | "user" | "cmd" | "quick"
 
 export type Nav = {
@@ -61,12 +62,16 @@ type Store = {
   history: Feed<Approval[]>
   assignments: Feed<Assignment[]>
   activity: Feed<ActivityEvent[]>
+  /** The shared notifications, the same as the website's bell. */
+  inbox: Feed<{ rows: InboxRow[]; unread: number }>
+  /** Marks these as read on every device; without ids, all of them. */
+  readInbox: (ids?: string[]) => Promise<void>
   totals: Feed<{ hoursSaved: number | null; completed: number | null }>
   agents: Agent[]
   /** The agent chosen for Ask and Voice in this workspace and environment; "" is the default agent. */
   agentId: string
   setAgentId: (agentId: string) => void
-  refresh: (which?: "approvals" | "assignments" | "activity" | "all") => Promise<void>
+  refresh: (which?: "approvals" | "assignments" | "activity" | "inbox" | "all") => Promise<void>
   toast: (text: string, tone?: "ok" | "error") => void
   toasts: Toast[]
   /** Approves after a 4 second undo window; the item leaves the queue at once. */
@@ -105,6 +110,22 @@ export function useStore(): Store {
 }
 
 const message = errorText
+
+/** The view of this app a notification leads to, or null when it opens on the website. */
+export function inboxNav(row: InboxRow): Nav | null {
+  const to = inboxTarget(row)
+  if (to?.kind === "approvals") return { view: "appr", select: to.select }
+  if (to?.kind === "assignments") return { view: "assign", select: to.select }
+  return to?.kind === "briefing" ? { view: "brief" } : null
+}
+
+/** Whether a new notification also pops up here. Approvals and assignments have their own, from their lists. */
+function announced(row: InboxRow, p: Prefs): boolean {
+  if (["approvals", "assignments"].includes(inboxTarget(row)?.kind ?? "") || row.type === "approval_needed" || row.type === "run_started") return false
+  if (row.type.endsWith("run_failed")) return p.notifyFailed // Failures still show during quiet hours. A stopped schedule is one.
+  if (notificationsHeld(p)) return false
+  return row.type.endsWith("_completed") ? p.notifyDone : p.notifyNews
+}
 
 async function nativeNotify(title: string, body: string, stillCurrent: () => boolean) {
   try {
@@ -253,6 +274,7 @@ export function StoreProvider({
   const [history, setHistory] = useState<Feed<Approval[]>>(empty([]))
   const [assignments, setAssignments] = useState<Feed<Assignment[]>>(empty([]))
   const [activity, setActivity] = useState<Feed<ActivityEvent[]>>(empty([]))
+  const [inbox, setInbox] = useState<Feed<{ rows: InboxRow[]; unread: number }>>(empty({ rows: [], unread: 0 }))
   const [totals, setTotals] = useState<Feed<{ hoursSaved: number | null; completed: number | null }>>(
     empty({ hoursSaved: null, completed: null }),
   )
@@ -272,6 +294,8 @@ export function StoreProvider({
   // Notifications compare each poll with the previous one; the first load only sets the baseline.
   const seenApprovals = useRef<Set<string> | null>(null)
   const seenJobs = useRef<Map<string, string> | null>(null)
+  const newestInbox = useRef<number | null>(null)
+  const inboxTurn = useRef(0)
   const prefsRef = useRef(prefs)
   prefsRef.current = prefs
 
@@ -367,6 +391,37 @@ export function StoreProvider({
     }
   }, [api, handleError, scopeCheck])
 
+  const loadInbox = useCallback(async () => {
+    const activeScope = scopeCheck()
+    const turn = ++inboxTurn.current
+    try {
+      const data = await api.notifications()
+      if (!activeScope() || turn !== inboxTurn.current) return // A later read has already answered.
+      setInbox({ data, at: Date.now(), error: null })
+      const p = prefsRef.current
+      // New is later than anything seen before: an older one can move into the list when others are deleted.
+      const since = newestInbox.current
+      const at = (r: InboxRow) => Date.parse(r.created_at) || 0
+      const fresh = since === null ? [] : data.rows.filter((r) => at(r) > since && !r.is_read && announced(r, p))
+      newestInbox.current = Math.max(since ?? 0, ...data.rows.map(at))
+      const items = inboxItems(fresh)
+      if (items.length === 1) notify({ title: items[0].title, body: items[0].body, open: inboxNav(items[0].row) ?? { view: "inbox" } }, activeScope)
+      else if (items.length > 1) notify({ title: `${items.length} new notifications`, body: items.map((i) => i.title).slice(0, 2).join(" · "), open: { view: "inbox" } }, activeScope)
+    } catch (err) {
+      if (activeScope() && !handleError(err)) setInbox((f) => ({ ...f, error: message(err, "Couldn't load notifications") }))
+    }
+  }, [api, handleError, notify, scopeCheck])
+
+  const readInbox = useCallback(async (ids?: string[]) => {
+    const activeScope = scopeCheck()
+    try {
+      await api.readNotifications(ids)
+    } catch (err) {
+      if (activeScope() && !handleError(err)) toast(message(err, "Couldn't mark it as read"), "error")
+    }
+    if (activeScope()) await loadInbox()
+  }, [api, handleError, loadInbox, scopeCheck, toast])
+
   const loadTotals = useCallback(async () => {
     const activeScope = scopeCheck()
     try {
@@ -378,25 +433,28 @@ export function StoreProvider({
   }, [api, handleError, scopeCheck])
 
   const refresh = useCallback(
-    async (which: "approvals" | "assignments" | "activity" | "all" = "all") => {
+    async (which: "approvals" | "assignments" | "activity" | "inbox" | "all" = "all") => {
       const jobs: Promise<void>[] = []
       if (which === "approvals" || which === "all") jobs.push(loadApprovals())
       if (which === "assignments" || which === "all") jobs.push(loadAssignments())
       if (which === "activity" || which === "all") jobs.push(loadActivity())
+      if (which === "inbox" || which === "all") jobs.push(loadInbox())
       if (which === "all") jobs.push(loadTotals())
       await Promise.all(jobs)
     },
-    [loadActivity, loadApprovals, loadAssignments, loadTotals],
+    [loadActivity, loadApprovals, loadAssignments, loadInbox, loadTotals],
   )
 
   // Workspace switches re-scope every request, so start every feed over.
   useEffect(() => {
     seenApprovals.current = null
     seenJobs.current = null
+    newestInbox.current = null
     setApprovals(empty([]))
     setHistory(empty([]))
     setAssignments(empty([]))
     setActivity(empty([]))
+    setInbox(empty({ rows: [], unread: 0 }))
     setTotals(empty({ hoursSaved: null, completed: null }))
     // Answers that arrive after a switch or sign-out belong to the previous scope: drop them.
     const activeScope = scopeCheck()
@@ -428,6 +486,8 @@ export function StoreProvider({
     const slow = window.setInterval(() => {
       if (document.visibilityState === "visible") void loadActivity()
     }, 45_000)
+    // Kept up while Gravitre is in the background too: that is when a notification matters.
+    const news = window.setInterval(() => void loadInbox(), 60_000)
     const totalsTimer = window.setInterval(() => void loadTotals(), 5 * 60_000)
     const onFocus = () => {
       const target = takeNativeTarget(nativeTarget.current, sessionRef.current.orgId, Date.now())
@@ -439,6 +499,7 @@ export function StoreProvider({
     return () => {
       window.clearInterval(fast)
       window.clearInterval(slow)
+      window.clearInterval(news)
       window.clearInterval(totalsTimer)
       window.removeEventListener("focus", onFocus)
     }
@@ -658,6 +719,8 @@ export function StoreProvider({
     history,
     assignments,
     activity,
+    inbox,
+    readInbox,
     totals,
     agents: agentsNow ?? [],
     agentId,

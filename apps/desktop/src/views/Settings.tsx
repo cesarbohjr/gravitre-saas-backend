@@ -170,6 +170,7 @@ export function Settings({ release }: { release: DesktopRelease | null }) {
     { key: "notifyApprovals", title: "Approval needed" },
     { key: "notifyDone", title: "Assignment finished" },
     { key: "notifyFailed", title: "Run failed" },
+    { key: "notifyNews", title: "Other news" },
   ]
 
   return (

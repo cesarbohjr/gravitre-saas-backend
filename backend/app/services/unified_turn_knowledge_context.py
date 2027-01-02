@@ -21,6 +21,7 @@ import asyncio
 import re
 import time
 from typing import Any
+from uuid import UUID
 
 from app.config import Settings
 from app.core.logging import get_logger
@@ -51,6 +52,19 @@ SOURCE_KNOWLEDGE_PACK = "knowledge_pack"
 SOURCE_ORG_RAG = "org_rag"
 SOURCE_INTERNET = "internet"
 SOURCE_BUSINESS_GRAPH = "business_graph"
+
+USED_TEXT = "usedText"
+# What can give an answer a fact and has no document passage to open. Memory and company definitions are background.
+OPENS_AS_TEXT = frozenset({"knowledge_fabric", "internet", "graph", "connector_context", "customer_quote",
+                           "account_interpretation", "account_measurement", "work_state"})
+
+
+def without_used_text(meta: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """The record to keep, and apart from it the words it was built from."""
+    if not meta or USED_TEXT not in meta:
+        return meta, {}
+    return {k: v for k, v in meta.items() if k != USED_TEXT}, dict(meta[USED_TEXT] or {})
+
 
 ESCALATION_ORDER = (SOURCE_INTERNET, SOURCE_BUSINESS_GRAPH)
 
@@ -470,6 +484,50 @@ async def _retrieve_org_rag(
     return section, meta, rows
 
 
+# A number, or a long run without spaces that has a digit in it. "3M" and "Q3-launch" are names.
+_LOOKS_LIKE_AN_ID = re.compile(r"\d+|(?=\S*\d)\S{12,}")
+
+
+async def _graph_in_words(client: Any, org_id: str, entity: dict[str, Any], explanation: dict[str, Any]) -> str:
+    """What the graph holds about one record, in words a person can read. A record nobody can name is left out, and nothing to say is ""."""
+    from app.core.io_pool import run_io
+
+    related = [r for r in explanation.get("relatedEntities") or [] if isinstance(r, dict)]
+    about = str(entity.get("displayName") or "").strip() or str(entity.get("entityId") or "")
+    ids = []
+    for value in [about, *(str(r.get("entityId") or "") for r in related)]:
+        try:
+            ids.append(str(UUID(value)))
+        except ValueError:
+            continue
+    names: dict[str, str] = {}
+    if ids:
+        try:
+            rows = await run_io(lambda: client.table("org_knowledge_nodes").select("id,name").eq("org_id", org_id).in_("id", ids).execute().data)
+            names = {str(r["id"]): str(r.get("name") or "").strip() for r in rows or []}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("business_graph_names_unavailable org_id=%s error=%s", org_id, type(exc).__name__)
+
+    def called(value: str) -> str:
+        return names.get(value) or ("" if _LOOKS_LIKE_AN_ID.fullmatch(value) else value)
+
+    plain = lambda value: re.sub(r"[_-]+", " ", str(value or "")).strip()  # noqa: E731
+    who = str(entity.get("displayName") or "").strip() or called(about) or "this record"
+    lines = []
+    for r in related:
+        if name := called(str(r.get("entityId") or "")):
+            other = f"{name} ({plain(r.get('entityType')) or 'record'})"
+            first, second = (other, who) if r.get("direction") == "incoming" else (who, other)
+            lines.append(f"- {first} → {plain(r.get('relationshipType')) or 'linked to'} → {second}")  # Which way round matters: who reports to whom.
+    if lines and (unnamed := len(related) - len(lines)):
+        lines.append(f"- and {unnamed} more without a name here")
+    waiting = [f"- {title}" for s in explanation.get("businessSignals") or [] if isinstance(s, dict) and (title := str(s.get("title") or "").strip())]
+    parts = [f"{who[:1].upper()}{who[1:]} has these links, estimated from connected tools:\n" + "\n".join(lines)] if lines else []
+    if waiting:
+        parts.append("Suggestions waiting for a person's review:\n" + "\n".join(waiting))
+    return "\n".join(parts)[:900]
+
+
 async def _retrieve_business_graph(
     *,
     org_id: str,
@@ -498,7 +556,7 @@ async def _retrieve_business_graph(
             explanation.get("summary") or explanation.get("narrative") or ""
         ).strip()
         if not body:
-            body = str(explanation)[:900]
+            body = await _graph_in_words(client, org_id, context.get("identifiedEntity") or {}, explanation)
     elif explanation:
         body = str(explanation)[:900]
     if not body:
@@ -510,17 +568,18 @@ async def _retrieve_business_graph(
     )
     meta["business_graph_status"] = "ok"
     meta["business_graph_entity"] = label
+    called = str(entity.get("displayName") or entity.get("entityType") or "record")
     rows = [
         {
             "kind": "graph",
             "content": body,
             "score": 0.6,
-            "source": f"org business graph ({label})",
+            "source": f"org business graph ({called})",
         }
     ]
     section = (
         "CONNECTED BUSINESS SYSTEMS — ORG ENTITY GRAPH (one hop; advisory):\n"
-        f"- [{label}]\n{body}"
+        f"- [{called}]\n{body}"
     )
     return section, meta, rows
 
@@ -1349,6 +1408,9 @@ async def build_unified_turn_knowledge_context(
             "legacyPromptChars": len("\n\n".join(sections)),
             "rankedPromptChars": len("\n\n".join(ranked_sections)),
         }
+        # The words themselves, for the person reading the answer. They go no further: `without_used_text` comes before any record.
+        meta[USED_TEXT] = {s.source_id: {"text": s.content, **({"url": s.metadata["url"]} if s.metadata.get("url") else {})}
+                           for s in profile.ranked_sources[:20] if s.source_type in OPENS_AS_TEXT}
         if account_inputs_on:
             meta["contextRanking"]["accountSourcesManaged"] = account_managed
         if fresh_on:

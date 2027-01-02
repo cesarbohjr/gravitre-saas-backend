@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import subprocess
 import sys
 import time
@@ -828,15 +829,39 @@ def opened(case: dict, person: dict, passage: str) -> list:
     return [page.status_code, page.json().get("text") if page.status_code == 200 else None]
 
 
-def from_notes(case: dict, person: dict, word: str, agent: str | None = None) -> dict:
+def from_notes(case: dict, person: dict, word: str, agent: str | None = None, scope: str | None = None) -> dict:
     """A conversation of its own: what Chat says, and each passage its sources name, opened by the same person."""
-    answer = j.ask_chat(case, person, f"What do our notes say about {word}?", agent=agent)
+    answer = j.ask_chat(case, person, f"What do our notes say about {word}?", agent=agent, scope=scope)
     events = [json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: {")]
     said = "".join(e.get("delta", "") for e in events if e["type"] == "text-delta")
     assert answer.status_code == 200 and said, [answer.status_code, answer.text[:500]]  # No answer isn't the same as an answer that leaves something out.
     used = [s for e in events if isinstance(e.get("data"), dict) for s in (e["data"].get("contextSources") or {}).get("used", [])]
     ids = [p for s in used for p in s.get("passages", [])]
-    return {"said": said, "passages": {p: opened(case, person, p) for p in dict.fromkeys(ids)}, "without_a_passage": [s for s in used if not s.get("passages") and s["kind"] not in ("Memory", "Org memory")]}
+    return {"said": said, "texts": [[s["kind"], t, s.get("url")] for s in used for t in s.get("texts", [])], "passages": {p: opened(case, person, p) for p in dict.fromkeys(ids)}, "without_a_passage": [s for s in used if not s.get("passages") and not s.get("texts") and s["kind"] not in ("Memory", "Org memory")]}
+
+
+def elsewhere(case: dict, person: dict, result: dict) -> None:
+    """K5: what isn't a document here. A record of a connected tool, an article of Gravitre's own library and a page on the web open at what the answer read."""
+    began = datetime.now(timezone.utc)
+    with psycopg.connect(j.CONFIG["DB_URL"], autocommit=True) as db:
+        db.execute("DELETE FROM knowledge_sources WHERE source_id='m2-library'")
+        source = db.execute("INSERT INTO knowledge_sources (source_id,publisher,url,source_type,department,ingestion_method,license_type,refresh_frequency,metadata) "
+                            "VALUES ('m2-library','Synthetic library','https://library.example.com/deals','web','sales','manual','C','yearly',%s) RETURNING id", (json.dumps({"pack_id": "pack.tool.hubspot"}),)).fetchone()[0]
+        document = db.execute("INSERT INTO knowledge_documents (source_id,external_id,title,citation) VALUES (%s,'m2','Deal owners','Synthetic library: Deal owners') RETURNING id", (source,)).fetchone()[0]
+        db.execute("INSERT INTO knowledge_chunks (document_id,source_id,chunk_index,content,citation) VALUES (%s,%s,0,'Basalt deals keep their owner when the stage changes.','Synthetic library: Deal owners')", (document, source))
+        db.execute("DELETE FROM org_knowledge_nodes WHERE org_id=%s AND name IN ('Larkspur','Dana Lee')", (case["org"],))
+        larkspur, dana = (db.execute("INSERT INTO org_knowledge_nodes (org_id,node_type,name) VALUES (%s,%s,%s) RETURNING id::text", (case["org"], *of)).fetchone()[0] for of in (("company", "Larkspur"), ("employee", "Dana Lee")))
+        db.execute("INSERT INTO org_entity_relationships (org_id,source_entity_type,source_entity_id,relationship_type,target_entity_type,target_entity_id) VALUES (%s,'employee',%s,'reports_to','company',%s)", (case["org"], dana, larkspur))
+    want = {"Larkspur": ("Connected tools", "Records from your connected tools", "Larkspur has these links, estimated from connected tools:\n- Dana Lee (employee) → reports to → Larkspur", None),
+            "basalt": ("Gravitre library", "Synthetic library: Deal owners", "Basalt deals keep their owner when the stage changes.", None),
+            "juniper": ("Web", "Juniper prices", "Juniper oil is sold by the litre this year.", "internet_research")}  # Chat looks there only when asked to: the notes say something else.
+    seen = result["elsewhere"] = {word: {"api": from_notes(case, person, word, scope=scope), "page": j.browser({**case, "ask": f"What do our notes say about {word}?", "source": title, "scope": scope}, "cited", "none")} for word, (_, title, _, scope) in want.items()}
+    j.check("an_apps_record_a_library_article_and_a_web_page_open_at_what_the_answer_read", all(
+        re.split(r"[:.,]", text)[0] in seen[w]["api"]["said"] and any(k == kind and t == text for k, t, _ in seen[w]["api"]["texts"]) and seen[w]["page"]["passage"] == text and seen[w]["page"]["title"] == title
+        for w, (kind, title, text, _) in want.items()) and seen["juniper"]["page"]["link"] == "https://juniper.example.com/prices", seen)
+    saved = j.rows("SELECT action, details::text AS d FROM audit_logs WHERE org_id=%s AND created_at > %s", case["org"], began)
+    j.check("what_they_said_is_in_no_audit_record_of_those_turns", sum(r["action"] == "unified_turn.live.completed" for r in saved) >= 2 * len(want)
+            and not any(said in r["d"] for r in saved for said in ("Juniper oil is sold", "Basalt deals keep", "has these links")), [r["action"] for r in saved])
 
 
 def manual(case: dict, result: dict, env: dict) -> None:
@@ -860,6 +885,7 @@ def manual(case: dict, result: dict, env: dict) -> None:
     j.check("no_document_named_as_a_source_is_without_its_passage", not any(a["without_a_passage"] for a in seen["asked"].values()), seen)
     page = result["manual"]["page"] = j.browser({**case, "ask": "What do our notes say about copper?"}, "cited", "none")
     j.check("a_click_on_the_source_shows_that_passage_in_the_page", parts[1] in page["passage"] and page["title"] == "Handling manual" and page["chatWas"] == page["chatIs"] == "fullscreen", page)
+    elsewhere(case, other, result)
     role_of(case, other, was)
 
 

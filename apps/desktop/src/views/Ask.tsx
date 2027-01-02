@@ -13,6 +13,7 @@ import { STARTERS } from "./Home"
 import { useAgentName, VoiceStage } from "./Voice"
 import { readAloud } from "../lib/read-aloud"
 import { errorText } from "../lib/receipt"
+import { AnswerSource } from "../lib/answer-source"
 
 type Msg = {
   id: string
@@ -422,12 +423,9 @@ export function Ask() {
                 <Fragment key={g.label}>
                   {g.label ? <span className="sub">{g.label}</span> : null}
                   {g.rows.map((s, i) => (
-                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                    <div key={`${s.name}:${s.url ?? i}`} style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13 }}>
                       <Logo system={s.kind} fallback="·" />
-                      <span className="wrap" style={{ flex: 1 }}>
-                        {s.name}
-                      </span>
-                      {s.freshness ? <span className="sub">{s.freshness}</span> : null}
+                      <AnswerSource source={s} passage={api.passage} openPage={web} />
                     </div>
                   ))}
                 </Fragment>

@@ -190,7 +190,7 @@ describe("Settings", () => {
     expect(text).toContain("Allowed")
     // What isn't on the phone yet is dimmed and marked Soon, never offered.
     const soon = [...host.querySelectorAll(".set-row.soon")].map((r) => r.querySelector(".srow-t")?.textContent)
-    expect(soon).toEqual(["Notifications", "Driving mode"])
+    expect(soon).toEqual(["Alerts on this phone", "Driving mode"])
     expect(text).toContain("Driving mode will never approve anything.")
     expect(text).not.toMatch(/hands-free/i)
     // The only switch is one the phone really has: Face ID before approvals.

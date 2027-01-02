@@ -83,3 +83,14 @@ def test_a_document_search_gives_the_passage_and_never_calls_it_a_source():
     assert row["passageId"] == "chunk" and "sourceId" not in row
     row, = knowledge_base_output_from_retrieval([{"id": "src", "source": "Refunds", "content": "x"}])["results"]
     assert row["sourceId"] == "src" and "passageId" not in row
+
+
+def test_what_a_web_page_an_app_or_an_article_said_goes_with_the_answer_and_pages_stay_apart():
+    meta = {"contextRanking": {"selectedSources": [{"id": "w1", "type": "internet", "label": "Rates"}, {"id": "w2", "type": "internet", "label": "Rates"}, {"id": "k", "type": "knowledge_fabric", "label": "FTC"},
+                                                   {"id": "g", "type": "graph", "label": "x"}, {"id": "m", "type": "conversation_memory", "label": "m"}, {"id": "k2", "type": "knowledge_fabric", "label": "FTC"}]}}
+    said = {"w1": {"text": "4.5% in May", "url": "https://a.test/1"}, "w2": {"text": "5% in June", "url": "https://a.test/2"}, "k": {"text": "Rule one"}, "k2": {"text": "Rule two"}, "g": {"text": "Acme has 3 deals", "url": "javascript:x"}}
+    used = build_user_context_sources(meta, used_text=said)["used"]
+    assert [(u["name"], u.get("texts"), u.get("url")) for u in used] == [
+        ("Rates", ["4.5% in May"], "https://a.test/1"), ("Rates", ["5% in June"], "https://a.test/2"), ("FTC", ["Rule one", "Rule two"], None),
+        ("Records from your connected tools", ["Acme has 3 deals"], None), ("Conversation and agent memory", None, None)]
+    assert all("texts" not in u for u in build_user_context_sources(meta)["used"])

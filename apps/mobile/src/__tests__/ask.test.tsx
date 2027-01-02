@@ -44,6 +44,19 @@ describe("Ask (Nexus) on the phone", () => {
   }
   const submit = async () => { await act(async () => button("Send")!.click()); await flush() }
 
+  it("shows what an answer used, opening at the text it read", async () => {
+    const used = [{ name: "Refunds", kind: "Your knowledge", passages: ["p1"] }, { name: "Memory", kind: "Memory" }]
+    const api = { ...fakeApi({ chat: vi.fn(async () => ({ text: "Thirty days.", sources: { summary: "", used, skipped: [] }, pendingTask: null })) } as never), passage: vi.fn(async () => "Within 30 days.") }
+    await render(api as never)
+    await act(async () => button("New conversation")!.click())
+    await type("How long?")
+    await submit()
+    expect(host.querySelector(".src summary")!.textContent).toBe("Sources (1)")
+    await act(async () => button("Refunds")!.click())
+    expect(api.passage).toHaveBeenCalledWith("p1")
+    expect(host.querySelector(".src blockquote")!.textContent).toBe("Within 30 days.")
+  })
+
   it("lists the workspace's conversations and opens one with its history", async () => {
     const api = fakeApi()
     await render(api)

@@ -211,7 +211,7 @@ class Stack:
                # So a source with connection details can be saved; a key of this run's own.
                **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("launch", "servers") else {}),
                **({"CONNECTOR_SECRETS_ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("events", "rollback-staging") else {}),  # So a webhook can have its secret.
-               **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic",
+               **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic", "WEB_RESEARCH_PROVIDER": "tavily", "TAVILY_API_KEY": "synthetic",
                    "SALESFORCE_CLIENT_ID": "synthetic", "SALESFORCE_CLIENT_SECRET": "synthetic", "CONFLUENCE_CLIENT_ID": "synthetic", "CONFLUENCE_CLIENT_SECRET": "synthetic",
                    # Off and on trial by default. On here only, to see a deletion in the app reach search.
                    "SOURCE_DELETION_PROPAGATION_ENABLED": "true", "SOURCE_PURGE_DRY_RUN": "false",
@@ -539,7 +539,7 @@ def browser(case: dict, phase: str, run: str, *, background: bool = False):
     config = OUT / f"browser-{phase}.json"
     config.write_text(json.dumps({"phase": phase, "run": run, "goal": case["goal"], "org": case["org"],
                                   "orgName": case["orgName"], "statement": case.get("statement", STATEMENT), "change": case.get("change", "none"),
-                                  "ask": HOW if phase == "run" else case.get("ask", ASK), "provider": NANGO, "start": START, "out": str(OUT / f"web-{phase}.json"),
+                                  "ask": HOW if phase == "run" else case.get("ask", ASK), **({"source": case["source"], "scope": case["scope"]} if case.get("source") else {}), "provider": NANGO, "start": START, "out": str(OUT / f"web-{phase}.json"),
                                   "reviewer": {k: case["reviewer"][k] for k in ("email", "password")},
                                   "requester": {k: case["requester"][k] for k in ("email", "password")},
                                   **({"outsider": {k: case["outsider"][k] for k in ("email", "password")}, "ownGoal": case["ownGoal"],
@@ -1184,10 +1184,10 @@ def voice_refusal(case: dict, who: dict) -> dict:
         return {**first, "close_code": ws.close_code}
 
 
-def ask_chat(case: dict, who: dict, text: str, conversation: str | None = None, agent: str | None = None):
+def ask_chat(case: dict, who: dict, text: str, conversation: str | None = None, agent: str | None = None, scope: str | None = None):
     return call("POST", "/api/assistant/chat", who, org=case["org"], ok=None, body={
         "messages": [{"role": "user", "content": text}], "conversation_id": conversation or str(uuid4()), "org_id": case["org"],
-        **({"agent_id": agent} if agent else {})})
+        **({"agent_id": agent} if agent else {}), **({"research_scope": scope} if scope else {})})
 
 
 def attempts(case: dict, who: dict, run: str) -> dict:

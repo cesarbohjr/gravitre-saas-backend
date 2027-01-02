@@ -467,6 +467,12 @@ const HANDLERS = {
     return { conversations: result?.conversations || [] }
   },
 
+  /** The passage of a document an answer used, if the person may still read it. */
+  async GET_PASSAGE(message) {
+    await sameWorkspace(message)
+    return { text: (await apiFetch(`/api/rag/passages/${encodeURIComponent(String(message.id || ""))}`))?.text || "" }
+  },
+
   async LOAD_MESSAGES(message) {
     const id = encodeURIComponent(String(message.conversationId || ""))
     const result = await apiFetch(`/api/conversations/${id}/messages?limit=40`)

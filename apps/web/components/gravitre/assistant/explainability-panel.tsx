@@ -49,8 +49,8 @@ export function ContextSourcesList({ sources }: { sources: ContextSourcesSummary
           <p className="font-medium text-foreground">{label}</p>
           <ul className="mt-1 space-y-1">
             {rows.map((row) => (
-              <li key={`${row.kind}:${row.name}`} className="leading-snug">
-                <CitedPassage name={row.name} passages={row.passages} />
+              <li key={`${row.kind}:${row.name}:${row.url ?? ""}`} className="leading-snug">
+                <CitedPassage name={row.name} passages={row.passages} texts={row.texts} url={row.url} />
                 <span className="text-muted-foreground">
                   {" · "}
                   {row.kind}

@@ -5,26 +5,28 @@ import { currentPlatform } from "../lib/platform"
 import { Icon } from "./icons"
 import { Sheet } from "./Sheet"
 
-export type AccountPage = "today" | "briefing" | "agents" | "settings"
+export type AccountPage = "today" | "briefing" | "inbox" | "agents" | "settings"
 
 /**
  * Who is signed in, as Core says (name, email, role in this workspace), the Agents and Settings
- * pages, and Sign out. Settings the phone doesn't have (notifications, driving mode) are never
+ * pages, and Sign out. Settings the phone doesn't have (alerts, driving mode) are never
  * offered as switches; the Settings page says they aren't on the phone yet.
  */
-export type AccountCounts = { waiting: number | null; agents: number | null }
+export type AccountCounts = { waiting: number | null; agents: number | null; unread?: number | null }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** A row's trailing count, only when Core sent it. iOS shows the bare agent count, Android names it. */
 export function countLabel(page: AccountPage, counts: AccountCounts | undefined, android: boolean): string | null {
   if (page === "today") return counts?.waiting ? `${counts.waiting} waiting` : null
+  if (page === "inbox") return counts?.unread ? `${counts.unread} new` : null
   if (page === "agents" && counts?.agents != null) return android ? plural(counts.agents, "agent", "agents") : String(counts.agents)
   return null
 }
 
-const ROWS: { page: AccountPage; label: string; icon: "sun" | "people" | "gear" }[] = [
+const ROWS: { page: AccountPage; label: string; icon: "sun" | "bell" | "people" | "gear" }[] = [
   { page: "today", label: "Today", icon: "sun" },
+  { page: "inbox", label: "Notifications", icon: "bell" },
   { page: "agents", label: "Agents", icon: "people" },
   { page: "settings", label: "Settings", icon: "gear" },
 ]

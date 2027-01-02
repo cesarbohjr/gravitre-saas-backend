@@ -168,3 +168,8 @@ body.panel{height:100vh;display:flex;flex-direction:column;background:var(--cv)}
 .brief-logo{object-fit:contain;display:block;border-radius:3px}
 .brief-logo.plate-ink{background:#141513}
 .brief-logo.plate-bone{background:#f4f4f1}
+/* The sources of an answer. */
+.src summary{cursor:pointer;display:flex;align-items:center;gap:4px;width:fit-content}
+.src-row{padding:6px 0 0 4px;overflow-wrap:anywhere}
+.src-row summary{text-decoration:underline;text-underline-offset:2px}
+.src-row blockquote{margin:6px 0;padding-left:8px;border-left:2px solid var(--bd);white-space:pre-wrap;max-height:40vh;overflow-y:auto}

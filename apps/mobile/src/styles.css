@@ -750,3 +750,23 @@ ul.d-rows, ol.d-rows { list-style: none; padding: 0; }
 .brief-logo.plate-ink { background: #141513; }
 .brief-logo.plate-bone { background: #f4f4f1; }
 .brief-letter { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; border-radius: 4px; background: var(--s2); }
+
+/* Notifications: the dot on the account button, and the unread mark on a row. */
+.avatar-dot { position: absolute; top: -1px; right: -1px; width: 11px; height: 11px; border-radius: 50%; background: #19c37d; border: 2px solid var(--bg); }
+.in-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; }
+.in-dot.on { background: #19c37d; }
+.in-list .ap-main { display: flex; flex-direction: column; gap: 2px; }
+.in-list .ap-title { font-weight: 400; }
+.in-list .ap-title.in-new { font-weight: 600; }
+.in-list > li + li .ap-row::before { left: 36px; }
+.in-nav { justify-content: space-between; padding-right: 16px; }
+
+/* A source of an answer, opened at the text the answer used. */
+.src-row { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.src-k { color: var(--t2); }
+.src-b { all: unset; box-sizing: border-box; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.src-b:focus-visible { outline: 2px solid var(--sig); outline-offset: 2px; border-radius: 4px; }
+.src-t { margin: 6px 0 2px; color: var(--t2); }
+.src-t blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--bd); white-space: pre-wrap; max-height: 40vh; overflow-y: auto; }
+.src { margin-top: 8px; font-size: 15px; }
+.src summary, .src .src-b { min-height: 44px; display: flex; align-items: center; flex-wrap: wrap; cursor: pointer; }

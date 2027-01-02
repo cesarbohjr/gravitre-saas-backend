@@ -20,7 +20,7 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 type Person = { email: string; password: string }
 type Input = {
   phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "cancel" | "run" | "retry" | "outsider" | "customer" | "cited" | "briefing"; run: string; goal: string; org: string; orgName: string; statement: string
-  change: "removed" | "viewer" | "none"; ask: string; start: string; out: string; reviewer: Person; requester: Person
+  change: "removed" | "viewer" | "none"; ask: string; source?: string; scope?: string | null; start: string; out: string; reviewer: Person; requester: Person
   useful?: string; provider?: string; outsider?: Person; ownGoal?: string; ownOrg?: { id: string; name: string }; otherOrg?: { id: string; name: string }
 }
 const input = JSON.parse(fs.readFileSync(process.env.M2_BROWSER ?? "", "utf-8")) as Input
@@ -357,22 +357,25 @@ test("open the passage an answer came from", async ({ page }) => {
   test.skip(input.phase !== "cited")
   await signIn(page, input.reviewer)
   await openChat(page)
+  // What Chat's own "Internet research" choice adds to the request; the choice is offered only now and then.
+  if (input.scope) await page.route("**/api/chat", (r) => r.continue({ postData: JSON.stringify({ ...r.request().postDataJSON(), research_scope: input.scope }) }))
   const said = await say(page, input.ask)
+  const name = input.source ?? "Handling manual"
   const sources = page.locator("details", { has: page.locator('[aria-label="Context used for this answer"]') }).last()
   await sources.locator("summary").click({ timeout: 60_000 })
   const list = (await sources.innerText()).slice(0, 2000)
-  await sources.getByRole("button", { name: "Handling manual" }).first().click({ timeout: 60_000 })
+  await sources.getByRole("button", { name }).first().click({ timeout: 60_000 })
   const chat = page.locator("[data-gravitre-ai-shell]")
   const chatWas = await chat.getAttribute("data-gravitre-ai-shell-mode")
   const dialog = page.getByRole("dialog")
   await expect(dialog.locator("blockquote")).toBeVisible()
   await page.waitForTimeout(6_000) // The saved copy of the conversation is loaded a few seconds after the answer.
   await dialog.locator("blockquote").click({ trial: true, timeout: 10_000 }) // Nothing lies over it.
-  const shown = { title: await dialog.getByRole("heading").innerText(), passage: await dialog.locator("blockquote").innerText(), where: await dialog.getByText(/^Passage \d+ of \d+/).innerText() }
+  const shown = { title: await dialog.getByRole("heading").innerText(), passage: await dialog.locator("blockquote").innerText(), where: await dialog.getByText(input.source ? "The passage this answer used" : /^Passage \d+ of \d+/).innerText(), link: await dialog.getByRole("link", { name: "Open page" }).getAttribute("href", { timeout: 1_000 }).catch(() => null) }
   await page.screenshot({ path: input.out.replace(/json$/, "png") })
   await page.keyboard.press("Escape")
   await expect(dialog.locator("blockquote")).toHaveCount(0)
-  await expect(page.getByRole("button", { name: "Handling manual" }).first()).toBeVisible() // The Sources are still open.
+  await expect(page.getByRole("button", { name }).first()).toBeVisible() // The Sources are still open.
   write({ said, list, ...shown, chatWas, chatIs: await chat.getAttribute("data-gravitre-ai-shell-mode") })
 })
 

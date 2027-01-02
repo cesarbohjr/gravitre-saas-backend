@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { Api, Conversation, PendingTask, Surface } from "@companion/api"
 import { approvalOutcomeUnknown, errorText } from "@companion/receipt"
 import { readAloud } from "@companion/read-aloud"
+import { AnswerSource } from "@companion/answer-source"
+import { splitSources, type ContextSourcesSummary, type ContextSourceUsed } from "@web/lib/context-sources"
 import { onConnectivity, onResume } from "../lib/lifecycle"
 import { currentPlatform } from "../lib/platform"
 import { Icon, Mark, type IconName } from "../ui/icons"
@@ -11,13 +13,15 @@ export const ASK_OFFLINE = "You're offline. Nothing was sent."
 export const ASK_UNCONFIRMED =
   "The answer didn't come through, and Gravitre may still have received your message. Check this conversation and Approvals before asking again."
 
-type Msg = { id: string; role: "user" | "assistant"; text: string; thinking?: boolean; pending?: PendingTask | null; error?: string }
+type Msg = { id: string; role: "user" | "assistant"; text: string; thinking?: boolean; sources?: ContextSourcesSummary | null; pending?: PendingTask | null; error?: string }
 
 type Props = {
-  api: Pick<Api, "conversations" | "messages" | "createConversation" | "chat"> & Partial<Pick<Api, "voiceStatus" | "speak">>
+  api: Pick<Api, "conversations" | "messages" | "createConversation" | "chat" | "passage"> & Partial<Pick<Api, "voiceStatus" | "speak">>
   stillCurrent: () => boolean
   /** Opens the Approvals tab, for an answer that is waiting on someone's approval. */
   openApprovals: () => void
+  /** Opens a page an answer used, in the browser. */
+  openPage?: (url: string) => void
   initiallyOnline?: boolean
   /** Opens Talk: continuing this conversation, or a new one when null. */
   onTalk?: (conversation: { id: string; title: string } | null) => void
@@ -62,7 +66,7 @@ const mid = () => `m${Date.now()}-${seq++}`
  * have arrived instead of offering to send it again. Answers for a workspace the phone has left
  * are dropped.
  */
-export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk, openAt, askFirst, onAsked }: Props) {
+export function Ask({ api, stillCurrent, openApprovals, openPage = () => {}, initiallyOnline, onTalk, openAt, askFirst, onAsked }: Props) {
   const android = currentPlatform() === "android"
   const [convs, setConvs] = useState<Conversation[] | null>(null)
   const [listError, setListError] = useState<string | null>(null)
@@ -171,7 +175,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
         { onText: (sofar) => patch({ text: sofar, thinking: false }) },
         ctl.signal,
       )
-      patch({ text: result.text || (result.pendingTask ? "" : "Done."), thinking: false, pending: result.pendingTask })
+      patch({ text: result.text || (result.pendingTask ? "" : "Done."), thinking: false, sources: result.sources, pending: result.pendingTask })
       if (spoken && stillCurrent() && !ctl.signal.aborted) aloud.current = readAloud(api as Pick<Api, "speak">, result.text)
       if (stillCurrent()) void loadConvs(query)
     } catch (err) {
@@ -284,6 +288,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
                     <span className="sr-only">Gravitre: </span>
                     {m.thinking ? <p className="dots" role="status"><i /><i /><i /><span className="sr-only">Thinking…</span></p> : null}
                     {m.text ? <p className="bub">{plainAnswer(m.text)}</p> : null}
+                    {m.sources?.used.length ? <Sources used={m.sources.used} passage={api.passage} openPage={openPage} /> : null}
                     {m.pending ? <PendingCard task={m.pending} openApprovals={openApprovals} /> : null}
                     {m.error ? <p role="alert" className="note error">{m.error}</p> : null}
                   </div>
@@ -304,6 +309,19 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
       </div>
     </section>
     </main>
+  )
+}
+
+/** What an answer used, each source opening at the text it read. */
+function Sources({ used, passage, openPage }: { used: ContextSourceUsed[]; passage: Api["passage"]; openPage: (url: string) => void }) {
+  const { sources, alsoUsed } = splitSources(used)
+  return (
+    <details className="src">
+      <summary>{sources.length ? `Sources (${sources.length})` : `Also used (${alsoUsed.length})`}</summary>
+      {sources.map((s, i) => <AnswerSource key={`${s.name}:${s.url ?? i}`} source={s} passage={passage} openPage={openPage} />)}
+      {sources.length && alsoUsed.length ? <p className="muted">Also used</p> : null}
+      {alsoUsed.map((s) => <AnswerSource key={`${s.kind}:${s.name}`} source={s} passage={passage} openPage={openPage} />)}
+    </details>
   )
 }
 

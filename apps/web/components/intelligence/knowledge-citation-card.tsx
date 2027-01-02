@@ -1,6 +1,7 @@
 "use client"
 
 import { ConfidenceBadge } from "@/components/intelligence/confidence-badge"
+import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
@@ -16,6 +17,8 @@ export type KnowledgeCitation = {
   confidence_is_estimate?: boolean
   license_type?: string
   web_link?: string
+  /** What was read, so the citation opens at it. */
+  text?: string | null
   /** Ingest honesty — e.g. curated_summary_live_html_blocked */
   content_mode?: string | null
   fetch_status?: {
@@ -54,7 +57,7 @@ export function KnowledgeCitationCard({
   if (!citations?.length) return null
   return (
     <div className={className}>
-      <p className="text-xs font-medium text-foreground">Knowledge pack citations</p>
+      <p className="text-xs font-medium text-foreground">Gravitre library articles</p>
       <ul className="mt-2 space-y-2">
         {citations.map((c, idx) => {
           const authority = c.authority_score
@@ -77,7 +80,7 @@ export function KnowledgeCitationCard({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium text-foreground">
-                  {c.citation || c.source_name || "Source"}
+                  <CitedPassage name={c.citation || c.source_name || "Source"} texts={c.text ? [c.text] : undefined} url={/^https?:\/\//.test(c.web_link ?? "") ? c.web_link : undefined} />
                 </span>
                 {typeof authority === "number" ? (
                   <ConfidenceBadge

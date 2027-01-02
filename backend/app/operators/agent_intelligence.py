@@ -4591,7 +4591,8 @@ class AgentIntelligence:
                     live_context_sources = build_user_context_sources(
                         lat_bd.get("unifiedTurnKnowledge")
                         if isinstance(lat_bd.get("unifiedTurnKnowledge"), dict)
-                        else None
+                        else None,
+                        used_text=live_turn.get("used_text"),
                     )
                 except Exception as exc:  # noqa: BLE001 - explanation is optional
                     logger.debug("live_context_sources_skipped: %s", exc)
