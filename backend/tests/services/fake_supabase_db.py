@@ -63,6 +63,8 @@ class _Query:
         value: Any = row
         for part in column.replace("->>", "->").split("->"):
             value = value.get(part) if isinstance(value, dict) else None
+        if "->>" in column and isinstance(value, bool):
+            return str(value).lower()  # As PostgreSQL writes it.
         return value
 
     def limit(self, n: int, *_a: Any, **_k: Any) -> "_Query":

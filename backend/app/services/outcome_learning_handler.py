@@ -17,7 +17,9 @@ takes one such event and, for that run only:
    not evidence about them, and the labelling job resolves them from their own
    source of record. Needs ML_PREDICTION_OUTCOMES_ENABLED (migration 20261012060000).
 3. Recommendation learning: verified Play results already attributed to the run
-   are fed to ``RecommendationQualityEngine.learn_from_run_outcome``.
+   are fed to ``RecommendationQualityEngine.learn_from_run_outcome``. Most are
+   checked at their source hours or days after the run finished, when its event
+   is long gone: the measurement tick hands those over (``learn_late_play_results``).
 
 Idempotent per event: each write is keyed so a replay finds it and records
 nothing. Missing rows or links are skips; database errors propagate so the relay
@@ -355,12 +357,23 @@ async def _label_predictions(
     return counts
 
 
+def _why_not_learned(run: dict[str, Any], params: dict[str, Any]) -> str | None:
+    """Why this run's results aren't learned from, or None. Its own event and the later tick both ask here."""
+    from app.services.execution_outcome import TERMINAL_STATUSES, _completion_proven, _requires_outcome_proof
+
+    if run.get("status") not in TERMINAL_STATUSES:
+        return "not_finished"
+    if run.get("status") == "completed" and _requires_outcome_proof(params) and not _completion_proven(params):
+        return "unverified_completion"
+    return None
+
+
 async def _record_run_outcome(
     client: Any, settings: Settings, event: dict[str, Any]
 ) -> dict[str, Any]:
     org_id = str(event.get("org_id") or "")
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-    from app.services.execution_outcome import TERMINAL_STATUSES, _completion_proven, _requires_outcome_proof
+    from app.services.execution_outcome import TERMINAL_STATUSES
 
     run_id = str(event.get("aggregate_id") or "")
     status = str(payload.get("status") or "")
@@ -379,8 +392,8 @@ async def _record_run_outcome(
     if payload.get("workflow_id") and str(payload["workflow_id"]) != str(run.get("workflow_id")):
         return {"skipped": "malformed_event"}
     params = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
-    if status == "completed" and _requires_outcome_proof(params) and not _completion_proven(params):
-        return {"skipped": "unverified_completion"}
+    if refused := _why_not_learned(run, params):
+        return {"skipped": refused}
     completed_at = _parse(run.get("completed_at"))
     result: dict[str, Any] = {"run_id": run_id, "status": status}
 
@@ -415,6 +428,67 @@ async def _record_run_outcome(
         result["recommendation_learning"],
     )
     return result
+
+
+LATE_RESULT_DAYS = 7  # A result that couldn't be handed over is tried again at each tick that reaches the workspace, for a week.
+_LATE_PAGE = 100
+
+
+async def learn_late_play_results(client: Any, settings: Settings, *, org_id: str, now: datetime | None = None) -> dict[str, int]:
+    """Results checked at their source after their run's own event was handled. Each is learned once, whoever comes first.
+
+    Its database calls block, so it runs in a thread of its own, as the event's handler does.
+    """
+    totals = {"recorded": 0, "already_recorded": 0, "errors": 0}
+    if not org_id or not handler_enabled(settings):
+        return totals
+    from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
+    from app.services.recommendation_quality_engine import RecommendationQualityEngine, play_result_learning_id
+
+    engine, since, after = RecommendationQualityEngine(settings), ((now or datetime.now(UTC)) - timedelta(days=LATE_RESULT_DAYS)).isoformat(), None
+    seen: set[str] = set()
+    while True:
+        query = (
+            client.table("intelligence_outcome_events").select("id, workflow_run_id").eq("org_id", org_id)
+            .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT).eq("metadata->>source_of_record_verified", "true").gte("created_at", since)
+        )
+        if after:
+            query = query.gt("id", after)
+        rows = list(query.order("id", desc=False).limit(_LATE_PAGE).execute().data or [])
+        learning = {play_result_learning_id(r["id"]): r for r in rows}
+        known = (client.table("intelligence_outcome_events").select("id").eq("org_id", org_id).in_("id", list(learning)).execute().data or []) if rows else []
+        for row in known:
+            learning.pop(str(row["id"]), None)
+        for run_id in dict.fromkeys(str(r.get("workflow_run_id") or "") for r in learning.values()):
+            if not run_id or run_id in seen:
+                continue
+            seen.add(run_id)
+            try:
+                run = _load_run(client, org_id, run_id)
+                params = run.get("parameters") if run and isinstance(run.get("parameters"), dict) else None
+                if params is None or _why_not_learned(run, params):
+                    continue
+                play = params.get("play") if isinstance(params.get("play"), dict) else {}
+                told = await engine.learn_from_run_outcome(
+                    client, org_id=org_id, run_id=run_id, play_key=str(play.get("key") or "").strip() or None,
+                    department=_work_object_department(client, org_id, params),
+                )
+                totals["recorded"] += told["recorded"]
+                totals["already_recorded"] += told["already_recorded"]
+            except Exception as exc:  # noqa: BLE001 - the others don't wait for this one
+                totals["errors"] += 1
+                logger.warning("late_play_result_not_learned org_id=%s run_id=%s error=%s", org_id, run_id, type(exc).__name__)
+        if len(rows) < _LATE_PAGE:
+            return totals
+        after = str(rows[-1]["id"])
+
+
+def _work_object_department(client: Any, org_id: str, params: dict[str, Any]) -> str | None:
+    work_object_id = str(params.get("work_object_id") or "").strip()
+    if not work_object_id:
+        return None
+    rows = client.table("work_objects").select("department").eq("org_id", org_id).eq("id", work_object_id).limit(1).execute().data or []
+    return rows[0].get("department") if rows else None
 
 
 def handle_execution_outcome_finalized(

@@ -215,6 +215,19 @@ class OutcomeAttributionService:
         return measured
 
     async def _measure_play_results_due(self, client: Any, org_id: str) -> int:
+        """Plays measured and plans continued first; then the recommendation ranker is told what was verified."""
+        measured = await self._measure_and_replan(client, org_id)
+        try:
+            from app.services.outcome_learning_handler import learn_late_play_results
+
+            late = await asyncio.to_thread(lambda: asyncio.run(learn_late_play_results(client, self.settings, org_id=org_id)))
+            if late["recorded"] or late["errors"]:
+                logger.info("late_play_results_learned org_id=%s summary=%s", org_id, late)
+        except Exception as exc:  # noqa: BLE001 - what was measured stands either way
+            logger.warning("late_play_results_failed org_id=%s error=%s", org_id, type(exc).__name__)
+        return measured
+
+    async def _measure_and_replan(self, client: Any, org_id: str) -> int:
         """Same delayed-measurement tick also re-reads Play results via Outcome Pack recipes."""
         try:
             from app.services.play_outcome_measurement import measure_pending_play_results
