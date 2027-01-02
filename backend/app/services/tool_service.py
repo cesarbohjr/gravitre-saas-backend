@@ -6205,6 +6205,10 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     )
 
                     refuse_unprepared_objective_write(ctx, action, params)
+                # Nor one of a record that has changed since it was approved.
+                from app.services.odoo_tools import refuse_a_plan_that_changed
+
+                refuse_a_plan_that_changed(ctx, action, params)
                 admit_write_before_dispatch(ctx, action, params, executor)
                 # Current policy and approve-capable roles, re-checked by the commit under the
                 # run lock with membership, approvals and run status (Nexus N4 gaps 1-3).

@@ -2,7 +2,8 @@
 
 Retention is verified from the systems of record: subscription status and value
 in billing, and the customer's lifecycle stage in the CRM, re-read after a
-retention window. Expansion reuses the canonical pipeline metrics.
+retention window. Expansion reuses the canonical pipeline metrics. A promise kept is part of keeping a customer,
+so planning a delivery for its promised date is here too; the order system says whether the order then left by it.
 """
 from __future__ import annotations
 
@@ -63,7 +64,22 @@ KPIS: list[dict[str, Any]] = [
         "source_system": "stripe",
         "source_record_type": "subscription_renewal",
         "verification_recipe": "billing-renewal-after-follow-up",
-        "evidence_strategy": "Read the same plan and its invoices in billing after the date it was first due. A date moved since never counts as a renewal.",
+        "evidence_strategy": "Read the same plan and its invoices in billing after the date it was first due. A date that was only moved isn't a renewal until a new paid period starts.",
+    },
+    {
+        "key": "deliveries_brought_forward",
+        "label": "Orders brought forward that left in time",
+        "description": "Orders whose delivery was planned for the promised date instead of later, and that then left by it. It doesn't say the change is why, or when they arrived.",
+        "unit": "count",
+        "direction": "increase",
+        "kind": "business",
+        "aggregation": "count",
+        "department": "operations",
+        "departments": ["operations", "executive"],
+        "source_system": "odoo",
+        "source_record_type": "promised_order",
+        "verification_recipe": "order-left-by-promised-date",
+        "evidence_strategy": "Read the same order and its deliveries after the date promised when the change was made. Moving that date later never makes it in time.",
     },
     {
         "key": "accounts_still_customers",
@@ -131,6 +147,28 @@ RECIPES: list[dict[str, Any]] = [
         ],
     },
     {
+        "key": "order-left-by-promised-date",
+        "source_system": "odoo",
+        "record_type": "promised_order",
+        "match_actions": ["odoo.deliveries.plan_earlier"],
+        "read_action": "odoo.sales.orders.sent_in_time",
+        "record_id_param": "",
+        "record_id_fields": ["measured_by.order"],
+        "record_tokens": {"order_id": "measured_by.order_id", "due_at": "measured_by.due_at", "ordered": "measured_by.ordered"},
+        "read_params": {"order_id": "{order_id}", "due_at": "{due_at}", "ordered": "{ordered}", "changed_at": "{window_start}"},
+        "verification_method": "order_departure_reread",
+        "measure_after_hours": 24,
+        # The promised date is at most 30 days off.
+        "measure_window_days": 45,
+        "contributions": [
+            {
+                "metric_key": "deliveries_brought_forward",
+                "when": {"field": "current.order.state", "op": "eq", "value": "in_time"},
+                "fail_when": {"field": "current.order.state", "op": "in", "value": ["late", "part"]},
+            }
+        ],
+    },
+    {
         "key": "billing-subscription-retention",
         "source_system": "stripe",
         "record_type": "subscription",
@@ -184,6 +222,8 @@ RECIPES: list[dict[str, Any]] = [
 
 _SEED_CSM = "agent:cs-manager"
 _SEED_ANALYST = "agent:cs-analyst"
+_SEED_ORDERS = "agent:order-coordinator"
+_DELIVERY_PLAN = ("order_id", "delivery_id", "promised_at", "planned_at", "plan_for", "goods", "ordered")
 
 PLAYS: list[dict[str, Any]] = [
     play(
@@ -361,6 +401,34 @@ PLAYS: list[dict[str, Any]] = [
         write_action_groups=[["hubspot.tasks.create"]],
         write_actions=[{"action": "hubspot.tasks.create", "approval": "always"}],
     ),
+    play(
+        "deliveries_plan_earlier",
+        "Plan a Delivery for Its Promised Date",
+        "Plan one delivery that has all its goods for the date promised to the customer, mark it urgent, and check afterwards whether the order left in time.",
+        objective="Send promised orders in time.",
+        kpis=["deliveries_brought_forward"],
+        outcome_event="delivery_brought_forward",
+        trigger={"type": "manual"},
+        agent_seed=_SEED_ORDERS,
+        task=(
+            "Explain the proposed change in plain words for the person who approves it: which order and delivery, what is in it, when it is planned now, "
+            "and the date it would be planned for. Say that the people who pack and send it still have to manage that date. Don't suggest other orders or dates."
+        ),
+        evidence_steps=[
+            tool_step("check-plan", "Check the order and its delivery", "odoo.deliveries.check_plan",
+                      param_sources={**{name: f"${name.upper()}" for name in _DELIVERY_PLAN}, "connector_id": "$ORDER_CONNECTION"}, require_records=True, tries=4),
+        ],
+        action_steps_after=[
+            approval_step("approve-plan", "Approve the earlier date", "Changes when one delivery is planned in Odoo, and marks it urgent"),
+            # All from the read before the approval, so the approver sees exactly what is sent.
+            tool_step("plan-earlier", "Plan the delivery for the promised date", "odoo.deliveries.plan_earlier",
+                      param_sources={name: {"from_step": "check-plan", "path": [name]} for name in (*_DELIVERY_PLAN, "connector_id")}),
+        ],
+        required_connector_groups=[["odoo"]],
+        read_action_groups=[["odoo.deliveries.check_plan"]],
+        write_action_groups=[["odoo.deliveries.plan_earlier"]],
+        write_actions=[{"action": "odoo.deliveries.plan_earlier", "approval": "always"}],
+    ),
 ]
 
 
@@ -383,6 +451,7 @@ def build() -> dict[str, Any]:
         },
         "objectives": [
             {"key": "reduce-churn", "statement": "Reduce customer churn", "kpi_keys": ["customers_retained", "revenue_retained", "renewals_followed_up"]},
+            {"key": "orders-in-time", "statement": "Send promised orders in time", "kpi_keys": ["deliveries_brought_forward"]},
             {"key": "grow-expansion", "statement": "Grow expansion revenue", "kpi_keys": ["opportunities_created"]},
         ],
         "agents": [
@@ -392,6 +461,8 @@ def build() -> dict[str, Any]:
             {"seed_label": _SEED_ANALYST, "name": "Customer Success Analyst", "purpose": "Find risk and expansion signals.",
              "role": "CS Operations", "department": "Customer Success",
              "capabilities": ["risk-analysis", "expansion-signals"], "systems": ["stripe", "hubspot", "zendesk"]},
+            {"seed_label": _SEED_ORDERS, "name": "Order Coordinator", "purpose": "Watch promised orders and what stands in their way.",
+             "role": "Order Operations", "department": "Operations", "capabilities": ["orders", "deliveries"], "systems": ["odoo"]},
         ],
         "plays": PLAYS,
         "knowledge": [
@@ -415,6 +486,7 @@ def build() -> dict[str, Any]:
             kpis=KPIS,
             sections=[
                 {"title": "Retention", "kpi_keys": ["customers_retained", "revenue_retained", "renewals_followed_up"]},
+                {"title": "Orders", "kpi_keys": ["deliveries_brought_forward"]},
                 {"title": "Accounts", "kpi_keys": ["accounts_still_customers", "opportunities_created"]},
                 {"title": "Estimates", "kpi_keys": ["customer_health"]},
             ],
@@ -426,7 +498,7 @@ def build() -> dict[str, Any]:
         "connector_alternatives": [["stripe"], ["hubspot", "salesforce", "pipedrive"], ["intercom", "zendesk", "freshdesk"]],
         "verification_recipes": RECIPES,
         "governance": {
-            "always_approve_actions": ["intercom.conversations.reply", "gmail.messages.send"],
+            "always_approve_actions": ["intercom.conversations.reply", "gmail.messages.send", "odoo.deliveries.plan_earlier"],
             "max_autonomy": "act_with_approval",
         },
         "certification": {
@@ -440,6 +512,10 @@ def build() -> dict[str, Any]:
                 "billing-renewal-after-follow-up": {
                     "record_id": "sub_1:2027-01-11",
                     "current": {"renewal": {"subscription_id": "sub_1", "due_at": "2027-01-11T00:00:00+00:00", "state": "renewed"}},
+                },
+                "order-left-by-promised-date": {
+                    "record_id": "42:2027-01-11",
+                    "current": {"order": {"order_id": "42", "due_at": "2027-01-11T00:00:00+00:00", "state": "in_time"}},
                 },
                 "crm-account-retention": {
                     "record_id": "company-9",
@@ -455,7 +531,7 @@ def build() -> dict[str, Any]:
         "marketplace": {
             "slug": "customer-success-operator",
             "title": "Customer Retention Operator",
-            "description": "Retain more customers and revenue with seven CS Plays verified in billing and the CRM.",
+            "description": "Retain more customers and revenue with CS Plays verified in billing and the CRM.",
             "department_label": "Customer Success",
             "tags": ["customer-success", "retention", "outcome-pack"],
             "price_cents": 0,
@@ -465,6 +541,8 @@ def build() -> dict[str, Any]:
                  "requirementNote": "Source of record for subscription status and value."},
                 {"connectorType": "hubspot", "label": "HubSpot", "required": False, "connectPath": "/connectors?type=hubspot",
                  "requirementNote": "Where the follow-up before a renewal is asked for."},
+                {"connectorType": "odoo", "label": "Odoo", "required": False, "connectPath": "/connectors?type=odoo",
+                 "requirementNote": "Where promised orders and their deliveries are kept."},
             ],
             "business_outcome": "Retain more customers and revenue.",
             "use_case": "Customer retention",
