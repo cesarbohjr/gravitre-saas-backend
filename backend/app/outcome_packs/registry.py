@@ -221,13 +221,16 @@ def play_asset(play_key: str) -> PlayAssetConfig | None:
 
 
 def plays_for_metric(metric_key: str) -> list[tuple[OutcomePack, PlayAssetConfig]]:
-    """Plays declared to influence a canonical metric (directly or through a ratio's components)."""
+    """Plays declared to influence a canonical metric (directly or through a ratio's components).
+    Not one that starts only from a business briefing: a Goal's plan could name it and never start it."""
+    from app.services.briefing_run_inputs import needs_briefing
+
     key = str(metric_key or "").strip().lower()
     definition = metric_definition(key) or {}
     keys = {key}
     if definition.get("aggregation") == "ratio":
         keys |= {str(definition.get("numerator") or ""), str(definition.get("denominator") or "")}
-    return [(p, play) for p, play in play_assets() if keys & set(play.kpi_keys)]
+    return [(p, play) for p, play in play_assets() if keys & set(play.kpi_keys) and not needs_briefing(play.key)]
 
 
 def _capability_actions(capability_id: str) -> tuple[str, ...]:

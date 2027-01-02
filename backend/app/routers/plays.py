@@ -61,6 +61,8 @@ class RunPlayRequest(BaseModel):
     decision_id: str | None = Field(default=None, alias="decisionId", max_length=36)
     # The business briefing that offered this Play. Its values are read from there, never from the request.
     briefing_id: str | None = Field(default=None, alias="briefingId", max_length=64)
+    # Which of the customers that briefing lists, where the Play is for one of them.
+    briefing_item: str | None = Field(default=None, alias="briefingItem", max_length=255)
 
     model_config = {"populate_by_name": True}
 
@@ -685,7 +687,7 @@ def _inputs_from_briefing(client: Any, org_id: str, role: str, environment_name:
         # Installed while an app was missing, its steps were left out. An approval of nothing would look like a change made.
         raise HTTPException(status_code=422, detail="This Play was set up before its apps were connected. Install it again, then start it.")
     try:
-        return briefing_run_inputs(client, org_id, body.briefing_id, play_key)
+        return briefing_run_inputs(client, org_id, body.briefing_id, play_key, item=body.briefing_item)
     except AppsUnread as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except BriefingOptionUnavailable as exc:
@@ -875,7 +877,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
 
     play_run_id = objective_claim.run_id if objective_claim is not None else str(uuid4())
     if from_briefing:
-        play_run_id = start_id(org_id, body.briefing_id, play.key)
+        play_run_id = start_id(org_id, body.briefing_id, play.key, body.briefing_item)
     play_row = {
         "id": play_run_id,
         "org_id": org_id,

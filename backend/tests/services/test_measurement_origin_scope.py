@@ -202,7 +202,7 @@ def test_pinned_read_rejects_substituted_current_or_baseline(database, monkeypat
     monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", provider)
     monkeypatch.setattr(m, "read_params", lambda *a, **k: {})
     read = m._default_reader(db, "org", ROW, SimpleNamespace(), {})
-    recipe = SimpleNamespace(key="fixture-recipe", read_action="fixture.read", baseline_read=True, read_as_evidence=False, record_tokens={})
+    recipe = SimpleNamespace(key="fixture-recipe", read_action="fixture.read", baseline_read=True, read_as_evidence=False, record_from_evidence=False, record_tokens={})
     assert read(recipe, "record", {}) == expected
     assert provider.call_count == expected_calls
     assert all(call.args[0].connector_id == "bound" and call.args[0].environment_name == "qa"

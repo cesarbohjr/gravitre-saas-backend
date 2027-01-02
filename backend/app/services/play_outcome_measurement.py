@@ -119,10 +119,11 @@ def source_record_candidates(
     output: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     evidence_connectors: dict[str, str] | None = None,
+    evidence: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Records a write produced that some pack recipe can verify later.
 
-    ``evidence_connectors`` names, per app, the connection this run read it with. Without what a recipe
+    ``evidence_connectors`` names, per app, the connection this run read it with, and ``evidence`` what that read said it is measured by. Without what a recipe
     needs to read later, the candidate is kept and says so: the result then closes as not known.
     """
     from app.outcome_packs.registry import recipes_for_action
@@ -131,8 +132,9 @@ def source_record_candidates(
     seen: set[tuple[str, str]] = set()
     for pack, recipe in recipes_for_action(action):
         ids: list[str] = []
+        told = {"measured_by": (evidence or {}).get(recipe.source_system) or {}} if recipe.record_from_evidence else output or {}
         for path in recipe.record_id_fields:
-            for source in (output or {}, params or {}):
+            for source in (told, {} if recipe.record_from_evidence else params or {}):
                 ids = _ids_at(source, path)
                 if ids:
                     break
@@ -150,7 +152,7 @@ def source_record_candidates(
                     "system": recipe.source_system,
                     "record_type": recipe.record_type,
                     "record_id": record_id,
-                    **({"tokens": {name: str(read_field(output or {}, path) or "") for name, path in recipe.record_tokens.items()}}
+                    **({"tokens": {name: str(read_field(told, path) or "") for name, path in recipe.record_tokens.items()}}
                        if recipe.record_tokens else {}),
                     **({"read_connector_id": (evidence_connectors or {}).get(recipe.source_system)} if recipe.read_as_evidence else {}),
                 }

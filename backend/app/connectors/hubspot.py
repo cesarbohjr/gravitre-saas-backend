@@ -159,11 +159,12 @@ def create_note(
     body: str,
     contact_id: str | None = None,
     deal_id: str | None = None,
+    company_id: str | None = None,
 ) -> dict[str, Any]:
     if not body.strip():
         raise HubSpotAPIError("note body is required")
-    if not contact_id and not deal_id:
-        raise HubSpotAPIError("contact_id or deal_id is required for note association")
+    if not contact_id and not deal_id and not company_id:
+        raise HubSpotAPIError("contact_id, deal_id or company_id is required for note association")
     note = _request(
         "POST",
         "/crm/v3/objects/notes",
@@ -182,7 +183,31 @@ def create_note(
         _associate(access_token, from_type="notes", from_id=str(note_id), to_type="contacts", to_id=contact_id)
     if deal_id:
         _associate(access_token, from_type="notes", from_id=str(note_id), to_type="deals", to_id=deal_id)
+    if company_id:
+        _associate(access_token, from_type="notes", from_id=str(note_id), to_type="companies", to_id=company_id)
     return note
+
+
+# HubSpot's own number for the link from a task to a company.
+_TASK_TO_COMPANY = 192
+
+
+def create_task(access_token: str, *, company_id: str, subject: str, body: str, due_at: str, owner_id: str) -> dict[str, Any]:
+    """A task for one person about one company. Made and linked in one request, so a task without its company can't be left behind."""
+    if not all(str(v or "").strip() for v in (company_id, subject, due_at, owner_id)):
+        raise HubSpotAPIError("company_id, subject, due_at and owner_id are required for a task")
+    return _request("POST", "/crm/v3/objects/tasks", access_token, json_body={
+        "properties": {"hs_task_subject": subject.strip(), "hs_task_body": str(body or "").strip(), "hs_timestamp": str(due_at).strip(),
+                       "hs_task_status": "NOT_STARTED", "hs_task_type": "TODO", "hubspot_owner_id": str(owner_id).strip()},
+        "associations": [{"to": {"id": str(company_id).strip()}, "types": [{"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": _TASK_TO_COMPANY}]}],
+    })
+
+
+def get_task(access_token: str, task_id: str) -> dict[str, Any]:
+    if not str(task_id or "").strip():
+        raise HubSpotAPIError("task_id is required")
+    return _request("GET", f"/crm/v3/objects/tasks/{task_id}", access_token,
+                    params={"properties": "hs_task_subject,hs_task_body,hs_timestamp,hs_task_status,hubspot_owner_id", "associations": "companies"})
 
 
 def _associate(

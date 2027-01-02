@@ -51,6 +51,21 @@ KPIS: list[dict[str, Any]] = [
         "synonyms": ["retained revenue", "saved revenue", "mrr retained", "revenue at risk saved"],
     },
     {
+        "key": "renewals_followed_up",
+        "label": "Follow-ups that ended in a renewal",
+        "description": "Customers someone was asked to follow up before their renewal date, whose plan then renewed on it. It doesn't say the follow-up is why.",
+        "unit": "count",
+        "direction": "increase",
+        "kind": "business",
+        "aggregation": "count",
+        "department": "customer_success",
+        "departments": ["customer_success", "finance", "executive"],
+        "source_system": "stripe",
+        "source_record_type": "subscription_renewal",
+        "verification_recipe": "billing-renewal-after-follow-up",
+        "evidence_strategy": "Read the same plan and its invoices in billing after the date it was first due. A date moved since never counts as a renewal.",
+    },
+    {
         "key": "accounts_still_customers",
         "label": "Accounts still customers",
         "description": "Engaged CRM accounts whose lifecycle stage is still Customer after the retention window.",
@@ -90,6 +105,31 @@ KPIS: list[dict[str, Any]] = [
 ]
 
 RECIPES: list[dict[str, Any]] = [
+    {
+        "key": "billing-renewal-after-follow-up",
+        "source_system": "stripe",
+        "record_type": "subscription_renewal",
+        "match_actions": ["hubspot.tasks.create"],
+        "read_action": "stripe.subscriptions.renewal",
+        "record_id_param": "",
+        # The task is made in the CRM, which knows nothing of the plan: both come from the billing read before it.
+        "read_as_evidence": True,
+        "record_from_evidence": True,
+        "record_id_fields": ["measured_by.renewal"],
+        "record_tokens": {"subscription_id": "measured_by.subscription_id", "due_at": "measured_by.due_at"},
+        "read_params": {"subscription_id": "{subscription_id}", "due_at": "{due_at}", "followed_up_at": "{window_start}"},
+        "verification_method": "billing_renewal_reread",
+        "measure_after_hours": 24,
+        # The date is at most 30 days off, and a late payment may take a while after it.
+        "measure_window_days": 60,
+        "contributions": [
+            {
+                "metric_key": "renewals_followed_up",
+                "when": {"field": "current.renewal.state", "op": "eq", "value": "renewed"},
+                "fail_when": {"field": "current.renewal.state", "op": "eq", "value": "ended"},
+            }
+        ],
+    },
     {
         "key": "billing-subscription-retention",
         "source_system": "stripe",
@@ -288,6 +328,39 @@ PLAYS: list[dict[str, Any]] = [
         optional_connectors=["apollo", "pdl", "clay"],
         write_actions=[{"capability": "crm.company.update", "approval": "always"}],
     ),
+    play(
+        "renewals_follow_up",
+        "Renewal Follow-up",
+        "Ask the person who looks after a customer in HubSpot to follow up before their renewal date, and check in billing whether it renewed.",
+        objective="Renew customers on time.",
+        kpis=["renewals_followed_up"],
+        outcome_event="renewal_follow_up_asked",
+        trigger={"type": "manual"},
+        agent_seed=_SEED_CSM,
+        task=(
+            "Explain the proposed follow-up in plain words for the person who approves it: which customer, when they are due to renew, "
+            "what may stand in the way, and who gets the task. Don't suggest other customers or dates."
+        ),
+        evidence_steps=[
+            tool_step("read-renewal", "Read the renewal in billing", "stripe.subscriptions.renewal",
+                      param_sources={"subscription_id": "$SUBSCRIPTION_ID", "due_at": "$RENEWAL_DUE", "connector_id": "$BILLING_CONNECTION"},
+                      require_records=True, tries=4),
+            tool_step("prepare-task", "See who would get the task", "hubspot.tasks.prepare",
+                      param_sources={"company_id": "$COMPANY_ID", "subject": "$TASK_SUBJECT", "body": "$TASK_BODY", "due_at": "$TASK_DUE",
+                                     "connector_id": "$CRM_CONNECTION"}, tries=4),
+        ],
+        action_steps_after=[
+            approval_step("approve-follow-up", "Approve the follow-up", "Creates a task in HubSpot for the customer's owner"),
+            # All from the read before the approval, so the approver sees exactly what is sent.
+            tool_step("create-follow-up", "Create the task", "hubspot.tasks.create",
+                      param_sources={name: {"from_step": "prepare-task", "path": [name]} for name in (
+                          "company_id", "subject", "body", "due_at", "owner_id", "connector_id")}),
+        ],
+        required_connector_groups=[["stripe"], ["hubspot"]],
+        read_action_groups=[["stripe.subscriptions.renewal"], ["hubspot.tasks.prepare"]],
+        write_action_groups=[["hubspot.tasks.create"]],
+        write_actions=[{"action": "hubspot.tasks.create", "approval": "always"}],
+    ),
 ]
 
 
@@ -309,7 +382,7 @@ def build() -> dict[str, Any]:
             "verification_required": True,
         },
         "objectives": [
-            {"key": "reduce-churn", "statement": "Reduce customer churn", "kpi_keys": ["customers_retained", "revenue_retained"]},
+            {"key": "reduce-churn", "statement": "Reduce customer churn", "kpi_keys": ["customers_retained", "revenue_retained", "renewals_followed_up"]},
             {"key": "grow-expansion", "statement": "Grow expansion revenue", "kpi_keys": ["opportunities_created"]},
         ],
         "agents": [
@@ -341,7 +414,7 @@ def build() -> dict[str, Any]:
             department=DEPARTMENT,
             kpis=KPIS,
             sections=[
-                {"title": "Retention", "kpi_keys": ["customers_retained", "revenue_retained"]},
+                {"title": "Retention", "kpi_keys": ["customers_retained", "revenue_retained", "renewals_followed_up"]},
                 {"title": "Accounts", "kpi_keys": ["accounts_still_customers", "opportunities_created"]},
                 {"title": "Estimates", "kpi_keys": ["customer_health"]},
             ],
@@ -364,6 +437,10 @@ def build() -> dict[str, Any]:
                     "current": {"subscription": {"status": "active", "currency": "usd",
                                                  "items": {"data": [{"price": {"unit_amount": 49900}}]}}},
                 },
+                "billing-renewal-after-follow-up": {
+                    "record_id": "sub_1:2027-01-11",
+                    "current": {"renewal": {"subscription_id": "sub_1", "due_at": "2027-01-11T00:00:00+00:00", "state": "renewed"}},
+                },
                 "crm-account-retention": {
                     "record_id": "company-9",
                     "current": {"evidence": {"lifecyclestage": "customer"}},
@@ -378,7 +455,7 @@ def build() -> dict[str, Any]:
         "marketplace": {
             "slug": "customer-success-operator",
             "title": "Customer Retention Operator",
-            "description": "Retain more customers and revenue with six CS Plays verified in billing and the CRM.",
+            "description": "Retain more customers and revenue with seven CS Plays verified in billing and the CRM.",
             "department_label": "Customer Success",
             "tags": ["customer-success", "retention", "outcome-pack"],
             "price_cents": 0,
@@ -386,6 +463,8 @@ def build() -> dict[str, Any]:
             "required_connectors": [
                 {"connectorType": "stripe", "label": "Stripe", "required": True, "connectPath": "/connectors?type=stripe",
                  "requirementNote": "Source of record for subscription status and value."},
+                {"connectorType": "hubspot", "label": "HubSpot", "required": False, "connectPath": "/connectors?type=hubspot",
+                 "requirementNote": "Where the follow-up before a renewal is asked for."},
             ],
             "business_outcome": "Retain more customers and revenue.",
             "use_case": "Customer retention",

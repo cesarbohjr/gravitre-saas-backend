@@ -18,6 +18,7 @@ def tool_step(
     param_sources: dict[str, Any] | None = None,
     connector: str | None = None,
     require_records: bool = False,
+    tries: int = 1,
 ) -> dict[str, Any]:
     """An ``invoke_tool`` step. ``capability.<id>`` actions resolve to the connected provider at run time."""
     is_capability = action.startswith(CAPABILITY_ACTION_PREFIX)
@@ -38,6 +39,9 @@ def tool_step(
     if require_records:
         # An evidence read that returns no records stops the run before any write.
         config["require_records"] = True
+    if tries > 1:
+        # For a read only: another run may have just used up what an app allows in a second.
+        config.update(on_failure="retry", max_retries=tries, retry_backoff_ms=1500)
     step: dict[str, Any] = {"id": step_id, "name": name, "type": "invoke_tool", "config": config}
     if vendor:
         step["requires_connector"] = vendor

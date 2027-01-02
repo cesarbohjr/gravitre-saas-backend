@@ -690,6 +690,17 @@ def verify_sealed_write_readback(
         from app.services.outcome_reconciliation import reconcile_uncertain_write
 
         args = dict(sealed_args or {})
+        from app.services.field_assert_verify import MADE_TASK, read_made_task
+
+        if action == MADE_TASK:
+            made = str((result_data or {}).get("task_id") or "")
+            if str(args.get("connector_id") or ctx.connector_id) != str(ctx.connector_id) or not made:
+                return VerificationEvidence(False, "entity_get+field_assert", action=action, detail="entity_id_absent_from_write_response" if not made else "write_connector_mismatch")
+            read, each = read_made_task(ctx, args, made)
+            done = bool(each) and all(c["match"] for c in each)
+            return VerificationEvidence(done, method="entity_get+field_assert", action=action, read_action=read, resource_id=made, follow_up_attempted=True, compared=tuple(each),
+                                        **({"field": ",".join(sorted(c["field"] for c in each)), "effect": "created"} if done else {}),
+                                        detail="follow_up_fields_confirmed" if done else "sealed_values_not_all_matched" if each else "sealed_readback_unknown:not_read")
         recon = reconcile_uncertain_write(ctx=ctx, invoke_action=action, args=args, confirm_sealed_values=True,
                                           created_not_before=created_not_before, answered=True)
         raw = dict(recon.evidence or {})

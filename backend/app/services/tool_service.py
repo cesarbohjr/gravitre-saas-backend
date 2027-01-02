@@ -45,6 +45,7 @@ from app.connectors.hubspot import (
     create_contact,
     create_deal,
     create_note,
+    create_task as hubspot_create_task,
     create_ticket as hubspot_create_ticket,
     delete_contact,
     delete_deal,
@@ -55,6 +56,7 @@ from app.connectors.hubspot import (
     get_deal,
     get_list as hubspot_get_list,
     get_list_memberships as hubspot_get_list_memberships,
+    get_task as hubspot_get_task,
     get_ticket as hubspot_get_ticket,
     list_companies,
     list_contacts,
@@ -635,6 +637,7 @@ def _exec_hubspot_notes_create(ctx: ToolContext, params: dict[str, Any]) -> Norm
             body=body,
             contact_id=params.get("contact_id") or params.get("contactId"),
             deal_id=params.get("deal_id") or params.get("dealId"),
+            company_id=params.get("company_id") or params.get("companyId"),
         )
     except HubSpotAPIError as exc:
         raise _handle_hubspot_error(exc) from exc
@@ -644,6 +647,50 @@ def _exec_hubspot_notes_create(ctx: ToolContext, params: dict[str, Any]) -> Norm
         connector_id=cid,
         data={"note": data},
     )
+
+
+_TASK_FIELDS = ("company_id", "subject", "body", "due_at")
+
+
+def _exec_hubspot_tasks_prepare(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    """The task as it would be made, for the person who looks after the company now. Nothing is made."""
+    cid, token = _hubspot_connector_and_token(ctx, params)
+    task = {name: str(params.get(name) or "").strip() for name in _TASK_FIELDS}
+    if missing := [name for name, value in task.items() if not value]:
+        raise ToolValidationError(f"hubspot.tasks.prepare requires {', '.join(missing)}")
+    try:
+        company = get_company(token, company_id=task["company_id"], properties=["name", "hubspot_owner_id"])
+    except HubSpotAPIError as exc:
+        raise _handle_hubspot_error(exc) from exc
+    told = company.get("properties") or {}
+    owner = str(told.get("hubspot_owner_id") or "").strip()
+    if str(company.get("id") or "") != task["company_id"] or not owner:
+        raise ToolValidationError("This company has no owner in HubSpot, so there's nobody to give the task to")
+    return NormalizedResult(success=True, action="hubspot.tasks.prepare", connector_id=cid,
+                            data={**task, "owner_id": owner, "company_name": told.get("name"), "connector_id": cid,
+                                  "summary": f"A task for the owner of {told.get('name') or 'this company'} is ready"})
+
+
+def _exec_hubspot_tasks_create(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    cid, token = _hubspot_connector_and_token(ctx, params)
+    try:
+        task = hubspot_create_task(token, owner_id=str(params.get("owner_id") or ""), **{name: str(params.get(name) or "") for name in _TASK_FIELDS})
+    except HubSpotAPIError as exc:
+        raise _handle_hubspot_error(exc) from exc
+    return NormalizedResult(success=True, action="hubspot.tasks.create", connector_id=cid,
+                            data={"task": task, "task_id": str(task.get("id") or ""), "company_id": str(params["company_id"])})
+
+
+def _exec_hubspot_tasks_get(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    cid, token = _hubspot_connector_and_token(ctx, params)
+    task_id = str(params.get("task_id") or params.get("taskId") or "").strip()
+    if not task_id:
+        raise ToolValidationError("hubspot.tasks.get requires task_id")
+    try:
+        task = hubspot_get_task(token, task_id)
+    except HubSpotAPIError as exc:
+        raise _handle_hubspot_error(exc) from exc
+    return NormalizedResult(success=True, action="hubspot.tasks.get", connector_id=cid, data={"task": task})
 
 
 def _exec_hubspot_notes_delete(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
@@ -2555,6 +2602,17 @@ def _stripe_connector_and_key(ctx: ToolContext, params: dict[str, Any]) -> tuple
     return cid, api_key, stripe_account
 
 
+def stripe_connection_auth_status(client: Any, org_id: str, connector_id: str, settings: Settings) -> str:
+    """Whether a key is saved for this connection. Stripe isn't asked, as with the other apps: a key it refuses shows when it's used."""
+    try:
+        resolve_stripe_credentials(client, org_id, connector_id, settings)
+    except StripeAPIError:
+        return "pending_auth"
+    except Exception:  # noqa: BLE001 - our own database, so neither connected nor lost as far as anyone knows
+        return "unreachable"
+    return "connected"
+
+
 def _handle_stripe_error(exc: StripeAPIError) -> ToolError:
     if exc.status_code == 429:
         return ToolRateLimitedError(str(exc))
@@ -2608,6 +2666,40 @@ def _exec_stripe_subscriptions_get(ctx: ToolContext, params: dict[str, Any]) -> 
         connector_id=cid,
         data={"subscription": data},
     )
+
+
+def _exec_stripe_subscriptions_renewal(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    """Whether one subscription renewed on the date it was due, by the same rule as the business briefing."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.business_assessment import moment
+    from app.services.renewals import one_renewal
+
+    cid, api_key, stripe_account = _stripe_connector_and_key(ctx, params)
+    subscription_id, due = str(params.get("subscription_id") or "").strip(), moment(params.get("due_at"))
+    if not subscription_id or due is None:
+        raise ToolValidationError("stripe.subscriptions.renewal requires subscription_id and due_at")
+    try:
+        plan = get_subscription(api_key, subscription_id, stripe_account=stripe_account)
+        who = plan.get("customer")
+        customer = str((who.get("id") if isinstance(who, dict) else who) or "")
+        others = list_subscriptions(api_key, stripe_account=stripe_account, customer_id=customer, limit=100) if customer else {}
+        bills = list_invoices(api_key, stripe_account=stripe_account, customer_id=customer, limit=100) if customer else {}
+    except StripeAPIError as exc:
+        raise _handle_stripe_error(exc) from exc
+    invoices = [b for b in bills.get("data") or [] if isinstance(b, dict)]
+    told = one_renewal(plan, [s for s in others.get("data") or [] if isinstance(s, dict)], invoices, due=due, now=datetime.now(timezone.utc), followed_up=moment(params.get("followed_up_at")))
+    first = moment(invoices[-1].get("created")) if invoices else None
+    if str(plan.get("id") or "") != subscription_id or not customer or others.get("has_more") or (bills.get("has_more") and (first is None or first >= due - timedelta(days=1))):
+        told = {"state": "unknown", "open": False}  # Newest first, and those since its date weren't all read.
+    summary = {"renewed": "It renewed", "ended": "It ended", "pending": "It hasn't renewed or ended yet"}.get(told["state"], "It can't be told whether it renewed")
+    return NormalizedResult(success=True, action="stripe.subscriptions.renewal", connector_id=cid, data={
+        "renewal": {"subscription_id": subscription_id, "due_at": due.isoformat(), "state": told["state"]}, "summary": summary,
+        # Only one whose date is still to come counts as found: a run that follows it up stops without it.
+        "records": [{"id": subscription_id}] if told["open"] else [],
+        # Each date is a renewal of its own: next year's isn't this one counted again.
+        "measured_by": {"renewal": f"{subscription_id}:{due:%Y-%m-%d}", "subscription_id": subscription_id, "due_at": due.isoformat()},
+    })
 
 
 def _exec_stripe_subscriptions_update(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
@@ -5040,6 +5132,9 @@ _TOOL_REGISTRY: dict[str, ToolExecutor] = {
     "hubspot.contacts.update": _exec_hubspot_contacts_update,
     "hubspot.notes.create": _exec_hubspot_notes_create,
     "hubspot.notes.delete": _exec_hubspot_notes_delete,
+    "hubspot.tasks.prepare": _exec_hubspot_tasks_prepare,
+    "hubspot.tasks.create": _exec_hubspot_tasks_create,
+    "hubspot.tasks.get": _exec_hubspot_tasks_get,
     "hubspot.deals.update_stage": _exec_hubspot_deals_update_stage,
     "hubspot.sequences.enroll": _exec_hubspot_sequences_enroll,
     "hubspot.contacts.create": _exec_hubspot_contacts_create,
@@ -5104,6 +5199,7 @@ _TOOL_REGISTRY: dict[str, ToolExecutor] = {
     "quickbooks.journalentries.create": _exec_quickbooks_journalentries_create,
     "stripe.invoices.list": _exec_stripe_invoices_list,
     "stripe.subscriptions.get": _exec_stripe_subscriptions_get,
+    "stripe.subscriptions.renewal": _exec_stripe_subscriptions_renewal,
     "stripe.subscriptions.list": _exec_stripe_subscriptions_list,
     "stripe.subscriptions.update": _exec_stripe_subscriptions_update,
     "pagerduty.incidents.acknowledge": _exec_pagerduty_incidents_acknowledge,

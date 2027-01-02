@@ -19,6 +19,7 @@ import pytest
 
 from app.marketplace import pack_prewiring
 from app.outcome_packs.registry import play_assets
+from app.services.briefing_run_inputs import needs_briefing
 from app.workflows import builder_sync
 from app.workflows.schema import WorkflowValidationError
 
@@ -129,8 +130,8 @@ def test_play_installs_and_every_step_reference_names_a_stored_node(store, key, 
     declared_from = {(by_manifest[s["id"]], param): spec["from_step"] for s in steps
                      for param, spec in ((s.get("config") or {}).get("param_sources") or {}).items()
                      if isinstance(spec, dict) and "from_step" in spec}
-    # The budget move takes nothing from the model: its values come from the briefing and the read before the approval.
-    assert (f"{key}-analyze" in declared_from.values()) is (key != "marketing_to_sales_move_budget")
+    # A Play a briefing starts takes nothing from the model: its values come from the briefing and the read before the approval.
+    assert (f"{key}-analyze" in declared_from.values()) is not needs_briefing(key)
     froms = members = 0
     for step in definition["steps"]:
         for param, spec in ((step.get("config") or {}).get("param_sources") or {}).items():
