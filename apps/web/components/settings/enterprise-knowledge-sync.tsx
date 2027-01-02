@@ -285,7 +285,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                           ) : null}
                           {isAdmin && source.readersOnly ? (
                             <div className="text-muted-foreground" style={{ marginTop: 4, maxWidth: 260, fontSize: 11 }}>
-                              When Confluence doesn&rsquo;t say who can see a page, only owners and admins see it here.
+                              If a page&rsquo;s readers can&rsquo;t be matched to people here, only owners and admins see it. If Confluence refuses to say whether a page is limited, nobody finds it here.
                             </div>
                           ) : null}
                         </div>
