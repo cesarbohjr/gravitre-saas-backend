@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "app.gravitre.securestore"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 24

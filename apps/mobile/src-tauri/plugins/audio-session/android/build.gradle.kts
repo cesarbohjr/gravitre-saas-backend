@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "app.gravitre.audiosession"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 24

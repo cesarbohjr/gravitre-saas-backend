@@ -122,6 +122,7 @@ jobs:
       - *node
       - name: Make the iPhone project and build it for the simulator, which needs no Apple account
         working-directory: apps/mobile
+        shell: bash
         run: |
           npm install -g --silent pnpm@10.28.0
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
