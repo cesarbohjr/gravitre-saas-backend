@@ -1892,6 +1892,7 @@ export function AiWorkspace({
 
   /** Ends what is running here and clears what belongs to this chat, before another one opens. */
   const leaveConversation = useCallback(() => {
+    sentFilesRef.current = null
     // A live voice session is bound to the conversation it started in: end it before
     // switching, so a reply from the old thread is never spoken or shown in the new one.
     stopVoiceForSwitchRef.current?.()

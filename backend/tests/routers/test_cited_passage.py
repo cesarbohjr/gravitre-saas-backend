@@ -90,10 +90,10 @@ def test_a_document_search_gives_the_passage_and_never_calls_it_a_source():
 def test_a_web_result_or_a_packs_record_found_with_the_documents_keeps_its_words_and_its_own_address():
     long = "Prices rose 4% in May. " + "More words here. " * 30
     found = normalize_internet_results({"results": [{"title": "Market report", "url": "https://a.test/1", "content": long}]})
-    pack = normalize_entity_row({"id": "e1", "title": "Invoice 12", "vendor": "x", "payload": {"amount_due": 40, "nested": {"a": 1}}}, pack_id="p", index=0)
+    pack = normalize_entity_row({"id": "e1", "title": "Invoice 12", "vendor": "x", "payload": {"amount_due": 40, "lines": [{"sku": "A1"}], "tags": ["late", 2], "rate": {"now": 4}, "note": None}}, pack_id="p", index=0)
     page, record = knowledge_base_output_from_retrieval([*found, pack])["results"]
     assert (page["url"], page["snippet"]) == ("https://a.test/1", long.strip()) and "sourceId" not in page
-    assert record["snippet"] == "Invoice 12\namount due: 40" and not {"sourceId", "url"} & set(record)
+    assert record["snippet"] == "Invoice 12\namount due: 40\nlines sku: A1\ntags: late, 2\nrate now: 4" and not {"sourceId", "url"} & set(record)
 
 
 def test_what_a_web_page_an_app_or_an_article_said_goes_with_the_answer_and_pages_stay_apart():

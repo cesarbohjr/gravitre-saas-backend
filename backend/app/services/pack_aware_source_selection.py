@@ -215,9 +215,25 @@ def _entity_content(row: dict[str, Any]) -> str:
 
 def _said(row: dict[str, Any]) -> str:
     """What a stored record says, in lines a person can read."""
+
+    def lines(facts: dict[str, Any], of: str = "") -> list[str]:
+        out: list[str] = []
+        for key, value in facts.items():
+            name = f"{of} {key}".strip().replace("_", " ")
+            if isinstance(value, dict):
+                out += lines(value, name)
+            elif isinstance(value, list):
+                plain = [str(item) for item in value if isinstance(item, (str, int, float)) and item != ""]
+                out += [f"{name}: {', '.join(plain)}"] if plain else []
+                for item in value:
+                    out += lines(item, name) if isinstance(item, dict) else []
+            elif value not in (None, ""):
+                out.append(f"{name}: {value}")
+        return out
+
     payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-    facts = [f"{str(key).replace('_', ' ')}: {value}" for key, value in payload.items() if isinstance(value, (str, int, float)) and value != ""]
-    return "\n".join([str(row.get("title") or "").strip(), *facts]).strip()[:1200]
+    told = [str(row.get(key) or "").strip() for key in ("title", "summary")]
+    return "\n".join([*(text for text in told if text), *lines(payload)])[:1200]
 
 
 def normalize_catalog_source_row(

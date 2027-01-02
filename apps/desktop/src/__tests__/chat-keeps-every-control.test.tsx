@@ -156,7 +156,7 @@ it("a question Core turned down can be tried again in its place; one that began 
   await press("Try again")
   expect(host.querySelectorAll(".gc-u")).toHaveLength(1)
   expect(calls.filter((c) => c.path === "/api/assistant/chat")).toHaveLength(2)
-  // No step was shown, and a typed "yes" shows none even when it writes.
+  // No step was shown, which proves nothing: some work runs without showing one.
   expect(host.querySelector("[role='alert']")?.textContent).toContain("HubSpot stopped responding. Check this conversation and Approvals before asking again.")
   expect(button("Try again")).toBeNull()
 })
