@@ -21,6 +21,12 @@ _PLAY_RESULT_LEARNING_EVENTS = {
     "VERIFIED FAILURE": "business_metric_declined",
 }
 _LEARNING_ID_NAMESPACE = uuid.UUID("6f1d3c52-8a8e-4c1b-9a51-0b7c3f7d2e10")
+_RESULT_PAGE = 200
+
+
+def play_result_learning_id(result_id: Any) -> str:
+    """The one learning row a Play result can have."""
+    return str(uuid.uuid5(_LEARNING_ID_NAMESPACE, f"play_result:{result_id}"))
 
 
 def outcome_learning_enabled(settings: Any) -> bool:
@@ -188,34 +194,41 @@ class RecommendationQualityEngine:
 
         Only VERIFIED SUCCESS / VERIFIED FAILURE count. ACTIONED (the write
         happened), PENDING and INCONCLUSIVE results are not evidence that the
-        recommendation worked, so they are skipped. Each Play result is learned
-        once: the learning row id is derived from the Play result id, so a
-        replayed event finds it and records nothing. Read and write errors
-        propagate so the caller can retry.
+        recommendation worked, so they are skipped. So is a success credited to
+        another Play, and anything measured before the workspace's Play learning
+        was erased. Each Play result is learned once: the learning row id is
+        derived from the Play result id, so a replayed event finds it and records
+        nothing. Read and write errors propagate so the caller can retry.
         """
         from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
+        from app.services.verified_play_learning import _erased
 
-        rows = (
-            client.table("intelligence_outcome_events")
-            .select("id, metadata")
-            .eq("org_id", org_id)
-            .eq("workflow_run_id", run_id)
-            .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
-            .limit(200)
-            .execute()
-            .data
-            or []
-        )
+        rows: list[dict[str, Any]] = []
+        while True:
+            query = (
+                client.table("intelligence_outcome_events")
+                .select("id, metadata, measured_at, created_at")
+                .eq("org_id", org_id)
+                .eq("workflow_run_id", run_id)
+                .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
+            )
+            if rows:
+                query = query.gt("id", rows[-1]["id"])
+            page = query.order("id", desc=False).limit(_RESULT_PAGE).execute().data or []
+            rows += page
+            if len(page) < _RESULT_PAGE:
+                break
         counts = {"recorded": 0, "already_recorded": 0, "not_verified": 0}
         for row in rows:
             meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             event = _PLAY_RESULT_LEARNING_EVENTS.get(str(meta.get("verification_state") or ""))
             key = str(meta.get("play_key") or "").strip()
             if (event is None or meta.get("verified") is not True or not key or not row.get("id")
-                    or (play_key and play_key != key)):
+                    or (play_key and play_key != key)
+                    or (meta["verification_state"] == "VERIFIED SUCCESS" and meta.get("counted_in_total") is False)):
                 counts["not_verified"] += 1
                 continue
-            learning_id = str(uuid.uuid5(_LEARNING_ID_NAMESPACE, f"play_result:{row['id']}"))
+            learning_id = play_result_learning_id(row["id"])
             existing = (
                 client.table("intelligence_outcome_events")
                 .select("id")
@@ -228,6 +241,11 @@ class RecommendationQualityEngine:
             )
             if existing:
                 counts["already_recorded"] += 1
+                continue
+            receipt = meta.get("governed_receipt")
+            if _erased(client, org_id, receipt.get("receiptId") if isinstance(receipt, dict) else None,
+                       row.get("measured_at") or row.get("created_at")):
+                counts["not_verified"] += 1
                 continue
             await self._outcomes.record_recommendation_outcome(
                 org_id,
