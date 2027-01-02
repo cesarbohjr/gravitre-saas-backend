@@ -213,6 +213,13 @@ def _entity_content(row: dict[str, Any]) -> str:
     return title[:1200]
 
 
+def _said(row: dict[str, Any]) -> str:
+    """What a stored record says, in lines a person can read."""
+    payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+    facts = [f"{str(key).replace('_', ' ')}: {value}" for key, value in payload.items() if isinstance(value, (str, int, float)) and value != ""]
+    return "\n".join([str(row.get("title") or "").strip(), *facts]).strip()[:1200]
+
+
 def normalize_catalog_source_row(
     source: PackSourceDefinition,
     *,
@@ -242,6 +249,7 @@ def normalize_signal_row(row: dict[str, Any], *, pack_id: str, index: int) -> di
     return {
         "id": f"pack-signal-{row.get('id') or index}",
         "content": _signal_content(row),
+        "said": _said(row),
         "score": 0.72,
         "source": title,
         "title": title,
@@ -261,6 +269,7 @@ def normalize_entity_row(row: dict[str, Any], *, pack_id: str, index: int) -> di
     return {
         "id": f"pack-entity-{row.get('id') or index}",
         "content": _entity_content(row),
+        "said": _said(row),
         "score": 0.68,
         "source": title,
         "title": title,

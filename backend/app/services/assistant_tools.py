@@ -76,13 +76,16 @@ def knowledge_base_output_from_retrieval(
     sources = []
     for item in rag_sources:
         # A passage names its document. Its own id isn't a source's, so it is never used as one.
+        # Neither is a web result's or a pack's: what it said goes with it, whole, since nothing here can look it up again.
         of_document = bool(item.get("document_id"))
+        outside = item.get("kind") in {"internet", "intelligence_pack"}
         source_id = str(
-            item.get("source_id") or item.get("sourceId") or (None if of_document else item.get("id")) or ""
+            item.get("source_id") or item.get("sourceId") or (None if of_document or outside else item.get("id")) or ""
         ).strip()
         url = str(item.get("url") or item.get("href") or "").strip() or None
         title = str(item.get("source") or item.get("title") or "Knowledge Source")
-        snippet = (item.get("content") or item.get("snippet") or item.get("excerpt") or "")[:280]
+        said = item.get("said") or item.get("content") or item.get("snippet") or item.get("excerpt") or ""
+        snippet = said[: 1200 if outside else 280]
         result_row: dict[str, Any] = {
             "title": title,
             "snippet": snippet,

@@ -49,14 +49,16 @@ function knowledgeCitations(result: unknown): Citation[] {
     const title = String(record.title || "Source").trim() || "Source"
     const sourceId = String(record.sourceId || "").trim()
     const url = String(record.url || "").trim()
-    const href = sourceId ? `/sources/${sourceId}` : url || ""
+    // A page's own address says more than where it was filed.
+    const href = /^https?:\/\//.test(url) ? url : sourceId ? `/sources/${sourceId}` : ""
     const passage = String(record.passageId || "").trim() || undefined
-    if (!href && !passage) continue
+    const snippet = String(record.snippet || record.excerpt || "").trim() || undefined
+    if (!href && !passage && !snippet) continue
     citations.push({
       title,
       href,
       passage,
-      snippet: String(record.snippet || record.excerpt || "").trim() || undefined,
+      snippet,
     })
   }
   return citations.slice(0, 5)
@@ -79,6 +81,9 @@ function ContextRows({ label, rows }: { label: string; rows: ContextSourceUsed[]
   )
 }
 
+/** A web page or an app's record opens at what the answer read of it. One that came without any text only opens as a page. */
+const opensHere = (c: Citation) => Boolean(c.snippet && !c.href.startsWith("/"))
+
 function CitationRows({ rows }: { rows: Citation[] }) {
   return (
     <ol className="list-decimal space-y-1 pl-4">
@@ -86,8 +91,8 @@ function CitationRows({ rows }: { rows: Citation[] }) {
         <li key={`${citation.passage ?? citation.href}:${citation.title}`} className="leading-snug">
           {citation.passage ? (
             <CitedPassage name={citation.title} passages={[citation.passage]} />
-          ) : citation.snippet && /^https?:\/\//.test(citation.href) ? (
-            <CitedPassage name={citation.title} texts={[citation.snippet]} url={citation.href} />
+          ) : opensHere(citation) ? (
+            <CitedPassage name={citation.title} texts={[citation.snippet!]} url={citation.href || undefined} />
           ) : (
             <Link href={citation.href} className="text-foreground underline-offset-2 hover:underline">
               {citation.title}
@@ -189,8 +194,7 @@ export function AssistantSourceLinks({
   if (!related && !citations.length && !webOrKbInvoked && !contextUsed.length) return null
 
   const split = splitSources(contextUsed)
-  // A found web page opens at what the answer read of it. One that came without any text only opens as a page.
-  const opens = (c: Citation) => Boolean(c.passage || (c.snippet && /^https?:\/\//.test(c.href)))
+  const opens = (c: Citation) => Boolean(c.passage || opensHere(c))
   const passages = citations.filter(opens)
   const pages = citations.filter((c) => !opens(c))
   const sourceCount = passages.length + split.sources.length

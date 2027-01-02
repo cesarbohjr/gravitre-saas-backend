@@ -5,7 +5,9 @@ from uuid import uuid4
 
 import pytest
 
+from app.services.adaptive_research_cascade import normalize_internet_results
 from app.services.assistant_tools import knowledge_base_output_from_retrieval
+from app.services.pack_aware_source_selection import normalize_entity_row
 from app.services.context_sources_summary import build_user_context_sources
 from tests.support import document_world as w
 from tests.support.document_world import ADMIN, OF_AGENT, OUTSIDER, PEOPLE, SHARED, SOURCES, WHO, chunk_of, document_of, text_of
@@ -83,6 +85,15 @@ def test_a_document_search_gives_the_passage_and_never_calls_it_a_source():
     assert row["passageId"] == "chunk" and "sourceId" not in row
     row, = knowledge_base_output_from_retrieval([{"id": "src", "source": "Refunds", "content": "x"}])["results"]
     assert row["sourceId"] == "src" and "passageId" not in row
+
+
+def test_a_web_result_or_a_packs_record_found_with_the_documents_keeps_its_words_and_its_own_address():
+    long = "Prices rose 4% in May. " + "More words here. " * 30
+    found = normalize_internet_results({"results": [{"title": "Market report", "url": "https://a.test/1", "content": long}]})
+    pack = normalize_entity_row({"id": "e1", "title": "Invoice 12", "vendor": "x", "payload": {"amount_due": 40, "nested": {"a": 1}}}, pack_id="p", index=0)
+    page, record = knowledge_base_output_from_retrieval([*found, pack])["results"]
+    assert (page["url"], page["snippet"]) == ("https://a.test/1", long.strip()) and "sourceId" not in page
+    assert record["snippet"] == "Invoice 12\namount due: 40" and not {"sourceId", "url"} & set(record)
 
 
 def test_what_a_web_page_an_app_or_an_article_said_goes_with_the_answer_and_pages_stay_apart():
